@@ -74,9 +74,9 @@
     }
 
     &__add {
-        height: 40px;
+        height: var(--control-height-md);
         aspect-ratio: 1;
-        border-radius: 6px;
+        border-radius: var(--radius-lg);
         border: none;
         background: var(--accent-color);
         color: var(--white);

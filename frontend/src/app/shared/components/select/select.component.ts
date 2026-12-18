@@ -145,7 +145,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     variant = input<SelectVariant>('default');
     /**
      * The list-page toolbar look, for both the trigger and the panel. `toolbar` makes the closed trigger hug-width and
-     * transparent, with the 10px radius and dim outline and the chevron in line 16px after the text; and it gives the
+     * transparent, with the dim outline and the chevron in line 16px after the text; and it gives the
      * open panel the bulk-select menu's frame (no height cap, the page background, the 8px radius, the elevated
      * shadow), its hover, and the picked option in the plain text colour. Its 40px row size applies only to the rows
      * of `variant="default"` at `mod="default"`: with `variant="boxed"` the panel takes the toolbar frame while its

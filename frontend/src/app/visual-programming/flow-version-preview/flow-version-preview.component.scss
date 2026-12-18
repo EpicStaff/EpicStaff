@@ -40,7 +40,7 @@ app-flow-graph {
 .preview-changes__box {
     pointer-events: auto;
     max-width: 100%;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-lg);
     background: var(--color-modals-background);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
@@ -55,16 +55,11 @@ app-flow-graph {
 
     &__tabs {
         width: 200px;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         background: var(--color-background-body);
 
-        ::ng-deep .radio.small {
-            border-radius: 4px;
-
-            .item[type='button'] {
-                height: 36px;
-                font-size: var(--text-body-small-size);
-            }
+        ::ng-deep .radio .item[type='button'] {
+            font-size: var(--text-body-small-size);
         }
     }
 
@@ -73,9 +68,10 @@ app-flow-graph {
         align-items: center;
         gap: var(--space-2xs);
         flex-shrink: 0;
-        padding: var(--space-2xs) var(--space-sm);
+        height: var(--control-height-md);
+        padding: 0 var(--space-sm);
         border: none;
-        border-radius: var(--radius-sm);
+        border-radius: var(--radius-lg);
         background: transparent;
         color: var(--color-warning);
         font: inherit;

@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from app.logging_utils import format_exception_for_log, summarize_validation_error
 from app.sandbox.http_client import SandboxHttpClient
 from shared.bench_log import BENCH_LEVEL
-from shared.models.sandbox_execution import ExecutionRequest
+from shared.models.sandbox_execution import ExecutionRequest, sandbox_scope
 from shared.models.tools import CodeResultData, CodeTaskData
 from shared.sandbox_errors import SandboxExecutionLostError
 
@@ -146,6 +146,8 @@ class SandboxClient:
                         else None
                     ),
                     timeout=task.execution_timeout,
+                    # From the org id the agent was given, never from the tool's globals.
+                    scope=sandbox_scope(task.org_id),
                 ),
                 on_rejected=partial(_log_rejected, task.session_id, execution_id),
             )

@@ -120,6 +120,21 @@ OpenSearch runtime field to cast the value at query time, or promoting a
 specific hot key to its own real top-level typed field if it's queried often
 enough to be worth a dedicated column.
 
+* **Value length limit.** `flat_object` indexes each string leaf as one
+  keyword term `<field>.<dotted.path>=<value>` (a list element under the
+  list's own path, with no index), and Lucene refuses a term over 32766 UTF-8
+  bytes (measured on 2.19.1). OpenSearch then rejects the *whole document*
+  with a per-item 400, which the client treats as permanent - so one long
+  `llm_request` used to lose the entire event. `write_batch` now shortens such
+  a value on a character boundary before indexing
+  (`app/repositories/document_limits.py`) and ends it with
+  `…[truncated, <original bytes> bytes]`; a key whose path alone nears the
+  limit is cut the same way. The text past the cut is not kept anywhere, so
+  `contains` cannot match it. The fields it applies to are read from this
+  mapping (every `flat_object` field), not listed in code. Known limit: the
+  top-level `keyword` fields (`name`, `flow_name`, ...) are not shortened;
+  their values are bounded by the emitting services.
+
 Applied via a full index delete + recreate (dev-only migration path - no
 production data existed yet to preserve). A real reindex+alias-swap migration
 (see "Changing an existing field's type" above) is still the only safe path

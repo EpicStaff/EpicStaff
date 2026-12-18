@@ -253,7 +253,7 @@ app-role-access-row:focus-visible {
 }
 
 .action-item {
-    height: 40px;
+    height: var(--control-height-md);
     white-space: nowrap;
     display: inline-flex;
     align-items: center;
@@ -264,13 +264,13 @@ app-role-access-row:focus-visible {
     color: var(--color-text-primary);
     background-color: var(--color-input-background);
     border: 1px solid var(--color-input-border);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     transition: color 0.15s ease;
 
     &.small {
-        height: 28px;
+        height: var(--control-height-sm);
         font-size: 0.625rem;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
     }
 
     &:is(:hover, :focus-visible) {

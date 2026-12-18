@@ -149,6 +149,10 @@ class ScheduleTriggerService(metaclass=SingletonMeta):
     def handle_schedule_trigger(self, node_id: int) -> None:
         """Check guards, start a graph session, and increment current_runs.
 
+        All of it is one transaction: run_session publishes the session to crew only
+        once it commits, so crew never hears of a session whose row is not committed
+        or was rolled back.
+
         select_for_update(skip_locked=True) lets concurrent workers race for the
         fired node; only one wins, others exit silently. current_runs is bumped
         via F() so concurrent increments never clobber each other.

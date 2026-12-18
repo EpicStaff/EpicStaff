@@ -32,7 +32,7 @@
     --ep-radius-sm: 4px;
     --ep-radius-md: 6px;
     --ep-radius-lg: 10px;
-    --ep-button-radius: 12px;
+    --ep-button-radius: var(--radius-sm);
 
     // button variants
     --ep-button-ghost-hover-bg: var(--mauve-alpha-10);

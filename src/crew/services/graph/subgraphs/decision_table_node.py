@@ -48,6 +48,7 @@ class DecisionTableNodeSubgraph:
         run_code_execution_service: RunPythonCodeService,
         redis_service=None,
         custom_session_message_writer: CustomSessionMessageWriter | None = None,
+        org_id: int | None = None,
     ):
         self.decision_table_node_data = decision_table_node_data
         self._graph_builder = graph_builder
@@ -61,6 +62,8 @@ class DecisionTableNodeSubgraph:
             custom_session_message_writer or CustomSessionMessageWriter()
         )
         self.run_code_execution_service = run_code_execution_service
+        # The session's organization: the sandbox counts each condition run against it.
+        self.org_id = org_id
 
     async def _publish_message(self, graph_message: GraphMessage):
         """Publish a GraphMessage directly to Redis and dispatch it to the
@@ -127,6 +130,7 @@ def main(**kwargs) -> bool:
         python_code_data = PythonCodeData(
             code=code,
             entrypoint="main",
+            org_id=self.org_id,
         )
         python_code_execution_data: dict = await self.run_code_execution_service.run_code(
             python_code_data=python_code_data,
@@ -162,6 +166,7 @@ def main(variables: dict) -> bool:
         python_code_data = PythonCodeData(
             code=code,
             entrypoint="main",
+            org_id=self.org_id,
         )
 
         python_code_execution_data: dict = await self.run_code_execution_service.run_code(

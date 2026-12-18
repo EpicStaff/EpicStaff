@@ -21,6 +21,7 @@ from django.db.models import Q, QuerySet
 from loguru import logger
 from packaging.utils import canonicalize_name
 from rbac.models import Organization
+from src.shared.models import sandbox_scope
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     PythonNode,
@@ -34,19 +35,10 @@ from proxies.sandbox.clients import SandboxCustomLibraryClient, SandboxVenvClien
 from proxies.sandbox.errors import UnknownCustomLibraryError, VenvInUseError, VenvNameTakenError
 from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
 
-__all__ = ["CustomLibraryService", "VenvService", "sandbox_scope"]
+__all__ = ["CustomLibraryService", "VenvService"]
 
 #: How many owners a refusal names before the rest become a count.
 MAX_NAMED_OWNERS = 5
-
-
-def sandbox_scope(org_id: int | None) -> str | None:
-    """The scope the sandbox keeps an organization's venvs and custom libraries in.
-
-    The sandbox knows no organizations: it only compares this value, so a custom
-    library name is unique, and found by a venv build, within one organization.
-    """
-    return str(org_id) if org_id is not None else None
 
 
 def _without_scope(data: dict) -> dict:

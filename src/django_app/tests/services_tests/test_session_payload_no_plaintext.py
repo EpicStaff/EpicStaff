@@ -53,7 +53,7 @@ def graph_with_secret_backed_llm(org):
 @pytest.mark.django_db
 class TestSessionPayloadSecrets:
     def test_wire_carries_the_sealed_key_but_no_plaintext_and_no_secret_id(
-        self, graph_with_secret_backed_llm, monkeypatch
+        self, graph_with_secret_backed_llm, monkeypatch, django_capture_on_commit_callbacks
     ):
         graph, secret = graph_with_secret_backed_llm
         published = []
@@ -65,7 +65,8 @@ class TestSessionPayloadSecrets:
             lambda channel, message: published.append((channel, message)) or 2,
         )
 
-        service.run_session(graph_id=graph.pk, variables={}, trigger=TriggerSpec.manual())
+        with django_capture_on_commit_callbacks(execute=True):
+            service.run_session(graph_id=graph.pk, variables={}, trigger=TriggerSpec.manual())
 
         wire = "".join(message for _, message in published)
         assert SENTINEL not in wire, "crew received the plaintext key"
@@ -84,7 +85,7 @@ class TestSessionPayloadSecrets:
         )
 
     def test_run_session_forwards_issued_credentials_to_the_wire(
-        self, graph_with_secret_backed_llm, monkeypatch
+        self, graph_with_secret_backed_llm, monkeypatch, django_capture_on_commit_callbacks
     ):
         from unittest.mock import patch
 
@@ -103,7 +104,7 @@ class TestSessionPayloadSecrets:
             return_value={
                 "key-1": StorageCredentials(access_key="AK-run-session", secret_key="SK-run-session")
             },
-        ):
+        ), django_capture_on_commit_callbacks(execute=True):
             service.run_session(
                 graph_id=graph.pk, variables={}, trigger=TriggerSpec.manual()
             )
@@ -120,7 +121,9 @@ class TestSessionPayloadSecrets:
         assert "SK-run-session" not in _stored_sessions(graph), "storage secret key was persisted"
 
 
-@pytest.mark.django_db
+# Outside a transaction, as a manual run from the API is: there the publish (which seals
+# the secrets) runs before run_session returns, and its failure reaches the caller.
+@pytest.mark.django_db(transaction=True)
 class TestUnresolvableSecretFailsTheSession:
     def test_unresolvable_secret_marks_session_error_and_publishes_nothing(
         self, graph_with_secret_backed_llm, monkeypatch
@@ -191,7 +194,12 @@ def graph_with_secret_declaring_python_node(org):
 @pytest.mark.django_db
 class TestDeclaredNodeSecretsNeverPersist:
     def test_run_session_publishes_the_sealed_secret_and_stores_none_of_it(
-        self, graph_with_secret_declaring_python_node, org, org_storage, monkeypatch
+        self,
+        graph_with_secret_declaring_python_node,
+        org,
+        org_storage,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
     ):
         org_storage(org)
         graph, secret = graph_with_secret_declaring_python_node
@@ -203,7 +211,8 @@ class TestDeclaredNodeSecretsNeverPersist:
             lambda channel, message: published.append(message) or 2,
         )
 
-        service.run_session(graph_id=graph.pk, variables={}, trigger=TriggerSpec.manual())
+        with django_capture_on_commit_callbacks(execute=True):
+            service.run_session(graph_id=graph.pk, variables={}, trigger=TriggerSpec.manual())
 
         assert NODE_SENTINEL not in "".join(published), "crew received the plaintext secret"
         sealed_secrets = [value for value in _published_values(published, "secrets") if value]

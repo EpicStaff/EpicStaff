@@ -8,6 +8,10 @@ is stamped with the wall-clock time it reached the queue, never while it is held
 and never count toward the in-flight one; a released job is dispatched even when the
 in-flight cap is full. Secrets arrive sealed and leave for the worker opened; one that
 cannot be opened refuses the submission, naming the secret and nothing else.
+
+A submission carries its organization's scope to the intake gate, which caps each
+organization's share; a submission refused or interrupted before it was enqueued does
+not keep counting against its organization.
 """
 
 import asyncio
@@ -38,6 +42,7 @@ QUEUE_TIMEOUT = 120.0
 HOLD_TIMEOUT = 1800.0
 MAX_ACCEPTED = 2
 MAX_HELD = 2
+MAX_ACCEPTED_PER_ORGANIZATION = 1
 
 SUBMISSION = {
     "execution_id": "exec-1",
@@ -53,6 +58,7 @@ SUBMISSION = {
     "storage_credentials": None,
     "timeout": None,
     "reply_to_crew_channel": False,
+    "scope": None,
 }
 
 
@@ -104,6 +110,7 @@ def build_orchestrator(
         lambda: MAX_ACCEPTED,
         max_accepted=MAX_ACCEPTED,
         max_held=MAX_HELD,
+        max_accepted_per_scope=MAX_ACCEPTED_PER_ORGANIZATION,
         queue_timeout=QUEUE_TIMEOUT,
     )
     return JobOrchestrator(
@@ -694,3 +701,57 @@ async def test_a_retry_after_the_first_was_refused_gets_its_own_answer(
 
     assert status is ExecutionStatus.QUEUED
     assert [job.execution_id for job in dispatcher.dispatched] == ["exec-1"]
+
+
+async def test_a_submission_is_refused_when_its_organization_is_at_its_cap(
+    uow, orchestrator, dispatcher, registry
+):
+    """The in-flight cap has room; only the organization's own share is full."""
+    venv = uow.venv_repo.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
+    registry.reserve("org-1-running", scope="1")
+    registry.mark_queued("org-1-running")
+
+    with pytest.raises(SandboxOverloadedError) as refused:
+        await orchestrator.submit(venv_id=venv.id, **{**SUBMISSION, "scope": "1"})
+    status = await orchestrator.submit(
+        venv_id=venv.id, **{**SUBMISSION, "execution_id": "exec-2", "scope": "2"}
+    )
+
+    assert refused.value.retry_after == 5
+    assert registry.status("exec-1") is None
+    assert status is ExecutionStatus.QUEUED
+    assert [job.execution_id for job in dispatcher.dispatched] == ["exec-2"]
+
+
+async def test_a_submission_refused_at_its_organizations_cap_does_not_keep_counting(
+    uow, orchestrator, dispatcher, registry
+):
+    venv = uow.venv_repo.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
+    registry.reserve("org-1-running", scope="1")
+    registry.mark_queued("org-1-running")
+    with pytest.raises(SandboxOverloadedError):
+        await orchestrator.submit(venv_id=venv.id, **{**SUBMISSION, "scope": "1"})
+    registry.finish("org-1-running", ran=True)
+
+    status = await orchestrator.submit(
+        venv_id=venv.id, **{**SUBMISSION, "execution_id": "exec-2", "scope": "1"}
+    )
+
+    assert status is ExecutionStatus.QUEUED
+    assert [job.execution_id for job in dispatcher.dispatched] == ["exec-2"]
+
+
+async def test_a_submission_whose_venv_lookup_failed_does_not_count_against_its_organization(
+    uow, orchestrator, dispatcher
+):
+    venv = uow.venv_repo.seed(make_venv(status=VenvStatus.COMPLETED, hash="1abc"))[0]
+    with pytest.raises(VenvNotFoundError):
+        await orchestrator.submit(venv_id=404, **{**SUBMISSION, "scope": "1"})
+
+    status = await orchestrator.submit(
+        venv_id=venv.id, **{**SUBMISSION, "execution_id": "exec-2", "scope": "1"}
+    )
+
+    assert status is ExecutionStatus.QUEUED
+    assert [job.execution_id for job in dispatcher.dispatched] == ["exec-2"]
+

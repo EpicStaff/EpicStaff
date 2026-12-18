@@ -23,7 +23,6 @@ from tables.graph_versioning.constants import (
     _DEPENDENCY_ENTITY_TYPES,
     _DEPENDENCY_MODELS,
     _EXCLUDED_GRAPH_SCALARS,
-    _ORG_CHECKED_DEPENDENCY_TYPES,
     _VENV_CODE_FIELDS_BY_NODE_TYPE,
 )
 from tables.graph_versioning.handlers import HANDLER_REGISTRY, _MissingSets
@@ -771,8 +770,9 @@ class GraphVersioningManager:
 
         Args:
             dependencies: Recorded dependency ids, keyed by ``EntityType.value``.
-            org_id: Organization the restore happens in — a venv binding or System One
-                config outside it reads as missing.
+            org_id: Organization the restore happens in. A dependency this organization
+                cannot see reads as missing, the same as a deleted one, so a restore never
+                links another organization's row or reveals that it exists.
         """
         available_deps: dict[str, list[int]] = {}
         missing_deps: dict[str, list[int]] = {}
@@ -787,11 +787,7 @@ class GraphVersioningManager:
                 missing_deps[entity_type_value] = []
                 continue
 
-            candidates = model.objects.filter(id__in=ids)
-
-            if entity_type_value in _ORG_CHECKED_DEPENDENCY_TYPES:
-                candidates = candidates.filter(org_visible_q(model, org_id))
-
+            candidates = model.objects.filter(org_visible_q(model, org_id), id__in=ids)
             existing_ids = set(candidates.values_list("id", flat=True))
 
             available_deps[entity_type_value] = [i for i in ids if i in existing_ids]
@@ -1204,9 +1200,10 @@ class GraphVersioningManager:
                 ``EntityType.value``.
             available: Recorded dependency ids that still resolve for this
                 organization, keyed the same way. Venv and System One config references
-                are checked against this rather than against ``missing``: a snapshot can
-                name one that its recorded dependencies never listed, and it is cleared
-                unless ``resolve_venv_availability`` (venvs only) added it here.
+                are checked against this rather than against ``missing``, because a
+                snapshot can name one that its recorded dependencies never listed; such a
+                reference is cleared unless ``resolve_venv_availability`` (venvs only)
+                added it here.
         """
         filtered_snapshot = deepcopy(snapshot)
         warnings: list[dict] = []

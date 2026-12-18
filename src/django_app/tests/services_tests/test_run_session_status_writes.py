@@ -29,10 +29,12 @@ def session_manager(monkeypatch):
     return session_manager
 
 
-def _run(session_manager: SessionManagerService, graph: Graph) -> int:
-    return session_manager.run_session(
-        graph_id=graph.id, variables={}, trigger=TriggerSpec.manual()
-    )
+def _run(session_manager: SessionManagerService, graph: Graph, capture_on_commit) -> int:
+    """Start a manual run and let its publish, deferred to the commit, happen."""
+    with capture_on_commit(execute=True):
+        return session_manager.run_session(
+            graph_id=graph.id, variables={}, trigger=TriggerSpec.manual()
+        )
 
 
 def _latest_session(graph: Graph) -> Session:
@@ -70,7 +72,7 @@ def test_run_session_never_logs_variable_values(
 
 @pytest.mark.django_db
 def test_status_written_by_crew_during_publish_is_kept(
-    graph, session_manager, monkeypatch
+    graph, session_manager, monkeypatch, django_capture_on_commit_callbacks
 ):
     def publish_and_finish_like_a_fast_crew(
         *, session_data, org_id, storage_credentials_by_access_key=None
@@ -84,12 +86,14 @@ def test_status_written_by_crew_during_publish_is_kept(
         publish_and_finish_like_a_fast_crew,
     )
 
-    session_id = _run(session_manager, graph)
+    session_id = _run(session_manager, graph, django_capture_on_commit_callbacks)
 
     assert Session.objects.get(pk=session_id).status == Session.SessionStatus.END
 
 
-@pytest.mark.django_db
+# Outside a transaction, as a manual run from the API is: there the publish runs before
+# run_session returns, and its failure reaches the caller.
+@pytest.mark.django_db(transaction=True)
 def test_failure_before_publish_marks_session_error(graph, session_manager, monkeypatch):
     def fail(*, session_data, org_id, storage_credentials_by_access_key=None):
         raise RuntimeError("redis is down")
@@ -97,7 +101,7 @@ def test_failure_before_publish_marks_session_error(graph, session_manager, monk
     monkeypatch.setattr(session_manager.redis_service, "publish_session_data", fail)
 
     with pytest.raises(RuntimeError):
-        _run(session_manager, graph)
+        session_manager.run_session(graph_id=graph.id, variables={}, trigger=TriggerSpec.manual())
 
     session = _latest_session(graph)
     assert session.status == Session.SessionStatus.ERROR
@@ -115,10 +119,15 @@ def test_failure_before_publish_marks_session_error(graph, session_manager, monk
 )
 @pytest.mark.django_db
 def test_session_status_follows_whether_any_crew_received_it(
-    graph, session_manager, monkeypatch, received_count, expected_status
+    graph,
+    session_manager,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+    received_count,
+    expected_status,
 ):
     _stub_publish(monkeypatch, session_manager, received_count=received_count)
 
-    session_id = _run(session_manager, graph)
+    session_id = _run(session_manager, graph, django_capture_on_commit_callbacks)
 
     assert Session.objects.get(pk=session_id).status == expected_status

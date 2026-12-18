@@ -1,19 +1,21 @@
 """In-RAM record of every execution the sandbox has accepted and not yet forgotten.
 
-Holds execution ids, states, timestamps and the result-routing hints a failure result
-needs -- never a job payload, so nothing here can leak code, secrets or credentials. It
-answers the status endpoint, rejects a second submission of a known id, feeds admission
-control (how many executions are in flight, how many are held, how fast the queue
-drains) and releases the assignments of worker runs that are gone. What the manager
-knows about the worker itself (boot ids, contact, parked polls) lives in
-``worker_contact.py``; this module only remembers which run each job was handed to.
+Holds execution ids, states, timestamps, the opaque scope each execution was submitted
+under and the result-routing hints a failure result needs -- never a job payload, so
+nothing here can leak code, secrets or credentials. It answers the status endpoint,
+rejects a second submission of a known id, feeds admission control (how many executions
+are in flight, how many one scope has accepted, how many are held, how fast the queue
+drains), tells the job queue which scope a job belongs to and releases the assignments
+of worker runs that are gone. What the manager knows about the worker itself (boot ids,
+contact, parked polls) lives in ``worker_contact.py``; this module only remembers which
+run each job was handed to.
 Lives only in memory: a restart forgets everything, and a producer asking about a
 forgotten id gets a 404 and fails fast instead of waiting.
 """
 
 import time
-from collections import deque
-from collections.abc import Callable
+from collections import Counter, deque
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -76,6 +78,9 @@ class ExecutionRegistry:
         # Handed to a worker. Producers still see QUEUED; the distinction exists so a
         # vanished worker's jobs can be failed instead of waiting forever.
         self._assigned: dict[str, _Assignment] = {}
+        # Execution id -> the scope it was submitted under, for every accepted id that
+        # had one, until it finishes or is forgotten. An unscoped execution has no entry.
+        self._scopes: dict[str, str] = {}
         # Execution id -> moment its tombstone expires. Every tombstone lives equally
         # long, so insertion order is expiry order and eviction only looks at the front.
         self._done: dict[str, float] = {}
@@ -119,11 +124,19 @@ class ExecutionRegistry:
         """True while the submission that claimed the id has not been held or queued yet."""
         return execution_id in self._reserved
 
-    def reserve(self, execution_id: str) -> bool:
-        """Claim the id for a new submission; False when it is already known, DONE included."""
+    def reserve(self, execution_id: str, *, scope: str | None = None) -> bool:
+        """Claim the id for a new submission; False when it is already known, DONE included.
+
+        Args:
+            scope: The organization the submission belongs to, as the producer sent it.
+                Kept until the execution finishes or is forgotten, so it counts toward
+                `accepted_count_in_scope` in every state before DONE.
+        """
         if self.status(execution_id) is not None:
             return False
         self._reserved.add(execution_id)
+        if scope is not None:
+            self._scopes[execution_id] = scope
         return True
 
     def mark_held(self, execution_id: str) -> None:
@@ -248,6 +261,7 @@ class ExecutionRegistry:
         self._held.discard(execution_id)
         self._queued.discard(execution_id)
         self._assigned.pop(execution_id, None)
+        self._scopes.pop(execution_id, None)
         self._done.pop(execution_id, None)
         if not self._queued and not self._assigned and self._idle_since is None:
             self._idle_since = self._clock()
@@ -284,10 +298,53 @@ class ExecutionRegistry:
         )
         return self.active_count - 1 if is_active else self.active_count
 
+    def scope_of(self, execution_id: str) -> str | None:
+        """The scope the execution was submitted under; None when it had none or is not known."""
+        return self._scopes.get(execution_id)
+
+    def accepted_count_in_scope(self, scope: str, *, excluding: str) -> int:
+        """Executions of `scope` not yet DONE -- reserved, held, queued or running --
+        leaving out the caller's own.
+
+        Held executions count too: a released held job joins the queue without being
+        judged again, so leaving them out would let one scope exceed its share by every
+        job it parks on a venv that is still building.
+
+        Counted afresh from the state sets on each call rather than kept as a running
+        total, so no exit path can leave it out of step: an execution stops counting
+        the moment it leaves them, whichever way it leaves. The sets stay within the
+        in-flight cap plus the held cap, so the walk is short.
+        """
+        return sum(
+            1
+            for execution_id in self._accepted_ids()
+            if execution_id != excluding and self._scopes.get(execution_id) == scope
+        )
+
+    def waiting_counts_by_scope(self) -> Counter[str | None]:
+        """Executions in the queued state, per scope (None for the unscoped).
+
+        Besides jobs waiting for a worker, this includes settled or released executions
+        still awaiting `finish`; those are few and short-lived, so intake's jobs-ahead
+        estimate tolerates them.
+        """
+        return Counter(self._scopes.get(execution_id) for execution_id in self._queued)
+
+    def _accepted_ids(self) -> Iterator[str]:
+        yield from self._reserved
+        yield from self._held
+        yield from self._queued
+        yield from self._assigned
+
     @property
     def held_count(self) -> int:
         """Executions waiting for their venv to finish building."""
         return len(self._held)
+
+    @property
+    def assigned_count(self) -> int:
+        """Executions handed to a worker and not settled: the ones running."""
+        return len(self._assigned)
 
     @property
     def queued_count(self) -> int:

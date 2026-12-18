@@ -327,7 +327,7 @@ $page-row-actions-gap: 8px;
 // Two 28px icon buttons and the gap between them: an editable row's reset and edit buttons, an additional row's edit
 // and delete buttons. Every row of a section that can show them reserves it, so the keys line up in one column
 // there; a section where no row can have buttons keeps no room for them.
-$page-row-actions-width: 2 * 28px + $page-row-actions-gap;
+$page-row-actions-width: calc(2 * var(--control-height-sm) + #{$page-row-actions-gap});
 // The section header keeps 16px below it; this tops it up so the first group starts 24px under the description.
 $page-top-offset: 8px;
 // Inside a row's background, as the rows of the editor's popover keep their text off its edge.
@@ -378,7 +378,6 @@ $page-row-padding-inline: 12px;
 
     // Drawn as a key cap, as the page's other reset buttons.
     .shortcuts__reset-key ::ng-deep .activate-btn {
-        border-radius: var(--radius-lg);
         @include settings.key-cap-button;
     }
 

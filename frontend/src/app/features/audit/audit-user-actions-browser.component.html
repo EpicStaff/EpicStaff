@@ -41,6 +41,7 @@
                 <app-action-dropdown-button
                     *appHasPermission="[ResourceCode.UserAudit, ActionCode.Export]"
                     [label]="exportLabel()"
+                    mod="small"
                     [buttonWidth]="null"
                     [items]="exportItems"
                     [loading]="exportingFormat() !== null"

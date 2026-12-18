@@ -176,7 +176,14 @@ class TestSurfaceKnowledgeWarningService:
 @pytest.mark.django_db
 class TestSessionWarningPersistence:
     def test_run_session_persists_persistent_variable_and_surface_warnings_together(
-        self, default_org, graph, task_node, surface, collection, mocker
+        self,
+        default_org,
+        graph,
+        task_node,
+        surface,
+        collection,
+        mocker,
+        django_capture_on_commit_callbacks,
     ):
         SurfaceKnowledge.objects.create(surface=surface, collection=collection)
         task_node.surface_list.set([surface])
@@ -192,12 +199,13 @@ class TestSessionWarningPersistence:
             ),
         )
 
-        session_id = sm.run_session(
-            graph_id=graph.id,
-            variables={},
-            user=None,
-            trigger=TriggerSpec.manual(),
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            session_id = sm.run_session(
+                graph_id=graph.id,
+                variables={},
+                user=None,
+                trigger=TriggerSpec.manual(),
+            )
 
         warning_row = SessionWarningMessage.objects.get(session_id=session_id)
         assert _without_reason(warning_row.messages) == [

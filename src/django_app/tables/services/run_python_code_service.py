@@ -150,7 +150,8 @@ class RunPythonCodeService(metaclass=SingletonMeta):
                 use_storage=use_storage,
                 storage_org_prefix=storage_org_prefix,
                 storage_allowed_paths=storage_allowed_paths,
-                org_id=organization_id if use_storage else None,
+                # Always set: the sandbox counts the run against this organization.
+                org_id=organization_id,
                 secrets=secrets,
                 storage_credentials=storage_credentials,
                 execution_timeout=python_code.execution_timeout,

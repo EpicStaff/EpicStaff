@@ -20,11 +20,3 @@
 }
 
 @include mixins.field-isolated-spacing;
-
-.btn-primary {
-    @include mixins.primary-button;
-}
-
-.btn-secondary {
-    @include mixins.secondary-button;
-}

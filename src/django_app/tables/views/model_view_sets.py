@@ -1886,7 +1886,7 @@ class ClassificationDecisionTableNodeModelViewSet(
     rbac_action_map = {
         **CONTENT_FOLLOWS_ROOT_ACTION_MAP,
         "export_jobs": Permission.EXPORT,
-        "explain": Permission.READ,
+        "explain": Permission.UPDATE,
         "explanations": Permission.UPDATE,
     }
     org_filter_path = "graph__org_id"
@@ -1945,11 +1945,17 @@ class ClassificationDecisionTableNodeModelViewSet(
             "body, not the database, so unsaved panel edits are explained as shown."
         ),
     )
-    # Flows READ and no throttle, by design: the LLM spend of this action waits for the
+    # Flows UPDATE and no throttle, by design: the LLM spend of this action waits for the
     # org-wide LLM budget. See `FlowAssistantSendMessageView` in flow_assistant_views.py.
     @action(detail=True, methods=["post"], url_path="explain")
     @reads_only
     def explain(self, request, pk=None):
+        assert_org_permission(
+            user=request.user,
+            org_id=self.get_active_org_id(),
+            resource_type=ResourceType.LLM_CONFIGS,
+            action=Permission.READ,
+        )
         serializer = CdtExplainRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data

@@ -236,10 +236,11 @@
             border-right: 1px solid var(--color-divider-subtle);
         }
 
+        // 4px either side: a 36px column holds one 28px action button, a 68px column two of them.
         &--action {
             width: 36px;
             min-width: 36px;
-            padding: 0 6px;
+            padding: 0 4px;
             text-align: center;
             position: sticky;
             right: 0;
@@ -323,8 +324,8 @@
     }
 
     &__navigate-btn {
-        width: 24px;
-        height: 24px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -332,7 +333,7 @@
         border: 1px solid var(--accent-color);
         color: var(--accent-color);
         cursor: pointer;
-        border-radius: 6px;
+        border-radius: var(--radius-sm);
         padding: 0;
         transition: background-color 0.15s ease;
 
@@ -391,8 +392,8 @@
     }
 
     &__remove-btn {
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -400,7 +401,7 @@
         border: none;
         color: var(--color-text-secondary, rgba(255, 255, 255, 0.4));
         cursor: pointer;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         padding: 0;
         transition:
             color 0.15s ease,

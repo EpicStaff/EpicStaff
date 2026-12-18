@@ -135,11 +135,13 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
     function mount(
         data: CdtDecisionTreeInput,
         nodeExplanations: CdtExplanations = {},
-        options: { isPreview?: boolean } = {}
+        options: { isPreview?: boolean; canReadLlmConfigs?: boolean } = {}
     ): void {
         TestBed.resetTestingModule();
         localStorage.clear();
         explainApi = { explain: vi.fn() };
+
+        const canReadLlmConfigs = options.canReadLlmConfigs ?? true;
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(),
@@ -151,7 +153,7 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
                 },
                 { provide: CdtExplainApiService, useValue: explainApi },
                 { provide: FLOW_EDITOR_PREVIEW, useValue: options.isPreview ?? false },
-                { provide: PermissionsService, useValue: { can: () => !data.readOnly } },
+                { provide: PermissionsService, useValue: { can: () => canReadLlmConfigs } },
             ],
         });
         TestBed.overrideComponent(CdtDecisionTreeDialogComponent, {
@@ -248,6 +250,25 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
             expect(host.querySelector('.cdt-tree__explain-all')).toBeNull();
             expect(detail()?.querySelector('.cdt-tree-detail__explain')).toBeNull();
             expect(detailText()).toBe('Bins spam');
+        });
+    });
+
+    // Explain mirrors the endpoint's own policy: it needs Flows:Update (the editor is
+    // not read-only) and LLM_CONFIGS:Read (the organization's model configurations
+    // are the ones the server runs on). Missing either hides the Explain controls.
+    describe('Explain gating', () => {
+        it('hides the Explain group when the caller has no LLM_CONFIGS:Read permission', () => {
+            mount(input(), {}, { canReadLlmConfigs: false });
+
+            expect(host.querySelector('.cdt-tree__explain-all')).toBeNull();
+        });
+
+        it('hides the Explain button in the detail window too when LLM_CONFIGS:Read is missing', () => {
+            mount(input(), {}, { canReadLlmConfigs: false });
+
+            openBlock('Spam');
+
+            expect(detail()?.querySelector('.cdt-tree-detail__explain')).toBeNull();
         });
     });
 
