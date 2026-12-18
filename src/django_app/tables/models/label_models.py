@@ -4,6 +4,10 @@ from rbac.models.org_scoped import OrgScopedModel
 
 from .base_models import MetadataMixin
 
+# Most levels a label tree may have, a top-level label being the first. Every path is
+# built in memory, so unlimited nesting would let one tree cost the square of its depth.
+MAX_LABEL_DEPTH = 10
+
 
 class Label(OrgScopedModel, MetadataMixin):
     class Scope(models.TextChoices):
@@ -52,7 +56,8 @@ class Label(OrgScopedModel, MetadataMixin):
         `__str__` and the serializer's `full_path` field, so it fires on
         every list/retrieve of any label. If a cycle is detected mid-walk,
         the walk stops and returns the partial path built so far instead of
-        looping or raising.
+        looping or raising. A tree stored before `MAX_LABEL_DEPTH` existed may
+        be deeper: only its last levels are shown, after a "…".
         """
         parts = [self.name]
         visited = {self.pk}
@@ -64,6 +69,9 @@ class Label(OrgScopedModel, MetadataMixin):
                     self.pk,
                     current.pk,
                 )
+                break
+            if len(parts) == MAX_LABEL_DEPTH:
+                parts.append("…")
                 break
             visited.add(current.pk)
             parts.append(current.name)

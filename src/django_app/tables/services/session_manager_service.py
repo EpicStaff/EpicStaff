@@ -24,6 +24,7 @@ from src.shared.models import (
 )
 from src.shared.retention import DataType
 from tables.constants.variables_constants import DOMAIN_VARIABLES_KEY
+from tables.enums import SessionWarningType
 from tables.exceptions import (
     GraphEntryPointException,
     SubflowEntryPointException,
@@ -461,11 +462,17 @@ class SessionManagerService(metaclass=SingletonMeta):
             except Exception as exc:  # a callback failure must never mask the session error
                 logger.error("Session {} callback enqueue failed: {}", session.pk, exc)
 
+        run_warnings = list(run_vars.warnings)
+        if storage_accounts.default_failure:
+            run_warnings.append(
+                f"{SessionWarningType.AGENT_TOOLS_WITHOUT_STORAGE.value} "
+                f"{storage_accounts.default_failure}"
+            )
         self._save_warnings(
             session=session,
             graph=graph,
             subflow_ids=[subflow.id for subflow in session_data.unique_subgraph_list],
-            run_warnings=run_vars.warnings,
+            run_warnings=run_warnings,
         )
         return session.pk
 

@@ -66,10 +66,8 @@ def main(
     """
     try:
         image_data = image_source(image_path_url)
-    except (ValueError, FileNotFoundError, PermissionError, RuntimeError) as error:
+    except (ValueError, OSError, RuntimeError) as error:
         return f"An error occurred: {error}"
-    except OSError:
-        return "An error occurred: this run has no access to file storage."
 
     try:
         client = OpenAI(api_key=require_setting(globals(), "openai_api_key"))

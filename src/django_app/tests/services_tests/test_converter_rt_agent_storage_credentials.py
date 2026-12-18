@@ -71,7 +71,7 @@ def chat(org, surface):
 def _allow_tools(surface, count: int) -> None:
     for index in range(count):
         tool = PythonCodeTool.objects.create(
-            name=f"tool-{index}", description="",
+            name=f"tool-{index}", description="", org=surface.org,
             python_code=PythonCode.objects.create(code="def main(**kw): return kw"),
         )
         SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode=ToolMode.ALLOW)
@@ -119,3 +119,27 @@ def test_one_account_per_chat_only_when_a_tool_can_use_the_granted_files(
     (account,) = gateway.created
     # Scoped to what the surface grants, under the org's own prefix.
     assert f"/org_{org.id}/reports/report.txt" in json.dumps(account["policy"])
+
+
+@pytest.mark.django_db
+def test_a_chat_whose_account_cannot_be_minted_starts_with_its_tools_without_storage(
+    gateway, org, surface, chat, monkeypatch
+):
+    _allow_tools(surface, 1)
+    grant = StorageFile.objects.create(org=org, name="report.txt", path="reports/report.txt")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=grant, can_view="allow")
+
+    async def refuse(**kwargs):
+        raise ConnectionError("storage is down")
+
+    monkeypatch.setattr(gateway, "create_service_account", refuse)
+
+    chat_data = RealtimeChatConverter(ConverterService()).convert(chat)
+
+    assert chat_data.storage_credentials is None
+    (tool,) = chat_data.tools
+    code = tool.data.python_code
+    assert (code.use_storage, code.storage_allowed_paths, code.storage_org_prefix) == (
+        False, None, None,
+    )
+    assert not TemporaryStorageAccount.objects.exists()

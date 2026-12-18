@@ -6,7 +6,7 @@ from ai_models.utils.litellm_model_info import realtime_model_prices
 from django.core.exceptions import ValidationError
 from loguru import logger
 from src.shared.models import PythonCodeToolData, RealtimeAgentChatData
-from storage_credentials.exceptions import StorageCredentialError, TemporaryCredentialIssueError
+from storage_credentials.exceptions import StorageCredentialError
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.services.converter_service import ConverterService
 
@@ -37,11 +37,11 @@ class RealtimeChatConverter:
         """Build the session data the `realtime` service runs the chat on.
 
         Mints temporary storage credentials when a tool of the agent uses storage and the
-        agent has files attached.
+        agent has files attached. When they can't be minted, the chat starts with its tools
+        running without storage.
 
         Raises:
             ValidationError: The chat's snapshot has no provider config with an API key.
-            TemporaryCredentialIssueError: The storage credentials could not be minted.
         """
         ad = rt_agent_chat.rt_agent_definition.agent_definition.fill_with_defaults()
         llm_config = ad.resolve_llm_config(
@@ -156,30 +156,31 @@ class RealtimeChatConverter:
 
         # A tool has storage only when the surface grants it files (see
         # `_tool_storage_allowed_paths`), so the union of its paths decides the account.
-        try:
-            union_allowed_paths = set()
-            for tool in surface_resolution.tools:
-                tool_data = tool.data
-                if isinstance(tool_data, PythonCodeToolData) and tool_data.python_code.use_storage:
-                    union_allowed_paths.update(tool_data.python_code.storage_allowed_paths)
-
-            if union_allowed_paths:
+        storage_code = [
+            tool.data.python_code
+            for tool in rt_agent_chat_data.tools
+            if isinstance(tool.data, PythonCodeToolData) and tool.data.python_code.use_storage
+        ]
+        if storage_code:
+            try:
                 rt_agent_chat_data.storage_credentials = (
                     session_credential_service.issue_for_realtime_chat(
                         realtime_agent_chat=rt_agent_chat,
-                        storage_allowed_paths=list(union_allowed_paths),
+                        storage_allowed_paths=sorted(
+                            {path for code in storage_code for path in code.storage_allowed_paths}
+                        ),
                         org_id=ad.org_id,
                     )
                 )
-        except StorageCredentialError:
-            # Already a coded storage error, such as a missing org credential.
-            raise
-        except Exception as error:
-            logger.exception(
-                "Failed to mint temporary storage credentials for realtime chat {}: {}",
-                rt_agent_chat.id,
-                error,
-            )
-            raise TemporaryCredentialIssueError() from error
+            except StorageCredentialError as error:
+                # Whether a tool touches files is unknown here: only one that does fails,
+                # in its own storage call.
+                logger.warning(
+                    "Realtime chat {} starts with its tools without storage: {}",
+                    rt_agent_chat.id,
+                    error,
+                )
+                for code in storage_code:
+                    code.drop_storage()
 
         return rt_agent_chat_data

@@ -11,6 +11,9 @@ def _restore_flat_agent_labels(apps, schema_editor):
     Label = apps.get_model("tables", "Label")
     Label.objects.filter(scope="surface").delete()
     Label.objects.filter(scope="agent", parent__isnull=False).update(parent=None)
+    # The delete and the update queue deferred FK checks on tables_label; Postgres refuses
+    # the ALTER TABLE operations reversed after this one while they are pending.
+    schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
 
 
 class Migration(migrations.Migration):

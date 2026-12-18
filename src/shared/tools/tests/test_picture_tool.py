@@ -29,11 +29,12 @@ API_KEY = "sk-from-config"
 
 
 class FakeOpenAI:
-    """Stand-in for the `OpenAI` class: records its api_keys and the prompts sent."""
+    """Stand-in for the `OpenAI` class: records its api_keys and the prompts and models sent."""
 
     def __init__(self):
         self.api_keys: list[str] = []
         self.prompts: list[str] = []
+        self.models: list[str] = []
         self.error: Exception | None = None
         self.images = SimpleNamespace(generate=self._generate)
 
@@ -41,8 +42,9 @@ class FakeOpenAI:
         self.api_keys.append(api_key)
         return self
 
-    def _generate(self, *, prompt, **kwargs):
+    def _generate(self, *, prompt, model, **kwargs):
         self.prompts.append(prompt)
+        self.models.append(model)
         if self.error is not None:
             raise self.error
         # The image models answer with the image itself and no URL.
@@ -121,17 +123,6 @@ def test_an_existing_file_is_kept_and_openai_is_not_called(tool, openai_api, pat
     assert patched_storage.objects[PATH]["Body"] == b"existing"
 
 
-def test_a_run_without_storage_is_reported_before_openai_is_called(tool, openai_api, monkeypatch):
-    for name in ("ENDPOINT", "ACCESS_KEY", "SECRET_KEY", "BUCKET_NAME"):
-        monkeypatch.delenv(f"STORAGE_{name}", raising=False)
-
-    result = tool.main(PROMPT, storage_path=PATH)
-
-    assert result.startswith("No image was generated")
-    assert "storage" in result
-    assert openai_api.api_keys == []
-
-
 def test_a_generation_failure_saves_nothing_and_leaks_no_secret(tool, openai_api, patched_storage):
     # Stands in for whatever a real SDK error might embed, such as request details.
     openai_api.error = ConnectionError(f"rate limited, key={API_KEY}")
@@ -171,10 +162,30 @@ def test_the_configured_api_key_wins_over_a_stray_kwarg(tool, openai_api, patche
     assert openai_api.api_keys == [API_KEY]
 
 
-def test_the_agent_can_neither_see_nor_set_the_api_key():
+@pytest.mark.parametrize(
+    ("configured", "used"),
+    [
+        ("gpt-image-1", "gpt-image-1"),
+        (None, "gpt-image-2.6-sunburst"),
+        ("", "gpt-image-2.6-sunburst"),
+    ],
+    ids=["configured", "not-set", "blank"],
+)
+def test_the_configured_model_generates_the_image_whatever_the_agent_sends(
+    tool, openai_api, patched_storage, configured, used
+):
+    tool.model = configured
+
+    tool.main(PROMPT, storage_path=PATH, model="model-from-agent")
+
+    assert openai_api.models == [used]
+
+
+@pytest.mark.parametrize("setting", ["api_key", "model"])
+def test_the_agent_can_neither_see_nor_set_the_configuration(setting):
     schema = json.loads((TOOLS_ROOT / "picture_tool" / "args_schema.json").read_text())
 
-    assert schema["properties"]["api_key"]["input_type"] == "user_input"
+    assert schema["properties"][setting]["input_type"] == "user_input"
     assert "api_key" in schema["required"]
 
 

@@ -5,6 +5,8 @@ gets a surface-scope label with the group's name, metadata and author; a group t
 surfaces used is deleted, one an agent also used stays. Backward: each agent and shared
 surface gets its lowest-id label back as its group, a surface label mapped to the
 top-level agent label of the same name (reused when it exists, created when missing).
+Reversed further, past tables 0321, surface labels are deleted and nested agent labels
+move to the top level.
 """
 
 from datetime import UTC, datetime
@@ -17,6 +19,7 @@ from django.db.migrations.executor import MigrationExecutor
 # target names it too: the historical models must match the columns the database has.
 PARALLEL_BRANCH = ("agents", "0025_remove_agentdefinition_prompt_caching_enabled")
 BEFORE = [("agents", "0024_agentdefinition_surface_labels"), PARALLEL_BRANCH]
+BEFORE_SURFACE_LABELS = [("tables", "0320_remove_pythoncodetool_use_storage"), PARALLEL_BRANCH]
 AFTER = [("agents", "0025_move_groups_to_labels"), PARALLEL_BRANCH]
 BINNED_AT = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 
@@ -28,10 +31,12 @@ def _migrate(targets):
 
 def _migrate_to_leaves():
     # The test rows are flushed anyway; dropping their label links first lets the
-    # suite's database upgrade again even when a test left it at 0024.
+    # suite's database upgrade again even when a test left it at 0024. A test that failed
+    # before 0024 has no such tables.
+    link_tables = {"agents_agentdefinition_labels", "agents_surface_labels"}
     with connection.cursor() as cursor:
-        cursor.execute("DELETE FROM agents_agentdefinition_labels")
-        cursor.execute("DELETE FROM agents_surface_labels")
+        for table in link_tables & set(connection.introspection.table_names(cursor)):
+            cursor.execute(f"DELETE FROM {table}")
     executor = MigrationExecutor(connection)
     executor.migrate(executor.loader.graph.leaf_nodes())
 
@@ -96,7 +101,9 @@ def test_reverse_gives_back_the_lowest_id_label_as_group_and_migrates_forward_ag
         org = new_apps.get_model("rbac", "Organization").objects.create(name="Labels Org")
         label = new_apps.get_model("tables", "Label")
         first_agent_label = label.objects.create(org=org, scope="agent", name="Sales")
-        second_agent_label = label.objects.create(org=org, scope="agent", name="Support")
+        second_agent_label = label.objects.create(
+            org=org, scope="agent", name="Support", parent=first_agent_label
+        )
         existing_surface_label = label.objects.create(org=org, scope="surface", name="Sales")
         new_surface_label = label.objects.create(org=org, scope="surface", name="Playbooks")
         agent = new_apps.get_model("agents", "AgentDefinition").objects.create(
@@ -121,6 +128,15 @@ def test_reverse_gives_back_the_lowest_id_label_as_group_and_migrates_forward_ag
         playbooks_group = old_label.objects.get(org_id=org.pk, scope="agent", name="Playbooks")
         assert old_surfaces.get(pk=playbook_surface.pk).group_id == playbooks_group.pk
         assert old_label.objects.filter(org_id=org.pk, scope="agent").count() == 3
+
+        flat_label = _migrate(BEFORE_SURFACE_LABELS).get_model("tables", "Label")
+        assert set(
+            flat_label.objects.filter(org_id=org.pk).values_list("scope", "name", "parent_id")
+        ) == {
+            ("agent", "Sales", None),
+            ("agent", "Support", None),
+            ("agent", "Playbooks", None),
+        }
 
         upgraded_apps = _migrate(AFTER)
         upgraded_agent = upgraded_apps.get_model("agents", "AgentDefinition").objects.get(

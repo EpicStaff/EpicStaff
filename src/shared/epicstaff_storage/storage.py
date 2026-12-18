@@ -53,6 +53,14 @@ _REQUIRED_ACTIONS: dict[str, tuple[str, ...]] = {
     "move": ("delete", "read"),
 }
 
+# Shown to the agent or the user of any code that calls storage in a run without it: an
+# agent's tool, a flow node, a test run.
+_NO_STORAGE_ACCESS_MESSAGE = (
+    "Access denied: this run has no access to file storage. For an agent's tool, the files "
+    "must be allowed by the agent's surface and, in a flow, also be attached to the flow. "
+    "If they already are, storage access could not be set up for this run."
+)
+
 # Operations whose path is created or overwritten, so an executable name is refused.
 _WRITE_TARGET_OPERATIONS = frozenset({"write", "write_bytes", "copy_dst", "move_dst"})
 
@@ -238,9 +246,8 @@ class EpicStaffStorage:
             "STORAGE_SECRET_KEY": os.environ.get("STORAGE_SECRET_KEY"),
             "STORAGE_BUCKET_NAME": os.environ.get("STORAGE_BUCKET_NAME"),
         }
-        missing = [name for name, value in required_vars.items() if not value]
-        if missing:
-            raise OSError(f"Missing required environment variables: {', '.join(missing)}")
+        if not all(required_vars.values()):
+            raise StoragePermissionError(_NO_STORAGE_ACCESS_MESSAGE)
 
         import boto3  # type: ignore[import-untyped]
 

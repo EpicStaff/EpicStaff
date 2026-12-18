@@ -37,6 +37,11 @@ MAX_REUSE_CANDIDATES = 50
 MAX_BORROWED_SURFACE_COPIES = 500
 MAX_BORROWED_SURFACE_COPY_BYTES = 5 * 1024 * 1024
 
+# Most Label entries one file may carry. Each is a small row but costs several queries, and
+# the file they come in may be a tools import of any size. An organization labels its items
+# with tens of labels, so this leaves real exports far below it.
+MAX_IMPORTED_LABELS = 1000
+
 # Import-time only, never written to a file: the Surface entries an
 # AgentDefinition entry owns, attached by nest_owned_surface_entries.
 OWNED_SURFACE_ENTRIES_KEY = "owned_surface_entries"

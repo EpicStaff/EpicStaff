@@ -14,6 +14,12 @@
       "type": "string",
       "description": "OpenAI API key used to generate the image. Set this in the tool configuration, not by the agent — the agent never sees or sets this value.",
       "input_type": "user_input"
+    },
+    "model": {
+      "type": "string",
+      "description": "OpenAI image model that generates the image. Set this in the tool configuration, not by the agent.",
+      "default": "gpt-image-2.6-sunburst",
+      "input_type": "user_input"
     }
   },
   "required": ["prompt", "storage_path", "api_key"]

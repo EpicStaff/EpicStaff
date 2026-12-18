@@ -4,6 +4,10 @@ from django.db import migrations
 
 
 class Migration(migrations.Migration):
+    """Drop `PythonCodeTool.use_storage`: a tool's storage now follows from its granted files.
+
+    Reversing adds the column back with its default; which tools had it on is not restored.
+    """
 
     dependencies = [
         ('tables', '0319_organization_spend'),

@@ -59,11 +59,13 @@ class StorageGrantDemand:
         has_ungranted: Whether some storage-using code has no grant (the python tools of
             agent and task nodes), and so runs with the default account.
         ungranted_paths: The allowed paths of that code; empty without it.
+        ungranted_code: That code itself, the session's own objects and not copies.
     """
 
     accounts: dict[str, tuple[StorageGrant, frozenset[str]]] = field(default_factory=dict)
     has_ungranted: bool = False
     ungranted_paths: frozenset[str] = frozenset()
+    ungranted_code: tuple[StorageScopedData, ...] = ()
 
 
 def collect_storage_grant_demand(session_data: SessionData) -> StorageGrantDemand:
@@ -82,6 +84,7 @@ def collect_storage_grant_demand(session_data: SessionData) -> StorageGrantDeman
         },
         has_ungranted=collector.has_ungranted,
         ungranted_paths=frozenset(collector.ungranted_paths),
+        ungranted_code=tuple(collector.ungranted_code),
     )
 
 
@@ -103,6 +106,7 @@ class _StorageDemandWalker:
         self.accounts: dict[str, tuple[StorageGrant, set[str]]] = {}
         self.has_ungranted = False
         self.ungranted_paths: set[str] = set()
+        self.ungranted_code: list[StorageScopedData] = []
 
     def visit_graph(self, graph: GraphData) -> None:
         """Traverse all node lists in a graph."""
@@ -167,6 +171,7 @@ class _StorageDemandWalker:
         if effective_grant is None:
             self.has_ungranted = True
             self.ungranted_paths.update(node_paths)
+            self.ungranted_code.append(node)
         else:
             _, paths = self.accounts.setdefault(
                 storage_account_key(effective_grant, graph_id), (effective_grant, set())

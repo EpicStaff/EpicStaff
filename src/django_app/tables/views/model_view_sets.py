@@ -131,7 +131,7 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.label_models import Label
+from tables.models.label_models import MAX_LABEL_DEPTH, Label
 from tables.models.llm_models import SystemOneConfig
 from tables.models.python_models import linked_secrets_prefetch
 from tables.models.webhook_models import (
@@ -1797,6 +1797,10 @@ class BaseLabelViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
                 visited.add(current_id)
                 row = id_to_row.get(current_id)
                 if row is None:
+                    break
+                if len(parts) == MAX_LABEL_DEPTH:
+                    # Deeper than now allowed: cut as `Label.full_path` does.
+                    parts.append("…")
                     break
                 parts.append(row["name"])
                 current_id = row["parent_id"]

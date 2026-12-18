@@ -17,7 +17,8 @@ from agents.models import AgentDefinition, Surface
 from tables.import_export.constants import IMPORT_VERSION, OWNED_SURFACE_ENTRIES_KEY
 from tables.import_export.enums import EntityType
 from tables.import_export.preparation import prepare_import_data
-from tables.models import Graph
+from tables.models import Graph, StartNode
+from tables.models.label_models import Label
 from tools.models import McpTool, PythonCodeTool
 
 
@@ -509,3 +510,110 @@ def test_labels_that_are_not_a_list_of_ids_are_refused_and_nothing_is_written(
     assert "labels" in error["detail"]
     for model in (AgentDefinition, Surface, PythonCodeTool, McpTool, Graph):
         assert not model.objects.filter(org=acme).exists(), model
+
+
+def _label_entry(**overrides):
+    entry = {"id": 1, "name": "Sales", "scope": "flow", "parent": None, "metadata": {}}
+    return {**entry, **overrides}
+
+
+def _import_labels(client_as, user, org, labels, *, partial=False):
+    """Import a file holding `labels` and a flow, or a node when `partial`."""
+    data = {"version": IMPORT_VERSION, EntityType.LABEL: labels}
+    if partial:
+        target = Graph.objects.create(name="Target", org=org)
+        StartNode.objects.create(graph=target, variables={})
+        url = reverse("graphs-partial-import", args=[target.id])
+        data[EntityType.PYTHON_NODE] = [
+            {
+                "id": 1,
+                "node_type": "PythonNode",
+                "node_name": "node",
+                "node_number": 1,
+                "input_map": {},
+                "output_variable_path": None,
+                "metadata": {},
+                "python_code": _python_tool()["python_code"],
+            }
+        ]
+    else:
+        url = reverse("graphs-import-entity")
+        data["main_entity"] = EntityType.GRAPH
+        data[EntityType.GRAPH] = [
+            {"id": 20, "name": "flow", "metadata": {}, "nodes": [], "labels": []}
+        ]
+    return client_as(user).post(
+        url,
+        {"file": data_to_json_file(data=data, filename="export.json")},
+        format="multipart",
+        HTTP_X_ORGANIZATION_ID=str(org.id),
+    )
+
+
+def _nested_labels(count):
+    return [
+        _label_entry(id=level, name=f"L{level}", parent=level - 1 or None)
+        for level in range(1, count + 1)
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("partial", [False, True], ids=["full", "partial"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("scope", ["flow"]),
+        ("scope", {"a": 1}),
+        ("parent", [1]),
+        ("parent", {"a": 1}),
+        ("name", None),
+        ("name", ["Sales"]),
+        ("name", " "),
+        ("name", "x" * 101),
+        ("name", "nul\u0000x"),
+        ("id", None),
+        ("id", [1]),
+    ],
+    ids=lambda value: value if value in ("scope", "parent", "name", "id") else repr(value)[:12],
+)
+def test_a_malformed_label_is_refused_and_nothing_is_written(
+    client_as, admin_acme, acme, partial, field, value
+):
+    response = _import_labels(
+        client_as, admin_acme, acme, [_label_entry(**{field: value})], partial=partial
+    )
+
+    assert response.status_code == 400, response.content
+    details = [error["detail"] for error in response.json()["errors"]]
+    assert any("Label" in detail and f"{field} must" in detail for detail in details), details
+    assert not Label.objects.filter(org=acme).exists()
+    assert not Graph.objects.filter(org=acme, name="flow").exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("partial", [False, True], ids=["full", "partial"])
+def test_labels_nested_ten_levels_deep_are_imported(client_as, admin_acme, acme, partial):
+    response = _import_labels(client_as, admin_acme, acme, _nested_labels(10), partial=partial)
+
+    assert response.status_code == 200, response.content
+    deepest = Label.objects.get(org=acme, name="L10")
+    assert deepest.full_path == "L1/L2/L3/L4/L5/L6/L7/L8/L9/L10"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "labels",
+    [
+        _nested_labels(11),
+        [_label_entry(id=number, name=f"L{number}") for number in range(1, 1002)],
+    ],
+    ids=["eleven-levels", "1001-labels"],
+)
+def test_too_deep_or_too_many_labels_are_refused_and_nothing_is_written(
+    client_as, admin_acme, acme, labels
+):
+    response = _import_labels(client_as, admin_acme, acme, labels)
+
+    assert response.status_code == 400, response.content
+    assert not Label.objects.filter(org=acme).exists()
+    assert not Graph.objects.filter(org=acme).exists()
