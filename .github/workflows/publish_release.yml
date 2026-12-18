@@ -90,8 +90,9 @@ jobs:
           python -m pip install --require-hashes -r "$RUNNER_TEMP/ruamel-yaml.txt"
 
       # The release carries the bundle epicstaff-<tag>.tar.gz, a standalone install: the
-      # digest-pinned compose file, every file it bind-mounts, the envtool kit and
-      # INSTALL.md (see build_release_bundle.py). docker-compose.yaml and .env.example
+      # digest-pinned compose file, every file it bind-mounts, the envtool kit,
+      # INSTALL.md with its guides and images.txt (see build_release_bundle.py).
+      # docker-compose.yaml and .env.example
       # are also uploaded on their own, for checking image digests without the bundle.
       - name: Prepare release-archives dir
         shell: bash
