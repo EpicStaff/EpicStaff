@@ -1,9 +1,10 @@
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { CreateLabelRequest, LabelDto, PatchLabelRequest } from '@shared/models';
+import { ActionCode, CreateLabelRequest, LabelDto, PatchLabelRequest, ResourceCode } from '@shared/models';
 import { LabelsApi } from '@shared/services';
 import { map, Observable } from 'rxjs';
 
+import { withPermission } from '../../../core/http/permission-context';
 import { ApiGetRequest } from '../../../core/models/api-request.model';
 import { ConfigService } from '../../../services/config';
 
@@ -11,6 +12,8 @@ import { ConfigService } from '../../../services/config';
 @Injectable()
 abstract class LabelTreeApi implements LabelsApi {
     protected abstract readonly path: string;
+    /** What the labels go on; reading them takes Read on it. */
+    protected abstract readonly resource: ResourceCode;
 
     private readonly http = inject(HttpClient);
     private readonly configService = inject(ConfigService);
@@ -21,7 +24,15 @@ abstract class LabelTreeApi implements LabelsApi {
     }
 
     getLabels(): Observable<LabelDto[]> {
-        return this.http.get<ApiGetRequest<LabelDto>>(this.baseUrl).pipe(map((response) => response.results));
+        const context = withPermission<ApiGetRequest<LabelDto>>(this.resource, ActionCode.Read, {
+            count: 0,
+            next: null,
+            previous: null,
+            results: [],
+        });
+        return this.http
+            .get<ApiGetRequest<LabelDto>>(this.baseUrl, { context })
+            .pipe(map((response) => response.results));
     }
 
     createLabel(body: CreateLabelRequest): Observable<LabelDto> {
@@ -41,10 +52,12 @@ abstract class LabelTreeApi implements LabelsApi {
 @Injectable({ providedIn: 'root' })
 export class AgentLabelsApiService extends LabelTreeApi {
     protected readonly path = 'agent-labels/';
+    protected readonly resource = ResourceCode.Agents;
 }
 
 /** Labels of shared surfaces: a tree of its own, apart from the agents'. */
 @Injectable({ providedIn: 'root' })
 export class SurfaceLabelsApiService extends LabelTreeApi {
     protected readonly path = 'surface-labels/';
+    protected readonly resource = ResourceCode.Surfaces;
 }

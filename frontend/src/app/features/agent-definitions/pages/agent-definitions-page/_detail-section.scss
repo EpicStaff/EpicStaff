@@ -100,6 +100,10 @@ $section-gutter: 22px;
         gap: 1rem;
         padding: 1rem 0 0 0;
 
+        &[hidden] {
+            display: none;
+        }
+
         &--placeholder {
             padding: 0.75rem 1rem 1.5rem $section-gutter;
             color: var(--color-text-secondary);

@@ -9,9 +9,13 @@
             appHideInlineSubtitleOnOverflow
         >
             <h1 class="title">
-                Agents
+                {{ store.canReadAgents() ? 'Agents' : 'Tools' }}
                 <span class="subtitle-inline">
-                    Define reusable agents and Surfaces controlling tool and knowledge access.
+                    {{
+                        store.canReadAgents()
+                            ? 'Define reusable agents and Surfaces controlling tool and knowledge access.'
+                            : 'Create and edit the tools agents can use.'
+                    }}
                 </span>
             </h1>
         </div>
@@ -216,7 +220,7 @@
                             </app-surface-detail>
                         </div>
                     } @else {
-                        <app-empty-detail />
+                        <app-empty-detail [toolsOnly]="!store.canReadAgents()" />
                     }
                 </div>
             }

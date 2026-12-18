@@ -77,7 +77,8 @@ export interface SelectedAgentDoc {
     instruction: AgentInstruction;
 }
 
-const VISIBLE_SECTIONS_STORAGE_KEY = 'agents-explorer/visibleSections';
+const HIDDEN_SECTIONS_STORAGE_KEY = 'agents-explorer/hiddenSections';
+const OLD_VISIBLE_SECTIONS_STORAGE_KEY = 'agents-explorer/visibleSections';
 const SECTION_ORDER_STORAGE_KEY = 'agents-explorer/sectionOrder';
 
 const SURFACE_PATCH_DEBOUNCE_MS = 400;
@@ -88,38 +89,28 @@ function isNode(node: BranchTreeNode | null): node is BranchTreeNode {
     return node !== null;
 }
 
-function loadVisibleSections(): Set<ExplorerSectionId> {
-    const permissionService = inject(PermissionsService);
-
-    const permittedSections = EXPLORER_SECTIONS.filter((s) =>
-        permissionService.can(s.resourceCode, ActionCode.Read)
-    ).map((s) => s.id);
-
+/** A stored list, null when there is none or it is unreadable. */
+function readStoredList(key: string): unknown[] | null {
     try {
-        const raw = localStorage.getItem(VISIBLE_SECTIONS_STORAGE_KEY);
-        if (!raw) return new Set(permittedSections);
-        const parsed = JSON.parse(raw) as ExplorerSectionId[];
-        const valid = parsed.filter((id) => permittedSections.includes(id));
-        const set = new Set(valid);
-        set.add('agents');
-        return set;
+        const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
+        return Array.isArray(parsed) ? parsed : null;
     } catch {
-        return new Set(permittedSections);
+        return null;
     }
 }
 
-function readStoredSectionOrder(): unknown[] {
-    try {
-        const parsed: unknown = JSON.parse(localStorage.getItem(SECTION_ORDER_STORAGE_KEY) ?? '[]');
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
+/** The hidden sections are stored, not the shown ones: a section added later shows for everyone. */
+function loadHiddenSections(): Set<ExplorerSectionId> {
+    const hidden = readStoredList(HIDDEN_SECTIONS_STORAGE_KEY);
+    if (hidden) return new Set(EXPLORER_SECTIONS.map((section) => section.id).filter((id) => hidden.includes(id)));
+    // Earlier versions stored the sections shown; of today's, Shared Surfaces is the only one they could hide.
+    const shown = readStoredList(OLD_VISIBLE_SECTIONS_STORAGE_KEY);
+    return new Set(shown && !shown.includes('surfaces') ? ['surfaces'] : []);
 }
 
 /** Locked sections first, then the movable ones in their stored order; one the stored order misses goes last. */
 function loadSectionOrder(): ExplorerSectionId[] {
-    const stored = readStoredSectionOrder();
+    const stored = readStoredList(SECTION_ORDER_STORAGE_KEY) ?? [];
     const position = (id: ExplorerSectionId): number => {
         const index = stored.indexOf(id);
         return index < 0 ? stored.length : index;
@@ -206,11 +197,28 @@ export class AgentsPageStore {
     readonly selectedNode = signal<ExplorerSelection>(NO_SELECTION);
     readonly showSidebar = signal<boolean>(true);
 
-    readonly expandedSections = signal<Set<ExplorerSectionId>>(new Set(['agents']));
+    /** Without it the page is there for its Tools only. */
+    readonly canReadAgents = computed<boolean>(() => this.permissionService.can(ResourceCode.Agents, ActionCode.Read));
 
-    readonly visibleSections = signal<Set<ExplorerSectionId>>(loadVisibleSections());
+    readonly expandedSections = signal<Set<ExplorerSectionId>>(new Set([this.canReadAgents() ? 'agents' : 'tools']));
+
+    private readonly hiddenSections = signal<ReadonlySet<ExplorerSectionId>>(loadHiddenSections());
     /** Top to bottom, every section (shown or not); the Sections window reorders it. */
     readonly sectionOrder = signal<ExplorerSectionId[]>(loadSectionOrder());
+    /** The sections this user may see, in order; Shared Surfaces come with the agents that use them. */
+    readonly availableSections = computed<ExplorerSectionId[]>(() =>
+        this.sectionOrder().filter((id) => {
+            const resource = EXPLORER_SECTIONS.find((section) => section.id === id)?.resourceCode;
+            return (
+                resource !== undefined &&
+                (id === 'tools' || this.canReadAgents()) &&
+                this.permissionService.can(resource, ActionCode.Read)
+            );
+        })
+    );
+    readonly visibleSections = computed<Set<ExplorerSectionId>>(
+        () => new Set(this.availableSections().filter((id) => id === 'agents' || !this.hiddenSections().has(id)))
+    );
 
     readonly agentExportMode = signal<boolean>(false);
     readonly selectedAgentIds = signal<Set<number>>(new Set());
@@ -243,29 +251,34 @@ export class AgentsPageStore {
     }
 
     setVisibleSections(ids: Set<ExplorerSectionId>): void {
-        const next = new Set(ids);
-        next.add('agents');
-        this.visibleSections.set(next);
-        this.persistVisibleSections();
+        const hidden = new Set(this.hiddenSections());
+        for (const id of this.availableSections()) {
+            if (ids.has(id)) hidden.delete(id);
+            else hidden.add(id);
+        }
+        this.saveHiddenSections(hidden);
     }
 
-    /** Moves a section to `index`; a locked section stays put and nothing moves above one. Persists per browser. */
+    /** Moves a section to `index` among the available ones; a locked section stays put and nothing moves above one. Persists per browser. */
     moveSection(id: ExplorerSectionId, index: number): void {
-        const order = this.sectionOrder();
-        const from = order.indexOf(id);
-        const to = Math.min(Math.max(index, LOCKED_SECTION_COUNT), order.length - 1);
+        const available = this.availableSections();
+        const from = available.indexOf(id);
+        const to = Math.min(Math.max(index, LOCKED_SECTION_COUNT), available.length - 1);
         if (from < LOCKED_SECTION_COUNT || from === to) return;
-        const next = order.filter((sectionId) => sectionId !== id);
+        const next = available.filter((sectionId) => sectionId !== id);
         next.splice(to, 0, id);
+        // The window lists only the available ones; the others go after them.
+        next.push(...this.sectionOrder().filter((sectionId) => !next.includes(sectionId)));
         this.sectionOrder.set(next);
         try {
             localStorage.setItem(SECTION_ORDER_STORAGE_KEY, JSON.stringify(next));
         } catch {}
     }
 
-    private persistVisibleSections(): void {
+    private saveHiddenSections(hidden: ReadonlySet<ExplorerSectionId>): void {
+        this.hiddenSections.set(hidden);
         try {
-            localStorage.setItem(VISIBLE_SECTIONS_STORAGE_KEY, JSON.stringify([...this.visibleSections()]));
+            localStorage.setItem(HIDDEN_SECTIONS_STORAGE_KEY, JSON.stringify([...hidden]));
         } catch {}
     }
 
@@ -460,13 +473,7 @@ export class AgentsPageStore {
     }
 
     openSharedSurfaceSource(id: number): void {
-        this.visibleSections.update((set) => {
-            if (set.has('surfaces')) return set;
-            const next = new Set(set);
-            next.add('surfaces');
-            return next;
-        });
-        this.persistVisibleSections();
+        this.setVisibleSections(new Set([...this.visibleSections(), 'surfaces']));
         this.expandedSections.update((set) => {
             if (set.has('surfaces')) return set;
             const next = new Set(set);
@@ -578,21 +585,30 @@ export class AgentsPageStore {
     /** Shared surfaces picked with Ctrl/Cmd + click or Shift + click, keyed `surface:<id>`, in the section's order. */
     readonly surfaceMultiSelection = new ExplorerMultiSelection(() => this.rowKeys(this.surfacesTree()));
 
-    /** The agents "Delete selected" acts on: the multi-selection, or else the agent open in the detail pane. */
+    /**
+     * The agents the section's actions apply to: the multi-selected ones now shown (not those a filter or the search
+     * hides), or else the agent open in the detail pane.
+     */
     readonly actionAgentIds = computed<number[]>(() => {
-        const keys = [...this.agentMultiSelection.keys()];
-        if (keys.length > 0) return keys.map((key) => Number(key.split(':')[1]));
+        const ids = this.shownSelectedIds(this.agentsTree(), this.agentMultiSelection);
+        if (ids.length > 0) return ids;
         const open = this.selectedNode();
         return open.kind === 'agent' ? [open.id] : [];
     });
 
-    /** The shared surfaces "Delete selected" acts on: the multi-selection, or else the shared surface open. */
+    /** The same for shared surfaces. */
     readonly actionSurfaceIds = computed<number[]>(() => {
-        const keys = [...this.surfaceMultiSelection.keys()];
-        if (keys.length > 0) return keys.map((key) => Number(key.split(':')[1]));
+        const ids = this.shownSelectedIds(this.surfacesTree(), this.surfaceMultiSelection);
+        if (ids.length > 0) return ids;
         const open = this.selectedNode();
         return open.kind === 'surface' && open.ownerAgentId == null ? [open.id] : [];
     });
+
+    private shownSelectedIds(nodes: BranchTreeNode[], selection: ExplorerMultiSelection): number[] {
+        return this.rowKeys(nodes)
+            .filter((key) => selection.has(key))
+            .map((key) => Number(key.split(':')[1]));
+    }
 
     /** A section's agent or shared-surface rows in display order. */
     private rowKeys(nodes: BranchTreeNode[]): string[] {
@@ -681,6 +697,11 @@ export class AgentsPageStore {
     }
 
     load(): void {
+        // Shared surfaces show only beside agents, so nothing here is for someone who may not read agents.
+        if (!this.canReadAgents()) {
+            this.loading.set(false);
+            return;
+        }
         this.loading.set(true);
         this.agentsError.set(null);
         this.surfacesError.set(null);
@@ -1178,15 +1199,19 @@ export class AgentsPageStore {
             (id) => this.agentsApi.delete(id),
             'agent',
             'agents',
-            (deleted) => {
-                const gone = new Set(deleted);
-                this.agents.update((list) => list.filter((a) => !gone.has(a.id)));
-                this.surfaces.update((list) => list.filter((s) => s.owner_agent == null || !gone.has(s.owner_agent)));
-                const sel = this.selectedNode();
-                if ((sel.kind === 'agent' || sel.kind === 'agent-doc') && gone.has(sel.id)) this.clearSelection();
-                this.agentMultiSelection.remove(deleted.map((id) => `agent:${id}`));
-            }
+            (deleted) => this.dropAgents(deleted)
         );
+    }
+
+    /** Takes deleted agents, and the surfaces they owned, out of the lists, the selections and the detail pane. */
+    private dropAgents(ids: number[]): void {
+        const gone = new Set(ids);
+        this.agents.update((list) => list.filter((a) => !gone.has(a.id)));
+        this.surfaces.update((list) => list.filter((s) => s.owner_agent == null || !gone.has(s.owner_agent)));
+        const sel = this.selectedNode();
+        if ((sel.kind === 'agent' || sel.kind === 'agent-doc') && gone.has(sel.id)) this.clearSelection();
+        this.agentMultiSelection.remove(ids.map((id) => `agent:${id}`));
+        this.selectedAgentIds.update((ticked) => new Set([...ticked].filter((id) => !gone.has(id))));
     }
 
     /** "Delete selected": the shared surfaces go to the recycle bin together, with one toast; the selection clears. */
@@ -1196,21 +1221,24 @@ export class AgentsPageStore {
             (id) => this.surfacesApi.delete(id),
             'surface',
             'surfaces',
-            (deleted) => {
-                const gone = new Set(deleted);
-                this.surfaces.update((list) => list.filter((s) => !gone.has(s.id)));
-                this.agents.update((list) =>
-                    list.map((a) =>
-                        a.default_surfaces.some((ds) => gone.has(ds.surface))
-                            ? { ...a, default_surfaces: a.default_surfaces.filter((ds) => !gone.has(ds.surface)) }
-                            : a
-                    )
-                );
-                const sel = this.selectedNode();
-                if (sel.kind === 'surface' && gone.has(sel.id)) this.clearSelection();
-                this.surfaceMultiSelection.remove(deleted.map((id) => `surface:${id}`));
-            }
+            (deleted) => this.dropSurfaces(deleted)
         );
+    }
+
+    /** Takes deleted surfaces out of the lists, the agents that used them, the selection and the detail pane. */
+    private dropSurfaces(ids: number[]): void {
+        const gone = new Set(ids);
+        this.surfaces.update((list) => list.filter((s) => !gone.has(s.id)));
+        this.agents.update((list) =>
+            list.map((a) =>
+                a.default_surfaces.some((ds) => gone.has(ds.surface))
+                    ? { ...a, default_surfaces: a.default_surfaces.filter((ds) => !gone.has(ds.surface)) }
+                    : a
+            )
+        );
+        const sel = this.selectedNode();
+        if (sel.kind === 'surface' && gone.has(sel.id)) this.clearSelection();
+        this.surfaceMultiSelection.remove(ids.map((id) => `surface:${id}`));
     }
 
     private deleteMany(
@@ -1243,12 +1271,7 @@ export class AgentsPageStore {
         this.saving.set(true);
         this.agentsApi.delete(id).subscribe({
             next: () => {
-                this.agents.update((list) => list.filter((a) => a.id !== id));
-                this.surfaces.update((list) => list.filter((s) => s.owner_agent !== id));
-                const sel = this.selectedNode();
-                if (sel.kind === 'agent' && sel.id === id) {
-                    this.clearSelection();
-                }
+                this.dropAgents([id]);
                 this.saving.set(false);
                 this.toast.success(movedToRecycleBinMessage(1, 'agent', 'agents'));
             },
@@ -1323,18 +1346,7 @@ export class AgentsPageStore {
         this.saving.set(true);
         this.surfacesApi.delete(id).subscribe({
             next: () => {
-                this.surfaces.update((list) => list.filter((s) => s.id !== id));
-                this.agents.update((list) =>
-                    list.map((a) =>
-                        a.default_surfaces.some((ds) => ds.surface === id)
-                            ? { ...a, default_surfaces: a.default_surfaces.filter((ds) => ds.surface !== id) }
-                            : a
-                    )
-                );
-                const sel = this.selectedNode();
-                if (sel.kind === 'surface' && sel.id === id) {
-                    this.clearSelection();
-                }
+                this.dropSurfaces([id]);
                 this.saving.set(false);
                 this.toast.success(movedToRecycleBinMessage(1, 'surface', 'surfaces'));
             },

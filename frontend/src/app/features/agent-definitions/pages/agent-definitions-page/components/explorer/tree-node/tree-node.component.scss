@@ -84,6 +84,10 @@
     &__icon {
         flex-shrink: 0;
 
+        &--built-in {
+            opacity: 0.6;
+        }
+
         &--surface {
             color: var(--color-text-primary);
         }
@@ -159,14 +163,6 @@
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
         color: color-mix(in srgb, var(--color-text-primary) 16%, transparent);
-    }
-
-    &__count {
-        flex-shrink: 0;
-        font-size: var(--text-body-small-size);
-        font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
-        color: var(--color-text-secondary);
     }
 
     &__empty {

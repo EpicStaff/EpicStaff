@@ -191,7 +191,13 @@ export abstract class McpToolEditorBase implements OnInit {
         const request$ = editing
             ? this.mcpToolsService.updateMcpTool(editing.id, toolData)
             : this.mcpToolsService.createMcpTool(toolData);
-        request$.pipe(finalize(() => this.isSaving.set(false))).subscribe({
+        let outcome: ToolSaveOutcome | null = null;
+        // Reported only once the save is over: the save queued behind this one starts from it.
+        const settle = () => {
+            this.isSaving.set(false);
+            if (outcome) this.onSaveSettled(outcome);
+        };
+        request$.pipe(finalize(settle)).subscribe({
             next: (tool) => {
                 if (!this.quietSaves) {
                     this.toastService.success(
@@ -201,14 +207,14 @@ export abstract class McpToolEditorBase implements OnInit {
                     );
                 }
                 this.afterSaved(tool);
-                this.onSaveSettled('saved');
+                outcome = 'saved';
             },
             error: (error: HttpErrorResponse) => {
                 console.error(editing ? 'Error updating MCP tool:' : 'Error creating MCP tool:', error);
                 this.backendErrorMessage = extractHttpErrorMessage(error);
                 if (!this.quietSaves) this.toastService.error(this.backendErrorMessage);
                 this.cdr.markForCheck();
-                this.onSaveSettled('failed');
+                outcome = 'failed';
             },
         });
     }

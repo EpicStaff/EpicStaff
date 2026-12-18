@@ -79,6 +79,7 @@ const AGENT: AgentDefinition = {
 function agentSelectedStore(): Partial<Record<keyof AgentsPageStore, unknown>> {
     return {
         load: () => undefined,
+        canReadAgents: signal(true),
         selectAgent: vi.fn(),
         updateAgent: vi.fn(() => of({ saved: true })),
         saveNewAgent: vi.fn(() => of({ saved: true })),
@@ -114,6 +115,7 @@ function toolsStub(): Partial<Record<keyof ExplorerToolsStore, unknown>> {
         toolEditor: signal(null),
         holdEditor: () => undefined,
         flushEditor: () => of(true),
+        hasUnsavedEditorEdits: () => false,
         isMultiSelected: () => false,
         actionToolKeys: () => [],
         labels: { openPicker: vi.fn() },

@@ -94,6 +94,15 @@ import {
 import { CustomToolPaneComponent } from './components/tool-detail/custom-tool-pane.component';
 import { McpToolPaneComponent } from './components/tool-detail/mcp-tool-pane.component';
 
+/** Section actions that leave the open item as it is, so they need no unsaved-changes prompt. */
+const ACTIONS_KEEPING_OPEN_ITEM: readonly string[] = [
+    AGENTS_SECTION_MENU_ACTION.import,
+    AGENTS_SECTION_MENU_ACTION.export,
+    TOOLS_SECTION_MENU_ACTION.import,
+    TOOLS_SECTION_MENU_ACTION.export,
+    TOOLS_SECTION_MENU_ACTION.selectAll,
+];
+
 @Component({
     selector: 'app-agent-definitions-page',
     imports: [
@@ -565,6 +574,10 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
             this.store.exportAgent(event.node.agentId);
             return;
         }
+        if (event.node.kind === 'section-header' && ACTIONS_KEEPING_OPEN_ITEM.includes(event.action)) {
+            this.applyExplorerTreeMenu(event);
+            return;
+        }
         this.guardUnsaved(() => this.applyExplorerTreeMenu(event));
     }
 
@@ -687,12 +700,12 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     }
 
     canDeactivate(): boolean | Observable<boolean> {
-        return this.hasUnsavedChanges() ? this.leaveAgent() : true;
+        return this.holdsUnsavedEdits() ? this.leaveOpenItem() : true;
     }
 
     @HostListener('window:beforeunload', ['$event'])
     onBeforeUnload(event: BeforeUnloadEvent): void {
-        if (!this.hasUnsavedChanges()) return;
+        if (!this.holdsUnsavedEdits()) return;
         event.preventDefault();
         event.returnValue = '';
     }
@@ -741,16 +754,29 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     }
 
     private guardUnsaved(action: () => void): void {
-        // An open tool editor saves its pending edits first; only edits it could not save ask before leaving.
-        this.tools
-            .flushEditor()
-            .pipe(
-                switchMap((saved) => (saved ? of(true) : this.confirmLeaveUnsavedTool())),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe((leave) => {
-                if (leave) this.guardUnsavedAgent(action);
-            });
+        this.leaveOpenItem().subscribe((leave) => {
+            if (leave) action();
+        });
+    }
+
+    /** Whether the open agent or tool has edits not stored yet, a save under way included. */
+    private holdsUnsavedEdits(): boolean {
+        return this.hasUnsavedChanges() || this.tools.hasUnsavedEditorEdits();
+    }
+
+    /**
+     * True once the open tool's or agent's edits are saved, or the user chose to drop those that could not be. A newer
+     * leave takes over from one still waiting, which then answers false.
+     */
+    private leaveOpenItem(): Observable<boolean> {
+        this.leaveStarted.next();
+        return this.tools.flushEditor().pipe(
+            switchMap((saved) => (saved ? of(true) : this.confirmLeaveUnsavedTool())),
+            switchMap((leave) => (leave && this.hasUnsavedChanges() ? this.leaveAgent() : of(leave))),
+            takeUntil(this.leaveStarted),
+            defaultIfEmpty(false),
+            takeUntilDestroyed(this.destroyRef)
+        );
     }
 
     private confirmLeaveUnsavedTool(): Observable<boolean> {
@@ -771,30 +797,15 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
             );
     }
 
-    private guardUnsavedAgent(action: () => void): void {
-        if (!this.hasUnsavedChanges()) {
-            action();
-            return;
-        }
-        this.leaveAgent().subscribe((leave) => {
-            if (leave) action();
-        });
-    }
-
     /**
      * True once the agent's edits are saved: the save under way, then what is left, sent as leaving the name field
      * sends it. No dialog for edits that can be saved — it takes the focus, and that blur would save them behind it.
-     * A newer leave takes over from one still waiting, which then answers false.
      */
     private leaveAgent(): Observable<boolean> {
-        this.leaveStarted.next();
         return this.saveAgentEdits().pipe(
-            takeUntil(this.leaveStarted),
-            defaultIfEmpty(false),
             tap((left) => {
                 if (left) this.editorDirty.set(false);
-            }),
-            takeUntilDestroyed(this.destroyRef)
+            })
         );
     }
 

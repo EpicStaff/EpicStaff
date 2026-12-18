@@ -45,7 +45,6 @@
             <button
                 type="button"
                 class="row__label row__name"
-                [class.row__label--surface]="n.count != null"
                 [attr.aria-current]="isSelected() ? 'true' : null"
                 appTooltipOnOverflow
                 [matTooltip]="n.label"
@@ -55,9 +54,6 @@
             >
                 {{ n.label }}
             </button>
-            @if (n.count != null) {
-                <span class="row__count">{{ n.count }}</span>
-            }
             @if (!hasChildren()) {
                 <span class="row__empty">Empty</span>
             }
@@ -271,6 +267,7 @@
             }
             <app-svg-icon
                 class="row__icon"
+                [class.row__icon--built-in]="n.builtIn"
                 [icon]="toolIcons[n.toolKind]"
                 size="0.95rem"
             />

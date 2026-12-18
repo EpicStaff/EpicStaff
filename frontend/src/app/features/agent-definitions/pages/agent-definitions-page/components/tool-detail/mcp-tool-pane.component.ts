@@ -71,9 +71,11 @@ export class McpToolPaneComponent extends McpToolEditorBase implements OnInit {
     /** The autosave's state and triggers; the header shows its status. */
     protected readonly autosave = new ToolAutosave(
         {
-            readOnly: () => (this.isEditMode ? !this.canUpdate : !this.canCreate),
+            readOnly: () => this.isReadOnly(),
             snapshot: () => this.snapshot(),
             savedSnapshot: () => this.initialSnapshot(),
+            name: () => this.form.controls['name'],
+            nameChanged: () => this.typedName() !== (this.selectedTool?.name ?? '').trim(),
             start: () => this.startAutosave(),
         },
         this.destroyRef
@@ -87,14 +89,17 @@ export class McpToolPaneComponent extends McpToolEditorBase implements OnInit {
         const tool = this.tools.selectedTool()?.tool.mcpTool;
         return tool ? toolKey('mcp', tool.id) : null;
     });
-    protected readonly canEditLabels = inject(PermissionsService).can(ResourceCode.Tools, ActionCode.Update);
-    private readonly canUpdate = inject(PermissionsService).can(ResourceCode.Tools, ActionCode.Update);
-    private readonly canCreate = inject(PermissionsService).can(ResourceCode.Tools, ActionCode.Create);
+    private readonly permissions = inject(PermissionsService);
+    protected readonly canEditLabels = this.permissions.can(ResourceCode.Tools, ActionCode.Update);
+    /** The user may not save this tool, so no field can be edited. */
+    protected readonly isReadOnly = computed(
+        () => !this.permissions.can(ResourceCode.Tools, this.tools.draftTool() ? ActionCode.Create : ActionCode.Update)
+    );
     /** The labels a new tool gets once created (the label filters ticked when it was started). */
     protected readonly draftLabelIds = untracked(() => this.tools.draftTool()?.labelIds ?? []);
     /** What the save under way sends; stored as the saved state once it succeeds. */
     private sentSnapshot = '';
-    /** The name was left while its uniqueness check was still running: save it once the check passes. */
+    /** The name was left while its uniqueness check was still running: save it once the check ends. */
     private nameAwaitsCheck = false;
 
     private readonly nameInput = viewChild<ElementRef<HTMLInputElement>>('nameInput');
@@ -106,6 +111,7 @@ export class McpToolPaneComponent extends McpToolEditorBase implements OnInit {
         const unregister = this.tools.registerEditor({
             flush: () => this.autosave.flush(),
             hold: (held) => this.autosave.hold(held),
+            hasUnsavedEdits: () => this.autosave.hasUnsavedEdits(),
         });
         this.destroyRef.onDestroy(unregister);
     }
@@ -122,7 +128,7 @@ export class McpToolPaneComponent extends McpToolEditorBase implements OnInit {
             .subscribe(() => this.autosave.schedule(CHANGE_DEBOUNCE_MS));
         controls['name'].statusChanges
             .pipe(
-                filter((status) => status === 'VALID' && this.nameAwaitsCheck),
+                filter((status) => status !== 'PENDING' && this.nameAwaitsCheck),
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe(() => {
@@ -159,7 +165,7 @@ export class McpToolPaneComponent extends McpToolEditorBase implements OnInit {
         this.isEditMode = true;
         this.initialSnapshot.set(this.sentSnapshot);
         if (created) this.tools.draftCreated('mcp', tool, this.draftLabelIds);
-        else this.tools.afterToolChanged();
+        else this.tools.toolSaved('mcp', tool);
     }
 
     protected override onSaveSettled(outcome: ToolSaveOutcome): void {
@@ -176,7 +182,11 @@ export class McpToolPaneComponent extends McpToolEditorBase implements OnInit {
     private nameToSave(): string {
         const name = this.form.controls['name'];
         const savedName = this.selectedTool?.name ?? '';
-        const typed = typeof name.value === 'string' ? name.value.trim() : '';
-        return name.valid ? typed || savedName : savedName;
+        return name.valid ? this.typedName() || savedName : savedName;
+    }
+
+    private typedName(): string {
+        const typed: unknown = this.form.controls['name'].value;
+        return typeof typed === 'string' ? typed.trim() : '';
     }
 }

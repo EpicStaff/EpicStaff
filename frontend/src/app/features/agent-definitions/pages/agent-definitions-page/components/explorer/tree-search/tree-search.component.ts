@@ -13,7 +13,7 @@ import { AppSvgIconComponent } from '@shared/components';
 export class TreeSearchComponent {
     value = input('');
     /** What the box searches: its accessible name and, with dots after it, the placeholder. */
-    readonly label = input('Search surfaces, agents, tools');
+    readonly label = input.required<string>();
     valueChange = output<string>();
 
     onInput(v: string): void {

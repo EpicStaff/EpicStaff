@@ -103,30 +103,3 @@
     line-height: 1.4;
     white-space: nowrap;
 }
-
-// `compact`: just the colour circle, outlined on hover and focus.
-.color-picker-wrapper.compact {
-    width: auto;
-
-    .color-trigger-btn {
-        width: 20px;
-        height: 20px;
-        padding: 0;
-        background: transparent;
-        border: 1px solid transparent;
-        border-radius: 50%;
-
-        &:is(:hover, :focus-visible) {
-            border-color: var(--accent-color);
-        }
-
-        .chevron {
-            display: none;
-        }
-
-        .color-dot {
-            width: 14px;
-            height: 14px;
-        }
-    }
-}

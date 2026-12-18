@@ -57,6 +57,7 @@
                             type="text"
                             class="text-input"
                             formControlName="name"
+                            [readOnly]="isReadOnly()"
                             placeholder="Enter unique name for MCP configuration"
                             (blur)="onNameBlur()"
                         />
@@ -85,6 +86,7 @@
                             type="text"
                             class="text-input"
                             formControlName="tool_name"
+                            [readOnly]="isReadOnly()"
                             placeholder="Name of the MCP tool"
                             (blur)="autosave.saveNow()"
                         />
@@ -105,6 +107,7 @@
                             type="text"
                             class="text-input"
                             formControlName="transport"
+                            [readOnly]="isReadOnly()"
                             placeholder="https://mcp-server.example.com/sse"
                             (blur)="autosave.saveNow()"
                         />
@@ -128,18 +131,18 @@
                             [items]="secretItems()"
                             [showSearch]="true"
                             searchPlaceholder="Search a secret..."
-                            [readonly]="!canUseSecrets()"
+                            [readonly]="isReadOnly() || !canUseSecrets()"
                             readonlyEmptyPlaceholder="No secret"
                         />
                         <app-binned-secret-note
                             [selected]="form.get('auth_secret_id')?.value"
-                            [readonly]="!canUseSecrets()"
+                            [readonly]="isReadOnly() || !canUseSecrets()"
                         />
-                        @if (!canUseSecrets()) {
+                        @if (!isReadOnly() && !canUseSecrets()) {
                             <app-hint-message>
                                 Changing the auth secret requires the <strong>Use</strong> permission on Secrets.
                             </app-hint-message>
-                        } @else if (!form.get('auth_secret_id')?.value) {
+                        } @else if (!isReadOnly() && !form.get('auth_secret_id')?.value) {
                             <app-hint-message>
                                 Choose an existing secret. To add a new one, go to the <strong>Secrets tab</strong>.
                             </app-hint-message>
@@ -162,6 +165,7 @@
                                 type="number"
                                 class="text-input"
                                 formControlName="timeout"
+                                [readOnly]="isReadOnly()"
                                 placeholder="30"
                                 min="1"
                                 max="1800"
@@ -183,6 +187,7 @@
                                 type="number"
                                 class="text-input"
                                 formControlName="init_timeout"
+                                [readOnly]="isReadOnly()"
                                 placeholder="10"
                                 min="1"
                                 max="120"

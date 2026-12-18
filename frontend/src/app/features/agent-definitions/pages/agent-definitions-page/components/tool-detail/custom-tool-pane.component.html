@@ -50,7 +50,7 @@
                         <span>Name<span class="required">*</span></span>
                         <app-help-tooltip text="A unique, descriptive name for your custom tool." />
                     </label>
-                    @if (isBuiltIn()) {
+                    @if (isReadOnly()) {
                         <p class="field__value">{{ form.controls.name.value }}</p>
                     } @else {
                         <input
@@ -99,7 +99,7 @@
                         <app-help-tooltip text="Describe what this tool does so agents know when to use it." />
                     </div>
                     @if (descriptionExpanded()) {
-                        @if (isBuiltIn()) {
+                        @if (isReadOnly()) {
                             <p
                                 id="custom-tool-description"
                                 class="field__value"
@@ -128,7 +128,7 @@
                         <div class="form-section">
                             <app-node-secrets-field
                                 [value]="selectedSecretIds()"
-                                [readonly]="!canEditSecrets()"
+                                [readonly]="isReadOnly() || !canEditSecrets()"
                                 [names]="secretNames()"
                                 [tooltipText]="secretsTooltip()"
                                 (valueChange)="onSecretsChange($event)"
@@ -170,7 +170,7 @@
                     <div class="form-section">
                         <app-execution-timeout-field
                             [field]="executionTimeoutField"
-                            [readonly]="isBuiltIn()"
+                            [readonly]="isReadOnly()"
                         />
                     </div>
                 }
@@ -211,81 +211,83 @@
             </div>
         </div>
 
-        @if (parametersExpanded()) {
-            <div class="section__body parameters-section">
-                @if (isSecretCodeLocked()) {
-                    <app-hint-message>{{ secretCodeLockedMessage }}</app-hint-message>
-                }
+        <!-- Hidden, not removed, while collapsed: saving validates the table. -->
+        <div
+            class="section__body parameters-section"
+            [hidden]="!parametersExpanded()"
+        >
+            @if (isSecretCodeLocked()) {
+                <app-hint-message>{{ secretCodeLockedMessage }}</app-hint-message>
+            }
 
-                @if (parametersTableMode()) {
-                    <app-parameters-table-view
-                        [variables]="tableVariables()"
-                        [readOnly]="isCodeReadOnly()"
-                        [initialDrillStack]="tableDrillStack()"
-                        (variablesChange)="onVariablesChange($event)"
-                        (drillStackChange)="onDrillStackChange($event)"
-                    />
-                } @else {
-                    <div class="editor-card has-inline">
-                        <div class="editor-card-header">
-                            <div class="editor-card-title">
-                                <app-svg-icon
-                                    icon="brackets"
-                                    size="1rem"
-                                />
-                                <span>JSON</span>
-                                <app-help-tooltip
-                                    [text]="variablesSchemaTooltip"
-                                    position="top"
-                                />
-                                @if (jsonIssues().length && lastValidJson()) {
-                                    <button
-                                        type="button"
-                                        class="revert-action"
-                                        matTooltip="Revert to the last valid JSON — the most recent version with no errors"
-                                        aria-label="Revert to the last valid JSON"
-                                        (click)="revertToLastValidJson()"
-                                    >
-                                        <app-svg-icon
-                                            icon="refresh"
-                                            size="1rem"
-                                        />
-                                    </button>
-                                }
-                            </div>
-                            <div class="editor-card-actions">
+            @if (parametersTableMode()) {
+                <app-parameters-table-view
+                    [variables]="tableVariables()"
+                    [readOnly]="isCodeReadOnly()"
+                    [initialDrillStack]="tableDrillStack()"
+                    (variablesChange)="onVariablesChange($event)"
+                    (drillStackChange)="onDrillStackChange($event)"
+                />
+            } @else {
+                <div class="editor-card has-inline">
+                    <div class="editor-card-header">
+                        <div class="editor-card-title">
+                            <app-svg-icon
+                                icon="brackets"
+                                size="1rem"
+                            />
+                            <span>JSON</span>
+                            <app-help-tooltip
+                                [text]="variablesSchemaTooltip"
+                                position="top"
+                            />
+                            @if (!isCodeReadOnly() && jsonIssues().length && lastValidJson()) {
                                 <button
                                     type="button"
-                                    aria-label="Copy JSON configuration"
-                                    matTooltip="Copy JSON configuration"
-                                    (click)="copyJsonConfiguration()"
+                                    class="revert-action"
+                                    matTooltip="Revert to the last valid JSON — the most recent version with no errors"
+                                    aria-label="Revert to the last valid JSON"
+                                    (click)="revertToLastValidJson()"
                                 >
                                     <app-svg-icon
-                                        icon="copy"
+                                        icon="refresh"
                                         size="1rem"
                                     />
                                 </button>
-                            </div>
+                            }
                         </div>
-                        <div class="inline-editor-host">
-                            <app-json-editor
-                                [showHeader]="false"
-                                [editorOptions]="jsonEditorOptions()"
-                                [followsEditorPreferences]="true"
-                                [fullHeight]="true"
-                                [jsonSchema]="toolVariablesSchema"
-                                [extraValidate]="objectDefaultMarkers"
-                                [jsonData]="form.controls.variablesJson.value"
-                                (jsonChange)="onJsonChange($event)"
-                                (validationChange)="onJsonValidationChange($event)"
-                                (errorsChange)="onJsonErrorsChange($event)"
-                                (editorReady)="onJsonEditorReady($event)"
-                            />
+                        <div class="editor-card-actions">
+                            <button
+                                type="button"
+                                aria-label="Copy JSON configuration"
+                                matTooltip="Copy JSON configuration"
+                                (click)="copyJsonConfiguration()"
+                            >
+                                <app-svg-icon
+                                    icon="copy"
+                                    size="1rem"
+                                />
+                            </button>
                         </div>
                     </div>
-                }
-            </div>
-        }
+                    <div class="inline-editor-host">
+                        <app-json-editor
+                            [showHeader]="false"
+                            [editorOptions]="jsonEditorOptions()"
+                            [followsEditorPreferences]="true"
+                            [fullHeight]="true"
+                            [jsonSchema]="toolVariablesSchema"
+                            [extraValidate]="objectDefaultMarkers"
+                            [jsonData]="form.controls.variablesJson.value"
+                            (jsonChange)="onJsonChange($event)"
+                            (validationChange)="onJsonValidationChange($event)"
+                            (errorsChange)="onJsonErrorsChange($event)"
+                            (editorReady)="onJsonEditorReady($event)"
+                        />
+                    </div>
+                </div>
+            }
+        </div>
     </section>
 
     <section

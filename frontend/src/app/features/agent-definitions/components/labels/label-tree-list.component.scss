@@ -16,6 +16,11 @@
     overflow-y: auto;
     scrollbar-width: thin;
     scrollbar-color: var(--color-text-secondary) transparent;
+
+    // Focused only from code, when the control that had the focus is gone.
+    &:focus {
+        outline: none;
+    }
 }
 
 .list__row {

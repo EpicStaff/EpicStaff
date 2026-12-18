@@ -1,3 +1,4 @@
+import { TestBed } from '@angular/core/testing';
 import { LabelColor } from '@shared/models';
 import { Subject } from 'rxjs';
 
@@ -91,6 +92,17 @@ describe('LabelScope', () => {
             expect(scope.filter()).toEqual([]);
         });
 
+        it('deletes the child labels of a renamed label with it', () => {
+            const { scope, api } = setup([]);
+            scope.updateLabel(SALES, 'Revenue', LabelColor.Default);
+            api.patched.next(label(SALES, 'Revenue'));
+
+            scope.deleteLabel(SALES);
+            api.deleted.next();
+
+            expect(scope.rows().map((row) => row.id)).toEqual([SUPPORT]);
+        });
+
         it('shows a label whose delete was refused again, on its items', () => {
             const { scope, api, items, toast } = setup([{ key: '7', labelIds: [ENTERPRISE] }]);
 
@@ -125,6 +137,33 @@ describe('LabelScope', () => {
                 ['7', [SALES]],
                 ['8', [SALES]],
             ]);
+        });
+
+        it('sends a change made while a batch is saved only after it, and the newer list wins', () => {
+            const { scope, items, saves } = setup([{ key: '7', labelIds: [] }]);
+            scope.setLabel(['7'], SALES, true);
+            vi.advanceTimersByTime(300);
+
+            scope.setLabel(['7'], SUPPORT, true);
+            vi.advanceTimersByTime(300);
+            // Sent beside the first, the two lists could reach the server in either order.
+            expect(saves.map(({ labelIds }) => labelIds)).toEqual([[SALES]]);
+
+            answer(saves[0].reply);
+            expect(labelsOf(items, '7')).toEqual([SALES, SUPPORT]);
+            expect(saves.map(({ labelIds }) => labelIds)).toEqual([[SALES], [SALES, SUPPORT]]);
+
+            answer(saves[1].reply);
+            expect(labelsOf(items, '7')).toEqual([SALES, SUPPORT]);
+        });
+
+        it('sends a change still waiting for its quiet time when the page is left', () => {
+            const { scope, saves } = setup([{ key: '7', labelIds: [] }]);
+            scope.setLabel(['7'], SALES, true);
+
+            TestBed.resetTestingModule();
+
+            expect(saves.map(({ key, labelIds }) => [key, labelIds])).toEqual([['7', [SALES]]]);
         });
 
         it('keeps at most 6 saves in flight', () => {

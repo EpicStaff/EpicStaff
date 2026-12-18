@@ -288,7 +288,7 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
         const copyUrl = `${PYTHON_URL}${PARSER.id}/copy/`;
         fixture.debugElement.injector
             .get(ExplorerToolsStore)
-            .registerEditor({ flush: () => saved, hold: () => undefined });
+            .registerEditor({ flush: () => saved, hold: () => undefined, hasUnsavedEdits: () => true });
 
         pick('Duplicate');
         backend.expectNone(copyUrl);
@@ -305,9 +305,11 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
         row(PARSER.name)!.querySelector<HTMLElement>('.row__name')!.click();
         fixture.detectChanges();
         // A save that never ends: anything that waits for the open tool's edits would not happen.
-        fixture.debugElement.injector
-            .get(ExplorerToolsStore)
-            .registerEditor({ flush: () => new Subject<boolean>(), hold: () => undefined });
+        fixture.debugElement.injector.get(ExplorerToolsStore).registerEditor({
+            flush: () => new Subject<boolean>(),
+            hold: () => undefined,
+            hasUnsavedEdits: () => true,
+        });
 
         openMenu('row', 'HR access');
         expect(menuLabels()).toEqual(['Duplicate', 'View details', 'Delete']);

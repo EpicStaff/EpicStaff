@@ -80,6 +80,7 @@ function loadStore(rows: {
                         rows.sent?.agents.push(body);
                         return of(agent(99, body.name, body.labels ?? []));
                     },
+                    delete: () => of(undefined),
                 },
             },
             {
@@ -93,6 +94,7 @@ function loadStore(rows: {
                         rows.sent?.surfaces.push(body);
                         return of({ ...surface(98, body.name ?? ''), ...body });
                     },
+                    delete: () => of(undefined),
                 },
             },
             { provide: AgentLabelsApiService, useValue: { getLabels: () => of(rows.agentLabels ?? []) } },
@@ -216,6 +218,7 @@ function storeOverFakeBackend(providers: Provider[] = []): { store: AgentsPageSt
             provideHttpClient(),
             provideHttpClientTesting(),
             { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
+            { provide: PermissionsService, useValue: { can: () => true } },
             AgentsPageStore,
             // Only reloaded after a failed surface save, which these tests never make.
             { provide: SurfaceCatalogsStore, useValue: {} },
@@ -809,15 +812,6 @@ describe('AgentsPageStore section order', () => {
         expect(loadStore({ agents: [] }).sectionOrder()).toEqual(expected);
     });
 
-    it("shows and counts no section for a stored 'storage', which no longer exists", () => {
-        localStorage.setItem('agents-explorer/visibleSections', JSON.stringify(['agents', 'storage', 'tools']));
-
-        const store = loadStore({ agents: [] });
-
-        expect([...store.visibleSections()]).toEqual(['agents', 'tools']);
-        expect(store.visibleSectionsCount()).toBe(2);
-    });
-
     it('moves a section and keeps the order for the next visit', () => {
         const store = loadStore({ agents: [] });
 
@@ -836,5 +830,84 @@ describe('AgentsPageStore section order', () => {
         store.moveSection(id, index);
 
         expect(store.sectionOrder()).toEqual(expected);
+    });
+});
+
+describe('AgentsPageStore hidden sections', () => {
+    beforeEach(() => localStorage.clear());
+    afterEach(() => localStorage.clear());
+
+    /** The sections shown on the next visit. */
+    function shownSections(): ExplorerSectionId[] {
+        TestBed.resetTestingModule();
+        return [...loadStore({ agents: [] }).visibleSections()];
+    }
+
+    // Earlier versions stored the sections shown, and had no Tools section to hide.
+    it.each<[string, string[], ExplorerSectionId[]]>([
+        ['Tools, added since, shows', ['agents', 'surfaces'], ['agents', 'surfaces', 'tools']],
+        ['hidden Shared Surfaces stay hidden', ['agents', 'storage'], ['agents', 'tools']],
+    ])('reads what an earlier version stored: %s', (_case, stored, expected) => {
+        localStorage.setItem('agents-explorer/visibleSections', JSON.stringify(stored));
+
+        expect(shownSections()).toEqual(expected);
+    });
+
+    it('keeps Tools hidden on the next visit, whatever an earlier version stored', () => {
+        localStorage.setItem('agents-explorer/visibleSections', JSON.stringify(['agents', 'surfaces', 'tools']));
+
+        loadStore({ agents: [] }).setVisibleSections(new Set(['agents', 'surfaces']));
+
+        expect(shownSections()).toEqual(['agents', 'surfaces']);
+    });
+});
+
+describe("AgentsPageStore: what a section's actions apply to", () => {
+    const SECTIONS = [
+        {
+            section: 'agents',
+            select: (store: AgentsPageStore) => store.agentMultiSelection.selectAll(['agent:1', 'agent:2']),
+            targets: (store: AgentsPageStore) => store.actionAgentIds(),
+            deleteFirst: (store: AgentsPageStore) => store.deleteAgent(1),
+        },
+        {
+            section: 'shared surfaces',
+            select: (store: AgentsPageStore) => store.surfaceMultiSelection.selectAll(['surface:1', 'surface:2']),
+            targets: (store: AgentsPageStore) => store.actionSurfaceIds(),
+            deleteFirst: (store: AgentsPageStore) => store.deleteSurface(1),
+        },
+    ];
+    const rows = () => ({
+        agents: [agent(1, 'Closer'), agent(2, 'Researcher')],
+        surfaces: [surface(1, 'CRM closer'), surface(2, 'Web researcher')],
+    });
+
+    it.each(SECTIONS)('the selected $section, less those the search hides', ({ select, targets }) => {
+        const store = loadStore(rows());
+        select(store);
+
+        store.setSearch('researcher');
+
+        expect(targets(store)).toEqual([2]);
+    });
+
+    it.each(SECTIONS)('the selected $section, less one deleted on its own', ({ select, targets, deleteFirst }) => {
+        const store = loadStore(rows());
+        select(store);
+
+        deleteFirst(store);
+
+        expect(targets(store)).toEqual([2]);
+    });
+
+    it('a deleted agent is no longer ticked for export', () => {
+        const store = loadStore(rows());
+        store.startAgentExport();
+        store.toggleAgentSelection(1);
+        store.toggleAgentSelection(2);
+
+        store.deleteAgent(1);
+
+        expect(store.selectedAgentCount()).toBe(1);
     });
 });

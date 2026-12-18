@@ -14,8 +14,6 @@ export interface BranchGroupNode {
     icon?: string;
     children: BranchTreeNode[];
     defaultExpanded?: boolean;
-    /** Shown after the label, e.g. a number of items. */
-    count?: number;
 }
 
 export interface BranchSurfaceNode {

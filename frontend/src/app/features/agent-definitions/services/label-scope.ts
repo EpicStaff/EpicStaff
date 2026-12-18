@@ -4,7 +4,7 @@ import { getLabelColorOption, LABEL_COLOR_OPTIONS, LabelColor, LabelDto } from '
 import { BaseLabelsStore } from '@shared/services';
 import { extractServerMessage } from '@shared/utils';
 import { from, Observable, of, ReplaySubject, Subject } from 'rxjs';
-import { catchError, debounceTime, map, mergeMap, shareReplay, tap, toArray } from 'rxjs/operators';
+import { catchError, concatMap, debounceTime, map, mergeMap, shareReplay, tap, toArray } from 'rxjs/operators';
 
 import { ToastService } from '../../../services/notifications';
 
@@ -199,8 +199,13 @@ export class LabelScope {
         private readonly items: LabelScopeItems
     ) {
         this.save$
-            .pipe(debounceTime(SAVE_DEBOUNCE_MS), takeUntilDestroyed(inject(DestroyRef)))
-            .subscribe(() => this.sendUnsent());
+            .pipe(
+                // Before the debounce: leaving the page sends what is still waiting for its quiet time.
+                takeUntilDestroyed(inject(DestroyRef)),
+                debounceTime(SAVE_DEBOUNCE_MS),
+                concatMap(() => this.sendUnsent())
+            )
+            .subscribe();
     }
 
     /** Loads the labels; `force` asks the server again even when they are loaded. */
@@ -396,35 +401,37 @@ export class LabelScope {
     }
 
     /**
-     * Sends every unsent list, a few at a time. A sent list is shown again once saved (another save's reply may
-     * have shown an older one meanwhile); an item that failed goes back to what it had, with one toast for all.
-     * Either is skipped for an item changed again meanwhile: its newer list is on its way.
+     * Sends every unsent list, a few at a time; changes made meanwhile wait for the next batch, so an item's lists
+     * reach the server in order. A sent list is shown again once saved (another save's reply may have shown an older
+     * one meanwhile); an item that failed goes back to what it had, with one toast for all. Either is skipped for an
+     * item changed again meanwhile, whose newer list goes back to the same state if it fails too.
      */
-    private sendUnsent(): void {
+    private sendUnsent(): Observable<unknown> {
         const batch = [...this.unsent];
         const before = new Map(batch.map(([key]) => [key, this.beforeUnsent.get(key) ?? []]));
         this.unsent.clear();
         this.beforeUnsent.clear();
-        from(batch)
-            .pipe(
-                mergeMap(
-                    ([key, labels]) =>
-                        this.items.save(key, labels).pipe(
-                            map(() => ({ key, labels, saved: true })),
-                            catchError(() => of({ key, labels, saved: false }))
-                        ),
-                    SAVE_CONCURRENCY
-                ),
-                toArray()
-            )
-            .subscribe((results) => {
-                const current = results.filter((result) => !this.unsent.has(result.key));
-                const shown = new Map(
-                    current.map((result) => [result.key, result.saved ? result.labels : (before.get(result.key) ?? [])])
-                );
+        return from(batch).pipe(
+            mergeMap(
+                ([key, labels]) =>
+                    this.items.save(key, labels).pipe(
+                        map(() => ({ key, labels, saved: true })),
+                        catchError(() => of({ key, labels, saved: false }))
+                    ),
+                SAVE_CONCURRENCY
+            ),
+            toArray(),
+            tap((results) => {
+                const shown = new Map<string, number[]>();
+                for (const { key, labels, saved } of results) {
+                    const stored = saved ? labels : (before.get(key) ?? []);
+                    if (this.unsent.has(key)) this.beforeUnsent.set(key, stored);
+                    else shown.set(key, stored);
+                }
                 if (shown.size > 0) this.items.setLocal(shown);
                 const failed = results.filter((result) => !result.saved).length;
                 if (failed > 0) this.toast.error(`Failed to update the labels of ${plural(failed, this.items.noun)}`);
-            });
+            })
+        );
     }
 }

@@ -203,8 +203,10 @@ export abstract class CustomToolEditorBase {
             this.permissionsService.can(ResourceCode.Secrets, ActionCode.Use)
         )
     );
+    /** Nothing in the form can be edited: a built-in tool, or a user who may not save it (see `canSave`). */
+    protected readonly isReadOnly = computed(() => this.isBuiltIn() || !this.canSave());
     /** The code, its venv and the tool's variables (the values the code runs with) share one lock. */
-    protected readonly isCodeReadOnly = computed(() => this.isBuiltIn() || this.isSecretCodeLocked());
+    protected readonly isCodeReadOnly = computed(() => this.isReadOnly() || this.isSecretCodeLocked());
     protected readonly copyBlockedReason = computed(() =>
         this.isSecretCodeLocked() ? SECRET_CODE_COPY_NEEDS_USE_MESSAGE : null
     );
@@ -313,7 +315,7 @@ export abstract class CustomToolEditorBase {
 
         effect(() => {
             const control = this.form.controls.description;
-            if (this.isBuiltIn()) {
+            if (this.isReadOnly()) {
                 control.disable({ emitEvent: false });
             } else {
                 control.enable({ emitEvent: false });
@@ -611,7 +613,7 @@ export abstract class CustomToolEditorBase {
      */
     protected saveQuietly(name: string): boolean {
         const editingTool = this.selectedTool();
-        if (editingTool?.built_in || this.isSaving()) return false;
+        if (this.isReadOnly() || this.isSaving()) return false;
         if (!editingTool && !name) return false;
         this.syncTableToJson();
         const otherFieldInvalid = Object.entries(this.form.controls).some(
@@ -650,6 +652,7 @@ export abstract class CustomToolEditorBase {
     ): void {
         this.isSaving.set(true);
         this.errorMessage.set(null);
+        let outcome: ToolSaveOutcome | null = null;
 
         const request$ =
             action === 'fork' && editingTool
@@ -665,15 +668,17 @@ export abstract class CustomToolEditorBase {
                 tap((result) => {
                     if (action === 'fork') {
                         this.adoptForkedCopy(result);
-                        this.onSaveSettled('saved');
+                        outcome = 'saved';
                         return;
                     }
                     if (!this.quietSaves) this.toast.success(SAVE_SUCCESS_MESSAGES[action]);
                     this.afterSaved(result);
-                    this.onSaveSettled('saved');
+                    outcome = 'saved';
                 }),
                 catchError((err: HttpErrorResponse) => {
-                    const brokenConnections = action === 'update' ? brokenConnectionsOf(err) : null;
+                    // Once the editor is gone there is nobody to ask.
+                    const brokenConnections =
+                        action === 'update' && !this.destroyRef.destroyed ? brokenConnectionsOf(err) : null;
                     if (brokenConnections) {
                         this.confirmBrokenConnections(brokenConnections, () =>
                             this.save(action, editingTool, payload, true)
@@ -682,11 +687,15 @@ export abstract class CustomToolEditorBase {
                     }
                     console.error(`Error on tool ${action}:`, err);
                     this.showSaveError(err, SAVE_FAILURE_MESSAGES[action]);
-                    this.onSaveSettled('failed');
+                    outcome = 'failed';
                     return EMPTY;
                 }),
-                finalize(() => this.isSaving.set(false)),
-                takeUntilDestroyed(this.destroyRef)
+                // Reported only now: the save queued behind this one starts from it. Not stopped with the editor, so
+                // leaving never aborts a save.
+                finalize(() => {
+                    this.isSaving.set(false);
+                    if (outcome) this.onSaveSettled(outcome);
+                })
             )
             .subscribe();
     }
@@ -837,6 +846,11 @@ export abstract class CustomToolEditorBase {
 
     /** A create or update succeeded (its toast is shown already). */
     protected abstract afterSaved(result: GetPythonCodeToolRequest): void;
+
+    /** Whether the user may save this tool. The dialog leaves it to its Save button. */
+    protected canSave(): boolean {
+        return true;
+    }
 
     /** Whether a save skips its success toast (autosave shows its own status instead). */
     protected readonly quietSaves: boolean = false;

@@ -14,29 +14,18 @@
         >
     }
     @if (canEdit()) {
-        @if (chips().length === 0) {
-            <button
-                #addButton
-                type="button"
-                class="labels__add"
-                aria-haspopup="dialog"
-                [attr.aria-expanded]="pickerAnchor() !== null"
-                (click)="pickerAnchor.set(addButton)"
-            >
-                + Add Label
-            </button>
-        } @else {
-            <button
-                #manageButton
-                type="button"
-                class="labels__manage"
-                aria-haspopup="dialog"
-                [attr.aria-expanded]="pickerAnchor() !== null"
-                (click)="pickerAnchor.set(manageButton)"
-            >
-                Manage Labels
-            </button>
-        }
+        <!-- One button for both: the picker stays open at it, and returns the focus to it, as the first label is added. -->
+        <button
+            #pickerButton
+            type="button"
+            [class.labels__add]="chips().length === 0"
+            [class.labels__manage]="chips().length > 0"
+            aria-haspopup="dialog"
+            [attr.aria-expanded]="pickerAnchor() !== null"
+            (click)="pickerAnchor.set(pickerButton)"
+        >
+            {{ chips().length === 0 ? '+ Add Label' : 'Manage Labels' }}
+        </button>
     } @else if (chips().length === 0) {
         <span class="labels__none">No labels</span>
     }

@@ -1,5 +1,7 @@
 import { DestroyRef, signal } from '@angular/core';
-import { Observable } from 'rxjs';
+import { AbstractControl } from '@angular/forms';
+import { defer, Observable, of } from 'rxjs';
+import { filter, switchMap, take } from 'rxjs/operators';
 
 import { ToolSaveOutcome } from '../../tools/models/tool-save-outcome.model';
 
@@ -13,6 +15,10 @@ export interface ToolAutosaveOptions {
     snapshot: () => string;
     /** The state the server holds, comparable with `snapshot()`. */
     savedSnapshot: () => string;
+    /** The name field: `snapshot()` has the stored name while this one is invalid or still being checked. */
+    name: () => AbstractControl;
+    /** Whether the typed name differs from the stored one. */
+    nameChanged: () => boolean;
     /**
      * Sends a save of the current state; false, and nothing sent, when the form can't be saved as it is. A save that
      * was sent reports back through `settle()`.
@@ -62,15 +68,43 @@ export class ToolAutosave {
         this.held = held;
     }
 
-    /** Saves what is pending; true once everything is stored, false when something could not be saved. */
+    /** Whether leaving now would lose something: a save under way, unsent edits, or a name not stored yet. */
+    hasUnsavedEdits(): boolean {
+        return (
+            this.inFlight ||
+            (!this.options.readOnly() &&
+                (this.options.snapshot() !== this.options.savedSnapshot() || this.options.nameChanged()))
+        );
+    }
+
+    /**
+     * Saves what is pending; true once everything is stored, false when something could not be saved. A name still
+     * being checked is waited for, also one typed while this saves.
+     */
     flush(): Observable<boolean> {
+        return defer(() => this.nameChecked()).pipe(
+            switchMap(() => this.savePending()),
+            switchMap((saved) => (this.options.name().pending ? this.flush() : of(saved)))
+        );
+    }
+
+    private nameChecked(): Observable<unknown> {
+        const name = this.options.name();
+        if (!name.pending) return of(null);
+        return name.statusChanges.pipe(
+            filter(() => !name.pending),
+            take(1)
+        );
+    }
+
+    private savePending(): Observable<boolean> {
         this.cancelTimer();
         return new Observable<boolean>((subscriber) => {
             const done = (saved: boolean) => {
                 subscriber.next(saved);
                 subscriber.complete();
             };
-            if (!this.inFlight && (this.options.readOnly() || !this.hasUnsavedEdits())) {
+            if (!this.hasUnsavedEdits()) {
                 done(true);
                 return;
             }
@@ -86,7 +120,7 @@ export class ToolAutosave {
     settle(outcome: ToolSaveOutcome): void {
         this.inFlight = false;
         if (outcome === 'saved') {
-            this.status.set('saved');
+            this.status.set(this.isNameRefused() ? 'invalid' : 'saved');
             if (this.queued || this.waiters.length > 0) {
                 this.queued = false;
                 this.run();
@@ -104,9 +138,17 @@ export class ToolAutosave {
             this.queued = true;
             return;
         }
-        const snapshot = this.options.snapshot();
-        if (this.options.readOnly() || snapshot === this.options.savedSnapshot()) {
+        if (this.options.readOnly()) {
             this.resolveWaiters(true);
+            return;
+        }
+        const snapshot = this.options.snapshot();
+        if (snapshot === this.options.savedSnapshot()) {
+            this.declinedSnapshot = null;
+            if (this.isNameRefused()) this.status.set('invalid');
+            // The edits that were not saved were undone.
+            else if (this.status() !== 'saved') this.status.set('idle');
+            this.resolveWaiters(!this.options.nameChanged());
             return;
         }
         if (snapshot === this.declinedSnapshot) {
@@ -123,8 +165,8 @@ export class ToolAutosave {
         this.status.set('saving');
     }
 
-    private hasUnsavedEdits(): boolean {
-        return this.options.snapshot() !== this.options.savedSnapshot();
+    private isNameRefused(): boolean {
+        return this.options.name().invalid && this.options.nameChanged();
     }
 
     private resolveWaiters(saved: boolean): void {

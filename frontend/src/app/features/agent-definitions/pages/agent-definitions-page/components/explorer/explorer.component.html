@@ -39,7 +39,7 @@
         >
             <app-branches-filter
                 [selected]="store.visibleSections()"
-                [order]="store.sectionOrder()"
+                [order]="store.availableSections()"
                 (selectedChange)="store.setVisibleSections($event)"
                 (move)="store.moveSection($event.id, $event.index)"
             />
@@ -48,6 +48,7 @@
 
     <div class="explorer__search">
         <app-tree-search
+            [label]="store.canReadAgents() ? 'Search surfaces, agents, tools' : 'Search tools'"
             [value]="store.search()"
             (valueChange)="onSearchChange($event)"
         />

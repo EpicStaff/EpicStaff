@@ -1,5 +1,7 @@
 <div
+    #list
     class="list"
+    tabindex="-1"
     role="group"
     aria-label="Labels"
 >
@@ -48,8 +50,10 @@
                 @if (editable()) {
                     <span class="list__actions">
                         <button
+                            #editButton
                             type="button"
                             class="list__edit"
+                            [attr.data-label-id]="entry.row.id"
                             matTooltip="Edit"
                             [attr.aria-label]="'Edit label ' + entry.row.path"
                             (click)="startEdit(entry.row)"

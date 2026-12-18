@@ -1,13 +1,16 @@
 import {
+    afterNextRender,
     afterRenderEffect,
     Component,
     computed,
     ElementRef,
     inject,
+    Injector,
     input,
     output,
     signal,
     viewChild,
+    viewChildren,
 } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import {
@@ -65,6 +68,8 @@ export class LabelTreeListComponent {
     readonly created = output<number>();
 
     private readonly editorInput = viewChild<ElementRef<HTMLInputElement>>('editorInput');
+    private readonly list = viewChild.required<ElementRef<HTMLElement>>('list');
+    private readonly editButtons = viewChildren<ElementRef<HTMLButtonElement>>('editButton');
 
     protected readonly collapsed = signal<ReadonlySet<number>>(new Set());
     protected readonly editor = signal<LabelEditor | null>(null);
@@ -154,9 +159,13 @@ export class LabelTreeListComponent {
     });
 
     private readonly confirmationDialog = inject(ConfirmationDialogService);
+    private readonly injector = inject(Injector);
+    /** What opened the create row: the "+" of a label or of the popover. */
+    private createTrigger: HTMLElement | null = null;
 
     /** Opens the inline create row: at the bottom of the list, or right under `parentId`. */
     startCreate(parentId: number | null): void {
+        this.createTrigger = document.activeElement as HTMLElement | null;
         this.editorColor.set(this.scope().nextColor());
         this.editor.set({ mode: 'create', parentId });
     }
@@ -177,7 +186,7 @@ export class LabelTreeListComponent {
     /** Enter or ✓: creates or saves; an empty name only closes the row. */
     protected confirm(name: string): void {
         const editor = this.editor();
-        this.editor.set(null);
+        this.closeEditor();
         if (!editor || !name.trim()) return;
         if (editor.mode === 'edit') {
             this.scope().updateLabel(editor.labelId, name, this.editorColor());
@@ -189,7 +198,31 @@ export class LabelTreeListComponent {
     /** Escape closes the row only, not the popover around it. */
     protected cancel(event?: Event): void {
         event?.stopPropagation();
+        this.closeEditor();
+    }
+
+    /** The focus goes back to what opened the inline row, which takes the focused field or button with it. */
+    private closeEditor(): void {
+        const editor = this.editor();
         this.editor.set(null);
+        if (editor?.mode === 'edit') this.focusAfterRender(() => this.editButtonOf(editor.labelId));
+        else this.focusAfterRender(() => this.createTrigger);
+    }
+
+    /** The list itself takes the focus when the target is gone, so it never drops out of the popover. */
+    private focusAfterRender(target: () => HTMLElement | null | undefined): void {
+        afterNextRender(
+            () => {
+                const element = target();
+                (element?.isConnected ? element : this.list().nativeElement).focus();
+            },
+            { injector: this.injector }
+        );
+    }
+
+    private editButtonOf(labelId: number): HTMLElement | undefined {
+        return this.editButtons().find((button) => button.nativeElement.dataset['labelId'] === String(labelId))
+            ?.nativeElement;
     }
 
     /** Asks first: the label leaves its items, and its child labels are deleted with it. */
@@ -209,6 +242,7 @@ export class LabelTreeListComponent {
             })
             .subscribe((result) => {
                 if (result === true) this.scope().deleteLabel(row.id);
+                this.focusAfterRender(() => this.editButtonOf(row.id));
             });
     }
 }

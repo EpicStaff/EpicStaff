@@ -11,8 +11,8 @@ export interface DraggedTool {
 }
 
 /**
- * Tracks the tool currently being native-dragged from the explorer's Tools section, so label chips and surface
- * cards can act as drop targets.
+ * Tracks the tool currently being native-dragged from the explorer's Tools section, so surface cards can act as drop
+ * targets.
  */
 @Injectable({ providedIn: 'root' })
 export class ToolDragService {

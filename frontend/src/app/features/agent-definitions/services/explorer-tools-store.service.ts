@@ -1,10 +1,11 @@
 import { computed, effect, inject, Injectable, linkedSignal, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
-import { GetMcpToolRequest, GetPythonCodeToolRequest } from '@shared/models';
+import { GetMcpToolRequest, GetPythonCodeToolRequest, LabelDto } from '@shared/models';
 import { extractServerMessage } from '@shared/utils';
 import { forkJoin, Observable, of } from 'rxjs';
-import { map } from 'rxjs/operators';
+import { map, tap } from 'rxjs/operators';
 
+import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
 import { ToastService } from '../../../services/notifications';
 import { GetBulkToolUsageItem } from '../../tools/models/tool-config.model';
 import {
@@ -46,6 +47,12 @@ export interface ExplorerTool {
     mcpTool?: GetMcpToolRequest;
 }
 
+interface LoadedTools {
+    python: GetPythonCodeToolRequest[];
+    mcp: GetMcpToolRequest[];
+    labels: LabelDto[];
+}
+
 export interface SelectedExplorerTool {
     tool: ExplorerTool;
 }
@@ -68,6 +75,8 @@ function toolType(tool: ExplorerTool): ToolTypeValue {
 export interface ToolEditorHandle {
     flush(): Observable<boolean>;
     hold(held: boolean): void;
+    /** Whether leaving now would lose something, without saving it. */
+    hasUnsavedEdits(): boolean;
 }
 
 export function toolKey(kind: ToolKind, id: number): string {
@@ -109,11 +118,10 @@ export class ExplorerToolsStore {
     /** Tools picked with Ctrl/Cmd + click or Shift + click, by `toolKey`, in the tree's order. */
     private readonly multiSelection = new ExplorerMultiSelection(() => this.visibleToolKeys());
 
-    /** The multi-selected tools, for "Delete selected". */
-    readonly selectedTools = computed<ExplorerTool[]>(() => {
-        const keys = this.multiSelection.keys();
-        return this.tools().filter((tool) => keys.has(toolKey(tool.kind, tool.id)));
-    });
+    /** The multi-selected tools now shown: the section's actions leave out those a filter or the search hides. */
+    readonly selectedTools = computed<ExplorerTool[]>(() =>
+        this.visibleTools().filter((tool) => this.multiSelection.has(toolKey(tool.kind, tool.id)))
+    );
 
     /** The rows show checkboxes to tick for export; a tick stays while a filter or the search hides its tool. */
     readonly exportMode = signal<boolean>(false);
@@ -155,25 +163,39 @@ export class ExplorerToolsStore {
                 python: this.customTools.getPythonCodeTools(),
                 mcp: this.mcpTools.getMcpTools(),
                 labels: this.labelsStore.loadLabels(),
-            }),
+            }).pipe(
+                tap({
+                    error: (err: unknown) => {
+                        if (this.loaded() === null || wasHandledByForbiddenInterceptor(err)) return;
+                        this.toast.error('Failed to reload the tools; the list shown may be out of date.');
+                    },
+                })
+            ),
     });
 
+    /**
+     * The last good list, with the saves since then: a failed reload keeps it, and with it the open editor. Null until
+     * the first load succeeds.
+     */
+    private readonly loaded = linkedSignal<LoadedTools | undefined, LoadedTools | null>({
+        source: () => (this.data.hasValue() ? this.data.value() : undefined),
+        computation: (tools, previous) => tools ?? previous?.value ?? null,
+    });
     /** The first load only: a reload after a save keeps the tree on screen. */
-    readonly loading = computed<boolean>(() => this.data.status() === 'loading');
-    readonly failed = computed<boolean>(() => this.data.status() === 'error');
+    readonly loading = computed<boolean>(() => this.loaded() === null && this.data.isLoading());
+    readonly failed = computed<boolean>(() => this.loaded() === null && this.data.status() === 'error');
 
     /**
      * Label lists written since the tools last loaded, by `toolKey`. The server replaces a tool's labels with the list
      * it is sent, so each change must build on the previous one even before the reload lands; a fresh load drops them.
      */
-    private readonly labelOverrides = linkedSignal<unknown, ReadonlyMap<string, number[]>>({
-        source: () => this.data.value(),
-        computation: () => new Map(),
+    private readonly labelOverrides = linkedSignal<LoadedTools | undefined, ReadonlyMap<string, number[]>>({
+        source: () => (this.data.hasValue() ? this.data.value() : undefined),
+        computation: (tools, previous) => (tools ? new Map() : (previous?.value ?? new Map())),
     });
 
     readonly tools = computed<ExplorerTool[]>(() => {
-        if (this.data.status() === 'error') return [];
-        const value = this.data.value();
+        const value = this.loaded();
         if (!value) return [];
         const python: ExplorerTool[] = value.python.map((tool) => ({
             kind: 'custom',
@@ -341,7 +363,8 @@ export class ExplorerToolsStore {
      * The draft's first save created the tool: it gets the draft's labels, is selected, and the list reloads to show
      * it.
      */
-    draftCreated(kind: ToolKind, created: { id: number; name: string }, labelIds: number[]): void {
+    draftCreated(kind: ToolKind, created: GetPythonCodeToolRequest | GetMcpToolRequest, labelIds: number[]): void {
+        this.putTool(kind, created);
         this.createdFromDraft.set({ kind, id: created.id, sequence: this.draftSequence() });
         this.catalogs.reloadLoadedCatalogs();
         this.pageStore.selectTool(kind, created.id);
@@ -406,13 +429,37 @@ export class ExplorerToolsStore {
         return this.editor ? this.editor.flush() : of(true);
     }
 
+    /** Whether the open editor holds edits that are not stored yet. */
+    hasUnsavedEditorEdits(): boolean {
+        return this.editor?.hasUnsavedEdits() ?? false;
+    }
+
     holdEditor(held: boolean): void {
         this.editor?.hold(held);
     }
 
+    /** After a save: the tool is shown as the server stored it at once, so reopening it never shows the old one. */
+    toolSaved(kind: ToolKind, tool: GetPythonCodeToolRequest | GetMcpToolRequest): void {
+        this.putTool(kind, tool);
+        this.afterToolChanged();
+    }
+
+    private putTool(kind: ToolKind, tool: GetPythonCodeToolRequest | GetMcpToolRequest): void {
+        const put = <T extends { id: number }>(list: T[], saved: T): T[] =>
+            list.some((item) => item.id === saved.id)
+                ? list.map((item) => (item.id === saved.id ? saved : item))
+                : [...list, saved];
+        this.loaded.update((current) => {
+            if (!current) return current;
+            return kind === 'mcp'
+                ? { ...current, mcp: put(current.mcp, tool as GetMcpToolRequest) }
+                : { ...current, python: put(current.python, tool as GetPythonCodeToolRequest) };
+        });
+    }
+
     /**
-     * After a save, a label change or a copy: reload, so the tree shows names and labels, and so do the surface
-     * cards' tool catalogs (a tool's required settings live there).
+     * After a save or an import: reload, so the tree shows names and labels, and so do the surface cards' tool
+     * catalogs (a tool's required settings live there).
      */
     afterToolChanged(): void {
         this.data.reload();
@@ -480,20 +527,11 @@ export class ExplorerToolsStore {
         else this.exportTicks.selectAll([...this.exportTicks.keys(), ...this.visibleExportKeys()]);
     }
 
-    /** What dragging this tool drags: the whole selection when the tool is in it, else the tool alone. */
+    /** What dragging this tool drags: the selected tools shown when the tool is in it, else the tool alone. */
     dragSetFor(kind: ToolKind, id: number): DraggedTool[] {
-        const keys = this.isMultiSelected(kind, id) ? [...this.multiSelection.keys()] : [toolKey(kind, id)];
-        const byKey = this.toolsByKey();
-        return keys
-            .map((key) => byKey.get(key))
-            .filter((tool): tool is ExplorerTool => tool !== undefined)
-            .map((tool) => ({
-                kind: tool.kind,
-                id: tool.id,
-                name: tool.name,
-                description: tool.description,
-                builtIn: tool.builtIn,
-            }));
+        const tool = this.findTool(kind, id);
+        const tools = this.isMultiSelected(kind, id) ? this.selectedTools() : tool ? [tool] : [];
+        return tools.map(({ kind, id, name, description, builtIn }) => ({ kind, id, name, description, builtIn }));
     }
 
     /** After a copy or a create: reload and select the new tool. */

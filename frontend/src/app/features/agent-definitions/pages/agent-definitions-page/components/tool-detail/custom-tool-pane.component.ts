@@ -97,12 +97,11 @@ export class CustomToolPaneComponent extends CustomToolEditorBase {
     /** The autosave's state and triggers; the header shows its status. */
     protected readonly autosave = new ToolAutosave(
         {
-            readOnly: () =>
-                this.selectedTool()
-                    ? this.isBuiltIn() || !this.permissionsService.can(ResourceCode.Tools, ActionCode.Update)
-                    : !this.permissionsService.can(ResourceCode.Tools, ActionCode.Create),
+            readOnly: () => this.isReadOnly(),
             snapshot: () => this.computeSnapshot(),
             savedSnapshot: () => this.initialSnapshot(),
+            name: () => this.form.controls.name,
+            nameChanged: () => this.form.controls.name.value.trim() !== (this.selectedTool()?.name ?? '').trim(),
             start: () => this.startAutosave(),
         },
         this.destroyRef
@@ -126,7 +125,7 @@ export class CustomToolPaneComponent extends CustomToolEditorBase {
     protected readonly canEditLabels = this.permissionsService.can(ResourceCode.Tools, ActionCode.Update);
     /** What the save under way sends; stored as the saved state once it succeeds. */
     private sentSnapshot = '';
-    /** The name was left while its uniqueness check was still running: save it once the check passes. */
+    /** The name was left while its uniqueness check was still running: save it once the check ends. */
     private nameAwaitsCheck = false;
 
     private readonly nameInput = viewChild<ElementRef<HTMLInputElement>>('nameInput');
@@ -147,7 +146,7 @@ export class CustomToolPaneComponent extends CustomToolEditorBase {
         });
         controls.name.statusChanges
             .pipe(
-                filter((status) => status === 'VALID' && this.nameAwaitsCheck),
+                filter((status) => status !== 'PENDING' && this.nameAwaitsCheck),
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe(() => {
@@ -157,6 +156,7 @@ export class CustomToolPaneComponent extends CustomToolEditorBase {
         const unregister = this.tools.registerEditor({
             flush: () => this.autosave.flush(),
             hold: (held) => this.autosave.hold(held),
+            hasUnsavedEdits: () => this.autosave.hasUnsavedEdits(),
         });
         this.destroyRef.onDestroy(unregister);
     }
@@ -203,6 +203,13 @@ export class CustomToolPaneComponent extends CustomToolEditorBase {
         return untracked(() => inject(ExplorerToolsStore).selectedTool()?.tool.pythonTool ?? null);
     }
 
+    protected override canSave(): boolean {
+        return this.permissionsService.can(
+            ResourceCode.Tools,
+            this.selectedTool() ? ActionCode.Update : ActionCode.Create
+        );
+    }
+
     /** A name that is empty, invalid, taken or still being checked is not sent: the stored one is, like agents do. */
     protected override computeSnapshot(): string {
         const snapshot = JSON.parse(super.computeSnapshot()) as { name: string };
@@ -218,7 +225,7 @@ export class CustomToolPaneComponent extends CustomToolEditorBase {
         this.selectedTool.set(result);
         this.initialSnapshot.set(this.sentSnapshot);
         if (created) this.tools.draftCreated('custom', result, this.draftLabelIds);
-        else this.tools.afterToolChanged();
+        else this.tools.toolSaved('custom', result);
     }
 
     protected override onSaveSettled(outcome: ToolSaveOutcome): void {

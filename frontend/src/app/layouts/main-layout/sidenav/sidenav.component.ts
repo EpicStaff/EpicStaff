@@ -39,7 +39,6 @@ import { ChatInboxStreamService } from '../../../features/chat/services/chat-inb
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../features/create-agent-tour/create-agent-tour-anchors';
 import { CREATE_FLOW_TOUR_ANCHORS } from '../../../features/create-flow-tour/create-flow-tour-anchors';
 import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../features/create-knowledge-tour/create-knowledge-tour-anchors';
-import { CREATE_TOOL_TOUR_ANCHORS } from '../../../features/create-tool-tour/create-tool-tour-anchors';
 import { AppsListComponent } from '../../../features/plugins/components/apps-list/apps-list.component';
 import { PluginIconComponent } from '../../../features/plugins/components/plugin-icon/plugin-icon.component';
 import { PluginMenuIconComponent } from '../../../features/plugins/components/plugin-menu-icon/plugin-menu-icon.component';
@@ -71,8 +70,6 @@ interface NavItem {
     /** Function (not boolean) so signal reads inside happen at template-eval time.
      *  Ensures the sidebar refreshes when active-org permissions reload after an org switch. */
     isPermitted: () => boolean;
-    /** Left out of the sidebar and of the keyboard page switch; its route still works. */
-    hidden?: boolean;
     /** Live counter rendered as a pill on the icon; read at template-eval time like `isPermitted`. */
     badge?: () => number;
     /** Where the badge itself leads, as its own link next to the item's; without it the badge is only a label. */
@@ -233,7 +230,6 @@ export class LeftSidebarComponent {
     protected readonly createAgentTourAnchors = CREATE_AGENT_TOUR_ANCHORS;
     protected readonly createFlowTourAnchors = CREATE_FLOW_TOUR_ANCHORS;
     protected readonly createKnowledgeTourAnchors = CREATE_KNOWLEDGE_TOUR_ANCHORS;
-    protected readonly createToolTourAnchors = CREATE_TOOL_TOUR_ANCHORS;
     protected readonly backToEpicStaffLabel = BACK_TO_EPICSTAFF_LABEL;
     protected readonly jobsLabel = JOBS_LABEL;
     /** Names the account row when collapsed, and is its tooltip. */
@@ -331,13 +327,15 @@ export class LeftSidebarComponent {
             },
             {
                 id: 'tools',
-                routeLink: 'tools',
-                activePaths: ['/tools'],
+                // The Agents page shows only its tools to someone who may not read agents; everyone else finds them there
+                // through the Agents item. /tools stays for links and the dashboard.
+                routeLink: 'agents',
+                activePaths: ['/agents', '/tools'],
                 icon: 'tools',
                 label: 'Tools',
-                // Tools are reached from the Agents page explorer; /tools stays for links and the dashboard.
-                hidden: true,
-                isPermitted: () => this.permissionService.can(ResourceCode.Tools, ActionCode.Read),
+                isPermitted: () =>
+                    !this.permissionService.can(ResourceCode.Agents, ActionCode.Read) &&
+                    this.permissionService.can(ResourceCode.Tools, ActionCode.Read),
             },
             {
                 id: 'venvs',
@@ -552,7 +550,7 @@ export class LeftSidebarComponent {
             this.recycleBinNavItem,
             ...this.bottomNavItems,
             this.profileNavItem,
-        ].filter((item) => !item.hidden && item.isPermitted());
+        ].filter((item) => item.isPermitted());
         const currentIndex = visibleItems.findIndex((item) => this.isCurrentPage(item));
         if (currentIndex === -1) {
             return (step > 0 ? visibleItems[0] : visibleItems[visibleItems.length - 1]) ?? null;

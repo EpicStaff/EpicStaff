@@ -33,6 +33,11 @@ import { ExplorerTool, ExplorerToolsStore } from './explorer-tools-store.service
 
 export type ExplorerToolDto = GetPythonCodeToolRequest | GetMcpToolRequest;
 
+interface DeletedTool {
+    kind: ToolKind;
+    id: number;
+}
+
 /** The Tools page port methods the actions run through. */
 type ToolPort = Pick<
     ToolsListPort<ExplorerToolDto>,
@@ -160,24 +165,7 @@ export class ExplorerToolActionsService {
             .subscribe({
                 next: (result) => {
                     if (result !== true) return;
-                    const remove$ = (kind: ToolKind): Observable<number> => {
-                        const ids = byKind(kind);
-                        if (!ids.length) return of(0);
-                        return this.port(kind)
-                            .bulkDelete(ids)
-                            .pipe(
-                                map((response) => response.deleted),
-                                catchError((err: unknown) => {
-                                    this.toast.error(extractServerMessage(err) ?? 'Failed to delete some tools.');
-                                    return of(0);
-                                })
-                            );
-                    };
-                    forkJoin([remove$('custom'), remove$('mcp')]).subscribe(([custom, mcp]) => {
-                        if (custom + mcp > 0)
-                            this.toast.success(movedToRecycleBinMessage(custom + mcp, 'tool', 'tools'));
-                        this.tools.afterToolsDeleted(deletable);
-                    });
+                    this.bulkDelete(byKind('custom'), byKind('mcp'), 'Failed to delete some tools.');
                 },
                 error: (err: HttpErrorResponse) =>
                     this.toast.error(extractServerMessage(err) ?? 'Failed to load usage data.'),
@@ -221,31 +209,7 @@ export class ExplorerToolActionsService {
                         )
                         .subscribe((result) => {
                             if (result !== true) return;
-                            const remove$ = (kind: ToolKind, ids: number[]): Observable<number> =>
-                                ids.length
-                                    ? this.port(kind)
-                                          .bulkDelete(ids)
-                                          .pipe(
-                                              map((response) => response.deleted),
-                                              catchError((err: unknown) => {
-                                                  this.toast.error(
-                                                      extractServerMessage(err) ?? 'Failed to delete unused tools.'
-                                                  );
-                                                  return of(0);
-                                              })
-                                          )
-                                    : of(0);
-                            forkJoin([remove$('custom', customIds), remove$('mcp', mcpIds)]).subscribe(
-                                ([custom, mcp]) => {
-                                    if (custom + mcp > 0) {
-                                        this.toast.success(movedToRecycleBinMessage(custom + mcp, 'tool', 'tools'));
-                                    }
-                                    this.tools.afterToolsDeleted([
-                                        ...customIds.map((id) => ({ kind: 'custom' as const, id })),
-                                        ...mcpIds.map((id) => ({ kind: 'mcp' as const, id })),
-                                    ]);
-                                }
-                            );
+                            this.bulkDelete(customIds, mcpIds, 'Failed to delete unused tools.');
                         });
                 },
                 error: (err: HttpErrorResponse) =>
@@ -301,6 +265,27 @@ export class ExplorerToolActionsService {
                 this.labelsStorage.loadLabels(true).subscribe();
                 this.tools.afterToolChanged();
             });
+    }
+
+    /** One request per kind; the tools of a kind whose request fails stay selected and open. */
+    private bulkDelete(customIds: number[], mcpIds: number[], failureMessage: string): void {
+        const remove = (kind: ToolKind, ids: number[]): Observable<{ count: number; tools: DeletedTool[] }> =>
+            ids.length
+                ? this.port(kind)
+                      .bulkDelete(ids)
+                      .pipe(
+                          map(({ deleted }) => ({ count: deleted, tools: ids.map((id) => ({ kind, id })) })),
+                          catchError((err: unknown) => {
+                              this.toast.error(extractServerMessage(err) ?? failureMessage);
+                              return of({ count: 0, tools: [] });
+                          })
+                      )
+                : of({ count: 0, tools: [] });
+        forkJoin([remove('custom', customIds), remove('mcp', mcpIds)]).subscribe(([custom, mcp]) => {
+            const count = custom.count + mcp.count;
+            if (count > 0) this.toast.success(movedToRecycleBinMessage(count, 'tool', 'tools'));
+            this.tools.afterToolsDeleted([...custom.tools, ...mcp.tools]);
+        });
     }
 
     private port(kind: ToolKind): ToolPort {
