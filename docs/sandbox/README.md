@@ -145,6 +145,7 @@ All are set in `src/env.yaml`, which generates `src/.env.example`.
 
 - **Exactly one manager process and one worker process.** The run queue, the execution registry and held jobs live in the manager's memory. `entrypoint.sh` runs uvicorn with `--workers 1`, and the worker container runs one pull loop; never add replicas of either without first replacing this state (see [0001](adr/0001-http-intake-and-pubsub-results.md), [0010](adr/0010-split-manager-and-worker-containers.md)).
 - **No process-local value crosses the seam.** The manager and the worker are separate containers, so messages in `common/contracts.py` carry no process-local values. The queue time travels as `queued_at`, a wall-clock timestamp, never as a monotonic reading ([0005](adr/0005-queue-deadlines-owned-by-the-sandbox.md)).
+- **No custom-library source build runs as root, or sees another organization's venvs.** A custom library's source archive is built as `sandboxbuild`, in a Landlock jail that lets it read only the system's interpreter and toolchain, `/etc` and its own workspace (never the venvs directory or the shared uv cache), behind the build egress firewall; a manager running as root that could not set this up refuses every source build rather than building unconfined. The sdists a venv install builds from PyPI are not covered: they still build as root.
 - **Secrets stay in RAM.** Job payloads carry plaintext secrets and storage credentials. They are never written to Redis or disk, and logs carry ids and exception types only.
 
 ## Layers
