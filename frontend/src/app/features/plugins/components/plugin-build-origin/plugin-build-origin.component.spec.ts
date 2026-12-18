@@ -29,7 +29,7 @@ describe('PluginBuildOriginComponent', () => {
     }
 
     function badge(): HTMLElement | null {
-        return element.querySelector<HTMLElement>('.plugin-badge');
+        return element.querySelector<HTMLElement>('.status-badge');
     }
 
     function declaredLine(): HTMLElement | null {
@@ -46,7 +46,7 @@ describe('PluginBuildOriginComponent', () => {
         render('market');
 
         expect(text(badge())).toBe('Built by the market from source');
-        expect(badge()!.classList).toContain('plugin-badge--neutral');
+        expect(badge()!.classList).toContain('status-badge--neutral');
         expect(text(element)).toBe('Built by the market from source');
     });
 
@@ -54,7 +54,7 @@ describe('PluginBuildOriginComponent', () => {
         render('developer');
 
         expect(text(badge())).toBe('Built by the developer');
-        expect(badge()!.classList).toContain('plugin-badge--warning');
+        expect(badge()!.classList).toContain('status-badge--warning');
         expect(text(element)).toBe(`Built by the developer ${DEVELOPER_NOTE}`);
         expect(declaredLine()).toBeNull();
     });

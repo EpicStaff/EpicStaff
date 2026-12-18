@@ -276,27 +276,27 @@
                                         >{{ file.name }}</span
                                     >
                                     @if (getFileError(file); as serverError) {
-                                        <span
-                                            class="create-folder-dialog__file-badge create-folder-dialog__file-badge--blocked"
+                                        <app-status-badge
+                                            tone="error"
+                                            [label]="serverError.label"
                                             [matTooltip]="serverError.message"
                                             matTooltipPosition="above"
-                                            >{{ serverError.label }}</span
-                                        >
+                                        />
                                     } @else if (isZeroSize(file)) {
-                                        <span
-                                            class="create-folder-dialog__file-badge create-folder-dialog__file-badge--blocked"
-                                            >Empty file</span
-                                        >
+                                        <app-status-badge
+                                            label="Empty file"
+                                            tone="error"
+                                        />
                                     } @else if (isArchive(file)) {
-                                        <span
-                                            class="create-folder-dialog__file-badge create-folder-dialog__file-badge--unpack"
-                                            >Will be unpacked</span
-                                        >
+                                        <app-status-badge
+                                            label="Will be unpacked"
+                                            tone="success"
+                                        />
                                     } @else if (isBlocked(file)) {
-                                        <span
-                                            class="create-folder-dialog__file-badge create-folder-dialog__file-badge--blocked"
-                                            >Invalid file type</span
-                                        >
+                                        <app-status-badge
+                                            label="Invalid file type"
+                                            tone="error"
+                                        />
                                     }
                                 </div>
                                 <span class="create-folder-dialog__file-size">{{ file.size | fileSize: 'auto' }}</span>

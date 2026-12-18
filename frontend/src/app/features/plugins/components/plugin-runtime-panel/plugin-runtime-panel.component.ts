@@ -1,7 +1,12 @@
 import { DecimalPipe, DOCUMENT } from '@angular/common';
 import { Component, computed, DestroyRef, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { ButtonComponent, ConfirmationDialogService, LoadingSpinnerComponent } from '@shared/components';
+import {
+    ButtonComponent,
+    ConfirmationDialogService,
+    LoadingSpinnerComponent,
+    StatusBadgeComponent,
+} from '@shared/components';
 import { UserDatePipe } from '@shared/pipes';
 import { escapeHtml, formatFileSize } from '@shared/utils';
 import { catchError, EMPTY, exhaustMap, filter, finalize, switchMap, timer } from 'rxjs';
@@ -23,7 +28,6 @@ import {
 } from '../../utils/plugin-display.util';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
 import { PluginBackupsComponent } from '../plugin-backups/plugin-backups.component';
-import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
 
 /** How often the panel asks for the runtime while it is shown. */
 export const PLUGIN_RUNTIME_POLL_MS = 5000;
@@ -52,7 +56,7 @@ const BLOCKED_REASON_MESSAGES: Readonly<Record<PluginBlockedReason, string>> = {
         DecimalPipe,
         LoadingSpinnerComponent,
         PluginBackupsComponent,
-        PluginBadgeComponent,
+        StatusBadgeComponent,
     ],
     templateUrl: './plugin-runtime-panel.component.html',
     styleUrl: './plugin-runtime-panel.component.scss',

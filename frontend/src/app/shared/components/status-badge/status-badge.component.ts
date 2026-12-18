@@ -1,194 +1,60 @@
-import { NgClass } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { Component, computed, inject, input } from '@angular/core';
+import { MatTooltip } from '@angular/material/tooltip';
 
-import { CollapseOnOverflowDirective } from '../../../shared/directives/collapse-on-overflow.directive';
-import { GraphSessionStatus } from '../../models';
+import { CollapseOnOverflowDirective } from '../../directives/collapse-on-overflow.directive';
+import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
+import { StatusBadgeTone, StatusBadgeVariant } from './status-badge.model';
 
+/**
+ * The one status chip of the app: a short label in its status colour, on an 8% tint of it (`chip`) or alone
+ * (`text`). Its leading mark is the `icon`, else a `dot`, else whatever is projected (a spinning icon, a stop square).
+ */
 @Component({
     selector: 'app-status-badge',
-    imports: [NgClass, AppSvgIconComponent, CollapseOnOverflowDirective],
-    template: `
-        <span
-            class="status-badge"
-            [ngClass]="statusClass"
-            [appCollapseOnOverflow]="true"
-            collapseOnOverflowTarget=".status-text"
-            collapseOnOverflowClass="status-badge--icon-only"
-            collapseOnOverflowRequireSelector="app-svg-icon"
-        >
-            @if (sessionStatus === GraphSessionStatus.STOP) {
-                <span
-                    class="status-stop-square"
-                    aria-hidden="true"
-                ></span>
-            } @else if (statusIcon) {
-                <app-svg-icon
-                    [icon]="statusIcon"
-                    size="14px"
-                    aria-hidden="true"
-                />
-            }
-            <span class="status-text">{{ statusText }}</span>
-        </span>
-    `,
-    changeDetection: ChangeDetectionStrategy.Eager,
-    styles: [
-        `
-            .status-badge {
-                margin-left: 0.5rem;
-                margin-top: 0.4rem;
-                display: inline-flex;
-                align-items: center;
-                padding: 0.25rem 0.75rem;
-                border-radius: 12px;
-                font-size: 0.8rem;
-                font-weight: 500;
-                gap: 6px;
-                flex-shrink: 0;
-
-                &.status-badge--icon-only {
-                    padding: 0.25rem 0.5rem;
-
-                    .status-text {
-                        display: none;
-                    }
-                }
-            }
-
-            .status-running {
-                background-color: rgba(41, 121, 255, 0.15);
-                color: #5e9eff;
-                animation: pulse 1.5s infinite ease-in-out;
-            }
-
-            .status-error {
-                background-color: rgba(16, 2, 2, 0.15);
-                color: #c69999ff;
-            }
-
-            .status-badge.status-stop {
-                height: 28px;
-                padding: 4px 8px 4px 4px;
-                border-radius: var(--radius-sm);
-                gap: 4px;
-                background-color: var(--red-alpha-8-flat);
-                color: var(--red-500);
-                font-family: Inter, sans-serif;
-                font-size: 12px;
-                font-weight: 400;
-                line-height: 1.3;
-            }
-
-            .status-stop-square {
-                flex-shrink: 0;
-                width: 10px;
-                height: 10px;
-                margin: 5px;
-                border-radius: 1px;
-                background-color: var(--red-500);
-            }
-
-            .status-waiting {
-                background-color: rgba(255, 170, 0, 0.15);
-                color: #ffc14d;
-            }
-
-            .status-complete {
-                background-color: rgba(80, 205, 137, 0.15);
-                color: #6bdb9a;
-            }
-
-            .status-pending {
-                background-color: rgba(150, 150, 150, 0.15);
-                color: #9898a9;
-            }
-
-            @keyframes pulse {
-                0% {
-                    opacity: 1;
-                }
-                50% {
-                    opacity: 0.7;
-                }
-                100% {
-                    opacity: 1;
-                }
-            }
-        `,
+    imports: [
+        NgTemplateOutlet,
+        AppSvgIconComponent,
+        CollapseOnOverflowDirective,
+        MatTooltip,
+        TooltipOnOverflowDirective,
     ],
+    templateUrl: './status-badge.component.html',
+    styleUrl: './status-badge.component.scss',
+    host: {
+        '[class.status-badge-host--truncate]': 'truncate()',
+    },
 })
 export class StatusBadgeComponent {
-    @Input() sessionStatus: GraphSessionStatus | null = null;
+    readonly label = input.required<string>();
+    readonly tone = input<StatusBadgeTone>('neutral');
+    readonly variant = input<StatusBadgeVariant>('chip');
+    readonly icon = input<string | null>(null);
+    /** A small dot in the status colour before the label; ignored when there is an `icon`. */
+    readonly dot = input(false);
+    /**
+     * Hides the label, keeping the icon, when the badge has no room (a header that narrows). A projected mark counts
+     * as the icon when it carries the `status-badge-mark` class.
+     */
+    readonly collapseOnOverflow = input(false);
+    /**
+     * Lets the badge shrink below its label's width, cutting the label with an ellipsis, when its container is
+     * narrower (a node header). Off by default: elsewhere the badge keeps its whole label and its neighbours give way.
+     * A cut label shows whole in a tooltip, unless the badge's host has a tooltip of its own.
+     */
+    readonly truncate = input(false);
+    /** A 1px line in the status colour around the chip, for a chip that is a link (the flow that started a run). */
+    readonly outlined = input(false);
 
-    protected readonly GraphSessionStatus = GraphSessionStatus;
+    protected readonly hasOverflowTooltip = computed(() => this.truncate() && !this.hostTooltip);
+    protected readonly badgeClasses = computed(
+        () =>
+            `status-badge status-badge--${this.tone()} status-badge--${this.variant()}` +
+            (this.truncate() ? ' status-badge--truncate' : '') +
+            (this.outlined() ? ' status-badge--outlined' : '')
+    );
 
-    get statusText(): string {
-        if (!this.sessionStatus) return '';
-
-        switch (this.sessionStatus) {
-            case GraphSessionStatus.RUNNING:
-                return 'Running';
-            case GraphSessionStatus.ERROR:
-                return 'Error';
-            case GraphSessionStatus.ENDED:
-                return 'Completed';
-            case GraphSessionStatus.WAITING_FOR_USER:
-                return 'Waiting for User';
-            case GraphSessionStatus.PENDING:
-                return 'Pending';
-            case GraphSessionStatus.EXPIRED:
-                return 'Expired';
-            case GraphSessionStatus.STOP:
-                return 'Stopped';
-            default:
-                return 'Unknown';
-        }
-    }
-
-    get statusClass(): string {
-        if (!this.sessionStatus) return '';
-
-        switch (this.sessionStatus) {
-            case GraphSessionStatus.RUNNING:
-                return 'status-running';
-            case GraphSessionStatus.ERROR:
-                return 'status-error';
-            case GraphSessionStatus.ENDED:
-                return 'status-complete';
-            case GraphSessionStatus.WAITING_FOR_USER:
-                return 'status-waiting';
-            case GraphSessionStatus.PENDING:
-                return 'status-pending';
-            case GraphSessionStatus.EXPIRED:
-                return 'status-expired';
-            case GraphSessionStatus.STOP:
-                return 'status-stop';
-            default:
-                return '';
-        }
-    }
-
-    get statusIcon(): string {
-        if (!this.sessionStatus) return '';
-
-        switch (this.sessionStatus) {
-            case GraphSessionStatus.RUNNING:
-                return 'play';
-            case GraphSessionStatus.ERROR:
-                return 'warning';
-            case GraphSessionStatus.ENDED:
-                return 'check';
-            case GraphSessionStatus.WAITING_FOR_USER:
-                return 'hourglass';
-            case GraphSessionStatus.PENDING:
-                return 'status-pending';
-            case GraphSessionStatus.EXPIRED:
-                return '';
-            case GraphSessionStatus.STOP:
-                return '';
-            default:
-                return '';
-        }
-    }
+    /** One hint per element: a consumer's tooltip on the host wins over the cut label's. */
+    private readonly hostTooltip = inject(MatTooltip, { self: true, optional: true });
 }

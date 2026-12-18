@@ -296,8 +296,13 @@
         }
     }
 
+    // In a narrow dialog the issues badge cuts its sentence (whole in its tooltip); the mode switch keeps its width.
     .parameters-header {
         justify-content: space-between;
+
+        .parameters-mode-switch {
+            flex-shrink: 0;
+        }
     }
 
     .section-header-label {
@@ -305,18 +310,6 @@
         align-items: center;
         gap: 8px;
         min-width: 0;
-    }
-
-    .parameters-issue-label {
-        font-size: var(--text-body-small-large-size);
-        font-weight: var(--text-body-small-large-weight);
-        color: var(--red-400);
-        background: var(--red-460-alpha-10);
-        border: 1px solid var(--red-460-alpha-40);
-        border-radius: 6px;
-        padding: 4px 10px;
-        line-height: 1.2;
-        white-space: nowrap;
     }
 
     .editor-card-title .revert-action {

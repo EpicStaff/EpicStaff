@@ -9,6 +9,7 @@ import {
     DragDropAreaComponent,
     FileUploaderComponent,
     HelpTooltipComponent,
+    StatusBadgeComponent,
 } from '@shared/components';
 import { EnterSubmitDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
@@ -73,6 +74,7 @@ export interface VersionRow {
         DragDropAreaComponent,
         FileUploaderComponent,
         HelpTooltipComponent,
+        StatusBadgeComponent,
         EnterSubmitDirective,
         TooltipOnOverflowDirective,
         VenvStatusBadgeComponent,

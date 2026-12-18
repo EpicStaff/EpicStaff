@@ -150,17 +150,6 @@ code {
 
 .tag {
     margin-left: 0.5rem;
-    padding: 1px 8px;
-    border-radius: var(--radius-sm);
-    font-size: var(--text-body-small-large-size);
-    white-space: nowrap;
-    background-color: var(--gray-570-alpha-15);
-    color: var(--slate-460);
-}
-
-.tag--created {
-    background-color: color-mix(in srgb, var(--color-key-value) 15%, transparent);
-    color: var(--color-key-value);
 }
 
 // Same box as the finish message's variables (collapsed JSON viewer, own scroll past 400px),

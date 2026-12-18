@@ -28,11 +28,10 @@
                 >{{ shortLabel() }}</span
             >
             @if (kind(); as kind) {
-                <span
-                    class="build__kind badge text-body-small"
-                    [class]="kindModifier()"
-                    >{{ kind }}</span
-                >
+                <app-status-badge
+                    [label]="kind"
+                    [tone]="kindTone()"
+                />
             }
         </div>
 
@@ -101,13 +100,11 @@
                         data-test="about-dialog-feature"
                     >
                         <span class="feature__label text-body">{{ feature.label }}</span>
-                        <span
-                            class="feature__state badge text-body-small"
+                        <app-status-badge
                             data-test="about-dialog-feature-state"
-                            [class.badge--on]="feature.enabled"
-                            [class.badge--off]="!feature.enabled"
-                            >{{ feature.enabled ? 'On' : 'Off' }}</span
-                        >
+                            [label]="feature.enabled ? 'On' : 'Off'"
+                            [tone]="feature.enabled ? 'success' : 'neutral'"
+                        />
                     </li>
                 }
             </ul>

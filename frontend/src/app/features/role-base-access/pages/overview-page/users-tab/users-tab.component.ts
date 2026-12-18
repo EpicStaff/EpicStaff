@@ -25,6 +25,7 @@ import {
     LoadingSpinnerComponent,
     SearchComponent,
     SelectItem,
+    StatusBadgeComponent,
     StopButtonComponent,
     TableColumnPickerComponent,
     TableRow,
@@ -55,13 +56,13 @@ import {
     UserDialogData,
 } from '../../../components/create-user-dialog/create-user-dialog.component';
 import { OrgAvatarComponent } from '../../../components/org-avatar/org-avatar.component';
-import { StatusBadgeComponent } from '../../../components/status-badge/status-badge.component';
 import { AggregatedUser } from '../../../models/aggregated-user.model';
 import { AdminUserService, ListAdminUsersParams } from '../../../services/admin/admin-user.service';
 import { MembershipsService } from '../../../services/admin/memberships.service';
 import { OrganizationsStorageService } from '../../../services/admin/organizations-storage.service';
 import { HardDeleteFlowService } from '../../../services/hard-delete-flow.service';
 import {
+    accessStatusTone,
     adminUsersToAggregated,
     aggregateMembershipsByUser,
     buildUserDeleteContent,
@@ -510,6 +511,7 @@ export class UsersTabComponent {
     }
 
     protected readonly getRelativeTime = getRelativeTime;
+    protected readonly statusTone = accessStatusTone;
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
     protected readonly isSuperadmin = this.permissionsService.isSuperadmin;

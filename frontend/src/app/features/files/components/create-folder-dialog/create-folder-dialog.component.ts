@@ -27,6 +27,7 @@ import {
     FileUploaderComponent,
     HelpTooltipComponent,
     Spinner2Component,
+    StatusBadgeComponent,
 } from '@shared/components';
 import { EnterSubmitDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { extractHttpErrorMessage } from '@shared/utils';
@@ -77,6 +78,7 @@ export interface CreateFolderDialogResult {
         EnterSubmitDirective,
         FileSizePipe,
         TooltipOnOverflowDirective,
+        StatusBadgeComponent,
     ],
     templateUrl: './create-folder-dialog.component.html',
     styleUrls: ['./create-folder-dialog.component.scss'],

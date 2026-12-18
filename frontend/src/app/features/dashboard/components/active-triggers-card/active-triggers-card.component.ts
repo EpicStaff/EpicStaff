@@ -2,6 +2,7 @@ import { Dialog } from '@angular/cdk/dialog';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { StatusBadgeComponent } from '@shared/components';
 import { getRelativeTime } from '@shared/utils';
 
 import { DASHBOARD_TRIGGER_TYPES } from '../../constants/dashboard-trigger-types';
@@ -17,7 +18,7 @@ const PREVIEW_ROWS = 7;
 
 @Component({
     selector: 'app-active-triggers-card',
-    imports: [DatePipe, RouterLink],
+    imports: [DatePipe, RouterLink, StatusBadgeComponent],
     templateUrl: './active-triggers-card.component.html',
     styleUrls: ['./active-triggers-card.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

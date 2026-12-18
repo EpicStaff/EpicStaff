@@ -56,11 +56,12 @@
                                         <code class="entry__source entry__{{ source.kind }}">{{ source.text }}</code>
                                     }
                                     @if (row.tag; as tag) {
-                                        <span
+                                        <app-status-badge
                                             class="tag"
-                                            [class.tag--created]="tag === 'created'"
-                                            >{{ tag }}</span
-                                        >
+                                            variant="text"
+                                            [label]="tag"
+                                            [tone]="tag === 'created' ? 'success' : 'neutral'"
+                                        />
                                     }
                                 </div>
                                 @if (row.notFound) {

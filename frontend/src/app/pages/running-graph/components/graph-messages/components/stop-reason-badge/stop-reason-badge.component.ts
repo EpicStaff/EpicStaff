@@ -1,12 +1,16 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { StatusBadgeComponent, StatusBadgeTone } from '@shared/components';
 
 import { FinishStopReason } from '../../../../models/graph-session-message.model';
 
-type StopReasonTone = 'success' | 'warning' | 'error';
+interface StopReasonView {
+    label: string;
+    tone: StatusBadgeTone;
+}
 
-const STOP_REASONS: Record<FinishStopReason, { label: string; tone: StopReasonTone }> = {
-    completed: { label: 'Completed', tone: 'success' },
-    schema_satisfied: { label: 'Output matches schema', tone: 'success' },
+const STOP_REASONS: Record<FinishStopReason, StopReasonView> = {
+    completed: { label: 'Completed', tone: 'accent' },
+    schema_satisfied: { label: 'Output matches schema', tone: 'accent' },
     max_iter_reached: { label: 'Max iterations reached', tone: 'warning' },
     max_tool_calls_reached: { label: 'Max tool calls reached', tone: 'warning' },
     max_consecutive_failures: { label: 'Too many tool errors in a row', tone: 'warning' },
@@ -16,46 +20,30 @@ const STOP_REASONS: Record<FinishStopReason, { label: string; tone: StopReasonTo
     llm_error: { label: 'LLM error', tone: 'error' },
 };
 
+/** Why an agent stopped, as a status chip; a reason this list does not know shows as it came, as a warning. */
 @Component({
     selector: 'app-stop-reason-badge',
+    imports: [StatusBadgeComponent],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    host: { '[attr.data-tone]': 'view().tone' },
-    template: `{{ view().label }}`,
+    template: `<app-status-badge
+        [label]="view().label"
+        [tone]="view().tone"
+    />`,
     styles: `
         :host {
             display: inline-flex;
-            padding: 0.15rem 0.6rem;
-            border-radius: 999px;
-            font-size: var(--text-body-small-large-size);
-            font-weight: var(--text-body-small-large-weight);
-            white-space: nowrap;
             flex-shrink: 0;
-        }
-
-        :host([data-tone='success']) {
-            color: #30a46c;
-            background-color: rgba(48, 164, 108, 0.15);
-        }
-
-        :host([data-tone='warning']) {
-            color: #fbbf24;
-            background-color: rgba(251, 191, 36, 0.15);
-        }
-
-        :host([data-tone='error']) {
-            color: var(--color-error);
-            background-color: var(--color-error-background);
         }
     `,
 })
 export class StopReasonBadgeComponent {
     readonly stopReason = input.required<string>();
 
-    readonly view = computed(
+    protected readonly view = computed<StopReasonView>(
         () =>
             STOP_REASONS[this.stopReason() as FinishStopReason] ?? {
                 label: this.stopReason(),
-                tone: 'warning' as StopReasonTone,
+                tone: 'warning',
             }
     );
 }

@@ -24,7 +24,7 @@
             <span class="flow-name">{{ graphName || '...' }}</span>
         }
         <span class="slash">/</span>
-        <app-status-badge [sessionStatus]="sessionStatus"></app-status-badge>
+        <app-graph-session-status-badge [status]="sessionStatus" />
     </div>
     <div class="view-options"></div>
     <div class="actions">
@@ -79,20 +79,27 @@
             <span class="session-meta-divider">/</span>
             <span class="session-meta-item">
                 <span class="session-meta-item__label">TRIGGER:</span>
-                <span class="trigger-chip">
-                    @if (triggerDisplay.icon) {
-                        <i [class]="triggerDisplay.icon"></i>
-                    }
-                    @if (startedByLink; as startedBy) {
-                        <a
-                            class="trigger-link"
-                            [routerLink]="startedBy.route"
-                            >{{ startedBy.text }}</a
-                        >
-                    } @else {
-                        <span>{{ triggerDisplay.label }}</span>
-                    }
-                </span>
+                @if (startedByLink; as startedBy) {
+                    <a
+                        class="trigger-link"
+                        [routerLink]="startedBy.route"
+                    >
+                        <app-status-badge
+                            [label]="startedBy.text"
+                            [tone]="triggerDisplay.tone"
+                            [icon]="triggerDisplay.icon"
+                            [outlined]="true"
+                            [truncate]="true"
+                        />
+                    </a>
+                } @else {
+                    <app-status-badge
+                        [label]="triggerDisplay.label"
+                        [tone]="triggerDisplay.tone"
+                        [icon]="triggerDisplay.icon"
+                        [truncate]="true"
+                    />
+                }
             </span>
         </div>
         <div class="session-meta-row__right">

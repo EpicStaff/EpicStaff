@@ -15,7 +15,7 @@ import { MatBadgeModule } from '@angular/material/badge';
 import { MatButtonModule } from '@angular/material/button';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router, RouterModule } from '@angular/router';
-import { AppSvgIconComponent, StatusBadgeComponent } from '@shared/components';
+import { AppSvgIconComponent, GraphSessionStatusBadgeComponent, StatusBadgeComponent } from '@shared/components';
 import { DATE_TIME_FORMAT_24H } from '@shared/constants';
 import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
@@ -30,6 +30,7 @@ import {
     SESSION_RUN_TYPE_LABELS,
     StartedByFlowLink,
     TriggerDisplay,
+    UNKNOWN_TRIGGER_DISPLAY,
 } from '../../../../features/flows/components/flow-sessions-dialog/trigger-display.constants';
 import { GraphDto } from '../../../../features/flows/models/graph.model';
 import { GraphSessionLight, GraphSessionService } from '../../../../features/flows/services/flows-sessions.service';
@@ -48,6 +49,7 @@ import { SessionFilesButtonComponent } from './session-files-button/session-file
         MatBadgeModule,
         UserDatePipe,
         AppSvgIconComponent,
+        GraphSessionStatusBadgeComponent,
         StatusBadgeComponent,
         MemoriesSidebarComponent,
         SessionFilesButtonComponent,
@@ -92,7 +94,7 @@ export class RunningGraphHeaderComponent implements OnChanges, OnDestroy {
 
     get triggerDisplay(): TriggerDisplay {
         const trigger = this.currentSession?.trigger;
-        if (!trigger) return { label: 'Unknown', icon: null, color: null };
+        if (!trigger) return { ...UNKNOWN_TRIGGER_DISPLAY, label: 'Unknown' };
         return getTriggerDisplay(trigger.trigger_type);
     }
 

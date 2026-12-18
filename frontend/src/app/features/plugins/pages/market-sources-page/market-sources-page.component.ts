@@ -13,6 +13,8 @@ import {
     LoadingSpinnerComponent,
     SelectComponent,
     SelectItem,
+    StatusBadgeComponent,
+    StatusBadgeTone,
     TableRow,
     ToggleSwitchComponent,
 } from '@shared/components';
@@ -40,7 +42,6 @@ import { ToastService } from '../../../../services/notifications';
 import { MarketCaCertificateListComponent } from '../../components/market-ca-certificate-list/market-ca-certificate-list.component';
 import { MarketKeyProposalBannerComponent } from '../../components/market-key-proposal-banner/market-key-proposal-banner.component';
 import { MarketSkippedEntriesComponent } from '../../components/market-skipped-entries/market-skipped-entries.component';
-import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
 import {
     MarketCaCertificate,
     MarketProposedKey,
@@ -54,7 +55,6 @@ import {
 } from '../../models/market.model';
 import { MarketSourcesApiService } from '../../services/market-sources-api.service';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
-import { PluginBadgeTone } from '../../utils/plugin-display.util';
 import { pluginErrorMessage, toPluginErrorView } from '../../utils/plugin-error-message.util';
 import { MarketSourceBoard } from './market-source-board';
 
@@ -64,10 +64,10 @@ const SYNC_STATUS_LABELS: Readonly<Record<MarketSyncStatus, string>> = {
     failing: 'Failing',
 };
 
-const SYNC_STATUS_TONES: Readonly<Record<MarketSyncStatus, PluginBadgeTone>> = {
+const SYNC_STATUS_TONES: Readonly<Record<MarketSyncStatus, StatusBadgeTone>> = {
     never_synced: 'neutral',
     ok: 'success',
-    failing: 'danger',
+    failing: 'error',
 };
 
 /** What a source shows while its sync is under way; nothing while idle. */
@@ -75,6 +75,13 @@ const SYNC_ACTIVITY_LABELS: Readonly<Record<MarketSyncActivity, string | null>> 
     idle: null,
     queued: 'Waiting to sync',
     running: 'Syncing…',
+};
+
+/** A queued sync waits; a running one is in progress. */
+const SYNC_ACTIVITY_TONES: Readonly<Record<MarketSyncActivity, StatusBadgeTone>> = {
+    idle: 'neutral',
+    queued: 'neutral',
+    running: 'info',
 };
 
 /** How often a source whose sync is queued or running is read again. */
@@ -174,9 +181,10 @@ interface SourceEntry {
     caCertificates: MarketCaCertificate[];
     networkActions: NetworkActions;
     statusLabel: string;
-    statusTone: PluginBadgeTone;
+    statusTone: StatusBadgeTone;
     /** "Waiting to sync" or "Syncing…" while a sync is queued or running; `null` while idle. */
     activityLabel: string | null;
+    activityTone: StatusBadgeTone;
     /** When the last accepted index expired, while it has; `null` while it is current. */
     staleSince: string | null;
     /** Why the last sync failed, while the source is failing. */
@@ -238,7 +246,7 @@ interface SourceEntry {
         MarketKeyProposalBannerComponent,
         MarketSkippedEntriesComponent,
         MatTooltip,
-        PluginBadgeComponent,
+        StatusBadgeComponent,
         SelectComponent,
         ToggleSwitchComponent,
         TooltipOnOverflowDirective,
@@ -922,6 +930,7 @@ function toEntry(source: MarketSource, now: number): SourceEntry {
         statusLabel: SYNC_STATUS_LABELS[sync.status],
         statusTone: SYNC_STATUS_TONES[sync.status],
         activityLabel: SYNC_ACTIVITY_LABELS[sync.activity],
+        activityTone: SYNC_ACTIVITY_TONES[sync.activity],
         // `stale` is the server's own "expired by now"; it is never true without an expiry.
         staleSince: sync.stale ? sync.index_expires_at : null,
         failure: storedFailureOf(source),

@@ -20,6 +20,7 @@ import {
     ConfirmationDialogService,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
+    StatusBadgeComponent,
     TabButtonComponent,
 } from '@shared/components';
 import { escapeHtml } from '@shared/utils';
@@ -27,7 +28,6 @@ import { catchError, EMPTY, expand, filter, finalize, Observable, of, switchMap,
 
 import { ToastService } from '../../../../services/notifications';
 import { PluginAdminActivityComponent } from '../../components/plugin-admin-activity/plugin-admin-activity.component';
-import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
 import { PluginDataRemovalsComponent } from '../../components/plugin-data-removals/plugin-data-removals.component';
 import { PluginDeprecationNoticeComponent } from '../../components/plugin-deprecation-notice/plugin-deprecation-notice.component';
 import { PluginDevelopmentPanelComponent } from '../../components/plugin-development-panel/plugin-development-panel.component';
@@ -183,7 +183,7 @@ const LIFECYCLE_ACTION_BUTTON_TYPES: Readonly<Record<PluginLifecycleAction, Life
         FetchErrorStateComponent,
         LoadingSpinnerComponent,
         PluginAdminActivityComponent,
-        PluginBadgeComponent,
+        StatusBadgeComponent,
         PluginDataRemovalsComponent,
         PluginDeprecationNoticeComponent,
         PluginDevelopmentPanelComponent,

@@ -205,45 +205,11 @@
                 min-width: 0;
                 max-width: 60%;
                 margin-left: auto;
-                box-sizing: border-box;
-                font-size: 0.6875rem;
-                padding: 2px 6px;
-                border-radius: 10px;
-                white-space: nowrap;
                 overflow: hidden;
-                text-overflow: ellipsis;
             }
 
             .node-badge--until-hover {
                 @include mixins.node-actions-hidden;
-            }
-
-            .blocked-badge {
-                background: var(--red-400-alpha-15);
-                color: var(--red-405);
-                border: 1px solid var(--red-400-alpha-60);
-            }
-
-            .llm-warning-badge {
-                background: color-mix(in srgb, var(--color-error) 15%, transparent);
-                color: var(--color-error);
-                border: 1px solid color-mix(in srgb, var(--color-error) 60%, transparent);
-            }
-
-            .llm-warning-badge {
-                display: flex;
-                align-items: center;
-                gap: 4px;
-
-                app-svg-icon {
-                    flex-shrink: 0;
-                }
-
-                span {
-                    min-width: 0;
-                    overflow: hidden;
-                    text-overflow: ellipsis;
-                }
             }
         }
 

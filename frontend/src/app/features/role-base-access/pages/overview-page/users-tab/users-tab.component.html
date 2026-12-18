@@ -67,12 +67,12 @@
                 #roleOverflow="overflowItems"
             >
                 @for (role of row['roles']; track role) {
-                    <span
+                    <app-status-badge
                         appOverflowItem
                         [appOverflowLabel]="role"
                         class="role-chip"
-                        >{{ role }}</span
-                    >
+                        [label]="role"
+                    />
                 }
                 <span
                     appOverflowBadge
@@ -141,7 +141,8 @@
     >
         @if (row['status']) {
             <app-status-badge
-                [modifier]="row['status']"
+                [tone]="statusTone(row['status'])"
+                [dot]="true"
                 [label]="statusLabel(row['status'])"
             />
         } @else {

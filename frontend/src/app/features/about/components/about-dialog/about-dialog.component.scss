@@ -135,39 +135,3 @@
     border-radius: 4px;
     background: var(--color-input-background);
 }
-
-// The small status badge of the users, organizations and API keys tables
-// (`features/role-base-access/components/status-badge`): 12px text in a 4px-round tinted box, with the same
-// colours. Drawn here because that component always adds a dot and has no purple; the word carries the state, the
-// colour only repeats it.
-.badge {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-    padding: 4px 8px;
-    border-radius: 4px;
-    white-space: nowrap;
-
-    &--on,
-    &--release {
-        background: var(--transparent-green-8);
-        color: var(--color-ks-status-new);
-    }
-
-    &--off {
-        background: var(--transparent-white-4);
-        color: var(--text-secondary-60);
-    }
-
-    // The app's purple badge (webhook triggers' badge, the flows list's selected chip): accent text on the
-    // accent tint.
-    &--developer {
-        background: var(--color-ghost-btn-active);
-        color: var(--accent-color);
-    }
-
-    &--local {
-        background: var(--transparent-white-8);
-        color: var(--color-text-secondary);
-    }
-}

@@ -106,7 +106,8 @@
         let-row
     >
         <app-status-badge
-            [modifier]="row['status']"
+            [tone]="statusTone(row['status'])"
+            [dot]="true"
             [label]="row['status'] === 'active' ? 'Active' : 'Deactivated'"
             [icon]="row['status'] === 'deactivated' ? 'clock' : null"
         />

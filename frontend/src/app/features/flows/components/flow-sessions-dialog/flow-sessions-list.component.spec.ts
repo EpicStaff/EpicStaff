@@ -217,7 +217,13 @@ describe('FlowSessionsListComponent started-by link', () => {
         http.expectOne((request) => request.url === '/api/sessions/').flush({ count: 1, results: [dispatched] });
         fixture.detectChanges();
 
-        (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('a.trigger-link')!.click();
+        const link = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('a.trigger-link')!;
+        expect(link.getAttribute('href')).toBe('/graph/3/session/12');
+        const label = link.querySelector('.status-badge__label')?.textContent ?? '';
+        expect(label).toContain('Parent flow');
+        expect(label).toContain('#12');
+
+        link.click();
         await fixture.whenStable();
 
         expect(TestBed.inject(Router).url).toBe('/graph/3/session/12');

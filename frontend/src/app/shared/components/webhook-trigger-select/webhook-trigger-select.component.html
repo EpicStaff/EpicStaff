@@ -85,7 +85,10 @@
                     >
                         <span class="wts__item-label">{{ triggerName(t) }}</span>
                         @if (isTriggerOffline(t)) {
-                            <app-webhook-trigger-offline-tag />
+                            <app-status-badge
+                                label="Offline"
+                                tone="error"
+                            />
                         }
                     </button>
                 </li>

@@ -1,0 +1,43 @@
+<!-- Only a collapsible badge gets the overflow watcher: a table of plain badges would otherwise observe every row. -->
+@if (collapseOnOverflow()) {
+    <span
+        [class]="badgeClasses()"
+        [appCollapseOnOverflow]="true"
+        collapseOnOverflowTarget=".status-badge__label"
+        collapseOnOverflowClass="status-badge--icon-only"
+        collapseOnOverflowRequireSelector="app-svg-icon, .status-badge-mark"
+    >
+        <ng-container [ngTemplateOutlet]="content" />
+    </span>
+} @else {
+    <span [class]="badgeClasses()">
+        <ng-container [ngTemplateOutlet]="content" />
+    </span>
+}
+
+<ng-template #content>
+    @if (icon(); as iconName) {
+        <app-svg-icon
+            [icon]="iconName"
+            size="14px"
+            aria-hidden="true"
+        />
+    } @else if (dot()) {
+        <span
+            class="status-badge__dot"
+            aria-hidden="true"
+        ></span>
+    }
+    <ng-content />
+    @if (hasOverflowTooltip()) {
+        <span
+            class="status-badge__label"
+            appTooltipOnOverflow
+            [matTooltip]="label()"
+        >
+            {{ label() }}
+        </span>
+    } @else {
+        <span class="status-badge__label">{{ label() }}</span>
+    }
+</ng-template>

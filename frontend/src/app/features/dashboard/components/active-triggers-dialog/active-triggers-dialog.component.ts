@@ -7,6 +7,7 @@ import {
     AppTableColumnDef,
     AppTableComponent,
     FetchErrorStateComponent,
+    StatusBadgeComponent,
     TableRow,
 } from '@shared/components';
 import { getRelativeTime } from '@shared/utils';
@@ -25,7 +26,14 @@ const TYPE_FILTER_ITEMS = Object.entries(DASHBOARD_TRIGGER_TYPES).map(([value, t
 
 @Component({
     selector: 'app-active-triggers-dialog',
-    imports: [AppTableComponent, AppTableCellDirective, DashboardDialogComponent, FetchErrorStateComponent, RouterLink],
+    imports: [
+        AppTableComponent,
+        AppTableCellDirective,
+        DashboardDialogComponent,
+        FetchErrorStateComponent,
+        RouterLink,
+        StatusBadgeComponent,
+    ],
     templateUrl: './active-triggers-dialog.component.html',
     styleUrls: ['./active-triggers-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -106,5 +114,9 @@ export class ActiveTriggersDialogComponent {
             this.graphIds.set(values.map(Number));
         }
         this.page.set(1);
+    }
+
+    protected statusLabel(row: TableRow): string {
+        return String(row['status']);
     }
 }

@@ -2,7 +2,7 @@ import { CdkMenu, CdkMenuItem, CdkMenuTrigger } from '@angular/cdk/menu';
 import { ConnectedPosition } from '@angular/cdk/overlay';
 import { ChangeDetectionStrategy, Component, ElementRef, input, output, viewChild } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, CheckboxComponent } from '@shared/components';
+import { AppSvgIconComponent, CheckboxComponent, StatusBadgeComponent } from '@shared/components';
 import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 
@@ -24,6 +24,7 @@ import { GetCollectionRequest } from '../../../../../models/collection.model';
         CdkMenuTrigger,
         CdkMenu,
         CdkMenuItem,
+        StatusBadgeComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })

@@ -17,7 +17,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip, MatTooltipModule } from '@angular/material/tooltip';
 import { EFResizeHandleType, FFlowModule } from '@foblex/flow';
-import { AppSvgIconComponent, GoToButtonComponent } from '@shared/components';
+import { AppSvgIconComponent, GoToButtonComponent, StatusBadgeComponent } from '@shared/components';
 import { KEY_VALUE_MODE_COLORS, NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
 import { DefaultModelsStorageService, LlmConfigStorageService } from '@shared/services';
 import { flowUrl } from '@shared/utils';
@@ -78,6 +78,7 @@ import { NoteColorPickerComponent } from '../note-color-picker/note-color-picker
         GraphNoteComponent,
         GoToButtonComponent,
         AppSvgIconComponent,
+        StatusBadgeComponent,
         MatTooltipModule,
         FontSizeSelectComponent,
         NoteColorPickerComponent,

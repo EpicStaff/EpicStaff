@@ -69,8 +69,6 @@
     margin-top: 4px;
     padding: 4px 0;
     list-style: none;
-    max-height: 260px;
-    overflow-y: auto;
 }
 .dropdown-menu .status-option {
     width: 100%;
@@ -90,7 +88,6 @@
         color 0.15s;
     position: relative;
 
-    // The menu scrolls, so it would clip a ring drawn outside the option.
     &:focus-visible {
         outline-offset: -2px;
     }
@@ -101,12 +98,6 @@
 .dropdown-menu .status-option:is(:hover, :focus-visible) {
     background: var(--blue-alpha-18);
 }
-.dropdown-menu .status-icon {
-    min-width: 18px;
-    text-align: center;
-    margin-right: 0.5rem;
-}
-
 .checkmark {
     color: var(--accent-color);
     font-size: 0.95em;

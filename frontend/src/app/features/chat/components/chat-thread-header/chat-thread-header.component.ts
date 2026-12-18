@@ -1,6 +1,6 @@
 import { Component, computed, DestroyRef, ElementRef, inject, input, linkedSignal, viewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { AppSvgIconComponent, ButtonComponent, StatusBadgeComponent, StatusBadgeTone } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { copyWithFeedback } from '@shared/utils';
@@ -36,6 +36,13 @@ type ThreadMenuAction = ConversationAction | 'copy-visitor-id';
 // How long the copy icon shows its check after the conversation id was copied.
 const ID_COPIED_CONFIRMATION_MS = 2000;
 
+// The phone's mode chip: the bot is neutral, a visitor awaiting a person needs one, a person on it is in progress.
+const CHAT_MODE_TONES: Record<ChatMode, StatusBadgeTone> = {
+    bot: 'neutral',
+    awaiting_human: 'orange',
+    human: 'info',
+};
+
 /** The wait chip after the visitor's name: how long they have waited, and whether past the desk's response time. */
 interface ThreadWait {
     duration: string;
@@ -61,6 +68,7 @@ interface ThreadWait {
         ChatUsageRingComponent,
         ConversationAvatarComponent,
         ConversationSectionBadgeComponent,
+        StatusBadgeComponent,
     ],
     templateUrl: './chat-thread-header.component.html',
     styleUrl: './chat-thread-header.component.scss',
@@ -80,6 +88,12 @@ export class ChatThreadHeaderComponent {
 
     readonly canUse = computed(() => this.permissionsService.can(ResourceCode.Chats, ActionCode.Use));
     readonly isClosed = computed(() => isClosed(this.conversation()));
+    /** Phones: the mode's status chip; Closed replaces the mode, whatever it was. */
+    readonly modeBadge = computed((): { label: string; tone: StatusBadgeTone } =>
+        this.isClosed()
+            ? { label: 'Closed', tone: 'neutral' }
+            : { label: CHAT_MODE_LABELS[this.conversation().mode], tone: CHAT_MODE_TONES[this.conversation().mode] }
+    );
     /** The thread's Back on phones, named after the list it returns to. */
     readonly backText = computed(() => this.listTitle() || 'Back');
     readonly backLabel = computed(() => {
@@ -201,10 +215,6 @@ export class ChatThreadHeaderComponent {
     focusBack(): void {
         // Without scrolling: a pane still sliding in may be past the edge, and the browser would scroll to it.
         this.threadBack()?.nativeElement.focus({ preventScroll: true });
-    }
-
-    protected modeLabel(mode: ChatMode): string {
-        return CHAT_MODE_LABELS[mode];
     }
 
     /** A signed visitor's id from the desk's backend, else their visitor number on this desk. */
