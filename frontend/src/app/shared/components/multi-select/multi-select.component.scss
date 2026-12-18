@@ -130,11 +130,9 @@
         line-height: var(--text-body-line-height);
         color: var(--color-ks-transparent-text-60);
         text-transform: uppercase;
-        letter-spacing: 0.04em;
 
         &--natural {
             text-transform: none;
-            letter-spacing: normal;
         }
     }
 

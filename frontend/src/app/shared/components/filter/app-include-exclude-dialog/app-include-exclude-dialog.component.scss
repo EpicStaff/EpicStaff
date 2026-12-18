@@ -18,8 +18,9 @@
         margin-bottom: 0.75rem;
 
         .title {
-            font-size: 1rem;
-            font-weight: 500;
+            font-size: var(--text-h3-size);
+            font-weight: var(--text-h3-weight);
+            line-height: var(--text-h3-line-height);
             margin: 0;
         }
     }

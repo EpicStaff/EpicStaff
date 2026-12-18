@@ -24,7 +24,6 @@
         font-size: var(--text-h3-size);
         font-weight: var(--text-h3-weight);
         line-height: 130%;
-        letter-spacing: 0;
     }
 
     &__close {
@@ -73,7 +72,6 @@
         font-size: var(--text-body-bold-size);
         font-weight: var(--text-body-bold-weight);
         line-height: var(--text-body-bold-line-height);
-        letter-spacing: 0;
         text-transform: uppercase;
     }
 
@@ -103,7 +101,6 @@
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
         line-height: var(--text-body-line-height);
-        letter-spacing: 0;
     }
 
     &__empty {
@@ -111,6 +108,5 @@
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
         line-height: var(--text-body-line-height);
-        letter-spacing: 0;
     }
 }

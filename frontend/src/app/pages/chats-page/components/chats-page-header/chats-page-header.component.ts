@@ -30,7 +30,6 @@ import { FormsModule } from '@angular/forms';
             .title {
                 font-size: 1.5rem;
                 font-weight: 400;
-                letter-spacing: -0.02em;
                 line-height: 1.2;
                 color: var(--white);
                 padding: 0;

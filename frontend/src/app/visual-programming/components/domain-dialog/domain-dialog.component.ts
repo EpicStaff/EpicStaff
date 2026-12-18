@@ -171,8 +171,9 @@ export interface DomainDialogData {
             }
 
             .dialog-title {
-                font-size: 1.2rem;
-                font-weight: 400;
+                font-size: var(--text-h3-size);
+                font-weight: var(--text-h3-weight);
+                line-height: var(--text-h3-line-height);
                 color: var(--color-text-primary, #fff);
                 margin: 0;
             }

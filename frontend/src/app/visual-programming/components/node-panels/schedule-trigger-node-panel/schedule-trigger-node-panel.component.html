@@ -184,13 +184,19 @@
                                     >
                                         <div class="weekday-row">
                                             @for (wd of weekdays; track wd.value) {
-                                                <app-round-button
-                                                    [label]="wd.label"
-                                                    [selected]="repeatDays().includes(wd.value)"
-                                                    [tooltip]="wd.tooltip"
+                                                <button
+                                                    type="button"
+                                                    class="weekday-button"
+                                                    [class.weekday-button--selected]="repeatDays().includes(wd.value)"
                                                     [disabled]="isReadOnly()"
+                                                    [attr.aria-pressed]="repeatDays().includes(wd.value)"
+                                                    [attr.aria-label]="wd.tooltip"
+                                                    [matTooltip]="wd.tooltip"
+                                                    matTooltipPosition="above"
                                                     (click)="toggleDay(wd.value)"
-                                                />
+                                                >
+                                                    {{ wd.label }}
+                                                </button>
                                             }
                                         </div>
                                     </app-diff-field-mark>

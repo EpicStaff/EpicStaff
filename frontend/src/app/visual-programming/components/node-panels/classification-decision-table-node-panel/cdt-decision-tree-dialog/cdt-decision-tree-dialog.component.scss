@@ -47,17 +47,14 @@
 
 .cdt-tree__title {
     margin: 0;
-    // 20px / 500 / 100% Inter per the design. Inter is opted into per component,
-    // the body font being Roboto; `--color-text-primary` is the design's #D9D9DE in
-    // the dark theme and flips with the light one, where a literal would not.
-    font-family: Inter, Roboto, sans-serif;
-    font-size: 1.25rem;
-    font-weight: 500;
-    line-height: 1;
+    // The dialog title style (H3); `--color-text-primary` is the design's #D9D9DE.
+    font-size: var(--text-h3-size);
+    font-weight: var(--text-h3-weight);
+    line-height: var(--text-h3-line-height);
     color: var(--color-text-primary);
 }
 
-// The app's default dialog close: the `close` glyph inside an accent ring, as
+// The app's default dialog close: the `close` glyph inside an accent frame, as
 // the Settings dialog draws it. A real button rather than a clickable icon, so it
 // keeps its place in the tab order and answers Enter and Space.
 .cdt-tree__close {
@@ -72,7 +69,7 @@
     cursor: pointer;
     background: transparent;
     border: 1px solid var(--accent-color);
-    border-radius: 20px;
+    border-radius: var(--radius-lg);
 
     &:is(:hover, :focus-visible) {
         background: color-mix(in srgb, var(--accent-color) 12%, transparent);

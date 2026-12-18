@@ -272,7 +272,6 @@ $name-available-width: max($name-min-width, calc(100cqi - #{$row-indent} - #{$ro
         font-weight: var(--text-body-weight);
         font-size: var(--text-body-size);
         line-height: var(--text-body-line-height);
-        letter-spacing: 0;
         text-align: right;
         vertical-align: middle;
         color: var(--color-text-primary);
@@ -418,7 +417,6 @@ $name-available-width: max($name-min-width, calc(100cqi - #{$row-indent} - #{$ro
         font-weight: var(--text-caption-weight);
         font-size: var(--text-caption-size);
         line-height: 1;
-        letter-spacing: 0;
         text-align: left;
 
         &:is(:hover, :focus-visible) {

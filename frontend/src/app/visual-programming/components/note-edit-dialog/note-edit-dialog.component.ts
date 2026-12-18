@@ -108,7 +108,9 @@ export interface NoteEditDialogData {
                 display: flex;
                 align-items: center;
                 gap: 0.75rem;
-                font-size: 1.25rem;
+                font-size: var(--text-h3-size);
+                font-weight: var(--text-h3-weight);
+                line-height: var(--text-h3-line-height);
                 white-space: nowrap;
             }
 

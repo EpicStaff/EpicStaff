@@ -17,8 +17,8 @@
     }
 
     &__title {
-        font-size: var(--text-h4-size);
-        font-weight: var(--text-h4-weight);
+        font-size: var(--text-h3-size);
+        font-weight: var(--text-h3-weight);
         line-height: 1;
         color: var(--color-text-primary);
         margin: 0;
@@ -28,11 +28,11 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 32px;
-        height: 32px;
+        width: 28px;
+        height: 28px;
         padding: 0;
         border: none;
-        border-radius: 50%;
+        border-radius: var(--radius-sm);
         background: transparent;
         color: var(--color-text-secondary);
         cursor: pointer;

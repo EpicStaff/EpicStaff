@@ -157,7 +157,7 @@
             padding: 0;
             border: none;
             background: none;
-            border-radius: 50%;
+            border-radius: var(--radius-sm);
             cursor: pointer;
             &:is(:hover, :focus-visible) {
                 transition: 0.3s;

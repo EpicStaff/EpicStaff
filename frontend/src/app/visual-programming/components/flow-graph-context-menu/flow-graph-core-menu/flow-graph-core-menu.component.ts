@@ -110,7 +110,6 @@ const MAC_KEY_GAP = '\u2009';
                 font-weight: var(--text-body-small-large-weight);
                 line-height: var(--text-body-small-large-line-height);
                 text-transform: uppercase;
-                letter-spacing: 0.05em;
             }
 
             ul {
