@@ -386,7 +386,7 @@ sleep 15
 echo "# connection limits: each plugin UID's open connections and new ones a second"
 
 check "the entrypoint set the limits before the launcher started" \
-  sh -c "docker logs $node 2>&1 | grep -q 'plugins.node.connection_limits uids=20000-20999 database=20 proxy=64 tcp=512 new_per_second=200 bind=refused'"
+  sh -c "docker logs $node 2>&1 | grep -q 'plugins.node.connection_limits uids=20000-20999 database=20 proxy=64 tcp=512 new_per_second=200 plugin_ports=refused bind=refused'"
 # The agent's UID, from the node's own interpreter: opens `count` connections and holds them.
 as_agent_connect() { # host, port, count, then hold or churn
   docker exec --user 10000:10000 "$node" python -c "
