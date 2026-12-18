@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import get_args
 
+from django.db.models import Max, Q
 from epicstaff_plugin.contracts.versions import is_newer
 from src.shared.models.plugin_nodes import RestoreStep
 from utils.exceptions import CustomAPIExeption
@@ -91,10 +92,12 @@ class PluginActionFacts:
     """What the action rules read about a plugin besides its state.
 
     `newer_pending` is whether a pending package is newer than the latest approved version.
-    `database_changed`, `restorable_backup` and `latest_restore_failed` are about the open
-    upgrade, false without one. `latest_restore_failed`: the upgrade's latest restore failed
-    at a step that may have changed the database (`DATABASE_CHANGING_RESTORE_STEPS`), which
-    may now be empty; only another restore and the plugin's deletion are allowed then.
+    `database_changed`, `restorable_backup` and `damaging_restore_failed` are about the open
+    upgrade, false without one. `damaging_restore_failed`: a restore of the upgrade failed at
+    a step that may have changed the database (`DATABASE_CHANGING_RESTORE_STEPS`), which may
+    now be empty, and no restore of it succeeded since; only another restore and the plugin's
+    deletion are allowed then. A later restore that failed before changing the database does
+    not clear it.
     """
 
     plugin: Plugin
@@ -103,7 +106,7 @@ class PluginActionFacts:
     database_changed: bool
     restorable_backup: bool
     newer_pending: bool
-    latest_restore_failed: bool = False
+    damaging_restore_failed: bool = False
 
     @classmethod
     def of(cls, plugin: Plugin, open_upgrade=_NOT_READ) -> "PluginActionFacts":
@@ -121,17 +124,26 @@ class PluginActionFacts:
         if open_upgrade is None:
             return cls(plugin, None, False, False, False, newer_pending)
         database = PluginDatabase.objects.filter(plugin=plugin).only("pk", "ledger").first()
-        # The database's latest restore. An open one is always the latest: a restore is asked
-        # for only while none is open, and at most one is (`ONE_OPEN_RESTORE_CONSTRAINT`).
-        latest = (
-            PluginDatabaseRestore.objects.filter(plugin_database=database)
-            .order_by("-pk")
-            .values("upgrade_id", "state", "step")
-            .first()
+        # One aggregate over the database's restores. An open restore is always the latest: a
+        # restore is asked for only while none is open, and at most one is
+        # (`ONE_OPEN_RESTORE_CONSTRAINT`). `last_damaging` is the newest restore of this upgrade
+        # that may have changed the database and failed, set against the newest that
+        # succeeded: only a success after it makes the database whole.
+        of_upgrade = Q(upgrade=open_upgrade)
+        restore_marks = (
+            PluginDatabaseRestore.objects.filter(plugin_database=database).aggregate(
+                last_open=Max("pk", filter=Q(state__in=OPEN_RESTORE_STATES)),
+                last_succeeded=Max("pk", filter=of_upgrade & Q(state=RestoreState.SUCCEEDED)),
+                last_damaging=Max(
+                    "pk",
+                    filter=of_upgrade
+                    & Q(state=RestoreState.FAILED, step__in=DATABASE_CHANGING_RESTORE_STEPS),
+                ),
+            )
             if database is not None
-            else None
+            else {"last_open": None, "last_succeeded": None, "last_damaging": None}
         )
-        restore_open = latest is not None and latest["state"] in OPEN_RESTORE_STATES
+        restore_open = restore_marks["last_open"] is not None
         restorable = (
             database is not None
             and _restore_conditions_hold(open_upgrade, restore_open=restore_open)
@@ -144,13 +156,15 @@ class PluginActionFacts:
             database_changed(open_upgrade, database),
             restorable,
             newer_pending,
-            latest_restore_failed=(
-                latest is not None
-                and latest["upgrade_id"] == open_upgrade.pk
-                and latest["state"] == RestoreState.FAILED
-                and latest["step"] in DATABASE_CHANGING_RESTORE_STEPS
+            damaging_restore_failed=_damaging_restore_failed(
+                last_succeeded=restore_marks["last_succeeded"],
+                last_damaging=restore_marks["last_damaging"],
             ),
         )
+
+
+def _damaging_restore_failed(*, last_succeeded: int | None, last_damaging: int | None) -> bool:
+    return last_damaging is not None and (last_succeeded is None or last_damaging > last_succeeded)
 
 
 def removal_failed(plugin: Plugin) -> bool:
@@ -173,13 +187,22 @@ def restore_allowed(facts: PluginActionFacts) -> bool:
 
 def upgrade_cancellable(facts: PluginActionFacts) -> bool:
     """Whether the open upgrade can be cancelled: it does not add a backend, no restore of it
-    runs or failed after changing the database, and the database holds no change of the new
-    version yet."""
+    runs or failed after changing the database with no successful restore since, and the
+    database holds no change of the new version yet, in any stage after `preparing`."""
     upgrade = facts.open_upgrade
-    if upgrade is None or upgrade.adds_backend or facts.restore_open or facts.latest_restore_failed:
+    if (
+        upgrade is None
+        or upgrade.adds_backend
+        or facts.restore_open
+        or facts.damaging_restore_failed
+    ):
         return False
-    if upgrade.stage in (UpgradeStage.PREPARING, UpgradeStage.MAINTENANCE):
+    if upgrade.stage == UpgradeStage.PREPARING:
         return True
+    # `maintenance` is also where a failed migration goes back to when a newer version
+    # replaces the target; `database_changed` is false until the migrations start.
+    if upgrade.stage == UpgradeStage.MAINTENANCE:
+        return not facts.database_changed
     return upgrade.failed and not facts.database_changed
 
 
@@ -188,10 +211,10 @@ def _restore_conditions_hold(upgrade: PluginUpgrade, *, restore_open: bool) -> b
 
 
 def _may_start_upgrade(facts: PluginActionFacts) -> bool:
-    """The state part of `upgrade`: no restore runs or failed after changing the database, and
-    either no upgrade is open and the plugin runs (or failed), or the open one failed, so a
-    newer version replaces its target."""
-    if facts.restore_open or facts.latest_restore_failed:
+    """The state part of `upgrade`: no restore runs or failed after changing the database with
+    no successful restore since, and either no upgrade is open and the plugin runs (or
+    failed), or the open one failed, so a newer version replaces its target."""
+    if facts.restore_open or facts.damaging_restore_failed:
         return False
     if facts.open_upgrade is None:
         return facts.plugin.state in UPGRADABLE_PLUGIN_STATES
@@ -240,7 +263,7 @@ _RULES: dict[PluginLifecycleAction, _ActionRule] = {
             facts.open_upgrade is not None
             and facts.open_upgrade.failed
             and not facts.restore_open
-            and not facts.latest_restore_failed
+            and not facts.damaging_restore_failed
         ),
         _always(UpgradeNotRetryableError),
     ),
