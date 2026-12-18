@@ -26,8 +26,8 @@
 
 .summary-dialog__title {
     margin: 0;
-    font-size: var(--text-h4-size);
-    font-weight: var(--text-h4-weight);
+    font-size: var(--text-h3-size);
+    font-weight: var(--text-h3-weight);
     color: var(--color-text-primary);
 }
 
@@ -35,12 +35,12 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
     padding: 0;
     background: transparent;
     border: 1px solid var(--accent-color);
-    border-radius: 50%;
+    border-radius: var(--radius-sm);
     color: var(--accent-color);
     cursor: pointer;
 

@@ -529,7 +529,8 @@ class RedisPubSub:
 
         Supported actions:
           - 'run_session' → start a session via ScheduleTriggerService
-            (guard checks + run_session + increment_runs — all atomic)
+            (guard checks + run_session + increment_runs in one transaction; the
+            session is published to crew only after it commits)
           - 'deactivate'  → set is_active=False (published by Manager after a
             once-mode fire or when APScheduler auto-removes a job, e.g. when
             end_date is reached)
@@ -572,7 +573,7 @@ class RedisPubSub:
         All business logic is encapsulated in the service:
           - guard checks (start_date, end_date, max_runs)
           - select_for_update(skip_locked=True) for race condition protection
-          - run_session()
+          - run_session(), whose publish to crew waits for the transaction to commit
           - atomic current_runs increment via F()
 
         Input:  node_id — PK of the ScheduleTriggerNode

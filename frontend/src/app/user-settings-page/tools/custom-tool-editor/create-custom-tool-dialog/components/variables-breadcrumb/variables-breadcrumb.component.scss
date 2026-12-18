@@ -10,12 +10,12 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 36px;
-        height: 36px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         padding: 0;
         background: var(--white-alpha-6);
         border: none;
-        border-radius: 8px;
+        border-radius: var(--radius-lg);
         color: var(--gray-213);
         cursor: pointer;
         transition:
@@ -71,13 +71,13 @@
         align-items: center;
         gap: 6px;
         position: relative;
-        height: 36px;
-        min-height: 36px;
+        height: var(--control-height-md);
+        min-height: var(--control-height-md);
         flex-shrink: 0;
         box-sizing: border-box;
         padding: 0 14px;
         background: var(--white-alpha-6);
-        border-radius: 8px;
+        border-radius: var(--radius-lg);
         color: var(--accent-color);
         border-left: 3px solid var(--accent-color);
 

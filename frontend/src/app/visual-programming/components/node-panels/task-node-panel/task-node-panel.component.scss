@@ -112,10 +112,11 @@
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    padding: 0.5rem 0.75rem;
+    height: var(--control-height-md);
+    padding: 0 0.75rem;
     background-color: var(--color-input-background);
     border: 1px solid var(--color-divider-subtle);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     font-size: 0.875rem;
     cursor: pointer;
@@ -166,10 +167,11 @@
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    padding: 0.5rem 0.75rem;
+    height: var(--control-height-md);
+    padding: 0 0.75rem;
     background-color: var(--color-input-background);
     border: 1px solid var(--color-divider-subtle);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     font-size: 0.875rem;
 }
@@ -179,12 +181,12 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    height: 40px;
+    height: var(--control-height-md);
     padding: 0 12px 0 16px;
     white-space: nowrap;
     background: transparent;
     border: 1px solid var(--accent-color);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     color: var(--accent-color);
     font-size: var(--text-body-small-large-size);
     font-weight: var(--text-body-small-large-weight);
@@ -242,12 +244,12 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     padding: 0;
     background: transparent;
     border: none;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     color: var(--color-text-secondary);
     cursor: pointer;
     transition:

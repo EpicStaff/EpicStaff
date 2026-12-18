@@ -23,13 +23,14 @@
     border-bottom: 1px solid var(--white-alpha-10);
 }
 
+// Pulls the 28px button's 6px inner space out, so the icon lines up with the content edge.
 .close-button {
-    margin-right: -8px;
+    margin-right: -6px;
 }
 
 .dialog-title {
-    font-size: var(--text-h4-size);
-    font-weight: var(--text-h4-weight);
+    font-size: var(--text-h3-size);
+    font-weight: var(--text-h3-weight);
     margin: 0;
     color: var(--white);
 }
@@ -289,10 +290,10 @@
 }
 
 .verification-input {
-    height: 40px;
+    height: var(--control-height-md);
     padding: 0 12px;
     border: 1px solid var(--color-input-border);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     background: var(--color-input-background);
     color: var(--color-text-primary);
     font-size: var(--text-body-size);
@@ -328,9 +329,9 @@
 }
 
 .button {
-    height: 40px;
+    height: var(--control-height-md);
     padding: 0 16px;
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
     line-height: 1;

@@ -110,7 +110,6 @@ const MAC_KEY_GAP = '\u2009';
                 font-weight: var(--text-body-small-large-weight);
                 line-height: var(--text-body-small-large-line-height);
                 text-transform: uppercase;
-                letter-spacing: 0.05em;
             }
 
             ul {
@@ -210,10 +209,10 @@ const MAC_KEY_GAP = '\u2009';
                 align-items: center;
                 justify-content: center;
                 flex-shrink: 0;
-                width: 2.25rem;
-                height: 2.25rem;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
                 margin-right: 0.5rem;
-                border-radius: 6px;
+                border-radius: var(--radius-sm);
                 border: none;
                 background: transparent;
                 color: var(--color-ks-transparent-text-60);

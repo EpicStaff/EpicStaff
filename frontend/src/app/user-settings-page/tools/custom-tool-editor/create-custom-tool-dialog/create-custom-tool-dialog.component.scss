@@ -32,7 +32,6 @@
             line-height: var(--text-h3-line-height);
             font-weight: var(--text-h3-weight);
             color: var(--white);
-            letter-spacing: 0;
         }
 
         .dialog-header-right {
@@ -45,10 +44,10 @@
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 40px;
-            height: 40px;
+            width: var(--control-height-md);
+            height: var(--control-height-md);
             padding: 0;
-            border-radius: 50%;
+            border-radius: var(--radius-lg);
             border: 1px solid var(--accent-color);
             background: transparent;
             color: var(--accent-color);
@@ -161,12 +160,12 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            width: 1.75rem;
-            height: 1.75rem;
+            width: var(--control-height-sm);
+            height: var(--control-height-sm);
             padding: 0;
             background: transparent;
             border: 1px solid transparent;
-            border-radius: 6px;
+            border-radius: var(--radius-sm);
             color: var(--gray-213);
             cursor: pointer;
             transition:

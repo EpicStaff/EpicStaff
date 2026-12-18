@@ -57,7 +57,6 @@
         font-size: var(--text-h4-size);
         line-height: var(--text-h4-line-height);
         font-weight: var(--text-h4-weight);
-        letter-spacing: 0;
         text-align: center;
     }
 
@@ -75,8 +74,8 @@
         justify-content: center;
         gap: 0.375rem;
         padding: 0 1rem;
-        height: 2.5rem;
-        border-radius: 8px;
+        height: var(--control-height-md);
+        border-radius: var(--radius-lg);
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-medium-weight);
         cursor: pointer;

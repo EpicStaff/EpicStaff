@@ -24,7 +24,6 @@ import { StartNodeModel } from '../../../core/models/node.model';
                 gap: 1rem;
                 font-size: 1rem;
                 font-weight: 500;
-                letter-spacing: 0.5px;
 
                 app-svg-icon {
                     color: var(--start-node-icon-color, #000);

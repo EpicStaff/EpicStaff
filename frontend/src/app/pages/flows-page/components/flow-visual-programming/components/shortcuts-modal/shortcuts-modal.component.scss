@@ -87,8 +87,8 @@
 }
 
 .shortcuts__header-title {
-    font-weight: var(--text-h4-weight);
-    font-size: var(--text-h4-size);
+    font-weight: var(--text-h3-weight);
+    font-size: var(--text-h3-size);
     line-height: 1;
     color: var(--fog-200);
 
@@ -107,14 +107,14 @@
 
 .shortcuts__size-btn {
     all: unset;
-    width: 32px;
-    height: 32px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
     color: var(--fog-200);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     opacity: 0.8;
     transition:
         background 0.2s ease,
@@ -141,14 +141,14 @@
 
 .shortcuts__close-btn {
     all: unset;
-    width: 32px;
-    height: 32px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
     color: var(--fog-200);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     opacity: 0.85;
     transition:
         background 0.2s ease,

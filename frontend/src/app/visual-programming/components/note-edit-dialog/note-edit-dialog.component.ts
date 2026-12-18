@@ -108,7 +108,9 @@ export interface NoteEditDialogData {
                 display: flex;
                 align-items: center;
                 gap: 0.75rem;
-                font-size: 1.25rem;
+                font-size: var(--text-h3-size);
+                font-weight: var(--text-h3-weight);
+                line-height: var(--text-h3-line-height);
                 white-space: nowrap;
             }
 
@@ -153,7 +155,7 @@ export interface NoteEditDialogData {
                 width: 100%;
                 background-color: var(--color-input-background, #2a2a2a);
                 border: 1px solid var(--color-input-border, #444);
-                border-radius: 6px;
+                border-radius: var(--radius-lg);
                 padding: 0.75rem;
                 color: #fff;
                 font-size: 0.9375rem;

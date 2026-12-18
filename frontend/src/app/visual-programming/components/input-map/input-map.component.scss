@@ -99,10 +99,11 @@
     input {
         background-color: var(--color-input-background);
         border: 1px solid var(--color-input-border);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         flex: 1;
         min-width: 0;
-        padding: 0.5rem;
+        height: var(--control-height-md);
+        padding: 0 0.5rem;
         color: var(--color-text-primary);
         font-size: 0.875rem;
         outline: none;
@@ -122,10 +123,11 @@
 
 .input-wrapper input {
     width: 100%;
-    padding: 0.5rem 0.75rem;
+    height: var(--control-height-md);
+    padding: 0 0.75rem;
     background-color: var(--color-input-background);
     border: 1px solid var(--color-input-border);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     font-size: 0.875rem;
     outline: none;
@@ -146,12 +148,12 @@
     background: none;
     cursor: pointer;
     color: var(--color-text-secondary);
-    padding: 0.2rem;
-    border-radius: 4px;
+    padding: 0;
+    border-radius: var(--radius-sm);
     transition: all 0.2s ease;
     flex-shrink: 0;
-    width: 24px;
-    height: 24px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -166,18 +168,22 @@
     @include controls.add-row-button;
 }
 
+// A narrow panel wraps whole buttons onto a second row instead of breaking their labels.
 .test-mode-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.5rem;
     width: 100%;
 }
 
 .btn-secondary,
 .btn-primary {
-    flex: 1;
-    padding: 8px 12px;
+    flex: 1 1 auto;
+    height: var(--control-height-md);
+    padding: 0 12px;
+    white-space: nowrap;
     border: 1px solid var(--color-divider-subtle);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
     cursor: pointer;

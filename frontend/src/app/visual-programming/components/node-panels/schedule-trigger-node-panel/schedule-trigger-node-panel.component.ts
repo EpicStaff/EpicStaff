@@ -10,13 +10,13 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormGroup, ReactiveFormsModule } from '@angular/forms';
+import { MatTooltip } from '@angular/material/tooltip';
 import {
     CustomInputComponent,
     DatePickerComponent,
     HelpTooltipComponent,
     NumberStepperComponent,
     RadioButtonComponent,
-    RoundButtonComponent,
     SelectComponent,
     SelectItem,
     TimePickerComponent,
@@ -69,12 +69,12 @@ const MAX_REPEAT_EVERY_BY_UNIT: Record<ScheduleIntervalUnit, number> = {
     selector: 'app-schedule-trigger-node-panel',
     imports: [
         ReactiveFormsModule,
+        MatTooltip,
         CustomInputComponent,
         DatePickerComponent,
         HelpTooltipComponent,
         NumberStepperComponent,
         RadioButtonComponent,
-        RoundButtonComponent,
         SelectComponent,
         TimePickerComponent,
         TimezoneSelectorComponent,

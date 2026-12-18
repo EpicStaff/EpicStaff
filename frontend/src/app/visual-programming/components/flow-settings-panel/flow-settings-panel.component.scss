@@ -30,22 +30,23 @@
 }
 
 .title {
-    font-size: 1rem;
-    font-weight: 500;
+    font-size: var(--text-h3-size);
+    font-weight: var(--text-h3-weight);
+    line-height: var(--text-h3-line-height);
     color: var(--white-alpha-90);
     margin: 0;
 }
 
 .close-btn {
     all: unset;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
     color: var(--white-alpha-60);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     transition: background 0.15s;
 
     &:is(:hover, :focus-visible) {

@@ -57,8 +57,18 @@ tool — the tool form only lets you pick from existing secrets, it cannot creat
 one.
 
 1. Go to the **Settings** → **Secrets** tab.
-2. Create a new secret and paste the token as its value.
+2. Create a new secret and paste the token as its value. It is sent as
+   `Authorization: Bearer <token>`.
 3. Give it a recognisable name, for example `github-mcp-token`.
+
+Do not put a user name or password into the server URL
+(`https://alice:s3cret@mcp.example.com/sse`): the URL is stored, shown and
+exported in clear, so such a URL is refused when you save or import the tool.
+Use the auth secret instead. A key in the URL's query string (`?api_key=...`)
+is not refused, because it cannot be told apart from an ordinary parameter, but
+it is stored, shown and exported in clear the same way. Tools saved with a user
+name or password in the URL before this check keep working as they are; the
+check applies once you save such a tool with its URL again.
 
 Secrets are stored encrypted and are scoped to your organization. Once saved,
 the value cannot be read back in the UI — only replaced.
@@ -77,7 +87,7 @@ Skip this step for public or unauthenticated MCP servers.
    | Field                      | Required | What to enter                                                                                 |
    | -------------------------- | -------- | --------------------------------------------------------------------------------------------- |
    | **Name**                   | Yes      | Your own label for this entry, unique within the organization. Not sent to the server.        |
-   | **Transport**              | Yes      | The MCP server's URL, e.g. `https://mcp-server.example.com/sse`.                              |
+   | **Transport**              | Yes      | The MCP server's URL, e.g. `https://mcp-server.example.com/sse`. No user name or password in it. |
    | **Tool Name**              | Yes      | The exact tool name as registered on the MCP server.                                          |
    | **Timeout (seconds)**      | No       | How long to wait for a tool call to return. Defaults to `30`.                                 |
    | **Auth**                   | No       | The stored secret used to authenticate. Leave empty for unauthenticated servers.               |

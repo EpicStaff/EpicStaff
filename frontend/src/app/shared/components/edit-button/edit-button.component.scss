@@ -3,10 +3,10 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     border: 1px solid var(--graphite-750);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text);
     opacity: 1;

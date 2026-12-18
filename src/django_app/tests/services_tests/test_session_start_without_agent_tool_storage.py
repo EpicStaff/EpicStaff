@@ -89,7 +89,7 @@ def _session_data(session: Session) -> SessionData:
     ids=["not-minted", "not-stored"],
 )
 def test_a_session_starts_without_storage_for_its_agent_tools(
-    default_org, monkeypatch, refuses, revoked
+    default_org, monkeypatch, django_capture_on_commit_callbacks, refuses, revoked
 ):
     graph = Graph.objects.create(name="flow", org=default_org)
     other_session = Session.objects.create(graph=graph, status=Session.SessionStatus.RUN)
@@ -112,6 +112,7 @@ def test_a_session_starts_without_storage_for_its_agent_tools(
             ORG_CREDENTIALS_PATH,
             return_value=SimpleNamespace(access_key="org-access", secret_key="org-secret"),
         ),
+        django_capture_on_commit_callbacks(execute=True),
     ):
         session_id = session_manager.run_session(
             graph_id=graph.id, variables={}, trigger=TriggerSpec.manual()

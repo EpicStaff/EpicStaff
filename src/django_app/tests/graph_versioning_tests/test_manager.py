@@ -400,6 +400,22 @@ def surface(default_org):
 
 
 @pytest.fixture
+def python_code_tool(python_code, default_org):
+    """A custom tool of the flow's organization: restore links only tools the flow's org
+    can see, so the shared org-less fixture would read as missing."""
+    from tables.models import PythonCodeTool
+
+    return PythonCodeTool.objects.create(
+        org=default_org,
+        name="MyTool",
+        description="Test PythonCodeTool",
+        variables=[],
+        python_code=python_code,
+        built_in=False,
+    )
+
+
+@pytest.fixture
 def mcp_tool(default_org):
     from tools.models import McpTool
 
@@ -506,6 +522,7 @@ def test_restore_warns_and_drops_agent_node_inline_python_tool_when_deleted(
     from tools.models import PythonCodeTool
 
     surviving_tool = PythonCodeTool.objects.create(
+        org=graph.org,
         name="SurvivingTool",
         description="Surviving PythonCodeTool",
         variables=[],

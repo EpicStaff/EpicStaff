@@ -47,17 +47,14 @@
 
 .cdt-tree__title {
     margin: 0;
-    // 20px / 500 / 100% Inter per the design. Inter is opted into per component,
-    // the body font being Roboto; `--color-text-primary` is the design's #D9D9DE in
-    // the dark theme and flips with the light one, where a literal would not.
-    font-family: Inter, Roboto, sans-serif;
-    font-size: 1.25rem;
-    font-weight: 500;
-    line-height: 1;
+    // The dialog title style (H3); `--color-text-primary` is the design's #D9D9DE.
+    font-size: var(--text-h3-size);
+    font-weight: var(--text-h3-weight);
+    line-height: var(--text-h3-line-height);
     color: var(--color-text-primary);
 }
 
-// The app's default dialog close: the `close` glyph inside an accent ring, as
+// The app's default dialog close: the `close` glyph inside an accent frame, as
 // the Settings dialog draws it. A real button rather than a clickable icon, so it
 // keeps its place in the tab order and answers Enter and Space.
 .cdt-tree__close {
@@ -65,14 +62,14 @@
     gap: 8px;
     align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
+    width: var(--control-height-md);
+    height: var(--control-height-md);
     margin-left: auto;
     color: var(--accent-color);
     cursor: pointer;
     background: transparent;
     border: 1px solid var(--accent-color);
-    border-radius: 20px;
+    border-radius: var(--radius-lg);
 
     &:is(:hover, :focus-visible) {
         background: color-mix(in srgb, var(--accent-color) 12%, transparent);
@@ -117,7 +114,7 @@
     align-items: center;
     overflow: hidden;
     background: var(--cdt-tree-raised);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
 }
 
 .cdt-tree__zoom-btn,
@@ -127,7 +124,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 2rem;
+    height: var(--control-height-sm);
     padding: 0 0.6rem;
     font-size: 0.8rem;
     color: var(--color-text-primary);
@@ -163,11 +160,10 @@
 .cdt-tree__fit {
     gap: 4px;
     min-width: 47px;
-    height: 28px;
     padding: 0 16px;
     background: var(--cdt-tree-raised);
     border: 1px solid var(--color-divider-regular);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
 }
 
 // 28x28 per the design, and the only search affordance until it is pressed. Goes
@@ -177,15 +173,15 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 1.75rem;
-    height: 1.75rem;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     color: var(--color-text-secondary);
     cursor: pointer;
     background: var(--color-background-body);
     // The design's #2B2D30 is `--color-flow-card-bg`, which has no light-theme
     // value and would draw a near-black hairline on a white toolbar.
     border: 1px solid var(--color-divider-regular);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
 
     &:is(:hover, :focus-visible) {
         color: var(--color-text-primary);
@@ -211,12 +207,12 @@
     gap: 0.5rem;
     align-items: center;
     min-width: 8rem;
-    height: 1.75rem;
+    height: var(--control-height-sm);
     padding: 0 0.75rem;
     color: var(--color-text-secondary);
     background: var(--color-background-body);
     border: 1px solid var(--color-divider-regular);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
 }
 
 .cdt-tree__search-input {
@@ -235,8 +231,8 @@
     white-space: nowrap;
 }
 
-// Overrides the height it inherits from the zoom controls above: those are 32px
-// tall, and these sit inside the 28px box.
+// Overrides the height it inherits from the zoom controls above: those are 28px
+// tall themselves, and these sit inside the 28px search box.
 .cdt-tree__search-step {
     flex-shrink: 0;
     height: 1.25rem;
@@ -273,11 +269,13 @@
 .cdt-tree__explain-all {
     display: inline-flex;
     flex-shrink: 0;
+    box-sizing: border-box;
     align-items: stretch;
+    height: var(--control-height-sm);
     overflow: hidden;
     background: var(--cdt-tree-raised);
     border: 1px solid var(--color-divider-regular);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
 
     &:hover:has(button:not(:disabled)) {
         border-color: color-mix(in srgb, var(--color-text-secondary) 40%, transparent);
@@ -316,11 +314,11 @@
 }
 
 .cdt-tree__explain-all-run {
-    padding: 0.4rem 0.6rem;
+    padding: 0 0.6rem;
 }
 
 .cdt-tree__explain-all-menu {
-    padding: 0.4rem 0.4rem;
+    padding: 0 0.4rem;
     color: var(--color-text-secondary);
 }
 
@@ -344,14 +342,16 @@
 
 .cdt-tree__explain-all-stop {
     flex-shrink: 0;
-    padding: 0.35rem 0.6rem;
+    box-sizing: border-box;
+    height: var(--control-height-sm);
+    padding: 0 0.6rem;
     font-family: inherit;
     font-size: 0.72rem;
     color: var(--color-text-secondary);
     cursor: pointer;
     background: transparent;
     border: 1px solid var(--color-divider-regular);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
 
     &:is(:hover, :focus-visible) {
         color: var(--color-text-primary);

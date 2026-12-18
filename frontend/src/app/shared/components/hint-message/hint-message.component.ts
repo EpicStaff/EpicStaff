@@ -34,7 +34,6 @@ export type HintMessageSize = 'md' | 'sm';
                 font-weight: var(--text-body-weight);
                 font-size: var(--text-body-size);
                 line-height: var(--text-body-line-height);
-                letter-spacing: 0;
                 color: var(--accent-color);
 
                 strong {

@@ -33,10 +33,10 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         border: 1px solid var(--inactive-purple);
-        border-radius: 8px;
+        border-radius: var(--radius-lg);
         background: transparent;
         color: var(--inactive-purple);
         cursor: pointer;

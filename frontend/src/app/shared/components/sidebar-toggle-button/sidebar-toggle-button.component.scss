@@ -1,6 +1,6 @@
 @use '../../../../styles/sidebar-slide' as *;
 
-$pane-toggle-size: 28px;
+$pane-toggle-size: var(--control-height-sm);
 
 :host {
     display: inline-flex;
@@ -44,10 +44,10 @@ $pane-toggle-size: 28px;
     cursor: pointer;
 
     &--sidenav {
-        width: 2.5rem;
-        height: 2.5rem;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         border: 1px solid var(--graphite-750);
-        border-radius: 8px;
+        border-radius: var(--radius-lg);
         color: var(--accent-color);
         // In the icon's 13-unit viewBox drawn at 16px: 1.3 units render as a 1.6px stroke.
         --expand-sidebar-stroke-width: 1.3;
@@ -68,7 +68,7 @@ $pane-toggle-size: 28px;
         width: $pane-toggle-size;
         height: $pane-toggle-size;
         border: 1px solid var(--color-text-secondary);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         color: var(--color-text-secondary);
 
         &:is(:hover, :focus-visible) {

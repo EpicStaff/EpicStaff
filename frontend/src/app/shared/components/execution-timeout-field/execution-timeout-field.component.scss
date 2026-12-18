@@ -21,9 +21,10 @@
         align-items: stretch;
         box-sizing: border-box;
         width: 160px;
+        height: var(--control-height-md);
         background-color: var(--color-input-background);
         border: 1px solid var(--color-input-border);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         overflow: hidden;
         transition: border-color 0.2s ease;
 
@@ -72,6 +73,8 @@
         position: relative;
         box-sizing: border-box;
         width: 100%;
+        // Fills the control's fixed height, so the caret lines up with the mirror centered over the same box.
+        height: 100%;
         background-color: transparent;
         border: none;
         color: transparent;

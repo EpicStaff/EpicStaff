@@ -29,12 +29,12 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    height: 40px;
+    height: var(--control-height-md);
     flex-shrink: 0;
     padding: 0 10px;
     background-color: var(--graphite-750);
     border: 1px solid var(--fog-alpha-16);
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     font-size: 0.85rem;
     cursor: pointer;

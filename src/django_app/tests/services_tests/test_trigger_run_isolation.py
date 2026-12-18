@@ -49,7 +49,9 @@ def _statuses(graphs):
     )
 
 
-@pytest.mark.django_db
+# Outside a transaction, as the trigger handler runs: there a failed publish raises out of
+# run_session, and the handler must carry on with the remaining flows.
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("no_registration_side_effects", "first_publish_fails")
 def test_webhook_trigger_starts_remaining_flows_after_one_fails(default_org):
     webhook_trigger = WebhookTrigger.objects.create(
@@ -74,7 +76,9 @@ def test_webhook_trigger_starts_remaining_flows_after_one_fails(default_org):
     assert _statuses(graphs) == [Session.SessionStatus.ERROR, Session.SessionStatus.PENDING]
 
 
-@pytest.mark.django_db
+# Outside a transaction, as the trigger handler runs: there a failed publish raises out of
+# run_session, and the handler must carry on with the remaining flows.
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("no_registration_side_effects", "first_publish_fails")
 def test_telegram_trigger_starts_remaining_flows_after_one_fails(default_org):
     webhook_trigger = WebhookTrigger.objects.create(

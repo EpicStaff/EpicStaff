@@ -456,7 +456,6 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
             font-weight: 500;
             font-size: 0.875rem;
             text-transform: uppercase;
-            letter-spacing: 0.02em;
         }
 
         .tool-call-input,

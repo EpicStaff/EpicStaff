@@ -216,8 +216,8 @@
     background: transparent;
     border: none;
     cursor: pointer;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     padding: 0;
     border-radius: var(--ep-button-radius);
     color: var(--ep-color-header-icon);
@@ -482,27 +482,13 @@
     padding: 0.5rem 1rem 0;
 }
 
-.prompt-chip {
-    display: inline-flex;
-    align-items: center;
-    background-color: var(--ep-color-surface-alt);
-    border: 1px solid var(--ep-color-border-subtle);
-    border-radius: 16px;
-    color: var(--ep-color-text-muted);
-    cursor: pointer;
-    font-size: 0.75rem;
-    line-height: 1.4;
-    padding: 0.2rem 0.6rem;
-    transition:
-        background-color 0.15s ease,
-        color 0.15s ease,
-        border-color 0.15s ease;
-
-    &:is(:hover, :focus-visible) {
-        background-color: var(--ep-color-accent-soft);
-        border-color: var(--ep-color-accent);
-        color: var(--ep-color-text);
-    }
+// Chip text comes from the assistant, so its length is unknown: cut it with an ellipsis; the tooltip shows it whole, only when it is cut.
+.prompt-chip-text {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .input-area {
@@ -515,7 +501,7 @@
         margin: 8px 20px 0;
         padding: 6px 8px;
         border: 1px solid var(--ep-color-border);
-        border-radius: var(--ep-radius-sm);
+        border-radius: var(--radius-lg);
         background-color: var(--ep-color-surface);
         transition: border-color 0.2s ease;
 
@@ -563,8 +549,8 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         border: none;
         border-radius: var(--ep-radius-sm);
         background-color: var(--ep-color-accent);

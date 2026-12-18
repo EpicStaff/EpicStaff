@@ -554,9 +554,15 @@ class JobOrchestrator:
         storage_credentials: StorageCredentials | None,
         timeout: float | None,
         reply_to_crew_channel: bool,
+        scope: str | None,
         system_venv: str | None = None,
     ) -> ExecutionStatus:
         """Accept a submission, or answer for the one already accepted under its id.
+
+        `scope` names the organization the submission belongs to. It feeds the intake
+        gate's per-organization cap and the job queue's turn-taking between
+        organizations: it is kept in the registry until the execution finishes or is
+        forgotten, and never put on the job the worker runs.
 
         A re-POST of a known `execution_id` (a producer retrying after a lost 202) is
         not enqueued again: it gets the first submission's current status. While the
@@ -586,12 +592,14 @@ class JobOrchestrator:
         secrets = self._open_secrets(execution_id, secrets)
 
         # Reserved before the first await, so a concurrent re-POST sees the id as known.
-        self.registry.reserve(execution_id)
+        self.registry.reserve(execution_id, scope=scope)
         try:
             venv = await self._resolve_venv(venv_id, system_venv)
             if venv.status is not VenvStatus.FAILED:
                 self.intake_gate.admit(
-                    execution_id, will_be_held=venv.status is not VenvStatus.COMPLETED
+                    execution_id,
+                    scope=scope,
+                    will_be_held=venv.status is not VenvStatus.COMPLETED,
                 )
             job = Job(
                 session_id=session_id,
@@ -648,6 +656,7 @@ class JobOrchestrator:
         A released job is dispatched even when the in-flight cap is full: it was
         admitted already and has waited for its venv, and the worker's run gate still
         bounds what runs at once. The cap is thus exceeded by at most the held cap.
+        An organization's share is not: its held jobs already count toward it.
         """
         for job in self.holding.release_overdue(self.clock()):
             logger.warning("Execution {} held past its hold deadline; not run", job.execution_id)

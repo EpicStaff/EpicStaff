@@ -14,6 +14,7 @@ from src.shared.models import (
     ExecutionRequest,
     PythonCodeData,
     StorageCredentials,
+    sandbox_scope,
 )
 from src.shared.sandbox_errors import SandboxError
 from utils.singleton_meta import SingletonMeta
@@ -145,4 +146,5 @@ def _execution_request(code_task_data: CodeTaskData) -> ExecutionRequest:
             storage_credentials.model_dump() if storage_credentials is not None else None
         ),
         timeout=code_task_data.execution_timeout,
+        scope=sandbox_scope(code_task_data.org_id),
     )

@@ -181,8 +181,8 @@ import { MemoryItemComponent } from './memory-item/memory-item.component';
                 padding-bottom: 6px;
                 h2 {
                     margin: 0;
-                    font-size: var(--text-h4-size);
-                    font-weight: var(--text-h4-weight);
+                    font-size: var(--text-h3-size);
+                    font-weight: var(--text-h3-weight);
                     color: var(--white);
                 }
 
@@ -221,7 +221,7 @@ import { MemoryItemComponent } from './memory-item/memory-item.component';
                 .filter-chip {
                     background-color: var(--gray-800);
                     border: none;
-                    border-radius: 16px;
+                    border-radius: var(--radius-sm);
                     padding: 6px 12px;
                     font-size: 0.8125rem;
                     color: var(--gray-300);

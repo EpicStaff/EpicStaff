@@ -2,8 +2,8 @@
     position: absolute;
     top: 8px;
     right: 8px;
-    width: var(--copy-btn-size, 28px);
-    height: var(--copy-btn-size, 28px);
+    width: var(--copy-btn-size, var(--control-height-sm));
+    height: var(--copy-btn-size, var(--control-height-sm));
     display: flex;
     align-items: center;
     justify-content: center;
@@ -21,7 +21,7 @@ button {
     width: 100%;
     height: 100%;
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--copy-btn-color, var(--gray-500));
     cursor: pointer;

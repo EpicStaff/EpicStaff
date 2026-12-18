@@ -7,7 +7,18 @@ from .storage_scope import StorageAction
 __all__ = [
     "ExecutionRequest",
     "ExecutionStorageCredentials",
+    "sandbox_scope",
 ]
+
+
+def sandbox_scope(org_id: int | None) -> str | None:
+    """The opaque scope the sandbox keeps an organization's resources and runs under.
+
+    The sandbox knows no organizations: it only compares this value. It finds a venv's
+    custom libraries within one scope, and it caps how many executions one scope has in
+    flight, so every producer derives the value here, from the same trusted org id.
+    """
+    return str(org_id) if org_id is not None else None
 
 
 class ExecutionStorageCredentials(BaseModel):
@@ -56,3 +67,8 @@ class ExecutionRequest(BaseModel):
     timeout: float | None = None
     # Asks for the result on crew's private result channel instead of the shared one.
     reply_to_crew_channel: bool = False
+    # The organization the run belongs to, as `sandbox_scope(org_id)`. Set by the
+    # producer from the org id it trusts, never from the code's own globals: the sandbox
+    # caps how many executions each scope has accepted and serves the scopes' queued jobs
+    # in turn. The manager alone reads it -- it is not handed to the worker or the code.
+    scope: str | None = None

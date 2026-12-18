@@ -32,11 +32,12 @@
     &_digit {
         background: transparent;
         border: 1px solid var(--color-input-border);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         color: var(--color-text-primary);
         font-size: 0.8125rem;
         text-align: center;
-        padding: 3px 0;
+        height: var(--control-height-sm);
+        padding: 0;
         width: 52px;
 
         &::placeholder {
@@ -75,8 +76,8 @@
 
     &_nav,
     &_nav-spacer {
-        width: 30px;
-        height: 30px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         flex-shrink: 0;
     }
 
@@ -84,7 +85,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         border: none;
         background: transparent;
         color: var(--color-text-primary);
@@ -236,15 +237,15 @@
     }
 
     &_preset {
-        padding: 8px 12px;
+        height: var(--control-height-sm);
+        padding: 0 12px;
         border: 1px solid var(--active-color, var(--accent-color, #685fff));
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         background: transparent;
         color: var(--active-color, var(--accent-color, #685fff));
         font-weight: var(--text-body-small-large-weight);
         font-size: var(--text-body-small-large-size);
         line-height: 100%;
-        letter-spacing: 0;
         vertical-align: middle;
         cursor: pointer;
 
@@ -259,15 +260,15 @@
     }
 
     &_clear {
-        padding: 8px 16px;
+        height: var(--control-height-sm);
+        padding: 0 16px;
         border: 1px solid var(--active-color, var(--accent-color, #685fff));
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         background: transparent;
         color: var(--active-color, var(--accent-color, #685fff));
         font-weight: var(--text-body-small-large-weight);
         font-size: var(--text-body-small-large-size);
         line-height: 100%;
-        letter-spacing: 0;
         vertical-align: middle;
         cursor: pointer;
 
@@ -278,15 +279,15 @@
     }
 
     &_select {
-        padding: 8px 16px;
+        height: var(--control-height-sm);
+        padding: 0 16px;
         border: none;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         background: var(--active-color, var(--accent-color, #685fff));
         color: var(--color-white);
         font-weight: var(--text-body-small-large-weight);
         font-size: var(--text-body-small-large-size);
         line-height: 100%;
-        letter-spacing: 0;
         vertical-align: middle;
         cursor: pointer;
 

@@ -74,25 +74,16 @@
     }
 
     &--name-llm .text-input {
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0 0.75rem;
     }
 
+    // The selector's own size (40px, radius 8) already matches the name field; only its background follows the
+    // page, like that field.
     &--name-llm app-llm-model-selector {
         display: block;
-        height: 40px;
-
-        ::ng-deep .llm-selector-container,
-        ::ng-deep .selected-model {
-            height: 40px;
-            min-height: 40px;
-            box-sizing: border-box;
-        }
 
         ::ng-deep .selected-model {
-            padding-top: 0;
-            padding-bottom: 0;
-            border-radius: var(--radius-lg);
             background-color: var(--color-background-body);
         }
     }
@@ -109,7 +100,7 @@
     height: auto;
 
     &--about {
-        min-height: 40px;
+        min-height: var(--control-height-md);
         max-height: 360px;
         padding: 9px 12px;
         line-height: 20px;
