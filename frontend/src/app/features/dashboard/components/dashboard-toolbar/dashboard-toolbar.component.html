@@ -1,6 +1,5 @@
 <app-icon-button
     icon="refresh"
-    size="1.75rem"
     ariaLabel="Refresh data"
     tooltip="Refresh data"
     (onClick)="filtersService.refresh()"
@@ -45,6 +44,7 @@
 ></span>
 <app-button
     type="outline-primary"
+    mod="small"
     leftIcon="download"
     [disabled]="!exportService.canExport()"
     (click)="exportService.export()"

@@ -62,12 +62,12 @@ export function getConfigReviewText(config: ModelSelectorConfig): string {
                 text-align: left;
                 align-items: center;
                 gap: 10px;
-                height: 40px;
+                height: var(--control-height-md);
                 flex-shrink: 0;
                 padding: 0.25rem 1rem;
                 cursor: pointer;
                 border: 1px solid var(--color-divider-subtle);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 background-color: var(--color-ks-line);
                 transition:
                     border-color 0.15s ease,

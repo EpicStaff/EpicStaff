@@ -59,7 +59,7 @@
         align-items: center;
         gap: 8px;
         flex-shrink: 0;
-        min-height: 36px;
+        min-height: var(--control-height-md);
 
         label {
             margin: 0;
@@ -113,7 +113,7 @@
 
         th,
         td {
-            height: 32px;
+            height: var(--control-height-sm);
             padding: 0;
             border: 1px solid var(--color-table-border);
         }
@@ -182,7 +182,7 @@
 
     &__cell-input {
         width: 100%;
-        height: 32px;
+        height: var(--control-height-sm);
         padding: 0 8px;
         background-color: transparent;
         border: 1px solid transparent;
@@ -221,11 +221,11 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 24px;
-        height: 24px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         padding: 0;
         border: none;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         background: transparent;
         cursor: pointer;
         vertical-align: middle;
@@ -254,9 +254,9 @@
 
     &__add-lib {
         width: 100%;
-        height: 32px;
+        height: var(--control-height-sm);
         border: 1px dashed var(--color-input-border);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         background: transparent;
         color: var(--color-ks-transparent-text-60);
         text-align: center;

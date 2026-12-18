@@ -32,6 +32,8 @@
     width: 100%;
     min-height: 0;
     background: var(--color-ks-transparent-black-60);
+    // A textarea takes the 40px controls' radius.
+    border-radius: var(--radius-lg);
     transition: border 0.2s ease;
     overflow: hidden;
 

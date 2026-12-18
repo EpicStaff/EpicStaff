@@ -15,13 +15,12 @@
 .bulk-select {
     display: inline-flex;
     align-items: stretch;
-    height: 40px;
+    height: var(--control-height-md);
     box-sizing: border-box;
     overflow: hidden;
     // Figma "Line" (#2b2d30) has no exact token; --color-line (#2c2c2e) is the closest semantic one.
     border: 1px solid var(--color-line);
-    // app-button's radius; no radius token equals 7px.
-    border-radius: 7px;
+    border-radius: var(--radius-lg);
     background: var(--color-background-body);
     color: var(--color-text-primary);
     font-size: var(--text-body-medium-size);
@@ -31,7 +30,7 @@
     transition: border-color 0.15s ease;
 
     &--small {
-        height: 28px;
+        height: var(--control-height-sm);
         border-radius: var(--radius-sm);
         font-size: var(--text-caption-size);
         font-weight: var(--text-caption-weight);
@@ -118,12 +117,12 @@
     // With the divider before it and the container's right border, a square as tall as the control
     // (40px; 28px for small), the × centred in it.
     &__clear {
-        width: 38px;
+        width: calc(var(--control-height-md) - 2px);
         color: var(--accent-color);
     }
 
     &--small &__clear {
-        width: 26px;
+        width: calc(var(--control-height-sm) - 2px);
     }
 
     // Outline (flows header, default size): the Import button's look (flows-list-page .import-group).
@@ -180,7 +179,6 @@
 // page background with the accent border. The chevron keeps its 20px box, so its glyph sits ~12px further in.
 .bulk-select--toolbar {
     border-color: var(--graphite-750);
-    border-radius: var(--radius-xl);
     background: transparent;
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
@@ -188,7 +186,6 @@
 
     &.bulk-select--selected {
         border-color: var(--accent-color);
-        border-radius: var(--radius-lg);
         background: var(--color-background-body);
     }
 
@@ -219,7 +216,7 @@
         // At rest only the icon shows: a 40px square with the border.
         // No gap: the label is still a (now empty) flex item, and the gap before it pushed the icon off centre.
         &:not(.bulk-select--selected) .bulk-select__main {
-            width: 38px;
+            width: calc(var(--control-height-md) - 2px);
             gap: 0;
             padding: 0;
         }

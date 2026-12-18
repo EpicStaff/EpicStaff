@@ -273,6 +273,16 @@ async def test_system_venv_reaches_the_intake(client, sandbox):
     assert sandbox.submitted["venv_id"] is None
 
 
+async def test_the_tasks_organization_is_submitted_as_its_scope(client, sandbox):
+    """The sandbox caps each organization's share by this value, so it is the trusted
+    org id the agent was given, not an `org_id` the tool's own globals carry."""
+    await asyncio.wait_for(
+        client.submit(_task(org_id=7, global_kwargs={"org_id": 99})), timeout=2
+    )
+
+    assert sandbox.submitted["scope"] == "7"
+
+
 async def test_task_without_storage_submits_null_credentials(client, sandbox):
     await asyncio.wait_for(client.submit(_task()), timeout=2)
 

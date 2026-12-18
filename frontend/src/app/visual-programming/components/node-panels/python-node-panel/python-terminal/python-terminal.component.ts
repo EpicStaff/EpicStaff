@@ -141,7 +141,8 @@ export type TerminalStatus = 'idle' | 'processing' | 'done' | 'error';
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
-                padding: 0.25rem 0.75rem;
+                // No vertical padding: the 28px icon buttons set the row's height.
+                padding: 0 0.25rem 0 0.75rem;
                 border-bottom: 1px solid rgba(255, 255, 255, 0.05);
                 color: #8b949e;
                 font-size: 0.75rem;
@@ -203,8 +204,10 @@ export type TerminalStatus = 'idle' | 'processing' | 'done' | 'error';
                 border: none;
                 color: #8b949e;
                 cursor: pointer;
-                padding: 2px;
-                border-radius: 4px;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
+                padding: 0;
+                border-radius: var(--radius-sm);
 
                 &:hover {
                     color: #d4d4d4;

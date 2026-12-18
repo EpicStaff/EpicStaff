@@ -26,13 +26,13 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 2rem;
-        height: 2rem;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         background: transparent;
         border: none;
         cursor: pointer;
         color: var(--color-text-primary);
-        border-radius: 0.25rem;
+        border-radius: var(--radius-sm);
 
         &:is(:hover, :focus-visible) {
             background-color: var(--color-ghost-btn-hover);
@@ -68,10 +68,10 @@
         align-items: center;
         justify-content: space-between;
         padding: 0 0.75rem;
-        height: 40px;
+        height: var(--control-height-md);
         background-color: var(--graphite-750);
         border: 1px solid var(--fog-alpha-16);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         color: inherit;
         font-family: inherit;
         text-align: left;
@@ -130,7 +130,7 @@
         align-items: center;
         gap: 0.5rem;
         padding: 0 0.75rem;
-        height: 40px;
+        height: var(--control-height-md);
         border-bottom: 1px solid var(--graphite-750);
         flex-shrink: 0;
 
@@ -248,9 +248,9 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0 1.75rem;
-        border-radius: 8px;
+        border-radius: var(--radius-lg);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
         cursor: pointer;

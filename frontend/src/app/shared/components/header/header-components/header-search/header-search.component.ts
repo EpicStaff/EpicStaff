@@ -51,10 +51,10 @@ import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from 
                 align-items: center;
                 padding: 0.4rem 0.7rem;
                 width: 240px;
-                height: 36px;
+                height: var(--control-height-md);
                 transition: all 0.2s ease;
                 background-color: rgba(255, 255, 255, 0.04);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
 
                 &.projects-page-search-has-content {
                     svg {

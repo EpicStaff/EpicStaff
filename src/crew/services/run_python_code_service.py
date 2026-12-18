@@ -13,7 +13,7 @@ from services.graph.events import StopEvent, until_stopped
 from services.graph.exceptions import PublicError
 from services.redis_service import AsyncPubsubSubscriber, RedisService
 from src.shared.bench_log import BENCH_LEVEL
-from src.shared.models import CodeResultData, ExecutionRequest, PythonCodeData
+from src.shared.models import CodeResultData, ExecutionRequest, PythonCodeData, sandbox_scope
 from src.shared.models.storage_scope import StorageCredentials
 from src.shared.redis_keys import crew_code_result_channel
 from src.shared.sandbox_answers import stderr_with_failure
@@ -115,6 +115,8 @@ class RunPythonCodeService(metaclass=SingletonMeta):
             ),
             timeout=python_code_data.execution_timeout,
             reply_to_crew_channel=True,
+            # From the org id crew got from Django, never from the code's globals.
+            scope=sandbox_scope(python_code_data.org_id),
         )
 
         # Registered before submitting, so a result that arrives at once is not missed.

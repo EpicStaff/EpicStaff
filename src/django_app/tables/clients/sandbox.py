@@ -12,7 +12,7 @@ from typing import Any
 
 from django.conf import settings
 from foundation.transport.http import Client
-from src.shared.models import CodeTaskData
+from src.shared.models import CodeTaskData, sandbox_scope
 
 
 class SandboxExecutionClient(Client):
@@ -67,4 +67,5 @@ def _submit_body(code_task_data: CodeTaskData) -> dict[str, Any]:
             storage_credentials.model_dump() if storage_credentials is not None else None
         ),
         "timeout": code_task_data.execution_timeout,
+        "scope": sandbox_scope(code_task_data.org_id),
     }

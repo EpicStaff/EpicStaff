@@ -24,7 +24,7 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    height: 28px;
+    height: calc(var(--control-height-sm) - 2px);
     padding: 0 16px 0 12px;
     background: transparent;
     border: none;

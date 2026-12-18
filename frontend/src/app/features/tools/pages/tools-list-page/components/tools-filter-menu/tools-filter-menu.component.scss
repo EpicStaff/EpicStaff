@@ -13,10 +13,10 @@
     &__search {
         margin: 1.25rem;
         padding: 0 1rem;
-        height: 40px;
+        height: var(--control-height-md);
         flex-shrink: 0;
         font-size: 0.875rem;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--color-ks-transparent-text-20);
         color: var(--color-ks-transparent-text-60);
         background-color: var(--color-ks-line);
@@ -62,13 +62,13 @@
         justify-content: flex-start;
         column-gap: 0.625rem;
         width: 410px;
-        height: 40px;
+        height: var(--control-height-md);
         box-sizing: border-box;
         flex-shrink: 0;
         padding: 0 1rem;
         cursor: pointer;
         font-size: 0.875rem;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--color-ks-transparent-text-20);
         background-color: var(--color-ks-line);
         color: var(--color-ks-text);

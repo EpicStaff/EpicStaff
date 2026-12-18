@@ -32,13 +32,13 @@
 
 .close {
     flex-shrink: 0;
-    width: 40px;
-    height: 40px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     display: flex;
     align-items: center;
     justify-content: center;
     border: none;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--color-text-primary);
     cursor: pointer;

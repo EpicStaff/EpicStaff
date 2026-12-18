@@ -46,7 +46,8 @@
 // A field inside an opened card or the side editor: the border only, no pen badge (the card has it).
 .prompt-field-mark.diff-field-mark--shown {
     position: relative;
-    border-radius: 4px;
+    // The fields it frames are rounded like every input and textarea.
+    border-radius: var(--radius-lg);
 
     &:focus-visible {
         outline: 2px solid var(--accent-color);

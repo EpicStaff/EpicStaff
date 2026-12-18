@@ -181,9 +181,10 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
 
             .toast-action-btn {
                 flex-shrink: 0;
-                padding: 4px 8px;
+                height: var(--control-height-sm);
+                padding: 0 8px;
                 border: 0;
-                border-radius: 4px;
+                border-radius: var(--radius-sm);
                 background: transparent;
                 color: var(--accent-color);
                 cursor: pointer;
@@ -201,12 +202,15 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
             .toast-close-btn {
                 background: transparent;
                 border: none;
-                border-radius: 5px;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
+                border-radius: var(--radius-sm);
                 display: flex;
                 align-items: center;
+                justify-content: center;
                 color: #a0a0a0;
                 cursor: pointer;
-                padding: 4px;
+                padding: 0;
                 margin-left: 10px;
                 flex-shrink: 0;
 

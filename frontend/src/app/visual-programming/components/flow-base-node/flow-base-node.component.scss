@@ -50,9 +50,9 @@
     }
 
     .action-button {
-        width: 28px;
-        height: 28px;
-        border-radius: 6px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        border-radius: var(--radius-sm);
         display: flex;
         align-items: center;
         justify-content: center;

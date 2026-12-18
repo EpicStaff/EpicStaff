@@ -129,13 +129,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
+    width: var(--control-height-md);
+    height: var(--control-height-md);
     margin: 6px 0;
     padding: 0;
     background: transparent;
     border: 1px solid var(--color-status-failed);
-    border-radius: 8px;
+    border-radius: var(--radius-lg);
     color: var(--color-status-failed);
     cursor: pointer;
 
