@@ -11,6 +11,8 @@ from django.utils import timezone
 from rbac.access.principals import is_pinned_org_principal
 from rbac.governance.organization_retention import effective_retention_days_for_org
 from rbac.identity.api_keys.principals import SystemServicePrincipal
+from rest_framework import status
+from rest_framework.exceptions import APIException
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.models import (
     AgentNodeData,
@@ -30,6 +32,7 @@ from tables.exceptions import (
     SubflowEntryPointException,
     SubGraphValidationError,
 )
+from tables.import_export.utils import flatten_error_detail
 from tables.models import (
     AudioTranscriptionNode,
     Edge,
@@ -286,6 +289,31 @@ class SessionManagerService(metaclass=SingletonMeta):
             audit_retention_days=effective_retention_days_for_org(org_id, DataType.AUDIT),
             token_budget=token_budget,
         )
+
+    def run_refusal(self, graph: Graph) -> str | None:
+        """What a manual run of `graph` would be refused with now; None when it would start.
+
+        Goes through the checks of `run_session` without creating or publishing a session.
+        """
+        try:
+            assert_run_admitted(RunSubject(RunKind.FLOW, graph.pk, graph.org_id))
+            violations = secret_declaration_validator.violations(graph_id=graph.pk)
+            if violations:
+                raise UndeclaredSecretError(
+                    " ".join(violation.describe() for violation in violations)
+                )
+            self.subgraph_validator.validate(graph)
+            self._build_graph_data(
+                graph,
+                {},
+                start_node=StartNode.objects.filter(graph_id=graph.pk).first(),
+                default_model_resolver=self._default_model_resolver(graph.org_id),
+            )
+        except APIException as error:
+            if status.is_server_error(error.status_code):
+                raise
+            return flatten_error_detail(error.detail)
+        return None
 
     def _stop_refused_session(self, session: Session, refusal: RunAdmissionRefusedError) -> None:
         """End a session that run admission refused after it was created.

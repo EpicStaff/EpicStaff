@@ -1,4 +1,4 @@
-import { computed, inject, Injectable, signal } from '@angular/core';
+import { computed, inject, Injectable } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
 
@@ -18,7 +18,6 @@ export class DashboardFiltersService {
     private readonly queryParams = toSignal(inject(ActivatedRoute).queryParamMap, { requireSync: true });
 
     readonly filters = computed(() => parseFilters(this.queryParams()));
-    readonly refreshCount = signal(0);
 
     setRange({ from, to }: DashboardRange): void {
         void this.router.navigate([], {
@@ -26,10 +25,6 @@ export class DashboardFiltersService {
             queryParamsHandling: 'merge',
             replaceUrl: true,
         });
-    }
-
-    refresh(): void {
-        this.refreshCount.update((count) => count + 1);
     }
 }
 

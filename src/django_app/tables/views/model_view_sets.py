@@ -259,6 +259,7 @@ from tables.services.secrets.secret_use_checks import (
     check_webhook_trigger_node_write,
     check_webhook_trigger_write,
 )
+from tables.services.session_manager_service import SessionManagerService
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.tools_usage_service import (
     get_mcp_tool_usage_detail,
@@ -626,6 +627,7 @@ class GraphViewSet(
         "delete_by_uuid": Permission.DELETE,
         "bulk_delete": Permission.DELETE,
         "subflow_usage": Permission.READ,
+        "run_check": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.FLOW
     copy_service_class = GraphCopyService
@@ -887,6 +889,11 @@ class GraphViewSet(
             GraphSerializer(refreshed, context=self.get_serializer_context()).data,
             status=status.HTTP_200_OK,
         )
+
+    @action(detail=True, methods=["get"], url_path="run-check")
+    def run_check(self, request, pk=None):
+        """Why a run of this flow would be refused now; null when it would start."""
+        return Response({"run_refusal": SessionManagerService().run_refusal(self.get_object())})
 
     @action(detail=True, methods=["get"], url_path="subflow-usage")
     def subflow_usage(self, request, pk=None):

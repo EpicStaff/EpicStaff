@@ -13,7 +13,7 @@ export class DashboardStatsService {
     private readonly filtersService = inject(DashboardFiltersService);
 
     readonly resource = rxResource({
-        params: () => ({ filters: this.filtersService.filters(), refresh: this.filtersService.refreshCount() }),
+        params: () => ({ filters: this.filtersService.filters() }),
         stream: ({ params: { filters } }) =>
             forkJoin({
                 current: this.api.getStats<DashboardStats>(filters, filters.unit),

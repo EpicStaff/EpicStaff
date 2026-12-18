@@ -12,6 +12,7 @@ import { of } from 'rxjs';
 import { PLATFORM_IS_MAC } from '../../core/services/platform-is-mac.token';
 import { SelectStorageFilesDialogComponent } from '../../features/files/components/select-storage-files-dialog/select-storage-files-dialog.component';
 import { ToastService } from '../../services/notifications';
+import { provideLoadedExecutionTimeoutLimits } from '../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { FlowExportImportButtonComponent } from '../components/flow-export-import-button/flow-export-import-button.component';
 import { FlowFilesButtonComponent } from '../components/flow-files-button/flow-files-button.component';
 import { FlowShortcutsButtonComponent } from '../components/flow-shortcuts-button/flow-shortcuts-button.component';
@@ -82,6 +83,7 @@ describe('FlowGraphComponent canvas toolbar keys', () => {
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
+                provideLoadedExecutionTimeoutLimits(),
                 { provide: Dialog, useValue: dialog },
                 { provide: FLOW_EDITOR_PREVIEW, useValue: options.isPreview ?? false },
                 { provide: PLATFORM_IS_MAC, useValue: false },
