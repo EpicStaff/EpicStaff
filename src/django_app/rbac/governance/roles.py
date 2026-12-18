@@ -33,6 +33,7 @@ from rbac.exceptions import (
 from rbac.governance.cross_org_base import CrossOrgResourceService
 from rbac.governance.guards import UserManagementGuards
 from rbac.governance.role_assignment_checks import assert_role_assignment_allowed
+from rbac.governance.role_copy_participants import copy_with_role_copy_participants
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole, Permission, ResourceType
 
@@ -168,12 +169,8 @@ class RoleManagementService(CrossOrgResourceService):
                 raise _built_in_role_needs_org_id()
             role, effective = self._insert_custom_role(actor, target_org_id, name, description)
             copied = self._access_editor.copy_access(source=source, target=role, actor=effective)
-            # Imported here: the plugins app depends on rbac, so a module-level import cycles.
-            from plugins.access.role_permission_service import PluginRolePermissionService
-            from plugins.audit import log_role_plugin_actions
-
-            plugin_changes = PluginRolePermissionService().copy_role_permissions(
-                actor, source, role, effective
+            after_commit_steps = copy_with_role_copy_participants(
+                actor=actor, source=source, role=role, effective=effective
             )
             record_user_action(
                 action=UserAction.CREATED,
@@ -181,15 +178,8 @@ class RoleManagementService(CrossOrgResourceService):
                 target=role,
                 details=[f'Copied from role "{source.name}"', *copied.lines],
             )
-        for grant, before, after in plugin_changes:
-            log_role_plugin_actions(
-                actor,
-                role_id=role.pk,
-                org_id=role.org_id,
-                identifier=grant.plugin.identifier,
-                before=before,
-                after=after,
-            )
+        for after_commit_step in after_commit_steps:
+            after_commit_step()
         response_role = self._build_role_response(role_id=role.id)
         response_role._entity_permissions_copied = copied.rules_copied
         return response_role
