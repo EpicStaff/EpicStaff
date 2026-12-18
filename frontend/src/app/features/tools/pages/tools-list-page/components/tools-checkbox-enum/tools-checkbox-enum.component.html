@@ -30,13 +30,6 @@
                 [checked]="isSelected(option.value)"
                 (changed)="toggle(option.value)"
             />
-            @if (option.icon) {
-                <app-svg-icon
-                    class="checkbox-enum__icon"
-                    [icon]="option.icon"
-                    size="14px"
-                />
-            }
             <span class="checkbox-enum__label">{{ option.label }}</span>
         </label>
     } @empty {

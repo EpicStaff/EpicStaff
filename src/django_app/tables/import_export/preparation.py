@@ -10,8 +10,10 @@ from rest_framework.exceptions import ValidationError
 from src.shared.models import InvalidInputTypeError
 
 from tables.import_export.constants import (
+    DEPENDENCY_ORDER,
     MAX_BORROWED_SURFACE_COPIES,
     MAX_BORROWED_SURFACE_COPY_BYTES,
+    MAX_IMPORTED_LABELS,
 )
 from tables.import_export.default_model_choices import SOURCE_DEFAULT_LLM_CONFIG_KEY
 from tables.import_export.enums import EntityType
@@ -38,6 +40,7 @@ from tables.import_export.utils import (
 )
 from tables.import_export.version_conversions.base import VersionConverter
 from tables.import_export.version_conversions.exceptions import UnsupportedImportVersionError
+from tables.models.label_models import MAX_LABEL_DEPTH, Label
 
 
 def convert_to_current_version(export_data: dict) -> dict:
@@ -73,11 +76,13 @@ def prepare_import_data(export_data: dict) -> dict:
     Raises:
         ValidationError: The bundle is malformed (see `_shape_errors`), a
             Surface, tool or AgentDefinition entry is invalid, AgentDefinition
-            ids repeat, or the borrowed-surface copies would pass
+            ids repeat, it has more than MAX_IMPORTED_LABELS labels or nests them
+            deeper than MAX_LABEL_DEPTH, or the borrowed-surface copies would pass
             MAX_BORROWED_SURFACE_COPIES or MAX_BORROWED_SURFACE_COPY_BYTES.
     """
     _raise_shape_errors(export_data)
     errors = [
+        *_label_tree_errors(export_data),
         *_lookup_value_errors(export_data),
         *_surface_tool_errors(export_data),
         *_agent_surface_errors(export_data),
@@ -180,6 +185,8 @@ def _shape_errors(export_data: dict) -> list[str]:
         for label, entry in _object_list_items(entity_type, export_data[entity_type], errors):
             label = _entry_label(label, entry)
             entries.append((label, entry))
+            if entity_type == EntityType.LABEL:
+                errors.extend(_label_field_errors(label, entry))
             # Only a flow holds nodes; no export nests them anywhere else.
             if entity_type == EntityType.GRAPH and "nodes" in entry:
                 entries.extend(
@@ -228,7 +235,48 @@ def _field_errors(label: str, entry: dict) -> list[str]:
     for field_name in _REFERENCE_FIELDS:
         if isinstance(entry.get(field_name), (dict, list)):
             errors.append(f"{label}: {field_name} must not be an object or a list.")
+    if "labels" in entry:
+        label_ids = entry["labels"]
+        if not isinstance(label_ids, list) or not all(_is_int(label_id) for label_id in label_ids):
+            errors.append(f"{label}: labels must be a list of whole numbers.")
     return errors
+
+
+def _label_field_errors(label: str, entry: dict) -> list[str]:
+    """List the fields of one Label entry that its strategy could not look up or store."""
+    errors = []
+    if not _is_int(entry.get("id")):
+        errors.append(f"{label}: id must be an integer.")
+    name = entry.get("name")
+    max_length = Label._meta.get_field("name").max_length
+    # PostgreSQL text cannot hold a NUL character.
+    if not isinstance(name, str) or not name.strip() or len(name) > max_length or "\x00" in name:
+        errors.append(f"{label}: name must be a string of 1 to {max_length} characters.")
+    for field_name in ("scope", "parent"):
+        if isinstance(entry.get(field_name), (dict, list)):
+            errors.append(f"{label}: {field_name} must not be an object or a list.")
+    return errors
+
+
+def _label_tree_errors(export_data: dict) -> list[str]:
+    """Refuse a file with too many labels, or with one nested deeper than allowed.
+
+    Depth is counted the way the import nests labels: in file order, under whatever label
+    the parent's id maps to by then, once per LABEL step of DEPENDENCY_ORDER. Repeated ids
+    and parent loops in a crafted file therefore count as deep as they would be stored.
+    """
+    label_entries = export_data.get(EntityType.LABEL, [])
+    if len(label_entries) > MAX_IMPORTED_LABELS:
+        return [f"The file has {len(label_entries)} labels; the limit is {MAX_IMPORTED_LABELS}."]
+    depth_by_id: dict[int, int] = {}
+    for _ in range(DEPENDENCY_ORDER.count(EntityType.LABEL)):
+        for entry in label_entries:
+            depth = depth_by_id.get(entry.get("parent"), 0) + 1
+            if depth > MAX_LABEL_DEPTH:
+                label = _lookup_entry_label(EntityType.LABEL, entry)
+                return [f"{label}: labels can be nested at most {MAX_LABEL_DEPTH} levels deep."]
+            depth_by_id[entry["id"]] = depth
+    return []
 
 
 def _args_schema_errors(label: str, args_schema: dict) -> list[str]:

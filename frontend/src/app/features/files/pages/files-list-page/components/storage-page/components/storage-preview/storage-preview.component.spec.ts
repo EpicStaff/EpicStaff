@@ -60,3 +60,40 @@ describe('StoragePreviewComponent "Add to flow" permission', () => {
         expect(button !== null).toBe(offered);
     });
 });
+
+// Open, the storage tree's header holds the sidebar toggle; closed, the preview's header does.
+describe('StoragePreviewComponent sidebar toggle', () => {
+    beforeEach(() =>
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                observe(): void {}
+                unobserve(): void {}
+                disconnect(): void {}
+            }
+        )
+    );
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each([
+        [true, []],
+        [false, ['Show sidebar']],
+    ])('with the sidebar open: %s, shows %j', (showSidebar, toggles) => {
+        TestBed.configureTestingModule({
+            imports: [StoragePreviewComponent],
+            providers: [
+                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
+                { provide: StorageApiService, useValue: {} },
+            ],
+        });
+        const fixture = TestBed.createComponent(StoragePreviewComponent);
+        fixture.componentRef.setInput('item', FOLDER);
+        fixture.componentRef.setInput('showSidebar', showSidebar);
+        fixture.detectChanges();
+
+        const shown = Array.from(
+            (fixture.nativeElement as HTMLElement).querySelectorAll('app-sidebar-toggle-button button')
+        ).map((button) => button.getAttribute('aria-label'));
+        expect(shown).toEqual(toggles);
+    });
+});

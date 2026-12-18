@@ -11,7 +11,7 @@ from tables.models import Graph, GraphNote, Label, StorageFile
 from ai_models.models import LLMModel
 from tables.models.audit_filter_preset_models import AuditFilterPreset
 from tables.models.flow_filter_preset_models import FlowFilterPreset
-from tables.models.tool_filter_preset_models import ToolFilterPreset
+from tools.models import ToolFilterPreset
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -104,7 +104,7 @@ def test_only_filter_presets_are_deleted_instead_of_released():
     assert owned == {
         "tables.AuditFilterPreset",
         "tables.FlowFilterPreset",
-        "tables.ToolFilterPreset",
+        "tools.ToolFilterPreset",
     }
 
 

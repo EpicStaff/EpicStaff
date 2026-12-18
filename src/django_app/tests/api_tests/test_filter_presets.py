@@ -9,9 +9,9 @@ from django.urls import reverse
 
 from rbac.models import OrganizationUser
 from tables.models.flow_filter_preset_models import FlowFilterPreset
-from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import details_by_attr, error_codes, error_text
+from tools.models import ToolFilterPreset
 
 
 PRESET_CONFIGS = {
@@ -19,7 +19,7 @@ PRESET_CONFIGS = {
         "model": ToolFilterPreset,
         "list_url": "toolfilterpreset-list",
         "detail_url": "toolfilterpreset-detail",
-        "valid_body": {"showFavoriteOnly": True, "sortOrder": "name"},
+        "valid_body": {"sourceCustom": True, "sortOrder": "name"},
         "valid_body_alt": {"unusedOnly": True},
     },
     "flow": {
@@ -192,10 +192,10 @@ def test_same_name_is_allowed_for_another_author_or_org(
     ("preset_type", "filter_body", "offending_key"),
     [
         ("tool", {"bogusKey": True}, "bogusKey"),
-        ("tool", {"showFavoriteOnly": "yes"}, "showFavoriteOnly"),
+        ("tool", {"unusedOnly": "yes"}, "unusedOnly"),
         ("tool", [1, 2, 3], None),
         ("flow", {"sortOrder": 123}, "sortOrder"),
-        ("flow", {"showFavoriteOnly": True}, "showFavoriteOnly"),
+        ("flow", {"unusedOnly": True}, "unusedOnly"),
         ("flow", "not a dict", None),
     ],
 )
@@ -219,8 +219,6 @@ def test_malformed_filter_body_is_refused(acme_client, preset_type, filter_body,
         (
             "tool",
             {
-                "showFavoriteOnly": True,
-                "showNotFavoriteOnly": False,
                 "sourceBuiltIn": True,
                 "sourceCustom": False,
                 "usageBuckets": [1, 2],

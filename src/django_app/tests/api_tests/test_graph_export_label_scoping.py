@@ -6,10 +6,11 @@ from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
 from tables.models import AgentNode, Graph, TransferJob
 from tables.models.label_models import Label
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.transfer_jobs.job_service import TransferJobService
 from tests.transfer_job_helpers import run_job
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture

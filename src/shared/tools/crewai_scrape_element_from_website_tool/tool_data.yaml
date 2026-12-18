@@ -1,5 +1,5 @@
 tool-data:
-  name: "Scrape Element From Website Tool TESTED"
+  name: "Scrape Element From Website Tool"
   description: "Tool to fetch a website and extract text from elements using a CSS selector."
   args-schema: "args_schema.json"
   code-file: "main.py"

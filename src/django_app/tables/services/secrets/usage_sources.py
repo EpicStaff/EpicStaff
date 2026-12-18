@@ -16,7 +16,6 @@ from django.db.models import (
 from django.db.models.functions import Cast, Concat
 from rbac.scoping.fields import org_visible_queryset
 from tables.models import (
-    McpTool,
     Secret,
     SystemOneConfig,
 )
@@ -33,6 +32,7 @@ from tables.services.secrets.python_code_sites import (
     PythonCodeSite,
 )
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
+from tools.models import McpTool
 from utils.secret_marker import SECRET_MARKER_PREFIX
 
 CATEGORY_FLOWS = "flows"

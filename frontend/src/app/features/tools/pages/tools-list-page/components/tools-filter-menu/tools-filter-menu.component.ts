@@ -4,10 +4,7 @@ import { AppSvgIconComponent, ButtonComponent, CheckboxComponent } from '@shared
 
 import { EMPTY_TOOLS_FILTER, ToolsFilterState, UsageBucket } from '../../../../models/tool-filter.model';
 
-export type ToolsFilterDraft = Pick<
-    ToolsFilterState,
-    'showFavoriteOnly' | 'sourceBuiltIn' | 'sourceCustom' | 'usageBuckets' | 'unusedOnly'
->;
+export type ToolsFilterDraft = Pick<ToolsFilterState, 'sourceBuiltIn' | 'sourceCustom' | 'usageBuckets' | 'unusedOnly'>;
 
 interface FilterItem {
     readonly key: string;
@@ -40,7 +37,6 @@ export class ToolsFilterMenuComponent {
     public readonly openIncludeExclude = output<void>();
     public readonly openCustomFilter = output<void>();
 
-    protected readonly draftFavorite = signal<boolean>(false);
     protected readonly draftSourceBuiltIn = signal<boolean>(false);
     protected readonly draftSourceCustom = signal<boolean>(false);
     protected readonly draftBuckets = signal<Set<UsageBucket>>(new Set());
@@ -82,19 +78,7 @@ export class ToolsFilterMenuComponent {
         const term = this.searchTerm().trim().toLowerCase();
         const match = (label: string) => !term || label.toLowerCase().includes(term);
 
-        const raw: FilterSection[] = [
-            {
-                title: 'Status',
-                items: [
-                    {
-                        key: 'favorite',
-                        label: 'Favorite',
-                        checked: () => this.draftFavorite(),
-                        toggle: () => this.draftFavorite.update((v) => !v),
-                    },
-                ],
-            },
-        ];
+        const raw: FilterSection[] = [];
         if (this.showSource()) {
             raw.push({
                 title: 'Source',
@@ -160,7 +144,6 @@ export class ToolsFilterMenuComponent {
     constructor() {
         effect(() => {
             const init = this.initial();
-            this.draftFavorite.set(init.showFavoriteOnly);
             this.draftSourceBuiltIn.set(init.sourceBuiltIn);
             this.draftSourceCustom.set(init.sourceCustom);
             this.draftBuckets.set(new Set(init.usageBuckets));
@@ -170,7 +153,6 @@ export class ToolsFilterMenuComponent {
 
     protected onSave(): void {
         this.save.emit({
-            showFavoriteOnly: this.draftFavorite(),
             sourceBuiltIn: this.draftSourceBuiltIn(),
             sourceCustom: this.draftSourceCustom(),
             usageBuckets: [...this.draftBuckets()],
@@ -183,7 +165,6 @@ export class ToolsFilterMenuComponent {
     }
 
     protected onClear(): void {
-        this.draftFavorite.set(EMPTY_TOOLS_FILTER.showFavoriteOnly);
         this.draftSourceBuiltIn.set(EMPTY_TOOLS_FILTER.sourceBuiltIn);
         this.draftSourceCustom.set(EMPTY_TOOLS_FILTER.sourceCustom);
         this.draftBuckets.set(new Set());

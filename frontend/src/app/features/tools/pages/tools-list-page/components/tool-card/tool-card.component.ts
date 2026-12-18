@@ -44,7 +44,6 @@ export class ToolCardComponent implements OnDestroy {
 
     public readonly configure = output<ToolCardVM>();
     public readonly selectedChange = output<{ tool: ToolCardVM; selected: boolean }>();
-    public readonly favoriteChange = output<{ tool: ToolCardVM; favorite: boolean }>();
     public readonly menuAction = output<ToolCardMenuActionEvent>();
     public readonly labelsChange = output<{ tool: ToolCardVM; labelIds: number[] }>();
 
@@ -85,11 +84,6 @@ export class ToolCardComponent implements OnDestroy {
 
     public onUsageChipClick(): void {
         this.menuAction.emit({ tool: this.tool(), action: 'show_used_places' });
-    }
-
-    public onStarClick(event: MouseEvent): void {
-        event.stopPropagation();
-        this.favoriteChange.emit({ tool: this.tool(), favorite: !this.tool().favorite });
     }
 
     public toggleMenu(event: MouseEvent): void {

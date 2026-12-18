@@ -1,7 +1,7 @@
 """Temporary storage credentials for a realtime (voice) chat.
 
 Converting a realtime chat for the realtime service mints one service account for
-the whole chat when the agent's surface grants a storage tool, and none otherwise.
+the whole chat when the agent's surface holds a tool and grants it files, and none otherwise.
 The surface is built for real; only the storage backend's admin API is faked.
 """
 
@@ -16,11 +16,7 @@ from agents.models.agent_models import AgentDefaultSurface, SurfacePlace
 from agents.models.surface_models import SurfacePythonTool, SurfaceStorageItem, ToolMode
 from rbac.models import Organization
 from storage_credentials.models import TemporaryStorageAccount
-from tables.models import (
-    PythonCode,
-    PythonCodeTool,
-    Secret,
-)
+from tables.models import PythonCode, Secret
 from realtime.models import (
     OpenAIRealtimeConfig,
     RealtimeAgentChat,
@@ -29,6 +25,7 @@ from realtime.models import (
 from tables.models.graph_models import StorageFile
 from tables.services.converter_service import ConverterService
 from realtime.services.chat_converter import RealtimeChatConverter
+from tools.models import PythonCodeTool
 
 from .test_run_code_storage_credentials import GATEWAY_PATH, ORG_CREDENTIALS_PATH, FakeStorageGateway
 
@@ -71,18 +68,18 @@ def chat(org, surface):
     )
 
 
-def _allow_tools(surface, *uses_storage: bool) -> None:
-    for index, use_storage in enumerate(uses_storage):
+def _allow_tools(surface, count: int) -> None:
+    for index in range(count):
         tool = PythonCodeTool.objects.create(
-            name=f"tool-{index}", description="", use_storage=use_storage,
+            name=f"tool-{index}", description="", org=surface.org,
             python_code=PythonCode.objects.create(code="def main(**kw): return kw"),
         )
         SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode=ToolMode.ALLOW)
 
 
 @pytest.mark.django_db
-def test_storage_tool_without_attached_files_starts_chat_without_an_account(gateway, surface, chat):
-    _allow_tools(surface, True)
+def test_a_tool_without_granted_files_starts_the_chat_without_an_account(gateway, surface, chat):
+    _allow_tools(surface, 1)
 
     chat_data = RealtimeChatConverter(ConverterService()).convert(
         chat
@@ -95,12 +92,14 @@ def test_storage_tool_without_attached_files_starts_chat_without_an_account(gate
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("tools", "minted"),
-    [((False,), False), ((True, True), True), ((True, False), True)],
-    ids=["plain-tool", "two-storage-tools", "storage-and-plain-tool"],
+    ("tool_count", "minted"),
+    [(0, False), (1, True), (2, True)],
+    ids=["no-tool", "one-tool", "two-tools"],
 )
-def test_one_account_per_chat_only_when_a_storage_tool_is_granted(gateway, org, surface, chat, tools, minted):
-    _allow_tools(surface, *tools)
+def test_one_account_per_chat_only_when_a_tool_can_use_the_granted_files(
+    gateway, org, surface, chat, tool_count, minted
+):
+    _allow_tools(surface, tool_count)
     grant = StorageFile.objects.create(org=org, name="report.txt", path="reports/report.txt")
     SurfaceStorageItem.objects.create(surface=surface, storage_file=grant, can_view="allow")
 
@@ -120,3 +119,27 @@ def test_one_account_per_chat_only_when_a_storage_tool_is_granted(gateway, org, 
     (account,) = gateway.created
     # Scoped to what the surface grants, under the org's own prefix.
     assert f"/org_{org.id}/reports/report.txt" in json.dumps(account["policy"])
+
+
+@pytest.mark.django_db
+def test_a_chat_whose_account_cannot_be_minted_starts_with_its_tools_without_storage(
+    gateway, org, surface, chat, monkeypatch
+):
+    _allow_tools(surface, 1)
+    grant = StorageFile.objects.create(org=org, name="report.txt", path="reports/report.txt")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=grant, can_view="allow")
+
+    async def refuse(**kwargs):
+        raise ConnectionError("storage is down")
+
+    monkeypatch.setattr(gateway, "create_service_account", refuse)
+
+    chat_data = RealtimeChatConverter(ConverterService()).convert(chat)
+
+    assert chat_data.storage_credentials is None
+    (tool,) = chat_data.tools
+    code = tool.data.python_code
+    assert (code.use_storage, code.storage_allowed_paths, code.storage_org_prefix) == (
+        False, None, None,
+    )
+    assert not TemporaryStorageAccount.objects.exists()

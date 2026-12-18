@@ -1,19 +1,10 @@
 <div class="sidebar-header">
     <span class="sidebar-title">Label Branches</span>
-    <button
-        type="button"
-        class="close-btn"
-        aria-label="Close sidebar"
-        matTooltip="Close sidebar"
-        matTooltipPosition="right"
+    <app-sidebar-toggle-button
         data-selection-safe
-        (click)="closeSidebar.emit()"
-    >
-        <app-svg-icon
-            icon="x"
-            size="1.5rem"
-        />
-    </button>
+        [expanded]="open()"
+        (toggled)="closeSidebar.emit()"
+    />
 </div>
 
 <div class="sidebar-content">

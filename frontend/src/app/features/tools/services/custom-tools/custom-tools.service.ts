@@ -99,18 +99,6 @@ export class CustomToolsService {
         });
     }
 
-    addToFavoritesPythonCodeTool(id: number): Observable<void> {
-        return this.http.post<void>(`${this.baseUrl}${id}/favorite/`, null, {
-            headers: this.httpHeaders,
-        });
-    }
-
-    deleteFromFavoritesPythonCodeTool(id: number): Observable<void> {
-        return this.http.delete<void>(`${this.baseUrl}${id}/favorite/`, {
-            headers: this.httpHeaders,
-        });
-    }
-
     /**
      * Replaces the tool. An update that would leave some of its surface connections without a required setting is
      * refused with 409 unless `confirmBrokenConnections` is set.

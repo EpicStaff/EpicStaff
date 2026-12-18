@@ -24,7 +24,6 @@ const CUSTOM_TOOL: ToolCardVM = {
     name: 'Local/Remote GitHub Search Tool',
     description: 'Searches GitHub',
     labelIds: [],
-    favorite: false,
     builtIn: false,
 };
 

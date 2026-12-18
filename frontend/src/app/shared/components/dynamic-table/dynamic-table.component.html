@@ -52,7 +52,9 @@
                                     }
                                     @for (col of columns(); track trackByColKey($index, col)) {
                                         <th
+                                            #headerCell
                                             class="dt__th"
+                                            [attr.data-col-key]="col.key"
                                             [style.width.px]="getColWidth(col.key)"
                                         >
                                             <div class="dt__th-header">
@@ -94,7 +96,9 @@
 
                             @for (col of columns(); track trackByColKey($index, col)) {
                                 <th
+                                    #headerCell
                                     class="dt__th"
+                                    [attr.data-col-key]="col.key"
                                     [class.dt__th--draggable]="allowColumnDrag()"
                                     [style.width.px]="getColWidth(col.key)"
                                     cdkDrag
@@ -254,13 +258,17 @@
                                                 />
                                             }
                                             @case ('checkbox') {
-                                                <app-checkbox
-                                                    class="dt__cell-checkbox"
-                                                    [ariaLabel]="col.header"
-                                                    [checked]="!!getCellValue(row._id, col.key)"
-                                                    [disabled]="!!isCellDisabled()?.(row, col.key)"
-                                                    (checkedChange)="onCellChange(row._id, col.key, $event)"
-                                                />
+                                                @if (readOnly() && !getCellValue(row._id, col.key)) {
+                                                    <span class="dt__cell-checkbox dt__cell-checkbox--empty">—</span>
+                                                } @else {
+                                                    <app-checkbox
+                                                        class="dt__cell-checkbox"
+                                                        [ariaLabel]="col.header"
+                                                        [checked]="!!getCellValue(row._id, col.key)"
+                                                        [disabled]="readOnly() || !!isCellDisabled()?.(row, col.key)"
+                                                        (checkedChange)="onCellChange(row._id, col.key, $event)"
+                                                    />
+                                                }
                                             }
                                         }
                                     </div>

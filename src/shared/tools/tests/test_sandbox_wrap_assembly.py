@@ -9,7 +9,7 @@ lines 237-256. Python requires a `from __future__` import to be the very
 first statement in a module (only a docstring may precede it); prepending
 *anything* ahead of it — even a single `import sys` — turns it into a
 `SyntaxError: from __future__ imports must occur at the beginning of the
-file` at exec time inside the sandbox container. This bit `s3_bash_tool`,
+file` at exec time inside the sandbox container. This bit a tool
 whose `main.py` opened with `from __future__ import annotations`.
 
 The rest of this suite (`conftest.load_tool`) imports each tool's `main.py`
@@ -61,7 +61,7 @@ def _indent(source: str) -> str:
 def test_tool_main_compiles_with_sandbox_header_prepended(main_path: Path) -> None:
     """Simulates the real sandbox assembly (ExecuteCodeHandler.wrap_code) and
     asserts the combined source still compiles. This is the check that
-    actually catches the s3_bash_tool class of bug — importing main.py
+    actually catches that class of bug — importing main.py
     directly by path, as the rest of this suite does, never exercises the
     sandbox's boilerplate-prepend step. A `from __future__` import anywhere in a
     tool fails here too: after the header it is no longer the first statement."""

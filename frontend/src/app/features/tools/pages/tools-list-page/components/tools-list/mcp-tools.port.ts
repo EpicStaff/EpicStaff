@@ -29,7 +29,6 @@ export class McpToolsPort implements ToolsListPort<GetMcpToolRequest> {
         idOf: (t) => t.id,
         nameOf: (t) => t.name,
         labelIdsOf: (t) => t.labels ?? [],
-        favoriteOf: (t) => t.is_favorite,
         searchableTextOf: (t) => [t.name, t.tool_name, t.transport],
         updatedAtOf: (t) => t.updated_at,
         fieldTextsOf: (t, labelById) => ({
@@ -69,12 +68,6 @@ export class McpToolsPort implements ToolsListPort<GetMcpToolRequest> {
     }
     public bulkDelete(ids: number[]): Observable<BulkDeleteToolsResponse> {
         return this.service.bulkDeleteMcpTool(ids);
-    }
-    public addFav(id: number): Observable<void> {
-        return this.service.addToFavoritesMcpTool(id);
-    }
-    public delFav(id: number): Observable<void> {
-        return this.service.deleteFromFavoritesMcpTool(id);
     }
     public importFile(file: File): Observable<unknown> {
         return this.service.importMcpTool(file);

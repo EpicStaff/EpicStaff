@@ -22,10 +22,10 @@ const PRESETS_URL = '/api/tool-filter-presets/';
 const DEFAULT_PRESET_ID = 9;
 
 // Saved sorted Z to A: the sort the user chose wins, the preset brings only its filter.
-const favoritesPreset: ToolFilterPreset = {
+const unusedPreset: ToolFilterPreset = {
     id: DEFAULT_PRESET_ID,
-    name: 'Favorites',
-    filter_body: { showFavoriteOnly: true, sortOrder: 'name_desc' },
+    name: 'Unused',
+    filter_body: { unusedOnly: true, sortOrder: 'name_desc' },
     created_at: '2026-10-30T10:00:00Z',
     updated_at: '2026-10-30T10:00:00Z',
 };
@@ -136,7 +136,7 @@ describe('ToolsListPageComponent list preferences', () => {
         signInWithLists({ tool_preset_id: { [ORGANIZATION_A.id]: DEFAULT_PRESET_ID } });
         await harness.navigateByUrl('/tools');
 
-        flushPresets([favoritesPreset]);
+        flushPresets([unusedPreset]);
 
         expect(filterCount()).toBe('(1)');
     });
@@ -144,12 +144,12 @@ describe('ToolsListPageComponent list preferences', () => {
     it('my default preset keeps my last sort', async () => {
         signInWithLists({ tool_preset_id: { [ORGANIZATION_A.id]: DEFAULT_PRESET_ID } });
         await harness.navigateByUrl('/tools');
-        flushPresets([favoritesPreset]);
+        flushPresets([unusedPreset]);
         pickSort('Name A to Z');
         await harness.navigateByUrl('/elsewhere');
 
         await harness.navigateByUrl('/tools');
-        flushPresets([favoritesPreset]);
+        flushPresets([unusedPreset]);
 
         expect(sortTrigger().textContent!.trim()).toBe('Name A to Z');
         expect(filterCount()).toBe('(1)');
@@ -160,7 +160,7 @@ describe('ToolsListPageComponent list preferences', () => {
         await harness.navigateByUrl('/tools');
 
         pickSort('Most Used');
-        flushPresets([favoritesPreset]);
+        flushPresets([unusedPreset]);
 
         expect(sortTrigger().textContent!.trim()).toBe('Most Used');
         expect(filterCount()).toBe('(1)');
@@ -171,7 +171,7 @@ describe('ToolsListPageComponent list preferences', () => {
         await harness.navigateByUrl('/tools');
 
         type('weather');
-        flushPresets([favoritesPreset]);
+        flushPresets([unusedPreset]);
 
         expect(filterCount()).toBeNull();
         expect(page().querySelector<HTMLInputElement>('.search__input')!.value).toBe('weather');

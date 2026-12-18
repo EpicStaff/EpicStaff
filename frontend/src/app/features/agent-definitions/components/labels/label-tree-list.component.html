@@ -1,0 +1,156 @@
+<div
+    #list
+    class="list"
+    tabindex="-1"
+    role="group"
+    aria-label="Labels"
+>
+    @if (unlabeledShown() && unlabeled(); as state) {
+        <div class="list__row">
+            <label class="list__main">
+                <app-checkbox
+                    [checked]="state === 'all'"
+                    (changed)="toggleUnlabeled.emit()"
+                />
+                <span class="list__name">Unlabeled</span>
+            </label>
+        </div>
+    }
+
+    @for (entry of entries(); track entry.key) {
+        @if (entry.kind === 'row') {
+            <div
+                class="list__row"
+                [style.margin-left.px]="entry.row.depth * indent"
+            >
+                @if (entry.collapsible) {
+                    <button
+                        type="button"
+                        class="list__chevron"
+                        [class.list__chevron--open]="entry.expanded"
+                        [attr.aria-expanded]="entry.expanded"
+                        [attr.aria-label]="(entry.expanded ? 'Collapse ' : 'Expand ') + entry.row.path"
+                        [matTooltip]="entry.expanded ? 'Collapse' : 'Expand'"
+                        (click)="toggleExpanded(entry.row.id)"
+                    >
+                        <app-svg-icon
+                            icon="caret-right-filled"
+                            size="10px"
+                        />
+                    </button>
+                }
+                <label class="list__main">
+                    <app-checkbox
+                        [checked]="entry.state === 'all'"
+                        [indeterminate]="entry.state === 'some'"
+                        (changed)="toggle.emit(entry.row.id)"
+                    />
+                    <span class="list__name">{{ entry.row.name }}</span>
+                </label>
+                @if (editable()) {
+                    <span class="list__actions">
+                        <button
+                            #editButton
+                            type="button"
+                            class="list__edit"
+                            [attr.data-label-id]="entry.row.id"
+                            matTooltip="Edit"
+                            [attr.aria-label]="'Edit label ' + entry.row.path"
+                            (click)="startEdit(entry.row)"
+                        >
+                            <app-svg-icon
+                                icon="edit-pencil"
+                                size="14px"
+                            />
+                        </button>
+                        <button
+                            type="button"
+                            class="list__add-child"
+                            matTooltip="Create child label"
+                            [attr.aria-label]="'Create a child label of ' + entry.row.path"
+                            (click)="startCreate(entry.row.id)"
+                        >
+                            <app-svg-icon
+                                icon="plus"
+                                size="14px"
+                            />
+                        </button>
+                    </span>
+                }
+            </div>
+        } @else {
+            <div
+                class="list__editor"
+                [style.margin-left.px]="entry.depth * indent"
+                (keydown.escape)="cancel($event)"
+            >
+                <input
+                    #editorInput
+                    class="list__editor-name"
+                    type="text"
+                    maxlength="255"
+                    placeholder="Enter the label name..."
+                    aria-label="Label name"
+                    [value]="entry.editing?.name ?? ''"
+                    (keydown.enter)="$event.preventDefault(); confirm(editorInput.value)"
+                />
+                <app-label-color-picker
+                    [selectedColor]="editorColor()"
+                    (colorChange)="editorColor.set($event)"
+                />
+                @if (entry.editing; as editing) {
+                    <button
+                        type="button"
+                        class="list__editor-delete"
+                        matTooltip="Delete label"
+                        [attr.aria-label]="'Delete label ' + editing.path"
+                        (click)="delete(editing)"
+                    >
+                        <app-svg-icon
+                            icon="trash"
+                            size="16px"
+                        />
+                    </button>
+                }
+                <button
+                    type="button"
+                    class="list__editor-cancel"
+                    aria-label="Cancel"
+                    matTooltip="Cancel"
+                    (click)="cancel()"
+                >
+                    <app-svg-icon
+                        icon="x"
+                        size="16px"
+                    />
+                </button>
+                <button
+                    type="button"
+                    class="list__editor-confirm"
+                    aria-label="Save"
+                    matTooltip="Save"
+                    (click)="confirm(editorInput.value)"
+                >
+                    <app-svg-icon
+                        icon="check"
+                        size="16px"
+                    />
+                </button>
+            </div>
+        }
+    }
+
+    @if (isEmpty()) {
+        <div class="list__empty">
+            <app-svg-icon
+                class="list__empty-icon"
+                icon="nolabel"
+                size="20px"
+            />
+            <span class="list__empty-title">Label not found</span>
+            @if (editable()) {
+                <span class="list__empty-hint">Click + to create.</span>
+            }
+        </div>
+    }
+</div>

@@ -97,7 +97,7 @@ export const USER_INPUT_COLUMN_DEFS = [
     },
     DESCRIPTION_COLUMN,
     // Required with an empty value: every surface connection of the tool must set it.
-    { key: 'required', header: 'Required', type: 'checkbox', width: '80px' },
+    { key: 'required', header: 'Required', type: 'checkbox', fitHeader: true },
 ] satisfies TableColumnDef[];
 
 export const AGENT_INPUT_COLUMN_DEFS = [
@@ -112,7 +112,7 @@ export const AGENT_INPUT_COLUMN_DEFS = [
         errorMessages: DEFAULT_VALUE_ERROR_MESSAGES,
     },
     DESCRIPTION_COLUMN,
-    { key: 'required', header: 'Required', type: 'checkbox', width: '80px' },
+    { key: 'required', header: 'Required', type: 'checkbox', fitHeader: true },
 ] satisfies TableColumnDef[];
 
 export const MIXED_COLUMN_DEFS = [
@@ -130,11 +130,11 @@ export const MIXED_COLUMN_DEFS = [
 ] satisfies TableColumnDef[];
 
 export const VARIABLE_SECTIONS = [
-    { inputType: 'user_input', label: 'User Input', icon: 'user', columnDefs: USER_INPUT_COLUMN_DEFS },
-    { inputType: 'agent_input', label: 'Agent Input', icon: 'agent', columnDefs: AGENT_INPUT_COLUMN_DEFS },
+    { inputType: 'user_input', label: 'Tool values', icon: 'user', columnDefs: USER_INPUT_COLUMN_DEFS },
+    { inputType: 'agent_input', label: 'Agent values', icon: 'agent', columnDefs: AGENT_INPUT_COLUMN_DEFS },
     {
         inputType: 'mixed',
-        label: 'User Input otherwise Input by Agent',
+        label: 'Tool values the agent can change',
         icon: 'mixed-input',
         columnDefs: MIXED_COLUMN_DEFS,
     },

@@ -32,7 +32,6 @@ export class CustomToolsPort implements ToolsListPort<GetPythonCodeToolRequest> 
         idOf: (t) => t.id,
         nameOf: (t) => t.name,
         labelIdsOf: (t) => t.labels ?? [],
-        favoriteOf: (t) => t.is_favorite,
         searchableTextOf: (t) => [t.name, t.description],
         updatedAtOf: (t) => t.updated_at,
         builtInOf: (t) => t.built_in,
@@ -80,12 +79,6 @@ export class CustomToolsPort implements ToolsListPort<GetPythonCodeToolRequest> 
     }
     public bulkDelete(ids: number[]): Observable<BulkDeleteToolsResponse> {
         return this.service.bulkDeletePythonCodeTool(ids);
-    }
-    public addFav(id: number): Observable<void> {
-        return this.service.addToFavoritesPythonCodeTool(id);
-    }
-    public delFav(id: number): Observable<void> {
-        return this.service.deleteFromFavoritesPythonCodeTool(id);
     }
     public importFile(file: File): Observable<unknown> {
         return this.service.importPythonCodeTool(file);

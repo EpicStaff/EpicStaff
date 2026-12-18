@@ -9,11 +9,7 @@ tests below are what hold the two dedup rules together.
 
 import pytest
 
-from tables.models import (
-    McpTool,
-    PythonCode,
-    PythonCodeTool,
-)
+from tables.models import PythonCode
 from realtime.models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from tables.models.graph_models import (
@@ -27,6 +23,7 @@ from rbac.models.enums import Permission, ResourceType
 from rbac.access.effective import EffectivePermissions
 from tables.services.secrets import secret_service
 from tables.services.secrets.usage_service import secret_usage_service
+from tools.models import McpTool, PythonCodeTool
 
 DECLARING_CODE = 'def main(**kwargs):\n    return get_secret("USAGE_KEY")\n'
 

@@ -34,6 +34,7 @@
              keyboard focus, so it stays in the tab order. -->
         <app-sidebar-toggle-button
             class="logo-sidebar-toggle"
+            variant="sidenav"
             [label]="sidebarToggleLabel()"
             (toggled)="expandedToggle.emit()"
         />
@@ -187,9 +188,7 @@
                                       ? createFlowTourAnchors.sidenavFlows
                                       : item.id === 'files'
                                         ? createKnowledgeTourAnchors.sidenavStorage
-                                        : item.id === 'tools'
-                                          ? createToolTourAnchors.sidenavTools
-                                          : null
+                                        : null
                             "
                             [routerLink]="resolveRouteLink(item)"
                             [class.active]="isItemActive(item)"

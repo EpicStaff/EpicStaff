@@ -30,24 +30,6 @@
         text-overflow: ellipsis;
         white-space: nowrap;
     }
-
-    .close-btn {
-        background: transparent;
-        border: none;
-        cursor: pointer;
-        color: var(--color-text-secondary);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: var(--control-height-sm);
-        height: var(--control-height-sm);
-        padding: 0;
-        border-radius: var(--radius-sm);
-
-        &:is(:hover, :focus-visible) {
-            color: var(--color-ks-text);
-        }
-    }
 }
 
 .sidebar-content {

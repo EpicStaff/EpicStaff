@@ -5,33 +5,28 @@
         message="Check your connection and try again."
         (retry)="store.reloadSurfaces()"
     />
-} @else if (store.surfaceGroupBlocks(); as blocks) {
-    @for (block of blocks; track block.groupId) {
-        <app-explorer-group-block
-            [block]="block"
-            section="surfaces"
-            [selected]="store.selectedNode()"
-            (selectNode)="onSelect($event)"
-            (menuAction)="onMenuAction($event)"
-            (menuOpen)="onMenuOpen($event)"
-            (attachSurface)="onAttachSurface($event)"
-        />
-    }
-    @if (blocks.length === 0 || store.sharedSurfaces().length === 0) {
-        <div class="section-state">No shared surfaces yet</div>
-    }
-} @else if (store.surfacesTree().length === 0) {
+} @else if (store.sharedSurfaces().length === 0) {
     <div class="section-state">No shared surfaces yet</div>
 } @else {
     @for (node of store.surfacesTree(); track trackByKey($index, node)) {
         <app-tree-node
             [node]="node"
-            [depth]="1"
+            [depth]="0"
             [selected]="store.selectedNode()"
             (selectNode)="onSelect($event)"
             (menuAction)="onMenuAction($event)"
             (menuOpen)="onMenuOpen($event)"
             (attachSurface)="onAttachSurface($event)"
         />
+    } @empty {
+        <div class="section-state">No matching shared surfaces</div>
     }
 }
+
+<!-- "Labels…" from the section ⋮: the label popover, at that ⋮. -->
+<app-label-picker
+    [scope]="store.surfaceLabels"
+    [keys]="store.surfaceLabels.picker()?.keys ?? []"
+    [anchor]="store.surfaceLabels.picker()?.anchor ?? null"
+    (closed)="store.surfaceLabels.closePicker()"
+/>

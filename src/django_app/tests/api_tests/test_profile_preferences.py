@@ -20,10 +20,10 @@ from rbac.profile.preferences.service import UserPreferencesService
 from src.shared.models import UserAction
 from tables.models.audit_filter_preset_models import AuditFilterPreset, AuditPresetDomain
 from tables.models.flow_filter_preset_models import FlowFilterPreset
-from tables.models.tool_filter_preset_models import ToolFilterPreset
 from tables.serializers.profile_preference_serializers import CodePreferencesSerializer
 from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import ToolFilterPreset
 
 PROFILE_URL = "/api/profile/"
 

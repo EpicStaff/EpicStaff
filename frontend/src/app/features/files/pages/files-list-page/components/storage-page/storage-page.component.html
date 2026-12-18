@@ -19,33 +19,36 @@
                 ></app-spinner>
             </div>
         } @else {
-            <div
-                #sidebarEl
-                class="storage-page__sidebar"
-                [class.storage-page__sidebar--hidden]="!showSidebar()"
-                [style.width.px]="sidebarWidth()"
-            >
-                <app-storage-tree
-                    [items]="filteredTreeData()"
-                    [loadedItems]="facade.treeData()"
-                    [enableKnowledgeImport]="true"
-                    (fileSelected)="onFileSelect($event)"
-                    (folderSelected)="onFolderSelect($event)"
-                    (folderToggled)="facade.onFolderToggle($event)"
-                    (contextAction)="facade.onContextAction($event)"
-                    (closeSidebar)="toggleSidebar()"
-                    (openCreateFolder)="onOpenCreateFolder($event)"
-                    (selectionChange)="facade.selectedItems.set($event)"
-                />
+            <!-- Slid shut, not destroyed, while closed: reopening keeps the tree's folders and scroll. -->
+            <app-sidebar-slide [open]="showSidebar()">
+                <div
+                    #sidebarEl
+                    class="storage-page__sidebar"
+                    [style.width.px]="sidebarWidth()"
+                >
+                    <app-storage-tree
+                        [items]="filteredTreeData()"
+                        [loadedItems]="facade.treeData()"
+                        [enableKnowledgeImport]="true"
+                        [sidebarOpen]="showSidebar()"
+                        (fileSelected)="onFileSelect($event)"
+                        (folderSelected)="onFolderSelect($event)"
+                        (folderToggled)="facade.onFolderToggle($event)"
+                        (contextAction)="facade.onContextAction($event)"
+                        (closeSidebar)="toggleSidebar()"
+                        (openCreateFolder)="onOpenCreateFolder($event)"
+                        (selectionChange)="facade.selectedItems.set($event)"
+                    />
 
-                @if (sidebarTargetElement(); as target) {
-                    <div
-                        class="resizable-sidebar-handle"
-                        [appResizableSidebar]="sidebarStorageKey"
-                        [sidebarTarget]="target"
-                    ></div>
-                }
-            </div>
+                    @if (sidebarTargetElement(); as target) {
+                        <div
+                            class="resizable-sidebar-handle"
+                            [appResizableSidebar]="sidebarStorageKey"
+                            [sidebarTarget]="target"
+                        ></div>
+                    }
+                </div>
+            </app-sidebar-slide>
             <div class="storage-page__content">
                 <app-storage-preview
                     [item]="facade.selectedFile()"

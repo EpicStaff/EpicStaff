@@ -128,7 +128,13 @@ export const routes: Routes = [
                             ),
                         canDeactivate: [UnsavedChangesGuard],
                         canActivate: [permissionGuard],
-                        data: { permission: [ResourceCode.Agents, ActionCode.Read] },
+                        // Without Agents:Read the page shows its Tools section only.
+                        data: {
+                            anyPermission: [
+                                [ResourceCode.Agents, ActionCode.Read],
+                                [ResourceCode.Tools, ActionCode.Read],
+                            ],
+                        },
                     },
                     // Legacy CrewAI routes. `**` only acts as a wildcard when it is the
                     // whole path, so it has to live in children — `path: 'projects/**'`

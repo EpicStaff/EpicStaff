@@ -23,6 +23,8 @@ import {
     ButtonComponent,
     LabelSidebarComponent,
     SearchComponent,
+    SidebarSlideComponent,
+    SidebarToggleButtonComponent,
     TabButtonComponent,
     ToggleSwitchComponent,
 } from '@shared/components';
@@ -67,11 +69,13 @@ const FILTER_PANEL_WIDTH_OPTIONS = { defaultWidth: 360, minWidth: 280, maxWidth:
         ButtonComponent,
         FormsModule,
         AppSvgIconComponent,
+        SidebarToggleButtonComponent,
         HideInlineSubtitleOnOverflowDirective,
         MatTooltipModule,
         HasPermissionDirective,
         OverlayModule,
         LabelSidebarComponent,
+        SidebarSlideComponent,
         ToolsFilterSidebarComponent,
         ToolsSortMenuComponent,
         ResizableSidebarDirective,
@@ -154,11 +158,6 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
             isPermitted: true,
         },
         {
-            label: 'Make favorite',
-            kind: 'favorite',
-            isPermitted: true,
-        },
-        {
             label: 'Duplicate',
             kind: 'duplicate',
             isPermitted: this.permissionService.can(ResourceCode.Tools, ActionCode.Create),
@@ -232,7 +231,6 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
     public readonly activeFilterCount = computed<number>(() => {
         const f = this.viewState.filter();
         let n = 0;
-        if (f.showFavoriteOnly || f.showNotFavoriteOnly) n++;
         if (this.showSourceFilter() && f.sourceBuiltIn !== f.sourceCustom) n++;
         if (f.usageBuckets.length > 0 || f.unusedOnly) n++;
         if (this.includeExcludeIsSet()) n++;
@@ -372,8 +370,6 @@ export class ToolsListPageComponent implements OnDestroy, OnInit {
         // nested inside the trigger button.
         event?.stopPropagation();
         this.viewState.patchFilter({
-            showFavoriteOnly: EMPTY_TOOLS_FILTER.showFavoriteOnly,
-            showNotFavoriteOnly: EMPTY_TOOLS_FILTER.showNotFavoriteOnly,
             sourceBuiltIn: EMPTY_TOOLS_FILTER.sourceBuiltIn,
             sourceCustom: EMPTY_TOOLS_FILTER.sourceCustom,
             usageBuckets: EMPTY_TOOLS_FILTER.usageBuckets,

@@ -1,5 +1,5 @@
 tool-data:
-  name: "Local/Remote GitHub Search Tool TESTED"
+  name: "GitHub Search Tool"
   description: "Tool to search a public GitHub repo, given by its http(s) URL. No API key is required."
   args-schema: "args_schema.json"
   code-file: "main.py"

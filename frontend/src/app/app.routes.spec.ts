@@ -1,6 +1,7 @@
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Route, Router, RouterOutlet } from '@angular/router';
+import { ActionCode, ResourceCode } from '@shared/models';
 
 import { routes } from './app.routes';
 import { PermissionsService } from './services/auth/permissions.service';
@@ -121,5 +122,36 @@ describe('plugin store routes', () => {
         await router.navigateByUrl('/plugin-store');
 
         expect(router.url).toBe('/agents');
+    });
+});
+
+describe('agents route', () => {
+    it.each([
+        { role: 'agents', readable: ResourceCode.Agents, landing: '/agents' },
+        { role: 'tools only', readable: ResourceCode.Tools, landing: '/agents' },
+        { role: 'neither', readable: ResourceCode.Flows, landing: '/flows' },
+    ])('lets a user who may read $role land on $landing', async ({ readable, landing }) => {
+        const { path, canActivate, data } = findRoute(routes, 'agents')!;
+        TestBed.configureTestingModule({
+            providers: [
+                provideRouter([
+                    { path, canActivate, data, component: StubPageComponent },
+                    { path: 'flows', component: StubPageComponent },
+                ]),
+                {
+                    provide: PermissionsService,
+                    useValue: {
+                        can: (resource: ResourceCode, action: ActionCode) =>
+                            resource === readable && action === ActionCode.Read,
+                        resolveDefaultRoute: () => '/flows',
+                    },
+                },
+            ],
+        });
+        const router = TestBed.inject(Router);
+
+        await router.navigateByUrl('/agents');
+
+        expect(router.url).toBe(landing);
     });
 });

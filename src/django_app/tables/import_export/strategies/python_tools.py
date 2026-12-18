@@ -1,5 +1,6 @@
 from django.db.models import Q
 from rbac.authorship import resolve_author
+from tools.models import PythonCodeTool
 
 from tables.import_export.constants import MAX_REUSE_CANDIDATES
 from tables.import_export.enums import EntityType
@@ -11,7 +12,7 @@ from tables.import_export.serializers.python_tools import (
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import (
-    attach_tool_labels,
+    attach_labels,
     compared_values,
     create_filters,
     ensure_unique_identifier,
@@ -20,7 +21,7 @@ from tables.import_export.utils import (
     python_code_venv_ids,
     remap_python_code_venv,
 )
-from tables.models import PythonCode, PythonCodeTool, User
+from tables.models import Label, PythonCode, User
 from tables.serializers.utils.description_sanitizer import sanitize_description
 
 # Scalar fields compared for reuse, next to the rename-aware name match,
@@ -29,7 +30,7 @@ from tables.serializers.utils.description_sanitizer import sanitize_description
 # which a re-created tool never matches. built_in is left out because
 # create_entity always stores False: a built-in whose code changed would
 # otherwise be copied again on every import.
-COMPARED_FIELDS = ("description", "variables", "use_storage")
+COMPARED_FIELDS = ("description", "variables")
 
 
 def python_code_key(code: str, venv_id: int | None, entrypoint: str) -> tuple:
@@ -122,7 +123,7 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
         )
 
         if import_labels and labels_data:
-            attach_tool_labels(python_code_tool, id_mapper, labels_data)
+            attach_labels(python_code_tool, id_mapper, labels_data, Label.Scope.TOOL)
 
         return python_code_tool
 

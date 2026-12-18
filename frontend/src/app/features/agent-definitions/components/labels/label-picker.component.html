@@ -1,0 +1,41 @@
+@if (anchor(); as origin) {
+    <!-- Escape detaches the overlay, which closes it; the focus trap returns the focus to what opened it. -->
+    <ng-template
+        cdkConnectedOverlay
+        [cdkConnectedOverlayOrigin]="origin"
+        [cdkConnectedOverlayOpen]="true"
+        [cdkConnectedOverlayPositions]="positions"
+        [cdkConnectedOverlayViewportMargin]="8"
+        [cdkConnectedOverlayPush]="true"
+        [cdkConnectedOverlayFlexibleDimensions]="true"
+        [cdkConnectedOverlayGrowAfterOpen]="true"
+        [cdkConnectedOverlayMinHeight]="minHeight"
+        (overlayOutsideClick)="onOutsideClick($event)"
+        (detach)="closed.emit()"
+    >
+        <app-label-popover-shell
+            #shell
+            ariaLabel="Labels"
+            [canCreate]="true"
+            (create)="list.startCreate(null)"
+        >
+            <app-label-tree-list
+                #list
+                [scope]="scope()"
+                [search]="shell.search()"
+                [states]="states()"
+                [editable]="true"
+                (toggle)="toggle($event)"
+                (created)="onCreated($event)"
+            />
+            <div labelPopoverFooter>
+                <app-button
+                    type="outline-primary"
+                    [disabled]="!hasLabels()"
+                    (click)="deselect()"
+                    >Deselect</app-button
+                >
+            </div>
+        </app-label-popover-shell>
+    </ng-template>
+}

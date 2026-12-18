@@ -1,6 +1,6 @@
 tool-data:
   name: "Picture Tool"
-  description: "Generates images using OpenAI's DALL-E model based on a text prompt."
+  description: "Generates an image with OpenAI from a text prompt and saves it as a PNG file to storage. Returns the storage path. You only need to know the folder: choose the file name yourself. Do not call this tool if you don't know the folder: ask for it instead."
   args-schema: "args_schema.json"
   code-file: "main.py"
   entrypoint: "main"

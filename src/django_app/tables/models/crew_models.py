@@ -197,7 +197,7 @@ class AgentPythonCodeTools(SoftDeleteFields, models.Model):
         on_delete=models.CASCADE,
         related_name="python_code_tools",
     )
-    pythoncodetool = models.ForeignKey("PythonCodeTool", on_delete=models.CASCADE)
+    pythoncodetool = models.ForeignKey("tools.PythonCodeTool", on_delete=models.CASCADE)
 
     class Meta:
         db_table = "tables_agent_python_code_tools_m2m"
@@ -219,7 +219,7 @@ class AgentPythonCodeToolConfigs(SoftDeleteFields, models.Model):
     agent = models.ForeignKey(
         "Agent", on_delete=models.CASCADE, related_name="python_code_tool_configs"
     )
-    pythoncodetoolconfig = models.ForeignKey("PythonCodeToolConfig", on_delete=models.CASCADE)
+    pythoncodetoolconfig = models.ForeignKey("tools.PythonCodeToolConfig", on_delete=models.CASCADE)
 
     class Meta:
         unique_together = (
@@ -239,7 +239,7 @@ class AgentMcpTools(models.Model):
     """
 
     agent = models.ForeignKey("Agent", on_delete=models.CASCADE, related_name="mcp_tools")
-    mcptool = models.ForeignKey("McpTool", on_delete=models.CASCADE)
+    mcptool = models.ForeignKey("tools.McpTool", on_delete=models.CASCADE)
 
     class Meta:
         db_table = "tables_agent_mcp_tools_m2m"
@@ -397,7 +397,7 @@ class TaskPythonCodeTools(SoftDeleteFields, models.Model):
     task = models.ForeignKey(
         "Task", on_delete=models.CASCADE, related_name="task_python_code_tool_list"
     )
-    tool = models.ForeignKey("PythonCodeTool", on_delete=models.CASCADE)
+    tool = models.ForeignKey("tools.PythonCodeTool", on_delete=models.CASCADE)
 
     class Meta:
         unique_together = ("task", "tool")
@@ -419,7 +419,7 @@ class TaskPythonCodeToolConfigs(SoftDeleteFields, models.Model):
         on_delete=models.CASCADE,
         related_name="task_python_code_tool_config_list",
     )
-    tool = models.ForeignKey("PythonCodeToolConfig", on_delete=models.CASCADE)
+    tool = models.ForeignKey("tools.PythonCodeToolConfig", on_delete=models.CASCADE)
 
     class Meta:
         unique_together = ("task", "tool")
@@ -435,7 +435,7 @@ class TaskMcpTools(models.Model):
     """
 
     task = models.ForeignKey("Task", on_delete=models.CASCADE, related_name="task_mcp_tool_list")
-    tool = models.ForeignKey("McpTool", on_delete=models.CASCADE)
+    tool = models.ForeignKey("tools.McpTool", on_delete=models.CASCADE)
 
     class Meta:
         db_table = "tables_task_mcp_tools"

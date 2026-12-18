@@ -5,17 +5,13 @@ from agents.serializers.agent_definition_serializers import (
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import (
     OpenApiExample,
-    OpenApiParameter,
     OpenApiResponse,
     inline_serializer,
 )
 from rest_framework import serializers as drf_serializers
+from tools.serializers import McpToolSerializer, PythonCodeToolSerializer
 
 from tables.exceptions import BuiltInToolCopyRequiresVenvCreateError
-from tables.serializers.model_serializers import (
-    McpToolSerializer,
-    PythonCodeToolSerializer,
-)
 from tables.serializers.serializers import BulkIdsSerializer
 from tables.serializers.utils.bulk_ids import BULK_DELETE_MAX_IDS
 from tables.swagger_schemas.common_schemas import (
@@ -24,19 +20,6 @@ from tables.swagger_schemas.common_schemas import (
     UNAUTHORIZED_401_RESPONSE,
     error_example,
 )
-
-TOOL_ORDERING_PARAMETER = OpenApiParameter(
-    name="ordering",
-    type=OpenApiTypes.STR,
-    location=OpenApiParameter.QUERY,
-    required=False,
-    enum=["favorite"],
-    description=(
-        "Set to `favorite` to sort the current user's favorited tools "
-        "first. Omit for default ordering (unchanged)."
-    ),
-)
-
 
 PYTHON_CODE_TOOL_BULK_DELETE_POST = {
     "summary": "Bulk delete Python-code tools",
@@ -206,47 +189,6 @@ MCP_TOOL_COPY_POST = _copy_post_schema(
 )
 
 
-def _favorite_post_schema(*, model_name: str) -> dict:
-    return {
-        "summary": f"Favorite a {model_name}",
-        "description": (
-            f"Marks the `{model_name}` identified by the id in the URL as a "
-            "favorite for the current user. This is a personal preference — "
-            "it is per-user, not shared across the org — and does not affect "
-            "other users' favorites. Idempotent: calling this again on a "
-            "tool that is already favorited succeeds without error."
-        ),
-        "request": None,
-        "responses": {
-            200: OpenApiResponse(description="Tool favorited (or already was)."),
-            401: UNAUTHORIZED_401_RESPONSE,
-        },
-    }
-
-
-def _favorite_delete_schema(*, model_name: str) -> dict:
-    return {
-        "summary": f"Unfavorite a {model_name}",
-        "description": (
-            f"Removes the `{model_name}` identified by the id in the URL from "
-            "the current user's favorites. This is a personal preference — "
-            "it is per-user, not shared across the org — and does not affect "
-            "other users' favorites. Idempotent: calling this again on a "
-            "tool that is not currently favorited succeeds without error."
-        ),
-        "request": None,
-        "responses": {
-            200: OpenApiResponse(description="Tool unfavorited (or already wasn't)."),
-            401: UNAUTHORIZED_401_RESPONSE,
-        },
-    }
-
-
-PYTHON_CODE_TOOL_FAVORITE_POST = _favorite_post_schema(model_name="PythonCodeTool")
-PYTHON_CODE_TOOL_FAVORITE_DELETE = _favorite_delete_schema(model_name="PythonCodeTool")
-MCP_TOOL_FAVORITE_POST = _favorite_post_schema(model_name="McpTool")
-MCP_TOOL_FAVORITE_DELETE = _favorite_delete_schema(model_name="McpTool")
-
 MCP_TOOL_BULK_DELETE_POST = {
     "summary": "Bulk delete MCP tools",
     "description": (
@@ -340,6 +282,19 @@ PYTHON_CODE_TOOL_IMPORT_POST = _import_post_schema(model_name="PythonCodeTool")
 
 MCP_TOOL_IMPORT_POST = _import_post_schema(model_name="McpTool")
 
+TOOLS_IMPORT_POST = {
+    **_import_post_schema(model_name="tool"),
+    "description": (
+        "Imports the tools of any tools export into the active org (multipart form "
+        "upload): one of Python-code tools, of MCP tools, or of both together, as the "
+        "`.zip` an export job produced or the plain `.json` of an older export. "
+        "`import_labels` controls whether labels included in the bundle are also "
+        "created/attached (defaults to `true`). The response is an import summary: a "
+        "dict keyed by entity type name, each with `total`/`created`/`reused` counts "
+        "and previews. A file exporting anything else is a 400."
+    ),
+}
+
 VENV_IMPORT_POST = _import_post_schema(model_name="Venv")
 
 CUSTOM_LIBRARY_IMPORT_POST = _import_post_schema(model_name="CustomLibrary")
@@ -352,7 +307,7 @@ AGENT_DEFINITION_COPY_POST = {
         response_serializer=AgentDefinitionReadSerializer,
         built_in_note=(
             "Requires CREATE on agents, and also CREATE on surfaces when the agent owns "
-            "surfaces. Settings, LLM configs, the group and the realtime settings are "
+            "surfaces. Settings, LLM configs, labels and the realtime settings are "
             "copied. Shared default surfaces are linked to the copy as they are; every "
             "surface the agent owns is cloned for the copy with its tools, storage items "
             "and knowledge, and gets its own numbered name. The realtime wake word is "

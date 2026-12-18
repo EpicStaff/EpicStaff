@@ -290,18 +290,6 @@
                         <app-hint-message>{{ secretCodeLockedMessage }}</app-hint-message>
                     }
 
-                    <div class="storage-mode-switch">
-                        <span>Enable Storage</span>
-                        <app-help-tooltip
-                            text="Allow this tool to read and write files in EpicStaff storage."
-                        ></app-help-tooltip>
-                        <app-toggle-switch
-                            data-test="custom-tool-storage-toggle"
-                            ariaLabel="Enable Storage"
-                            formControlName="useStorage"
-                        ></app-toggle-switch>
-                    </div>
-
                     @if (parametersTableMode()) {
                         <app-parameters-table-view
                             [variables]="tableVariables()"

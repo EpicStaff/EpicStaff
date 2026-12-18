@@ -4,14 +4,17 @@ from rbac.models.org_scoped import OrgScopedModel
 
 from .base_models import MetadataMixin
 
+# Most levels a label tree may have, a top-level label being the first. Every path is
+# built in memory, so unlimited nesting would let one tree cost the square of its depth.
+MAX_LABEL_DEPTH = 10
+
 
 class Label(OrgScopedModel, MetadataMixin):
     class Scope(models.TextChoices):
         FLOW = "flow", "Flow"
         TOOL = "tool", "Tool"
-        # One scope shared by agents AND shared surfaces, so a single group
-        # ("Sales") holds both kinds of item. Groups are flat (no parent).
         AGENT = "agent", "Agent"
+        SURFACE = "surface", "Surface"
 
     name = models.CharField(max_length=100)
     scope = models.CharField(
@@ -19,9 +22,8 @@ class Label(OrgScopedModel, MetadataMixin):
         choices=Scope.choices,
         default=Scope.FLOW,
         db_index=True,
-        help_text="Which independent label tree this label belongs to: Flow labels, Tool "
-        "labels or agent groups (flat, shared by agents and shared surfaces). Trees never "
-        "share instances, even with the same name/parent.",
+        help_text="Which independent label tree this label belongs to: Flow, Tool, Agent or "
+        "shared Surface labels. Trees never share instances, even with the same name/parent.",
     )
     parent = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.CASCADE, related_name="children"
@@ -39,10 +41,6 @@ class Label(OrgScopedModel, MetadataMixin):
                 condition=models.Q(parent__isnull=True),
                 name="unique_top_level_label_name_per_org",
             ),
-            models.CheckConstraint(
-                condition=~models.Q(scope="agent") | models.Q(parent__isnull=True),
-                name="agent_label_has_no_parent",
-            ),
         ]
 
     def __str__(self):
@@ -58,7 +56,8 @@ class Label(OrgScopedModel, MetadataMixin):
         `__str__` and the serializer's `full_path` field, so it fires on
         every list/retrieve of any label. If a cycle is detected mid-walk,
         the walk stops and returns the partial path built so far instead of
-        looping or raising.
+        looping or raising. A tree stored before `MAX_LABEL_DEPTH` existed may
+        be deeper: only its last levels are shown, after a "…".
         """
         parts = [self.name]
         visited = {self.pk}
@@ -70,6 +69,9 @@ class Label(OrgScopedModel, MetadataMixin):
                     self.pk,
                     current.pk,
                 )
+                break
+            if len(parts) == MAX_LABEL_DEPTH:
+                parts.append("…")
                 break
             visited.add(current.pk)
             parts.append(current.name)

@@ -5,8 +5,6 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 from tables.models import Graph
 from ai_models.models import LLMModel, Provider
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
 
 from tests.error_envelope import error_codes, error_text
 from tests.plugins_tests.conftest import service_account_client
@@ -43,10 +41,6 @@ def person_client(admin_acme, acme):
 def surfaces(acme):
     """(name, method, url, body) of each person-only surface, with what it acts on."""
     graph = Graph.objects.create(name="Assisted flow", org=acme)
-    python_tool = PythonCodeTool.objects.create(
-        name="tool", description="", python_code=PythonCode.objects.create(code="x", entrypoint="main"), org=acme
-    )
-    mcp_tool = McpTool.objects.create(name="mcp-tool", transport="https://example.com", tool_name="do_thing", org=acme)
     LLMModel.objects.create(
         name="gpt-4o",
         llm_provider=Provider.objects.get_or_create(name="openai")[0],
@@ -62,8 +56,6 @@ def surfaces(acme):
         ("flow presets create", "post", "/api/flow-filter-presets/", {"name": "Mine", "filter_body": {}}),
         ("tool presets list", "get", "/api/tool-filter-presets/", None),
         ("tool presets create", "post", "/api/tool-filter-presets/", {"name": "Mine", "filter_body": {}}),
-        ("python tool favorite", "post", f"/api/python-code-tool/{python_tool.pk}/favorite/", None),
-        ("mcp tool favorite", "post", f"/api/mcp-tools/{mcp_tool.pk}/favorite/", None),
         ("llm model favorite", "post", "/api/ai-models/favorite/?provider=openai&model=gpt-4o", None),
         ("flow assistant config", "get", flow_assistant, None),
         ("flow assistant conversations", "get", f"{flow_assistant}conversations/", None),
@@ -72,7 +64,6 @@ def surfaces(acme):
         ("flow assistant cancel", "post", f"{conversation}cancel/", None),
         ("flow assistant audit", "get", "/api/flow-assistants/audit/conversations/", None),
         ("realtime init", "post", "/api/init-realtime/", {}),
-        ("notify email", "post", "/api/notify/email/", {"to": "someone@example.com", "subject": "s", "body": "b"}),
     ]
 
 
