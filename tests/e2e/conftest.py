@@ -80,10 +80,11 @@ pytest_plugins = [
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """Run tests marked `load` last; everything else keeps its order.
 
-    The parallel batch can leave the shared sandbox venv broken for later python runs (a
-    product bug in parallel venv creation). Running it last keeps the rest of the suite
-    independent of that bug; it also means a full run meets an already-built venv and does
-    not exercise the race (run test_concurrency.py alone on a fresh stack for that).
+    On the old sandbox service the parallel batch could leave the shared venv broken for
+    later python runs (a race in parallel venv creation, not yet re-checked on sandbox_new).
+    Running it last keeps the rest of the suite independent of that; it also means a full
+    run meets an already-built venv and does not exercise parallel venv creation (run
+    test_concurrency.py alone on a fresh stack for that).
 
     Plugins that reorder later break "last": `--ff` / `--nf` reorder after this hook, and
     xdist (`-n`) spreads tests across workers.

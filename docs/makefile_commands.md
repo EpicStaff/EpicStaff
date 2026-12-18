@@ -229,10 +229,9 @@ make django-tests ARGS="-k surface"
 
 Run a service's test suite with `pytest`. A target exists for every uv-managed
 service under `src/` except `django_app` (which uses `django-tests`), so a new service
-gets one automatically: `crew-tests`, `agent-tests`, `sandbox-tests`,
+gets one automatically: `crew-tests`, `agent-tests`, `sandbox_new-tests`,
 `knowledge_new-tests`, `realtime-tests`, `webhook-tests`, and so on. Same `ARGS`
-convention as `make django-tests`. CI runs `crew-tests`, `agent-tests`, and
-`sandbox-tests`.
+convention as `make django-tests`.
 
 ```bash
 make crew-tests

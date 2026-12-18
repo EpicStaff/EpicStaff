@@ -1,6 +1,7 @@
 # Secrets in Sandboxed Python
 
-How a credential reaches user code inside the `sandbox` container, and how it is kept out of
+How a credential reaches user code inside the sandbox (`sandbox_new`, the manager, and
+`sandbox_worker`, which runs the code), and how it is kept out of
 that code's output on the way back. Covers `get_secret()`, environment-based delivery, the
 runtime allow-list, and the output scrubber. `SANDBOX_MASK_SECRET` decides only whether user
 secrets are masked; the per-execution storage credentials are masked whatever it says.
@@ -8,24 +9,20 @@ secrets are masked; the per-execution storage credentials are masked whatever it
 For storage, encryption and the resolver see
 [DEV_secrets_backend_guide.md](DEV_secrets_backend_guide.md).
 
-> **Which service.** Compose now runs `sandbox_new`; the old `sandbox` service (`src/sandbox`)
-> is commented out. §4.1 and §4.3 describe `sandbox_new`. The other sections, and the
-> `tests/chain_tests` rows of §5, were written for `src/sandbox` and have not yet been
-> re-checked against `sandbox_new`, whose file and function names differ.
-
 ---
 
-## 1. The trip through Redis
+## 1. The trip to the sandbox and back
 
-Four channels, one per hop. Nothing polls for the wrong thing; each service listens only on
-the channel that is its job.
+One hop per row. Nothing polls for the wrong thing; each service listens only on the channel
+that is its job.
 
-| Channel | Direction | Carries |
+| Hop | Direction | Carries |
 |---|---|---|
-| `sessions:schema` | django_app → crew | the whole resolved graph, once per session |
-| `code_exec_tasks` | crew (or django_app, for a Test-mode run) → sandbox | one execution task, including its secrets |
-| `code_results` | sandbox → whoever asked | stdout / stderr / result, already scrubbed |
-| `code_results:crew` | sandbox → crew (tasks sent with `reply_to_crew_channel`) | the same result, read only by crew |
+| Redis `sessions:schema` | django_app → crew | the whole resolved graph, once per session |
+| HTTP `POST /executions` | crew (or django_app, for a Test-mode run) → `sandbox_new` | one execution request, its secrets sealed with the transport key |
+| HTTP job pull on the manager's internal endpoints | `sandbox_new` → `sandbox_worker` | the job, its secrets already opened |
+| Redis `code_results` | `sandbox_new` → whoever asked | stdout / stderr / result, already scrubbed |
+| Redis `code_results:crew` | `sandbox_new` → crew (requests sent with `reply_to_crew_channel`) | the same result, read only by crew |
 
 **Step 1 — the allow-list gate, before anything is published.**
 `session_manager_service.run_session` calls
@@ -34,79 +31,82 @@ inside its `try` block if any node reads a secret it did not declare. The sessio
 `ERROR` and **nothing is published** — no partial run, no secret delivered.
 
 **Step 2 — django_app resolves and publishes.** `redis_service.publish_session_data`
-deep-copies, fills plaintext into the copy, and publishes that. The caller's original stays
+deep-copies and fills each secret into the copy sealed with the transport key
+(`SecretResolver.resolve_payload`), and publishes that. The caller's original stays
 unresolved and keeps only carrier ids, which are `Field(exclude=True)` and so never
 serialize.
 
-**Step 3 — crew is a courier, not a decryptor.** `crew` has no `SECRET_KEY`. The
-`PythonCodeData` it builds a `PythonNode` from already contains `{name: plaintext}` because
-it arrived that way. `run_python_code_service.run_code` forwards it verbatim:
+**Step 3 — crew is a courier for code secrets.** `crew` has no `SECRET_KEY`. The
+`PythonCodeData` it builds a `PythonNode` from already contains `{name: sealed value}`
+because it arrived that way. `run_python_code_service.run_code` forwards it verbatim in the
+`ExecutionRequest` it submits:
 
 ```python
-code_task_data = CodeTaskData(
+execution_request = ExecutionRequest(
     ...,
-    # Already resolved by Django: crew holds no SECRET_KEY and cannot
-    # decrypt anything itself.
     secrets=python_code_data.secrets,
+    reply_to_crew_channel=True,
 )
 ```
 
 It sets `reply_to_crew_channel`, registers the `execution_id` with its one process-wide
-subscription to `code_results:crew` *before* publishing, then waits for that result.
+subscription to `code_results:crew` *before* submitting, then waits for that result.
 
-**Step 4 — the sandbox receives the task.** `sandbox/main.py` parses it into `CodeTaskData`
-and **never logs the raw message** — only `code_task_data.log_summary()`, which reports a
-secret *count*, not values.
+**Step 4 — the sandbox opens the secrets.** The manager (`JobOrchestrator._open_secrets`,
+`src/sandbox_new/manager/application/orchestrators.py`) decrypts every value with the
+transport key. One that does not open refuses the submission with 400 naming the secret,
+and nothing runs; the log names the secret, never its value. The worker pulls the job with
+`SANDBOX_INTERNAL_TOKEN`, so the opened values never leave the compose network.
 
 ---
 
 ## 2. The subprocess boundary
 
-This is the core of the design. `ExecuteCodeHandler` feeds the child process through **two
-channels that never cross**:
+This is the core of the design. The worker's pipeline steps
+(`src/sandbox_new/worker/infrastructure/execution/steps/`) feed the child process through
+**two channels that never cross**:
 
 ```
         ┌─────────────────────────────────────┐
-        │ wrap_code()  →  temp_code_path.py   │  ON DISK
+        │ WrapCodeStep: wrap_code() → code.py │  ON DISK
         │ user code + preamble, NO secrets    │
         └─────────────────────────────────────┘
                           +
         ┌─────────────────────────────────────┐
-        │ build_env()  →  env=                │  MEMORY ONLY
+        │ PrepareWorkspaceStep → env=         │  MEMORY ONLY
         │ EPICSTAFF_SECRETS={"NAME":"value"}  │
         └─────────────────────────────────────┘
                           ↓
-        create_subprocess_shell(f"{python} {path}", env=env)
+        LaunchStep: create_subprocess_exec(launcher.py, ..., env=env)
 ```
 
 Code goes to a file; secrets go to the environment. A credential therefore cannot end up in
 a file by accident, which is the whole point.
 
-**`build_env()`** copies `os.environ` and adds one variable:
+**`PrepareWorkspaceStep`** starts from `build_base_env()`, which does **not** inherit the
+worker's `os.environ` (so no worker credential reaches user code), and adds one variable:
 
 ```python
-if secrets:
-    # One JSON variable rather than one per secret: Secret.name is a
-    # free-form CharField and may contain spaces, so per-name variables
-    # would need mangling.
-    env["EPICSTAFF_SECRETS"] = json.dumps(secrets)
+env["EPICSTAFF_SECRETS"] = json.dumps(job.secrets)
 ```
 
-It returns `None` when there is nothing to configure, which means "inherit the parent
-environment" — the pre-existing default.
+One JSON variable rather than one per secret: `Secret.name` is a free-form field and may
+contain spaces, so per-name variables would need mangling. A job without secrets still gets
+the variable, holding `{}`.
 
-**`wrap_code()`** puts `from epicstaff_secrets import get_secret` in the preamble, so node
-code calls `get_secret("NAME")` with no import line, the same way it already uses `DotDict`.
-The import sits **inside the `try` block** so a missing library reports through the same
-stderr path as any other failure rather than killing the process before the handler can
-report it.
+**`wrap_code()`** (`worker/infrastructure/execution/code_wrapper.py`) puts
+`from epicstaff_secrets import get_secret` in the preamble, so node code calls
+`get_secret("NAME")` with no import line, the same way it already uses `DotDict`. The import
+sits **inside the `try` block** so a missing library reports through the same stderr path as
+any other failure rather than killing the process before the worker can report it.
 
 ---
 
 ## 3. `get_secret()`
 
 `src/shared/epicstaff_secrets/secrets.py` — a tiny library installed into every sandbox venv
-(registered as a predefined library in `CreateVenvHandler`, so it is always present).
+(listed in `PREDEFINED_VENV_PACKAGES` in `src/sandbox_new/manager/settings.py`, so it is always
+present).
 
 ```python
 def get_secret(name: str) -> str:
@@ -150,40 +150,10 @@ things: `stdout`, `stderr`, and the return value. So the filter sits at the one 
 holds both the plaintext and the raw output, and all six get clean data with no change
 anywhere else.
 
-`ExecuteCodeHandler.handle` builds the set of values to mask once, before the process starts,
-and scrubs every stream with it right after `communicate()`:
+### 4.1 `ExecutionOrchestrator` and `src/shared/secret_scrubber.py`
 
-```python
-# User secrets join the masking set only when masking is on; the
-# per-execution storage credentials are masked unconditionally.
-masking_values = build_masking_values(
-    (context.get("secrets") or {}) if masking_enabled() else {},
-    {
-        "STORAGE_ACCESS_KEY": context.get("temp_storage_access_key"),
-        "STORAGE_SECRET_KEY": context.get("temp_storage_secret_key"),
-    },
-)
-...
-stderr = scrub(text=stderr, secrets=masking_values)
-stdout = scrub(text=stdout, secrets=masking_values)
-
-# Logged after scrubbing, so the container log never holds a value the
-# response withheld.
-if stderr:
-    logger.info("Error: {}", stderr)
-```
-
-Because the set is resolved once for the whole result, stdout, stderr and `result_data`
-cannot disagree about whether this run was masked. The timeout path reuses the same set.
-
-The result file gets the same treatment, assigned *into* `result_data` rather than over it,
-so if scrubbing ever raised, the swallowing `except` leaves `result_data` as `None` instead
-of returning the raw value.
-
-### 4.1 `sandbox_new`: `ExecutionOrchestrator` and `src/shared/secret_scrubber.py`
-
-The code above is `src/sandbox`. In `sandbox_new` the scrub runs once, in
-`ExecutionOrchestrator._build_result` (`worker/application/orchestrator.py`), not in a
+The scrub runs once, in `ExecutionOrchestrator._build_result`
+(`src/sandbox_new/worker/application/orchestrator.py`), not in a
 pipeline step, so a step that fails after the child's output is captured cannot skip it.
 The masked set is the union of two sources:
 
@@ -201,9 +171,11 @@ masked_values = [*user_secret_values, *context.always_masked]
   worker-issued value is the step that marks it for masking. The author never chose to see
   these, so the flag does not cover them.
 
-`scrub()` takes `values`, not a name → value dict (`src/sandbox`'s `scrub()` and
-`build_masking_values()` still take dicts). The names play no part in masking, and merging two
-dicts by name drops whichever value loses the key collision: a user secret named
+Because the set is resolved once for the whole result, stdout, stderr and the result cannot
+disagree about whether this run was masked.
+
+`scrub()` takes `values`, not a name → value dict. The names play no part in masking, and
+merging two dicts by name drops whichever value loses the key collision: a user secret named
 `STORAGE_SECRET_KEY` would have overwritten the storage credential and left it unmasked.
 `values` is a `Collection`, not an `Iterable`, because the orchestrator passes the same
 argument to three `scrub()` calls and a generator would be empty from the second one on.
@@ -211,8 +183,7 @@ argument to three `scrub()` calls and a generator would be empty from the second
 ### 4.2 `secret_scrubber.py`
 
 `sandbox_new` and the agent service share one scrubber, `src/shared/secret_scrubber.py` (the
-agent masks the LLM and MCP credentials it opens out of its live tool events); `src/sandbox`
-keeps its older copy with a `secrets: dict` API. The shared scrubber is tested in
+agent masks the LLM and MCP credentials it opens out of its live tool events). It is tested in
 `src/agent/tests/shared/test_secret_scrubber.py`, since the shared package has no test target of
 its own.
 
@@ -224,17 +195,16 @@ its own.
 | Both the raw value **and** its JSON-escaped form are matched | `result_data` is the return value under `json.dumps`, so a value containing a quote, backslash or non-ASCII character appears there only escaped. |
 | Literals sorted **longest first** | If one value is a substring of another and the shorter is replaced first, the longer value's tail is left sitting beside the mask. |
 | One compiled regex, one pass | The first version called `str.replace` per literal, which rescans and re-copies the whole text for every secret. Every literal goes through `re.escape` — a value like `sk-live.*x` must match as plain text. |
-| `scrub()` is unconditional | The `SANDBOX_MASK_SECRET` check lives at the call site, so the flag is read in exactly one visible place: `masking_enabled()` in `src/sandbox`, and in `sandbox_new` the `self._mask_secrets` check that decides whether user secrets join the masked set in `ExecutionOrchestrator._build_result` (§4.1). A caller that forgets it over-masks, which is the harmless direction. |
+| `scrub()` is unconditional | The `SANDBOX_MASK_SECRET` check lives at the call site, so the flag is read in exactly one visible place: the `self._mask_secrets` check that decides whether user secrets join the masked set in `ExecutionOrchestrator._build_result` (§4.1). A caller that forgets it over-masks, which is the harmless direction. |
 
 ### 4.3 `SANDBOX_MASK_SECRET`
 
-A required variable on the `sandbox_new` service (the `sandbox` service is commented out in
-compose). Compose passes it through with no default, and `:?` aborts on an unset **or empty**
+A required variable on the `sandbox_worker` service. Compose passes it through with no default, and `:?` aborts on an unset **or empty**
 value, so an `.env` that lacks it or leaves it blank fails at `docker compose up`:
 
 ```yaml
 # src/docker-compose.yaml
-sandbox_new:
+sandbox_worker:
   environment:
     SANDBOX_MASK_SECRET: ${SANDBOX_MASK_SECRET:?}
 ```
@@ -243,7 +213,7 @@ Declared in `src/env.yaml` (default `true` for production, `false` for developme
 generated into `src/.env` / `src/.env.example` — **edit `env.yaml` and run
 `python scripts/envtool.py`** (`--dev` for development defaults), never the generated files.
 
-`src/sandbox_new/settings.py` reads it once at import time and hands it to
+`src/sandbox_new/worker/settings.py` reads it once at import time and hands it to
 `ExecutionOrchestrator` as `mask_secrets`:
 
 ```python
@@ -271,7 +241,7 @@ masking.
 `SANDBOX_BLOCK_NETWORK`, `SANDBOX_REQUIRE_ISOLATION` and `SANDBOX_REQUIRE_SIGNAL_ISOLATION` are
 read the same way, each defaulting to the confining value `true`.
 
-`sandbox_new` does not log the masking state at startup, so a disabled scrubber shows only as
+The worker does not log the masking state at startup, so a disabled scrubber shows only as
 output that is no longer redacted.
 
 > **Setting it false is a development affordance only.** Plaintext user secrets then reach
@@ -292,26 +262,24 @@ boundary. It is a safety net.
 
 ## 5. Running the tests
 
-The sandbox suites are not under `src/django_app` and need their own invocation:
+The sandbox suite is not under `src/django_app` and needs its own invocation:
 
 ```bash
-make sandbox-tests ARGS="-q"   # from the repo root
+make sandbox_new-tests ARGS="-q"   # from the repo root
 ```
 
-Two tests in `tests/chain_tests/test_dynamic_venv_executor_chain.py` are Docker-only and
-always fail on the host — that is the expected baseline, not a regression.
-
-| File | Covers |
+| File (under `src/sandbox_new/tests/` unless named in full) | Covers |
 |---|---|
-| `tests/chain_tests/test_execute_code_handler_env.py` | `build_env`, the disk-leak guard, `get_secret` end to end, output masking through the real handler, and the `SANDBOX_MASK_SECRET` switch |
-| `tests/chain_tests/test_secret_scrubber.py` | mask behavior, JSON-escaped forms, overlapping values, regex metacharacters |
-| `tests/chain_tests/test_security_flag_settings.py` | `SANDBOX_MASK_SECRET` and `SANDBOX_REQUIRE_ISOLATION` parsed through the real settings module: explicit true and false values, and a typo, empty, `none` or unset value failing startup |
-| `src/sandbox_new/tests/test_settings.py` (`make sandbox_new-tests`) | the four `sandbox_new` security flags parsed through its real settings module: explicit true and false values, a typo, empty or `none` value failing startup, and an unset value reading as true |
+| `worker/infrastructure/test_prepare_workspace_step.py` | `EPICSTAFF_SECRETS` reaching the child as JSON, also for a job without secrets |
+| `worker/infrastructure/test_code_wrapper.py` | the generated preamble the user code runs in |
+| `worker/application/test_execution_orchestrator.py` | output masking of every result field, the `SANDBOX_MASK_SECRET` switch, always-masked storage credentials, a user secret named like a storage variable |
+| `test_settings.py` | the four security flags parsed through the real settings module: explicit true and false values, a typo, empty or `none` value failing startup, and an unset value reading as true |
+| `src/agent/tests/shared/test_secret_scrubber.py` (`make agent-tests`) | the shared scrubber: mask behavior, JSON-escaped forms, overlapping values, regex metacharacters |
 
 The full value table of the shared `Env.bool` (`src/shared/envtools.py`) is in
 `src/django_app/tests/settings_tests/test_env_bool.py`, next to the other `Env` tests.
 foundation's copy in `foundation.utils.env` follows the same rules; it is pinned only through
 `src/sandbox_new/tests/test_settings.py`, so change both together.
 
-The switch is tested at the handler level rather than through `scrub()`, because `scrub()` no
-longer consults the flag — testing it there would prove nothing.
+The switch is tested at the orchestrator level rather than through `scrub()`, because `scrub()`
+does not consult the flag — testing it there would prove nothing.

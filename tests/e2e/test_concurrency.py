@@ -4,11 +4,11 @@ One graph is shared by all runs: concurrent sessions of the same flow are the re
 and the one most likely to expose shared state between sessions. Inputs differ per run, so a
 result can never be mistaken for another run's.
 
-Known product race: parallel runs that need a sandbox venv that does not exist yet all
-build it in the same directory at once and corrupt each other's pip install. In a full run
-this module runs last (see the conftest hook), on a venv earlier tests already built, so it
-passes and does not exercise the race; run alone on a fresh stack it fails (see
-docs/e2e-tests.md, Known issues).
+Parallel runs that need a sandbox venv that does not exist yet must all wait for one build
+of it (the old sandbox service raced here and corrupted the install; sandbox_new has not
+been re-checked). In a full run this module runs last (see the conftest hook), on a venv
+earlier tests already built, so it does not exercise that case; run it alone on a fresh
+stack to check it (see docs/e2e-tests.md, Known issues).
 
 Timing is reported and warned about, never failed on; correctness and the hard budget are.
 """
