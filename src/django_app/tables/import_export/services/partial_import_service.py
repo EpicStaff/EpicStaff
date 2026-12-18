@@ -126,7 +126,7 @@ class PartialImportService:
 
         try:
             with transaction.atomic():
-                # Step 1: import non-node dependencies (LLM configs, crews, etc.)
+                # Step 1: import non-node dependencies (LLM configs, tools, etc.)
                 # into the active org, enforcing per-resource CREATE permission.
                 created_dependencies = self._import_dependencies(
                     export_data,

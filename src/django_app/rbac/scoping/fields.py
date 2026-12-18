@@ -84,8 +84,8 @@ class OrgScopedPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
     ``org_lookup`` is the ORM path from the related model to the org id. It is
     used as given, never inferred, so it must name the target's real org path:
     - default ``"org_id"`` for models that own an ``org`` FK directly, in ``tables``
-      and ``agents`` alike (e.g. Agent, AgentDefinition, Surface);
-    - e.g. ``"crew__org_id"`` for a model scoped via a parent.
+      and ``agents`` alike (e.g. AgentDefinition, Surface);
+    - e.g. ``"graph__org_id"`` for a model scoped via a parent.
 
     Requires the serializer context to carry ``request`` (the active org is read
     from the ``X-Organization-Id`` header via ``OrgContextService``). With no

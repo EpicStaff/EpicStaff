@@ -33,7 +33,9 @@ OWNED_SURFACE_ENTRIES_KEY = "owned_surface_entries"
 
 NODE_ENTITY_TYPES = frozenset(EntityType(node_type) for node_type in NodeType)
 
-# Entities will be imported from top to bottom based on this list
+# Entities will be imported from top to bottom based on this list.
+# The CrewAI-era types (AGENT, AGENT_TAG, CREW, CREW_TAG, CREW_NODE) have no strategy any
+# more; they stay listed so an old file carrying them is logged as unsupported and skipped.
 DEPENDENCY_ORDER = (
     # First: a venv installs custom libraries by name, so they must exist before it.
     EntityType.CUSTOM_LIBRARY,

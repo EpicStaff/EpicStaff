@@ -28,6 +28,7 @@ export * from './llms/system-one-config.service';
 export * from './llms/system-one-config-storage.service';
 export * from './org-switch-url-rule.token';
 export * from './rag-suggest.token';
+export * from './rag-suggest-api.service';
 export * from './realtime-channel.service';
 export * from './realtime-llms/elevenlabs-realtime-config.service';
 export * from './realtime-llms/gemini-realtime-config.service';

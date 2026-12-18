@@ -40,10 +40,8 @@ class LLMConfigDeleteService(BaseDeleteService):
     flag (Classification Decision Table default) or a Flow Assistant without its
     own `llm_config` (Flow Assistant default).
 
-    Deliberately not counted: `TemplateAgent.*`, the `DefaultModels` row itself
-    and the global `DefaultCrewConfig` / `DefaultAgentConfig` singleton fields --
-    they have no ViewSet or resource type to check the caller's visibility
-    against.
+    Deliberately not counted: the `DefaultModels` row itself, which has no
+    ViewSet or resource type to check the caller's visibility against.
 
     Flow nodes that run an agent (`AgentNode` / `TaskNode`) need no FLOWS source
     of their own: they reach an LLM config through `AgentDefinition.llm_config`,

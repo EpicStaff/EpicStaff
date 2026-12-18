@@ -10,7 +10,7 @@ from copy import deepcopy
 
 import pytest
 
-from tables.models import CrewNode, Graph, PythonCode, PythonNode
+from tables.models import Graph, GraphTag, PythonCode, PythonNode
 from ai_models.models import LLMConfig
 from tables.import_export.constants import IMPORT_VERSION
 from tables.import_export.enums import EntityType, NodeType
@@ -20,18 +20,44 @@ from tables.import_export.services.import_service import ImportService
 from tables.import_export.schemas import ImportSettings
 
 
-LEGACY_ENTITY_TYPES = (EntityType.CREW, EntityType.AGENT, EntityType.CREW_TAG)
+LEGACY_ENTITY_TYPES = (
+    EntityType.CREW,
+    EntityType.AGENT,
+    EntityType.CREW_TAG,
+    EntityType.AGENT_TAG,
+    EntityType.CREW_NODE,
+)
+
+
+def _python_node_entry(node_id: int, name: str) -> dict:
+    return {
+        "id": node_id,
+        "node_type": NodeType.PYTHON_NODE,
+        "node_name": name,
+        "python_code": {
+            "code": "def main(**kwargs):\n    return 1\n",
+            "entrypoint": "main",
+            "libraries": "",
+            "global_kwargs": {},
+        },
+        "input_map": {},
+        "metadata": {},
+    }
 
 
 @pytest.fixture
 def legacy_export_data():
-    """A minimal pre-CrewAI-removal flow export: one graph whose only node is a
-    CrewNode, plus the crew/agent/tag entities that used to back it."""
+    """A flow export from before the CrewAI removal: crews, agents and tags that used
+    to back a CrewNode, a flow whose nodes are that CrewNode plus two PythonNodes, an
+    edge between the PythonNodes, an edge into the CrewNode, and one entity that is
+    still supported (a flow tag)."""
     return {
         "main_entity": EntityType.GRAPH,
-        EntityType.CREW_TAG: [{"id": 1, "name": "legacy tag"}],
+        EntityType.CREW_TAG: [{"id": 1, "name": "legacy crew tag"}],
+        EntityType.AGENT_TAG: [{"id": 7, "name": "legacy agent tag"}],
         EntityType.AGENT: [{"id": 2, "role": "r", "goal": "g", "backstory": "b"}],
         EntityType.CREW: [{"id": 3, "name": "legacy crew", "agents": [2]}],
+        EntityType.GRAPH_TAG: [{"id": 6, "name": "kept flow tag", "predefined": False}],
         EntityType.GRAPH: [
             {
                 "id": 4,
@@ -39,15 +65,20 @@ def legacy_export_data():
                 "description": "",
                 "metadata": {"nodes": [], "edges": []},
                 "nodes": [
+                    _python_node_entry(8, "first"),
+                    _python_node_entry(9, "second"),
                     {
                         "id": 5,
                         "node_type": NodeType.CREW_NODE,
                         "node_name": "legacy crew node",
                         "crew": 3,
                         "metadata": {},
-                    }
+                    },
                 ],
-                "edge_list": [],
+                "edge_list": [
+                    {"start_node_id": 8, "end_node_id": 9},
+                    {"start_node_id": 8, "end_node_id": 5},
+                ],
                 "conditional_edge_list": [],
             }
         ],
@@ -55,7 +86,9 @@ def legacy_export_data():
 
 
 @pytest.mark.django_db
-def test_legacy_entities_are_skipped_not_raised(legacy_export_data, default_org):
+def test_legacy_entities_are_skipped_and_the_rest_of_the_file_is_imported(
+    legacy_export_data, default_org
+):
     id_mapper, _ = ImportService(entity_registry).import_data(
         legacy_export_data,
         EntityType.GRAPH,
@@ -63,14 +96,15 @@ def test_legacy_entities_are_skipped_not_raised(legacy_export_data, default_org)
         org_id=default_org.id,
     )
 
-    new_graph_id = id_mapper.get_created_ids(EntityType.GRAPH)[0]
-    new_graph = Graph.objects.get(id=new_graph_id)
-
+    new_graph = Graph.objects.get(id=id_mapper.get_created_ids(EntityType.GRAPH)[0])
     assert new_graph.name == "legacy flow"
     assert new_graph.org_id == default_org.id
-    # The CrewNode entry is skipped, and no legacy entity is mapped/created.
-    assert not CrewNode.objects.filter(graph=new_graph).exists()
-
+    nodes_by_name = {node.node_name: node for node in new_graph.python_node_list.all()}
+    assert set(nodes_by_name) == {"first", "second"}
+    assert [(edge.start_node_id, edge.end_node_id) for edge in new_graph.edge_list.all()] == [
+        (nodes_by_name["first"].id, nodes_by_name["second"].id)
+    ]
+    assert GraphTag.objects.filter(name="kept flow tag").exists()
     for entity_type in LEGACY_ENTITY_TYPES:
         assert id_mapper.get_created_ids(entity_type) == []
 

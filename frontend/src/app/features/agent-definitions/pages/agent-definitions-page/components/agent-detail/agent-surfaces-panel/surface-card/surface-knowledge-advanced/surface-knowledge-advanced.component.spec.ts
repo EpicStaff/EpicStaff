@@ -1,10 +1,10 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
+import { RagSuggestApiService } from '@shared/services';
 import { of } from 'rxjs';
 
 import { ToastService } from '../../../../../../../../../services/notifications';
 import { CollectionsApiService } from '../../../../../../../../knowledge-sources/services/collections-api.service';
-import { AgentsService } from '../../../../../../../../staff/services/staff.service';
 import { SurfaceKnowledge } from '../../../../../../../models/surface.model';
 import { SurfaceKnowledgeAdvancedComponent } from './surface-knowledge-advanced.component';
 
@@ -16,7 +16,7 @@ function render(knowledge: SurfaceKnowledge[] = []): ComponentFixture<SurfaceKno
     TestBed.configureTestingModule({
         providers: [
             { provide: CollectionsApiService, useValue: { getRagsByCollectionId: () => of([]) } },
-            { provide: AgentsService, useValue: {} },
+            { provide: RagSuggestApiService, useValue: {} },
             { provide: ToastService, useValue: { warning: vi.fn() } },
         ],
     });

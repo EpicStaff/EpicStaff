@@ -93,15 +93,11 @@ def test_dry_run_reports_and_deletes_nothing(superadmin, doomed_org, surviving_o
 
 @pytest.mark.django_db
 def test_the_preview_matches_what_the_delete_does(superadmin, doomed_org, surviving_org):
-    from tables.models.crew_models import Agent, Crew, Task
     from tables.models.knowledge_models.collection_models import SourceCollection
 
-    # A SourceCollection and a Task are swept outside the Collector's own closure,
+    # A SourceCollection is swept outside the Collector's own closure,
     # so this exercises the merged-count report.
     SourceCollection.objects.create(org=doomed_org, collection_name="api-stability-docs")
-    crew = Crew.objects.create(org=doomed_org, name="api-stability-crew")
-    agent = Agent.objects.create(org=doomed_org, role="r", goal="g", backstory="b")
-    Task.objects.create(crew=crew, agent=agent, name="t", instructions="i", expected_output="e")
     client = as_user(superadmin)
 
     preview = client.delete(f"{url(doomed_org.pk)}?dry_run=true").data
