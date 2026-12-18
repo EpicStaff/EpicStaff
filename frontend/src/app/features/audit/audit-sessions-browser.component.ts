@@ -23,6 +23,8 @@ import {
     ActionDropdownItem,
     AppSvgIconComponent,
     NumberStepperComponent,
+    StatusBadgeComponent,
+    StatusBadgeTone,
 } from '@shared/components';
 import {
     AUDIT_TABLE_DEFAULT_PAGE_SIZE,
@@ -69,6 +71,7 @@ import { SESSION_FIELD_CATALOG } from './models/audit-filter-options';
 import {
     AuditExportRequest,
     AuditSessionEvent,
+    AuditSessionRowStatus,
     SessionSearchRequest,
     SessionSearchResponse,
 } from './models/audit-session.models';
@@ -114,6 +117,20 @@ const AUDIT_TABLE_COLUMNS: AuditTableColumn[] = [
     { label: 'Details', className: '', defaultWidth: 96 },
 ];
 
+interface AuditStatusBadge {
+    tone: StatusBadgeTone;
+    icon: string | null;
+}
+
+const AUDIT_STATUS_BADGES: Readonly<Record<AuditSessionRowStatus, AuditStatusBadge>> = {
+    completed: { tone: 'accent', icon: 'check' },
+    failed: { tone: 'error', icon: 'x' },
+    running: { tone: 'info', icon: null },
+};
+
+/** A status the app does not know yet (a newer backend): shown, plain, rather than breaking the row. */
+const UNKNOWN_AUDIT_STATUS_BADGE: AuditStatusBadge = { tone: 'neutral', icon: null };
+
 interface ViewedValue {
     rowId: string;
     field: string;
@@ -139,6 +156,7 @@ interface ViewedValue {
         HasPermissionDirective,
         ResizableSidebarDirective,
         MatTooltip,
+        StatusBadgeComponent,
     ],
     providers: [{ provide: AUDIT_FIELD_CATALOG, useValue: SESSION_FIELD_CATALOG }],
     templateUrl: './audit-sessions-browser.component.html',
@@ -599,6 +617,10 @@ export class AuditSessionsBrowserComponent implements OnInit {
         this.valueViewerTrigger = trigger;
         this.viewedValue.set({ rowId: row.event.id, field, rowName, value, isPlainText });
         this.focusAfterRender(() => this.valueViewer()?.focus());
+    }
+
+    protected statusBadge(status: AuditSessionRowStatus): AuditStatusBadge {
+        return AUDIT_STATUS_BADGES[status] ?? UNKNOWN_AUDIT_STATUS_BADGE;
     }
 
     protected isValueViewed(field: string, row: AuditRow): boolean {

@@ -36,13 +36,13 @@ import { catchError, EMPTY, filter, startWith, switchMap } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
+import { StatusBadgeComponent } from '../status-badge/status-badge.component';
 import { WarningNoteComponent } from '../warning-note/warning-note.component';
 import {
     WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
     WebhookTriggerDialogComponent,
     WebhookTriggerDialogData,
 } from '../webhook-trigger-dialog/webhook-trigger-dialog.component';
-import { WebhookTriggerOfflineTagComponent } from '../webhook-trigger-offline-tag/webhook-trigger-offline-tag.component';
 
 /** The field's label, which the host draws (the select has none of its own) and links by `ariaLabelledby`. */
 export const WEBHOOK_TRIGGER_SELECT_LABEL = 'Webhook Trigger';
@@ -60,7 +60,7 @@ export const WEBHOOK_TRIGGER_SELECT_HELP = 'Pick an existing webhook trigger, or
         CdkTrapFocus,
         WarningNoteComponent,
         MatTooltipModule,
-        WebhookTriggerOfflineTagComponent,
+        StatusBadgeComponent,
     ],
     providers: [
         {

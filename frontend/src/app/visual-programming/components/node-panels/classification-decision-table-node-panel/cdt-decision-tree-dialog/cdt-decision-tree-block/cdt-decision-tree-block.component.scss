@@ -140,7 +140,8 @@
     top: -5px;
     right: -5px;
     z-index: 1;
-    color: var(--cdt-tree-outdated);
+    // The amber of the detail panel's `Outdated` badge, so the marker and the badge read as one state.
+    color: var(--color-warning);
     // Hoverable for its tooltip; the connectors around it stay inert.
     pointer-events: auto;
 }

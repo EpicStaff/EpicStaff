@@ -4,6 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { FFlowModule } from '@foblex/flow';
+import { StatusBadgeComponent } from '@shared/components';
 import { MATERIAL_FORMS } from '@shared/material-forms';
 import { NODE_COLORS, NODE_ICONS } from '@shared/models';
 import { LlmConfigStorageService, SystemOneConfigStorageService } from '@shared/services';
@@ -32,7 +33,15 @@ interface CdtHeaderBadge {
     selector: 'app-classification-decision-table-node',
     templateUrl: './classification-decision-table-node.component.html',
     styleUrls: ['./classification-decision-table-node.component.scss'],
-    imports: [CommonModule, FormsModule, ClickOrDragDirective, FFlowModule, NgStyle, MATERIAL_FORMS],
+    imports: [
+        CommonModule,
+        FormsModule,
+        ClickOrDragDirective,
+        FFlowModule,
+        NgStyle,
+        MATERIAL_FORMS,
+        StatusBadgeComponent,
+    ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ClassificationDecisionTableNodeComponent {

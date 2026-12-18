@@ -140,11 +140,6 @@
 
     &__status {
         flex-shrink: 0;
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        font-size: 0.8125rem;
-        white-space: nowrap;
     }
 
     &__empty {

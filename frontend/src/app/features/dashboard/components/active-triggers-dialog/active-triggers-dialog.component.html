@@ -50,7 +50,12 @@
                 appTableCell="status"
                 let-row
             >
-                <span class="triggers-dialog__status">{{ row['status'] }}</span>
+                <app-status-badge
+                    tone="success"
+                    variant="text"
+                    [label]="statusLabel(row)"
+                    [dot]="true"
+                />
             </ng-template>
         </app-table>
     }

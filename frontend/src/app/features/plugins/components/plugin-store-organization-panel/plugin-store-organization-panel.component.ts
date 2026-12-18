@@ -16,7 +16,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { ButtonComponent } from '@shared/components';
+import { ButtonComponent, StatusBadgeComponent } from '@shared/components';
 import { finalize, Observable } from 'rxjs';
 
 import { ActiveOrgService } from '../../../../services/auth/active-org.service';
@@ -39,7 +39,6 @@ import {
     pluginStoreOrganizationStatusLabel,
     pluginStoreOrganizationStatusTone,
 } from '../../utils/plugin-store-display.util';
-import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
 import { PluginStoreAddDialogKind } from '../plugin-store-add-dialog/plugin-store-add-dialog.component';
 
 /** A button of the panel: one per action the server allows the caller. */
@@ -99,7 +98,7 @@ const STALE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCode>([
  */
 @Component({
     selector: 'app-plugin-store-organization-panel',
-    imports: [ButtonComponent, DatePipe, PluginBadgeComponent, RouterLink],
+    imports: [ButtonComponent, DatePipe, StatusBadgeComponent, RouterLink],
     templateUrl: './plugin-store-organization-panel.component.html',
     styleUrl: './plugin-store-organization-panel.component.scss',
 })

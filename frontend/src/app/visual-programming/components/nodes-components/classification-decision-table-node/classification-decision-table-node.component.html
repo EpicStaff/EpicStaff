@@ -60,14 +60,18 @@
             }
         </div>
         @if (headerBadge; as badge) {
-            <div
-                class="node-badge blocked-badge"
+            <!-- The text variant, as on the other nodes: the header row is a fixed height. -->
+            <app-status-badge
+                class="node-badge"
                 tabindex="0"
+                [truncate]="true"
+                variant="text"
+                tone="error"
+                icon="alert-triangle"
+                [label]="badge.label"
                 [matTooltip]="badge.tooltip"
                 [matTooltipClass]="badge.tooltipClass"
-            >
-                ⚠ {{ badge.label }}
-            </div>
+            />
         }
     </div>
 

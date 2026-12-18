@@ -68,7 +68,11 @@
                 >
                     <span class="surface-card__name">{{ surface()?.name }}</span>
                     @if (isShared()) {
-                        <span class="surface-card__badge">Shared</span>
+                        <app-status-badge
+                            class="surface-card__badge"
+                            label="Shared"
+                            variant="text"
+                        />
                     }
                 </button>
             }
@@ -852,7 +856,11 @@
                                     >{{ col.name }}</span
                                 >
                                 @if (collectionsWithoutRag().has(col.id)) {
-                                    <span class="res-row__needs-rag">Select RAG</span>
+                                    <app-status-badge
+                                        class="res-row__needs-rag"
+                                        label="Select RAG"
+                                        tone="accent"
+                                    />
                                 }
                                 @if (!readOnly()) {
                                     <button

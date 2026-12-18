@@ -17,16 +17,12 @@
             </h3>
 
             @if (outdated() && explanationReady()) {
-                <span
-                    class="cdt-tree-detail__outdated"
+                <app-status-badge
+                    tone="warning"
+                    icon="clock"
+                    [label]="copy.outdatedBadge"
                     [matTooltip]="copy.outdatedTooltip"
-                >
-                    <app-svg-icon
-                        icon="clock"
-                        size="10px"
-                    />
-                    {{ copy.outdatedBadge }}
-                </span>
+                />
             }
         </div>
 
@@ -118,13 +114,14 @@
                 </h4>
 
                 @if (block().note; as note) {
-                    <span
+                    <app-status-badge
                         class="cdt-tree-detail__note-tag"
                         tabindex="0"
+                        tone="accent"
+                        [label]="note.tag"
                         [matTooltip]="note.tooltip"
                         matTooltipPosition="below"
-                        >{{ note.tag }}</span
-                    >
+                    />
                 }
             </div>
 

@@ -1,5 +1,4 @@
 @use '../../styles/replying-dots';
-@use '../../styles/wait-chip';
 
 // The open conversation: its header, messages and composer.
 :host {
@@ -319,19 +318,29 @@
     }
 }
 
-// What happened to the conversation, centred in the thread: the wait chip's look (orange on its 8% tint, 4px 8px, 8px
-// apart); one line of 12px text makes it 24px tall. A long reason wraps rather than leaving the thread.
+// What happened to the conversation, centred in the thread: amber text on its 8% tint, as the status chips paint a
+// warning (4px 8px, 8px apart); one line of 12px text makes it 24px tall. Not a chip: a long reason wraps rather than
+// leaving the thread.
 .thread-event {
-    @include wait-chip.chip;
+    display: inline-flex;
+    align-items: center;
     align-self: center;
+    gap: 8px;
     max-width: 90%;
-    white-space: normal;
+    box-sizing: border-box;
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--color-warning-background);
+    color: var(--color-warning);
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
     text-align: center;
 
-    // An operator joined: the same chip in green.
+    // An operator joined: the success colours.
     &--joined {
         background: var(--transparent-green-8);
-        color: var(--success-color);
+        color: var(--color-ks-status-new);
     }
 
     // Two in a row (queued, then joined) are 8px apart, not the thread's 12px.

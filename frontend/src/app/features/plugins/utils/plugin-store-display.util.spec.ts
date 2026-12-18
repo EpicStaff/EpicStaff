@@ -48,7 +48,7 @@ describe('pluginStoreOrganizationStatusLabel and Tone', () => {
         ['available', 'Available', 'neutral'],
         ['added', 'Added', 'success'],
         ['update_pending', 'Update pending', 'warning'],
-        ['revoked', 'Revoked by market', 'danger'],
+        ['revoked', 'Revoked by market', 'error'],
         ['suspended', 'Suspended', 'warning'],
     ])('%s: %s (%s)', (status, label, tone) => {
         expect([pluginStoreOrganizationStatusLabel(status), pluginStoreOrganizationStatusTone(status)]).toEqual([

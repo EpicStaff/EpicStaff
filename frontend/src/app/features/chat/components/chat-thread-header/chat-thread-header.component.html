@@ -71,17 +71,16 @@
                         <span
                             class="thread-header__wait"
                             matTooltipPosition="below"
-                            [class.thread-header__wait--overdue]="waited.isOverdue"
                             [attr.tabindex]="waitTooltip() ? 0 : null"
                             [matTooltip]="waitTooltip()"
                             [matTooltipDisabled]="!waitTooltip()"
                         >
-                            <app-svg-icon
-                                size="10px"
+                            <span class="visually-hidden">Waiting for a person for</span>
+                            <app-status-badge
+                                [label]="waited.duration"
+                                [tone]="waited.isOverdue ? 'error' : 'orange'"
                                 [icon]="waited.isOverdue ? 'alert-circle' : 'clock'"
                             />
-                            <span class="visually-hidden">Waiting for a person for</span>
-                            {{ waited.duration }}
                             @if (waited.isOverdue) {
                                 <span class="visually-hidden">, overdue</span>
                             }
@@ -139,16 +138,15 @@
             </div>
         } @else {
             <!-- Closed replaces the mode: whatever it was, nobody is on it any more. -->
-            <span
+            <app-status-badge
                 class="mode-badge"
-                [class]="'mode-badge--' + (isClosed() ? 'closed' : conversation().mode)"
+                [label]="modeBadge().label"
+                [tone]="modeBadge().tone"
                 [attr.tabindex]="holderLabel() ? 0 : null"
                 [matTooltip]="holderLabel() ? 'Held by ' + holderLabel() : ''"
                 [matTooltipDisabled]="!holderLabel()"
                 matTooltipPosition="below"
-            >
-                {{ isClosed() ? 'Closed' : modeLabel(conversation().mode) }}
-            </span>
+            />
             @if (isAllBindings() && binding(); as desk) {
                 <!-- Phones: Back says All desks, so the desk is said here. -->
                 <span class="thread-header__desk text-body-small">{{ desk.name }}</span>

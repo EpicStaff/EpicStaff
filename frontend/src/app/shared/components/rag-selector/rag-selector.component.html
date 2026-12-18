@@ -77,16 +77,13 @@
                 <span class="dropdown__name">{{ getRagTypeName(rag.rag_type) }}</span>
 
                 @if (getStatusDisplay(rag.rag_status); as status) {
-                    <span
+                    <app-status-badge
                         class="dropdown__status"
-                        [style.color]="status.color"
-                    >
-                        <app-svg-icon
-                            [icon]="status.icon"
-                            size="12px"
-                        />
-                        <span>{{ status.text }}</span>
-                    </span>
+                        variant="text"
+                        [label]="status.text"
+                        [tone]="status.tone"
+                        [icon]="status.icon"
+                    />
                 }
             </button>
         }

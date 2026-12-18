@@ -1,14 +1,13 @@
 import { Component, computed, input } from '@angular/core';
+import { StatusBadgeComponent, StatusBadgeTone } from '@shared/components';
 
 import { PluginBuildOrigin, PluginDeclaredSource } from '../../models/plugin-admin.model';
 import { MARKET_LINK_REL, MARKET_LINK_TARGET } from '../../utils/market-markdown.util';
-import { PluginBadgeTone } from '../../utils/plugin-display.util';
 import { httpsUrlOrNull } from '../../utils/plugin-store-display.util';
-import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
 
 interface BuildOriginBadge {
     readonly label: string;
-    readonly tone: PluginBadgeTone;
+    readonly tone: StatusBadgeTone;
 }
 
 const BUILD_ORIGIN_BADGES: Readonly<Record<PluginBuildOrigin, BuildOriginBadge>> = {
@@ -23,7 +22,7 @@ const BUILD_ORIGIN_BADGES: Readonly<Record<PluginBuildOrigin, BuildOriginBadge>>
  */
 @Component({
     selector: 'app-plugin-build-origin',
-    imports: [PluginBadgeComponent],
+    imports: [StatusBadgeComponent],
     templateUrl: './plugin-build-origin.component.html',
     styleUrl: './plugin-build-origin.component.scss',
 })

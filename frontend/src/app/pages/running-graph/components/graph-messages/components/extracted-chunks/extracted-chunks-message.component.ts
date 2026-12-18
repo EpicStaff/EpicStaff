@@ -1,7 +1,7 @@
 import { PercentPipe, TitleCasePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, CopyButtonComponent } from '@shared/components';
+import { AppSvgIconComponent, CopyButtonComponent, StatusBadgeComponent } from '@shared/components';
 import { RAG_TYPE_LABELS } from '@shared/constants';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { formatDurationMs, formatSmallCostUsd, formatTokens, toFiniteNumber } from '@shared/utils';
@@ -24,6 +24,7 @@ import {
         CopyButtonComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
+        StatusBadgeComponent,
     ],
     templateUrl: './extracted-chunks-message.component.html',
     styleUrls: ['./extracted-chunks-message.component.scss'],

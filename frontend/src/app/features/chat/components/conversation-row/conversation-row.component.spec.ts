@@ -132,4 +132,19 @@ describe('ConversationRowComponent', () => {
         render(waiting(), { canTakeOver: true, isActionPending: true });
         expect(takeOverButton()?.disabled).toBe(true);
     });
+
+    it.each([
+        ['within the desk response time', 15 * 60_000, 'status-badge--orange'],
+        ['past the desk response time', 5 * 60_000, 'status-badge--error'],
+    ])('marks a wait %s with %s and opens the row from its chip', (_case, overdueAfterMs, toneClass) => {
+        const element = render(waiting(), { rules: { style: 'support', overdueAfterMs } });
+        const opened = vi.fn();
+        fixture.componentInstance.selectRequested.subscribe(opened);
+
+        const chip = element.querySelector<HTMLElement>('.conversation-row__wait')!;
+        expect(chip.querySelector('.status-badge')!.classList).toContain(toneClass);
+        chip.click();
+
+        expect(opened).toHaveBeenCalledTimes(1);
+    });
 });

@@ -1,6 +1,4 @@
-@use '../../../../../styles/status-chip';
 @use '../../../../../styles/touch';
-@use '../../styles/wait-chip';
 
 // Where the usage rings drop their numbers: below the desktop row's widest fixed part, about 521px. That is the
 // header's 32px side padding, the avatar with its badge's room (40px and its 8px gap), the identity column's least
@@ -27,25 +25,10 @@ $usage-numbers-min-width: 537px;
     }
 }
 
-// Phones only: desktop says Bot or Bot / Human on the path line, and the wait on its chip. The flow sessions' status
-// chip, so chat chips match every other status chip. Looks: Bot = pending, Awaiting human = waiting, Human = running,
-// Closed = expired.
+// Phones only: desktop says Bot or Bot / Human on the path line, and the wait on its chip.
 .mode-badge {
-    @include status-chip.chip;
-    @include status-chip.pending;
     flex-shrink: 0;
-
-    &--awaiting_human {
-        @include status-chip.waiting;
-    }
-
-    &--human {
-        @include status-chip.running;
-    }
-
-    &--closed {
-        @include status-chip.expired;
-    }
+    border-radius: var(--radius-sm);
 }
 
 .thread-header {
@@ -140,12 +123,13 @@ $usage-numbers-min-width: 537px;
     height: 36px;
 }
 
-// Two lines, centred in the 60px row with no gap: the name line over the path (13px). The name line is 18px, or 24px
-// with the wait chip, which is taller than the name: 31px or 37px in all, the name centred on the chip. The name and
-// the id are cut first when the row runs short. The column may get narrower than the path's uncut part (CSS cannot
-// make that its minimum: the name and the id, which do get cut, would count too), so it clips rather than paint over
-// the usage. The 6px padding, taken back by the margin, keeps the focus outlines and the copy icon's
-// hit area inside the clip.
+// Two lines, centred in the 60px row with no gap: the name line over the path (13px). The name line is 18px, or 28px
+// with the wait chip (the shared status chip, taller than the name): 31px or 41px in all, the name centred on the
+// chip, so even with the chip the column leaves about 9px above and below it. The name and the id are cut first when
+// the row runs short. The column may get narrower than the path's uncut part (CSS cannot make that its minimum: the
+// name and the id, which do get cut, would count too), so it clips rather than paint over the usage. The 6px padding,
+// taken back by the margin, keeps the focus outlines (4px out) and the copy icon's hit area (6px past its box) inside
+// the clip; the clip box, 53px at most, still fits the row.
 .thread-header__identity {
     display: flex;
     flex-direction: column;
@@ -163,17 +147,13 @@ $usage-numbers-min-width: 537px;
     min-width: 0;
 }
 
-// The list row's wait chip, 24px tall here. Positioned, so it paints (and takes the pointer) above the copy icon's hit
-// area, which reaches 6px up into this line and is not positioned: no z-index needed.
+// The list row's wait chip. Positioned, so it paints (and takes the pointer) above the copy icon's hit area, which
+// reaches 6px up into this line and is not positioned: no z-index needed.
 .thread-header__wait {
-    @include wait-chip.chip;
     position: relative;
+    display: inline-flex;
     flex-shrink: 0;
-    height: 24px;
-
-    &--overdue {
-        @include wait-chip.overdue;
-    }
+    border-radius: var(--radius-sm);
 
     // Focusable for its tooltip (the overdue note, the handoff reason).
     &:focus-visible {

@@ -54,9 +54,12 @@
                         </td>
                         <td class="active-triggers-card__muted">Started {{ getRelativeTime(session.created_at) }}</td>
                         <td>
-                            <span class="active-triggers-card__status active-triggers-card__status--waiting">
-                                Waiting for user
-                            </span>
+                            <app-status-badge
+                                label="Waiting for user"
+                                tone="orange"
+                                variant="text"
+                                [dot]="true"
+                            />
                         </td>
                     </tr>
                 }
@@ -93,7 +96,12 @@
                             }
                         </td>
                         <td>
-                            <span class="active-triggers-card__status">{{ type.status }}</span>
+                            <app-status-badge
+                                tone="success"
+                                variant="text"
+                                [label]="type.status"
+                                [dot]="true"
+                            />
                         </td>
                     </tr>
                 }

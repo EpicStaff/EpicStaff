@@ -120,7 +120,12 @@
                             }
                             <span class="select-dropdown__row-name">{{ item.name }}</span>
                             @if (tipForItem(item); as checkedTipText) {
-                                <span class="select-dropdown__row-badge">{{ checkedTipText }}</span>
+                                <app-status-badge
+                                    class="select-dropdown__row-badge"
+                                    tone="accent"
+                                    variant="text"
+                                    [label]="checkedTipText"
+                                />
                             } @else if (item.tip) {
                                 <span class="select-dropdown__row-tip">{{ item.tip }}</span>
                             }

@@ -10,10 +10,6 @@
     @include dashboard-card.trigger-label;
 }
 
-.triggers-dialog__status {
-    @include dashboard-card.status-dot;
-}
-
 .triggers-dialog__muted {
     color: var(--color-text-secondary);
 }

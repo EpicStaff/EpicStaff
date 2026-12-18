@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, StatusBadgeComponent } from '@shared/components';
 import { NodeType } from '@shared/models';
 
 import { EntityTypeResult, ImportResultItem } from '../../../../../../core/models/import-result.model';
@@ -23,6 +23,7 @@ type ItemStatus = 'created' | 'reused';
         ReviewStatusBadgeComponent,
         FlowReviewNodesComponent,
         EntityFieldsListComponent,
+        StatusBadgeComponent,
     ],
     templateUrl: './entity-group.component.html',
     styleUrls: ['./entity-group.component.scss'],

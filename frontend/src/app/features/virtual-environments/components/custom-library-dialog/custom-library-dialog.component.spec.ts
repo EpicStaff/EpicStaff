@@ -149,10 +149,11 @@ describe('CustomLibraryDialogComponent', () => {
     });
 
     it.each([
-        ['another library', 'requests-2.32.3-py3-none-any.whl'],
-        ['an unsupported file', 'setup.exe'],
-        ['a duplicate version', 'acme_utils-1.0-py3-none-any.whl'],
-    ])('keeps %s out of what is sent and stays open on it', (_kind, filename) => {
+        ['another library', 'Other library', 'requests-2.32.3-py3-none-any.whl'],
+        ['an unsupported file', 'Failed', 'setup.exe'],
+        // A second copy of a version is not a broken file, so it is not labelled as a failure.
+        ['a duplicate version', 'Duplicate', 'acme_utils-1.0-py3-none-any.whl'],
+    ])('keeps %s out of what is sent and stays open on it, marked "%s"', (_kind, badgeLabel, filename) => {
         open(null);
         choose(chosenFile('acme_utils-1.0-py3-none-any.whl'), chosenFile(filename));
 
@@ -164,6 +165,8 @@ describe('CustomLibraryDialogComponent', () => {
         expect(close).not.toHaveBeenCalled();
         answerWheels([wheel(1, 'completed', '1.0')]);
         expect(rowFilenames()).toEqual(['acme_utils-1.0-py3-none-any.whl', filename]);
+        const refusedBadge = rows()[1].querySelector('.custom-library-dialog__badge .status-badge__label');
+        expect(refusedBadge?.textContent?.trim()).toBe(badgeLabel);
     });
 
     it('sends nothing until the changes are saved', () => {

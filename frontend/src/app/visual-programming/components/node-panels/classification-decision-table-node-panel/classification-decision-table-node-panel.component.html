@@ -516,7 +516,10 @@
                                                         size="8px"
                                                     ></app-svg-icon>
                                                     @if (prompt.kind === 'system_one') {
-                                                        <span class="prompt-kind-tag">S1</span>
+                                                        <app-status-badge
+                                                            label="S1"
+                                                            tone="success"
+                                                        />
                                                     }
                                                     <!-- The row's action for the keyboard; its click reaches the row's handler. -->
                                                     <button
@@ -529,7 +532,10 @@
                                                         {{ prompt.id }}
                                                     </button>
                                                     @if (prompt.result_variable) {
-                                                        <span class="result-badge">{{ prompt.result_variable }}</span>
+                                                        <app-status-badge
+                                                            tone="accent"
+                                                            [label]="prompt.result_variable"
+                                                        />
                                                     }
                                                 </div>
                                                 <div
@@ -761,11 +767,19 @@
                                             <div class="prompt-card-header">
                                                 <div class="prompt-card-title">
                                                     @if (removed.isSystemOne) {
-                                                        <span class="prompt-kind-tag">S1</span>
+                                                        <app-status-badge
+                                                            label="S1"
+                                                            tone="success"
+                                                        />
                                                     }
                                                     <span class="prompt-id">{{ removed.id }}</span>
                                                     @if (removed.resultVariable) {
-                                                        <span class="result-badge">{{ removed.resultVariable }}</span>
+                                                        <!-- Red and struck, as the rest of a removed prompt. -->
+                                                        <app-status-badge
+                                                            class="prompt-card__removed-result"
+                                                            tone="error"
+                                                            [label]="removed.resultVariable"
+                                                        />
                                                     }
                                                 </div>
                                             </div>

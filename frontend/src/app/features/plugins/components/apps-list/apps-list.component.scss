@@ -104,13 +104,6 @@
 // The same green as the dot on the Apps row; dark text in both themes, as the fill does not change with the theme.
 .apps-list__new {
     flex-shrink: 0;
-    padding: 0 5px;
-    border-radius: 4px;
-    background-color: var(--success-color);
-    color: var(--color-text-on-bright);
-    font-size: var(--text-caption-size);
-    font-weight: var(--text-caption-weight);
-    line-height: var(--text-caption-line-height);
 }
 
 .apps-list__check {

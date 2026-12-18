@@ -6,33 +6,35 @@
     <div class="dialog-header">
         <div class="header-left">
             <h2 class="dialog-title">Imported Items</h2>
-            <div
-                class="viewing-status"
-                [ngClass]="{
-                    'viewing-all-created': allCreated(),
-                    'viewing-all-reused': allReused(),
-                    'viewing-mixed': !allCreated() && !allReused(),
-                }"
-            >
-                @if (allCreated()) {
+            @if (allCreated()) {
+                <app-status-badge
+                    label="All items were newly created"
+                    tone="accent"
+                    variant="text"
+                >
                     <app-icon
                         icon="ui/created-imported-item"
-                        size="1rem"
+                        size="14px"
                         class="created"
                     ></app-icon>
-                    All items were newly created
-                } @else if (allReused()) {
+                </app-status-badge>
+            } @else if (allReused()) {
+                <app-status-badge
+                    label="All items already existed and were reused"
+                    tone="orange"
+                    variant="text"
+                >
                     <app-icon
                         icon="ui/reused-imported-item"
-                        size="1rem"
-                        class="reused"
+                        size="14px"
                     ></app-icon>
-                    All items already existed and were reused
-                } @else {
+                </app-status-badge>
+            } @else {
+                <div class="viewing-mixed">
                     <span class="viewing-dot"></span>
                     Import completed successfully
-                }
-            </div>
+                </div>
+            }
         </div>
         <button
             class="close-btn"
@@ -255,17 +257,17 @@
                                                             ></app-icon>
                                                         }
                                                         <span class="item-name">{{ item.name }}</span>
-                                                        <span
-                                                            class="status-badge"
-                                                            [ngClass]="getStatusClass('created')"
+                                                        <app-status-badge
+                                                            class="item-status"
+                                                            label="Created"
+                                                            tone="accent"
                                                         >
                                                             <app-icon
                                                                 icon="ui/created-imported-item"
-                                                                size="1.2rem"
+                                                                size="14px"
                                                                 class="created"
                                                             ></app-icon>
-                                                            Created
-                                                        </span>
+                                                        </app-status-badge>
                                                         @if (isNavigable(entityType)) {
                                                             <button
                                                                 type="button"
@@ -348,17 +350,17 @@
                                                             ></app-icon>
                                                         }
                                                         <span class="item-name">{{ item.name }}</span>
-                                                        <span
-                                                            class="status-badge"
-                                                            [ngClass]="getStatusClass('reused')"
+                                                        <app-status-badge
+                                                            class="item-status"
+                                                            label="Reused"
+                                                            tone="orange"
                                                         >
                                                             <app-icon
                                                                 icon="ui/reused-imported-item"
-                                                                size="1.2rem"
+                                                                size="14px"
                                                                 class="reused"
                                                             ></app-icon>
-                                                            Reused
-                                                        </span>
+                                                        </app-status-badge>
                                                     </div>
                                                     @if (hasExpandableFields(entityType, item)) {
                                                         <div

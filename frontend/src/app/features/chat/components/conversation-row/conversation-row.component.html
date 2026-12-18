@@ -87,21 +87,17 @@
             The row's name says the wait already, so the chip is hidden from assistive technology; a click on it opens
             the conversation as the row does. Overdue is said by the icon too, not by the colour alone.
         -->
-        <span
+        <app-status-badge
             class="conversation-row__wait"
             aria-hidden="true"
             matTooltipPosition="above"
+            [label]="waitedFor()"
+            [tone]="isOverdue() ? 'error' : 'orange'"
+            [icon]="isOverdue() ? 'alert-circle' : 'clock'"
             [matTooltip]="overdueNote"
-            [class.conversation-row__wait--overdue]="isOverdue()"
             [matTooltipDisabled]="!isOverdue()"
             (click)="selectRequested.emit()"
-        >
-            <app-svg-icon
-                size="10px"
-                [icon]="isOverdue() ? 'alert-circle' : 'clock'"
-            />
-            {{ waitedFor() }}
-        </span>
+        />
         @if (offersTakeOver()) {
             <app-button
                 class="conversation-row__take-over"

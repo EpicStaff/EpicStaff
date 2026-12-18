@@ -314,17 +314,6 @@
         flex-shrink: 0;
     }
 
-    .preview-session-id-badge {
-        font-size: var(--text-body-small-large-size);
-        font-weight: var(--text-body-small-large-weight);
-        color: var(--accent-color);
-        background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-        border: 1px solid color-mix(in srgb, var(--accent-color) 30%, transparent);
-        padding: 2px 8px;
-        border-radius: 4px;
-        white-space: nowrap;
-    }
-
     .preview-open-btn {
         background: var(--accent-color);
         border: none;

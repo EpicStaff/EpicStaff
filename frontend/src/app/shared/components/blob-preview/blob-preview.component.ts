@@ -20,6 +20,7 @@ import readXlsxFile from 'read-excel-file/browser';
 
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons/button/button.component';
+import { StatusBadgeComponent } from '../status-badge/status-badge.component';
 
 type PreviewType = 'text' | 'json' | 'pdf' | 'image' | 'sheet' | 'docx' | 'unsupported';
 
@@ -63,7 +64,7 @@ export function canPreviewFilePart(fileName: string): boolean {
     selector: 'app-blob-preview',
     templateUrl: './blob-preview.component.html',
     styleUrls: ['./blob-preview.component.scss'],
-    imports: [DecimalPipe, JsonPipe, AppSvgIconComponent, ButtonComponent, MatTooltip],
+    imports: [DecimalPipe, JsonPipe, AppSvgIconComponent, ButtonComponent, MatTooltip, StatusBadgeComponent],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class BlobPreviewComponent {

@@ -31,23 +31,11 @@
         position: absolute;
         top: 0;
         right: 0;
-        display: inline-flex;
-        align-items: center;
-        gap: 0.25rem;
-        padding: 0.2rem 0.5rem;
-        font-size: 0.7rem;
-        background: #d9d9de14;
-        border-radius: 0.25rem;
         z-index: 1;
     }
 
     &__badge-type {
-        color: #d9d9de;
-    }
-
-    &__badge-suffix {
-        color: #d9d9de;
-        opacity: 0.6;
+        color: var(--color-text-primary);
     }
 
     &__scroll {

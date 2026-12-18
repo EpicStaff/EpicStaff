@@ -10,10 +10,6 @@
     // mixed rather than written out so it keeps tracking the token.
     --cdt-tree-error: color-mix(in srgb, var(--color-error) 40%, transparent);
 
-    // The design's #EFD616. Not in the palette; the nearest token belongs to
-    // knowledge sources, so it is named here instead.
-    --cdt-tree-outdated: #efd616;
-
     display: block;
     width: 100%;
     height: 100%;
@@ -562,12 +558,6 @@
 .cdt-tree-explain-menu__note {
     flex-shrink: 0;
     margin-left: auto;
-    padding: 1px 6px;
-    font-size: 11px;
-    color: var(--color-error);
-    white-space: nowrap;
-    border: 1px solid color-mix(in srgb, var(--color-error) 40%, transparent);
-    border-radius: 999px;
 }
 
 // An option's row metrics, bordered off: a setting among choices.

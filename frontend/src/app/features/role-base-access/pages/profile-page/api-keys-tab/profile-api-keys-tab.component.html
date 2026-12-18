@@ -117,7 +117,8 @@
     >
         @if (row['status']) {
             <app-status-badge
-                [modifier]="row['status']"
+                [tone]="statusTone(row['status'])"
+                [dot]="true"
                 [label]="statusLabel(row['status'])"
                 [icon]="statusIcon(row['status'])"
             />

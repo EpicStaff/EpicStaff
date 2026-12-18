@@ -6,6 +6,8 @@ import {
     formatAuthorshipTimestamp,
     HintMessageComponent,
     IconButtonComponent,
+    StatusBadgeComponent,
+    StatusBadgeTone,
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 
@@ -32,10 +34,10 @@ interface FeatureRow {
 export const ABOUT_DIALOG_TITLE_ID = 'about-dialog-title';
 
 /** The badge colour of each kind of build: a release green, a branch build purple, a local build grey. */
-const KIND_BADGE_MODIFIER: Record<BuildKind, string> = {
-    Release: 'badge--release',
-    'Developer build': 'badge--developer',
-    'Local build': 'badge--local',
+const KIND_BADGE_TONE: Record<BuildKind, StatusBadgeTone> = {
+    Release: 'success',
+    'Developer build': 'accent',
+    'Local build': 'neutral',
 };
 
 function featureRows(features: SystemInfoFeatures): FeatureRow[] {
@@ -67,7 +69,14 @@ function commitView(sha: string | null, date: string | null, zone: string): Comm
 /** The running build: version, commits of both halves, the import/export format and the feature switches. */
 @Component({
     selector: 'app-about-dialog',
-    imports: [ButtonComponent, IconButtonComponent, HintMessageComponent, NgTemplateOutlet, EnterSubmitDirective],
+    imports: [
+        ButtonComponent,
+        IconButtonComponent,
+        HintMessageComponent,
+        NgTemplateOutlet,
+        EnterSubmitDirective,
+        StatusBadgeComponent,
+    ],
     templateUrl: './about-dialog.component.html',
     styleUrl: './about-dialog.component.scss',
 })
@@ -80,9 +89,9 @@ export class AboutDialogComponent {
         const info = this.systemInfoService.systemInfo();
         return info ? buildKind(info) : null;
     });
-    protected readonly kindModifier = computed(() => {
+    protected readonly kindTone = computed<StatusBadgeTone>(() => {
         const kind = this.kind();
-        return kind ? KIND_BADGE_MODIFIER[kind] : '';
+        return kind ? KIND_BADGE_TONE[kind] : 'neutral';
     });
     protected readonly branch = computed(() => this.systemInfoService.systemInfo()?.git_ref ?? UNKNOWN);
     protected readonly frontendCommit = computed(() => {

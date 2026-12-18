@@ -84,8 +84,10 @@
             }
         }
 
-        app-status-badge {
+        app-graph-session-status-badge {
             flex-shrink: 0;
+            margin-left: 0.5rem;
+            margin-top: 0.4rem;
         }
     }
 
@@ -227,36 +229,13 @@
     flex-shrink: 0;
 }
 
-.trigger-chip {
+// The "Started by flow ..." chip is a link: it may shrink with the row, its label cut inside the chip.
+.trigger-link {
     display: inline-flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: center;
-    height: 28px;
-    gap: 4px;
-    padding: 4px 8px 4px 4px;
-    border-radius: 4px;
-    background: var(--white-alpha-8);
-    color: var(--fog-200);
-    font-size: var(--text-body-small-size);
-    font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
-    white-space: nowrap;
-    box-sizing: border-box;
-
-    i {
-        font-size: 1em;
-        line-height: 1;
-    }
-
-    .trigger-link {
-        color: inherit;
-        text-decoration: none;
-
-        &:is(:hover, :focus-visible) {
-            text-decoration: underline;
-        }
-    }
+    max-width: 100%;
+    min-width: 0;
+    border-radius: var(--radius-sm);
+    text-decoration: none;
 }
 
 @media (max-width: 1100px) {

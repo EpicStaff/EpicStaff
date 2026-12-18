@@ -124,16 +124,16 @@
                             <div class="store-card__footer">
                                 <div class="store-card__badges">
                                     @if (card.isBeta) {
-                                        <app-plugin-badge
+                                        <app-status-badge
                                             label="Beta"
                                             tone="warning"
                                         />
                                     }
                                     @if (card.installedLabel; as label) {
-                                        <app-plugin-badge [label]="label" />
+                                        <app-status-badge [label]="label" />
                                     }
                                     @if (card.organizationLabel; as label) {
-                                        <app-plugin-badge
+                                        <app-status-badge
                                             [label]="label"
                                             [tone]="card.organizationTone"
                                         />

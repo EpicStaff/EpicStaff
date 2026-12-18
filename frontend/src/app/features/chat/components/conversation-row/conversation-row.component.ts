@@ -1,6 +1,6 @@
 import { Component, computed, ElementRef, inject, input, LOCALE_ID, output, viewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { ButtonComponent, StatusBadgeComponent } from '@shared/components';
 
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
@@ -42,10 +42,10 @@ const ROW_MOVES: Record<string, ConversationRowMove> = {
     selector: 'app-conversation-row',
     imports: [
         MatTooltipModule,
-        AppSvgIconComponent,
         ButtonComponent,
         ConversationAvatarComponent,
         ConversationSectionBadgeComponent,
+        StatusBadgeComponent,
     ],
     templateUrl: './conversation-row.component.html',
     styleUrl: './conversation-row.component.scss',
