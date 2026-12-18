@@ -47,8 +47,8 @@ export const CDT_EXPRESSION_EDITOR_POPUP_WIDTH = 660;
 /** Fallback display label used when no LLM config is selected. */
 export const CDT_DEFAULT_LLM_LABEL = 'Default LLM';
 
-/** Fallback display label used when a System One entry has no config, or its config was deleted. */
-export const CDT_NO_SYSTEM_ONE_CONFIG_LABEL = 'No configuration';
+/** Fallback display label used when a decision model entry has no config, or its config was deleted. */
+export const CDT_NO_DECISION_CONFIG_LABEL = 'No configuration';
 
 // ── Route Code / Continue copy ────────────────────────────────────────────────
 

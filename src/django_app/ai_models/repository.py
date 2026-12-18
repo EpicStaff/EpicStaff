@@ -16,7 +16,9 @@ class CatalogRepository:
     """The one lookup point for providers, models and settings of the catalog.
 
     Only providers with a `ProviderSpec` are known: the catalog also stores models of
-    providers the registry does not list, and those behave as an unknown provider. Every
+    providers the registry does not list, and those behave as an unknown provider. So does
+    a provider listed for decisions only when asked about another kind: the Vercel gateway's
+    LLMs are in LiteLLM's data, but no LLM config can run them. Every
     lookup by provider name also takes a provider's alias, the name a database
     `Provider` row may use for it, and every lookup by model name matches the name the
     way LiteLLM looks it up (`litellm_lookup_name`), so a stored `anthropic/claude-x`
@@ -42,7 +44,7 @@ class CatalogRepository:
         """Return the providers a user can pick for `kind`, recommended first, then by label.
 
         A provider is offered when it runs `kind` and has a model of that kind to offer,
-        or takes custom model names. A model past its deprecation date counts only with
+        or takes custom model names for it. A model past its deprecation date counts only with
         `include_deprecated`.
         """
         models = self._all_models if include_deprecated else self._offered_models
@@ -50,7 +52,7 @@ class CatalogRepository:
             provider
             for provider in self._catalog.providers.values()
             if kind in provider.kinds
-            and (provider.custom_models or any(models(kind, provider.name)))
+            and (provider.takes_custom_models(kind) or any(models(kind, provider.name)))
         ]
         return sorted(
             offered, key=lambda provider: (not provider.recommended, provider.label.casefold())
@@ -82,7 +84,7 @@ class CatalogRepository:
         `name` may be the catalog key or any name LiteLLM resolves to the same model.
         """
         provider = self._resolve(provider)
-        if provider not in self._catalog.providers:
+        if not self._is_known(kind, provider):
             return None
         models = self._catalog.models.get(kind, {}).get(provider, {})
         if name in models:
@@ -123,8 +125,14 @@ class CatalogRepository:
     def _resolve(self, provider: str) -> str:
         return self._provider_by_alias.get(provider, provider)
 
+    def _is_known(self, kind: ModelKind, provider: str) -> bool:
+        provider_spec = self._catalog.providers.get(provider)
+        return provider_spec is not None and (
+            kind is ModelKind.DECISION or provider_spec.kinds != (ModelKind.DECISION,)
+        )
+
     def _all_models(self, kind: ModelKind, provider: str):
-        if provider not in self._catalog.providers:
+        if not self._is_known(kind, provider):
             return iter(())
         return iter(self._catalog.models.get(kind, {}).get(provider, {}).values())
 

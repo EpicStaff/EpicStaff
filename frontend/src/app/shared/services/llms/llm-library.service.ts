@@ -16,7 +16,7 @@ interface ModelNames {
 /** Groups the cards of configs that have no model. */
 const UNKNOWN_PROVIDER = 'unknown';
 /** The model line of a card whose config has no model. */
-const NO_MODEL = 'No model';
+export const NO_MODEL = 'No model';
 
 /** An LLM or embedding config names its own model; one with no model goes under an "Unknown" provider. */
 function ownModelNames(config: CatalogConfigFields): ModelNames {
@@ -100,11 +100,12 @@ export class LLMLibraryService {
         ];
     });
 
+    // Never from the cache: the review reasons also change with the organization's enabled models.
     loadLlmData(): Observable<void> {
-        return this.configStorage.getAllConfigs().pipe(map(() => void 0));
+        return this.configStorage.getAllConfigs(true).pipe(map(() => void 0));
     }
 
     loadEmbeddingData(): Observable<void> {
-        return this.embeddingConfigStorage.getAllConfigs().pipe(map(() => void 0));
+        return this.embeddingConfigStorage.getAllConfigs(true).pipe(map(() => void 0));
     }
 }

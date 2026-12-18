@@ -141,7 +141,6 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.models.label_models import Label
-from tables.models.llm_models import SystemOneConfig
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCodeToolConfig, linked_secrets_prefetch
 from tables.models.tool_filter_preset_models import ToolFilterPreset
@@ -203,7 +202,6 @@ from tables.serializers.model_serializers.key_value_serializers import (
     KeyValueTableEntrySerializer,
     KeyValueTableSerializer,
 )
-from tables.serializers.model_serializers.llm_serializers import SystemOneConfigSerializer
 from tables.serializers.serializers import (
     BulkIdsSerializer,
     GraphNodesPartialExportSerializer,
@@ -229,7 +227,6 @@ from tables.services.copy_services import (
 from tables.services.delete_services import (
     GraphDeleteService,
     GraphVersionDeleteService,
-    SystemOneConfigDeleteService,
 )
 from tables.services.graph_bulk_save_service import GraphBulkSaveService
 from tables.services.graph_bulk_save_service.registry import TRIGGER_NODE_LIST_KEYS
@@ -253,7 +250,6 @@ from tables.services.secrets.secret_use_checks import (
     check_python_code_tool_config_write,
     check_python_code_tool_write,
     check_python_node_write,
-    check_system_one_config_write,
     check_task_node_write,
     check_telegram_trigger_node_write,
     check_webhook_trigger_node_write,
@@ -276,7 +272,6 @@ from tables.swagger_schemas.audit_filter_preset_schemas import (
 from tables.swagger_schemas.bulk_delete_schemas import (
     GRAPH_BULK_DELETE_POST,
     GRAPH_VERSION_BULK_DELETE_POST,
-    SYSTEM_ONE_CONFIG_BULK_DELETE_POST,
 )
 from tables.swagger_schemas.common_schemas import (
     FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
@@ -352,21 +347,6 @@ from user_audit.targets import fields_to_describe
 from utils.pagination import DefaultLimitOffsetPagination
 
 redis_service = RedisService()
-
-
-@extend_schema_view(bulk_delete=extend_schema(**SYSTEM_ONE_CONFIG_BULK_DELETE_POST))
-class SystemOneConfigReadWriteViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, BulkDeleteActionMixin, ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
-    delete_service_class = SystemOneConfigDeleteService
-    secret_use_check = check_system_one_config_write
-    queryset = SystemOneConfig.objects.select_related(
-        "api_key_secret", "llm_config"
-    ).prefetch_related(*authorship_prefetches())
-    serializer_class = SystemOneConfigSerializer
 
 
 class ContentHashPreconditionMixin:

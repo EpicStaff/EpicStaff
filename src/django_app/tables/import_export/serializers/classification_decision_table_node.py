@@ -50,7 +50,7 @@ class ClassificationDecisionTablePromptImportSerializer(serializers.ModelSeriali
             "prompt_text",
             "llm_config",
             "kind",
-            "system_one_config",
+            "decision_config",
             "questions",
             "input_map",
             "output_schema",

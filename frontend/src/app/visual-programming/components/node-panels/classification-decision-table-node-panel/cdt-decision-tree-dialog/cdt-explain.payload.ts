@@ -125,7 +125,7 @@ export function buildCdtExplainBlocks(input: CdtDecisionTreeInput): ReadonlyMap<
                 block: 'prompt',
                 rule_name: name,
                 prompt_key: row.prompt_id,
-                model: resolvePromptModelLabel(prompt, input.llmConfigOptions, input.systemOneConfigs ?? []),
+                model: resolvePromptModelLabel(prompt, input.llmConfigOptions, input.decisionConfigs ?? []),
                 result_variable: prompt.result_variable,
                 result_mappings: prompt.variable_mappings ?? {},
                 answer_schema: Object.keys(prompt.output_schema ?? {}).length > 0,
@@ -181,7 +181,7 @@ export function resolveExplainLlmConfig(input: CdtDecisionTreeInput): number | n
     if (input.defaultLlmConfig != null) return input.defaultLlmConfig;
 
     for (const prompt of Object.values(input.prompts ?? {})) {
-        if (prompt?.kind !== 'system_one' && prompt?.llm_config != null) return prompt.llm_config;
+        if (prompt?.kind !== 'decision' && prompt?.llm_config != null) return prompt.llm_config;
     }
 
     return null;

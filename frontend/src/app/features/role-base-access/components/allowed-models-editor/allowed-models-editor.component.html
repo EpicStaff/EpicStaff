@@ -52,6 +52,22 @@
 
         @if (activeTab(); as tab) {
             <div class="body">
+                @if (tab.kind === 'decision') {
+                    <div class="restrict">
+                        <app-toggle-switch
+                            ariaLabel="LLM in decision models allowed"
+                            [checked]="decisionLlmAllowed()"
+                            (checkedChange)="decisionLlmAllowed.set($event)"
+                        />
+                        <div class="restrict__text">
+                            <span class="text-body-medium">LLM in decision models</span>
+                            <span class="restrict__hint text-body-small">
+                                Decision model configurations can answer with an LLM configuration
+                            </span>
+                        </div>
+                    </div>
+                }
+
                 <div class="restrict">
                     <app-toggle-switch
                         ariaLabel="Restrict to selected models"

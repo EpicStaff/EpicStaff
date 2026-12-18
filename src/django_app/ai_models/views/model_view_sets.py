@@ -23,12 +23,14 @@ from rest_framework.viewsets import ModelViewSet
 from tables.exceptions import InUseRestrictedError
 from tables.services.knowledge_services.embedding_change_service import EmbeddingChangeService
 from tables.services.secrets.secret_use_checks import (
+    check_decision_config_write,
     check_embedding_config_write,
     check_embedding_model_write,
     check_llm_config_write,
     check_llm_model_write,
 )
 from tables.swagger_schemas.bulk_delete_schemas import (
+    DECISION_CONFIG_BULK_DELETE_POST,
     EMBEDDING_CONFIG_BULK_DELETE_POST,
     LLM_CONFIG_BULK_DELETE_POST,
 )
@@ -41,7 +43,17 @@ from tables.views.secret_use import SecretUseCheckedViewSetMixin
 from utils.logger import logger
 
 from ai_models.filters import EmbeddingModelFilter, LLMModelFilter, ProviderFilter
-from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
+from ai_models.models import (
+    DecisionConfig,
+    EmbeddingConfig,
+    EmbeddingModel,
+    LLMConfig,
+    LLMModel,
+    Provider,
+)
+from ai_models.serializers.model_serializers.decision_config_serializers import (
+    DecisionConfigSerializer,
+)
 from ai_models.serializers.model_serializers.embedding_serializers import (
     EmbeddingConfigSerializer,
     EmbeddingModelSerializer,
@@ -51,6 +63,9 @@ from ai_models.serializers.model_serializers.llm_serializers import (
     LLMModelSerializer,
 )
 from ai_models.serializers.model_serializers.provider_serializers import ProviderSerializer
+from ai_models.services.delete_services.decision_config_delete_service import (
+    DecisionConfigDeleteService,
+)
 from ai_models.services.delete_services.embedding_config_delete_service import (
     EmbeddingConfigDeleteService,
 )
@@ -328,3 +343,18 @@ class EmbeddingConfigReadWriteViewSet(
             partial(super().perform_update, serializer),
             org_id=self.get_active_org_id(),
         )
+
+
+@extend_schema_view(bulk_delete=extend_schema(**DECISION_CONFIG_BULK_DELETE_POST))
+class DecisionConfigReadWriteViewSet(
+    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, BulkDeleteActionMixin, ModelViewSet
+):
+    permission_classes = [IsAuthenticated, HasOrgPermission]
+    rbac_resource_type = ResourceType.LLM_CONFIGS
+    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
+    delete_service_class = DecisionConfigDeleteService
+    secret_use_check = check_decision_config_write
+    queryset = DecisionConfig.objects.select_related(
+        "api_key_secret", "llm_config__model__llm_provider"
+    ).prefetch_related(*authorship_prefetches())
+    serializer_class = DecisionConfigSerializer

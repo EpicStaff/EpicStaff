@@ -1,8 +1,9 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { ModelConfigDialogComponent } from '@shared/components';
 import { NodeType, SecretUsageNodeDto, SecretUsageResponse } from '@shared/models';
 
 import { ConfigService } from '../../../../services/config';
@@ -72,6 +73,32 @@ describe('SecretUsageDialogComponent', () => {
         openNodeButtons()[1].click();
 
         expect(openWindow).toHaveBeenCalledWith(`/flows/${FLOW_ID}?nodeId=12`, '_blank');
+    });
+
+    it('opens a decision model config in the shared dialog', () => {
+        open({
+            readable_total: 1,
+            hidden_total: 0,
+            categories: [{ key: 'llm_configs', items: [{ name: 'Jev prod', type: 'decision_config' }] }],
+        });
+        const openDialog = vi.spyOn(TestBed.inject(Dialog), 'open').mockReturnValue({} as DialogRef);
+
+        element.querySelector<HTMLButtonElement>('button[aria-label="Open Jev prod"]')!.click();
+        TestBed.inject(HttpTestingController)
+            .expectOne((request) => request.url === `${API_URL}decision-configs/`)
+            .flush({
+                count: 2,
+                next: null,
+                previous: null,
+                results: [
+                    { id: 20, custom_name: 'Jev staging' },
+                    { id: 21, custom_name: 'Jev prod' },
+                ],
+            });
+
+        expect(openDialog.mock.calls).toEqual([
+            [ModelConfigDialogComponent, expect.objectContaining({ data: { kind: 'decision', configId: 21 } })],
+        ]);
     });
 
     it.each([

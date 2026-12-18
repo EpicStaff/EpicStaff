@@ -5,10 +5,10 @@ from foundation.cryptographer import FernetRotatedCryptographer
 from src.crew.services.secret_decryption import (
     SecretDecryptionError,
     decrypt_llm_data,
-    decrypt_system_one_config,
+    decrypt_decision_config,
 )
 from src.shared.models.ai_providers import LLMConfigData, LLMData
-from src.shared.models.system_one import SystemOneConfigData
+from src.shared.models.decision_models import DecisionConfigData
 from tests.secrets_cryptographer import TEST_SECRETS_CRYPTOGRAPHER
 
 seal = TEST_SECRETS_CRYPTOGRAPHER.encrypt
@@ -139,26 +139,26 @@ def test_undecryptable_value_names_the_field_and_hides_the_value(broken_llm_data
     assert str(raised.value) == f"{expected_field} could not be decrypted."
 
 
-def test_system_one_config_key_and_its_llm_config_key_are_both_decrypted():
-    config = SystemOneConfigData(
+def test_decision_config_key_and_its_llm_config_key_are_both_decrypted():
+    config = DecisionConfigData(
         id=1,
         provider="llm",
-        api_key=seal("s1-plain"),
+        api_key=seal("decision-plain"),
         llm_data=llm_data(api_key=seal("llm-plain")),
     )
 
-    decrypted = decrypt_system_one_config(config, TEST_SECRETS_CRYPTOGRAPHER)
+    decrypted = decrypt_decision_config(config, TEST_SECRETS_CRYPTOGRAPHER)
 
-    assert decrypted.api_key == "s1-plain"
+    assert decrypted.api_key == "decision-plain"
     assert decrypted.llm_data.config.api_key == "llm-plain"
 
 
-def test_system_one_config_without_llm_config_decrypts_its_own_key():
-    config = SystemOneConfigData(id=1, provider="openai", api_key=seal("s1-plain"))
+def test_decision_config_without_llm_config_decrypts_its_own_key():
+    config = DecisionConfigData(id=1, provider="openai", api_key=seal("decision-plain"))
 
-    decrypted = decrypt_system_one_config(config, TEST_SECRETS_CRYPTOGRAPHER)
+    decrypted = decrypt_decision_config(config, TEST_SECRETS_CRYPTOGRAPHER)
 
-    assert decrypted.api_key == "s1-plain"
+    assert decrypted.api_key == "decision-plain"
     assert decrypted.llm_data is None
 
 

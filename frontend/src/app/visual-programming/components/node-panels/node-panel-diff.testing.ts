@@ -27,7 +27,7 @@ import { TestPayloadSectionComponent } from './shared/test-payload-section/test-
 
 /**
  * Everything a version diff shows on a field of a node panel: a field mark (element or row form), an Input List,
- * Key-Value or System One question row a restore adds or removes, the note that a restore reorders the Key-Value entries, the row marks of a
+ * Key-Value or decision model question row a restore adds or removes, the note that a restore reorders the Key-Value entries, the row marks of a
  * decision table grid, and a code diff.
  */
 export const SHOWN_DIFF_MARKS = [

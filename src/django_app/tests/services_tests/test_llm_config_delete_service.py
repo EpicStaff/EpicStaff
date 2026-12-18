@@ -1,6 +1,6 @@
 """Service-level tests for LLMConfigDeleteService.
 
-LLMConfig is where the usage rules earn their keep: three buckets over six FK
+LLMConfig is where the usage rules earn their keep: four buckets over seven FK
 columns, and the same parent reachable several ways.
 """
 
@@ -8,7 +8,7 @@ import pytest
 
 from agents.models import AgentDefinition
 from tables.models import Graph
-from ai_models.models import LLMConfig
+from ai_models.models import LLMConfig, DecisionConfig
 from tables.models.flow_assistant_models import FlowAssistant
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
@@ -56,6 +56,7 @@ _ALL_BUCKETS = (
     ResourceType.AGENTS,
     ResourceType.FLOWS,
     ResourceType.KNOWLEDGE_SOURCES,
+    ResourceType.LLM_CONFIGS,
 )
 
 
@@ -153,12 +154,12 @@ def test_unreferenced_configs_are_removed_on_the_queryset_path(org_a):
 
 @pytest.mark.django_db
 def test_another_orgs_references_are_not_usage(org_a, org_b):
-    """Every one of the 6 source queries filters the referencing row by org.
+    """Every one of the 7 source queries filters the referencing row by org.
 
     Each source below lives in org B and points at org A's config. Cross-org
     FKs cannot be created through the API, but the guard must not depend on
     that: a single missing `org_id=` filter would put another org's agent,
-    flow or collection name in this org's preview.
+    flow, collection or decision model config name in this org's preview.
     """
     config = _config(org_a)
     AgentDefinition.objects.create(org=org_b, name="foreign", llm_config=config)
@@ -175,6 +176,9 @@ def test_another_orgs_references_are_not_usage(org_a, org_b):
         source_collection=collection, rag_type=BaseRagType.RagType.GRAPH
     )
     GraphRag.objects.create(base_rag_type=rag_type, llm=config)
+    DecisionConfig.objects.create(
+        org=org_b, custom_name="foreign", provider="llm", llm_config=config
+    )
 
     preview = LLMConfigDeleteService(
         org_id=org_a.id, effective=_can_read(*_ALL_BUCKETS), user=None

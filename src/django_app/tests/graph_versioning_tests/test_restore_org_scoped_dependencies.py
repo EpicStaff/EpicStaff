@@ -10,7 +10,7 @@ the same check.
 import pytest
 
 from agents.models import AgentDefinition, InlineSurface, InlineSurfaceMcpTool, Surface
-from ai_models.models import LLMConfig
+from ai_models.models import DecisionConfig, LLMConfig
 from proxies.sandbox.models import SandboxVenvBinding
 from tables.graph_versioning.constants import _DEPENDENCY_MODELS
 from tables.import_export.enums import EntityType
@@ -19,7 +19,6 @@ from tables.models import (
     Graph,
     McpTool,
     PythonCodeTool,
-    SystemOneConfig,
     TaskNode,
     WebhookTrigger,
 )
@@ -73,9 +72,9 @@ def _venv(org, label, request, **fields):
     return SandboxVenvBinding.objects.create(org=org, resource_id=f"venv-{label}", **fields)
 
 
-def _system_one_config(org, label, request, **fields):
-    return SystemOneConfig.objects.create(
-        org=org, custom_name=f"system-one-{label}", provider="typesafe", model_name="jev-1.14.0",
+def _decision_config(org, label, request, **fields):
+    return DecisionConfig.objects.create(
+        org=org, custom_name=f"decision-{label}", provider="typesafe", model_name="jev-1.14.0",
         **fields,
     )
 
@@ -91,7 +90,7 @@ _ROW_FACTORIES = {
     EntityType.PYTHON_CODE_TOOL.value: _python_code_tool,
     EntityType.MCP_TOOL.value: _mcp_tool,
     EntityType.VENV.value: _venv,
-    EntityType.SYSTEM_ONE_CONFIG.value: _system_one_config,
+    EntityType.DECISION_CONFIG.value: _decision_config,
 }
 
 

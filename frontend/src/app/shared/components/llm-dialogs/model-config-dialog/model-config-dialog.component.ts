@@ -1,4 +1,6 @@
+import { _IdGenerator } from '@angular/cdk/a11y';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, ElementRef, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
@@ -13,6 +15,8 @@ import {
     ConfigFieldError,
     ConfigModelReference,
     CreateEmbeddingConfigRequest,
+    DecisionConfig,
+    DecisionConfigWrite,
     EmbeddingConfig,
     GetLlmConfigRequest,
     JsonSchema,
@@ -22,6 +26,7 @@ import {
     REASONING_EFFORT_LABELS,
 } from '@shared/models';
 import {
+    DecisionConfigStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     ModelCatalogService,
@@ -52,7 +57,7 @@ import { SchemaFormComponent } from '../../schema-form/schema-form.component';
 import { SelectComponent, SelectItem } from '../../select/select.component';
 
 /** The config kinds this dialog creates and edits; each has its own config table. */
-export type ModelConfigKind = Extract<ModelKind, 'llm' | 'embedding'>;
+export type ModelConfigKind = Extract<ModelKind, 'llm' | 'embedding' | 'decision'>;
 
 /** Creates a config of `kind`, or edits the one with `configId`. */
 export interface ModelConfigDialogData {
@@ -84,7 +89,11 @@ type PriceControlName =
     | 'cache_read_price_per_million'
     | 'cache_write_price_per_million';
 
-const KIND_LABELS: Record<ModelConfigKind, string> = { llm: 'LLM', embedding: 'Embedding' };
+const KIND_LABELS: Record<ModelConfigKind, string> = {
+    llm: 'LLM',
+    embedding: 'Embedding',
+    decision: 'Decision Model',
+};
 /** Select options shown by name instead of their raw value. */
 const OPTION_LABELS: Record<string, Record<string, string>> = {
     reasoning_effort: REASONING_EFFORT_LABELS,
@@ -93,6 +102,14 @@ const OPTION_LABELS: Record<string, Record<string, string>> = {
 };
 /** Sample values for connection fields; neutral, as each provider's endpoint differs (a local Ollama is plain http). */
 const CONNECTION_PLACEHOLDERS: Record<string, string> = { base_url: 'e.g. https://your-endpoint.example.com' };
+/** The base URLs of decision model providers that expect one of their own form. */
+const DECISION_BASE_URL_PLACEHOLDERS: Partial<Record<string, string>> = {
+    azure_ai: 'https://<resource>.services.ai.azure.com',
+    cloudflare: 'https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run',
+    databricks: 'https://<workspace>/serving-endpoints',
+};
+/** The decision model provider that links an LLM config; the catalog marks it with `links_llm_config`. */
+const LLM_OPTION = 'llm';
 /** The main secret field's text until the catalog names the chosen provider's own. */
 const DEFAULT_MAIN_SECRET = {
     label: 'Provider key',
@@ -110,17 +127,19 @@ function favoriteKey(provider: string, model: string): string {
 }
 
 /**
- * Creates or edits an LLM or embedding config: provider, then model, then the model's Connection and Settings, both
- * rendered from the catalog's schemas. Switching the model keeps the settings the new model takes (clamped to its
- * limits), drops the others and adds its new ones at their defaults, and lists what changed until the save. A stored
- * config is fitted to its own model the same way when it is opened, as a write with a setting the model does not list
- * is refused. Stored connection fields the model does not list are not shown, and go back unchanged with that model.
- * An LLM model can be starred from the model list, which then lists the provider's starred models first, under
- * Favorites, and every model again under All models.
+ * Creates or edits an LLM, embedding or decision model config: provider, then model, then the model's Connection and
+ * Settings, both rendered from the catalog's schemas. Switching the model keeps the settings the new model takes
+ * (clamped to its limits), drops the others and adds its new ones at their defaults, and lists what changed until the
+ * save. A stored config is fitted to its own model the same way when it is opened, as a write with a setting the model
+ * does not list is refused. Stored connection fields the model does not list are not shown, and go back unchanged with
+ * that model. An LLM model can be starred from the model list, which then lists the provider's starred models first,
+ * under Favorites, and every model again under All models. A decision model config has no settings, and its LLM option
+ * has an LLM config in place of the model and the connection.
  */
 @Component({
     selector: 'app-model-config-dialog',
     imports: [
+        NgTemplateOutlet,
         ReactiveFormsModule,
         BinnedSecretNoteComponent,
         ButtonComponent,
@@ -149,6 +168,7 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly configId = this.data.configId;
     protected readonly isEditMode = this.configId !== undefined;
     protected readonly isLlm = this.kind === 'llm';
+    protected readonly isDecision = this.kind === 'decision';
 
     protected readonly form = new FormGroup({
         custom_name: new FormControl('', { nonNullable: true, validators: Validators.required }),
@@ -156,6 +176,8 @@ export class ModelConfigDialogComponent implements OnInit {
         // Enabled once a provider is chosen.
         model_name: new FormControl<string | null>({ value: null, disabled: true }, Validators.required),
         api_key_secret_id: new FormControl<number | null>(null),
+        // Enabled for the decision model's LLM option.
+        llm_config: new FormControl<number | null>({ value: null, disabled: true }, Validators.required),
         timeout: new FormControl<number | null>(120, [Validators.min(1), Validators.max(600)]),
         extra_headers: new FormControl<Record<string, string>>({}, { nonNullable: true }),
         pricing: new FormGroup(
@@ -183,7 +205,10 @@ export class ModelConfigDialogComponent implements OnInit {
     /** The cache prices wait for both the input and the output price; see `toggleCachePrices`. */
     protected readonly areCachePricesDisabled = signal(true);
     protected readonly errorMessage = signal<string | null>(null);
-    /** The server's refusal of the last save, per `parameters.*` / `connection.*` field the form shows. */
+    /**
+     * The server's refusal of the last save, per `parameters.*` / `connection.*` field the form shows; a decision model
+     * config's other fields too.
+     */
     protected readonly fieldErrors = signal<ConfigFieldError[]>([]);
     protected readonly providers = signal<CatalogProvider[]>([]);
     /** The providers have arrived: an empty list then means the organization offers nothing to pick. */
@@ -201,6 +226,8 @@ export class ModelConfigDialogComponent implements OnInit {
     /** The edited config is marked for review. */
     protected readonly needsReview = signal(false);
     protected readonly reviewReasons = signal<string[]>([]);
+    /** The edited decision model config as the server has it; null for the other kinds. */
+    private readonly storedDecisionConfig = signal<DecisionConfig | null>(null);
 
     private readonly providerName = toSignal(this.form.controls.provider.valueChanges, { initialValue: null });
     private readonly modelName = toSignal(this.form.controls.model_name.valueChanges, { initialValue: null });
@@ -268,6 +295,16 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly mainSecretHelpText = computed(
         () => this.selectedProvider()?.main_secret_help_text ?? DEFAULT_MAIN_SECRET.helpText
     );
+    /** The decision model's LLM option is picked. Its name says so until the providers arrive. */
+    protected readonly linksLlmConfig = computed(
+        () => this.selectedProvider()?.links_llm_config ?? this.providerName() === LLM_OPTION
+    );
+    protected readonly llmConfigItems = computed<SelectItem[]>(() =>
+        this.llmConfigStorage.configs().map((config) => ({ name: config.custom_name, value: config.id }))
+    );
+    protected readonly hasNoLlmConfigs = computed(
+        () => this.llmConfigStorage.isConfigsLoaded() && this.llmConfigItems().length === 0
+    );
     protected readonly hasNoProviders = computed(() => this.providersLoaded() && this.providers().length === 0);
     protected readonly hasConnectionFields = computed(
         () => Object.keys(this.schemas()?.connection.properties ?? {}).length > 0
@@ -275,8 +312,49 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly hasSettings = computed(
         () => Object.keys(this.schemas()?.parameters.properties ?? {}).length > 0
     );
+    /**
+     * Required connection fields still empty. Only a decision model config waits for them; the server checks the other
+     * kinds'.
+     */
+    private readonly missingConnectionFields = computed<string[]>(() => {
+        const required = this.isDecision ? (this.schemas()?.connection.required ?? []) : [];
+        return required.filter((name) => !this.connection()[name]);
+    });
+    protected readonly connectionPlaceholders = computed(() => {
+        const baseUrl = this.isDecision && DECISION_BASE_URL_PLACEHOLDERS[this.providerName() ?? ''];
+        return baseUrl ? { ...CONNECTION_PLACEHOLDERS, base_url: baseUrl } : CONNECTION_PLACEHOLDERS;
+    });
+    /** The server's refusals of the form's own fields, by control name. */
+    protected readonly controlErrors = computed<Partial<Record<string, string>>>(() =>
+        Object.fromEntries(
+            this.fieldErrors()
+                .filter((error) => !isSettingsError(error))
+                .map((error) => [error.field, error.reason])
+        )
+    );
+    /**
+     * Only the name differs from the stored decision model config: the server takes it even if a required value is
+     * missing. Not for a config without a provider, which must be completed first, nor for a blocked one, which it
+     * refuses.
+     */
+    private readonly isRenameOnly = computed(() => {
+        this.formTick();
+        const stored = this.storedDecisionConfig();
+        if (!stored?.provider || !stored.model_allowed || this.form.controls.custom_name.invalid) return false;
+        return deepEqual({ ...stored, ...this.decisionConfigWrite(), custom_name: stored.custom_name }, stored);
+    });
+    private readonly isIncomplete = computed(
+        () =>
+            this.isFormInvalid() ||
+            !(this.schemas() || this.linksLlmConfig()) ||
+            this.missingConnectionFields().length > 0
+    );
     protected readonly isSaveDisabled = computed(
-        () => this.isFormInvalid() || this.isSaving() || this.isLoading() || this.isSchemaLoading() || !this.schemas()
+        () =>
+            this.isSaving() ||
+            this.isLoading() ||
+            this.isSchemaLoading() ||
+            (this.isIncomplete() && !this.isRenameOnly())
     );
     protected readonly secretItems = computed<SelectItem[]>(() =>
         this.secretsStorage.selectItems(this.pickedSecretIds())
@@ -310,22 +388,32 @@ export class ModelConfigDialogComponent implements OnInit {
             });
         }
         items.push(...collectControlIssues(this.form, CONTROL_LABELS, ERROR_MESSAGES));
+        for (const name of this.missingConnectionFields()) {
+            items.push({
+                id: `error:connection.${name}`,
+                type: 'error',
+                label: this.schemas()?.connection.properties[name]?.title ?? name,
+                title: 'This field is required.',
+                path: `connection.${name}`,
+            });
+        }
         items.push(...this.serverFieldErrorsAsIssues());
         return items;
     });
 
     protected readonly optionLabels = OPTION_LABELS;
-    protected readonly connectionPlaceholders = CONNECTION_PLACEHOLDERS;
     protected readonly TOKEN_PRICE_HINT = TOKEN_PRICE_HINT;
     protected readonly INPUT_TOKEN_PRICE_HINT = INPUT_TOKEN_PRICE_HINT;
     protected readonly CACHE_PRICES_DISABLED_HINT = 'Set the input and output prices first.';
     protected readonly DEFAULT_STEP_SIZE = DEFAULT_STEP_SIZE;
 
+    private readonly fieldErrorIdPrefix = inject(_IdGenerator).getId('model-config-error-');
     private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
     private readonly dialogRef = inject(DialogRef);
     private readonly catalog = inject(ModelCatalogService);
     private readonly llmConfigStorage = inject(LlmConfigStorageService);
     private readonly embeddingConfigStorage = inject(EmbeddingConfigStorageService);
+    private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
     private readonly secretsStorage = inject(SecretsStorageService);
     private readonly toast = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
@@ -381,6 +469,10 @@ export class ModelConfigDialogComponent implements OnInit {
                 takeUntilDestroyed()
             )
             .subscribe(({ schemas, initial }) => this.applySchemas(schemas, initial));
+        // An edit of one field can fix the refusal of another (a cleared key, the provider's), so any edit drops them all.
+        this.form.valueChanges
+            .pipe(takeUntilDestroyed())
+            .subscribe(() => this.fieldErrors.update((errors) => errors.filter(isSettingsError)));
         this.form.controls.pricing.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.toggleCachePrices());
     }
 
@@ -411,11 +503,18 @@ export class ModelConfigDialogComponent implements OnInit {
         });
     }
 
+    /** The id of the server's error under a field, for the field's `aria-describedby`; null while it has none. */
+    protected fieldErrorId(field: string): string | null {
+        return this.controlErrors()[field] ? `${this.fieldErrorIdPrefix}-${field}` : null;
+    }
+
     protected onProviderChange(): void {
         const provider = this.form.controls.provider.value;
         if (provider === this.loadedProvider) return;
         this.loadedProvider = provider;
-        this.form.controls.model_name.reset({ value: null, disabled: !provider });
+        const linksLlmConfig = this.linksLlmConfig();
+        this.form.controls.model_name.reset({ value: null, disabled: !provider || linksLlmConfig });
+        this.form.controls.llm_config.reset({ value: null, disabled: true });
         this.rememberSettings();
         // A model's schemas still on their way belong to the provider that was left.
         this.schemaQueries.next(null);
@@ -424,7 +523,14 @@ export class ModelConfigDialogComponent implements OnInit {
         this.connection.set({});
         this.catalogModels.set([]);
         this.hasNoListedModels.set(false);
-        if (provider) this.modelQueries.next({ provider, search: '' });
+        if (linksLlmConfig) {
+            this.form.controls.api_key_secret_id.setValue(null);
+            this.undeclaredConnection = {};
+            this.fieldErrors.set([]);
+            this.openLlmConfigField();
+        } else if (provider) {
+            this.modelQueries.next({ provider, search: '' });
+        }
     }
 
     protected onModelSearch(search: string): void {
@@ -535,7 +641,7 @@ export class ModelConfigDialogComponent implements OnInit {
             return {
                 id: `error:server:${error.field}`,
                 type: 'error',
-                label: property?.title ?? name,
+                label: property?.title ?? CONTROL_LABELS[error.field] ?? name,
                 title: error.reason,
                 path: error.field,
             };
@@ -547,23 +653,10 @@ export class ModelConfigDialogComponent implements OnInit {
             this.form.markAllAsTouched();
             return;
         }
-        const value = this.form.getRawValue();
-        const customName = value.custom_name.trim();
         this.errorMessage.set(null);
-
-        const reference = this.modelReference(value.provider!, value.model_name!);
-        const fields = {
-            ...reference,
-            custom_name: customName,
-            api_key_secret_id: value.api_key_secret_id,
-            extra_headers: value.extra_headers,
-            parameters: this.parameters(),
-            connection: { ...this.undeclaredConnection, ...this.connection() },
-            is_visible: this.loaded?.isVisible ?? true,
-        };
         this.isSaving.set(true);
         this.fieldErrors.set([]);
-        this.saveRequest(fields, value.timeout, value.pricing)
+        (this.isDecision ? this.saveDecisionConfig() : this.saveModelConfig())
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => {
@@ -583,33 +676,18 @@ export class ModelConfigDialogComponent implements OnInit {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: ({ config, provider, modelName }) => {
-                    this.loaded = {
-                        modelId: config.model,
-                        provider,
-                        modelName,
-                        isVisible: config.is_visible,
-                        inputCostPerToken: 'input_cost_per_token' in config ? config.input_cost_per_token : null,
-                        outputCostPerToken: 'output_cost_per_token' in config ? config.output_cost_per_token : null,
-                        cacheReadCostPerToken:
-                            'cache_read_cost_per_token' in config ? (config.cache_read_cost_per_token ?? null) : null,
-                        cacheWriteCostPerToken:
-                            'cache_write_cost_per_token' in config ? (config.cache_write_cost_per_token ?? null) : null,
-                    };
                     this.form.patchValue({
                         custom_name: config.custom_name,
                         provider,
                         model_name: modelName,
                         api_key_secret_id: config.api_key_secret_id,
-                        extra_headers: config.extra_headers ?? {},
-                        timeout: 'timeout' in config ? config.timeout : null,
-                        pricing: {
-                            input_price_per_million: perTokenToPerMillion(this.loaded.inputCostPerToken),
-                            output_price_per_million: perTokenToPerMillion(this.loaded.outputCostPerToken),
-                            cache_read_price_per_million: perTokenToPerMillion(this.loaded.cacheReadCostPerToken),
-                            cache_write_price_per_million: perTokenToPerMillion(this.loaded.cacheWriteCostPerToken),
-                        },
                     });
-                    this.parameters.set(config.parameters);
+                    if ('llm_config' in config) {
+                        this.form.patchValue({ llm_config: config.llm_config });
+                        this.storedDecisionConfig.set(config);
+                    } else {
+                        this.fillModelConfigFields(config, provider, modelName);
+                    }
                     this.connection.set(config.connection);
                     this.needsReview.set(config.needs_review);
                     this.reviewReasons.set(config.review_reasons);
@@ -619,6 +697,10 @@ export class ModelConfigDialogComponent implements OnInit {
                     this.clearUnlistedProvider();
                     // A config whose model is gone has none to look up: the user picks one, as in a new config.
                     if (!provider || !this.form.controls.provider.value) return;
+                    if (this.linksLlmConfig()) {
+                        this.openLlmConfigField();
+                        return;
+                    }
                     this.form.controls.model_name.enable();
                     this.modelQueries.next({ provider, search: '' });
                     if (!modelName) return;
@@ -633,22 +715,74 @@ export class ModelConfigDialogComponent implements OnInit {
             });
     }
 
+    /** The fields a decision model config does not have. */
+    private fillModelConfigFields(
+        config: GetLlmConfigRequest | EmbeddingConfig,
+        provider: string | null,
+        modelName: string | null
+    ): void {
+        this.loaded = {
+            modelId: config.model,
+            provider,
+            modelName,
+            isVisible: config.is_visible,
+            inputCostPerToken: 'input_cost_per_token' in config ? config.input_cost_per_token : null,
+            outputCostPerToken: 'output_cost_per_token' in config ? config.output_cost_per_token : null,
+            cacheReadCostPerToken:
+                'cache_read_cost_per_token' in config ? (config.cache_read_cost_per_token ?? null) : null,
+            cacheWriteCostPerToken:
+                'cache_write_cost_per_token' in config ? (config.cache_write_cost_per_token ?? null) : null,
+        };
+        this.form.patchValue({
+            extra_headers: config.extra_headers ?? {},
+            timeout: 'timeout' in config ? config.timeout : null,
+            pricing: {
+                input_price_per_million: perTokenToPerMillion(this.loaded.inputCostPerToken),
+                output_price_per_million: perTokenToPerMillion(this.loaded.outputCostPerToken),
+                cache_read_price_per_million: perTokenToPerMillion(this.loaded.cacheReadCostPerToken),
+                cache_write_price_per_million: perTokenToPerMillion(this.loaded.cacheWriteCostPerToken),
+            },
+        });
+        this.parameters.set(config.parameters);
+    }
+
+    /** Offers the LLM configs to link, in place of the model. */
+    private openLlmConfigField(): void {
+        this.form.controls.llm_config.enable();
+        this.llmConfigStorage
+            .getAllConfigs()
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({ error: () => this.toast.error('Failed to load LLM configurations.') });
+    }
+
     /** The config, and the catalog names of its provider and model, which it carries itself (null once it has none). */
     private configWithModel(configId: number): Observable<{
-        config: GetLlmConfigRequest | EmbeddingConfig;
+        config: GetLlmConfigRequest | EmbeddingConfig | DecisionConfig;
         provider: string | null;
         modelName: string | null;
     }> {
-        const config$: Observable<GetLlmConfigRequest | EmbeddingConfig> = this.isLlm
-            ? this.llmConfigStorage.getConfigById(configId)
-            : this.embeddingConfigStorage.getConfigById(configId);
+        const config$ = this.storedConfig(configId);
         // A model the organization does not allow is not offered back: the user picks an allowed one.
         return config$.pipe(
             map((config) => ({
                 config,
-                provider: config.provider,
+                // A decision model config an import left without a provider has an empty one.
+                provider: config.provider || null,
                 modelName: config.model_allowed ? config.model_name : null,
             }))
+        );
+    }
+
+    private storedConfig(configId: number): Observable<GetLlmConfigRequest | EmbeddingConfig | DecisionConfig> {
+        if (this.isLlm) return this.llmConfigStorage.getConfigById(configId);
+        if (!this.isDecision) return this.embeddingConfigStorage.getConfigById(configId);
+        // Never from the cache: the key and the review reasons also change outside this dialog.
+        return this.decisionConfigStorage.getAllConfigs(true).pipe(
+            map((configs) => {
+                const config = configs.find((candidate) => candidate.id === configId);
+                if (!config) throw new Error(`No decision model config ${configId}`);
+                return config;
+            })
         );
     }
 
@@ -740,6 +874,39 @@ export class ModelConfigDialogComponent implements OnInit {
             : { provider, model_name: modelName };
     }
 
+    private decisionConfigWrite(): DecisionConfigWrite {
+        const value = this.form.getRawValue();
+        return {
+            custom_name: value.custom_name.trim(),
+            provider: value.provider!,
+            model_name: value.model_name,
+            api_key_secret_id: value.api_key_secret_id,
+            llm_config: value.llm_config,
+            connection: { ...this.undeclaredConnection, ...this.connection() },
+        };
+    }
+
+    private saveDecisionConfig(): Observable<unknown> {
+        const config = this.decisionConfigWrite();
+        return this.configId === undefined
+            ? this.decisionConfigStorage.createConfig(config)
+            : this.decisionConfigStorage.updateConfig(this.configId, config);
+    }
+
+    private saveModelConfig(): Observable<unknown> {
+        const value = this.form.getRawValue();
+        const fields = {
+            ...this.modelReference(value.provider!, value.model_name!),
+            custom_name: value.custom_name.trim(),
+            api_key_secret_id: value.api_key_secret_id,
+            extra_headers: value.extra_headers,
+            parameters: this.parameters(),
+            connection: { ...this.undeclaredConnection, ...this.connection() },
+            is_visible: this.loaded?.isVisible ?? true,
+        };
+        return this.saveRequest(fields, value.timeout, value.pricing);
+    }
+
     private saveRequest(
         fields: CreateEmbeddingConfigRequest,
         timeout: number | null,
@@ -818,9 +985,19 @@ export class ModelConfigDialogComponent implements OnInit {
     private onSaveError(error: HttpErrorResponse): void {
         this.isSaving.set(false);
         const errors = responseFieldErrors(error);
+        const shown = errors.filter((item) => this.isShownField(item.field));
+        this.fieldErrors.set(shown);
+        if (this.isDecision && errors.length > 0) {
+            // Only what no field shows: a field's own error would stay in the banner after the field is fixed.
+            const others = extractFieldErrors(error).filter(({ attr }) => !attr || !this.isShownField(attr));
+            if (others.length > 0) {
+                this.errorMessage.set(
+                    others.map(({ attr, detail }) => (attr ? `${attr}: ${detail}` : detail)).join(' ')
+                );
+            }
+            return;
+        }
         if (errors.some(isSettingsError)) {
-            const shown = errors.filter((item) => this.isShownField(item.field));
-            this.fieldErrors.set(shown);
             // An error with no field on screen to sit under is said in the banner, never dropped.
             const others = errors.filter((item) => !shown.includes(item));
             if (others.length > 0) {
@@ -836,8 +1013,12 @@ export class ModelConfigDialogComponent implements OnInit {
         this.toast.error(fallback);
     }
 
-    /** `field` (`parameters.<name>` or `connection.<name>`) has a control in the form the current schemas render. */
+    /**
+     * `field` (`parameters.<name>` or `connection.<name>`) has a control in the form the current schemas render. A
+     * decision model config's other fields show their errors too.
+     */
     private isShownField(field: string): boolean {
+        if (this.isDecision && this.form.get(field)?.enabled) return true;
         const schemas = this.schemas();
         const separator = field.indexOf('.');
         const path = field.slice(0, separator);
@@ -863,7 +1044,8 @@ const CONTROL_LABELS: Record<string, string> = {
     custom_name: 'Configuration Name',
     provider: 'Provider',
     model_name: 'Model',
-    api_key_secret_id: 'API Key',
+    api_key_secret_id: 'Provider key',
+    llm_config: 'LLM configuration',
     timeout: 'Timeout',
     extra_headers: 'Header Configuration',
     input_price_per_million: 'Input price',
