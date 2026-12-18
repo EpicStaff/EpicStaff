@@ -2013,7 +2013,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         const node = this.flowService.nodes().find((candidate) => candidate.id === path);
         if (!node) return;
         this.onZoomInNode(node);
-        void this.sidePanelService.trySelectNode(node);
+        if (node.type !== NodeType.START) void this.sidePanelService.trySelectNode(node);
     }
 
     public openNodePanel(nodeId: string): void {

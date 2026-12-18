@@ -11,6 +11,7 @@ import {
 import { formatNodeLabel } from '@shared/utils';
 
 import { AgentDefinitionsApiService } from '../../features/agent-definitions/services/agent-definitions-api.service';
+import { MISSING_END_OUTPUT_MAP } from '../core/constants/default-node-data';
 import { hasMissingCdtLlmConfig } from '../core/helpers/cdt-default-llm.util';
 import { hasValidKeyValueEntries } from '../core/helpers/key-value-node.helpers';
 import { NodeWarningBadge } from '../core/helpers/node-warning-badge.util';
@@ -34,6 +35,12 @@ const RUN_CHECKED_NODE_TYPES = new Set<NodeType>([
     NodeType.KNOWLEDGE_RETRIEVER,
 ]);
 
+const RUN_CHECKED_REFUSALS = [
+    'No node connected to start node',
+    "The End node's Output Map is broken",
+    "of the End node isn't a flow variable",
+];
+
 @Injectable({ providedIn: 'root' })
 export class FlowIssuesService {
     private readonly flowService = inject(FlowService);
@@ -52,18 +59,20 @@ export class FlowIssuesService {
         const runRefusal = this.runRefusal();
         const nodes = this.flowService.nodes();
         const refusedNode = nodes.find((node) => runRefusal?.includes(`"${formatNodeLabel(node)}"`));
-        const checkedLive = !!refusedNode && RUN_CHECKED_NODE_TYPES.has(refusedNode.type);
-        const inSubflow = !!runRefusal?.includes(' in flow "');
+        const refusedNodeCheckedLive = !!refusedNode && RUN_CHECKED_NODE_TYPES.has(refusedNode.type);
+        const checkedLive =
+            !runRefusal?.includes(' in flow "') &&
+            (refusedNodeCheckedLive || RUN_CHECKED_REFUSALS.some((text) => runRefusal?.includes(text)));
         return [
             ...nodes.flatMap((node) => this.nodeIssues(node)),
-            ...(runRefusal && !(checkedLive && !inSubflow)
+            ...(runRefusal && !checkedLive
                 ? [
                       {
                           id: 'run-refusal',
                           type: 'error' as const,
                           title: "The flow can't run",
                           message: runRefusal,
-                          path: checkedLive ? undefined : refusedNode?.id,
+                          path: refusedNodeCheckedLive ? undefined : refusedNode?.id,
                       },
                   ]
                 : []),
@@ -171,6 +180,25 @@ export class FlowIssuesService {
         }
     }
 
+    /** The server's run check on the flow's Start and End nodes. */
+    private runErrors(node: NodeModel): string[] {
+        switch (node.type) {
+            case NodeType.START:
+                return presentMessages([
+                    !this.flowService.connections().some((connection) => connection.sourceNodeId === node.id) &&
+                        'Connect a node to Start',
+                ]);
+            case NodeType.END: {
+                const keys = Object.entries(node.data?.output_map ?? MISSING_END_OUTPUT_MAP)
+                    .filter(([, value]) => typeof value !== 'string' || !value.startsWith('variables'))
+                    .map(([key]) => key);
+                return presentMessages([keys.length > 0 && `Outputs that aren't flow variables: ${keys.join(', ')}`]);
+            }
+            default:
+                return [];
+        }
+    }
+
     private nodeIssues(node: NodeModel): Issue[] {
         const missingFields = [
             ...missingNodeFields(node).filter((field) => field !== 'agent' || !this.hasMissingAgent(node)),
@@ -188,6 +216,7 @@ export class FlowIssuesService {
                 title,
             })),
             missingFields.length > 0 && { type: 'error', title: `Missing ${missingFields.join(', ')}` },
+            ...this.runErrors(node).map((title) => ({ type: 'error' as const, title })),
             node.type === NodeType.KEY_VALUE &&
                 !hasValidKeyValueEntries(node.data) && { type: 'error', title: 'Invalid keys or variable paths' },
             invalidExecutionTimeoutMessages([node], minTimeoutSeconds).length > 0 && {
