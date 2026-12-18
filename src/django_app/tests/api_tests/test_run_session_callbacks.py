@@ -123,13 +123,19 @@ def test_a_callback_without_a_strong_secret_is_refused(
 @pytest.mark.django_db
 @override_settings(SESSION_CALLBACK_ALLOWED_HOSTS=ALLOWED)
 def test_unreceived_publish_enqueues_error_callback(
-    api_client, env_api_key, default_org, redis_client_mock, session_data
+    api_client,
+    env_api_key,
+    default_org,
+    redis_client_mock,
+    session_data,
+    django_capture_on_commit_callbacks,
 ):
     redis_client_mock.publish.return_value = 0  # no crew instance received the session
     client = _system_client(api_client, env_api_key, default_org)
     payload = {**session_data, "callback_url": "http://chat/cb", "callback_secret": SECRET}
 
-    response = client.post(reverse("run-session"), payload, format="json")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = client.post(reverse("run-session"), payload, format="json")
 
     assert response.status_code == status.HTTP_201_CREATED, response.content
     callback = SessionCallback.objects.get(session_id=response.data["session_id"])
