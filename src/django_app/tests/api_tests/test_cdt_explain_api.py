@@ -19,6 +19,9 @@ from tables.models.graph_models import ClassificationDecisionTableNode
 from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.services.secrets import secret_service
 
+from rbac.models.enums import Permission, ResourceType
+
+from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import error_codes, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -381,3 +384,107 @@ def test_an_environment_reference_in_the_config_is_refused_without_calling_the_p
     assert error_codes(response.json()) == ["cdt_explain_llm_config_invalid"]
     assert "DATABASE_PASSWORD" not in error_text(response.json())
     completion.assert_not_called()
+
+
+# -- RBAC gates --------------------------------------------------------------
+# explain requires BOTH Flows:UPDATE and LLM_CONFIGS:READ. Flows:UPDATE matches the
+# write-level trust the view encodes by design — the action spends the org's LLM budget
+# and its output lands in the node (via the `explanations` PUT that follows). LLM_CONFIGS:READ
+# makes the caller able to see the config whose org key the call will spend. Either gate
+# missing is a 403 with no provider call; the two can be told apart by the message, which
+# the HasOrgPermission gate rewrites per resource ("… update flows.") while
+# assert_org_permission leaves generic.
+
+
+def _rbac_client(custom_role_member, org_client_as, acme, name, flows_perm, llm_configs_perm):
+    permissions = {}
+    if flows_perm:
+        permissions[ResourceType.FLOWS] = flows_perm
+    if llm_configs_perm:
+        permissions[ResourceType.LLM_CONFIGS] = llm_configs_perm
+    user = custom_role_member(acme, permissions, name)
+    return org_client_as(user, acme)
+
+
+@pytest.mark.django_db
+def test_explain_is_forbidden_without_flows_update_and_llm_configs_read(
+    custom_role_member, org_client_as, acme, cdt_node, config_without_key
+):
+    client = _rbac_client(
+        custom_role_member, org_client_as, acme, "flows-read-only",
+        flows_perm=Permission.READ, llm_configs_perm=None,
+    )
+    with mock.patch("litellm.acompletion", side_effect=_answering()) as acompletion:
+        response = client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert "update flows" in error_text(response.json())
+    acompletion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_explain_is_forbidden_with_flows_read_and_llm_configs_read_but_no_flows_update(
+    custom_role_member, org_client_as, acme, cdt_node, config_without_key
+):
+    client = _rbac_client(
+        custom_role_member, org_client_as, acme, "flows-read-llm-read",
+        flows_perm=Permission.READ, llm_configs_perm=Permission.READ,
+    )
+    with mock.patch("litellm.acompletion", side_effect=_answering()) as acompletion:
+        response = client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    # Flows gate is the one that refused — not LLM_CONFIGS — so the message names flows.
+    assert "update flows" in error_text(response.json())
+    acompletion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_explain_is_forbidden_with_flows_update_but_no_llm_configs_read(
+    custom_role_member, org_client_as, acme, cdt_node, config_without_key
+):
+    client = _rbac_client(
+        custom_role_member, org_client_as, acme, "flows-update-no-llm",
+        flows_perm=Permission.READ | Permission.UPDATE, llm_configs_perm=None,
+    )
+    with mock.patch("litellm.acompletion", side_effect=_answering()) as acompletion:
+        response = client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    # Flows gate passed; assert_org_permission on LLM_CONFIGS refused with the generic message.
+    assert error_text(response.json()) == "You do not have permission to perform this action."
+    acompletion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_explain_succeeds_with_flows_update_and_llm_configs_read(
+    custom_role_member, org_client_as, acme, cdt_node, config_without_key
+):
+    client = _rbac_client(
+        custom_role_member, org_client_as, acme, "flows-update-llm-read",
+        flows_perm=Permission.READ | Permission.UPDATE, llm_configs_perm=Permission.READ,
+    )
+    with mock.patch("litellm.acompletion", side_effect=_answering()):
+        response = client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    assert "explanations" in body and "failures" in body
+    assert [item["id"] for item in body["explanations"]] == [BLOCK_ID]
+
+
+@pytest.mark.django_db
+def test_explain_cross_org_llm_config_still_returns_404_with_both_permissions(
+    custom_role_member, org_client_as, acme, beta, cdt_node, openai_model
+):
+    beta_config = LLMConfig.objects.create(custom_name="beta-cfg", model=openai_model, org=beta)
+    client = _rbac_client(
+        custom_role_member, org_client_as, acme, "cross-org-both-perms",
+        flows_perm=Permission.READ | Permission.UPDATE, llm_configs_perm=Permission.READ,
+    )
+    with mock.patch("litellm.acompletion", side_effect=_answering()) as acompletion:
+        response = client.post(_url(cdt_node.id), _body(beta_config.id), format="json")
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    assert response.json()["errors"][0]["code"] == "cdt_explain_llm_config_not_found"
+    acompletion.assert_not_called()
