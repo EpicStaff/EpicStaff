@@ -1,0 +1,62 @@
+@use '../breadcrumb-bar' as breadcrumb;
+@use '../menu-panel' as menu;
+
+// Fills the page's content area as the page's own sidebar and body do on My Flows.
+:host {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+
+.templates-content {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.breadcrumb-bar {
+    @include breadcrumb.breadcrumb-bar();
+}
+
+.menu-trigger {
+    @include breadcrumb.menu-trigger();
+}
+
+.sort-menu {
+    @include menu.menu-panel();
+}
+
+.menu-item {
+    @include menu.menu-item();
+}
+
+// The page's list padding, and the width of My Flows' list.
+.templates-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 24px 2.5rem 2rem;
+
+    > * {
+        width: 100%;
+        max-width: 900px;
+        margin-inline: auto;
+        box-sizing: border-box;
+    }
+}
+
+.empty-message {
+    margin-top: 1rem;
+    margin-bottom: 0;
+    padding: 2rem;
+    text-align: center;
+    color: var(--color-text-secondary);
+    font-size: var(--text-h4-size);
+    font-weight: var(--text-h4-weight);
+    line-height: var(--text-h4-line-height);
+    background: var(--color-flow-card-bg);
+    border-radius: 10px;
+}

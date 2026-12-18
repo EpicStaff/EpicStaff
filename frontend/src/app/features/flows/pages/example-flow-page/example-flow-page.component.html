@@ -1,0 +1,200 @@
+<header class="header">
+    <a
+        class="back-link"
+        routerLink="/flows/templates"
+    >
+        <app-svg-icon
+            icon="arrow-left"
+            size="20px"
+        />
+        <span>Templates</span>
+    </a>
+    @if (shown(); as view) {
+        <span
+            class="slash"
+            aria-hidden="true"
+            >/</span
+        >
+        <h1
+            class="example-name"
+            appTooltipOnOverflow
+            [matTooltip]="view.example.name"
+        >
+            {{ view.example.name }}
+        </h1>
+        <span class="read-only-tag text-body-small">Read-only example</span>
+        <app-button
+            class="save-button"
+            [disabled]="saveRefusal() !== null"
+            [tooltip]="saveRefusal() ?? ''"
+            (click)="onSaveAsFlow()"
+        >
+            Save as flow
+        </app-button>
+    }
+</header>
+
+<div class="body">
+    @if (detail.isLoading()) {
+        <app-spinner
+            text="Loading example…"
+            [isOverlay]="false"
+        ></app-spinner>
+    } @else if (isRemoved()) {
+        <div class="state">
+            <span>This example is no longer available.</span>
+            <a routerLink="/flows/templates">Back to Templates</a>
+        </div>
+    } @else if (hasFailed()) {
+        <div class="state state--warning">
+            <app-svg-icon
+                icon="alert-circle"
+                size="1.25rem"
+            ></app-svg-icon>
+            <span>This example could not be displayed.</span>
+        </div>
+    } @else if (shown(); as view) {
+        <!-- A side panel like the desks rail: resized and collapsed from its right edge, a narrow rail when collapsed. -->
+        @if (agentCards().length > 0) {
+            <div
+                #agentsColumn
+                class="agents-column"
+                [class.agents-column--collapsed]="isAgentsPanelCollapsed()"
+                [style.width.px]="agentsPanelWidth()"
+            >
+                <aside
+                    class="agents-panel"
+                    aria-labelledby="example-agents-title"
+                >
+                    <header class="agents-panel__header">
+                        <!-- Hidden, not removed, while collapsed: it still names the panel. -->
+                        <h2
+                            id="example-agents-title"
+                            class="agents-panel__title text-body-medium"
+                            [class.visually-hidden]="isAgentsPanelCollapsed()"
+                        >
+                            Agents in this example
+                        </h2>
+                        <button
+                            type="button"
+                            class="agents-panel__toggle"
+                            matTooltipPosition="right"
+                            [attr.aria-label]="agentsPanelToggleLabel()"
+                            [matTooltip]="agentsPanelToggleLabel()"
+                            (click)="toggleAgentsPanel()"
+                        >
+                            <app-svg-icon
+                                icon="expand-sidebar"
+                                size="12px"
+                            />
+                        </button>
+                    </header>
+                    @if (!isAgentsPanelCollapsed()) {
+                        <p class="agents-panel__note text-body-small">
+                            When you save the example, these agents are added to your organization.
+                        </p>
+                        @for (card of agentCards(); track card.agent.key; let agentIndex = $index) {
+                            <section
+                                class="agent"
+                                (mouseenter)="hoveredCard.set(card)"
+                                (mouseleave)="hoveredCard.set(null)"
+                                (focusin)="focusedCard.set(card)"
+                                (focusout)="focusedCard.set(null)"
+                            >
+                                <h3 class="agent__name text-body-medium">{{ card.agent.name }}</h3>
+                                @if (card.agent.description) {
+                                    <p class="agent__description text-body-small">{{ card.agent.description }}</p>
+                                }
+                                @if (card.summary) {
+                                    <p class="agent__summary text-body-small">{{ card.summary }}</p>
+                                }
+                                @if (card.usedIn.length > 0) {
+                                    <div class="agent__row">
+                                        <span class="agent__label text-body-small">Used in:</span>
+                                        <ul class="chips">
+                                            @for (node of card.usedIn; track node.nodeUuid) {
+                                                <li>
+                                                    <button
+                                                        type="button"
+                                                        class="chip chip--node text-body-small"
+                                                        matTooltip="Show on canvas"
+                                                        (click)="focusNode(node.nodeUuid)"
+                                                    >
+                                                        {{ node.label }}
+                                                    </button>
+                                                </li>
+                                            }
+                                        </ul>
+                                    </div>
+                                }
+                                @if (card.agent.tool_names.length > 0) {
+                                    <div class="agent__row">
+                                        <span class="agent__label text-body-small">Tools:</span>
+                                        <ul class="chips">
+                                            @for (toolName of card.agent.tool_names; track $index) {
+                                                <li class="chip text-body-small">{{ toolName }}</li>
+                                            }
+                                        </ul>
+                                    </div>
+                                }
+                                @if (card.agent.instructions.length > 0) {
+                                    <ul class="instructions">
+                                        @for (instruction of card.agent.instructions; track $index) {
+                                            @let instructionId =
+                                                'example-agent-' + agentIndex + '-instruction-' + $index;
+                                            @let isExpanded = expandedInstructionIds().has(instructionId);
+                                            <li class="instruction">
+                                                <button
+                                                    type="button"
+                                                    class="instruction__toggle text-body-small"
+                                                    [class.instruction__toggle--expanded]="isExpanded"
+                                                    [attr.aria-expanded]="isExpanded"
+                                                    [attr.aria-controls]="isExpanded ? instructionId : null"
+                                                    (click)="toggleInstruction(instructionId)"
+                                                >
+                                                    <app-svg-icon
+                                                        class="instruction__chevron"
+                                                        icon="chevron-right"
+                                                        size="1rem"
+                                                    />
+                                                    <span class="instruction__name">{{ instruction.name }}</span>
+                                                </button>
+                                                @if (isExpanded) {
+                                                    <markdown
+                                                        class="instruction__content markdown-content text-body-small"
+                                                        [id]="instructionId"
+                                                        [data]="instruction.content"
+                                                    />
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                            </section>
+                        }
+                    }
+                </aside>
+                <div
+                    class="resizable-sidebar-handle"
+                    sidebarAriaLabel="Resize agents panel"
+                    [appResizableSidebar]="agentsPanelWidthKey"
+                    [sidebarTarget]="agentsColumn"
+                    [sidebarMinWidth]="agentsPanelWidthOptions.minWidth"
+                    [sidebarMaxWidth]="agentsPanelWidthOptions.maxWidth"
+                    [sidebarCollapse]="agentsPanelWidthOptions.collapse"
+                ></div>
+            </div>
+        }
+        <app-flow-graph
+            [flowState]="view.flow"
+            (openShortcuts)="onToggleShortcuts($event)"
+        ></app-flow-graph>
+        <app-shortcuts-modal
+            heading="Command & Shortcuts"
+            icon="shortcut"
+            [open]="shortcutsPosition() !== null"
+            [pos]="shortcutsPosition()"
+            (closed)="shortcutsPosition.set(null)"
+        ></app-shortcuts-modal>
+    }
+</div>

@@ -1,0 +1,8 @@
+{
+  "labels": [
+    {"id": 1, "name": "Getting started", "color": "purple"}
+  ],
+  "examples": [
+    {"slug": "summarize-a-text", "file": "summarize-a-text.json", "label_ids": [1], "order": 1}
+  ]
+}

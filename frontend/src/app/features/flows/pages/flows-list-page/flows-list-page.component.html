@@ -24,17 +24,19 @@
                 }
 
                 <!-- Outside the select-mode branches: entering select mode must not recreate it (and close its menu). -->
-                <app-bulk-select-dropdown
-                    *appHasPermission="[ResourceCode.Flows, [ActionCode.Delete, ActionCode.Export]]"
-                    appearance="outline"
-                    [selectMode]="selectMode()"
-                    [selectedCount]="selectedFlowIds().length"
-                    [allSelected]="isAllSelected()"
-                    [disabled]="isDeleting()"
-                    (selectModeEntered)="onSelectClick()"
-                    (selectAllToggled)="selectAllFlows()"
-                    (cleared)="cancelSelection()"
-                />
+                @if (!isTemplatesTab()) {
+                    <app-bulk-select-dropdown
+                        *appHasPermission="[ResourceCode.Flows, [ActionCode.Delete, ActionCode.Export]]"
+                        appearance="outline"
+                        [selectMode]="selectMode()"
+                        [selectedCount]="selectedFlowIds().length"
+                        [allSelected]="isAllSelected()"
+                        [disabled]="isDeleting()"
+                        (selectModeEntered)="onSelectClick()"
+                        (selectAllToggled)="selectAllFlows()"
+                        (cleared)="cancelSelection()"
+                    />
+                }
 
                 @if (!selectMode()) {
                     <ng-container *appHasPermission="[ResourceCode.Flows, ActionCode.Create]">
@@ -95,7 +97,7 @@
                             {{ exportSelectedLabel() }}
                         </app-button>
                     </ng-container>
-                } @else {
+                } @else if (!isTemplatesTab()) {
                     <div
                         *appHasPermission="[ResourceCode.Flows, ActionCode.Export]"
                         class="export-group"
@@ -178,7 +180,8 @@
         </nav>
     </div>
     <section class="body">
-        @if (showSidebar()) {
+        <!-- The Templates tab draws its own read-only sidebar and bar over the catalog's labels. -->
+        @if (showSidebar() && !isTemplatesTab()) {
             <app-label-sidebar
                 [storageKey]="'flows'"
                 [allItemsLabel]="'All Flows'"
@@ -190,137 +193,142 @@
             ></app-label-sidebar>
         }
         <div class="body-content">
-            <div class="breadcrumb-bar">
-                <button
-                    type="button"
-                    class="expand-sidebar-btn"
-                    (click)="toggleSidebar()"
-                    [class.active]="showSidebar()"
-                    [attr.aria-label]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
-                    [attr.aria-expanded]="showSidebar()"
-                    [matTooltip]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
-                    matTooltipPosition="right"
-                >
-                    <app-svg-icon
-                        icon="expand-sidebar"
-                        size="0.85rem"
-                    />
-                </button>
-                <div class="breadcrumb-path">
+            @if (!isTemplatesTab()) {
+                <div class="breadcrumb-bar">
                     <button
                         type="button"
-                        class="breadcrumb-home"
-                        (click)="selectAllLabels()"
-                        aria-label="All Flows"
-                        matTooltip="All Flows"
+                        class="expand-sidebar-btn"
+                        (click)="toggleSidebar()"
+                        [class.active]="showSidebar()"
+                        [attr.aria-label]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
+                        [attr.aria-expanded]="showSidebar()"
+                        [matTooltip]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
                         matTooltipPosition="right"
                     >
                         <app-svg-icon
-                            icon="home"
-                            size="1rem"
+                            icon="expand-sidebar"
+                            size="0.85rem"
                         />
                     </button>
-                    @if (activeLabelFilterDisplay() !== 'all') {
-                        <span class="breadcrumb-sep">/</span>
-                        <span class="breadcrumb-label">{{ activeLabelFilterDisplay() }}</span>
-                    }
-                </div>
-
-                <div class="breadcrumb-actions">
-                    <!-- Two buttons drawn as one: the clear button cannot sit inside the toggle. -->
-                    <div
-                        class="menu-trigger filter-trigger"
-                        [class.active]="showFilterSidebar() || activeFilterCount() > 0"
-                    >
+                    <div class="breadcrumb-path">
                         <button
-                            #filterToggle
                             type="button"
-                            class="filter-trigger__toggle"
-                            data-test="flows-filter-toggle-button"
-                            [attr.aria-expanded]="showFilterSidebar()"
-                            (click)="toggleFilterSidebar()"
+                            class="breadcrumb-home"
+                            (click)="selectAllLabels()"
+                            aria-label="All Flows"
+                            matTooltip="All Flows"
+                            matTooltipPosition="right"
                         >
                             <app-svg-icon
-                                icon="filter-outline"
-                                size="0.875rem"
+                                icon="home"
+                                size="1rem"
                             />
-                            <span>
-                                Filter
-                                @if (activeFilterCount() > 0) {
-                                    <span class="filter-count">({{ activeFilterCount() }})</span>
-                                }
-                            </span>
                         </button>
-                        @if (activeFilterCount() > 0) {
-                            <button
-                                type="button"
-                                class="filter-clear-inline"
-                                data-test="flows-filter-clear-button"
-                                aria-label="Clear all filters"
-                                matTooltip="Clear all filters"
-                                (click)="clearAllFilters(); filterToggle.focus()"
-                            >
-                                <app-svg-icon
-                                    icon="x"
-                                    size="0.875rem"
-                                />
-                            </button>
+                        @if (activeLabelFilterDisplay() !== 'all') {
+                            <span class="breadcrumb-sep">/</span>
+                            <span class="breadcrumb-label">{{ activeLabelFilterDisplay() }}</span>
                         }
                     </div>
 
-                    <button
-                        #sortTrigger="cdkOverlayOrigin"
-                        cdkOverlayOrigin
-                        type="button"
-                        class="menu-trigger"
-                        [class.active]="sortMenuOpen() || activeSort() !== 'default'"
-                        aria-haspopup="menu"
-                        [attr.aria-expanded]="sortMenuOpen()"
-                        (click)="toggleSortMenu()"
-                    >
-                        <app-svg-icon
-                            icon="arrow-up-down"
-                            size="0.875rem"
-                        />
-                        <span>{{ sortTriggerLabel() }}</span>
-                        <app-svg-icon
-                            icon="chevron-down"
-                            size="0.875rem"
-                            class="menu-chevron"
-                            [class.open]="sortMenuOpen()"
-                        />
-                    </button>
-                    <!-- Escape detaches the overlay, which closes the menu; its focus trap returns the focus here. -->
-                    <ng-template
-                        cdkConnectedOverlay
-                        [cdkConnectedOverlayOrigin]="sortTrigger"
-                        [cdkConnectedOverlayOpen]="sortMenuOpen()"
-                        [cdkConnectedOverlayHasBackdrop]="true"
-                        cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
-                        [cdkConnectedOverlayOffsetY]="6"
-                        [cdkConnectedOverlayPositions]="[
-                            {
-                                originX: 'end',
-                                originY: 'bottom',
-                                overlayX: 'end',
-                                overlayY: 'top',
-                            },
-                        ]"
-                        (backdropClick)="closeSortMenu()"
-                        (detach)="closeSortMenu()"
-                    >
-                        <app-flows-sort-menu
-                            [activeSort]="activeSort()"
-                            (sortSelected)="onSortMenuAction($event)"
-                        />
-                    </ng-template>
+                    <div class="breadcrumb-actions">
+                        <!-- Two buttons drawn as one: the clear button cannot sit inside the toggle. -->
+                        <div
+                            class="menu-trigger filter-trigger"
+                            [class.active]="showFilterSidebar() || activeFilterCount() > 0"
+                        >
+                            <button
+                                #filterToggle
+                                type="button"
+                                class="filter-trigger__toggle"
+                                data-test="flows-filter-toggle-button"
+                                [attr.aria-expanded]="showFilterSidebar()"
+                                (click)="toggleFilterSidebar()"
+                            >
+                                <app-svg-icon
+                                    icon="filter-outline"
+                                    size="0.875rem"
+                                />
+                                <span>
+                                    Filter
+                                    @if (activeFilterCount() > 0) {
+                                        <span class="filter-count">({{ activeFilterCount() }})</span>
+                                    }
+                                </span>
+                            </button>
+                            @if (activeFilterCount() > 0) {
+                                <button
+                                    type="button"
+                                    class="filter-clear-inline"
+                                    data-test="flows-filter-clear-button"
+                                    aria-label="Clear all filters"
+                                    matTooltip="Clear all filters"
+                                    (click)="clearAllFilters(); filterToggle.focus()"
+                                >
+                                    <app-svg-icon
+                                        icon="x"
+                                        size="0.875rem"
+                                    />
+                                </button>
+                            }
+                        </div>
+
+                        <button
+                            #sortTrigger="cdkOverlayOrigin"
+                            cdkOverlayOrigin
+                            type="button"
+                            class="menu-trigger"
+                            [class.active]="sortMenuOpen() || activeSort() !== 'default'"
+                            aria-haspopup="menu"
+                            [attr.aria-expanded]="sortMenuOpen()"
+                            (click)="toggleSortMenu()"
+                        >
+                            <app-svg-icon
+                                icon="arrow-up-down"
+                                size="0.875rem"
+                            />
+                            <span>{{ sortTriggerLabel() }}</span>
+                            <app-svg-icon
+                                icon="chevron-down"
+                                size="0.875rem"
+                                class="menu-chevron"
+                                [class.open]="sortMenuOpen()"
+                            />
+                        </button>
+                        <!-- Escape detaches the overlay, which closes the menu; its focus trap returns the focus here. -->
+                        <ng-template
+                            cdkConnectedOverlay
+                            [cdkConnectedOverlayOrigin]="sortTrigger"
+                            [cdkConnectedOverlayOpen]="sortMenuOpen()"
+                            [cdkConnectedOverlayHasBackdrop]="true"
+                            cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+                            [cdkConnectedOverlayOffsetY]="6"
+                            [cdkConnectedOverlayPositions]="[
+                                {
+                                    originX: 'end',
+                                    originY: 'bottom',
+                                    overlayX: 'end',
+                                    overlayY: 'top',
+                                },
+                            ]"
+                            (backdropClick)="closeSortMenu()"
+                            (detach)="closeSortMenu()"
+                        >
+                            <app-flows-sort-menu
+                                [activeSort]="activeSort()"
+                                (sortSelected)="onSortMenuAction($event)"
+                            />
+                        </ng-template>
+                    </div>
                 </div>
-            </div>
-            <div class="content-wrapper">
-                <router-outlet></router-outlet>
+            }
+            <div
+                class="content-wrapper"
+                [class.content-wrapper--bare]="isTemplatesTab()"
+            >
+                <router-outlet (activate)="onTabActivated()"></router-outlet>
             </div>
         </div>
-        @if (showFilterSidebar()) {
+        @if (showFilterSidebar() && !isTemplatesTab()) {
             <aside
                 #filterPanel
                 class="filter-panel"

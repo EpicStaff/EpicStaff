@@ -186,6 +186,8 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     public readonly filterState = this.flowStorageService.filter;
 
+    protected readonly isTemplatesTab = signal(false);
+
     // --- Filter sidebar & sort menu ---
     public showSidebar = signal<boolean>(true);
     public showFilterSidebar = signal<boolean>(false);
@@ -198,7 +200,8 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
         FILTER_PANEL_WIDTH_OPTIONS
     );
 
-    private readonly filterToggle = viewChild.required<ElementRef<HTMLButtonElement>>('filterToggle');
+    // Absent on the Templates tab, which has no Filter.
+    private readonly filterToggle = viewChild<ElementRef<HTMLButtonElement>>('filterToggle');
     private readonly filterSidebar = viewChild(FlowsFilterSidebarComponent);
     private readonly injector = inject(Injector);
 
@@ -357,6 +360,13 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
         this.flowStorageService.setSelectMode(false);
     }
 
+    public onTabActivated(): void {
+        const isTemplates = this.activatedRoute.firstChild?.routeConfig?.path === 'templates';
+        this.isTemplatesTab.set(isTemplates);
+        // Select mode would hide Import, Create flow and All sessions, which Templates keeps.
+        if (isTemplates) this.flowStorageService.setSelectMode(false);
+    }
+
     public onSearchTermChange(term: string): void {
         this.searchTerms.next(term);
     }
@@ -427,7 +437,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     public closeFilterSidebar(): void {
         this.showFilterSidebar.set(false);
-        this.filterToggle().nativeElement.focus();
+        this.filterToggle()?.nativeElement.focus();
     }
 
     /** Escape inside the filter panel closes only the panel; page-level Escape handlers never see it. */

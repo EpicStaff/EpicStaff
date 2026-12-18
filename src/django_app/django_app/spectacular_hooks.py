@@ -20,6 +20,8 @@ TAG_MAP = [
     ("api/graph-notes", "Flows"),
     ("api/flow-assistants", "Flows"),
     ("api/flow-filter-presets", "Flows"),
+    ("api/example-flows", "Flows"),
+    ("api/example-flow-labels", "Flows"),
     ("api/edges", "Flows"),
     ("api/pythonnodes", "Flow Nodes & Triggers"),
     ("api/startnodes", "Flow Nodes & Triggers"),

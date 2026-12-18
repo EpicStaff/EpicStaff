@@ -1,0 +1,93 @@
+:host {
+    display: block;
+}
+
+// Drawn as the flow card is, without its date, ID and menu.
+.example-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 16px 12px 24px;
+    background: var(--color-flow-card-bg);
+    border-radius: 10px;
+    box-shadow:
+        0px 6px 10px 0px var(--black-alpha-15),
+        0px 2px 3px 0px var(--black-alpha-30);
+    cursor: pointer;
+    width: 100%;
+    box-sizing: border-box;
+
+    // No semantic token for a card's hover yet; the flow card uses the same primitive.
+    &:is(:hover, :has(.example-name:focus-visible)) {
+        background: var(--graphite-690);
+    }
+
+    // The name button opens the example, so the card shows its keyboard focus.
+    &:has(.example-name:focus-visible) {
+        outline: 2px solid var(--accent-color);
+        outline-offset: 2px;
+    }
+}
+
+.card-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.example-name {
+    padding: 0;
+    border: none;
+    background: none;
+    text-align: left;
+    cursor: inherit;
+    font-size: var(--text-h4-size);
+    font-weight: var(--text-h4-weight);
+    line-height: var(--text-h4-line-height);
+    color: var(--color-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+
+    &:focus-visible {
+        outline: none;
+    }
+}
+
+.example-description {
+    margin: 0;
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+    color: var(--color-text-secondary);
+}
+
+.card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 28px;
+}
+
+.label-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+    align-items: center;
+}
+
+.label-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+    white-space: nowrap;
+}

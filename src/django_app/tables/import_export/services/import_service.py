@@ -43,6 +43,7 @@ class ImportService:
         effective_permissions=None,
         archive: ImportArchive | None = None,
         actor: Actor | None = None,
+        id_mapper: IDMapper | None = None,
         **strategy_kwargs,
     ):
         """Import `export_data` into `org_id`, `main_entity` being the file's main type.
@@ -62,12 +63,16 @@ class ImportService:
             actor: Who the records name. None names the caller of the request being
                 served; an import run outside a request (an import job) records
                 nothing unless it names one.
+            id_mapper: The map the import starts from; None starts an empty one. A file id
+                mapped in it resolves to the mapped row wherever the file references it.
+                Ids mapped here must have no entry in the file. Returned filled in.
         """
         if settings is None:
             settings = ImportSettings()
         mark_request_handled()
 
-        id_mapper = IDMapper()
+        if id_mapper is None:
+            id_mapper = IDMapper()
         denied_resources = set()
         assert_no_top_level_node_lists(export_data)
         export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)

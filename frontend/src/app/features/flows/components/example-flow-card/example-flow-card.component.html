@@ -1,0 +1,40 @@
+<div
+    class="example-card"
+    data-test="example-flow-card"
+    (click)="opened.emit()"
+>
+    <div class="card-info">
+        <!-- Opens the example, from the keyboard too; its click reaches the card's handler. -->
+        <button
+            type="button"
+            class="example-name"
+            appTooltipOnOverflow
+            [matTooltip]="example().name"
+        >
+            {{ example().name }}
+        </button>
+        <p class="example-description">{{ example().description }}</p>
+    </div>
+    <div class="card-footer">
+        <div class="label-chips">
+            @for (chip of labelChips(); track chip.id) {
+                <span
+                    class="label-chip"
+                    [style.background]="chip.background"
+                    [style.color]="chip.color"
+                    >{{ chip.name }}</span
+                >
+            }
+        </div>
+        <app-button
+            type="outline-primary"
+            mod="small"
+            data-test="example-flow-card-save-button"
+            [disabled]="saveRefusal() !== null"
+            [tooltip]="saveRefusal() ?? ''"
+            (click)="onSaveAsFlow($event)"
+        >
+            Save as flow
+        </app-button>
+    </div>
+</div>

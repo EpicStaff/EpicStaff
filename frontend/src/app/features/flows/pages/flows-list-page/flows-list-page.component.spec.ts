@@ -3,11 +3,11 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { Component, CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { ConfirmationDialogService, LabelSidebarComponent, SearchComponent } from '@shared/components';
 import { EXPORT_WARNING_DURATION_MS } from '@shared/constants';
-import { ExportOptions, LabelTreeNode, ListPreferences } from '@shared/models';
+import { ExportOptions, LabelDto, LabelTreeNode, ListPreferences } from '@shared/models';
 import { AppStorageService, ExportOptionsDialogService } from '@shared/services';
 import { EMPTY, Observable, of } from 'rxjs';
 
@@ -30,6 +30,8 @@ import { EMPTY_FLOWS_FILTER } from '../../models/flow-filter.model';
 import { FlowFilterPreset } from '../../models/flow-filter-preset.model';
 import { FlowsStorageService } from '../../services/flows-storage.service';
 import { LabelsStorageService } from '../../services/labels-storage.service';
+import { FlowTemplatesComponent } from './components/flow-templates/flow-templates.component';
+import { MyFlowsComponent } from './components/my-flows/my-flows.component';
 import { FlowsListPageComponent } from './flows-list-page.component';
 
 const INSPECT_URL = '/api/graphs/import/inspect/';
@@ -598,5 +600,119 @@ describe('FlowsListPageComponent list preferences', () => {
 
         httpMock.expectNone((request) => request.url === PRESETS_URL);
         expect(filterCount()).toBeNull();
+    });
+});
+
+describe('FlowsListPageComponent label sidebar per tab', () => {
+    const EXAMPLE_LABELS_URL = '/api/example-flow-labels/';
+    const EXAMPLE_LABELS = [
+        { id: 1, name: 'Getting started', color: 'purple', order: 0 },
+        { id: 2, name: 'Support', color: 'blue', order: 1 },
+    ];
+    const ORGANIZATION_LABELS: LabelDto[] = [
+        {
+            id: 31,
+            name: 'Billing',
+            parent: null,
+            full_path: 'Billing',
+            created_at: '2026-01-01T00:00:00Z',
+            metadata: {},
+        },
+    ];
+
+    let harness: RouterTestingHarness;
+
+    beforeEach(async () => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        localStorage.clear();
+        TestBed.configureTestingModule({
+            providers: [
+                provideRouter(
+                    [
+                        {
+                            path: 'flows',
+                            component: FlowsListPageComponent,
+                            children: [
+                                { path: 'my', component: MyFlowsComponent },
+                                { path: 'templates', component: FlowTemplatesComponent },
+                            ],
+                        },
+                    ],
+                    withComponentInputBinding()
+                ),
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: ActiveOrgService, useValue: { activeOrgId: () => ORGANIZATION_A.id } },
+                { provide: RecycleBinSettingsService, useValue: { retentionDays: signal(7) } },
+            ],
+        });
+        TestBed.overrideComponent(FlowsListPageComponent, {
+            remove: { imports: [ImportFlowOptionsPopoverComponent] },
+            add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+        });
+        // A user who may edit labels: only the tab decides whether the sidebar offers it.
+        TestBed.inject(PermissionsService).setActivePermissions({
+            org_id: ORGANIZATION_A.id,
+            is_superadmin: false,
+            role: null,
+            permissions: '*',
+        });
+        httpMock = TestBed.inject(HttpTestingController);
+        harness = await RouterTestingHarness.create();
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        localStorage.clear();
+    });
+
+    /** Answers what the page and its tab have asked for so far: an empty catalog with two labels, and the org's labels. */
+    function answerPendingRequests(): void {
+        const emptyPage = { count: 0, next: null, previous: null, results: [] };
+        const answers: Record<string, object> = {
+            '/api/example-flows/': [],
+            [EXAMPLE_LABELS_URL]: EXAMPLE_LABELS,
+            '/api/labels/': { ...emptyPage, count: 1, results: ORGANIZATION_LABELS },
+            '/api/graph-light/': emptyPage,
+        };
+        for (const request of httpMock.match((candidate) => candidate.url in answers)) {
+            if (!request.cancelled) request.flush(answers[request.request.url]);
+        }
+        harness.detectChanges();
+    }
+
+    function sidebarLabels(): string[] {
+        return Array.from(
+            harness.routeNativeElement!.querySelectorAll(
+                'app-label-sidebar [data-test="label-sidebar-item"] .label-name'
+            ),
+            (name) => name.textContent!.trim()
+        );
+    }
+
+    /** The sidebar's controls that add, rename or delete a label. */
+    function labelEditingControls(): Element[] {
+        return Array.from(
+            harness.routeNativeElement!.querySelectorAll(
+                'app-label-sidebar [data-test="label-sidebar-add-button"], app-label-sidebar .item-actions button'
+            )
+        );
+    }
+
+    it('lists the organization labels on My Flows, and the catalog labels read-only on Templates', async () => {
+        await harness.navigateByUrl('/flows/my');
+        await vi.waitFor(() => {
+            answerPendingRequests();
+            expect(sidebarLabels()).toEqual(['Billing']);
+        });
+        expect(labelEditingControls().length).toBeGreaterThan(0);
+
+        await harness.navigateByUrl('/flows/templates');
+        await vi.waitFor(() => {
+            answerPendingRequests();
+            expect(sidebarLabels()).toEqual(['Getting started', 'Support']);
+        });
+        expect(labelEditingControls()).toEqual([]);
     });
 });

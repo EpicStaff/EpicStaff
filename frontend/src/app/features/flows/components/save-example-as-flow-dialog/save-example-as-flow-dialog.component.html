@@ -1,0 +1,179 @@
+<div
+    class="dialog-container"
+    data-test="save-example-as-flow-dialog"
+    (appEnterSubmit)="save()"
+    [appEnterSubmitDisabled]="!canSave()"
+>
+    <div class="dialog-header">
+        <h2 class="dialog-title">Save as flow</h2>
+        <button
+            type="button"
+            class="close-button"
+            aria-label="Close"
+            matTooltip="Close"
+            matTooltipPosition="above"
+            [disabled]="isSaving()"
+            (click)="close()"
+        >
+            <app-svg-icon
+                icon="x"
+                size="14px"
+            />
+        </button>
+    </div>
+
+    @if (example(); as example) {
+        <p class="dialog-subtitle">
+            From the example <strong>{{ example.name }}</strong
+            >.
+            @if (organizationName(); as organization) {
+                The new flow is created in <strong>{{ organization }}</strong
+                >.
+            }
+        </p>
+    }
+
+    <app-error-banner [message]="banner()" />
+
+    <div class="dialog-content">
+        <div class="form-group">
+            <label for="save-example-name">Flow Name <span class="required">*</span></label>
+            <input
+                type="text"
+                id="save-example-name"
+                class="form-control"
+                autocomplete="off"
+                cdkFocusInitial
+                [formControl]="nameControl"
+            />
+            <app-validation-errors [control]="nameControl" />
+        </div>
+
+        <div class="form-group">
+            <label>Labels</label>
+            <app-label-dropdown
+                [selectedLabelIds]="labelIds()"
+                (selectionChange)="labelIds.set($event)"
+            />
+        </div>
+
+        @if (options(); as options) {
+            @if (llmSlots().length > 0) {
+                <div class="form-group">
+                    <label [id]="sharedPickerLabelId">
+                        AI model for all agents
+                        @if (isSharedChoiceRequired()) {
+                            <span class="required">*</span>
+                        }
+                    </label>
+                    <app-llm-model-selector
+                        [configIds]="options.llm_config_ids"
+                        [allowCreate]="false"
+                        [allowClear]="false"
+                        [defaultConfigOption]="sharedDefaultOption()"
+                        [ariaLabelledby]="sharedPickerLabelId"
+                        [ngModel]="sharedChoice()"
+                        (ngModelChange)="sharedChoice.set($event)"
+                    />
+                    @if (options.llm_config_ids.length === 0) {
+                        <app-hint-message tone="warning">
+                            No AI model ready to use in this organization.
+                            <a routerLink="/settings/ai-models">Open Settings</a>
+                        </app-hint-message>
+                    }
+
+                    <button
+                        type="button"
+                        class="link-button slots-toggle"
+                        [attr.aria-expanded]="showSlots()"
+                        (click)="showSlots.set(!showSlots())"
+                    >
+                        Choose per agent
+                    </button>
+                    @if (showSlots()) {
+                        <div class="slots">
+                            @for (row of slotRows(); track row.slot.key) {
+                                <div class="slot">
+                                    <div class="slot-header">
+                                        <span
+                                            class="slot-name"
+                                            [id]="'save-example-slot-' + $index"
+                                            >{{ row.slot.label }}</span
+                                        >
+                                        <span class="slot-kind">{{ row.kindLabel }}</span>
+                                        @if (row.choice !== null) {
+                                            <span class="slot-changed">
+                                                Changed ·
+                                                <button
+                                                    type="button"
+                                                    class="link-button"
+                                                    (click)="resetSlot(row.slot.key)"
+                                                >
+                                                    Reset
+                                                </button>
+                                            </span>
+                                        }
+                                    </div>
+                                    <app-llm-model-selector
+                                        placeholder="Same as all agents"
+                                        [configIds]="options.llm_config_ids"
+                                        [allowCreate]="false"
+                                        [defaultConfigOption]="row.defaultOption"
+                                        [ariaLabelledby]="'save-example-slot-' + $index"
+                                        [ngModel]="row.choice"
+                                        (ngModelChange)="setSlotChoice(row.slot.key, $event)"
+                                    />
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (knowledgeRows().length > 0) {
+                <h3 class="section-title">Knowledge</h3>
+                @for (row of knowledgeRows(); track row.slot.key) {
+                    <div class="form-group">
+                        <label [id]="'save-example-knowledge-' + $index">
+                            {{ row.slot.label }} <span class="rag-type">{{ row.ragLabel }}</span>
+                            <span class="required">*</span>
+                        </label>
+                        <app-select
+                            placeholder="Select a collection"
+                            [tooltip]="row.slot.label"
+                            [items]="row.items"
+                            [locked]="row.items.length === 0"
+                            [ariaLabelledby]="'save-example-knowledge-' + $index"
+                            [ngModel]="row.choice"
+                            (ngModelChange)="setKnowledgeChoice(row.slot.key, $event)"
+                        />
+                        @if (row.items.length === 0) {
+                            <app-hint-message tone="warning">
+                                No collection with a completed {{ row.ragLabel }}.
+                                <a routerLink="/storage/knowledge-sources">Open Knowledge</a>
+                            </app-hint-message>
+                        }
+                    </div>
+                }
+            }
+        }
+    </div>
+
+    <div class="dialog-footer">
+        <app-button
+            type="ghost"
+            [disabled]="isSaving()"
+            (click)="close()"
+        >
+            Cancel
+        </app-button>
+        <app-button
+            type="primary"
+            data-test="save-example-as-flow-submit-button"
+            [disabled]="!canSave()"
+            (click)="save()"
+        >
+            Save
+        </app-button>
+    </div>
+</div>
