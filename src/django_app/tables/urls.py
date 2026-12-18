@@ -9,6 +9,7 @@ from ai_models.views.model_view_sets import (
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from tables.views.example_flow_views import ExampleFlowLabelViewSet, ExampleFlowViewSet
 from tables.views.execution_timeout_limits_views import ExecutionTimeoutLimitsAPIView
 from tables.views.flow_assistant_views import (
     FlowAssistantAuditView,
@@ -127,6 +128,8 @@ collection_documents_viewset = CollectionDocumentsViewSet.as_view({"get": "list"
 
 # Graphs
 router.register(r"graphs", GraphViewSet, basename="graphs")
+router.register(r"example-flows", ExampleFlowViewSet, basename="example-flows")
+router.register(r"example-flow-labels", ExampleFlowLabelViewSet, basename="example-flow-labels")
 # DEPRECATED: crewnodes route is deprecated. Use agentnodes/tasknodes instead.
 router.register(r"pythonnodes", PythonNodeViewSet)
 router.register(r"file-extractor-nodes", FileExtractorNodeViewSet)
