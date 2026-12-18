@@ -88,7 +88,7 @@ def test_file_is_uploaded_downloaded_renamed_and_deleted(
 
     open_item_menu(page, new_name)
     page.get_by_test_id("storage-context-menu-delete").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(tree_item(page, new_name)).to_have_count(0)
     wait_for_names(user_client, folder, lambda names: new_name not in names, f"{new_name} to be deleted")
 

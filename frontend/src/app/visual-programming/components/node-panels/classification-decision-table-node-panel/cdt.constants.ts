@@ -52,9 +52,6 @@ export const CDT_NO_SYSTEM_ONE_CONFIG_LABEL = 'No configuration';
 
 // ── Route Code / Continue copy ────────────────────────────────────────────────
 
-/** Width of the "Enable Continue?" confirmation, from the design. */
-export const CDT_ENABLE_CONTINUE_DIALOG_WIDTH = '485px';
-
 /** Route Code cell tooltip and the Continue confirmation; see `cdt-route-continue.util.ts` for the rule. */
 export const CDT_ROUTE_CONTINUE_COPY = {
     routeCodeIgnored: 'Route code is ignored. To use it, turn off Continue and connect this output to a node.',

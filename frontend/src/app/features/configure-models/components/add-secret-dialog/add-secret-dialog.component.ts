@@ -10,11 +10,10 @@ import {
     ValidationErrors,
     Validators,
 } from '@angular/forms';
-import { MatTooltipModule } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
     CustomInputComponent,
+    DialogShellComponent,
     TextareaComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
@@ -51,8 +50,7 @@ export interface AddSecretDialogData {
         TextareaComponent,
         ButtonComponent,
         ValidationErrorsComponent,
-        AppSvgIconComponent,
-        MatTooltipModule,
+        DialogShellComponent,
         EnterSubmitDirective,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,

@@ -12,6 +12,16 @@ const BASE_DATA: ConfirmationDialogData = {
     type: 'danger',
 };
 
+/** jsdom has no ResizeObserver, which the dialog's buttons use to collapse their labels. */
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
+beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+afterEach(() => vi.unstubAllGlobals());
+
 let dialogRef: { close: ReturnType<typeof vi.fn>; keydownEvents: Subject<KeyboardEvent>; config: object };
 
 function render(data: ConfirmationDialogData): ComponentFixture<ConfirmationDialogComponent> {
@@ -64,15 +74,19 @@ describe('ConfirmationDialogComponent', () => {
         expect(query(fixture, '.breakdown-item-count')?.textContent?.trim()).toBe('4');
     });
 
-    it.each([
-        ['.cancel-button', { action: 'cancel' }],
-        ['app-icon-button.close-button', { action: 'close' }],
-    ])('answers without confirming from %s with %o', (selector, result) => {
+    it('answers "cancel" from its Cancel button', () => {
         const fixture = render(BASE_DATA);
 
-        query(fixture, selector)!.click();
+        query(fixture, '.cancel-button button')!.click();
 
-        expect(dialogRef.close).toHaveBeenCalledWith(result);
+        expect(dialogRef.close).toHaveBeenCalledWith({ action: 'cancel' });
+    });
+
+    it('leaves only Cancel when the caller cannot proceed', () => {
+        const fixture = render({ ...BASE_DATA, hideConfirm: true });
+
+        expect(query(fixture, '.confirm-button')).toBeNull();
+        expect(query(fixture, '.cancel-button')).not.toBeNull();
     });
 
     it.each<[ConfirmationDialogData['type'], number]>([
@@ -97,7 +111,12 @@ describe('ConfirmationDialogComponent', () => {
         }
 
         function confirmButton(fixture: ComponentFixture<ConfirmationDialogComponent>): HTMLButtonElement {
-            return query(fixture, '.confirm-button') as HTMLButtonElement;
+            return query(fixture, '.confirm-button button') as HTMLButtonElement;
+        }
+
+        /** A click on the host reaches the dialog even while the inner native button is disabled. */
+        function clickConfirmHost(fixture: ComponentFixture<ConfirmationDialogComponent>): void {
+            query(fixture, '.confirm-button')!.click();
         }
 
         it('confirms once the exact phrase is typed', () => {
@@ -119,7 +138,7 @@ describe('ConfirmationDialogComponent', () => {
             const fixture = render({ ...BASE_DATA, verification: { phrase: PHRASE } });
 
             typePhrase(fixture, typed);
-            confirmButton(fixture).click();
+            clickConfirmHost(fixture);
 
             expect(confirmButton(fixture).disabled).toBe(true);
             expect(dialogRef.close).not.toHaveBeenCalled();

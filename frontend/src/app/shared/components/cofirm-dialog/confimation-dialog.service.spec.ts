@@ -24,8 +24,7 @@ describe('ConfirmationDialogService', () => {
     it.each<[string, DialogResult | undefined, ConfirmationResult]>([
         ['confirmed', { action: 'confirm' }, true],
         ['cancelled', { action: 'cancel' }, false],
-        ['closed with its ×', { action: 'close' }, 'close'],
-        ['dismissed', undefined, 'close'],
+        ['dismissed with its ×, Esc or the backdrop', undefined, 'close'],
     ])('emits the answer of a dialog %s', (_case, result, expected) => {
         dialogResult = result;
         let answer: ConfirmationResult | undefined;

@@ -19,7 +19,7 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
         >
             <app-svg-icon
                 [icon]="icon"
-                [size]="iconSize"
+                [size]="resolvedIconSize"
             />
         </button>
     `,
@@ -61,6 +61,8 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
 export class IconButtonComponent {
     @Input() icon: string = '';
     @Input() size: string = '1.5rem';
+    /** Defaults to 60% of `size`. */
+    readonly iconSize = input<string>();
     readonly ariaLabel = input('');
     /** Shown on hover and keyboard focus; falls back to `ariaLabel`, so each one alone names the button. */
     readonly tooltip = input('');
@@ -69,7 +71,9 @@ export class IconButtonComponent {
 
     protected readonly tooltipText = computed(() => this.tooltip() || this.ariaLabel());
 
-    get iconSize(): string {
+    get resolvedIconSize(): string {
+        const iconSize = this.iconSize();
+        if (iconSize) return iconSize;
         const sizeValue = parseFloat(this.size);
         const unit = this.size.replace(/[\d.]/g, '');
         return `${sizeValue * 0.6}${unit}`;

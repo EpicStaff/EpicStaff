@@ -166,6 +166,6 @@ def test_flow_filter_preset_is_saved_applied_and_deleted(
     page.get_by_test_id("flows-filter-presets-tab").click()
     expect(preset_card).to_be_visible()
     preset_card.get_by_test_id("flows-preset-delete-button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(preset_card).to_have_count(0)
     editor_client.get(f"{FLOW_PRESETS_PATH}{preset['id']}/", expect=404)
