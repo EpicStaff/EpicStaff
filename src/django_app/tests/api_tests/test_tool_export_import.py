@@ -391,16 +391,29 @@ def test_builtin_roles_can_export_and_import_tools(request, builtin_role_client,
 
 
 @pytest.mark.django_db
-def test_mcptool_import_rejects_non_http_transport(client_a, mcp_tool_a, org_a):
+@pytest.mark.parametrize(
+    "transport",
+    [
+        "/tmp/a.py",
+        # A login in the server URL would be stored and exported in clear, so an
+        # import carrying one is refused like an API save, not stripped.
+        "https://alice@example.com/mcp",
+        "https://alice:url-pass-7531@example.com/mcp",
+    ],
+    ids=["non-http", "user-in-url", "user-and-password-in-url"],
+)
+def test_mcptool_import_rejects_an_invalid_transport(client_a, mcp_tool_a, org_a, transport):
     payload = TOOL_KINDS[1].export(client_a, mcp_tool_a).envelope
-    payload["MCPTool"][0]["transport"] = "/tmp/a.py"
+    payload["MCPTool"][0]["transport"] = transport
     tool_count_before_import = McpTool.objects.filter(org=org_a).count()
 
     resp = TOOL_KINDS[1].import_json(client_a, payload, import_labels="false")
 
     assert resp.status_code == 400, resp.data
     assert "transport" in error_text(resp.data)
+    assert "url-pass-7531" not in resp.content.decode()
     assert McpTool.objects.filter(org=org_a).count() == tool_count_before_import
+    assert not McpTool.all_objects.filter(transport__contains="@").exists()
 
 
 # ---- an imported python tool's description is cleaned like the API route cleans it ----
