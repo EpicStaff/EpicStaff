@@ -14,26 +14,31 @@ import pytest
 from app.emitters.base import Emitter
 from app.emitters.redis_batch import RedisStreamBatchEmitter
 from app.exceptions import AgentServiceError, InvalidOutputSchemaError
-from app.llm.client import LLMChunk
-from app.loop.agent_loop import AgentLoop
+from app.emitters.redis_tool_events import RedisStreamToolEventEmitter
+from app.llm.client import LLMChunk, ToolCallFragment
+from app.loop.agent_loop import AgentLoop, DefaultAgentLoop
 from app.loop.context import AgentContext
 from app.resources.resolver import ResolvedAgent
 from app.runners.deps import RunnerDependencies
 from app.runners.list_of_tasks import ListOfTasksRunner, format_context_preamble
 from app.tools.registry import ToolRegistry
+from app.tools.system_tools.structured_output import ANSWER_TOOL
 from app.llm.failure_kinds import LlmFailureKind
 from app.loop.result import LoopCallFailed, LoopResult
 from shared.models.agent_service import (
     AgentRequest,
     AgentSpec,
+    ContextAttachment,
     RunType,
     TokenUsage,
     ToolResult,
 )
 from shared.models.ai_providers import LLMConfigData, LLMData
 from tests.cancellation import never_cancelled
+from tests.loop.test_default_agent_loop import FakeLLMClient, RecordingStream, text_chunks
 from tests.log_capture import capture_logs_at, log_line_starting_with
 from tests.runners.test_single_task_runner import RaisingResolver
+from tests.secret_sealing import agent_cryptographer
 
 # ---------------------------------------------------------------------------
 # Fakes
@@ -622,3 +627,103 @@ async def test_task_failure_logs_the_exception_class_without_its_message():
     assert "task_a" in task_names_line
 
     assert str(emitter.errors[0]) == "task 'task_a' failed: llm_error"
+
+
+# ---------------------------------------------------------------------------
+# Tests: each task's prompt reaches the audit trail
+# ---------------------------------------------------------------------------
+
+
+ATTACHMENT_SECRET = "sk-kb-secret-1"
+ATTACHMENT_CONTENT = (
+    f"Refunds are accepted within 30 days.\nPortal login {ATTACHMENT_SECRET}, password=xyz"
+)
+
+
+class AttachmentResolver(FakeResolver):
+    """Resolves the agent with one knowledge attachment that carries a secret the run opened."""
+
+    async def resolve(self, agent, request, knowledge_sink=None, *, is_cancelled, register_secret):
+        resolved = await super().resolve(
+            agent, request, knowledge_sink, is_cancelled=is_cancelled, register_secret=register_secret
+        )
+        register_secret(ATTACHMENT_SECRET)
+        attachment = ContextAttachment(role="system", content=ATTACHMENT_CONTENT, source="kb://doc-1")
+        return ResolvedAgent(
+            agent_id=resolved.agent_id,
+            context=resolved.context,
+            tools=resolved.tools,
+            attachments=[attachment],
+        )
+
+
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {"answer": {"type": "string"}},
+    "required": ["answer"],
+}
+
+
+async def test_each_task_publishes_its_full_prompt_before_the_first_reply():
+    stream = RecordingStream()
+    emitter = RedisStreamToolEventEmitter(stream, "agent.results", "test-corr", result_stream_ttl_s=60)
+    llm = FakeLLMClient(
+        [
+            [
+                LLMChunk(
+                    tool_call_fragment=ToolCallFragment(
+                        id="call_1", name=ANSWER_TOOL, arguments_delta='{"answer": "30 days"}'
+                    )
+                ),
+                LLMChunk(finish_reason="tool_calls"),
+            ],
+            text_chunks("Dear customer, refunds take 30 days."),
+        ]
+    )
+    deps = RunnerDependencies(
+        resolver=AttachmentResolver(), loop=DefaultAgentLoop(llm, agent_cryptographer())
+    )
+    request = _request(
+        [
+            {"name": "policy", "instructions": "Find the refund window.", "output_schema": ANSWER_SCHEMA},
+            {"name": "reply", "instructions": "Write the customer a reply."},
+        ]
+    )
+
+    await ListOfTasksRunner(deps).execute(request, emitter, is_cancelled=never_cancelled)
+
+    audit = [
+        (fields["type"], json.loads(fields["payload"]))
+        for fields in stream.published
+        if fields["type"] in ("agent.llm_request", "agent.llm_reply")
+    ]
+    policy_events = [entry for entry in audit if entry[1]["task"] == {"name": "policy", "order": 0}]
+    reply_events = [entry for entry in audit if entry[1]["task"] == {"name": "reply", "order": 1}]
+    assert len(policy_events) + len(reply_events) == len(audit)
+
+    for events, task_prompt_parts in (
+        (policy_events, ["Find the refund window.", json.dumps(ANSWER_SCHEMA)]),
+        (reply_events, ["Write the customer a reply."]),
+    ):
+        first_type, first_request = events[0]
+        assert first_type == "agent.llm_request"
+        assert "agent.llm_reply" in [event_type for event_type, _ in events]
+        system, attachment, task_prompt = first_request["messages"][:3]
+        assert system["role"] == "system"
+        assert "Your name is researcher." in system["content"]
+        assert "You research topics thoroughly." in system["content"]
+        # The attachment is audited with its source, the opened secret and named credentials masked.
+        assert (attachment["role"], attachment["content"]) == (
+            "system",
+            "[context source: kb://doc-1]\n"
+            "Refunds are accepted within 30 days.\nPortal login [REDACTED], password=***",
+        )
+        assert task_prompt["role"] == "user"
+        for part in task_prompt_parts:
+            assert part in task_prompt["content"]
+
+    # The model is still given the attachment as it is.
+    assert llm.received_messages[0][1] == {
+        "role": "system",
+        "content": f"[context source: kb://doc-1]\n{ATTACHMENT_CONTENT}",
+    }

@@ -224,3 +224,47 @@ def test_realtime_chat_gets_one_payload_per_connection(
     )
 
     assert sorted(tool.data.name for tool in resolution.tools) == ["production_db", "staging_db"]
+
+
+def _realtime_tool_names(agent_definition, surface):
+    AgentDefaultSurface.objects.create(
+        agent_definition=agent_definition, surface=surface, place=SurfacePlace.REALTIME
+    )
+    resolution = RealtimeSurfaceService(converter_service=ConverterService()).resolve(
+        agent_definition
+    )
+    return sorted(tool.data.name for tool in resolution.tools)
+
+
+@pytest.mark.django_db
+def test_realtime_resolve_drops_a_python_tool_owned_by_another_org(
+    org, agent_definition, database_tool
+):
+    other_org = Organization.objects.create(name="connection-payload-other-org")
+    foreign_tool = PythonCodeTool.objects.create(
+        org=other_org,
+        built_in=False,
+        name="Foreign Tool",
+        description="Another org's tool.",
+        python_code=PythonCode.objects.create(code="def main(**kw): return kw"),
+    )
+    surface = Surface.objects.create(org=org, name="connection-payload-mixed-surface")
+    surface.python_tools.create(python_tool=database_tool, mode="allow", name="own_tool")
+    surface.python_tools.create(python_tool=foreign_tool, mode="allow", name="foreign_tool")
+
+    assert _realtime_tool_names(agent_definition, surface) == ["own_tool"]
+
+
+@pytest.mark.django_db
+def test_realtime_resolve_keeps_a_built_in_python_tool(org, agent_definition):
+    built_in_tool = PythonCodeTool.objects.create(
+        org=None,
+        built_in=True,
+        name="Built-in Tool",
+        description="Shared by every org.",
+        python_code=PythonCode.objects.create(code="def main(**kw): return kw"),
+    )
+    surface = Surface.objects.create(org=org, name="connection-payload-built-in-surface")
+    surface.python_tools.create(python_tool=built_in_tool, mode="allow", name="built_in_tool")
+
+    assert _realtime_tool_names(agent_definition, surface) == ["built_in_tool"]

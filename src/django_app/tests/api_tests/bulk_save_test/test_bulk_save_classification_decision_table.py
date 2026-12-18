@@ -563,3 +563,122 @@ def test_bulk_save_choosing_the_org_default_without_one_is_rejected(
     assert not ClassificationDecisionTableNode.objects.filter(graph=graph).exists()
     graph.refresh_from_db()
     assert graph.save_version == version_before
+
+
+# ---------------------------------------------------------------------------
+# Malformed sections are a 400 naming the section, never a 500
+# ---------------------------------------------------------------------------
+
+SECTION_ID = "5ec70000-0000-4000-8000-000000000001"
+SECTIONS_ATTR = "classification_decision_table_node_list.0.sections"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "sections, attr_suffix",
+    [
+        ([{"name": "s"}], ".0.id"),
+        ([{"id": "not-a-uuid", "name": "s"}], ".0.id"),
+        ([{"id": 7, "name": "s"}], ".0.id"),
+        (["s"], ".0"),
+        ([{"id": SECTION_ID, "name": None}], ".0.name"),
+        ([{"id": SECTION_ID, "name": "n" * 256}], ".0.name"),
+        ([{"id": SECTION_ID, "name": "s", "metadata": None}], ".0.metadata"),
+        ({"id": SECTION_ID, "name": "s"}, ""),
+        ([{"id": SECTION_ID, "name": "ok"}, {"name": "no id"}], ".1.id"),
+    ],
+    ids=[
+        "no-id",
+        "id-not-a-uuid",
+        "integer-id",
+        "string-section",
+        "null-name",
+        "name-too-long",
+        "null-metadata",
+        "sections-not-a-list",
+        "bad-section-after-a-good-one",
+    ],
+)
+def test_bulk_save_malformed_section_is_rejected_at_its_own_path(
+    auth_client, graph, sections, attr_suffix
+):
+    graph.refresh_from_db()
+    version_before = graph.save_version
+
+    resp = _bulk_save(
+        auth_client, graph, {**_make_cdt_node_payload(graph.id, "g"), "sections": sections}
+    )
+
+    assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.content
+    assert SECTIONS_ATTR + attr_suffix in details_by_attr(resp.json()), resp.json()
+    assert not ClassificationDecisionTableNode.objects.filter(graph=graph).exists()
+    assert not ClassificationConditionGroupSection.objects.exists()
+    graph.refresh_from_db()
+    assert graph.save_version == version_before
+
+
+@pytest.fixture
+def cdt_with_section(graph):
+    node = ClassificationDecisionTableNode.objects.create(graph=graph, node_name="cdt_sections")
+    section = ClassificationConditionGroupSection.objects.create(
+        id=SECTION_ID, classification_decision_table_node=node, name="before"
+    )
+    return node, section
+
+
+def _resave(client, graph, node, **fields):
+    return _bulk_save(
+        client, graph, {"id": node.id, "graph": graph.id, "node_name": node.node_name, **fields}
+    )
+
+
+@pytest.mark.django_db
+def test_bulk_save_resaving_existing_section_updates_it(auth_client, graph, cdt_with_section):
+    node, section = cdt_with_section
+
+    resp = _resave(
+        auth_client, graph, node, sections=[{"id": SECTION_ID, "name": "after", "metadata": {}}]
+    )
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    section.refresh_from_db()
+    assert section.name == "after"
+    assert node.sections.count() == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "fields, expected_count",
+    [({}, 1), ({"sections": []}, 0)],
+    ids=["omitted-keeps-sections", "empty-list-removes-them"],
+)
+def test_bulk_save_omitted_or_empty_sections(
+    auth_client, graph, cdt_with_section, fields, expected_count
+):
+    node, _ = cdt_with_section
+
+    resp = _resave(auth_client, graph, node, **fields)
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    assert node.sections.count() == expected_count
+
+
+@pytest.mark.django_db
+def test_bulk_save_uppercase_section_id_links_the_group(auth_client, graph):
+    upper_id = SECTION_ID.upper()
+
+    resp = _bulk_save(
+        auth_client,
+        graph,
+        {
+            **_make_cdt_node_payload(graph.id, "g"),
+            "sections": [{"id": upper_id, "name": "s"}],
+            "condition_groups": [{"group_name": "g", "order": 0, "section": upper_id}],
+        },
+    )
+
+    assert resp.status_code == status.HTTP_200_OK, resp.content
+    group = ClassificationConditionGroup.objects.get(
+        classification_decision_table_node__graph=graph
+    )
+    assert str(group.section_id) == SECTION_ID

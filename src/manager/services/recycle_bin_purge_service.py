@@ -18,7 +18,7 @@ class RecycleBinPurgeService:
     Manager has no ORM, object-storage or GraphRAG access, so it only adds a request
     to a Redis stream. One django_app consumer reads it through a consumer group and
     runs the purge, which makes the purge run once per deployment however many
-    django_app containers there are.
+    consumers read the stream.
     """
 
     def __init__(

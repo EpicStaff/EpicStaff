@@ -21,6 +21,7 @@ import pytest
 from fakeredis import FakeAsyncRedis
 
 from app.emitters.base import Emitter
+from app.emitters.redis_tool_events import RedisStreamToolEventEmitter
 from app.llm.client import LLMChunk, LLMClient, ToolCallFragment
 from app.loop.agent_loop import DefaultAgentLoop
 from app.loop.result import LoopResult
@@ -41,6 +42,7 @@ from shared.models.ai_providers import EmbedderConfigData, EmbedderData, LLMConf
 from shared.models.knowledge import NaiveRagSearchConfig
 from shared.redis_keys.session_token_usage import session_token_usage_key
 from tests.cancellation import never_cancelled
+from tests.loop.test_default_agent_loop import RecordingStream
 from tests.secret_sealing import agent_cryptographer
 
 ORG_ID = 7
@@ -144,7 +146,8 @@ async def _run(
     token_budget: int | None,
     output_schema: dict | None = None,
     knowledge_client: KnowledgeClient | None = None,
-) -> FinalResultEmitter:
+    emitter: Emitter | None = None,
+) -> Emitter:
     collections = [KNOWLEDGE_COLLECTION] if knowledge_client is not None else []
     agent = AgentSpec(
         id=1,
@@ -171,7 +174,7 @@ async def _run(
             loop=DefaultAgentLoop(llm, agent_cryptographer(), redis=redis),
         )
     )
-    emitter = FinalResultEmitter()
+    emitter = emitter or FinalResultEmitter()
 
     await runner.execute(request, emitter, is_cancelled=never_cancelled)
 
@@ -345,3 +348,25 @@ async def test_knowledge_search_refused_for_the_spend_limit_ends_the_run_without
     # Only the call that asked for the search: the refusal is not handed back to the model.
     assert llm.called_models == ["openai/fake-model"]
     assert [(body["org_id"], body["session_id"]) for body in search_requests] == [(ORG_ID, SESSION_ID)]
+
+
+@pytest.mark.parametrize(
+    "refuse",
+    [
+        pytest.param(_session_at_its_token_budget, id="token-budget"),
+        pytest.param(_organisation_at_its_yearly_limit, id="spend-limit"),
+    ],
+)
+async def test_a_refused_llm_call_puts_no_prompt_in_the_audit(redis, refuse):
+    token_budget = await refuse(redis)
+    llm = SnapshottingLLM(redis, [_final_answer(_usage(10, 5, 0, 0.001))] * 2)
+    stream = RecordingStream()
+    emitter = RedisStreamToolEventEmitter(stream, "agent.results", "test-corr", result_stream_ttl_s=60)
+
+    await _run(redis, llm, token_budget=token_budget, emitter=emitter)
+
+    # The prompt never reached the model, so the audit must not say it was sent.
+    assert llm.called_models == []
+    published_types = [fields["type"] for fields in stream.published]
+    assert "agent.llm_request" not in published_types
+    assert "agent.llm_reply" not in published_types

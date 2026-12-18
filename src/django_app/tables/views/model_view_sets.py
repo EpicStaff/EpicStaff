@@ -448,15 +448,21 @@ class PythonCodeToolViewSet(
     def perform_update(self, serializer):
         """Save the tool, unless new variables break connections the caller didn't confirm.
 
+        Only the active org's connections are checked and listed: a connection in
+        another org is never named to the caller. A built-in tool never gets here with
+        new variables, because `PythonCodeToolSerializer.validate` refuses that first.
+
         Raises:
             ToolUpdateBreaksConnectionsError: The new variables make a setting required
-                that some allowed connections don't set, and the request lacks
-                `?confirm_broken_connections=true`.
+                that some allowed connections in the active org don't set, and the
+                request lacks `?confirm_broken_connections=true`.
         """
         confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
         if "variables" in serializer.validated_data and confirmed != "true":
             broken = ToolConnectionImpactService.find_broken_connections(
-                serializer.instance, serializer.validated_data["variables"]
+                serializer.instance,
+                serializer.validated_data["variables"],
+                org_id=self.get_active_org_id(),
             )
             if broken:
                 raise ToolUpdateBreaksConnectionsError(broken)
@@ -1649,7 +1655,7 @@ class ClassificationDecisionTableNodeModelViewSet(
     rbac_action_map = {
         **FLOW_CONTENT_ACTION_MAP,
         "export_jobs": Permission.EXPORT,
-        "explain": Permission.READ,
+        "explain": Permission.UPDATE,
         "explanations": Permission.UPDATE,
     }
     org_filter_path = "graph__org_id"
@@ -1700,11 +1706,17 @@ class ClassificationDecisionTableNodeModelViewSet(
             "body, not the database, so unsaved panel edits are explained as shown."
         ),
     )
-    # Flows READ and no throttle, by design: the LLM spend of this action waits for the
+    # Flows UPDATE and no throttle, by design: the LLM spend of this action waits for the
     # org-wide LLM budget. See `FlowAssistantSendMessageView` in flow_assistant_views.py.
     @action(detail=True, methods=["post"], url_path="explain")
     @reads_only
     def explain(self, request, pk=None):
+        assert_org_permission(
+            user=request.user,
+            org_id=self.get_active_org_id(),
+            resource_type=ResourceType.LLM_CONFIGS,
+            action=Permission.READ,
+        )
         serializer = CdtExplainRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data

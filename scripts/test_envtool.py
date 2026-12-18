@@ -122,7 +122,7 @@ class UpdateEnvFileTest(unittest.TestCase):
         envtool.update_env_file(real_schema(), "prod", self.env_file, TODAY)
         values = envtool.read_env_values(self.env_file.read_text(encoding="utf-8"))
         self.assertEqual(values["CHAT_MEMORY"], "1536m")
-        self.assertEqual(values["DJANGO_MEMORY"], "4096m")
+        self.assertEqual(values["DJANGO_MEMORY"], "3584m")
 
     def test_existing_worker_memory_is_left_untouched_on_update(self):
         self.env_file.write_text("DJANGO_SGI_WORKERS=6\nDJANGO_MEMORY=2g\n", encoding="utf-8")
@@ -869,7 +869,7 @@ class SetupWizardTest(unittest.TestCase):
             changed,
             {
                 "DJANGO_SGI_WORKERS=3",
-                "DJANGO_MEMORY=2560m",
+                "DJANGO_MEMORY=2048m",
                 "SANDBOX_MAX_EXECUTION_TIMEOUT=5m",
                 "CREW_CODE_RESULT_TIMEOUT=15m",
             },
@@ -1073,7 +1073,7 @@ class SetupWizardTest(unittest.TestCase):
     def test_first_setup_writes_fitted_memory_and_the_note(self):
         self.cpu_count.return_value = 16
         values, output = self.run_setup("prod", DECLINE_ADVANCED_ANSWERS)
-        self.assertEqual(values["DJANGO_MEMORY"], "4096m")
+        self.assertEqual(values["DJANGO_MEMORY"], "3584m")
         self.assertEqual(values["CHAT_MEMORY"], "1536m")
         self.assertEqual(values["CREW_MEMORY"], "2048m")
         self.assertIn("Memory limits:", output)
@@ -1084,14 +1084,14 @@ class SetupWizardTest(unittest.TestCase):
         self.memory_mb.return_value = 6144
         values, output = self.run_setup("prod", NO_FEATURES_DECLINE_ADVANCED_ANSWERS)
         self.assertEqual(values["DJANGO_SGI_WORKERS"], "1")
-        self.assertEqual(values["DJANGO_MEMORY"], "1536m")
+        self.assertEqual(values["DJANGO_MEMORY"], "1024m")
         self.assertIn("using the Small server size", output)
         self.assertNotIn("Memory limits do not fit", output)
         self.env_file.unlink()
         self.memory_mb.return_value = 8192
         values, output = self.run_setup("prod", NO_FEATURES_DECLINE_ADVANCED_ANSWERS)
         self.assertEqual(values["DJANGO_SGI_WORKERS"], "3")
-        self.assertEqual(values["DJANGO_MEMORY"], "2560m")
+        self.assertEqual(values["DJANGO_MEMORY"], "2048m")
         self.assertNotIn("Memory limits do not fit", output)
 
     def test_first_setup_too_small_asks_and_no_asks_features_again(self):
@@ -1111,7 +1111,7 @@ class SetupWizardTest(unittest.TestCase):
         self.assertEqual(values["PLUGINS_ENABLED"], "false")
         self.assertEqual(values["COMPOSE_PROFILES"], "none")
         self.assertNotIn("PLUGINS_HOST_TEMPLATE={id}-app.example.com", self.env_file.read_text())
-        self.assertEqual(values["DJANGO_MEMORY"], "1536m")
+        self.assertEqual(values["DJANGO_MEMORY"], "1024m")
         final_screen = output.split("EpicStaff setup")[-1]
         self.assertIn("Memory limits:", final_screen)
         self.assertNotIn("ES_PLUGINS_MEMORY", final_screen)
@@ -1129,7 +1129,7 @@ class SetupWizardTest(unittest.TestCase):
         self.memory_mb.return_value = None
         values, output = self.run_setup("prod", DECLINE_ADVANCED_ANSWERS)
         self.assertEqual(values["CREW_MEMORY"], "2g")
-        self.assertEqual(values["DJANGO_MEMORY"], "1536m")  # still follows the Small size
+        self.assertEqual(values["DJANGO_MEMORY"], "1024m")  # still follows the Small size
         self.assertIn("Could not detect the memory", output)
 
     def test_first_setup_advanced_fits_at_the_chosen_size_without_asking(self):
@@ -1138,8 +1138,8 @@ class SetupWizardTest(unittest.TestCase):
         values, output = self.run_setup("prod", answers)
         self.assertNotIn("Memory limits of the containers?", output)
         self.assertIn("Memory limits:", output.split("EpicStaff setup")[-1])
-        self.assertEqual(values["DJANGO_MEMORY"], "1536m")
-        self.assertEqual(values["CREW_MEMORY"], "896m")
+        self.assertEqual(values["DJANGO_MEMORY"], "1024m")
+        self.assertEqual(values["CREW_MEMORY"], "832m")
 
     def test_first_setup_advanced_size_too_big_warns(self):
         self.memory_mb.return_value = 6144
@@ -1159,7 +1159,7 @@ class SetupWizardTest(unittest.TestCase):
                             COMPOSE_PROFILES="chat", CHAT_WORKERS="4", CHAT_MEMORY="1536m")  # fmt: skip
         # Tune: Small, keep code time, keep logging, keep memory.
         values, _ = self.run_setup("prod", ["2", "2", "1", "1", "2"])
-        self.assertEqual(values["DJANGO_MEMORY"], "1536m")
+        self.assertEqual(values["DJANGO_MEMORY"], "1024m")
         self.assertEqual(values["CHAT_MEMORY"], "768m")
         self.assertEqual(values["CREW_MEMORY"], "2g")
 
@@ -1169,7 +1169,7 @@ class SetupWizardTest(unittest.TestCase):
         original = set(self.env_file.read_text(encoding="utf-8").splitlines())
         _, output = self.run_setup("prod", ["2", "1", "1", "1", ""])
         changed = set(self.env_file.read_text(encoding="utf-8").splitlines()) - original
-        self.assertIn("CREW_MEMORY=1856m", changed)
+        self.assertIn("CREW_MEMORY=1664m", changed)
         self.assertEqual(
             {line.split("=")[0] for line in changed if not line.split("=")[0].endswith("_MEMORY")},
             set(),
@@ -1186,8 +1186,8 @@ class SetupWizardTest(unittest.TestCase):
         self.assertEqual(values["SESSION_AUDIT_TRAIL_ENABLED"], "false")
         self.assertEqual(values["COMPOSE_PROFILES"], "chat")
         self.assertEqual(values["CHAT_MEMORY"], "768m")
-        self.assertEqual(values["DJANGO_MEMORY"], "1536m")
-        self.assertEqual(values["CREW_MEMORY"], "640m")
+        self.assertEqual(values["DJANGO_MEMORY"], "1024m")
+        self.assertEqual(values["CREW_MEMORY"], "576m")
         self.assertIn("Memory limits:", output.split("EpicStaff setup")[-1])
 
     def test_change_features_fits_the_chat_and_auditor_services_it_turns_on(self):
@@ -1197,19 +1197,19 @@ class SetupWizardTest(unittest.TestCase):
         self.assertNotIn("Memory limits do not fit", output)
         self.assertEqual(values["COMPOSE_PROFILES"], "chat,auditor")
         self.assertEqual(values["CHAT_MEMORY"], "1024m")
-        self.assertEqual(values["OPENSEARCH_MEMORY"], "1664m")
+        self.assertEqual(values["OPENSEARCH_MEMORY"], "1536m")
 
     def test_tune_too_small_and_declined_asks_again_and_writes_only_the_new_answers(self):
         self.memory_mb.return_value = 6144
         # Tune: Large, five minutes, keep logging, fit memory, No; then Small and keep the rest.
         declined = ["2", "4", "2", "1", "", ""]
-        for memory_answer, crew_memory in (("2", "1g"), ("", "512m")):
+        for memory_answer, crew_memory in (("2", "1g"), ("", "384m")):
             with self.subTest(memory=memory_answer or "fit"):
                 self.prod_file_with(DJANGO_SGI_WORKERS="3", DJANGO_MEMORY="2560m", CREW_MEMORY="1g")
                 values, output = self.run_setup("prod", [*declined, "2", "1", "1", memory_answer])
                 self.assertIn("Memory limits do not fit", output)
                 self.assertEqual(values["DJANGO_SGI_WORKERS"], "1")
-                self.assertEqual(values["DJANGO_MEMORY"], "1536m")
+                self.assertEqual(values["DJANGO_MEMORY"], "1024m")
                 self.assertEqual(values["SANDBOX_MAX_EXECUTION_TIMEOUT"], "30m")
                 self.assertEqual(values["CREW_MEMORY"], crew_memory)
                 self.assertNotIn("Memory limits do not fit", output.split("EpicStaff setup")[-1])
@@ -1220,7 +1220,7 @@ class SetupWizardTest(unittest.TestCase):
         values, output = self.run_setup("prod", ["2", "4", "1", "1", "", "y"])
         self.assertIn("Memory limits do not fit", output)
         self.assertEqual(values["DJANGO_SGI_WORKERS"], "6")
-        self.assertEqual(values["DJANGO_MEMORY"], "4096m")
+        self.assertEqual(values["DJANGO_MEMORY"], "3584m")
 
     def test_change_features_that_change_nothing_keep_hand_edited_memory(self):
         self.memory_mb.return_value = 4096  # too small: a refit would warn
@@ -1305,10 +1305,9 @@ ALL_ON = {
 #   knowledge_new  15 (SQLAlchemy's default pool)
 #   manager        10 (src/manager/db/config.py: pool_size 5 + max_overflow 5)
 #   sandbox_new    10 (asyncpg's default pool, min = max = 10)
-#   django_app's background processes: 8 (listen_redis, cache_redis and run_recycle_bin_purge
-#   at a pool of at most 2 each in entrypoint.sh; send_session_callbacks keeps the web pool's
-#   minimum of 2 and queries from one thread)
-OTHER_CREWDB_CONNECTIONS = 15 + 15 + 10 + 10 + 8
+#   django_jobs    16 (eight background commands, each at a pool of at most 2 set in
+#                  docker-compose.yaml)
+OTHER_CREWDB_CONNECTIONS = 15 + 15 + 10 + 10 + 16
 # Postgres keeps superuser_reserved_connections (3 by default) of max_connections.
 POSTGRES_RESERVED_CONNECTIONS = 3
 
@@ -1516,14 +1515,14 @@ class MemoryFitTests(unittest.TestCase):
     def test_worker_memory_follows_the_worker_counts(self):
         self.assertEqual(
             envtool.worker_memory_values({"DJANGO_SGI_WORKERS": "6", "CHAT_WORKERS": "2"}),
-            {"DJANGO_MEMORY": "4096m", "CHAT_MEMORY": "1024m"},
+            {"DJANGO_MEMORY": "3584m", "CHAT_MEMORY": "1024m"},
         )
 
     def test_a_big_host_keeps_every_default(self):
         fit = envtool.fit_memory_limits(65536, [], {"DJANGO_SGI_WORKERS": "6"})
         self.assertTrue(fit.fits)
         self.assertEqual(fit.values["CREW_MEMORY"], "2048m")
-        self.assertEqual(fit.values["DJANGO_MEMORY"], "4096m")
+        self.assertEqual(fit.values["DJANGO_MEMORY"], "3584m")
         self.assertNotIn("OPENSEARCH_MEMORY", fit.values)  # auditor profile off
 
     def test_a_small_host_scales_down_but_never_below_a_floor(self):
@@ -1536,7 +1535,7 @@ class MemoryFitTests(unittest.TestCase):
             self.assertEqual(int(fit.values.get(limit.variable, "0m")[:-1]) % 64, 0)
 
     def test_a_6gb_host_fits_at_small_size(self):
-        # 6144 - 1024 reserve - 704 fixed - 1536 Django = 2880 left; floors need 2560.
+        # 6144 - 1024 reserve - 704 fixed - 1024 Django = 3392 left; floors need 3328.
         # realtime's fixed 256m counts only with its profile, off here.
         fit = envtool.fit_memory_limits(6144, [], {"DJANGO_SGI_WORKERS": "1"})
         self.assertTrue(fit.fits)
@@ -1546,10 +1545,10 @@ class MemoryFitTests(unittest.TestCase):
             for limit in envtool.MEMORY_LIMITS
             if limit.profile is None
         )
-        self.assertEqual(fit.total_mb - scaled, 704 + 1536)  # one-shot containers not counted
+        self.assertEqual(fit.total_mb - scaled, 704 + 1024)  # one-shot containers not counted
 
     def test_too_small_when_the_floors_do_not_fit(self):
-        # 6 GiB at Medium: 3 Django workers leave 1600 for floors that need 2560.
+        # 6 GiB at Medium: 3 Django workers leave 2368 for floors that need 3328.
         fit = envtool.fit_memory_limits(6144, [], {"DJANGO_SGI_WORKERS": "3"})
         self.assertFalse(fit.fits)
         self.assertEqual(fit.largest[0], "DJANGO_MEMORY")
@@ -1667,7 +1666,7 @@ class ComposeLimitTests(unittest.TestCase):
 
 class SizeWorkerMemoryFromTest(unittest.TestCase):
     ENV_TEXT = (
-        "DJANGO_SGI_WORKERS=1\nDJANGO_MEMORY=1536m  # sized for one worker\n"
+        "DJANGO_SGI_WORKERS=1\nDJANGO_MEMORY=1024m  # sized for one worker\n"
         "CHAT_WORKERS=1\nCHAT_MEMORY=768m\nCREW_MEMORY=2g\n"
     )
 
@@ -1686,7 +1685,7 @@ class SizeWorkerMemoryFromTest(unittest.TestCase):
         text = self.size("DJANGO_SGI_WORKERS=6\nCHAT_WORKERS=3\n")
         self.assertEqual(
             text,
-            "DJANGO_SGI_WORKERS=1\nDJANGO_MEMORY=4096m  # sized for one worker\n"
+            "DJANGO_SGI_WORKERS=1\nDJANGO_MEMORY=3584m  # sized for one worker\n"
             "CHAT_WORKERS=1\nCHAT_MEMORY=1280m\nCREW_MEMORY=2g\n",
         )
 
@@ -1697,7 +1696,7 @@ class SizeWorkerMemoryFromTest(unittest.TestCase):
     def test_without_worker_counts_in_the_override_the_env_file_counts_apply(self):
         self.ENV_TEXT = self.ENV_TEXT.replace("DJANGO_SGI_WORKERS=1", "DJANGO_SGI_WORKERS=2")
         text = self.size("INSTANCE_PREFIX=dev_\n")
-        self.assertIn("DJANGO_MEMORY=2048m  # sized for one worker\n", text)
+        self.assertIn("DJANGO_MEMORY=1536m  # sized for one worker\n", text)
         self.assertIn("CHAT_MEMORY=768m\n", text)
 
     def test_a_missing_override_file_exits_and_changes_nothing(self):

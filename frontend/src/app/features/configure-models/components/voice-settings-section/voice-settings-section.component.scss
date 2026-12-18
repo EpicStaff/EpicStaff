@@ -115,7 +115,7 @@
     &__action {
         width: 28px;
         height: 28px;
-        border-radius: 50%;
+        border-radius: var(--radius-sm);
         border: 1px solid var(--purple-alpha-40);
         background: transparent;
         color: var(--accent-color);
@@ -170,7 +170,6 @@
         font-size: 0.6875rem;
         color: var(--fog-alpha-45);
         text-transform: uppercase;
-        letter-spacing: 0.05em;
     }
 
     &__meta-value {
@@ -205,7 +204,6 @@
         font-size: 0.6875rem;
         color: var(--fog-alpha-45);
         text-transform: uppercase;
-        letter-spacing: 0.05em;
     }
 
     &__url-code {

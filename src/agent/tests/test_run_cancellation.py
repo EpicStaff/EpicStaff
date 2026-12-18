@@ -1,6 +1,8 @@
 """
 A run whose request key crew deleted (the user stopped the session) ends
 quietly: no further LLM or tool calls, nothing more published, message acked.
+A reply the model already returned is still published for the audit trail
+(it was produced and billed), but none of its tool calls run.
 """
 
 from __future__ import annotations
@@ -199,7 +201,14 @@ async def test_run_whose_request_key_stays_present_completes(monkeypatch):
     stream_client = await _run(monkeypatch, RunType.SINGLE_TASK, llm, sandbox, store)
 
     assert (llm.calls, sandbox.submitted) == (2, 1)
-    assert stream_client.published_types == ["agent.tool_call", "agent.tool_result", "agent.result"]
+    assert stream_client.published_types == [
+        "agent.llm_request",
+        "agent.llm_reply",
+        "agent.tool_call",
+        "agent.tool_result",
+        "agent.llm_reply",
+        "agent.result",
+    ]
     assert stream_client.acked == ["1-0"]
 
 
@@ -213,7 +222,12 @@ async def test_stop_during_a_tool_call_skips_the_next_llm_call_and_publishes_not
     stream_client = await _run(monkeypatch, RunType.SINGLE_TASK, llm, sandbox, store)
 
     assert (llm.calls, sandbox.submitted) == (1, 1)
-    assert stream_client.published_types == ["agent.tool_call", "agent.tool_result"]
+    assert stream_client.published_types == [
+        "agent.llm_request",
+        "agent.llm_reply",
+        "agent.tool_call",
+        "agent.tool_result",
+    ]
     assert stream_client.acked == ["1-0"]
 
 
@@ -225,7 +239,7 @@ async def test_stop_during_an_llm_call_runs_none_of_its_tool_calls(monkeypatch):
     stream_client = await _run(monkeypatch, RunType.SINGLE_TASK, llm, sandbox, store)
 
     assert (llm.calls, sandbox.submitted) == (1, 0)
-    assert stream_client.published_types == []
+    assert stream_client.published_types == ["agent.llm_request", "agent.llm_reply"]
     assert stream_client.acked == ["1-0"]
 
 
@@ -257,7 +271,12 @@ async def test_stop_before_the_failure_limit_summary_skips_that_llm_call(monkeyp
     stream_client = await _run(monkeypatch, RunType.SINGLE_TASK, llm, sandbox, store)
 
     assert (llm.calls, sandbox.submitted) == (1, 1)
-    assert stream_client.published_types == ["agent.tool_call", "agent.tool_result"]
+    assert stream_client.published_types == [
+        "agent.llm_request",
+        "agent.llm_reply",
+        "agent.tool_call",
+        "agent.tool_result",
+    ]
 
 
 class UnreachableExistsRedis(FakeKeyValueRedis):
