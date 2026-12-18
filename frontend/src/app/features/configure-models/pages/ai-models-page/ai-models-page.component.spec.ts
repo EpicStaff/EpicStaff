@@ -361,7 +361,7 @@ function decisionSection(fixture: ComponentFixture<AiModelsPageComponent>): HTML
         .closest<HTMLElement>('.library-section')!;
 }
 
-/** Per provider of the Decision models section, its cards as "config: model". */
+/** Per provider of the Decision section, its cards as "config: model". */
 function decisionCards(fixture: ComponentFixture<AiModelsPageComponent>): Record<string, string[]> {
     const text = (parent: Element, selector: string): string => parent.querySelector(selector)!.textContent!.trim();
     return Object.fromEntries(
@@ -386,7 +386,7 @@ function reviewedCards(fixture: ComponentFixture<AiModelsPageComponent>): { conf
 }
 
 describe('AiModelsPageComponent', () => {
-    it('names the section of decision configs "Decision models"', () => {
+    it('names the section of decision configs "Decision"', () => {
         const { fixture } = render([]);
 
         const titles = Array.from(
@@ -394,7 +394,7 @@ describe('AiModelsPageComponent', () => {
             (title) => title.textContent!.trim()
         );
 
-        expect(titles).toContain('Decision models');
+        expect(titles).toContain('Decision');
     });
 
     it('marks the decision model config that needs review with its reasons, and counts it in the section', () => {

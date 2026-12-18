@@ -76,7 +76,7 @@ import {
 } from '../../components/realtime-config-dialog/realtime-config-dialog.component';
 import { RealtimeConfig, RealtimeProvider } from '../../components/realtime-config-form/realtime-config-form.component';
 import { DEFAULT_LLMS_CARDS } from '../../constants/default-llms-cards.constant';
-import { AI_MODELS_SECTION_TITLES, DECISION_MODELS_LABEL } from '../../constants/llm-library-capabilities.constant';
+import { AI_MODELS_SECTION_TITLES } from '../../constants/llm-library-capabilities.constant';
 import {
     LibraryCard,
     LibraryLoadKey,
@@ -792,7 +792,7 @@ export class AiModelsPageComponent implements OnInit {
         sections.push(
             this.buildSection(
                 'decision',
-                DECISION_MODELS_LABEL,
+                AI_MODELS_SECTION_TITLES.decision,
                 decisionHasError ? [{ key: 'decision', title: 'Failed to load decision model configurations' }] : [],
                 decisionHasError ? [] : this.toDecisionGroups(this.searchedDecisionCards(query)),
                 cardsPerRow
@@ -853,7 +853,7 @@ export class AiModelsPageComponent implements OnInit {
                     !query ||
                     model.customName.toLowerCase().includes(query) ||
                     providerDisplayName(config.provider).toLowerCase().includes(query) ||
-                    DECISION_MODELS_LABEL.toLowerCase().includes(query)
+                    AI_MODELS_SECTION_TITLES.decision.toLowerCase().includes(query)
             );
     }
 
