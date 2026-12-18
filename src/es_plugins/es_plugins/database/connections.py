@@ -274,3 +274,40 @@ async def end_sessions(
         if not remaining or time.monotonic() >= deadline:
             return remaining
         await asyncio.sleep(_SESSION_POLL_SECONDS)
+
+
+async def sees_transaction_starts(admin: psycopg.AsyncConnection) -> bool:
+    """Whether `plugins_admin` sees when other roles' transactions started.
+
+    `pg_stat_activity` shows `xact_start` of another role's session only to a holder of
+    `pg_read_all_stats`, which `plugins_db`'s first start grants. A volume initialized before that
+    grant lacks it until an operator adds it by hand.
+    """
+    cursor = await admin.execute(
+        "SELECT pg_catalog.pg_has_role(current_user, 'pg_read_all_stats', 'USAGE')"
+    )
+    return bool((await cursor.fetchone())[0])
+
+
+async def end_long_transactions(
+    admin: psycopg.AsyncConnection, roles: Sequence[str], *, older_than_seconds: float
+) -> list[tuple[str, int, float]]:
+    """End every session of `roles` whose transaction has been open longer than the limit.
+
+    Returns `(role, pid, seconds open)` for each session it signalled; the session leaves the
+    server shortly after, not by the time this returns. It finds none unless
+    `sees_transaction_starts`. `plugins_admin` may end them through
+    `pg_signal_backend`. A session that switched to another role with `SET ROLE` still counts
+    under the role it logged in as, and none of the session's own settings
+    (`idle_in_transaction_session_timeout`, `transaction_timeout`) can keep it from being ended.
+    """
+    cursor = await admin.execute(
+        "SELECT usename, pid, "
+        "pg_catalog.date_part('epoch', pg_catalog.clock_timestamp() - xact_start), "
+        "pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity "
+        "WHERE usename = ANY(%s) "
+        "AND xact_start < pg_catalog.clock_timestamp() - pg_catalog.make_interval(secs => %s) "
+        "AND pid <> pg_catalog.pg_backend_pid()",
+        (list(roles), float(older_than_seconds)),
+    )
+    return [(row[0], row[1], float(row[2])) for row in await cursor.fetchall()]

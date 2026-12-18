@@ -40,10 +40,12 @@ package](../how-to/sign-and-package.md#keep-secrets-out-of-a-package)).
   environment, its own writable directory and its own runtime file, which no other plugin can read
   ([Runtime](../reference/runtime.md#other-plugins-on-the-same-node)).
 - **Some things are still visible.** Every plugin on the node can list the processes with their command lines, see the
-  listening ports and which plugins are installed, and connect to another plugin's port. So secrets never go on a
-  command line, and every request a backend serves must carry a gateway context or a hook call EpicStaff signed, which
-  no other plugin can forge; the Python SDK refuses everything else before it reaches the plugin's code
-  ([Runtime](../reference/runtime.md#other-plugins-on-the-same-node),
+  listening ports and which plugins are installed. So secrets never go on a command line
+  ([Runtime](../reference/runtime.md#other-plugins-on-the-same-node)).
+- **Plugin ports are reached only by the node and the gateway.** A plugin cannot connect to another plugin's port, or
+  its own. Every request a backend serves carries a gateway context or a hook call EpicStaff signed: that is how the
+  backend learns which organization and user the request is for, so the Python SDK refuses everything else before it
+  reaches the plugin's code ([Runtime](../reference/runtime.md#other-plugins-on-the-same-node),
   [Gateway context](../reference/gateway-context.md#verification)).
 - **Shared ports, watched.** The plugins share the node's ports. A plugin cannot bind one, its connections are capped,
   and the node stops a plugin that has a TCP socket listening on any port, holds a TCP connection on another plugin's
