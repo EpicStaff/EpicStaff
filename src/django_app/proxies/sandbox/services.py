@@ -459,17 +459,25 @@ class CustomLibraryService:
         *,
         org_id: int | None,
         created_by=None,
+        created_library_ids: list[str] | None = None,
     ) -> tuple[SandboxCustomLibraryBinding, dict]:
         """Create the library upstream from a wheel, then the binding that owns it.
 
         No name is ever passed: the sandbox reads it off the wheel's own filename, so
         the registered name and the distribution it serves can never come apart.
 
+        Args:
+            created_library_ids: Collects the sandbox id the moment the library exists
+                upstream, before the binding is written, so a caller that rolls back
+                can remove it even when the binding insert is what failed.
+
         Returns:
             The new binding and the library the sandbox stored.
         """
         with self.client_class() as client:
             library = client.create(file, scope=sandbox_scope(org_id))
+        if created_library_ids is not None:
+            created_library_ids.append(str(library["id"]))
 
         # TODO: bind the library and the binding in one transaction -- if this write
         # fails the upstream library is orphaned (compensation/atomic deferred).
@@ -517,6 +525,42 @@ class CustomLibraryService:
                 self.name(library), venvs.filter(pk__in=venv_ids)
             ),
         )
+
+    def bindings_by_name(self, org_id: int) -> dict[str, SandboxCustomLibraryBinding]:
+        """Every library of the organization, keyed by its canonical name.
+
+        A venv names a custom library rather than pointing at it, and a name is unique
+        only within one organization, so the lookup never leaves `org_id`.
+        """
+        bindings = SandboxCustomLibraryBinding.objects.filter(org_id=org_id)
+        _page, pairs = self.list_page(bindings)
+        return {
+            canonicalize_name(library["name"]): binding
+            for library, binding in pairs
+            if library.get("name")
+        }
+
+    def remove_upstream(self, library_ids: Iterable[str]) -> None:
+        """Delete libraries a caller created upstream, after that caller rolled back.
+
+        The rollback already took their bindings with it. Remove the venvs that
+        install them first: the sandbox refuses to delete a library a venv names.
+
+        Best effort by design: the caller has already failed and must be told about
+        that failure, not about a failed cleanup.
+        """
+        library_ids = list(library_ids)
+        if not library_ids:
+            return
+        with self.client_class() as client:
+            for library_id in library_ids:
+                try:
+                    client.remove(str(library_id))
+                except Exception:
+                    logger.exception(
+                        "Could not remove custom library {} created by work that rolled back",
+                        library_id,
+                    )
 
     def name(self, binding: SandboxCustomLibraryBinding) -> str | None:
         """The library's name as the sandbox stores it; None when it could not be asked."""

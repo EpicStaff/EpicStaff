@@ -17,7 +17,7 @@ def give_machines_the_file_access_they_had(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("tables", "0323_graph_storage_file_permission"),
+        ("tables", "0326_graph_storage_file_permission"),
         ("agents", "0025_remove_agentdefinition_prompt_caching_enabled"),
     ]
 

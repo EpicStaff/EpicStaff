@@ -71,10 +71,13 @@ jobs:
           filter fe_deps '^(frontend/package\.json$|frontend/package-lock\.json$|scripts/check-third-party-notices\.mjs$)'
 
           # pyproject.toml too: adding or removing one adds or removes a service.
-          filter be_deps '^(src/[^/]+/uv\.lock$|src/[^/]+/pyproject\.toml$|scripts/generate-python-notices\.py$)'
+          # The sandbox's requirements lockfiles: their wheels ship in its image,
+          # so the generator scans them as well (REQUIREMENTS_LOCKS).
+          filter be_deps '^(src/[^/]+/uv\.lock$|src/[^/]+/pyproject\.toml$|src/sandbox_new/system-venv-requirements/[^/]+\.txt$|src/sandbox_new/predefined-requirements\.txt$|scripts/generate-python-notices\.py$)'
 
           # A dependency change always rewrites the notices (the two jobs above
-          # fail when it does not), so the notices file stands in for every lockfile.
+          # fail when it does not), so the notices file stands in for every
+          # lockfile the notice generators read.
           filter licenses '^(THIRD-PARTY-NOTICES\.md$|scripts/(os-)?license-policy\.(json|mjs)$|scripts/check-(image-)?licenses(\.test)?\.mjs$|\.github/workflows/pr\.yml$)'
 
           # Wider than src/ and frontend/ on purpose: the compose matrix generator
@@ -455,8 +458,8 @@ jobs:
       - name: Built-in tool requirements match builtin_tools.in
         run: python scripts/collect_builtin_tool_requirements.py --check
 
-  # Backend half of the licence attribution guard: compares the uv.lock hashes
-  # stamped in the notices header, so it needs neither venvs nor network.
+  # Backend half of the licence attribution guard: compares the uv.lock and sandbox
+  # requirements-lockfile hashes stamped in the notices header, so it needs neither venvs nor network.
   check-backend-notices:
     needs: changes
     if: needs.changes.outputs.be_deps == 'true'

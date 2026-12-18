@@ -24,8 +24,9 @@ class AbstractUVProvider(abc.ABC):
         Args:
             venv_path: The venv to install into.
             libs: One requirement per entry, written as a package index would read it.
-            wheelhouse: A directory of wheels to resolve against as well as the package
-                index, for libraries this installation stores itself and no index has.
+            wheelhouse: A directory of wheels for libraries this installation stores
+                itself. A name found there is taken from there only, never from the
+                package index.
             offline: Resolve and install from `wheelhouse` alone, without the package
                 index or the network.
         """
@@ -46,8 +47,9 @@ class AbstractUVProvider(abc.ABC):
         Args:
             venv_path: The built venv whose interpreter the resolution is for.
             libs: One requirement per entry, written as a package index would read it.
-            wheelhouse: A directory of wheels to resolve against as well as the package
-                index, for libraries this installation stores itself.
+            wheelhouse: A directory of wheels for libraries this installation stores
+                itself. A name found there is taken from there only, never from the
+                package index.
         """
 
     @classmethod

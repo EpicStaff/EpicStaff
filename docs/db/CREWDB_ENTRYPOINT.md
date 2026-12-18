@@ -8,9 +8,9 @@ with a role of its own:
 
 | Service   | Role (env var)       | Access                                                      |
 |-----------|----------------------|-------------------------------------------------------------|
-| django_app | `DJANGO_DB_USER`    | Owns the objects in `public` and runs the migrations; `CREATE` on `public` and the database. Not a superuser, no `CREATEDB` |
+| django_app | `DJANGO_DB_USER`    | Owns the objects in `public` and runs the migrations; `CREATE` on `public` and the database. Not a superuser, no `CREATEDB`; `search_path` is `public` |
 | manager   | `MANAGER_DB_USER`    | The tables its retention, schedule and cleanup jobs touch   |
-| knowledge | `KNOWLEDGE_DB_USER`  | RAG configuration (read), indexing status (update), chunks and embeddings (read/write); also `CREATEDB` and `CREATE` on `public` and the database |
+| knowledge | `KNOWLEDGE_DB_USER`  | RAG configuration (read), indexing status (update), chunks and embeddings (read/write); no `CREATE` anywhere |
 | realtime  | `REALTIME_DB_USER`   | Realtime session items                                      |
 | sandbox   | `SANDBOX_DB_USER`    | Its own schema (`SANDBOX_DB_SCHEMA`), nothing in `public`   |
 
@@ -31,7 +31,9 @@ with `tuple concurrently updated`.
 that:
 
 1. Waits until the target database accepts connections.
-2. Creates the django role (`create_django_user`) and creates the `vector` extension:
+2. Creates the django role (`create_django_user`), pins its `search_path` to `public` (the
+   default, `"$user", public`, would search a schema named after the role first, so a table,
+   function or operator there would shadow django_app's), and creates the `vector` extension:
    pgvector is not a trusted extension, so the django role could not. Trusted ones such
    as `pg_trgm` its migrations create themselves. `DJANGO_DB_USER` must differ from `DB_USER`.
    Then runs `ALTER EXTENSION vector UPDATE`, which brings a database created by an older image
@@ -44,8 +46,12 @@ that:
    `REASSIGN OWNED BY <old> TO <new>; DROP ROLE <old>;` as `DB_USER` after crewdb created the new one.
 4. Creates each other role if missing (`create_<service>_user`): `USAGE ON SCHEMA public`, and
    `ALTER DEFAULT PRIVILEGES ... REVOKE ALL ON TABLES` so a new table grants it nothing. The
-   knowledge role also gets `CREATEDB` and `CREATE` on the schema and database; the sandbox
-   role owns its own schema and has it as its `search_path`.
+   knowledge service runs no DDL, so its role may create nothing: earlier releases gave it
+   `CREATEDB` and `CREATE` on `public` and the database, and crewdb revokes them and sets the
+   role to `NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS` on every start, so
+   `KNOWLEDGE_DB_USER` must differ from `DB_USER`. Objects it already created are left in
+   place (see [below](#objects-the-knowledge-role-owns)). The sandbox role owns its own schema
+   and has it as its `search_path`.
 5. Drops the legacy auto-grant event triggers (see below).
 6. Touches `/tmp/users_created`, which the healthcheck (`custom-docker-entrypoint.sh
    healthcheck-users`) requires together with `pg_isready`.
@@ -55,6 +61,35 @@ digits, `_`, `.`, `-`). Passwords are never spliced: psql reads them with `\gete
 `format()` quotes them. Every statement runs with `ON_ERROR_STOP=1`; any failure stops setup
 with `[setup] ERROR` in the log before the flag is written, so crewdb never reports healthy
 with a role missing.
+
+### Objects the knowledge role owns
+
+With `CREATE` rights the knowledge role could plant objects that other roles' sessions then run
+with their own rights: an operator or function in `public` whose argument types match a query's
+exactly (Postgres picks it over `pg_catalog`'s), a schema named after another role (first on the
+default `"$user", public` search path), or a database. Revoking the rights stops new objects but
+does not remove one that is already there, and crewdb neither drops nor reports them. The
+knowledge service never creates objects, so after upgrading a volume from an earlier release,
+treat anything the role owns as suspect.
+
+To list them, connect to the crew database as `DB_USER` and run:
+
+```sql
+SELECT dependency.dbid, database.datname,
+       pg_describe_object(dependency.classid, dependency.objid, dependency.objsubid) AS object
+FROM pg_shdepend dependency
+LEFT JOIN pg_database database ON database.oid = dependency.dbid
+WHERE dependency.refclassid = 'pg_authid'::regclass
+  AND dependency.refobjid = (SELECT oid FROM pg_roles WHERE rolname = '<knowledge>')
+  AND dependency.deptype = 'o';
+```
+
+`object` is only described for rows in the current database (or `dbid` 0, a cluster-wide object
+such as a database); for another database, connect to it and run the query there. After review,
+remove what you did not create: `DROP OPERATOR public.= (varchar, varchar) CASCADE;`,
+`DROP FUNCTION ... CASCADE;`, `DROP SCHEMA "<name>" CASCADE;`, `DROP DATABASE "<name>";`. If an
+object is legitimate, hand it over instead: `REASSIGN OWNED BY <knowledge> TO <django>;` (once in
+every database that has one).
 
 ### Legacy cleanup
 
@@ -144,3 +179,13 @@ becomes after `apply_service_grants` has succeeded.
 For a new restricted role, create it in `custom-docker-entrypoint.sh`, add a
 `ServiceRoleGrants` to `SERVICE_ROLE_GRANTS`, and pass its role name variable to django_app
 in `src/docker-compose.yaml`.
+
+## Checking the roles
+
+After changing `custom-docker-entrypoint.sh`, run `bash src/crewdb/tests/check_roles.sh`
+(needs Docker). It builds the crewdb image and checks what the service roles may do: the
+knowledge role can create no function, operator, schema or database and holds no superuser,
+CREATEDB, CREATEROLE, REPLICATION or BYPASSRLS; temporary tables and table grants still work;
+the django role's `search_path` is `public`; setup refuses a knowledge role named after the
+crewdb superuser; and a restart of a volume from an older release takes the knowledge role's
+rights back. No CI job runs it.

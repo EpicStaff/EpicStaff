@@ -36,7 +36,7 @@ from tables.import_export.archive import detect_file_kind
 from tables.import_export.enums import EntityType
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
 from tables.import_export.schemas import ImportSettings
-from tables.import_export.utils import flatten_error_detail
+from tables.import_export.utils import flatten_error_detail, raised_error_code
 from tables.models.user import User
 from tables.serializers.transfer_job_serializers import (
     AgentDefinitionImportJobQuerySerializer,
@@ -295,9 +295,5 @@ def _assert_zip(head: bytes, route: ImportJobRoute) -> None:
 
 def _rejection(error: ValidationError) -> ImportArchiveRejectedError:
     """The 400 for an archive the job would refuse, with the code the job would report."""
-    detail = error.detail
-    if isinstance(detail, dict) and "code" in detail:
-        return ImportArchiveRejectedError(
-            str(detail["code"]), flatten_error_detail(detail.get("detail", ""))
-        )
-    return ImportArchiveRejectedError("invalid_file", flatten_error_detail(detail))
+    code = raised_error_code(error.detail) or "invalid_file"
+    return ImportArchiveRejectedError(code, flatten_error_detail(error.detail))

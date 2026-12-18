@@ -36,8 +36,12 @@
     &__add-btn {
         display: inline-flex;
         cursor: pointer;
-        padding: 4px;
-        border-radius: 50%;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border-radius: var(--radius-sm);
         border: 1px solid var(--accent-color);
         background: transparent;
         color: var(--accent-color);

@@ -23,17 +23,12 @@ def _naive_rag_has_usable_index() -> Exists:
 
 
 def _graph_rag_has_usable_index() -> Q:
-    # The knowledge service sets `indexed_at` when a graph build finishes. A full rebuild
-    # of a graph RAG that has an index builds in its other storage slot and switches only
-    # on success, so a full rebuild that fails or is cancelled leaves the searched slot,
-    # and `indexed_at`, intact. An update run, which only adds new documents, writes into
-    # the searched slot itself. Two states still carry an `indexed_at` without a usable
-    # index:
-    # - processing: the run may be an update run; Django cannot tell which kind is going;
-    # - new: every indexed document was removed, but the graph built from them stays.
-    return Q(indexed_at__isnull=False) & ~Q(
-        rag_status__in=[GraphRag.GraphRagStatus.PROCESSING, GraphRag.GraphRagStatus.NEW]
-    )
+    # `processed_at` is stamped only when an indexing run finishes successfully, so a
+    # non-null value already means the RAG's searched slot holds an index a run can use.
+    # A failed or cancelled rebuild runs in the other slot and switches only on success,
+    # so the earlier stamp and index stay in place; an imported RAG arrives with the
+    # slot populated and the stamp set by the importer.
+    return Q(processed_at__isnull=False)
 
 
 # The one rule for "can a run search this RAG": it has an index to search. The status

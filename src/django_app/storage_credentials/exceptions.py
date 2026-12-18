@@ -83,8 +83,9 @@ class TemporaryCredentialIssueError(TemporaryCredentialError):
 
 class TemporaryCredentialRevokeError(TemporaryCredentialError):
     """Revoking a temporary service account failed. Callers should log this
-    at ERROR and move on (best-effort revoke). Best-effort cleanup of
-    orphaned accounts is provided by the manager's background cleanup job."""
+    at ERROR and move on (best-effort revoke). Nothing retries it: the backend ends the
+    account when it expires after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`, and the manager's
+    background cleanup job deletes leftover rows without calling the storage backend."""
 
     default_detail = (
         "We couldn't fully clean up temporary file storage access. This has been logged for review."

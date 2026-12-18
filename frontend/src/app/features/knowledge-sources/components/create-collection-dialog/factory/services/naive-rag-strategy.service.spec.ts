@@ -31,7 +31,6 @@ function buildConfig(id: number): NaiveRagDocumentConfig {
         status: 'completed',
         outdated_reasons: null,
         error_message: null,
-        failed_at: null,
         total_chunks: 1,
         total_embeddings: 1,
         created_at: '',

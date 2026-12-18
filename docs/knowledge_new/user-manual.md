@@ -316,7 +316,7 @@ Statuses appear on documents and on RAGs during and after indexing:
 | Status | Meaning |
 |---|---|
 | **`New`** | The RAG was just created; indexing has not run yet. |
-| **`Processing`** | Indexing is in progress (chunking + embeddings). Wait for it to finish. |
+| **`Processing`** | Indexing is in progress (chunking + embeddings). Wait for it to finish. If the service restarts meanwhile, the run ends as `Failed` (a document goes back to `New` or `Outdated`); start indexing again. |
 | **`Completed`** | Indexed successfully and ready for search. |
 | **`Outdated`** | The configuration changed after indexing (tooltip `Indexed config outdated`). A re-index is needed. |
 | **`Partial`** | Some documents were indexed, some were not. |

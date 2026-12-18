@@ -33,13 +33,13 @@ from django.db.migrations.executor import MigrationExecutor
 from rbac.models.enums import Permission
 
 DEVELOPER_STATE = [
-    ("tables", "0322_move_realtime_models_to_realtime_app"),
+    ("tables", "0325_merge_20261217_1043"),
     ("tables", "0308_storage_file_permission_indexes"),
 ]
 FLOW_FILES_MIGRATIONS = [
-    ("tables", "0323_graph_storage_file_permission"),
-    ("tables", "0324_flow_files_from_attachments"),
-    ("tables", "0325_remove_node_storage_grant_flags"),
+    ("tables", "0326_graph_storage_file_permission"),
+    ("tables", "0327_flow_files_from_attachments"),
+    ("tables", "0328_remove_node_storage_grant_flags"),
 ]
 CONVERSION = FLOW_FILES_MIGRATIONS[1]
 

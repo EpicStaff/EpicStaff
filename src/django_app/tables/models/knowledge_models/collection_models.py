@@ -53,7 +53,6 @@ class SourceCollection(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin, mo
         EMPTY = "empty"
         UPLOADING = "uploading"
         COMPLETED = "completed"
-        WARNING = "warning"
 
     class SourceCollectionOrigin(models.TextChoices):
         """

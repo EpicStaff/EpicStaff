@@ -1,6 +1,6 @@
 """Remove the Read / Write / Delete boxes of code nodes: their machines pick Flow files now.
 
-`0324_flow_files_from_attachments` turned the boxes into the flows' Flow files and the
+`0327_flow_files_from_attachments` turned the boxes into the flows' Flow files and the
 nodes' picks.
 """
 
@@ -20,7 +20,7 @@ _BOXES = [
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("tables", "0324_flow_files_from_attachments"),
+        ("tables", "0327_flow_files_from_attachments"),
     ]
 
     operations = [

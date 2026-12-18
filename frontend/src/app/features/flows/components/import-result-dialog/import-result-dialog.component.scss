@@ -104,7 +104,7 @@
             width: 40px;
             height: 40px;
             margin-left: 1rem;
-            border-radius: 50%;
+            border-radius: var(--radius-lg);
             border: 1px solid var(--accent-color);
             background: transparent;
             color: var(--accent-color);
@@ -119,8 +119,9 @@
         .dialog-title {
             flex: 1;
             margin: 0;
-            font-size: 1.5rem;
-            font-weight: 500;
+            font-size: var(--text-h3-size);
+            font-weight: var(--text-h3-weight);
+            line-height: var(--text-h3-line-height);
             color: var(--color-text-primary);
         }
 
@@ -207,7 +208,6 @@
                 font-size: 1.12rem;
                 font-weight: 500;
                 color: var(--color-text-primary);
-                letter-spacing: 0.5px;
                 flex: 1;
                 .summary-count {
                     font-weight: 500;
@@ -464,7 +464,6 @@
                 align-items: center;
                 gap: 0.5rem;
                 text-transform: uppercase;
-                letter-spacing: 0.4px;
 
                 .subgroup-count {
                     font-size: 0.8rem;
@@ -540,7 +539,6 @@
                 border-radius: 4px;
                 font-size: var(--text-body-small-size);
                 font-weight: var(--text-body-small-weight);
-                letter-spacing: 0.3px;
                 white-space: nowrap;
                 margin-right: calc(2rem + 1rem);
 

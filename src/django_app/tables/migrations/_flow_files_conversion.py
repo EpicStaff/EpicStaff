@@ -1,6 +1,6 @@
 """Turn flow attachments and node boxes into Flow files, picks and local surface rows.
 
-Used by migration 0324 with the historical models it is given. Nothing here imports app
+Used by migration 0327 with the historical models it is given. Nothing here imports app
 code, so later changes to the app cannot change what the migration does. No machine may
 lose a file action it had; where an exact conversion is hard, it gets more, and that is
 logged. Before the upgrade a flow has attached files and folders; each code slot (Python,

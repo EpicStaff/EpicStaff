@@ -1,9 +1,10 @@
+from django.conf import settings
 from django.db import transaction
 from django.db.models.signals import pre_delete
 from django.dispatch import receiver
 from loguru import logger
 
-from tables.models.session_models import Session
+from tables.models.session_models import Session, SessionPrincipal
 from tables.services.session_callbacks.service import TERMINAL_STATUSES
 from tables.services.session_manager_service import SessionManagerService
 
@@ -28,3 +29,16 @@ def session_pre_delete_handler(sender, instance, **kwargs):
         return
     logger.info(f"Triggered pre_delete signal for Session ID: {session_id}")
     transaction.on_commit(lambda: _stop_session_after_commit(session_id))
+
+
+@receiver(pre_delete, sender=settings.AUTH_USER_MODEL)
+def clear_deleted_user_email_from_session_principals(sender, instance, **kwargs):
+    """Clear the email copied onto the principals of the sessions a deleted user started.
+
+    The sessions are kept and their `user` link is set to NULL by the delete itself; the
+    email copy would otherwise outlive the account on the session and every subgraph or
+    child session its principal was copied to. Every principal kind that stores an email
+    stores the user with it, so filtering on the user covers them all. Runs inside the
+    deleting transaction, so a rolled-back deletion keeps the emails.
+    """
+    SessionPrincipal.objects.filter(user_id=instance.pk).update(email=None)

@@ -1,0 +1,64 @@
+@if (items().length) {
+    <button
+        #trigger="cdkOverlayOrigin"
+        cdkOverlayOrigin
+        type="button"
+        data-test="actions-menu-trigger"
+        aria-haspopup="menu"
+        [class.actions-menu__card-trigger]="kind() === 'card'"
+        [class.actions-menu__bulk-trigger]="kind() === 'bulk'"
+        [attr.aria-label]="kind() === 'card' ? 'Options' : null"
+        [matTooltip]="kind() === 'card' ? 'Options' : ''"
+        [attr.aria-expanded]="open()"
+        [class.active]="open()"
+        (click)="$event.stopPropagation(); toggle()"
+    >
+        @if (kind() === 'card') {
+            <app-svg-icon
+                icon="dots-vertical"
+                size="16px"
+            />
+        } @else {
+            <app-svg-icon
+                icon="bulk-menu"
+                size="0.875rem"
+            />
+            <span>Bulk Actions</span>
+            <app-svg-icon
+                icon="chevron-down"
+                size="0.875rem"
+                class="actions-menu__chevron"
+                [class.open]="open()"
+            />
+        }
+    </button>
+    <!-- Escape detaches the overlay, which closes the menu; its focus trap returns the focus to the button. -->
+    <ng-template
+        cdkConnectedOverlay
+        [cdkConnectedOverlayOrigin]="trigger"
+        [cdkConnectedOverlayOpen]="open()"
+        [cdkConnectedOverlayPositions]="positions"
+        (overlayOutsideClick)="close()"
+        (detach)="close()"
+    >
+        <div
+            class="actions-menu__panel"
+            role="menu"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
+            (click)="$event.stopPropagation()"
+        >
+            @for (item of items(); track item.value) {
+                <button
+                    type="button"
+                    class="actions-menu__item"
+                    role="menuitem"
+                    [attr.data-test]="'actions-menu-' + item.value"
+                    (click)="pick(item)"
+                >
+                    {{ item.label }}
+                </button>
+            }
+        </div>
+    </ng-template>
+}

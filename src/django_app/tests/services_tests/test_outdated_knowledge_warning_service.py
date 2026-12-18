@@ -97,7 +97,7 @@ def _naive_rag(
 def _graph_rag(
     collection, *, rag_status, embedder=None, outdated_reasons=None, indexed=False
 ) -> GraphRag:
-    """A graph RAG; `indexed` gives it the finished index (`indexed_at`) a run searches."""
+    """A graph RAG; `indexed` gives it the finished index (`processed_at`) a run searches."""
     rag_type = BaseRagType.objects.create(
         source_collection=collection, rag_type=BaseRagType.RagType.GRAPH
     )
@@ -196,10 +196,13 @@ _GRAPH_CASES = [
     ("outdated", True, OUTDATED_WARNING, None),
     ("failed", True, PREVIOUS_INDEX_WARNING, None),
     ("cancelled", True, PREVIOUS_INDEX_WARNING, None),
-    # A graph being indexed may be rewriting the slot it is searched in; a new one had all
-    # its indexed documents removed. Neither is searched, whatever its `indexed_at`.
-    ("processing", True, NOT_SEARCHED_WARNING, "it is being indexed"),
-    ("new", True, NOT_SEARCHED_WARNING, "it has no indexed documents"),
+    # A graph being re-indexed still serves the earlier index from its live slot while the
+    # rebuild writes into the other slot: the run searches it with the previous index.
+    ("processing", True, PREVIOUS_INDEX_WARNING, None),
+    # A graph marked NEW keeps its earlier `processed_at` and index (NEW means every
+    # indexed document was removed, not that the stored graph was cleared): the run
+    # searches the earlier index and there is nothing new to warn about.
+    ("new", True, None, None),
     ("processing", False, NOT_SEARCHED_WARNING, "it is being indexed"),
     ("failed", False, NOT_SEARCHED_WARNING, "its indexing failed"),
     ("cancelled", False, NOT_SEARCHED_WARNING, "its indexing was cancelled"),

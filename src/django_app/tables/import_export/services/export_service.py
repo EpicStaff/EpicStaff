@@ -7,6 +7,10 @@ from tables.import_export.enums import EntityType
 from tables.import_export.export_exclusions import ExcludedEntity, ExcludedEntityRecorder
 from tables.import_export.permissions import ExportAccessPolicy
 from tables.import_export.registry import EntityRegistry
+from tables.import_export.strategies.custom_library import (
+    assert_custom_libraries_readable,
+    trim_custom_library_versions,
+)
 
 
 @dataclass
@@ -42,6 +46,8 @@ class ExportService:
             collector.collect(entity_type, entity_id)
 
         data = collector.to_dict()
+        assert_custom_libraries_readable(data, policy)
+        trim_custom_library_versions(data)
         data[MAIN_ENTITY_KEY] = entity_type
         data["version"] = IMPORT_VERSION
         return ExportResult(data=data, excluded=collector.excluded)

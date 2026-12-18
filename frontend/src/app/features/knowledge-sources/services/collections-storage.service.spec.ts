@@ -102,7 +102,7 @@ describe('CollectionsStorageService.getRagModelNames', () => {
         status: 'completed',
         processing_document_ids: [],
         indexing_usage: {},
-        indexed_at: null,
+        processed_at: null,
     };
 
     function storageWith(collection: CreateCollectionDtoResponse): CollectionsStorageService {
@@ -121,5 +121,70 @@ describe('CollectionsStorageService.getRagModelNames', () => {
         const storage = storageWith({ ...CACHED, rag_configurations: [NAIVE, GRAPH] });
 
         expect(storage.getRagModelNames(collectionId, ragId, ragType)).toEqual(expected);
+    });
+});
+
+describe('CollectionsStorageService.isGraphRagIndexed', () => {
+    const TIMESTAMPS = { created_at: '2026-03-12T13:28:23Z', updated_at: '2026-03-12T13:28:23Z' };
+    const BASE_GRAPH: Omit<CollectionDetailsGraphRag, 'processed_at' | 'status'> = {
+        ...TIMESTAMPS,
+        embedder_id: '2',
+        embedder_name: 'Large embedder',
+        llm_name: 'GPT config',
+        is_ready_for_indexing: true,
+        message: null,
+        rag_id: 5,
+        rag_type: 'graph',
+        require_reindexing: false,
+        reindex_reason: {},
+        processing_document_ids: [],
+        indexing_usage: {},
+    };
+
+    function storageWithGraph(graph: CollectionDetailsGraphRag): CollectionsStorageService {
+        TestBed.configureTestingModule({ providers: [{ provide: CollectionsApiService, useValue: {} }] });
+        const storage = TestBed.inject(CollectionsStorageService);
+        storage.updateOrCreateCollectionInCache({ ...CACHED, rag_configurations: [graph] });
+        return storage;
+    }
+
+    it('is true when the cached graph RAG has a non-null processed_at', () => {
+        const storage = storageWithGraph({
+            ...BASE_GRAPH,
+            status: 'completed',
+            processed_at: '2026-03-13T09:00:00Z',
+        });
+
+        expect(storage.isGraphRagIndexed(5)).toBe(true);
+    });
+
+    it('is true even when the graph RAG is FAILED, as long as processed_at is set (an earlier index is served)', () => {
+        const storage = storageWithGraph({
+            ...BASE_GRAPH,
+            status: 'failed',
+            processed_at: '2026-03-13T09:00:00Z',
+        });
+
+        expect(storage.isGraphRagIndexed(5)).toBe(true);
+    });
+
+    it('is false when processed_at is null, even if the status reads completed', () => {
+        const storage = storageWithGraph({
+            ...BASE_GRAPH,
+            status: 'completed',
+            processed_at: null,
+        });
+
+        expect(storage.isGraphRagIndexed(5)).toBe(false);
+    });
+
+    it('is false when the RAG is not cached', () => {
+        const storage = storageWithGraph({
+            ...BASE_GRAPH,
+            status: 'completed',
+            processed_at: '2026-03-13T09:00:00Z',
+        });
+
+        expect(storage.isGraphRagIndexed(999)).toBe(false);
     });
 });

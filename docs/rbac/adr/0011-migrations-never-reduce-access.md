@@ -62,8 +62,8 @@ What the released version stores about files, and what is converted:
 The migrations:
 
 - **0308** adds the indexes the access queries use.
-- **0323** renames `GraphStorageFile` to `GraphStorageFilePermission` in place, so every attachment stays as a row of its flow; adds the action bitmask `permissions`; adds the pick fields on the five node models with file access (six slots: `graph_storage_file_permissions`, and `pre_…` / `post_…` on the decision table). It also joins the migration graph with `developer`.
-- **0324** converts the attachments and boxes into Flow files and picks (`tables/migrations/_flow_files_conversion.py`):
+- **0326** renames `GraphStorageFile` to `GraphStorageFilePermission` in place, so every attachment stays as a row of its flow; adds the action bitmask `permissions`; adds the pick fields on the five node models with file access (six slots: `graph_storage_file_permissions`, and `pre_…` / `post_…` on the decision table). It also joins the migration graph with `developer`.
+- **0327** converts the attachments and boxes into Flow files and picks (`tables/migrations/_flow_files_conversion.py`):
   - Each attachment becomes a row of its flow. Its actions are the union of: List + View when the flow has a File Extractor or Audio node, or a code slot with Read; Edit when a code slot has Write; Delete when a code slot has Delete; per action, what the combined surfaces of the flow's agent and task nodes allow on that path or inside it; every action when such a node runs a storage Python tool on rows inside the attachment.
   - An attachment nothing used gets List + View.
   - Every code slot that had a box picks every row of its flow. Every File Extractor and Audio node picks every row. A slot without a box picks nothing.
@@ -72,10 +72,10 @@ The migrations:
   - A stored flow version gets at its top level (`storage_file_permissions`) the flow's rows as converted, each **widened by what that version's own nodes needed of it**, so restoring an old version never gives a node less than it had. Each code slot picks from its stored boxes as above; a slot without a box stores an empty pick list. The boxes leave the snapshot, and its agent and task nodes get their storage tool's rows in their stored own surface. A snapshot or node that cannot be read is left as it is and logged.
   - Binned flows, nodes and surfaces are converted like live ones, so a restore from the recycle bin gives back what they had.
   - Re-runnable: actions, picks and own-surface rows are only added or raised, a surface is created only when missing, and a snapshot that already holds Flow files counts as converted.
-- **0325** removes the twelve `storage_grant_*` columns.
+- **0328** removes the twelve `storage_grant_*` columns.
 - Old export files still import: the node boxes they carry reached nothing in the importing organization and are ignored. `IMPORT_VERSION` is unchanged.
 
-Over-grants of 0324, each logged as one count line (`Flow files over-grant: …`):
+Over-grants of 0327, each logged as one count line (`Flow files over-grant: …`):
 
 - A slot that had only some boxes gets every action of the rows it picks: a slot with Read only also gets the Edit or Delete another slot of the flow needed.
 - An attachment no machine used becomes a row with List and View.

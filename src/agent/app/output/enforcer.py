@@ -9,15 +9,17 @@ from app.exceptions import LoopFailedError, SchemaValidationError
 from app.logging_utils import redact_value
 from app.loop.agent_loop import AgentLoop
 from app.loop.stop_policy import MaxIterAndNoToolCalls
-from app.output.schema import ValidationOutcome, add_usage, validate_output
+from app.output.schema import ValidationOutcome, add_usage
+from app.output.validation_worker import validate_output
 from app.tools.registry import ToolRegistry
 from app.tools.system_tools.structured_output import ANSWER_TOOL, build_answer_tool
 from shared.models.agent_service import TokenUsage
 
-_MISSING = object()
-
 _ANSWER_INSTRUCTION = f"Call {ANSWER_TOOL} with your final answer matching the required schema."
 _ANSWER_TOOL_NOT_CALLED = f"You must call {ANSWER_TOOL}. {_ANSWER_INSTRUCTION}"
+_RESULT_ARGUMENT_MISSING = (
+    f'Put your answer in the "result" argument of {ANSWER_TOOL}. {_ANSWER_INSTRUCTION}'
+)
 
 
 @dataclass(frozen=True)
@@ -40,9 +42,10 @@ class EnforcementResult:
 
 
 class StructuredOutputEnforcer:
-    def __init__(self, loop: AgentLoop, max_retries: int) -> None:
+    def __init__(self, loop: AgentLoop, max_retries: int, *, validation_timeout_s: float) -> None:
         self._loop = loop
         self._max_retries = max_retries
+        self._validation_timeout_s = validation_timeout_s
 
     async def enforce(self, context, output_schema: dict, emitter) -> EnforcementResult:
         usage = TokenUsage()
@@ -105,16 +108,20 @@ class StructuredOutputEnforcer:
 
                 continue
 
-            candidate = (
-                (
-                    capture.args.get("result", _MISSING)
-                    if isinstance(capture.args, dict)
-                    else _MISSING
+            if wrapped and not (isinstance(capture.args, dict) and "result" in capture.args):
+                # A missing "result" is not a null answer, even where the schema allows null.
+                logger.debug(
+                    "schema_enforce attempt={} correlation_id={} result=missing",
+                    attempt,
+                    context.correlation_id,
                 )
-                if wrapped
-                else capture.args
+                corrective = _RESULT_ARGUMENT_MISSING
+                continue
+
+            candidate = capture.args["result"] if wrapped else capture.args
+            outcome: ValidationOutcome = await validate_output(
+                candidate, output_schema, timeout_s=self._validation_timeout_s
             )
-            outcome: ValidationOutcome = validate_output(candidate, output_schema)
 
             if outcome.ok:
                 logger.debug(

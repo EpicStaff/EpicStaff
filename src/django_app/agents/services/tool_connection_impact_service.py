@@ -17,9 +17,9 @@ from agents.validators.surface_validator import required_user_inputs
 class ToolConnectionImpactService:
     @staticmethod
     def find_broken_connections(
-        tool, new_variables: object, *, _resolver: EntityPermissionResolver
+        tool, new_variables: object, org_id: int, *, _resolver: EntityPermissionResolver
     ) -> tuple[list[dict], bool]:
-        """Return the tool's connections that `new_variables` would leave unable to run.
+        """Return the tool's connections in `org_id` that `new_variables` would break.
 
         A connection breaks when the new variables make a user_input required that the
         tool did not require before, and the connection's settings do not set it. A
@@ -35,6 +35,11 @@ class ToolConnectionImpactService:
         `new_variables` is the request's value, unchecked in shape, so it is read like a
         stored one: a value that is not a list counts as no variables.
 
+        Only connections in `org_id` are checked. The result goes back to the caller, so
+        a connection in another org is never named or counted, even when the same tool
+        breaks it. The view passes the caller's active org; this service never resolves
+        one itself.
+
         Returns:
             The named broken connections, and whether more break in places the caller
             cannot view.
@@ -47,7 +52,7 @@ class ToolConnectionImpactService:
 
         broken = []
         has_hidden_broken_connections = False
-        for row in _allowed_connections(tool, _resolver):
+        for row in _allowed_connections(tool, org_id, _resolver):
             missing = sorted(
                 name for name in newly_required if row.settings.get(name) in (None, "")
             )
@@ -62,8 +67,9 @@ class ToolConnectionImpactService:
         return broken, has_hidden_broken_connections
 
 
-def _allowed_connections(tool, resolver: EntityPermissionResolver) -> list:
-    """The tool's allowed connections, each marked `shown` when the caller can view its place.
+def _allowed_connections(tool, org_id: int, resolver: EntityPermissionResolver) -> list:
+    """The tool's allowed connections in `org_id`, each marked `shown` when the caller
+    can view its place.
 
     Three queries, one per kind of surface; the place is judged inside each.
     """
@@ -78,7 +84,7 @@ def _allowed_connections(tool, resolver: EntityPermissionResolver) -> list:
 
     allowed = {"python_tool": tool, "mode": ToolMode.ALLOW}
     return [
-        *SurfacePythonTool.objects.filter(**allowed)
+        *SurfacePythonTool.objects.filter(**allowed, surface__org_id=org_id)
         .select_related("surface")
         .annotate(
             shown=shown_when(
@@ -87,11 +93,15 @@ def _allowed_connections(tool, resolver: EntityPermissionResolver) -> list:
             )
         )
         .order_by("pk"),
-        *InlineSurfacePythonTool.objects.filter(**allowed)
+        *InlineSurfacePythonTool.objects.filter(
+            **allowed, inline_surface__task_node__graph__org_id=org_id
+        )
         .select_related("inline_surface__task_node__graph")
         .annotate(shown=shown_when(in_viewable_flow("inline_surface__task_node__graph")))
         .order_by("pk"),
-        *AgentInlineSurfacePythonTool.objects.filter(**allowed)
+        *AgentInlineSurfacePythonTool.objects.filter(
+            **allowed, agent_inline_surface__agent_node__graph__org_id=org_id
+        )
         .select_related("agent_inline_surface__agent_node__graph")
         .annotate(shown=shown_when(in_viewable_flow("agent_inline_surface__agent_node__graph")))
         .order_by("pk"),

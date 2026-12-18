@@ -347,6 +347,10 @@ export class FlowBaseNodeComponent implements OnInit {
         return !!this.keyValueNode && this.keyValueNode.data.key_value_table === null;
     }
 
+    protected get isHeaderWarningDeferred(): boolean {
+        return this.hasMissingKeyValueTable && this.node.backendId == null;
+    }
+
     private get assignedAgentDefinitionId(): number | null {
         return this.agentNode?.data.agent_definition ?? this.taskNode?.data.agent_definition ?? null;
     }
@@ -411,7 +415,7 @@ export class FlowBaseNodeComponent implements OnInit {
             badges.push({ kind: 'blocked', label: 'Missing flow', tooltip: 'Referenced subgraph was deleted' });
         }
         if (this.hasMissingAgent) {
-            badges.push({ kind: 'warning', label: 'No agent assigned', tooltip: this.missingAgentTooltip });
+            badges.push({ kind: 'warning', label: 'No agent', tooltip: this.missingAgentTooltip });
         }
         if (this.hasMissingAgentLlm) {
             badges.push({ kind: 'warning', label: 'No LLM', tooltip: this.agentLlmWarningTooltip });

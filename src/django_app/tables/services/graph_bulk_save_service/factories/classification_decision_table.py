@@ -1,3 +1,8 @@
+from uuid import UUID
+
+from tables.serializers.graph_bulk_save_serializers import (
+    ClassificationConditionGroupSectionBulkSerializer,
+)
 from tables.serializers.model_serializers.node_serializers.flow_control_serializers import (
     ClassificationConditionGroupSerializer,
 )
@@ -37,6 +42,18 @@ class ClassificationDecisionTableNodeSaveableFactory(NodeSaveableFactory):
                 elif parsed.ref is None:
                     data.setdefault(id_field, None)
 
+        # The saveable reads each section's id, so a malformed section must stop here.
+        # The validated ids are UUID objects, so a group's `section` reference is
+        # normalised to the same canonical form below. None keeps the stored sections.
+        if sections_data is not None:
+            sections_serializer = ClassificationConditionGroupSectionBulkSerializer(
+                data=sections_data, many=True
+            )
+            if sections_serializer.is_valid():
+                sections_data = sections_serializer.validated_data
+            else:
+                preprocess_errors.append({"sections": sections_serializer.errors})
+
         # Validate the groups with the single-node field definitions, then write the
         # validated (coerced, trimmed) column values back into each group dict: the
         # saveable builds rows from these dicts, and a value DRF accepts but the model
@@ -56,6 +73,10 @@ class ClassificationDecisionTableNodeSaveableFactory(NodeSaveableFactory):
                 ):
                     for column in CLASSIFICATION_CONDITION_GROUP_INPUT_FIELDS & group_data.keys():
                         group_data[column] = validated_group[column]
+                    if "section" in group_data:
+                        group_data["section"] = self._canonical_section_reference(
+                            group_data["section"]
+                        )
             else:
                 preprocess_errors.append({"condition_groups": groups_serializer.errors})
 
@@ -120,6 +141,17 @@ class ClassificationDecisionTableNodeSaveableFactory(NodeSaveableFactory):
         )
         inner_saveable._deferred = deferred
         return deferred
+
+    @staticmethod
+    def _canonical_section_reference(section):
+        """Return a section reference as the canonical uuid string; keep one that is not a uuid.
+
+        An unparseable reference stays as sent so SectionNotFoundError reports it.
+        """
+        try:
+            return str(UUID(str(section)))
+        except ValueError:
+            return section
 
     @staticmethod
     def _parse_optional_routing_ref(

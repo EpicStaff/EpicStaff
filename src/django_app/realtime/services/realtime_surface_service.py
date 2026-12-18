@@ -19,6 +19,7 @@ from ai_models.services.connection_arguments import (
 )
 from loguru import logger
 from rbac.authorship import RENDER_FOR_NO_PERSON_CONTEXT_KEY
+from rbac.scoping.fields import org_visible_queryset
 from src.shared.models import (
     BaseToolData,
     CombinedSurfacePythonToolData,
@@ -160,6 +161,11 @@ class RealtimeSurfaceService:
         storage_org_prefix: str | None,
         org_id: int | None,
     ) -> list[BaseToolData]:
+        """Build one tool payload per ALLOW connection of the combined surface.
+
+        Only tools the agent definition's org can see (built-ins and its own) are
+        resolved; a connection to any other tool is skipped like a deleted one.
+        """
         connections = [
             CombinedSurfacePythonToolData(**entry)
             for entry in python_tool_entries
@@ -167,9 +173,9 @@ class RealtimeSurfaceService:
         ]
         python_tools_by_id = {
             python_tool.pk: python_tool
-            for python_tool in PythonCodeTool.objects.filter(
-                pk__in={connection.python_tool for connection in connections}
-            ).select_related("python_code__venv")
+            for python_tool in org_visible_queryset(PythonCodeTool, org_id)
+            .filter(pk__in={connection.python_tool for connection in connections})
+            .select_related("python_code__venv")
         }
         tools = []
         # One payload per connection: a tool connected twice is two functions for the model.

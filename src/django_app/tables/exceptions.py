@@ -558,6 +558,32 @@ class DocumentIndexingInProgressException(CustomAPIExeption):
         )
 
 
+class EmbeddingIndexingInProgressException(CustomAPIExeption):
+    """A change would give an embedder other vectors while a RAG is indexing with it."""
+
+    status_code = 409
+    default_code = "embedding_indexing_in_progress"
+
+    def __init__(self, collection_names: list[str]):
+        """
+        Args:
+            collection_names: The indexing collections of the caller's organization only.
+                Empty when only another organization's RAG is indexing: the message then
+                names none.
+        """
+        indexing = (
+            f"These collections are indexing with this embedding model now: "
+            f"{', '.join(collection_names)}."
+            if collection_names
+            else "A collection is indexing with this embedding model now."
+        )
+        super().__init__(
+            f"{indexing} Stop indexing, or wait for it to finish, before you change the "
+            "model or its dimensions."
+        )
+        self.context = {"collections": collection_names}
+
+
 class InvalidCollectionIdException(DocumentUploadException):
     """Raised when collection_id parameter is invalid."""
 

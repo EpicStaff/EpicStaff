@@ -18,7 +18,7 @@ from tables.import_export.archive import temporary_archive
 from tables.import_export.enums import EntityType
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP, ExportAccessPolicy
 from tables.import_export.schemas import ImportSettings
-from tables.import_export.utils import flatten_error_detail
+from tables.import_export.utils import flatten_error_detail, raised_error_code
 from tables.models import TransferJob
 from tables.services.import_export_service import ViewSetImportExportService
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
@@ -63,10 +63,8 @@ def public_error(error: Exception, kind: str) -> dict:
     if isinstance(error, TransferJobError):
         return {"code": error.code, "message": error.message}
     if isinstance(error, ValidationError):
-        detail = error.detail
-        if isinstance(detail, dict) and "code" in detail:
-            return {"code": str(detail["code"]), "message": str(detail.get("detail", ""))}
-        return {"code": "invalid_file", "message": flatten_error_detail(detail)}
+        code = raised_error_code(error.detail) or "invalid_file"
+        return {"code": code, "message": flatten_error_detail(error.detail)}
     # PermissionDenied, and the 403 a creator who left the organization gets.
     if isinstance(error, PermissionDenied) or getattr(error, "status_code", None) == 403:
         return {"code": "permission_denied", "message": str(error.detail)}

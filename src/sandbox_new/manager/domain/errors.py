@@ -17,6 +17,7 @@ __all__ = [
     "SystemVenvProtectedError",
     "UnsupportedUploadError",
     "VenvNotFoundError",
+    "WheelFileMissingError",
     "WheelInUseError",
     "WheelNameMismatchError",
     "WheelNotBuiltError",
@@ -182,6 +183,14 @@ class WheelInUseError(ConflictError):
 class WheelNotBuiltError(ConflictError):
     code: ClassVar[str] = "wheel_not_built"
     default_message: str = "Wheel(id={wheel_id}) has no wheel file: its status is '{status}'."
+
+
+class WheelFileMissingError(ConflictError):
+    """A built wheel whose file the object store no longer holds, its storage reset or
+    the object removed behind this service's back."""
+
+    code: ClassVar[str] = "wheel_file_missing"
+    default_message: str = "Wheel(id={wheel_id}) is built, but '{key}' is not in the object store."
 
 
 class UnsupportedUploadError(BadRequestError):

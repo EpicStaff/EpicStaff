@@ -116,6 +116,7 @@ satisfied) — the node raised. `error` is the same item an HTTP error carries i
 | `llm_secret_unreadable` | A sealed secret of the LLM config couldn't be opened; `detail` names the config and field, never the value. |
 | `llm_setting_not_accepted` | A setting of the LLM config holds a value that is not accepted; `detail` names the setting and the model, never the value. |
 | `agent_timeout` | The agent didn't finish within its time limit. |
+| `output_schema_unusable` | The task's output schema can't be used to check the answer (not a JSON Schema, a `$ref` that isn't local, the schema or the answer nested too deeply to check — a `$ref` that loops ends here too — or its check took too long); `detail` says which and never quotes the answer. Not retried. |
 | `agent_failed` | The agent failed for a reason with no fact of its own; `detail` is "The agent failed." |
 | `agent_task_timeout` | The agent service didn't answer in time. |
 | `node_not_configured` | The node has no agent or no tasks chosen. |

@@ -111,6 +111,8 @@
                 <app-session-id-switcher
                     [sessions]="sessions"
                     [selectedSessionId]="sessionId"
+                    [previousSessionId]="previousSessionId"
+                    [nextSessionId]="nextSessionId"
                     (sessionSelected)="onSessionSelected($event)"
                 />
             }

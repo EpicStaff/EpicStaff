@@ -24,9 +24,9 @@ fi
 
 # Without ON_ERROR_STOP psql exits 0 after a failed statement, so a role that was
 # never created would still let setup finish and report healthy.
-# Setup runs as the superuser, and the django and knowledge roles may create objects in public:
-# with public on the search_path, a function they plant there (a format() overload, say) would
-# run with superuser rights. So only pg_catalog is searched, and public objects are named in full.
+# Setup runs as the superuser, and the django role may create objects in public: with public on
+# the search_path, a function it plants there (a format() overload, say) would run with superuser
+# rights. So only pg_catalog is searched, and public objects are named in full.
 setup_psql() {
     PGOPTIONS="-c search_path=pg_catalog,pg_temp" \
         psql -X -v ON_ERROR_STOP=1 -U "${POSTGRES_USER}" -d "$TARGET_DB" -p "${POSTGRES_PORT}" "$@"
@@ -40,6 +40,17 @@ require_plain_name() {
     local value="${!variable_name:-}"
     if [[ -n "$value" && ! "$value" =~ ^[A-Za-z_][A-Za-z0-9_.-]{0,62}$ ]]; then
         echo "[setup] ERROR: ${variable_name} must be 1-63 letters, digits, '_', '.' or '-', starting with a letter or '_'" >&2
+        return 1
+    fi
+}
+
+# The django and knowledge roles are set to NOSUPERUSER below, which would take the superuser's
+# own rights away if the role were the crewdb superuser itself.
+require_not_superuser() {
+    local log_tag="$1"
+    local variable_name="$2"
+    if [[ "${!variable_name}" = "${POSTGRES_USER}" ]]; then
+        echo "[${log_tag}] ERROR: ${variable_name} must differ from DB_USER, the crewdb superuser" >&2
         return 1
     fi
 }
@@ -60,11 +71,7 @@ create_django_user() {
         echo "[django] ERROR: DJANGO_DB_USER and DJANGO_DB_PASSWORD must be set" >&2
         return 1
     fi
-    # The ALTER ROLE below would take the superuser's own rights away.
-    if [[ "$django_user" = "${POSTGRES_USER}" ]]; then
-        echo "[django] ERROR: DJANGO_DB_USER must differ from DB_USER, the crewdb superuser" >&2
-        return 1
-    fi
+    require_not_superuser django DJANGO_DB_USER
 
     echo "[django] Creating role if not exists..."
     setup_psql <<EOF
@@ -79,6 +86,10 @@ WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${django_user
 ALTER ROLE "${django_user}" NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 GRANT USAGE, CREATE ON SCHEMA public TO "${django_user}";
 GRANT CREATE ON DATABASE "${TARGET_DB}" TO "${django_user}";
+-- The default search_path, "\$user", public, would put a schema named after the role ahead of
+-- public: a table, function or operator there would shadow the one django_app means. With public
+-- alone no such schema can. Its tables, pg_trgm and the vector types all live in public.
+ALTER ROLE "${django_user}" SET search_path = public;
 
 -- pgvector is not a trusted extension: only a superuser can create it.
 CREATE EXTENSION IF NOT EXISTS vector SCHEMA public;
@@ -195,6 +206,8 @@ create_knowledge_user() {
         return 0
     fi
 
+    require_not_superuser knowledge KNOWLEDGE_DB_USER
+
     echo "[knowledge] Creating role if not exists..."
     setup_psql <<EOF
 \set VERBOSITY terse
@@ -205,10 +218,15 @@ SELECT format('CREATE USER %I WITH PASSWORD %L', '${knowledge_user}', :'password
 WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${knowledge_user}')
 \gexec
 
+-- The knowledge service runs no DDL, so its role may create nothing: an operator or function it
+-- created in public, or a schema named after another role, would run inside that role's
+-- sessions, among them django_app's, which owns every tenant table. Earlier releases granted
+-- CREATEDB and CREATE on public and on the database; these statements take them back from an
+-- existing volume on its next start and change nothing on a new one.
+ALTER ROLE "${knowledge_user}" NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+REVOKE CREATE ON SCHEMA public FROM "${knowledge_user}";
+REVOKE CREATE ON DATABASE "${TARGET_DB}" FROM "${knowledge_user}";
 GRANT USAGE ON SCHEMA public TO "${knowledge_user}";
-ALTER USER "${knowledge_user}" CREATEDB;
-GRANT CREATE ON SCHEMA public TO "${knowledge_user}";
-GRANT CREATE ON DATABASE "${TARGET_DB}" TO "${knowledge_user}";
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
     REVOKE ALL ON TABLES FROM "${knowledge_user}";

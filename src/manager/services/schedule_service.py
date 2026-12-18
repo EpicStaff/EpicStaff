@@ -25,6 +25,9 @@ from src.shared.schedule.trigger_builder import build_trigger
 
 from services.redis_service import RedisService
 
+# A run that cannot start within this many seconds of its scheduled time is dropped.
+MISFIRE_GRACE_SECONDS = 30
+
 
 class ScheduleSyncError(Exception):
     """The active schedule nodes could not be read from the DB."""
@@ -64,7 +67,7 @@ class ScheduleService:
             jobstores={"default": MemoryJobStore()},
             executors={"default": AsyncIOExecutor()},
             job_defaults={
-                "misfire_grace_time": 30,
+                "misfire_grace_time": MISFIRE_GRACE_SECONDS,
                 "coalesce": True,
             },
             timezone=self.tz,
@@ -275,10 +278,7 @@ class ScheduleService:
             self._manual_removals.discard(job_id)
             return
 
-        node_id = next(
-            (nid for nid, jid in self.schedule_nodes.items() if jid == job_id),
-            None,
-        )
+        node_id = self._node_id_for_job(job_id)
         if node_id is None:
             return
 
@@ -290,15 +290,28 @@ class ScheduleService:
         self._set_pending_signal(node_id, DEACTIVATE_SIGNAL)
         asyncio.create_task(self._publish_signal(node_id, DEACTIVATE_SIGNAL))  # noqa: RUF006
 
+    def _node_id_for_job(self, job_id: str) -> int | None:
+        return next(
+            (
+                node_id
+                for node_id, node_job_id in self.schedule_nodes.items()
+                if node_job_id == job_id
+            ),
+            None,
+        )
+
     def _on_job_missed(self, event):
         """APScheduler EVENT_JOB_MISSED handler: report a misfired once-mode run as 'missed'.
 
-        Missed ticks of repeat schedules are ignored. The node stays in
-        schedule_nodes so _needs_reschedule treats it as fired until Django
-        switches it off.
+        The once-mode node stays in schedule_nodes so _needs_reschedule treats it
+        as fired until Django switches it off. A dropped tick of a repeat schedule
+        is only logged at WARNING: it sends no signal and the schedule continues
+        at its next run time. With coalesce=True APScheduler emits one event per
+        job per wake-up, carrying the latest missed run time.
         """
         node_id = self._once_jobs.pop(event.job_id, None)
         if node_id is None:
+            self._log_dropped_repeat_run(event)
             return
 
         scheduled_at = event.scheduled_run_time.astimezone(UTC)
@@ -312,6 +325,19 @@ class ScheduleService:
         signal = PendingScheduleSignal(action="missed", scheduled_at=scheduled_at)
         self._set_pending_signal(node_id, signal)
         asyncio.create_task(self._publish_signal(node_id, signal))  # noqa: RUF006
+
+    def _log_dropped_repeat_run(self, event):
+        node_id = self._node_id_for_job(event.job_id)
+        if node_id is None:
+            return
+        logger.warning(
+            "[ScheduleService] Run of repeat-mode node {} scheduled at {} was dropped: it "
+            "did not start within the {} s misfire grace time (e.g. the host was asleep or "
+            "the Manager was paused). The schedule continues at its next run time.",
+            node_id,
+            event.scheduled_run_time.astimezone(UTC).isoformat(),
+            MISFIRE_GRACE_SECONDS,
+        )
 
     async def _retry_pending_signals_until_acknowledged(self):
         """Republish pending signals until the DB shows Django applied them.

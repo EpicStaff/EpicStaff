@@ -1,5 +1,6 @@
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import chain
 
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
@@ -9,9 +10,12 @@ from tables.services.secrets.usage_sources import (
     CATEGORY_FLOWS,
     CATEGORY_ORDER,
     HITS_ASSEMBLERS,
+    MARKER_USAGE_SOURCES,
     READABLE_NEVER,
+    SHAPE_NAMED,
     SHAPE_PROJECTIONS,
     UsageHit,
+    secret_ids_by_marker_name,
     usage_sources,
 )
 
@@ -48,23 +52,14 @@ class SecretUsageService:
             return {}
 
         readable_types = self.readable_types(effective=effective)
-        entity_permissions = EntityPermissionResolver(effective, org_id)
-        first, *rest = [
-            source.count_pairs(
-                org_id=org_id,
-                secret_ids=secret_ids,
-                readability=source.readability(
-                    readable_types=readable_types,
-                    org_id=org_id,
-                    entity_permissions=entity_permissions,
-                ),
-            )
-            for source in usage_sources()
-        ]
-
         readable_keys: dict[int, set] = defaultdict(set)
         hidden_keys: dict[int, set] = defaultdict(set)
-        for secret_id, usage_key, is_readable in first.union(*rest):
+        for secret_id, usage_key, is_readable in self._count_rows(
+            org_id=org_id,
+            secret_ids=secret_ids,
+            readable_types=readable_types,
+            entity_permissions=EntityPermissionResolver(effective, org_id),
+        ):
             bucket = readable_keys if is_readable else hidden_keys
             bucket[secret_id].add(usage_key)
 
@@ -82,20 +77,65 @@ class SecretUsageService:
         A count, never names, so no permissions are involved: every usage is
         counted once, as `counts()` would count readable plus hidden.
         """
-        first, *rest = [
-            source.count_pairs(org_id=org_id, secret_ids=secret_ids, readability=READABLE_NEVER)
-            for source in usage_sources()
-        ]
         usage_keys: dict[int, set] = defaultdict(set)
-        for secret_id, usage_key, _ in first.union(*rest):
+        for secret_id, usage_key, _ in self._count_rows(
+            org_id=org_id,
+            secret_ids=secret_ids,
+            readable_types=frozenset(),
+            entity_permissions=None,
+        ):
             usage_keys[secret_id].add(usage_key)
         return {secret_id: len(usage_keys[secret_id]) for secret_id in secret_ids}
 
     def count_for(self, *, secret: Secret, effective) -> UsageCounts:
-        """One secret's counts, in a single query."""
+        """One secret's counts."""
         return self.counts(org_id=secret.org_id, effective=effective, secret_ids={secret.pk})[
             secret.pk
         ]
+
+    @staticmethod
+    def _count_rows(
+        *,
+        org_id: int,
+        secret_ids: set[int],
+        readable_types: frozenset[str],
+        entity_permissions: EntityPermissionResolver | None,
+    ):
+        """(secret_id, usage_key, is_readable) from every source, for the given secrets.
+
+        A constant number of queries, whatever the number of secrets: one UNION over
+        the FK and declaration sources, one for the names markers bind to, and one per
+        marker source. A resource referencing a secret in several ways yields one
+        usage_key several times; callers count distinct keys. Without `entity_permissions`
+        and with no readable types every row is unreadable, which is what a
+        permission-free total needs.
+        """
+        first, *rest = [
+            source.count_pairs(
+                org_id=org_id,
+                secret_ids=secret_ids,
+                readability=(
+                    READABLE_NEVER
+                    if entity_permissions is None
+                    else source.readability(
+                        readable_types=readable_types,
+                        org_id=org_id,
+                        entity_permissions=entity_permissions,
+                    )
+                ),
+            )
+            for source in usage_sources()
+        ]
+        secret_ids_by_name = secret_ids_by_marker_name(org_id=org_id, secret_ids=secret_ids)
+        marker_pairs = [
+            source.count_pairs(
+                org_id=org_id,
+                secret_ids_by_name=secret_ids_by_name,
+                readability=source.readability(readable_types=readable_types),
+            )
+            for source in MARKER_USAGE_SOURCES
+        ]
+        return chain(first.union(*rest), *marker_pairs)
 
     @staticmethod
     def readable_types(*, effective) -> frozenset[str]:
@@ -223,7 +263,11 @@ class SecretUsageService:
         readable_types: frozenset[str],
         entity_permissions: EntityPermissionResolver,
     ) -> list[UsageHit]:
-        """Every readable hit, in one query per column shape."""
+        """Every readable hit, in one query per column shape plus the marker sources' queries.
+
+        A config referencing the secret both by FK and by marker yields two equal named
+        hits; `_named_items` lists them once.
+        """
         if not secret_ids:
             return []
 
@@ -250,6 +294,17 @@ class SecretUsageService:
             first, *rest = querysets
             rows = first.union(*rest) if rest else first
             hits.extend(HITS_ASSEMBLERS[shape](rows=rows))
+
+        marker_sources = [
+            source
+            for source in MARKER_USAGE_SOURCES
+            if source.readability(readable_types=readable_types) != READABLE_NEVER
+        ]
+        if marker_sources:
+            secret_ids_by_name = secret_ids_by_marker_name(org_id=org_id, secret_ids=secret_ids)
+            for source in marker_sources:
+                rows = source.named_rows(org_id=org_id, secret_ids_by_name=secret_ids_by_name)
+                hits.extend(HITS_ASSEMBLERS[SHAPE_NAMED](rows=rows))
         return hits
 
 

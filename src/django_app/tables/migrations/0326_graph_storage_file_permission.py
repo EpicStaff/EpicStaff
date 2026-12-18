@@ -2,7 +2,7 @@
 
 `GraphStorageFile` is renamed `GraphStorageFilePermission` in place, so its rows stay; each
 gets the bitmask `permissions` of the actions the flow may use on the file (filled by
-`0324_flow_files_from_attachments`). Code, File Extractor and Audio nodes pick rows through
+`0327_flow_files_from_attachments`). Code, File Extractor and Audio nodes pick rows through
 a many-to-many field per machine.
 """
 
@@ -22,7 +22,7 @@ def _picks(machine: str) -> models.ManyToManyField:
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("tables", "0322_move_realtime_models_to_realtime_app"),
+        ("tables", "0325_merge_20261217_1043"),
         ("tables", "0308_storage_file_permission_indexes"),
     ]
 

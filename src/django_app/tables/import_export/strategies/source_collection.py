@@ -109,7 +109,7 @@ class CollectionChangedError(ValidationError):
 
 
 def _collection_changed(reason: str) -> CollectionChangedError:
-    return CollectionChangedError({"code": "collection_changed", "detail": reason})
+    return CollectionChangedError(reason, code="collection_changed")
 
 
 def remove_restored_graph_indexes(graph_rag_ids: list[int]) -> None:
@@ -456,10 +456,8 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
         """
         if archive is None:
             raise ValidationError(
-                {
-                    "code": "archive_required",
-                    "detail": "A knowledge collection can only be imported from an archive.",
-                }
+                "A knowledge collection can only be imported from an archive.",
+                code="archive_required",
             )
         if created_graph_rag_ids is None:
             created_graph_rag_ids = []
@@ -583,7 +581,7 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
         # without its config would lose its chunks without a word.
         if set(configs) != set(document_ids.values()):
             raise ValidationError(
-                {"code": "import_failed", "detail": "Could not prepare the collection's documents."}
+                "Could not prepare the collection's documents.", code="import_failed"
             )
         # One embedder made every vector of the RAG, so they all share one length.
         vector_length = None
@@ -736,8 +734,7 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
             llm_id=id_mapper.get_or_none(EntityType.LLM_CONFIG, entry["llm"]),
             index_config=index_config,
             slot=GraphRag.Slot.A,
-            # The index comes over in the file, so the RAG has a graph to show before any run.
-            indexed_at=timezone.now() if has_index else None,
+            processed_at=timezone.now() if has_index else None,
         )
 
         links = []

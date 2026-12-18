@@ -20,7 +20,6 @@
         font-size: var(--text-h3-size);
         font-weight: var(--text-h3-weight);
         line-height: var(--text-h3-line-height);
-        letter-spacing: 0;
         color: var(--color-text-primary);
         margin: 0;
     }
@@ -38,7 +37,7 @@
         width: 40px;
         height: 40px;
         padding: 0;
-        border-radius: 50%;
+        border-radius: var(--radius-lg);
         cursor: pointer;
         transition: opacity 0.15s ease;
 

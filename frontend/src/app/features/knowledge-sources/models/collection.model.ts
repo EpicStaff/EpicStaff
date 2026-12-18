@@ -20,7 +20,6 @@ export enum CollectionStatus {
     EMPTY = 'empty',
     UPLOADING = 'uploading',
     COMPLETED = 'completed',
-    WARNING = 'warning',
     FAILED = 'failed',
 }
 

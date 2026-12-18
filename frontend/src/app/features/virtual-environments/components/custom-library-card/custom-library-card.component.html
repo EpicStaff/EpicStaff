@@ -1,11 +1,26 @@
 <article
     class="custom-library-card"
     tabindex="0"
-    [attr.aria-label]="'Open ' + displayName()"
+    [class.custom-library-card--selected]="selected()"
+    [attr.aria-label]="(selectionMode() ? 'Select ' : 'Open ') + displayName()"
     (click)="onCardClick()"
     (keydown.enter)="onCardClick()"
 >
     <div class="custom-library-card__title">
+        @if (selectionMode()) {
+            <!-- Its own click must not reach the card, which would toggle it back. -->
+            <span
+                class="custom-library-card__select"
+                (click)="$event.stopPropagation()"
+            >
+                <app-checkbox
+                    data-test="custom-library-card-select"
+                    [checked]="selected()"
+                    [ariaLabel]="selectLabel()"
+                    (changed)="selectedChange.emit($event)"
+                />
+            </span>
+        }
         <span
             class="custom-library-card__name text-body-medium"
             appTooltipOnOverflow
@@ -29,20 +44,26 @@
             >
         }
 
-        @if (canDelete()) {
-            <button
-                type="button"
-                class="custom-library-card__icon-btn"
-                aria-label="Delete"
-                matTooltip="Delete"
-                matTooltipPosition="above"
-                (click)="$event.stopPropagation(); onDelete()"
-            >
-                <app-svg-icon
-                    icon="close"
-                    size="16px"
-                />
-            </button>
-        }
+        <button
+            type="button"
+            class="custom-library-card__icon-btn"
+            data-test="custom-library-card-favorite"
+            [class.custom-library-card__icon-btn--accent]="library().is_favorite"
+            [attr.aria-label]="favoriteLabel()"
+            [attr.aria-pressed]="library().is_favorite"
+            [matTooltip]="favoriteLabel()"
+            matTooltipPosition="above"
+            (click)="$event.stopPropagation(); onToggleFavorite()"
+        >
+            <app-svg-icon
+                [icon]="library().is_favorite ? 'star-filled' : 'star'"
+                size="16px"
+            />
+        </button>
+        <app-actions-menu
+            data-test="custom-library-card-menu"
+            [items]="menuItems()"
+            (itemSelected)="onMenuAction($event)"
+        />
     </div>
 </article>

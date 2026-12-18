@@ -4,6 +4,7 @@ import errno
 import json
 import os
 import resource
+import shutil
 import signal
 import socket
 import stat
@@ -427,7 +428,13 @@ LAUNCHER_PRIVILEGES = (
 
 
 @pytest.mark.root
-def test_a_child_stopped_as_the_plugin_is_killed_through_its_uid_by_a_launcher_without_cap_kill():
+def test_a_child_stopped_as_the_plugin_is_killed_through_its_uid_by_a_launcher_without_cap_kill(tmp_path):
+    # The launcher's root has no CAP_DAC_OVERRIDE: it cannot enter a CI runner's private home.
+    shutil.copytree(
+        Path(__file__).parents[1] / "es_plugins",
+        tmp_path / "es_plugins",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
     finished = subprocess.run(
         [
             "setpriv",
@@ -440,7 +447,7 @@ def test_a_child_stopped_as_the_plugin_is_killed_through_its_uid_by_a_launcher_w
         capture_output=True,
         text=True,
         timeout=10,
-        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
     )
 
     assert finished.returncode == 0, finished.stderr

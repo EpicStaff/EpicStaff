@@ -1,3 +1,5 @@
+from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from ai_models.models import EmbeddingConfig, LLMConfig
@@ -18,6 +20,7 @@ from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.scoping.fields import org_visible_queryset
 from tables.models import (
     McpTool,
+    Secret,
     SystemOneConfig,
 )
 from tables.models.graph_models import (
@@ -32,6 +35,8 @@ from tables.services.secrets.python_code_sites import (
     PYTHON_CODE_SITES,
     PythonCodeSite,
 )
+from tables.services.secrets.secret_resolver import extract_secret_marker_names
+from utils.secret_marker import SECRET_MARKER_PREFIX
 
 CATEGORY_FLOWS = "flows"
 CATEGORY_TOOLS = "tools"
@@ -321,6 +326,115 @@ class UsageSource:
         )
 
 
+@dataclass(frozen=True)
+class MarkerUsageSource:
+    """A model whose dict fields may name a secret in `epicstaff_secret(<name>)` markers.
+
+    The counterpart of `UsageSource` for the resolver's marker convention: a marker
+    names its secret by name, not id, inside a string value, so there is no column to
+    filter or join on. The rows that may hold a marker are read from the database and
+    their markers parsed with the resolver's own parser (`extract_secret_marker_names`);
+    which secret a name binds to comes from `secret_ids_by_marker_name`. The rows this
+    yields have the shapes of `UsageSource.count_pairs` and `UsageSource.named_rows`
+    and the same usage key, so a row referencing a secret both by FK and by marker is
+    one resource, counted and listed once.
+    """
+
+    model: type
+    marker_fields: tuple[str, ...]
+    """Fields whose top-level string values the resolver reads markers from."""
+    category: str
+    org_path: str
+    """ORM path from `model` to the org id."""
+    name_field: str
+    rbac_resource_types: frozenset[str]
+    """RBAC resource types that grant READ visibility of this resource."""
+    resource_type: str
+    """A RESOURCE_TYPE_* value; the same as the model's FK source, so the two merge."""
+
+    def readability(self, *, readable_types: frozenset[str]) -> str:
+        """READABLE_ALWAYS or READABLE_NEVER: no row-by-row condition applies here."""
+        return READABLE_ALWAYS if readable_types & self.rbac_resource_types else READABLE_NEVER
+
+    def count_pairs(
+        self, *, org_id: int, secret_ids_by_name: Mapping[str, set[int]], readability: str
+    ) -> list[tuple[int, str, bool]]:
+        """(secret_id, resource_key, is_readable), as `UsageSource.count_pairs` yields."""
+        is_readable = readability == READABLE_ALWAYS
+        return [
+            (secret_id, self._usage_key(name=name), is_readable)
+            for secret_id, name in self._hits(org_id=org_id, secret_ids_by_name=secret_ids_by_name)
+        ]
+
+    def named_rows(
+        self, *, org_id: int, secret_ids_by_name: Mapping[str, set[int]]
+    ) -> list[tuple[int, str, str, str]]:
+        """(secret_id, category, resource_type, name), as `UsageSource.named_rows` yields."""
+        return [
+            (secret_id, self.category, self.resource_type, name)
+            for secret_id, name in self._hits(org_id=org_id, secret_ids_by_name=secret_ids_by_name)
+        ]
+
+    def _hits(
+        self, *, org_id: int, secret_ids_by_name: Mapping[str, set[int]]
+    ) -> list[tuple[int, str]]:
+        """(secret_id, display name) for every in-org row with a marker naming one of the secrets.
+
+        One query. Only rows whose marker fields contain the marker's literal prefix are
+        read; the parser then decides which names they hold.
+        """
+        if not secret_ids_by_name:
+            return []
+        may_hold_marker = Q()
+        annotations = {}
+        for field_name in self.marker_fields:
+            text_alias = f"{field_name}_as_text"
+            annotations[text_alias] = Cast(field_name, output_field=TextField())
+            may_hold_marker |= Q(**{f"{text_alias}__contains": SECRET_MARKER_PREFIX})
+        rows = (
+            self.model.objects.filter(**{self.org_path: org_id})
+            .annotate(**annotations)
+            .filter(may_hold_marker)
+            .values_list(self.name_field, *self.marker_fields)
+        )
+        hits = []
+        for name, *marker_values in rows:
+            marker_names = set().union(*map(extract_secret_marker_names, marker_values))
+            for marker_name in marker_names & secret_ids_by_name.keys():
+                hits.extend((secret_id, name) for secret_id in secret_ids_by_name[marker_name])
+        return hits
+
+    def _usage_key(self, *, name: str) -> str:
+        """The key `UsageSource._key_expression` builds in SQL for a named resource."""
+        return f"{self.category}:{self.resource_type}:{name}"
+
+
+def secret_ids_by_marker_name(*, org_id: int, secret_ids: set[int]) -> dict[str, set[int]]:
+    """Map each marker name to the ones of `secret_ids` a marker of that name references.
+
+    A marker binds by name in the secret's organization, and only a live secret
+    resolves (`SecretResolver` reads `Secret.objects`), so a live secret owns the
+    markers of its name. A binned secret keeps them only while no live secret has its
+    name: a restore then gives it its name back and the markers resolve to it again,
+    while a live namesake would make the restore rename it. Two binned namesakes both
+    claim the name, as either could be restored first. One query.
+    """
+    if not secret_ids:
+        return {}
+    requested = Secret.all_objects.filter(org_id=org_id, system=False, pk__in=secret_ids)
+    rows = list(
+        Secret.all_objects.filter(org_id=org_id, system=False)
+        .filter(Q(pk__in=secret_ids) | Q(active=True, name__in=requested.values("name")))
+        .values_list("pk", "name", "active")
+    )
+    live_names = {name for _, name, active in rows if active}
+    secret_ids_by_name: dict[str, set[int]] = defaultdict(set)
+    for secret_id, name, active in rows:
+        if secret_id in secret_ids and (active or name not in live_names):
+            secret_ids_by_name[name].add(secret_id)
+    return dict(secret_ids_by_name)
+
+
 def hits_from_named_rows(*, rows) -> list[UsageHit]:
     """Standalone resources, reported by their own names."""
     return [
@@ -475,6 +589,32 @@ TABLES_USAGE_SOURCES: tuple[UsageSource, ...] = (
     *(_from_python_code_site(site=site) for site in PYTHON_CODE_SITES),
 )
 
+
+#: Every model configuration field a run resolves `epicstaff_secret(<name>)` markers in
+#: (a field whose name ends in `extra_headers` or `connection`, see `SecretResolver`),
+#: grouped by model. Markers in a surface tool's `settings` are not covered here. Each
+#: config is also in TABLES_USAGE_SOURCES through its API-key FK; the shared
+#: resource_type makes the two one resource.
+MARKER_USAGE_SOURCES: tuple[MarkerUsageSource, ...] = (
+    MarkerUsageSource(
+        model=LLMConfig,
+        marker_fields=("extra_headers", "connection"),
+        category=CATEGORY_LLM_CONFIGS,
+        org_path="org_id",
+        name_field="custom_name",
+        rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
+        resource_type=RESOURCE_TYPE_LLM_CONFIG,
+    ),
+    MarkerUsageSource(
+        model=EmbeddingConfig,
+        marker_fields=("extra_headers", "connection"),
+        category=CATEGORY_LLM_CONFIGS,
+        org_path="org_id",
+        name_field="custom_name",
+        rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
+        resource_type=RESOURCE_TYPE_EMBEDDING_CONFIG,
+    ),
+)
 
 _registered_usage_sources: list[UsageSource] = []
 

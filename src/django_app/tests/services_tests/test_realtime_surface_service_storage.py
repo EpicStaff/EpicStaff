@@ -40,9 +40,11 @@ def surface(db, org):
     return Surface.objects.create(org=org, name="realtime-surface-storage-surface", instructions="")
 
 
-def _python_tool(name: str, use_storage: bool) -> PythonCodeTool:
+def _python_tool(org, name: str, use_storage: bool) -> PythonCodeTool:
     code = PythonCode.objects.create(code="def main(**kw): return kw")
-    return PythonCodeTool.objects.create(name=name, description="test", python_code=code, use_storage=use_storage)
+    return PythonCodeTool.objects.create(
+        org=org, name=name, description="test", python_code=code, use_storage=use_storage
+    )
 
 
 def _resolve(agent_definition, surface, tool):
@@ -75,7 +77,7 @@ def test_storage_tool_gets_only_the_files_the_surface_allows(agent_definition, s
             org=foreign_org if grant.get("foreign") else org, name=grant["path"].rsplit("/", 1)[-1], path=grant["path"]
         )
         SurfaceStorageItem.objects.create(surface=surface, storage_file=storage_file, **flags)
-    tool = _python_tool("realtime-surface-storage-py-tool", use_storage=True)
+    tool = _python_tool(org, "realtime-surface-storage-py-tool", use_storage=True)
 
     (resolved,) = _resolve(agent_definition, surface, tool).tools
     python_code = resolved.data.python_code
@@ -95,7 +97,7 @@ def test_tool_without_storage_gets_no_storage_scope_whatever_the_surface_grants(
     storage_file = StorageFile.objects.create(org=org, name="report.txt", path="reports/report.txt")
     SurfaceStorageItem.objects.create(surface=surface, storage_file=storage_file, can_view="allow")
 
-    (resolved,) = _resolve(agent_definition, surface, _python_tool("realtime-surface-plain-py-tool", use_storage=False)).tools
+    (resolved,) = _resolve(agent_definition, surface, _python_tool(org, "realtime-surface-plain-py-tool", use_storage=False)).tools
 
     python_code = resolved.data.python_code
     assert (python_code.storage_allowed_paths, python_code.storage_org_prefix) == (None, None)

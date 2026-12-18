@@ -47,6 +47,16 @@ class NodeListValidationResult:
     real_routing_node_ids_by_index: dict[int, set[int]] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class EdgeItemEnds:
+    """Both ends of a valid edge item; `edge_id` is None for an edge being created."""
+
+    index: int
+    start_ref: NodeRef
+    end_ref: NodeRef
+    edge_id: int | None
+
+
 @dataclass(slots=True)
 class EdgeListValidationResult:
     """Result of validating all items in an edge list."""
@@ -55,3 +65,7 @@ class EdgeListValidationResult:
     errors: list[tuple[int, Any]] = field(default_factory=list)
     saveables: list = field(default_factory=list)
     real_node_ids: set[int] = field(default_factory=set)
+    # Every item that passed validation, in payload order.
+    valid_item_ends: list[EdgeItemEnds] = field(default_factory=list)
+    # (start node id, end node id) of each stored edge of the graph, keyed by edge id.
+    stored_pairs_by_id: dict[int, tuple[int, int]] = field(default_factory=dict)

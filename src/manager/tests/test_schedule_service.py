@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -634,8 +635,8 @@ async def test_missed_once_run_reports_its_scheduled_time_in_utc(
 
 
 @pytest.mark.asyncio
-async def test_missed_ticks_of_a_repeat_schedule_are_not_reported(
-    schedule_service, schedule_channel_subscription
+async def test_dropped_repeat_tick_is_logged_with_its_node_and_time_but_not_signalled(
+    schedule_service, schedule_channel_subscription, warning_logs
 ):
     missed_job_ids = []
     schedule_service.scheduler.add_listener(
@@ -656,6 +657,13 @@ async def test_missed_ticks_of_a_repeat_schedule_are_not_reported(
     assert missed_job_ids == ["schedule_22", "schedule_32"]
     assert published == [_missed_signal(32, later_missed_once_node.start_date_time)]
     assert 22 in _scheduled_nodes(schedule_service)
+    # The dropped tick is traceable in the Manager log: one WARNING naming the
+    # node and the tick's scheduled time in UTC.
+    overdue_tick_utc = overdue_tick.isoformat()
+    assert overdue_tick_utc.endswith("+00:00")
+    drop_warnings = [message for message in warning_logs if overdue_tick_utc in message]
+    assert len(drop_warnings) == 1, warning_logs
+    assert re.search(r"\b22\b", drop_warnings[0].replace(overdue_tick_utc, ""))
 
 
 @pytest.mark.asyncio

@@ -241,7 +241,8 @@ def litellm_generation_kwargs(
 
 
 def _drop_sampling_params_anthropic_rejects(kwargs: dict) -> None:
-    # litellm maps reasoning_effort "none" to no thinking block at all.
+    # The Claude models litellm knows to think by default take no sampling setting and never
+    # get here; for the others it maps reasoning_effort "none" to no thinking block at all.
     thinking_enabled = kwargs.get("reasoning_effort", "none") != "none"
     if thinking_enabled and kwargs.get("temperature", 1) != 1:
         del kwargs["temperature"]
