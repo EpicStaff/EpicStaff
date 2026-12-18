@@ -120,7 +120,6 @@ export function buildDeleteAgentDialog(
         type: 'danger',
         cautionTitle: 'Caution',
         caution: buildAgentDeleteCaution(usage, ownedSurfaceCount, retentionDays),
-        isShownBorder: true,
     };
 }
 
@@ -141,8 +140,5 @@ export function buildDeleteSurfaceDialog(
         type: shared ? 'danger' : 'warning',
         cautionTitle: shared ? 'Caution' : 'Attention',
         caution: buildSurfaceDeleteCaution(usage, bundle, shared, retentionDays),
-        isShownBorder: true,
     };
 }
-
-export const DELETE_CONFIRM_DIALOG_WIDTH = '485px';

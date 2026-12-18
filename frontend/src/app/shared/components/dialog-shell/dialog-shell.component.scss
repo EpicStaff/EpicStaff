@@ -1,0 +1,91 @@
+// Width comes from the overlay pane (dialogShellConfig). The height limit is repeated here because the dialog
+// component's host sits between the pane and the shell, so the pane's limit wouldn't reach the scrolling body.
+:host {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100vh - 80px);
+    overflow: hidden;
+    border: 1px solid var(--color-divider-regular);
+    border-radius: var(--radius-xl);
+    background: var(--color-modals-background);
+    color: var(--color-text-primary);
+    animation: dialog-shell-open 0.2s ease-out;
+}
+
+@keyframes dialog-shell-open {
+    from {
+        opacity: 0;
+        transform: translateY(-20px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+// Top-aligned so ✕ stays put when a long title wraps; the 28px title line matches ✕.
+.dialog-shell__header {
+    display: flex;
+    flex-shrink: 0;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--color-divider-regular);
+}
+
+.dialog-shell__icon {
+    margin-top: 4px;
+    color: var(--dialog-shell-icon-color, var(--color-text-primary));
+}
+
+.dialog-shell__title {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    font-size: var(--text-h3-size);
+    font-weight: var(--text-h3-weight);
+    line-height: 28px;
+    overflow-wrap: anywhere;
+}
+
+// Negative margin aligns the 16px icon with the 24px padding.
+.dialog-shell__close {
+    display: inline-flex;
+    flex-shrink: 0;
+    margin-right: -6px;
+}
+
+.dialog-shell__body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+    padding: 24px;
+    overflow-y: auto;
+}
+
+.dialog-shell__footer {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0 24px 24px;
+
+    > ::ng-deep * {
+        flex-shrink: 0;
+    }
+
+    &:empty {
+        display: none;
+    }
+}
+
+// With three or more buttons, Cancel moves to the far left.
+.dialog-shell__footer > ::ng-deep [dialogFooter='cancel']:first-child:nth-last-child(n + 3) {
+    margin-right: auto;
+}

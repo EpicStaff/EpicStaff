@@ -57,7 +57,6 @@ const MAX_CARD_CHIPS = 3;
 // Key of the presets block in the backend import summary.
 const PRESET_IMPORT_ENTITY = 'AuditFilterPreset';
 const SHARE_DIALOG_MESSAGE = 'This preset will become available to your team in Shared Presets.';
-export const DIALOG_CONFIG = { width: '485px', panelClass: 'audit-preset-dialog-panel' };
 
 interface AuditPresetEditor {
     presetId: number | null;
@@ -502,7 +501,7 @@ export class AuditPresetsComponent implements OnInit {
         request: () => Observable<T>
     ): Observable<T> {
         return this.confirmationDialog
-            .confirm({ ...dialog, cautionTitle: 'Attention', cancelText: 'Cancel', type: 'warning' }, DIALOG_CONFIG)
+            .confirm({ ...dialog, cautionTitle: 'Attention', cancelText: 'Cancel', type: 'warning' })
             .pipe(
                 filter((result) => result === true),
                 switchMap(request),

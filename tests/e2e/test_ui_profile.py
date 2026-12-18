@@ -80,7 +80,7 @@ def test_personal_api_key_is_created_used_and_revoked(
     assert status_with_key(api_key, org_id) == 200
 
     page.get_by_test_id("profile-api-key-revoke-button").locator("button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     poll(
         lambda: status_of_key(superadmin_client, user_id, key_name),
         lambda status: status == "revoked",
@@ -90,7 +90,7 @@ def test_personal_api_key_is_created_used_and_revoked(
     assert status_with_key(api_key, org_id) in REFUSED_STATUSES
 
     page.get_by_test_id("profile-api-key-delete-button").locator("button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     poll(
         lambda: status_of_key(superadmin_client, user_id, key_name),
         lambda status: status is None,
