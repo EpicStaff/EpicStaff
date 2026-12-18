@@ -3,7 +3,7 @@
 LLMConfig has FOUR referencing resource-type buckets: AGENTS
 (agents.AgentDefinition's two llm-config fields, merged), FLOWS
 (ClassificationDecisionTableNode/Prompt + FlowAssistant, merged),
-KNOWLEDGE_SOURCES (GraphRag.llm) and LLM_CONFIGS (SystemOneConfig.llm_config). `blocked` is true if ANY bucket has a hidden
+KNOWLEDGE_SOURCES (GraphRag.llm) and LLM_CONFIGS (DecisionConfig.llm_config). `blocked` is true if ANY bucket has a hidden
 portion; each bucket's `visible_sample` is independent.
 
 Usage is the preview payload: it is reported on `?dry_run=true` and returned
@@ -15,7 +15,7 @@ import pytest
 
 from agents.models import AgentDefinition
 from tables.models import Graph
-from ai_models.models import DefaultModels, LLMConfig, SystemOneConfig
+from ai_models.models import DefaultModels, LLMConfig, DecisionConfig
 from ai_models.default_model_config import DefaultModelRole
 from tables.models.flow_assistant_models import FlowAssistant
 from tables.models.graph_models import (
@@ -235,16 +235,16 @@ def test_bulk_delete_knowledge_sources_bucket_visible_and_hidden(
 
 
 @pytest.mark.django_db
-def test_preview_lists_the_linked_system_one_configs_of_this_org(django_user_model, org_a, org_b):
+def test_preview_lists_the_linked_decision_configs_of_this_org(django_user_model, org_a, org_b):
     client = org_admin_client(django_user_model, org_a, "admin@example.com")
     config = _config(org_a, "c")
-    linked = SystemOneConfig.objects.create(
-        org=org_a, custom_name="llm-s1", provider="llm", llm_config=config
+    linked = DecisionConfig.objects.create(
+        org=org_a, custom_name="llm-decision", provider="llm", llm_config=config
     )
-    SystemOneConfig.objects.create(org=org_b, custom_name="foreign", provider="llm", llm_config=config)
+    DecisionConfig.objects.create(org=org_b, custom_name="foreign", provider="llm", llm_config=config)
     node = ClassificationDecisionTableNode.objects.create(graph=_graph(org_a, "flow"))
     ClassificationDecisionTablePrompt.objects.create(
-        cdt_node=node, prompt_key="check", kind="system_one", system_one_config=linked
+        cdt_node=node, prompt_key="check", kind="decision", decision_config=linked
     )
 
     usage = _preview_usage(client, config.id)
@@ -253,8 +253,8 @@ def test_preview_lists_the_linked_system_one_configs_of_this_org(django_user_mod
     reported = {bucket["resource_type"]: bucket for bucket in usage["by_resource_type"]}
     assert "llm_configs" in reported, list(reported)
     assert reported["llm_configs"]["visible_count"] == 1
-    assert reported["llm_configs"]["visible_sample"] == [_ref("llm_configs", linked.id, "llm-s1")]
-    # The flow reaches the config only through System One, which the entry above names.
+    assert reported["llm_configs"]["visible_sample"] == [_ref("llm_configs", linked.id, "llm-decision")]
+    # The flow reaches the config only through a decision model, which the entry above names.
     assert reported["flows"]["visible_count"] == 0
     assert usage["blocked"] is False
     assert deleted.status_code == 200, deleted.data

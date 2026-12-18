@@ -1,4 +1,4 @@
-from ai_models.models import LLMConfig, SystemOneConfig
+from ai_models.models import DecisionConfig, LLMConfig
 from ai_models.serializers.uses_default_model_mixin import UsesDefaultModelConfigSerializerMixin
 from django.db import transaction
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
@@ -37,9 +37,9 @@ from tables.services.persistent_variables_service import (
 )
 from tables.services.python_code_cleanup_service import PythonCodeCleanupService
 from tables.validators.cdt_explanations import CdtExplanationsSanitizingMixin
-from tables.validators.system_one_questions_validator import (
+from tables.validators.decision_questions_validator import (
+    validate_decision_questions,
     validate_input_map,
-    validate_system_one_questions,
 )
 
 
@@ -222,15 +222,15 @@ class ClassificationDecisionTablePromptSerializer(serializers.ModelSerializer):
     llm_config = OrgScopedPrimaryKeyRelatedField(
         queryset=LLMConfig.objects.all(), required=False, allow_null=True
     )
-    system_one_config = OrgScopedPrimaryKeyRelatedField(
-        queryset=SystemOneConfig.objects.all(), required=False, allow_null=True
+    decision_config = OrgScopedPrimaryKeyRelatedField(
+        queryset=DecisionConfig.objects.all(), required=False, allow_null=True
     )
     questions = serializers.JSONField(required=False)
     input_map = serializers.JSONField(required=False)
 
     def validate_questions(self, value):
         # A field validator's return value is discarded by DRF; this hook's is kept.
-        return validate_system_one_questions(value)
+        return validate_decision_questions(value)
 
     def validate_input_map(self, value):
         return validate_input_map(value)
@@ -243,7 +243,7 @@ class ClassificationDecisionTablePromptSerializer(serializers.ModelSerializer):
             "kind",
             "prompt_text",
             "llm_config",
-            "system_one_config",
+            "decision_config",
             "questions",
             "input_map",
             "output_schema",

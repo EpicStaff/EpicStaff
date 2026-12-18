@@ -8,7 +8,7 @@ carries a connection to another service is translated here.
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
 from utils.logger import logger
 
-from ai_models.models import EmbeddingConfig, LLMConfig, SystemOneConfig
+from ai_models.models import DecisionConfig, EmbeddingConfig, LLMConfig
 from ai_models.repository import CatalogRepository
 
 # Stored connection keys the provider's catalog entry no longer declares (its model or
@@ -22,7 +22,7 @@ _UNDECLARED_CONNECTION_ARGUMENTS = {
 
 
 def _connection_arguments(
-    config: EmbeddingConfig | LLMConfig | SystemOneConfig, provider_name: str
+    config: EmbeddingConfig | LLMConfig | DecisionConfig, provider_name: str
 ) -> dict[str, str]:
     """Return the config's stored `connection` keyed by the LiteLLM argument each field is sent as.
 
@@ -72,10 +72,10 @@ def llm_config_connection(config: LLMConfig) -> dict[str, str]:
     return _connection_arguments(config, provider.name if provider else "")
 
 
-def system_one_config_connection(config: SystemOneConfig) -> dict[str, str]:
-    """Return the System One config's connection under LiteLLM argument names.
+def decision_config_connection(config: DecisionConfig) -> dict[str, str]:
+    """Return the decision model config's connection under LiteLLM argument names.
 
-    The base URL is sent as stored: call `SystemOneReviewService.assert_can_run` first.
+    The base URL is sent as stored: call `DecisionConfigReviewService.assert_can_run` first.
     """
     return _connection_arguments(config, config.provider)
 

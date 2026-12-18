@@ -9,7 +9,7 @@ from ai_models.models import (
     LLMConfig,
     LLMModel,
     Provider,
-    SystemOneConfig,
+    DecisionConfig,
 )
 from realtime.models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from tables.models.secret_models import Secret
@@ -31,7 +31,7 @@ def _authors_of_rows_created_in(org) -> dict[str, set[int | None]]:
             LLMModel,
             EmbeddingModel,
             OpenAIRealtimeConfig,
-            SystemOneConfig,
+            DecisionConfig,
         )
     }
 
@@ -57,7 +57,7 @@ def test_quickstart_authors_every_created_row_with_acting_user(
         "LLMModel": {admin_acme.id},
         "EmbeddingModel": {admin_acme.id},
         "OpenAIRealtimeConfig": {admin_acme.id},
-        "SystemOneConfig": {admin_acme.id},
+        "DecisionConfig": {admin_acme.id},
     }
 
 
@@ -127,7 +127,7 @@ def test_quickstart_endpoint_authors_configs_with_requesting_user(
 
 
 @pytest.mark.django_db
-def test_openai_quickstart_creates_one_system_one_config_sharing_the_bundle_secret(
+def test_openai_quickstart_creates_one_decision_config_sharing_the_bundle_secret(
     openai_provider, acme, admin_acme
 ):
     result = QuickstartService().quickstart(
@@ -135,16 +135,16 @@ def test_openai_quickstart_creates_one_system_one_config_sharing_the_bundle_secr
     )
 
     assert result["success"], result
-    system_one_config = SystemOneConfig.objects.get(org=acme)
-    assert system_one_config.provider == "openai"
-    assert system_one_config.model_name == "gpt-6-luna"
-    assert system_one_config.llm_config_id is None
-    assert system_one_config.custom_name == result["config_name"]
-    assert system_one_config.api_key_secret_id == result["llm_config"].api_key_secret_id
+    decision_config = DecisionConfig.objects.get(org=acme)
+    assert decision_config.provider == "openai"
+    assert decision_config.model_name == "gpt-6-luna"
+    assert decision_config.llm_config_id is None
+    assert decision_config.custom_name == result["config_name"]
+    assert decision_config.api_key_secret_id == result["llm_config"].api_key_secret_id
 
 
 @pytest.mark.django_db
-def test_non_openai_quickstart_creates_no_system_one_config(acme, admin_acme):
+def test_non_openai_quickstart_creates_no_decision_config(acme, admin_acme):
     seed_builtin_models()
 
     result = QuickstartService().quickstart(
@@ -152,11 +152,11 @@ def test_non_openai_quickstart_creates_no_system_one_config(acme, admin_acme):
     )
 
     assert result["success"], result
-    assert not SystemOneConfig.objects.filter(org=acme).exists()
+    assert not DecisionConfig.objects.filter(org=acme).exists()
 
 
 @pytest.mark.django_db
-def test_openai_quickstart_reusing_a_secret_points_system_one_config_at_it(
+def test_openai_quickstart_reusing_a_secret_points_decision_config_at_it(
     openai_provider, acme, admin_acme
 ):
     secret = secret_service.create(text="sk-shared", name="shared-key", org=acme)
@@ -166,11 +166,11 @@ def test_openai_quickstart_reusing_a_secret_points_system_one_config_at_it(
     )
 
     assert result["success"], result
-    assert SystemOneConfig.objects.get(org=acme).api_key_secret_id == secret.id
+    assert DecisionConfig.objects.get(org=acme).api_key_secret_id == secret.id
 
 
 @pytest.mark.django_db
-def test_second_openai_quickstart_creates_a_second_system_one_config(
+def test_second_openai_quickstart_creates_a_second_decision_config(
     openai_provider, acme, admin_acme
 ):
     service = QuickstartService()
@@ -182,6 +182,6 @@ def test_second_openai_quickstart_creates_a_second_system_one_config(
 
     assert result["success"], result
     assert set(
-        SystemOneConfig.objects.filter(org=acme).values_list("custom_name", flat=True)
+        DecisionConfig.objects.filter(org=acme).values_list("custom_name", flat=True)
     ) == {"quickstart_openai", "quickstart_openai_1"}
 

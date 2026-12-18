@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from ai_models.domain.specs import ModelKind
-from ai_models.services.model_access import SYSTEM_ONE_LLM_OPTION
+from ai_models.services.model_access import DECISION_LLM_OPTION
 
 
 class CatalogKindQuerySerializer(serializers.Serializer):
@@ -48,7 +48,7 @@ class CatalogProviderSerializer(serializers.Serializer):
 
     def get_links_llm_config(self, provider) -> bool:
         """A config of this provider links an LLM config instead of naming a model."""
-        return provider is SYSTEM_ONE_LLM_OPTION
+        return provider is DECISION_LLM_OPTION
 
 
 class CatalogModelSerializer(serializers.Serializer):

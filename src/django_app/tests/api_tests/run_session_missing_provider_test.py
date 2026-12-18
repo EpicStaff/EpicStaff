@@ -20,7 +20,7 @@ from ai_models.models import (
     LLMModel,
     OrganizationModelPolicy,
     Provider,
-    SystemOneConfig,
+    DecisionConfig,
 )
 from tests.ai_models_tests.factories import make_model, patch_decision_models
 from tests.error_envelope import error_codes, error_text
@@ -106,7 +106,7 @@ def test_run_session_with_a_model_the_organization_does_not_allow_returns_400_na
     redis_client_mock.publish.assert_not_called()
 
 
-# ---- a flow whose decision table asks a System One config ----
+# ---- a flow whose decision table asks a decision model config ----
 
 JEV = {"provider": "typesafe", "model_name": "typesafe/jev-1.14.0"}
 CLOUDFLARE = {"provider": "cloudflare", "model_name": "cloudflare/clef"}
@@ -118,7 +118,7 @@ AWS_ADDRESS = "arn:aws:bedrock-agentcore:us-east-1:123456789012:runtime/decider"
 
 
 @pytest.fixture
-def run_system_one_flow(
+def run_decision_model_flow(
     auth_client, redis_client_mock, session_data, graph, default_org, llm_config
 ):
     """Factory -> the answer to starting a flow whose only node asks the config of `fields`."""
@@ -128,13 +128,13 @@ def run_system_one_flow(
             if value is LLM_CONFIG:
                 return llm_config
             if value in (KEY, BINNED_KEY):
-                secret = secret_service.create(text="s1-key", org=default_org, name="S1_KEY")
+                secret = secret_service.create(text="decision-key", org=default_org, name="DECISION_KEY")
                 if value is BINNED_KEY:
                     secret.delete()
                 return secret
             return value
 
-        config = SystemOneConfig.objects.create(
+        config = DecisionConfig.objects.create(
             org=default_org,
             custom_name="decider",
             **{
@@ -146,8 +146,8 @@ def run_system_one_flow(
         ClassificationDecisionTablePrompt.objects.create(
             cdt_node=node,
             prompt_key="check",
-            kind="system_one",
-            system_one_config=config,
+            kind="decision",
+            decision_config=config,
             questions={"is_engineering": {"type": "noul", "instructions": "Engineering?"}},
             input_map={"company": "variables.additionalProp1"},
             result_variable="check",
@@ -171,7 +171,7 @@ def run_system_one_flow(
         ),
         pytest.param(
             {"provider": "llm", "llm_config": LLM_CONFIG},
-            {"system_one_llm_allowed": False},
+            {"decision_llm_allowed": False},
             "model_not_allowed",
             id="llm-forbidden",
         ),
@@ -223,13 +223,13 @@ def run_system_one_flow(
         pytest.param({"provider": "llm"}, None, "config_needs_review", id="llm-config-deleted"),
     ],
 )
-def test_a_flow_whose_system_one_config_cannot_work_does_not_start(
-    run_system_one_flow, redis_client_mock, graph, default_org, fields, policy, code
+def test_a_flow_whose_decision_config_cannot_work_does_not_start(
+    run_decision_model_flow, redis_client_mock, graph, default_org, fields, policy, code
 ):
     if policy is not None:
         OrganizationModelPolicy.objects.create(org=default_org, **policy)
 
-    response = run_system_one_flow(**fields)
+    response = run_decision_model_flow(**fields)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     assert error_codes(response.data) == [code]
@@ -239,12 +239,12 @@ def test_a_flow_whose_system_one_config_cannot_work_does_not_start(
 
 
 @pytest.mark.django_db
-def test_the_refusal_names_only_what_stops_the_run(run_system_one_flow):
+def test_the_refusal_names_only_what_stops_the_run(run_decision_model_flow):
     # A model that left the catalog is a reason to review, not one that stops the run.
-    response = run_system_one_flow(provider="cloudflare", model_name="cloudflare/retired")
+    response = run_decision_model_flow(provider="cloudflare", model_name="cloudflare/retired")
 
     assert error_text(response.data) == (
-        "System One config 'decider' cannot run: No provider key is selected; "
+        "Decision model config 'decider' cannot run: No provider key is selected; "
         "base_url: This field is required. Edit the config in Settings → AI Models and try again."
     )
 
@@ -254,11 +254,11 @@ def test_the_refusal_names_only_what_stops_the_run(run_system_one_flow):
     ("llm_link", "named"), [(LLM_CONFIG, "gpt-4o"), (None, "LLM")], ids=["linked", "not-linked"]
 )
 def test_a_forbidden_llm_option_names_the_linked_model(
-    run_system_one_flow, default_org, llm_link, named
+    run_decision_model_flow, default_org, llm_link, named
 ):
-    OrganizationModelPolicy.objects.create(org=default_org, system_one_llm_allowed=False)
+    OrganizationModelPolicy.objects.create(org=default_org, decision_llm_allowed=False)
 
-    response = run_system_one_flow(provider="llm", llm_config=llm_link)
+    response = run_decision_model_flow(provider="llm", llm_config=llm_link)
 
     assert error_codes(response.data) == ["model_not_allowed"]
     assert f"'{named}'" in error_text(response.data)
@@ -266,12 +266,12 @@ def test_a_forbidden_llm_option_names_the_linked_model(
 
 @pytest.mark.django_db
 def test_a_linked_llm_config_refuses_the_run_as_it_does_on_an_agent(
-    run_system_one_flow, redis_client_mock, llm_config
+    run_decision_model_flow, redis_client_mock, llm_config
 ):
     llm_config.parameters = {"temperature": 5}
     llm_config.save()
 
-    response = run_system_one_flow(provider="llm", llm_config=LLM_CONFIG)
+    response = run_decision_model_flow(provider="llm", llm_config=LLM_CONFIG)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
     assert error_codes(response.data) == ["config_needs_review"]
@@ -281,8 +281,8 @@ def test_a_linked_llm_config_refuses_the_run_as_it_does_on_an_agent(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("deprecated", [True, False], ids=["deprecated", "left-the-catalog"])
-def test_a_flow_on_an_outdated_system_one_model_still_starts(
-    monkeypatch, run_system_one_flow, redis_client_mock, graph, deprecated
+def test_a_flow_on_an_outdated_decision_model_still_starts(
+    monkeypatch, run_decision_model_flow, redis_client_mock, graph, deprecated
 ):
     model_name = "typesafe/jev-0.1.0"
     if deprecated:
@@ -294,7 +294,7 @@ def test_a_flow_on_an_outdated_system_one_model_still_starts(
         )
         patch_decision_models(monkeypatch, "typesafe", outdated)
 
-    response = run_system_one_flow(provider="typesafe", model_name=model_name, api_key_secret=KEY)
+    response = run_decision_model_flow(provider="typesafe", model_name=model_name, api_key_secret=KEY)
 
     assert response.status_code == status.HTTP_201_CREATED, response.content
     redis_client_mock.publish.assert_called()

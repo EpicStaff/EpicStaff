@@ -24,7 +24,7 @@ from ai_models.serializers.catalog_serializers import (
 )
 from ai_models.services.catalog_model_resolver import CatalogModelResolver
 from ai_models.services.config_validation import ConfigValidationService, schema_factory
-from ai_models.services.model_access import SYSTEM_ONE_LLM_OPTION, ModelAccessService
+from ai_models.services.model_access import DECISION_LLM_OPTION, ModelAccessService
 from ai_models.services.model_favorites import (
     ModelFavoritesService,
     UnknownFavoriteModelError,
@@ -97,7 +97,7 @@ class ModelCatalogViewSet(GenericViewSet):
             "first: those with a catalog model the organization's model policy allows, or "
             "that take custom models while the organization allows them. "
             "`custom_models_allowed`: the provider takes custom models and the organization "
-            "allows them. For `decision` (System One) no provider takes custom models, and "
+            "allows them. For `decision` no provider takes custom models, and "
             "the last item is the LLM option (`links_llm_config: true`), whose config links "
             "an LLM config instead of naming a model; it is left out when the organization "
             "forbids it."
@@ -110,8 +110,8 @@ class ModelCatalogViewSet(GenericViewSet):
         org_id = resolve_active_org_id(request)
         access = ModelAccessService()
         providers = access.offered_providers(kind, org_id)
-        if kind is ModelKind.DECISION and access.system_one_llm_allowed(org_id):
-            providers.append(SYSTEM_ONE_LLM_OPTION)
+        if kind is ModelKind.DECISION and access.decision_llm_allowed(org_id):
+            providers.append(DECISION_LLM_OPTION)
         serializer = CatalogProviderSerializer(
             providers,
             many=True,

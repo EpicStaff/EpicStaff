@@ -6,7 +6,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('tables', '0324_move_system_one_config_to_ai_models'),
+        ('tables', '0324_move_decision_config_to_ai_models'),
         ('tables', '0325_merge_20261217_1043'),
     ]
 

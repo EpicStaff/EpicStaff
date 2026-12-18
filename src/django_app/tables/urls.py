@@ -1,11 +1,11 @@
 from ai_models.views.default_config import DefaultModelsAPIView
 from ai_models.views.model_view_sets import (
+    DecisionConfigReadWriteViewSet,
     EmbeddingConfigReadWriteViewSet,
     EmbeddingModelReadWriteViewSet,
     LLMConfigReadWriteViewSet,
     LLMModelReadWriteViewSet,
     ProviderReadWriteViewSet,
-    SystemOneConfigReadWriteViewSet,
 )
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
@@ -114,7 +114,7 @@ router = DefaultRouter()
 router.register(r"providers", ProviderReadWriteViewSet)
 router.register(r"llm-models", LLMModelReadWriteViewSet)
 router.register(r"llm-configs", LLMConfigReadWriteViewSet)
-router.register(r"system-one-configs", SystemOneConfigReadWriteViewSet)
+router.register(r"decision-configs", DecisionConfigReadWriteViewSet)
 router.register(r"embedding-models", EmbeddingModelReadWriteViewSet)
 router.register(r"embedding-configs", EmbeddingConfigReadWriteViewSet)
 # DEPRECATED: agents/crews/tasks routes are deprecated. Use agentnodes/tasknodes instead.

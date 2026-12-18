@@ -382,7 +382,7 @@ def test_a_decision_limit_hides_blocked_models_and_empty_providers(viewer_client
 
 
 def test_the_llm_option_is_hidden_when_the_organization_forbids_it(viewer_client, acme):
-    OrganizationModelPolicy.objects.create(org=acme, system_one_llm_allowed=False)
+    OrganizationModelPolicy.objects.create(org=acme, decision_llm_allowed=False)
 
     assert set(_providers(viewer_client, "decision")) == DECISION_PROVIDERS
 

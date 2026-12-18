@@ -12,7 +12,7 @@ from tables.services.delete_services.usage import (
 )
 
 from ai_models.default_model_config import DefaultModelRole
-from ai_models.models import DefaultModels, LLMConfig, SystemOneConfig
+from ai_models.models import DecisionConfig, DefaultModels, LLMConfig
 
 # The organization's LLM defaults that something runs on at run time.
 _RUNTIME_DEFAULT_ROLES = (
@@ -40,7 +40,7 @@ class LLMConfigDeleteService(BaseDeleteService):
     flag (Classification Decision Table default) or a Flow Assistant without its
     own `llm_config` (Flow Assistant default).
 
-    LLM_CONFIGS holds the System One configs linked to the config: deleting it clears
+    LLM_CONFIGS holds the decision model configs linked to the config: deleting it clears
     their link. A flow that reaches the config only through one of them is not in FLOWS.
 
     Deliberately not counted: `TemplateAgent.*`, the `DefaultModels` row itself
@@ -56,22 +56,22 @@ class LLMConfigDeleteService(BaseDeleteService):
     model = LLMConfig
 
     def collect_usage(self, ids: list[int]) -> dict[int, UsageReport]:
-        """What uses each config: agents, flows and collections, also through a default, and System One configs."""
+        """What uses each config: agents, flows and collections, also through a default, and decision model configs."""
         agents = BucketCollector.for_resource(ResourceType.AGENTS, self.effective)
         flows = BucketCollector.for_resource(ResourceType.FLOWS, self.effective)
         collections = BucketCollector.for_resource(ResourceType.KNOWLEDGE_SOURCES, self.effective)
-        system_one_configs = BucketCollector.for_resource(ResourceType.LLM_CONFIGS, self.effective)
+        decision_configs = BucketCollector.for_resource(ResourceType.LLM_CONFIGS, self.effective)
 
         if ids:
             self._collect_agents(agents, ids, self.org_id)
             self._collect_flows(flows, ids, self.org_id)
             self._collect_collections(collections, ids, self.org_id)
-            self._collect_system_one_configs(system_one_configs, ids, self.org_id)
+            self._collect_decision_configs(decision_configs, ids, self.org_id)
             self._collect_default_users(
                 agents, flows, self._defaults_filled_by(ids, self.org_id), self.org_id
             )
 
-        return build_reports(ids, [agents, flows, collections, system_one_configs])
+        return build_reports(ids, [agents, flows, collections, decision_configs])
 
     @staticmethod
     def _collect_agents(bucket: BucketCollector, ids: list[int], org_id: int) -> None:
@@ -190,10 +190,10 @@ class LLMConfigDeleteService(BaseDeleteService):
         )
 
     @staticmethod
-    def _collect_system_one_configs(bucket: BucketCollector, ids: list[int], org_id: int) -> None:
-        """`SystemOneConfig`, via its `llm_config`."""
+    def _collect_decision_configs(bucket: BucketCollector, ids: list[int], org_id: int) -> None:
+        """`DecisionConfig`, via its `llm_config`."""
         bucket.add_rows(
-            SystemOneConfig.objects.filter(org_id=org_id, llm_config_id__in=ids).values_list(
+            DecisionConfig.objects.filter(org_id=org_id, llm_config_id__in=ids).values_list(
                 "llm_config_id", "id", "custom_name"
             ),
         )

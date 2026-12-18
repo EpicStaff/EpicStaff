@@ -77,13 +77,13 @@ describe('AdminOrganizationsService', () => {
 
 describe('AdminOrganizationsService model policy', () => {
     const POLICY_URL = '/api/admin/organizations/7/model-policy/';
-    const SYSTEM_ONE_POLICY = { enabled_decision_models: null, system_one_llm_allowed: true };
+    const DECISION_POLICY = { enabled_decision_models: null, decision_llm_allowed: true };
     const CATALOG_COUNTS = { llm: 3005, embedding: 40, decision: 12 };
     const POLICY: OrganizationModelPolicy = {
         enabled_llm_models: null,
         enabled_embedding_models: [],
         custom_models_allowed: true,
-        ...SYSTEM_ONE_POLICY,
+        ...DECISION_POLICY,
         catalog_counts: CATALOG_COUNTS,
         updated_at: null,
         updated_by: null,

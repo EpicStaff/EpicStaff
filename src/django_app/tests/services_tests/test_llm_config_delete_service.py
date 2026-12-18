@@ -8,7 +8,7 @@ import pytest
 
 from agents.models import AgentDefinition
 from tables.models import Graph
-from ai_models.models import LLMConfig, SystemOneConfig
+from ai_models.models import LLMConfig, DecisionConfig
 from tables.models.flow_assistant_models import FlowAssistant
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
@@ -159,7 +159,7 @@ def test_another_orgs_references_are_not_usage(org_a, org_b):
     Each source below lives in org B and points at org A's config. Cross-org
     FKs cannot be created through the API, but the guard must not depend on
     that: a single missing `org_id=` filter would put another org's agent,
-    flow, collection or System One config name in this org's preview.
+    flow, collection or decision model config name in this org's preview.
     """
     config = _config(org_a)
     AgentDefinition.objects.create(org=org_b, name="foreign", llm_config=config)
@@ -176,7 +176,7 @@ def test_another_orgs_references_are_not_usage(org_a, org_b):
         source_collection=collection, rag_type=BaseRagType.RagType.GRAPH
     )
     GraphRag.objects.create(base_rag_type=rag_type, llm=config)
-    SystemOneConfig.objects.create(
+    DecisionConfig.objects.create(
         org=org_b, custom_name="foreign", provider="llm", llm_config=config
     )
 

@@ -55,14 +55,14 @@
                 @if (tab.kind === 'decision') {
                     <div class="restrict">
                         <app-toggle-switch
-                            ariaLabel="LLM in System One allowed"
-                            [checked]="systemOneLlmAllowed()"
-                            (checkedChange)="systemOneLlmAllowed.set($event)"
+                            ariaLabel="LLM in decision models allowed"
+                            [checked]="decisionLlmAllowed()"
+                            (checkedChange)="decisionLlmAllowed.set($event)"
                         />
                         <div class="restrict__text">
-                            <span class="text-body-medium">LLM in System One</span>
+                            <span class="text-body-medium">LLM in decision models</span>
                             <span class="restrict__hint text-body-small">
-                                System One configurations can answer with an LLM configuration
+                                Decision model configurations can answer with an LLM configuration
                             </span>
                         </div>
                     </div>

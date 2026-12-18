@@ -71,7 +71,7 @@ def test_get_defaults_without_row(client_as, admin_acme, acme):
     body = response.json()
     assert all(body[field] is None for field in LIST_FIELDS)
     assert body["custom_models_allowed"] is True
-    assert body["system_one_llm_allowed"] is True
+    assert body["decision_llm_allowed"] is True
     assert body["updated_at"] is None
     assert body["updated_by"] is None
     assert body["catalog_counts"]["llm"] > 0
@@ -130,7 +130,7 @@ def test_org_editor_sets_both_enabled_lists_and_the_switch(
 
 
 @pytest.mark.django_db
-def test_the_system_one_list_and_llm_switch_are_saved_and_read_back(client_as, admin_acme, acme):
+def test_the_decision_model_list_and_llm_switch_are_saved_and_read_back(client_as, admin_acme, acme):
     client = client_as(admin_acme)
     OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[GPT_41])
 
@@ -139,7 +139,7 @@ def test_the_system_one_list_and_llm_switch_are_saved_and_read_back(client_as, a
         {
             # The stored name needs no provider prefix in the request.
             "enabled_decision_models": [{"provider": "typesafe", "model": "jev-1.14.0"}],
-            "system_one_llm_allowed": False,
+            "decision_llm_allowed": False,
         },
         format="json",
     )
@@ -147,7 +147,7 @@ def test_the_system_one_list_and_llm_switch_are_saved_and_read_back(client_as, a
     assert response.status_code == status.HTTP_200_OK, response.content
     body = client.get(policy_url(acme.id)).json()
     assert body["enabled_decision_models"] == [JEV_114]
-    assert body["system_one_llm_allowed"] is False
+    assert body["decision_llm_allowed"] is False
     assert body["enabled_llm_models"] == [GPT_41]
     assert body["custom_models_allowed"] is True
 
@@ -265,7 +265,7 @@ def test_list_field_that_is_not_a_list_or_null_is_refused(client_as, admin_acme,
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("field", ["custom_models_allowed", "system_one_llm_allowed"])
+@pytest.mark.parametrize("field", ["custom_models_allowed", "decision_llm_allowed"])
 @pytest.mark.parametrize("value", ["false", 0, None])
 def test_a_switch_must_be_a_boolean(client_as, superadmin, acme, field, value):
     response = client_as(superadmin).patch(policy_url(acme.id), {field: value}, format="json")

@@ -29,12 +29,12 @@ class OrganizationModelPolicyUpdateRequestSerializer(serializers.Serializer):
 
     enabled_llm_models = _entry_list("Null = every catalog LLM model; [] = none.")
     enabled_embedding_models = _entry_list("Null = every catalog embedding model; [] = none.")
-    enabled_decision_models = _entry_list("Null = every catalog System One model; [] = none.")
+    enabled_decision_models = _entry_list("Null = every catalog decision model; [] = none.")
     custom_models_allowed = serializers.BooleanField(
         required=False, help_text="Whether the organization may use custom models."
     )
-    system_one_llm_allowed = serializers.BooleanField(
-        required=False, help_text="Whether a System One config may link an LLM config."
+    decision_llm_allowed = serializers.BooleanField(
+        required=False, help_text="Whether a decision model config may link an LLM config."
     )
 
 
@@ -52,7 +52,7 @@ class OrganizationModelPolicyResponseSerializer(serializers.Serializer):
     )
     enabled_decision_models = ModelPolicyEntrySerializer(many=True, read_only=True, allow_null=True)
     custom_models_allowed = serializers.BooleanField(read_only=True)
-    system_one_llm_allowed = serializers.BooleanField(read_only=True)
+    decision_llm_allowed = serializers.BooleanField(read_only=True)
     catalog_counts = serializers.SerializerMethodField()
     updated_at = serializers.DateTimeField(read_only=True, allow_null=True)
     updated_by = UserSummarySerializer(read_only=True, allow_null=True)

@@ -44,7 +44,7 @@ from ai_models.models import (
     EmbeddingConfig,
     EmbeddingModel,
     LLMModel,
-    SystemOneConfig,
+    DecisionConfig,
 )
 from realtime.models import (
     ElevenLabsRealtimeConfig,
@@ -97,7 +97,7 @@ ROOTS = {
     "ai_models.EmbeddingConfig": lambda organization: EmbeddingConfig.objects.create(
         org=organization, custom_name=_unique("Weather embeddings")
     ),
-    "ai_models.SystemOneConfig": lambda organization: SystemOneConfig.objects.create(
+    "ai_models.DecisionConfig": lambda organization: DecisionConfig.objects.create(
         org=organization, custom_name=_unique("Weather decisions"), provider="llm"
     ),
     "realtime.OpenAIRealtimeConfig": lambda organization: OpenAIRealtimeConfig.objects.create(

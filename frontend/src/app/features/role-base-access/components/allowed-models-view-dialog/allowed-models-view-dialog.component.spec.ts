@@ -21,7 +21,7 @@ const CATALOG_EMBEDDING_PROVIDERS: ModelPolicyProvider[] = [
     { provider: 'openai', label: 'OpenAI', models: ['embed-large', 'embed-small'] },
 ];
 
-const SYSTEM_ONE_POLICY = { enabled_decision_models: null, system_one_llm_allowed: true };
+const DECISION_POLICY = { enabled_decision_models: null, decision_llm_allowed: true };
 const CATALOG_COUNTS = { llm: 3005, embedding: 40, decision: 12 };
 // Two of the catalog's LLMs and one of its embedding models enabled.
 const POLICY: OrganizationModelPolicy = {
@@ -31,7 +31,7 @@ const POLICY: OrganizationModelPolicy = {
     ],
     enabled_embedding_models: [{ provider: 'openai', model: 'embed-large' }],
     custom_models_allowed: true,
-    ...SYSTEM_ONE_POLICY,
+    ...DECISION_POLICY,
     catalog_counts: CATALOG_COUNTS,
     updated_at: null,
     updated_by: null,

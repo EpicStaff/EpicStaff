@@ -75,17 +75,17 @@ describe('SecretUsageDialogComponent', () => {
         expect(openWindow).toHaveBeenCalledWith(`/flows/${FLOW_ID}?nodeId=12`, '_blank');
     });
 
-    it('opens a System One config in the shared dialog', () => {
+    it('opens a decision model config in the shared dialog', () => {
         open({
             readable_total: 1,
             hidden_total: 0,
-            categories: [{ key: 'llm_configs', items: [{ name: 'Jev prod', type: 'system_one_config' }] }],
+            categories: [{ key: 'llm_configs', items: [{ name: 'Jev prod', type: 'decision_config' }] }],
         });
         const openDialog = vi.spyOn(TestBed.inject(Dialog), 'open').mockReturnValue({} as DialogRef);
 
         element.querySelector<HTMLButtonElement>('button[aria-label="Open Jev prod"]')!.click();
         TestBed.inject(HttpTestingController)
-            .expectOne((request) => request.url === `${API_URL}system-one-configs/`)
+            .expectOne((request) => request.url === `${API_URL}decision-configs/`)
             .flush({
                 count: 2,
                 next: null,

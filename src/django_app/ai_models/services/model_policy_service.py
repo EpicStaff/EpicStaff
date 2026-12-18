@@ -21,7 +21,7 @@ from ai_models.models import OrganizationModelPolicy
 from ai_models.repository import CatalogRepository
 from ai_models.services.model_access import LIST_FIELD
 
-_SWITCH_FIELDS = ("custom_models_allowed", "system_one_llm_allowed")
+_SWITCH_FIELDS = ("custom_models_allowed", "decision_llm_allowed")
 _POLICY_FIELDS = (*LIST_FIELD.values(), *_SWITCH_FIELDS)
 
 

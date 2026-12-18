@@ -9,7 +9,7 @@ from django.db.models import F
 from loguru import logger
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
-from src.shared.models.system_one import LLM_PROMPT_KIND, SYSTEM_ONE_PROMPT_KIND
+from src.shared.models.decision_models import DECISION_PROMPT_KIND, LLM_PROMPT_KIND
 
 from tables.exceptions import GraphSaveVersionConflictError
 from tables.models.base_models import (
@@ -976,7 +976,7 @@ class ClassificationDecisionTableNode(
 class ClassificationDecisionTablePrompt(TimestampMixin, SoftDeleteFields):
     class Kind(models.TextChoices):
         LLM = LLM_PROMPT_KIND, "LLM"
-        SYSTEM_ONE = SYSTEM_ONE_PROMPT_KIND, "System One"
+        DECISION = DECISION_PROMPT_KIND, "Decision model"
 
     cdt_node = models.ForeignKey(
         "ClassificationDecisionTableNode",
@@ -993,8 +993,8 @@ class ClassificationDecisionTablePrompt(TimestampMixin, SoftDeleteFields):
         blank=True,
         related_name="cdt_prompts",
     )
-    system_one_config = models.ForeignKey(
-        "ai_models.SystemOneConfig",
+    decision_config = models.ForeignKey(
+        "ai_models.DecisionConfig",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -1014,8 +1014,8 @@ class ClassificationDecisionTablePrompt(TimestampMixin, SoftDeleteFields):
         constraints = [
             soft_delete_consistency_constraint(),
             models.CheckConstraint(
-                condition=models.Q(kind=LLM_PROMPT_KIND, system_one_config__isnull=True)
-                | models.Q(kind=SYSTEM_ONE_PROMPT_KIND, llm_config__isnull=True),
+                condition=models.Q(kind=LLM_PROMPT_KIND, decision_config__isnull=True)
+                | models.Q(kind=DECISION_PROMPT_KIND, llm_config__isnull=True),
                 name="cdt_prompt_kind_fields",
             ),
         ]

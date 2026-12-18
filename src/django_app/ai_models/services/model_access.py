@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
+from src.shared.decision_models.base import LLM_PROVIDER
 from src.shared.litellm_model_names import litellm_call_model, litellm_routed_provider
-from src.shared.system_one.base import LLM_PROVIDER
 
 from ai_models.domain.specs import ModelKind, ModelSpec, ProviderSpec
 from ai_models.models import EmbeddingModel, LLMModel, OrganizationModelPolicy
@@ -20,9 +20,9 @@ LIST_FIELD: dict[ModelKind, str] = {
     ModelKind.DECISION: "enabled_decision_models",
 }
 
-# Offered next to the catalog's decision providers: an LLM config answers the System One
+# Offered next to the catalog's decision providers: an LLM config answers the decision
 # questions. Not in the catalog, because it has no models, key or connection of its own.
-SYSTEM_ONE_LLM_OPTION = ProviderSpec(
+DECISION_LLM_OPTION = ProviderSpec(
     name=LLM_PROVIDER,
     label="LLM",
     recommended=False,
@@ -39,7 +39,7 @@ _Identity = tuple[str, str]
 @dataclass(frozen=True)
 class _OrganizationRules:
     custom_models_allowed: bool
-    system_one_llm_allowed: bool
+    decision_llm_allowed: bool
     # Per kind, the enabled identities; None where the list allows every catalog model.
     lists: dict[ModelKind, frozenset[_Identity] | None]
 
@@ -49,7 +49,7 @@ class ModelAccessService:
 
     One instance per request or per serializer: it caches each organization's policy, so
     a change saved while it lives is not seen. An organization without a policy row is
-    unrestricted and allows custom models and the LLM option of System One.
+    unrestricted and allows custom models and the LLM option of decision models.
     """
 
     def __init__(self, repository: CatalogRepository | None = None) -> None:
@@ -144,10 +144,10 @@ class ModelAccessService:
         rules = self._rules(org_id)
         return rules is None or rules.custom_models_allowed
 
-    def system_one_llm_allowed(self, org_id: int) -> bool:
-        """Return whether a System One config of `org_id` may link an LLM config; True without a policy row."""
+    def decision_llm_allowed(self, org_id: int) -> bool:
+        """Return whether a decision model config of `org_id` may link an LLM config; True without a policy row."""
         rules = self._rules(org_id)
-        return rules is None or rules.system_one_llm_allowed
+        return rules is None or rules.decision_llm_allowed
 
     def _rules(self, org_id: int) -> _OrganizationRules | None:
         if org_id not in self._rules_by_org:
@@ -171,7 +171,7 @@ class ModelAccessService:
 def _rules_of(policy: OrganizationModelPolicy) -> _OrganizationRules:
     return _OrganizationRules(
         custom_models_allowed=policy.custom_models_allowed,
-        system_one_llm_allowed=policy.system_one_llm_allowed,
+        decision_llm_allowed=policy.decision_llm_allowed,
         lists={kind: _identities(getattr(policy, field)) for kind, field in LIST_FIELD.items()},
     )
 

@@ -34,9 +34,9 @@ import {
 } from '@shared/models';
 import {
     DropdownManagerService,
+    FullDecisionConfigService,
     FullEmbeddingConfigService,
     FullLLMConfigService,
-    FullSystemOneConfigService,
 } from '@shared/services';
 import { getProviderIconPath, providerDisplayName } from '@shared/utils';
 import { catchError, EMPTY, finalize, Observable } from 'rxjs';
@@ -58,7 +58,7 @@ const PANEL_MIN_WIDTH_PX = 280;
 const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
     llm: 'Create AI model',
     embedding: 'Create embedding model',
-    decision: 'Create System One model',
+    decision: 'Create decision model',
 };
 
 @Component({
@@ -640,7 +640,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     private readonly fullLLMConfigService = inject(FullLLMConfigService);
     private readonly fullEmbeddingConfigService = inject(FullEmbeddingConfigService);
-    private readonly fullSystemOneConfigService = inject(FullSystemOneConfigService);
+    private readonly fullDecisionConfigService = inject(FullDecisionConfigService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly dropdownManager = inject(DropdownManagerService);
     private readonly dialog = inject(Dialog);
@@ -668,7 +668,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
             case 'embedding':
                 return this.fullEmbeddingConfigService.fullEmbeddingConfigs();
             case 'decision':
-                return this.fullSystemOneConfigService.fullSystemOneConfigs();
+                return this.fullDecisionConfigService.fullDecisionConfigs();
             default:
                 return this.fullLLMConfigService.fullLLMConfigs();
         }
@@ -895,7 +895,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
             case 'embedding':
                 return this.fullEmbeddingConfigService.getFullEmbeddingConfigs();
             case 'decision':
-                return this.fullSystemOneConfigService.getFullSystemOneConfigs();
+                return this.fullDecisionConfigService.getFullDecisionConfigs();
             default:
                 return this.fullLLMConfigService.getFullLLMConfigs();
         }

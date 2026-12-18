@@ -37,13 +37,13 @@ const RETENTION_URL = `${ORGANIZATION_URL}retention/`;
 const MEMBERSHIPS_URL = `${API_URL}admin/memberships/`;
 const MODEL_POLICY_URL = `${ORGANIZATION_URL}model-policy/`;
 
-const SYSTEM_ONE_POLICY = { enabled_decision_models: null, system_one_llm_allowed: true };
+const DECISION_POLICY = { enabled_decision_models: null, decision_llm_allowed: true };
 const CATALOG_COUNTS = { llm: 10, embedding: 2, decision: 12 };
 const MODEL_POLICY: OrganizationModelPolicy = {
     enabled_llm_models: null,
     enabled_embedding_models: null,
     custom_models_allowed: true,
-    ...SYSTEM_ONE_POLICY,
+    ...DECISION_POLICY,
     catalog_counts: CATALOG_COUNTS,
     updated_at: null,
     updated_by: null,

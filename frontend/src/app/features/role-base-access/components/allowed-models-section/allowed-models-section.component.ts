@@ -25,7 +25,11 @@ interface KindCount {
     total: number;
 }
 
-const KIND_LABELS: Record<ModelPolicyKind, string> = { llm: 'LLM', embedding: 'Embedding', decision: 'System One' };
+const KIND_LABELS: Record<ModelPolicyKind, string> = {
+    llm: 'LLM',
+    embedding: 'Embedding',
+    decision: 'Decision models',
+};
 const KINDS: ModelPolicyKind[] = ['llm', 'embedding', 'decision'];
 
 /**

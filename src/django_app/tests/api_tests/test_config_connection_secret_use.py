@@ -6,7 +6,7 @@ no secret has. The API returns the markers as stored, never the values they name
 """
 
 import pytest
-from ai_models.models import LLMConfig, LLMModel, Provider, SystemOneConfig
+from ai_models.models import LLMConfig, LLMModel, Provider, DecisionConfig
 from rbac.models.enums import Permission, ResourceType
 from tables.services.secrets import secret_service
 
@@ -227,9 +227,9 @@ def test_a_connection_marker_shows_in_usage_and_delete_as_a_header_marker_does(
     assert deleted[0].status_code == deleted[1].status_code
 
 
-# ---- System One configs ----
+# ---- Decision model configs ----
 
-SYSTEM_ONE_CONFIGS = "/api/system-one-configs/"
+DECISION_CONFIGS = "/api/decision-configs/"
 
 
 # Choosing another key is covered with every other key field in test_secret_use_fk_fields.py.
@@ -241,12 +241,12 @@ SYSTEM_ONE_CONFIGS = "/api/system-one-configs/"
     ],
     ids=["base-url", "provider-keeping-the-key"],
 )
-def test_sending_a_system_one_key_elsewhere_needs_use(no_use_client, use_client, acme, change, attr):
+def test_sending_a_decision_model_key_elsewhere_needs_use(no_use_client, use_client, acme, change, attr):
     key = secret_service.create(text="ts-key", org=acme, name="TYPESAFE_KEY")
-    config = SystemOneConfig.objects.create(
+    config = DecisionConfig.objects.create(
         custom_name="jev", provider="typesafe", model_name="typesafe/jev-1.14.0", api_key_secret=key, org=acme
     )
-    url = f"{SYSTEM_ONE_CONFIGS}{config.pk}/"
+    url = f"{DECISION_CONFIGS}{config.pk}/"
 
     refused = no_use_client.patch(url, change, format="json")
     config.refresh_from_db()
@@ -261,7 +261,7 @@ def test_sending_a_system_one_key_elsewhere_needs_use(no_use_client, use_client,
     assert allowed.data["api_key_secret_id"] == key.pk
 
 
-def test_a_system_one_base_url_without_a_key_needs_no_use(no_use_client):
+def test_a_decision_model_base_url_without_a_key_needs_no_use(no_use_client):
     body = {
         "custom_name": "laya",
         "provider": "laya",
@@ -269,10 +269,10 @@ def test_a_system_one_base_url_without_a_key_needs_no_use(no_use_client):
         "connection": {"base_url": "https://laya.example"},
     }
 
-    created = no_use_client.post(SYSTEM_ONE_CONFIGS, body, format="json")
+    created = no_use_client.post(DECISION_CONFIGS, body, format="json")
     assert created.status_code == 201, created.data
     moved = no_use_client.patch(
-        f"{SYSTEM_ONE_CONFIGS}{created.data['id']}/",
+        f"{DECISION_CONFIGS}{created.data['id']}/",
         {"connection": {"base_url": "https://laya-2.example"}},
         format="json",
     )

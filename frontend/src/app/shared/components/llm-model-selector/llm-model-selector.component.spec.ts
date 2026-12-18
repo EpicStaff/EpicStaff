@@ -9,10 +9,10 @@ import { By } from '@angular/platform-browser';
 import { CreateEmbeddingConfigRequest, EmbeddingConfig } from '@shared/models';
 import {
     EmbeddingConfigStorageService,
+    FullDecisionConfig,
+    FullDecisionConfigService,
     FullLLMConfig,
     FullLLMConfigService,
-    FullSystemOneConfig,
-    FullSystemOneConfigService,
 } from '@shared/services';
 import { Observable, of, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
@@ -286,13 +286,13 @@ describe('LlmModelSelectorComponent of kind embedding', () => {
 });
 
 describe('LlmModelSelectorComponent of kind decision', () => {
-    function systemOneConfig(
+    function decisionConfig(
         id: number,
         provider: string,
         modelName: string,
         configName: string,
         reviewReasons: string[] = []
-    ): FullSystemOneConfig {
+    ): FullDecisionConfig {
         return {
             id,
             custom_name: configName,
@@ -301,18 +301,18 @@ describe('LlmModelSelectorComponent of kind decision', () => {
             providerDetails: { name: provider },
             needs_review: reviewReasons.length > 0,
             review_reasons: reviewReasons,
-        } as FullSystemOneConfig;
+        } as FullDecisionConfig;
     }
 
-    const SYSTEM_ONE_CONFIGS = [
-        systemOneConfig(21, 'typesafe', 'typesafe/jev-1.14.0', 'jev'),
-        systemOneConfig(22, 'cloudflare', 'cloudflare/clef', 'clef', ['Model was removed from the catalog']),
-        systemOneConfig(23, 'typesafe', 'typesafe/jev-2.0.0', 'jev next'),
+    const DECISION_CONFIGS = [
+        decisionConfig(21, 'typesafe', 'typesafe/jev-1.14.0', 'jev'),
+        decisionConfig(22, 'cloudflare', 'cloudflare/clef', 'clef', ['Model was removed from the catalog']),
+        decisionConfig(23, 'typesafe', 'typesafe/jev-2.0.0', 'jev next'),
     ];
 
     let dialogOpen: Mock;
 
-    /** The selector of System One configs; the LLM pool holds other configs, which it must not offer. */
+    /** The selector of decision model configs; the LLM pool holds other configs, which it must not offer. */
     function renderDecision(): { fixture: ComponentFixture<LlmModelSelectorComponent>; overlay: HTMLElement } {
         dialogOpen = vi.fn();
         TestBed.configureTestingModule({
@@ -322,10 +322,10 @@ describe('LlmModelSelectorComponent of kind decision', () => {
                     useValue: { fullLLMConfigs: signal(CONFIGS), getFullLLMConfigs: () => of(CONFIGS) },
                 },
                 {
-                    provide: FullSystemOneConfigService,
+                    provide: FullDecisionConfigService,
                     useValue: {
-                        fullSystemOneConfigs: signal(SYSTEM_ONE_CONFIGS),
-                        getFullSystemOneConfigs: () => of(SYSTEM_ONE_CONFIGS),
+                        fullDecisionConfigs: signal(DECISION_CONFIGS),
+                        getFullDecisionConfigs: () => of(DECISION_CONFIGS),
                     },
                 },
                 {
@@ -341,7 +341,7 @@ describe('LlmModelSelectorComponent of kind decision', () => {
         return { fixture, overlay: TestBed.inject(OverlayContainer).getContainerElement() };
     }
 
-    it('lists the System One configs under their provider, each by its model and its name, flagging one to review', () => {
+    it('lists the decision model configs under their provider, each by its model and its name, flagging one to review', () => {
         const { fixture, overlay } = renderDecision();
 
         openDropdown(fixture);
@@ -365,11 +365,11 @@ describe('LlmModelSelectorComponent of kind decision', () => {
         expect(flagged.map((option) => option.querySelector('.custom-name')!.textContent!.trim())).toEqual(['clef']);
     });
 
-    it('creates a System One config from its "Create System One model" button', () => {
+    it('creates a decision model config from its "Create decision model" button', () => {
         const { fixture, overlay } = renderDecision();
 
         openDropdown(fixture);
-        overlay.querySelector<HTMLButtonElement>('button[aria-label="Create System One model"]')!.click();
+        overlay.querySelector<HTMLButtonElement>('button[aria-label="Create decision model"]')!.click();
 
         expect(dialogOpen).toHaveBeenCalledTimes(1);
         const [dialogComponent, dialogConfig] = dialogOpen.mock.calls[0];

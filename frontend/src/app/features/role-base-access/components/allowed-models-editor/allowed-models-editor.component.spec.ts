@@ -21,14 +21,14 @@ class ResizeObserverStub {
 const POLICY_URL = '/api/admin/organizations/7/model-policy/';
 const SEARCH_SETTLE_MS = 200;
 const RESTRICT_SWITCH = 'Restrict to selected models';
-const LLM_SWITCH = 'LLM in System One allowed';
+const LLM_SWITCH = 'LLM in decision models allowed';
 
 const LLM_PROVIDERS: ModelPolicyProvider[] = [
     { provider: 'openai', label: 'OpenAI', models: ['gpt-large', 'gpt-small'] },
     { provider: 'anthropic', label: 'Anthropic', models: ['claude-large', 'claude-small'] },
 ];
 const EMBEDDING_PROVIDERS: ModelPolicyProvider[] = [{ provider: 'openai', label: 'OpenAI', models: ['embed-large'] }];
-const SYSTEM_ONE_PROVIDERS: ModelPolicyProvider[] = [
+const DECISION_PROVIDERS: ModelPolicyProvider[] = [
     { provider: 'typesafe', label: 'TypeSafe', models: ['typesafe/jev-1.13.0', 'typesafe/jev-1.14.0'] },
 ];
 // "wide-" matches the 200 Bulk models; "wide" also matches Spare's one: 201 across two groups.
@@ -37,9 +37,9 @@ const WIDE_PROVIDERS: ModelPolicyProvider[] = [
     { provider: 'spare', label: 'Spare', models: ['wider'] },
 ];
 
-const SYSTEM_ONE_POLICY = { enabled_decision_models: null, system_one_llm_allowed: true };
+const DECISION_POLICY = { enabled_decision_models: null, decision_llm_allowed: true };
 const CATALOG_COUNTS = { llm: 4, embedding: 1, decision: 2 };
-// One model of each LLM provider is enabled; every embedding and System One model is enabled.
+// One model of each LLM provider is enabled; every embedding and decision model is enabled.
 const POLICY: OrganizationModelPolicy = {
     enabled_llm_models: [
         { provider: 'openai', model: 'gpt-large' },
@@ -47,7 +47,7 @@ const POLICY: OrganizationModelPolicy = {
     ],
     enabled_embedding_models: null,
     custom_models_allowed: true,
-    ...SYSTEM_ONE_POLICY,
+    ...DECISION_POLICY,
     catalog_counts: CATALOG_COUNTS,
     updated_at: null,
     updated_by: null,
@@ -97,7 +97,7 @@ describe('AllowedModelsEditorComponent', () => {
         http.expectOne(POLICY_URL).flush(policy);
         http.expectOne(`${POLICY_URL}models/?kind=llm`).flush(llm);
         http.expectOne(`${POLICY_URL}models/?kind=embedding`).flush(EMBEDDING_PROVIDERS);
-        http.expectOne(`${POLICY_URL}models/?kind=decision`).flush(SYSTEM_ONE_PROVIDERS);
+        http.expectOne(`${POLICY_URL}models/?kind=decision`).flush(DECISION_PROVIDERS);
         settle();
     }
 
@@ -409,21 +409,21 @@ describe('AllowedModelsEditorComponent', () => {
         expect(emptyLines()).toEqual(['No models match.']);
     });
 
-    it('shows the LLM switch with its loaded value on the System One tab only', () => {
+    it('shows the LLM switch with its loaded value on the Decision models tab only', () => {
         render();
         expect(switchLabelled(LLM_SWITCH)).toBeNull();
 
         openTab('Embedding models');
         expect(switchLabelled(LLM_SWITCH)).toBeNull();
 
-        openTab('System One models');
+        openTab('Decision models');
         expect(switchLabelled(LLM_SWITCH)!.checked).toBe(true);
     });
 
     // Each save below sends only what changed: an unchanged value sent along would undo another admin's change.
-    it('saves only the enabled System One models when only they changed', () => {
+    it('saves only the enabled decision models when only they changed', () => {
         render();
-        openTab('System One models');
+        openTab('Decision models');
         clickRestrict();
         toggleGroup('TypeSafe');
         clickModel('typesafe/jev-1.14.0');
@@ -472,10 +472,10 @@ describe('AllowedModelsEditorComponent', () => {
             changed: { enabled_embedding_models: [] },
         },
         {
-            change: 'LLM in System One off, with the System One restriction off',
-            tab: 'System One models',
+            change: 'LLM in decision models off, with the decision model restriction off',
+            tab: 'Decision models',
             pressed: LLM_SWITCH,
-            changed: { system_one_llm_allowed: false },
+            changed: { decision_llm_allowed: false },
         },
     ])('saves $change, and nothing else', ({ tab, pressed, changed }) => {
         render();
@@ -574,7 +574,7 @@ describe('AllowedModelsEditorComponent', () => {
     it('asks on Cancel when only the LLM switch changed, and closes without asking once it is pressed back', () => {
         render();
         unsavedChanges.confirm.mockReturnValue(of('cancel' satisfies UnsavedChangesResult));
-        openTab('System One models');
+        openTab('Decision models');
 
         clickSwitch(LLM_SWITCH);
         clickButton('Cancel');

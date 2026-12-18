@@ -201,7 +201,7 @@
                                 <app-validation-errors [control]="form.controls.timeout" />
                             </div>
                         }
-                        @if (!isSystemOne) {
+                        @if (!isDecision) {
                             <app-key-value-list
                                 formControlName="extra_headers"
                                 label="Header Configuration"

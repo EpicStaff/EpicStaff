@@ -17,8 +17,8 @@ export const KEPT_PROMPT_CARD: CdtPromptCardMark = { added: false, change: null,
 export interface RemovedCdtPrompt {
     id: string;
     resultVariable: string;
-    /** A System One entry, tagged as the other cards are. */
-    isSystemOne: boolean;
+    /** A decision model entry, tagged as the other cards are. */
+    isDecisionModel: boolean;
 }
 
 /** What a restore does to the prompt cards of a Classification Decision Table. */
@@ -31,7 +31,7 @@ export interface CdtPromptCardChanges {
 
 /**
  * The prompt fields the diff compares, by the words the card's tooltip uses, in the card's order: the kind (shown by
- * the card's form, which is the version's), then an LLM prompt's fields, then a System One entry's.
+ * the card's form, which is the version's), then an LLM prompt's fields, then a decision model entry's.
  */
 const LABEL_BY_FIELD: Readonly<Record<string, string>> = {
     kind: 'Kind',
@@ -39,7 +39,7 @@ const LABEL_BY_FIELD: Readonly<Record<string, string>> = {
     result_variable: 'Result variable',
     prompt_text: 'Prompt text',
     output_schema: 'Output schema',
-    system_one_config: 'System One configuration',
+    decision_config: 'Decision model configuration',
     input_map: 'Input to classify',
     questions: 'Questions',
     // No field of its own in the card: the card's mark is its only one.
@@ -82,6 +82,6 @@ function removedPrompt(item: KeyedItemChange): RemovedCdtPrompt {
     return {
         id: item.key,
         resultVariable: typeof resultVariable === 'string' ? resultVariable : '',
-        isSystemOne: prompt['kind'] === 'system_one',
+        isDecisionModel: prompt['kind'] === 'decision',
     };
 }

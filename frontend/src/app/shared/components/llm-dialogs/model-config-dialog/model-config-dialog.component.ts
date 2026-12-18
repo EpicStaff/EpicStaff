@@ -15,6 +15,8 @@ import {
     ConfigFieldError,
     ConfigModelReference,
     CreateEmbeddingConfigRequest,
+    DecisionConfig,
+    DecisionConfigWrite,
     EmbeddingConfig,
     GetLlmConfigRequest,
     JsonSchema,
@@ -22,15 +24,13 @@ import {
     ModelKind,
     ModelSchemas,
     REASONING_EFFORT_LABELS,
-    SystemOneConfig,
-    SystemOneConfigWrite,
 } from '@shared/models';
 import {
+    DecisionConfigStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     ModelCatalogService,
     SecretsStorageService,
-    SystemOneConfigStorageService,
 } from '@shared/services';
 import {
     deepEqual,
@@ -92,7 +92,7 @@ type PriceControlName =
 const KIND_LABELS: Record<ModelConfigKind, string> = {
     llm: 'LLM',
     embedding: 'Embedding',
-    decision: 'System One',
+    decision: 'Decision Model',
 };
 /** Select options shown by name instead of their raw value. */
 const OPTION_LABELS: Record<string, Record<string, string>> = {
@@ -102,13 +102,13 @@ const OPTION_LABELS: Record<string, Record<string, string>> = {
 };
 /** Sample values for connection fields; neutral, as each provider's endpoint differs (a local Ollama is plain http). */
 const CONNECTION_PLACEHOLDERS: Record<string, string> = { base_url: 'e.g. https://your-endpoint.example.com' };
-/** The base URLs of System One providers that expect one of their own form. */
-const SYSTEM_ONE_BASE_URL_PLACEHOLDERS: Partial<Record<string, string>> = {
+/** The base URLs of decision model providers that expect one of their own form. */
+const DECISION_BASE_URL_PLACEHOLDERS: Partial<Record<string, string>> = {
     azure_ai: 'https://<resource>.services.ai.azure.com',
     cloudflare: 'https://api.cloudflare.com/client/v4/accounts/<account id>/ai/run',
     databricks: 'https://<workspace>/serving-endpoints',
 };
-/** The System One provider that links an LLM config; the catalog marks it with `links_llm_config`. */
+/** The decision model provider that links an LLM config; the catalog marks it with `links_llm_config`. */
 const LLM_OPTION = 'llm';
 /** The main secret field's text until the catalog names the chosen provider's own. */
 const DEFAULT_MAIN_SECRET = {
@@ -127,14 +127,14 @@ function favoriteKey(provider: string, model: string): string {
 }
 
 /**
- * Creates or edits an LLM, embedding or System One config: provider, then model, then the model's Connection and Settings, both
- * rendered from the catalog's schemas. Switching the model keeps the settings the new model takes (clamped to its
- * limits), drops the others and adds its new ones at their defaults, and lists what changed until the save. A stored
- * config is fitted to its own model the same way when it is opened, as a write with a setting the model does not list
- * is refused. Stored connection fields the model does not list are not shown, and go back unchanged with that model.
- * An LLM model can be starred from the model list, which then lists the provider's starred models first, under
- * Favorites, and every model again under All models. A System One config has no settings, and its LLM option has an
- * LLM config in place of the model and the connection.
+ * Creates or edits an LLM, embedding or decision model config: provider, then model, then the model's Connection and
+ * Settings, both rendered from the catalog's schemas. Switching the model keeps the settings the new model takes
+ * (clamped to its limits), drops the others and adds its new ones at their defaults, and lists what changed until the
+ * save. A stored config is fitted to its own model the same way when it is opened, as a write with a setting the model
+ * does not list is refused. Stored connection fields the model does not list are not shown, and go back unchanged with
+ * that model. An LLM model can be starred from the model list, which then lists the provider's starred models first,
+ * under Favorites, and every model again under All models. A decision model config has no settings, and its LLM option
+ * has an LLM config in place of the model and the connection.
  */
 @Component({
     selector: 'app-model-config-dialog',
@@ -168,7 +168,7 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly configId = this.data.configId;
     protected readonly isEditMode = this.configId !== undefined;
     protected readonly isLlm = this.kind === 'llm';
-    protected readonly isSystemOne = this.kind === 'decision';
+    protected readonly isDecision = this.kind === 'decision';
 
     protected readonly form = new FormGroup({
         custom_name: new FormControl('', { nonNullable: true, validators: Validators.required }),
@@ -176,7 +176,7 @@ export class ModelConfigDialogComponent implements OnInit {
         // Enabled once a provider is chosen.
         model_name: new FormControl<string | null>({ value: null, disabled: true }, Validators.required),
         api_key_secret_id: new FormControl<number | null>(null),
-        // Enabled for System One's LLM option.
+        // Enabled for the decision model's LLM option.
         llm_config: new FormControl<number | null>({ value: null, disabled: true }, Validators.required),
         timeout: new FormControl<number | null>(120, [Validators.min(1), Validators.max(600)]),
         extra_headers: new FormControl<Record<string, string>>({}, { nonNullable: true }),
@@ -206,7 +206,7 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly areCachePricesDisabled = signal(true);
     protected readonly errorMessage = signal<string | null>(null);
     /**
-     * The server's refusal of the last save, per `parameters.*` / `connection.*` field the form shows; a System One
+     * The server's refusal of the last save, per `parameters.*` / `connection.*` field the form shows; a decision model
      * config's other fields too.
      */
     protected readonly fieldErrors = signal<ConfigFieldError[]>([]);
@@ -226,8 +226,8 @@ export class ModelConfigDialogComponent implements OnInit {
     /** The edited config is marked for review. */
     protected readonly needsReview = signal(false);
     protected readonly reviewReasons = signal<string[]>([]);
-    /** The edited System One config as the server has it; null for the other kinds. */
-    private readonly storedSystemOneConfig = signal<SystemOneConfig | null>(null);
+    /** The edited decision model config as the server has it; null for the other kinds. */
+    private readonly storedDecisionConfig = signal<DecisionConfig | null>(null);
 
     private readonly providerName = toSignal(this.form.controls.provider.valueChanges, { initialValue: null });
     private readonly modelName = toSignal(this.form.controls.model_name.valueChanges, { initialValue: null });
@@ -295,7 +295,7 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly mainSecretHelpText = computed(
         () => this.selectedProvider()?.main_secret_help_text ?? DEFAULT_MAIN_SECRET.helpText
     );
-    /** System One's LLM option is picked. Its name says so until the providers arrive. */
+    /** The decision model's LLM option is picked. Its name says so until the providers arrive. */
     protected readonly linksLlmConfig = computed(
         () => this.selectedProvider()?.links_llm_config ?? this.providerName() === LLM_OPTION
     );
@@ -312,13 +312,16 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly hasSettings = computed(
         () => Object.keys(this.schemas()?.parameters.properties ?? {}).length > 0
     );
-    /** Required connection fields still empty. Only System One waits for them; the server checks the other kinds'. */
+    /**
+     * Required connection fields still empty. Only a decision model config waits for them; the server checks the other
+     * kinds'.
+     */
     private readonly missingConnectionFields = computed<string[]>(() => {
-        const required = this.isSystemOne ? (this.schemas()?.connection.required ?? []) : [];
+        const required = this.isDecision ? (this.schemas()?.connection.required ?? []) : [];
         return required.filter((name) => !this.connection()[name]);
     });
     protected readonly connectionPlaceholders = computed(() => {
-        const baseUrl = this.isSystemOne && SYSTEM_ONE_BASE_URL_PLACEHOLDERS[this.providerName() ?? ''];
+        const baseUrl = this.isDecision && DECISION_BASE_URL_PLACEHOLDERS[this.providerName() ?? ''];
         return baseUrl ? { ...CONNECTION_PLACEHOLDERS, base_url: baseUrl } : CONNECTION_PLACEHOLDERS;
     });
     /** The server's refusals of the form's own fields, by control name. */
@@ -330,14 +333,15 @@ export class ModelConfigDialogComponent implements OnInit {
         )
     );
     /**
-     * Only the name differs from the stored System One config: the server takes it even if a required value is missing.
-     * Not for a config without a provider, which must be completed first, nor for a blocked one, which it refuses.
+     * Only the name differs from the stored decision model config: the server takes it even if a required value is
+     * missing. Not for a config without a provider, which must be completed first, nor for a blocked one, which it
+     * refuses.
      */
     private readonly isRenameOnly = computed(() => {
         this.formTick();
-        const stored = this.storedSystemOneConfig();
+        const stored = this.storedDecisionConfig();
         if (!stored?.provider || !stored.model_allowed || this.form.controls.custom_name.invalid) return false;
-        return deepEqual({ ...stored, ...this.systemOneConfigWrite(), custom_name: stored.custom_name }, stored);
+        return deepEqual({ ...stored, ...this.decisionConfigWrite(), custom_name: stored.custom_name }, stored);
     });
     private readonly isIncomplete = computed(
         () =>
@@ -409,7 +413,7 @@ export class ModelConfigDialogComponent implements OnInit {
     private readonly catalog = inject(ModelCatalogService);
     private readonly llmConfigStorage = inject(LlmConfigStorageService);
     private readonly embeddingConfigStorage = inject(EmbeddingConfigStorageService);
-    private readonly systemOneConfigStorage = inject(SystemOneConfigStorageService);
+    private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
     private readonly secretsStorage = inject(SecretsStorageService);
     private readonly toast = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
@@ -652,7 +656,7 @@ export class ModelConfigDialogComponent implements OnInit {
         this.errorMessage.set(null);
         this.isSaving.set(true);
         this.fieldErrors.set([]);
-        (this.isSystemOne ? this.saveSystemOneConfig() : this.saveModelConfig())
+        (this.isDecision ? this.saveDecisionConfig() : this.saveModelConfig())
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => {
@@ -680,7 +684,7 @@ export class ModelConfigDialogComponent implements OnInit {
                     });
                     if ('llm_config' in config) {
                         this.form.patchValue({ llm_config: config.llm_config });
-                        this.storedSystemOneConfig.set(config);
+                        this.storedDecisionConfig.set(config);
                     } else {
                         this.fillModelConfigFields(config, provider, modelName);
                     }
@@ -711,7 +715,7 @@ export class ModelConfigDialogComponent implements OnInit {
             });
     }
 
-    /** The fields a System One config does not have. */
+    /** The fields a decision model config does not have. */
     private fillModelConfigFields(
         config: GetLlmConfigRequest | EmbeddingConfig,
         provider: string | null,
@@ -753,7 +757,7 @@ export class ModelConfigDialogComponent implements OnInit {
 
     /** The config, and the catalog names of its provider and model, which it carries itself (null once it has none). */
     private configWithModel(configId: number): Observable<{
-        config: GetLlmConfigRequest | EmbeddingConfig | SystemOneConfig;
+        config: GetLlmConfigRequest | EmbeddingConfig | DecisionConfig;
         provider: string | null;
         modelName: string | null;
     }> {
@@ -762,21 +766,21 @@ export class ModelConfigDialogComponent implements OnInit {
         return config$.pipe(
             map((config) => ({
                 config,
-                // A System One config an import left without a provider has an empty one.
+                // A decision model config an import left without a provider has an empty one.
                 provider: config.provider || null,
                 modelName: config.model_allowed ? config.model_name : null,
             }))
         );
     }
 
-    private storedConfig(configId: number): Observable<GetLlmConfigRequest | EmbeddingConfig | SystemOneConfig> {
+    private storedConfig(configId: number): Observable<GetLlmConfigRequest | EmbeddingConfig | DecisionConfig> {
         if (this.isLlm) return this.llmConfigStorage.getConfigById(configId);
-        if (!this.isSystemOne) return this.embeddingConfigStorage.getConfigById(configId);
+        if (!this.isDecision) return this.embeddingConfigStorage.getConfigById(configId);
         // Never from the cache: the key and the review reasons also change outside this dialog.
-        return this.systemOneConfigStorage.getAllConfigs(true).pipe(
+        return this.decisionConfigStorage.getAllConfigs(true).pipe(
             map((configs) => {
                 const config = configs.find((candidate) => candidate.id === configId);
-                if (!config) throw new Error(`No System One config ${configId}`);
+                if (!config) throw new Error(`No decision model config ${configId}`);
                 return config;
             })
         );
@@ -870,7 +874,7 @@ export class ModelConfigDialogComponent implements OnInit {
             : { provider, model_name: modelName };
     }
 
-    private systemOneConfigWrite(): SystemOneConfigWrite {
+    private decisionConfigWrite(): DecisionConfigWrite {
         const value = this.form.getRawValue();
         return {
             custom_name: value.custom_name.trim(),
@@ -882,11 +886,11 @@ export class ModelConfigDialogComponent implements OnInit {
         };
     }
 
-    private saveSystemOneConfig(): Observable<unknown> {
-        const config = this.systemOneConfigWrite();
+    private saveDecisionConfig(): Observable<unknown> {
+        const config = this.decisionConfigWrite();
         return this.configId === undefined
-            ? this.systemOneConfigStorage.createConfig(config)
-            : this.systemOneConfigStorage.updateConfig(this.configId, config);
+            ? this.decisionConfigStorage.createConfig(config)
+            : this.decisionConfigStorage.updateConfig(this.configId, config);
     }
 
     private saveModelConfig(): Observable<unknown> {
@@ -983,7 +987,7 @@ export class ModelConfigDialogComponent implements OnInit {
         const errors = responseFieldErrors(error);
         const shown = errors.filter((item) => this.isShownField(item.field));
         this.fieldErrors.set(shown);
-        if (this.isSystemOne && errors.length > 0) {
+        if (this.isDecision && errors.length > 0) {
             // Only what no field shows: a field's own error would stay in the banner after the field is fixed.
             const others = extractFieldErrors(error).filter(({ attr }) => !attr || !this.isShownField(attr));
             if (others.length > 0) {
@@ -1011,10 +1015,10 @@ export class ModelConfigDialogComponent implements OnInit {
 
     /**
      * `field` (`parameters.<name>` or `connection.<name>`) has a control in the form the current schemas render. A
-     * System One config's other fields show their errors too.
+     * decision model config's other fields show their errors too.
      */
     private isShownField(field: string): boolean {
-        if (this.isSystemOne && this.form.get(field)?.enabled) return true;
+        if (this.isDecision && this.form.get(field)?.enabled) return true;
         const schemas = this.schemas();
         const separator = field.indexOf('.');
         const path = field.slice(0, separator);

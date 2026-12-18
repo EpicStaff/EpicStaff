@@ -19,7 +19,7 @@ from ai_models.models import (
     LLMModel,
     OrganizationModelPolicy,
     Provider,
-    SystemOneConfig,
+    DecisionConfig,
 )
 from realtime.models import OpenAIRealtimeConfig
 from rbac.models import Organization, OrganizationUser, Role
@@ -95,7 +95,7 @@ def test_cold_start_creates_one_secret_shared_by_the_whole_bundle(
     realtime = OpenAIRealtimeConfig.objects.get(custom_name=name)
     assert realtime.api_key_secret_id == secret.id
     assert realtime.transcription_api_key_secret_id == secret.id
-    assert SystemOneConfig.objects.get(custom_name=name).api_key_secret_id == secret.id
+    assert DecisionConfig.objects.get(custom_name=name).api_key_secret_id == secret.id
     assert secret_encryption.decrypt(encryptedtext=secret.value) == "sk-cold-start"
 
 
@@ -134,7 +134,7 @@ def test_reuse_by_id_creates_no_new_secret(
     assert Secret.objects.filter(org=org).count() == 1, "reuse must create nothing"
 
     name = "quickstart_openai"
-    for model in (LLMConfig, EmbeddingConfig, OpenAIRealtimeConfig, SystemOneConfig):
+    for model in (LLMConfig, EmbeddingConfig, OpenAIRealtimeConfig, DecisionConfig):
         assert model.objects.get(custom_name=name).api_key_secret_id == existing.id
     assert (
         OpenAIRealtimeConfig.objects.get(custom_name=name).transcription_api_key_secret_id
@@ -292,13 +292,13 @@ def test_quickstart_takes_the_recommended_openai_decision_model_of_the_catalog(
     )
 
     assert resp.status_code == 200, resp.content
-    config = SystemOneConfig.objects.get(custom_name="quickstart_openai")
+    config = DecisionConfig.objects.get(custom_name="quickstart_openai")
     assert (config.provider, config.model_name) == ("openai", "gpt-7-decider")
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("blocked", [True, False], ids=["blocked-by-the-org", "none-recommended"])
-def test_quickstart_succeeds_without_a_system_one_config_when_no_model_can_be_taken(
+def test_quickstart_succeeds_without_a_decision_config_when_no_model_can_be_taken(
     monkeypatch, client_a, org, openai_seeded, quickstart_url, blocked
 ):
     if blocked:
@@ -314,7 +314,7 @@ def test_quickstart_succeeds_without_a_system_one_config_when_no_model_can_be_ta
 
     assert resp.status_code == 200, resp.content
     assert LLMConfig.objects.filter(org=org, custom_name="quickstart_openai").exists()
-    assert not SystemOneConfig.objects.filter(org=org).exists()
+    assert not DecisionConfig.objects.filter(org=org).exists()
 
 
 @pytest.mark.django_db

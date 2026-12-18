@@ -86,7 +86,7 @@ const KINDS: ModelPolicyKind[] = ['llm', 'embedding', 'decision'];
 const KIND_TAB_LABELS: Record<ModelPolicyKind, string> = {
     llm: 'LLM models',
     embedding: 'Embedding models',
-    decision: 'System One models',
+    decision: 'Decision models',
 };
 /** The policy field that holds each kind's enabled models. */
 const KIND_LIST_FIELDS = {
@@ -94,7 +94,7 @@ const KIND_LIST_FIELDS = {
     embedding: 'enabled_embedding_models',
     decision: 'enabled_decision_models',
 } as const satisfies Record<ModelPolicyKind, keyof OrganizationModelPolicy>;
-const KIND_NOUNS: Record<ModelPolicyKind, string> = { llm: 'LLM', embedding: 'embedding', decision: 'System One' };
+const KIND_NOUNS: Record<ModelPolicyKind, string> = { llm: 'LLM', embedding: 'embedding', decision: 'decision' };
 /** A search opens the groups it matched only from this many characters on... */
 const SEARCH_EXPAND_MIN_LENGTH = 2;
 /** ...and only up to this many matching models in all: thousands of rows at once freeze the editor. */
@@ -107,9 +107,9 @@ export const ALLOWED_MODELS_EDITOR_TITLE_ID = 'allowed-models-editor-title';
 
 /**
  * Edits the organization's enabled models, all kinds at once: a tab per kind, the catalog's providers as collapsed
- * groups with a tri-state box. The System One tab also has the switch that lets its configurations answer with an LLM
- * configuration. One save sends the lists and the switch that were changed, and only those: an unchanged one sent back
- * would undo what another admin saved since the editor was opened.
+ * groups with a tri-state box. The Decision models tab also has the switch that lets its configurations answer with an
+ * LLM configuration. One save sends the lists and the switch that were changed, and only those: an unchanged one sent
+ * back would undo what another admin saved since the editor was opened.
  */
 @Component({
     selector: 'app-allowed-models-editor',
@@ -158,11 +158,9 @@ export class AllowedModelsEditorComponent implements OnInit {
     });
     /** Bumped after each change to a selection, which is mutable. */
     private readonly selectionVersion = signal(0);
-    private readonly savedSystemOneLlmAllowed = signal(false);
-    protected readonly systemOneLlmAllowed = linkedSignal(() => this.savedSystemOneLlmAllowed());
-    private readonly systemOneLlmChanged = computed(
-        () => this.systemOneLlmAllowed() !== this.savedSystemOneLlmAllowed()
-    );
+    private readonly savedDecisionLlmAllowed = signal(false);
+    protected readonly decisionLlmAllowed = linkedSignal(() => this.savedDecisionLlmAllowed());
+    private readonly decisionLlmChanged = computed(() => this.decisionLlmAllowed() !== this.savedDecisionLlmAllowed());
 
     protected readonly tabs = computed<KindTab[]>(() => {
         this.selectionVersion();
@@ -242,7 +240,7 @@ export class AllowedModelsEditorComponent implements OnInit {
         this.selectionVersion();
         const kinds = this.kinds();
         if (!kinds) return false;
-        return this.systemOneLlmChanged() || KINDS.some((kind) => isListChanged(kinds[kind]));
+        return this.decisionLlmChanged() || KINDS.some((kind) => isListChanged(kinds[kind]));
     });
 
     protected readonly noneSelectedWarning = computed(() => {
@@ -286,7 +284,7 @@ export class AllowedModelsEditorComponent implements OnInit {
             )
             .subscribe({
                 next: ({ policy, llm, embedding, decision }) => {
-                    this.savedSystemOneLlmAllowed.set(policy.system_one_llm_allowed);
+                    this.savedDecisionLlmAllowed.set(policy.decision_llm_allowed);
                     this.kinds.set({
                         llm: this.kindState(llm, policy.enabled_llm_models),
                         embedding: this.kindState(embedding, policy.enabled_embedding_models),
@@ -383,7 +381,7 @@ export class AllowedModelsEditorComponent implements OnInit {
         for (const kind of KINDS) {
             if (isListChanged(kinds[kind])) update[KIND_LIST_FIELDS[kind]] = kinds[kind].selection.toValue();
         }
-        if (this.systemOneLlmChanged()) update.system_one_llm_allowed = this.systemOneLlmAllowed();
+        if (this.decisionLlmChanged()) update.decision_llm_allowed = this.decisionLlmAllowed();
 
         this.isSaving.set(true);
         return this.organizationsApi.updateModelPolicy(this.data.organizationId, update).pipe(

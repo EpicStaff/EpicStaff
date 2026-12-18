@@ -1,21 +1,21 @@
 from typing import Any, NamedTuple
 
 from agents.validators.surface_validator import agent_tool_name
-from ai_models.models import EmbeddingConfig, LLMConfig, SystemOneConfig
+from ai_models.models import DecisionConfig, EmbeddingConfig, LLMConfig
 from ai_models.services.config_parameters import (
     embedding_config_parameters,
     llm_config_parameters,
 )
 from ai_models.services.connection_arguments import (
+    decision_config_connection,
     embedding_config_connection,
     embedding_config_main_secret_argument,
     llm_config_connection,
     llm_config_main_secret_argument,
     provider_main_secret_argument,
-    system_one_config_connection,
 )
+from ai_models.services.decision_config_review import DecisionConfigReviewService
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
-from ai_models.services.system_one_review import SystemOneReviewService
 from django.db.models import Prefetch
 from loguru import logger
 from src.shared.models import (
@@ -54,8 +54,8 @@ from src.shared.models import (
     WebhookTriggerNodeData,
     variables_to_args_schema,
 )
+from src.shared.models.decision_models import DECISION_PROMPT_KIND, DecisionConfigData
 from src.shared.models.storage_scope import StorageGrant
-from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SystemOneConfigData
 from storage_credentials.resource_names import org_storage_prefix
 from tables.exceptions import (
     ConfigNeedsReviewError,
@@ -634,10 +634,10 @@ class ConverterService(metaclass=SingletonMeta):
 
         return fallback_llm, None
 
-    def convert_system_one_config_to_pydantic(
-        self, config: SystemOneConfig, review: SystemOneReviewService
-    ) -> SystemOneConfigData:
-        """Convert a System One config into the payload sent to crew.
+    def convert_decision_config_to_pydantic(
+        self, config: DecisionConfig, review: DecisionConfigReviewService
+    ) -> DecisionConfigData:
+        """Convert a decision model config into the payload sent to crew.
 
         `api_key` stays empty here: SecretResolver fills it from `api_key_secret_id`.
         Issues no query of its own when the caller selected `api_key_secret`; a linked LLM
@@ -657,11 +657,11 @@ class ConverterService(metaclass=SingletonMeta):
         # to an AWS address with the server's own credentials. Must run before the payload
         # is built.
         review.assert_can_run(config)
-        return SystemOneConfigData(
+        return DecisionConfigData(
             id=config.id,
             provider=config.provider,
             model_name=config.model_name,
-            connection=system_one_config_connection(config),
+            connection=decision_config_connection(config),
             api_key_secret_id=config.api_key_secret_id,
             llm_data=(
                 self.convert_llm_config_to_pydantic(config.llm_config)
@@ -833,7 +833,7 @@ class ConverterService(metaclass=SingletonMeta):
         org_id: int | None = None,
         attached_storage_paths: list[str] | None = None,
         default_model_resolver: OrgDefaultModelResolver,
-        system_one_review: SystemOneReviewService | None = None,
+        decision_config_review: DecisionConfigReviewService | None = None,
     ):
         """Convert a Classification Decision Table node into its crew payload.
 
@@ -842,10 +842,10 @@ class ConverterService(metaclass=SingletonMeta):
         Classification Decision Table default of the flow's organization (`org_id`), from
         `default_model_resolver`. A prompt left without an LLM fails in crew as before.
 
-        A System One entry whose config cannot run refuses the conversion. Pass one
-        `system_one_review` for all nodes of a run, so the organization's limit is read once.
+        A decision model entry whose config cannot run refuses the conversion. Pass one
+        `decision_config_review` for all nodes of a run, so the organization's limit is read once.
         """
-        system_one_review = system_one_review or SystemOneReviewService()
+        decision_config_review = decision_config_review or DecisionConfigReviewService()
         condition_groups = [
             ClassificationConditionGroupData(
                 group_name=cg.group_name,
@@ -866,9 +866,9 @@ class ConverterService(metaclass=SingletonMeta):
         default_llm_config = node.resolve_llm_config(default_model_resolver, org_id=org_id)
 
         for pc in node.prompt_configs.all():
-            if pc.kind == SYSTEM_ONE_PROMPT_KIND:
+            if pc.kind == DECISION_PROMPT_KIND:
                 prompts_dict[pc.prompt_key] = PromptConfigData(
-                    kind=SYSTEM_ONE_PROMPT_KIND,
+                    kind=DECISION_PROMPT_KIND,
                     prompt_text="",
                     llm_id=None,
                     llm_data=None,
@@ -876,11 +876,11 @@ class ConverterService(metaclass=SingletonMeta):
                     variable_mappings=pc.variable_mappings or {},
                     questions=pc.questions or {},
                     input_map=pc.input_map or {},
-                    system_one_config=(
-                        self.convert_system_one_config_to_pydantic(
-                            pc.system_one_config, system_one_review
+                    decision_config=(
+                        self.convert_decision_config_to_pydantic(
+                            pc.decision_config, decision_config_review
                         )
-                        if pc.system_one_config
+                        if pc.decision_config
                         else None
                     ),
                 )

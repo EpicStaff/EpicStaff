@@ -196,8 +196,8 @@ EMBEDDING_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
     gate=ResourceType.LLM_CONFIGS,
     bucket_types=(ResourceType.KNOWLEDGE_SOURCES,),
 )
-SYSTEM_ONE_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
-    model_name="SystemOneConfig",
+DECISION_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
+    model_name="DecisionConfig",
     gate=ResourceType.LLM_CONFIGS,
     bucket_types=(),
 )

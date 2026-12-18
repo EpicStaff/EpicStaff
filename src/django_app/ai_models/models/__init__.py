@@ -1,10 +1,10 @@
+from .decision_config import DecisionConfig
 from .default_models import DefaultModels
 from .embedding_models import EmbeddingConfig, EmbeddingModel
 from .favorite_models import LLMModelFavorite
 from .llm_models import LLMConfig, LLMModel
 from .model_policy import OrganizationModelPolicy
 from .provider import Provider
-from .system_one_config import SystemOneConfig
 from .tag_models import (
     EmbeddingConfigTag,
     EmbeddingModelTag,
@@ -13,6 +13,7 @@ from .tag_models import (
 )
 
 __all__ = [
+    "DecisionConfig",
     "DefaultModels",
     "EmbeddingConfig",
     "EmbeddingConfigTag",
@@ -25,5 +26,4 @@ __all__ = [
     "LLMModelTag",
     "OrganizationModelPolicy",
     "Provider",
-    "SystemOneConfig",
 ]

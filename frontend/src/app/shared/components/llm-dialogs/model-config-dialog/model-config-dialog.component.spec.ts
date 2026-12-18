@@ -1057,10 +1057,10 @@ describe('ModelConfigDialogComponent', () => {
         });
     });
 
-    describe('a System One config', () => {
+    describe('a decision model config', () => {
         // Widened first: the catalog's name of the kind is new to `ModelKind`.
         const DECISION = 'decision' as string as ModelConfigDialogData['kind'];
-        const URL = '/api/system-one-configs/';
+        const URL = '/api/decision-configs/';
         const NO_CUSTOM_MODELS = {
             recommended: false,
             custom_models: false,
@@ -1097,7 +1097,7 @@ describe('ModelConfigDialogComponent', () => {
             connection: { ...OPTIONAL_BASE_URL.connection, required: ['base_url'] },
         };
         const BLOCKED_REASON = 'Model is not allowed in this organization.';
-        const LLM_BLOCKED_REASON = 'LLM configurations are not allowed for System One in this organization.';
+        const LLM_BLOCKED_REASON = 'LLM configurations are not allowed for decision models in this organization.';
 
         const STORED = {
             id: 11,

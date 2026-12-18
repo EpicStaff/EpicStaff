@@ -1,21 +1,21 @@
 from copy import deepcopy
 
 from ai_models.domain.specs import ModelKind
-from ai_models.models import EmbeddingConfig, LLMConfig, SystemOneConfig
+from ai_models.models import DecisionConfig, EmbeddingConfig, LLMConfig
 from ai_models.repository import CatalogRepository
 from ai_models.services.config_validation import ConfigValidationService
-from ai_models.services.system_one_review import SystemOneReviewService
+from ai_models.services.decision_config_review import DecisionConfigReviewService
 from django.db.models import Field, Q
 from rbac.authorship import resolve_author
 from rest_framework.exceptions import ValidationError
-from src.shared.system_one.base import LLM_PROVIDER
+from src.shared.decision_models.base import LLM_PROVIDER
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.configs import (
+    DecisionConfigImportSerializer,
     EmbeddingConfigImportSerializer,
     LLMConfigImportSerializer,
-    SystemOneConfigImportSerializer,
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import create_filters, ensure_unique_identifier
@@ -23,9 +23,9 @@ from tables.services.secrets import SecretUseDeniedError
 from tables.services.secrets.exceptions import ModelEndpointNotSettableError
 from tables.services.secrets.secret_use_checks import (
     SecretUseCheck,
+    check_decision_config_write,
     check_embedding_config_write,
     check_llm_config_write,
-    check_system_one_config_write,
 )
 from tables.services.secrets.secret_use_service import SecretActor
 
@@ -340,19 +340,19 @@ class BaseCustomNamedConfigStrategy(_SecretUseCheckedStrategy):
         return None
 
 
-class SystemOneConfigStrategy(BaseCustomNamedConfigStrategy):
-    """A System One config, fitted to the model catalog before it is stored.
+class DecisionConfigStrategy(BaseCustomNamedConfigStrategy):
+    """A decision model config, fitted to the model catalog before it is stored.
 
-    A provider the catalog does not have for System One is cleared with everything it
+    A provider the catalog does not have for decision models is cleared with everything it
     governs, an unknown model is cleared alone, and connection fields the provider does not
     declare are dropped: the config is created and shows "needs review". The organization's
     limit refuses no import either; a blocked config keeps its values.
     """
 
-    entity_type = EntityType.SYSTEM_ONE_CONFIG
-    config_model = SystemOneConfig
-    serializer_class = SystemOneConfigImportSerializer
-    secret_use_check = staticmethod(check_system_one_config_write)
+    entity_type = EntityType.DECISION_CONFIG
+    config_model = DecisionConfig
+    serializer_class = DecisionConfigImportSerializer
+    secret_use_check = staticmethod(check_decision_config_write)
 
     def extract_dependencies_from_instance(self, instance) -> dict:
         if instance.llm_config_id is None:
@@ -393,7 +393,7 @@ class SystemOneConfigStrategy(BaseCustomNamedConfigStrategy):
 
     @staticmethod
     def _identity(provider: str | None, model_name: str | None, connection: object) -> tuple:
-        return (*SystemOneReviewService().catalog_names(provider, model_name), connection)
+        return (*DecisionConfigReviewService().catalog_names(provider, model_name), connection)
 
     @staticmethod
     def _fitted(data: dict, id_mapper: IDMapper) -> dict:
@@ -407,7 +407,7 @@ class SystemOneConfigStrategy(BaseCustomNamedConfigStrategy):
         }
         if data.get("provider") == LLM_PROVIDER:
             return fitted
-        provider = SystemOneReviewService().provider(_text(data.get("provider")))
+        provider = DecisionConfigReviewService().provider(_text(data.get("provider")))
         if provider is None:
             return {
                 **fitted,

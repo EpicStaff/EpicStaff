@@ -1,18 +1,18 @@
 import math
 
 from ai_models.models import (
+    DecisionConfig,
     EmbeddingConfig,
     EmbeddingModel,
     LLMConfig,
     LLMModel,
-    SystemOneConfig,
 )
 from ai_models.models.llm_models import (
     LLM_CONFIG_TIMEOUT_MAX_SECONDS,
     LLM_CONFIG_TIMEOUT_MIN_SECONDS,
 )
-from ai_models.serializers.model_serializers.system_one_serializers import (
-    system_one_value_errors,
+from ai_models.serializers.model_serializers.decision_config_serializers import (
+    decision_config_value_errors,
 )
 from rest_framework import serializers
 
@@ -105,14 +105,14 @@ class EmbeddingConfigImportSerializer(BaseConfigImportSerializer):
         extra_kwargs = {"extra_headers": {"validators": [validate_extra_headers]}}
 
 
-class SystemOneConfigImportSerializer(serializers.ModelSerializer):
+class DecisionConfigImportSerializer(serializers.ModelSerializer):
     """Secrets never travel through import/export. An imported config lands with no key;
     the destination org's admin must assign one after import."""
 
     model_name = serializers.CharField(max_length=255, required=False, allow_null=True)
 
     class Meta:
-        model = SystemOneConfig
+        model = DecisionConfig
         exclude = ["created_by", "created_at", "api_key_secret"]
 
     def validate(self, attrs):
@@ -120,8 +120,8 @@ class SystemOneConfigImportSerializer(serializers.ModelSerializer):
         # check constraints: reject them here so a crafted file is a 400, not a 500.
         # Required fields are not checked: the strategy may have cleared the model or the
         # LLM link. Neither is an empty provider: it was cleared with every value it governs.
-        config = SystemOneConfig(**attrs)
-        errors = system_one_value_errors(config) if config.provider else {}
+        config = DecisionConfig(**attrs)
+        errors = decision_config_value_errors(config) if config.provider else {}
         if errors:
             raise serializers.ValidationError(errors)
         return attrs

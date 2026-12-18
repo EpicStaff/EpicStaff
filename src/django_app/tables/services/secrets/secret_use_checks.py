@@ -80,8 +80,8 @@ def check_embedding_model_write(actor: SecretActor | None, instance, data: dict)
     )
 
 
-def check_system_one_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a SystemOneConfig write: its API-key secret, and its base URL and provider while it has one.
+def check_decision_config_write(actor: SecretActor | None, instance, data: dict) -> None:
+    """Gate a DecisionConfig write: its API-key secret, and its base URL and provider while it has one.
 
     The provider and the connection's endpoint fields decide where the key goes, so
     changing either on a config that keeps a key needs secrets:USE, reported under that

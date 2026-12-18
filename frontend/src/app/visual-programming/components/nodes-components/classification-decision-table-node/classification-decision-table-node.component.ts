@@ -6,7 +6,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { FFlowModule } from '@foblex/flow';
 import { MATERIAL_FORMS } from '@shared/material-forms';
 import { NODE_COLORS, NODE_ICONS } from '@shared/models';
-import { DefaultModelsStorageService, LlmConfigStorageService, SystemOneConfigStorageService } from '@shared/services';
+import { DecisionConfigStorageService, DefaultModelsStorageService, LlmConfigStorageService } from '@shared/services';
 import { formatNodeLabel } from '@shared/utils';
 
 import { ClickOrDragDirective } from '../../../core/directives/click-or-drag.directive';
@@ -43,7 +43,7 @@ export class ClassificationDecisionTableNodeComponent {
 
     private flowService = inject(FlowService);
     private readonly llmConfigStorageService = inject(LlmConfigStorageService);
-    private readonly systemOneConfigStorage = inject(SystemOneConfigStorageService);
+    private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly flowSettings = inject(FlowSettingsService);
@@ -59,7 +59,7 @@ export class ClassificationDecisionTableNodeComponent {
 
     constructor() {
         this.llmConfigStorageService.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
-        this.systemOneConfigStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        this.decisionConfigStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
     }
 
     get conditionGroups(): ConditionGroup[] {
@@ -173,7 +173,7 @@ export class ClassificationDecisionTableNodeComponent {
     get errorMessages(): string[] {
         const errors: string[] = [];
         if (this.hasMissingLlmConfig) errors.push('Model configuration is missing or was deleted');
-        if (this.hasMissingSystemOneConfig) errors.push('A System One entry needs a config');
+        if (this.hasMissingDecisionConfig) errors.push('A decision model entry needs a config');
         if (this.hasEmptyConditionName) errors.push('One or more condition groups have an empty Condition Name');
         return errors;
     }
@@ -210,13 +210,13 @@ export class ClassificationDecisionTableNodeComponent {
         return Object.values(this.node.data.table?.prompts ?? {}) as PromptConfig[];
     }
 
-    get hasMissingSystemOneConfig(): boolean {
-        const entries = this.promptEntries.filter((prompt) => prompt.kind === 'system_one');
-        if (entries.some((prompt) => prompt.system_one_config == null)) return true;
+    get hasMissingDecisionConfig(): boolean {
+        const entries = this.promptEntries.filter((prompt) => prompt.kind === 'decision');
+        if (entries.some((prompt) => prompt.decision_config == null)) return true;
 
-        if (!this.systemOneConfigStorage.isConfigsLoaded()) return false;
-        const availableIds = new Set(this.systemOneConfigStorage.configs().map((config) => config.id));
-        return entries.some((prompt) => !availableIds.has(prompt.system_one_config as number));
+        if (!this.decisionConfigStorage.isConfigsLoaded()) return false;
+        const availableIds = new Set(this.decisionConfigStorage.configs().map((config) => config.id));
+        return entries.some((prompt) => !availableIds.has(prompt.decision_config as number));
     }
 
     /**

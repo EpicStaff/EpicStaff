@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 
-from ai_models.models import SystemOneConfig
+from ai_models.models import DecisionConfig
 from tables.models.graph_models import (
     ClassificationConditionGroup,
     ClassificationConditionGroupSection,
@@ -90,8 +90,8 @@ def test_copy_classification_decision_table_node_remaps_next_node_id(
 
 
 @pytest.mark.django_db
-def test_copy_keeps_system_one_entries(default_org):
-    config = SystemOneConfig.objects.create(
+def test_copy_keeps_decision_model_entries(default_org):
+    config = DecisionConfig.objects.create(
         org=default_org, custom_name="jev", provider="typesafe", model_name="jev-1.14.0"
     )
     src = Graph.objects.create(name="src", org=default_org)
@@ -100,8 +100,8 @@ def test_copy_keeps_system_one_entries(default_org):
     ClassificationDecisionTablePrompt.objects.create(
         cdt_node=cdt_node,
         prompt_key="company_check",
-        kind="system_one",
-        system_one_config=config,
+        kind="decision",
+        decision_config=config,
         questions=questions,
         input_map={"company": "variables.company"},
     )
@@ -112,11 +112,11 @@ def test_copy_keeps_system_one_entries(default_org):
     assert new_prompt.cdt_node_id != cdt_node.id
     assert (
         new_prompt.kind,
-        new_prompt.system_one_config_id,
+        new_prompt.decision_config_id,
         new_prompt.questions,
         new_prompt.input_map,
-    ) == ("system_one", config.id, questions, {"company": "variables.company"})
-    assert SystemOneConfig.objects.count() == 1
+    ) == ("decision", config.id, questions, {"company": "variables.company"})
+    assert DecisionConfig.objects.count() == 1
 
 
 @pytest.mark.parametrize("uses_default", [True, False], ids=["org-default", "own-config"])

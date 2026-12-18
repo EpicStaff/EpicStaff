@@ -976,7 +976,7 @@ class ConfigNeedsReviewError(CustomAPIExeption):
 
     A catalog update can lower a model's limit, drop a choice or drop a setting under an
     LLM or embedding config that stored it. The run refuses instead of sending something
-    other than what the user set. A System One config that lacks something it needs (a
+    other than what the user set. A decision model config that lacks something it needs (a
     model, a key, a base URL) refuses too, with its own `summary`.
     """
 
@@ -1008,7 +1008,7 @@ class ModelNotAllowedError(CustomAPIExeption):
     """Raised when a run would use a config whose model the organization's policy does not allow.
 
     One class for every kind: only the label in the message differs. `reason` is the
-    policy's own text (the model is not on the lists, custom models are off, or System One
+    policy's own text (the model is not on the lists, custom models are off, or decision models
     may not use an LLM config).
     """
 

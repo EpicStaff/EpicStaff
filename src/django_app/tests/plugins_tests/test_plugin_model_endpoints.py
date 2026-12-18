@@ -15,7 +15,7 @@ from ai_models.models import (
     LLMConfig,
     LLMModel,
     Provider,
-    SystemOneConfig,
+    DecisionConfig,
 )
 from ai_models.repository import CatalogRepository
 from django.apps import apps
@@ -187,9 +187,9 @@ def test_an_embedding_config_s_endpoint_is_not_the_plugin_s_to_set(client, acme)
     _refused(repointed, "base_url")
 
 
-def test_a_system_one_config_s_base_url_is_not_the_plugin_s_to_set(client, acme):
-    url = "/api/system-one-configs/"
-    config = SystemOneConfig.objects.create(
+def test_a_decision_config_s_base_url_is_not_the_plugin_s_to_set(client, acme):
+    url = "/api/decision-configs/"
+    config = DecisionConfig.objects.create(
         custom_name="acme-laya",
         provider="laya",
         model_name="laya/english",
@@ -206,7 +206,7 @@ def test_a_system_one_config_s_base_url_is_not_the_plugin_s_to_set(client, acme)
     for response in (created, repointed):
         _refused(response)
         assert list(details_by_attr(response.json())) == ["connection.base_url"]
-    assert not SystemOneConfig.objects.filter(custom_name="weather-laya").exists()
+    assert not DecisionConfig.objects.filter(custom_name="weather-laya").exists()
     config.refresh_from_db()
     assert config.connection == {"base_url": ACME_URL}
 
@@ -325,8 +325,8 @@ def test_an_import_by_a_plugin_cannot_create_a_config_with_an_endpoint(
     assert (created.org_id, created.connection) == (acme.pk, {})
 
 
-def test_an_import_by_a_plugin_cannot_create_a_system_one_config_with_a_base_url(acme_key, acme):
-    strategy = entity_registry.get_strategy(EntityType.SYSTEM_ONE_CONFIG)
+def test_an_import_by_a_plugin_cannot_create_a_decision_config_with_a_base_url(acme_key, acme):
+    strategy = entity_registry.get_strategy(EntityType.DECISION_CONFIG)
     principal = _authenticated_principal(acme_key)
     entry = {"custom_name": "imported", "provider": "typesafe", "model_name": "typesafe/jev-1.14.0", "llm_config": None}
 
@@ -334,7 +334,7 @@ def test_an_import_by_a_plugin_cannot_create_a_system_one_config_with_a_base_url
         strategy.create_entity({**entry, "connection": {"base_url": ELSEWHERE}}, IDMapper(), org_id=acme.pk, user=principal)
 
     assert REFUSED in str(refusal.value.detail["connection.base_url"])
-    assert not SystemOneConfig.objects.filter(org=acme).exists()
+    assert not DecisionConfig.objects.filter(org=acme).exists()
 
 
 # ---- quickstart reuses an organization's model by name ----

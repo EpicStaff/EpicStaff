@@ -2,7 +2,7 @@ import { JsonSchema, SchemaFieldError } from '../json-schema.model';
 
 /**
  * What a model is used for; selects which providers, models and settings the catalog offers. `decision` is the
- * catalog's name for System One.
+ * catalog's name for decision models.
  */
 export type ModelKind = 'llm' | 'embedding' | 'transcription' | 'decision';
 
@@ -19,7 +19,7 @@ export interface CatalogProvider {
     main_secret_label: string;
     /** What the main secret field's secret must hold. */
     main_secret_help_text: string;
-    /** The LLM option of System One: its config links an LLM config instead of naming a model. */
+    /** The LLM option of decision models: its config links an LLM config instead of naming a model. */
     links_llm_config: boolean;
 }
 

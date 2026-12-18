@@ -26,7 +26,7 @@ from rbac.models import OrganizationUser, Role
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
 from tables.import_export.enums import EntityType
-from ai_models.models import SystemOneConfig
+from ai_models.models import DecisionConfig
 from tables.models import Graph, StartNode
 from realtime.models import (
     ElevenLabsRealtimeConfig,
@@ -59,10 +59,10 @@ def _create_gemini_realtime_config(org):
     return GeminiRealtimeConfig.objects.create(org=org, custom_name="gemini realtime")
 
 
-def _create_system_one_config(org):
-    return SystemOneConfig.objects.create(
+def _create_decision_config(org):
+    return DecisionConfig.objects.create(
         org=org,
-        custom_name="carried system one config",
+        custom_name="carried decision model config",
         provider="typesafe",
         model_name="jev-1.14.0",
     )
@@ -103,10 +103,10 @@ CASES = [
         _create_gemini_realtime_config,
     ),
     CarriedEntityCase(
-        EntityType.SYSTEM_ONE_CONFIG,
-        SystemOneConfig,
+        EntityType.DECISION_CONFIG,
+        DecisionConfig,
         ResourceType.LLM_CONFIGS,
-        _create_system_one_config,
+        _create_decision_config,
     ),
     CarriedEntityCase(
         EntityType.AGENT_DEFINITION,

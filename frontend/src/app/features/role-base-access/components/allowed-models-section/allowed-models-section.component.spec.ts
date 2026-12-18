@@ -23,17 +23,17 @@ const TWO_ENABLED_LLMS: OrganizationModelPolicy['enabled_llm_models'] = [
     { provider: 'anthropic', model: 'claude-large' },
 ];
 
-const ONE_ENABLED_SYSTEM_ONE = {
+const ONE_ENABLED_DECISION = {
     enabled_decision_models: [{ provider: 'typesafe', model: 'typesafe/jev-1.14.0' }],
-    system_one_llm_allowed: true,
+    decision_llm_allowed: true,
 };
 const CATALOG_COUNTS = { llm: 3005, embedding: 40, decision: 12 };
-// One of 3,005 LLMs enabled; none of 40 embeddings; one of 12 System One models.
+// One of 3,005 LLMs enabled; none of 40 embeddings; one of 12 decision models.
 const POLICY: OrganizationModelPolicy = {
     enabled_llm_models: [{ provider: 'openai', model: 'gpt-large' }],
     enabled_embedding_models: [],
     custom_models_allowed: true,
-    ...ONE_ENABLED_SYSTEM_ONE,
+    ...ONE_ENABLED_DECISION,
     catalog_counts: CATALOG_COUNTS,
     updated_at: null,
     updated_by: null,
@@ -115,7 +115,7 @@ describe('AllowedModelsSectionComponent', () => {
         {
             case: 'restricted lists',
             policy: POLICY,
-            counts: ['LLM 1 of 3,005', 'Embedding 0 of 40', 'System One 1 of 12'],
+            counts: ['LLM 1 of 3,005', 'Embedding 0 of 40', 'Decision models 1 of 12'],
         },
         {
             case: 'unrestricted lists',
@@ -125,7 +125,7 @@ describe('AllowedModelsSectionComponent', () => {
                 enabled_embedding_models: null,
                 enabled_decision_models: null,
             },
-            counts: ['LLM All models', 'Embedding All models', 'System One All models'],
+            counts: ['LLM All models', 'Embedding All models', 'Decision models All models'],
         },
     ])('counts the enabled models against the catalog: $case', ({ policy, counts }) => {
         render(policy);

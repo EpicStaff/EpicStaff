@@ -339,7 +339,7 @@ needs it as well, since every marker in a new row is new.
 
 Pointing a resource that carries a secret at a new destination needs `secrets:USE` the same
 way: an LLM or embedding config's `connection` endpoint fields (`connection.base_url`, an Azure
-`deployment_id`, a cloud region or project), a System One config's `provider` and
+`deployment_id`, a cloud region or project), a decision config's `provider` and
 `connection.base_url`, an OpenAI realtime config's `base_url` and an MCP
 tool's `transport`. `null`, `""` and a missing key are the same destination. Those refusals name the field too, with this message: *"Changing where this sends
 its secrets requires the "Use" permission on Secrets. The existing value was left unchanged.

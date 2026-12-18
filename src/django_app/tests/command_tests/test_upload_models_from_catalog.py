@@ -229,7 +229,7 @@ def test_upload_prunes_entries_that_left_the_catalog(catalog, org):
 
 
 @pytest.mark.django_db
-def test_upload_prunes_system_one_entries_that_left_the_catalog(org):
+def test_upload_prunes_decision_model_entries_that_left_the_catalog(org):
     jev = {"provider": "typesafe", "model": "typesafe/jev-1.14.0"}
     retired = {"provider": "typesafe", "model": "typesafe/jev-0.1.0"}
     OrganizationModelPolicy.objects.create(org=org, enabled_decision_models=[retired, jev])

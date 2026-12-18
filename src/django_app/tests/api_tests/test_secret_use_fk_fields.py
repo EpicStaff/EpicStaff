@@ -6,7 +6,7 @@ write leaves the stored link as it was.
 
 import pytest
 
-from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMModel, SystemOneConfig
+from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMModel, DecisionConfig
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     Graph,
@@ -54,9 +54,9 @@ def gemini_config_pointing_at_secret_a(default_org, secret_a) -> GeminiRealtimeC
 
 
 @pytest.fixture
-def system_one_config_pointing_at_secret_a(default_org, secret_a) -> SystemOneConfig:
-    return SystemOneConfig.objects.create(
-        custom_name="fkuse-system-one-config",
+def decision_config_pointing_at_secret_a(default_org, secret_a) -> DecisionConfig:
+    return DecisionConfig.objects.create(
+        custom_name="fkuse-decision-model-config",
         provider="typesafe",
         model_name="jev-1.14.0",
         api_key_secret=secret_a,
@@ -108,7 +108,7 @@ GATED = [
     ("/api/embedding-configs/", "api_key_secret_id", "embedding_config_pointing_at_secret_a"),
     ("/api/elevenlabs-realtime-configs/", "api_key_secret_id", "elevenlabs_config_pointing_at_secret_a"),
     ("/api/gemini-realtime-configs/", "api_key_secret_id", "gemini_config_pointing_at_secret_a"),
-    ("/api/system-one-configs/", "api_key_secret_id", "system_one_config_pointing_at_secret_a"),
+    ("/api/decision-configs/", "api_key_secret_id", "decision_config_pointing_at_secret_a"),
     ("/api/mcp-tools/", "auth_secret_id", "mcp_tool_pointing_at_secret_a"),
     ("/api/openai-realtime-configs/", "api_key_secret_id", "openai_realtime_config_pointing_at_secret_a"),
     (
