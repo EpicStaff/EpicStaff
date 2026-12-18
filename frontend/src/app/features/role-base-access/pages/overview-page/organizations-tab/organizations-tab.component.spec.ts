@@ -189,8 +189,9 @@ describe('OrganizationsTabComponent membership changes', () => {
 
     function confirmDialog(): void {
         // The dialog is rendered by the application, not by the page's fixture.
+        // The native button a user presses; a click on the `app-button` host fires even while it is disabled.
         TestBed.tick();
-        document.querySelector<HTMLButtonElement>('.dialog-container .confirm-button')!.click();
+        document.querySelector<HTMLButtonElement>('.dialog-container .confirm-button button')!.click();
         harness.detectChanges();
     }
 

@@ -43,8 +43,18 @@ function render(dialogRef: DialogRefFake | null): ComponentFixture<HostComponent
     return fixture;
 }
 
-function fakeDialogRef(): DialogRefFake {
-    return { close: vi.fn(), disableClose: true, config: { ariaLabelledBy: 'title-7' } };
+function fakeDialogRef(overrides: Partial<DialogRefFake> = {}): DialogRefFake {
+    return { close: vi.fn(), disableClose: true, config: { ariaLabelledBy: 'title-7' }, ...overrides };
+}
+
+function setCloseDisabled(fixture: ComponentFixture<HostComponent>, closeDisabled: boolean): void {
+    fixture.componentInstance.closeDisabled.set(closeDisabled);
+    fixture.detectChanges();
+}
+
+/** The dialog's accessible name points at this element through `aria-labelledby`. */
+function titleId(fixture: ComponentFixture<HostComponent>): string | null {
+    return (fixture.nativeElement as HTMLElement).querySelector('h2')!.getAttribute('id');
 }
 
 /** The native button inside the shared icon button; a click on the host does not reach it. */
@@ -81,5 +91,62 @@ describe('DialogShellComponent', () => {
         const fixture = render(null);
 
         expect(() => closeButton(fixture)!.click()).not.toThrow();
+    });
+
+    describe('accessible name', () => {
+        it('gives its title the id the dialog is labelled by', () => {
+            const fixture = render(fakeDialogRef({ config: { ariaLabelledBy: 'dialog-shell-title-3' } }));
+
+            expect(titleId(fixture)).toBe('dialog-shell-title-3');
+        });
+
+        it.each([
+            ['outside a dialog', null],
+            ['in a dialog opened without a title id', fakeDialogRef({ config: {} })],
+        ])('gives its title no id %s', (_case, dialogRef) => {
+            const fixture = render(dialogRef);
+
+            expect(titleId(fixture)).toBeNull();
+        });
+    });
+
+    // ✕ is covered by `close()`; Esc and the backdrop are blocked only through the dialog's `disableClose`.
+    describe('Esc and the backdrop while close is disabled', () => {
+        it('blocks them while busy and lets them close again afterwards', () => {
+            const dialogRef = fakeDialogRef({ disableClose: false });
+            const fixture = render(dialogRef);
+
+            setCloseDisabled(fixture, true);
+            expect(dialogRef.disableClose).toBe(true);
+
+            setCloseDisabled(fixture, false);
+            expect(dialogRef.disableClose).toBe(false);
+        });
+
+        it('keeps them blocked after a busy period in a dialog opened with disableClose', () => {
+            const dialogRef = fakeDialogRef({ disableClose: true });
+            const fixture = render(dialogRef);
+
+            setCloseDisabled(fixture, true);
+            setCloseDisabled(fixture, false);
+
+            expect(dialogRef.disableClose).toBe(true);
+        });
+
+        it('puts back the opener setting when the shell is destroyed while busy', () => {
+            const dialogRef = fakeDialogRef({ disableClose: false });
+            const fixture = render(dialogRef);
+            setCloseDisabled(fixture, true);
+
+            fixture.destroy();
+
+            expect(dialogRef.disableClose).toBe(false);
+        });
+
+        it('stays usable outside a dialog while busy', () => {
+            const fixture = render(null);
+
+            expect(() => setCloseDisabled(fixture, true)).not.toThrow();
+        });
     });
 });

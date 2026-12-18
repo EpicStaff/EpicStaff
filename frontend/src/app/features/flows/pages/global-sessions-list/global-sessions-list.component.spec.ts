@@ -107,8 +107,9 @@ describe('GlobalSessionsListComponent bulk delete', () => {
         fixture.detectChanges();
     }
 
+    /** The native button a user presses; a click on the `app-button` host fires even while it is disabled. */
     function clickDialogButton(selector: '.confirm-button' | '.cancel-button'): void {
-        document.querySelector<HTMLButtonElement>(`.dialog-container ${selector}`)!.click();
+        document.querySelector<HTMLButtonElement>(`.dialog-container ${selector} button`)!.click();
         fixture.detectChanges();
     }
 
