@@ -375,31 +375,27 @@ class TestMintedPolicyIsOrgPrefixed(TestCase):
 @mock.patch("storage_credentials.services.session_credential_service.org_credential_store")
 @mock.patch("storage_credentials.services.session_credential_service.StorageAdminGateway")
 class TestTemporaryCredentialExpiration(TestCase):
-    """`STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0` means "no expiration", which
-    the storage backend expresses as an omitted `expiration` field -- not as a
-    ~100-year timedelta, which the backend rejects outright."""
+    """A minted account always carries the configured lifetime: the storage backend
+    expires it itself, so a key whose revoke failed still ends. A TTL of zero or less
+    falls back to the default when settings load (`settings_tests/test_storage_ttl_settings.py`)."""
 
     def setUp(self):
         self.org = Organization.objects.create(name="TTL Org")
 
-    def test_ttl_sets_the_lifetime_and_zero_or_less_means_none(self, mock_gateway_class, mock_org_store):
+    @override_settings(STORAGE_TEMP_CREDENTIALS_TTL_HOURS=6)
+    def test_a_minted_account_expires_after_the_configured_ttl(self, mock_gateway_class, mock_org_store):
         _stub_org_credentials(mock_org_store)
-        for ttl_hours, expected in ((0, None), (-1, None), (6, timedelta(hours=6))):
-            with self.subTest(ttl_hours=ttl_hours), override_settings(STORAGE_TEMP_CREDENTIALS_TTL_HOURS=ttl_hours):
-                gateway = _stub_gateway(mock_gateway_class, f"key_{ttl_hours}")
-                # A run gets one temporary account, so each row is its own run.
-                python_code_result = PythonCodeResult.objects.create(
-                    execution_id=f"exec-ttl-{ttl_hours}", org=self.org
-                )
+        gateway = _stub_gateway(mock_gateway_class, "key_ttl")
+        python_code_result = PythonCodeResult.objects.create(execution_id="exec-ttl", org=self.org)
 
-                session_credential_service.issue_for_test_run(
-                    python_code_result,
-                    access=_access("reports/"),
-                    org_id=self.org.id,
-                    own_paths=[],
-                )
+        session_credential_service.issue_for_test_run(
+            python_code_result,
+            access=_access("reports/"),
+            org_id=self.org.id,
+            own_paths=[],
+        )
 
-                assert _minted_expiration(gateway) == expected
+        assert _minted_expiration(gateway) == timedelta(hours=6)
 
 
 @mock.patch("storage_credentials.services.session_credential_service.org_credential_store")

@@ -68,7 +68,10 @@ def test_running_a_flow_needs_flows_use(
     graph = runnable_graph("forecast", acme)
     body = {"graph_id": graph.pk, "variables": {}}
 
-    _assert_denied(weather_client_without_use.post(reverse("run-session"), body, format="json"))
+    _assert_denied(
+        weather_client_without_use.post(reverse("run-session"), body, format="json"),
+        code="entity_permission_denied",
+    )
     assert not Session.objects.exists()
 
     response = weather_client.post(reverse("run-session"), body, format="json")

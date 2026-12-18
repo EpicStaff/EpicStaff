@@ -43,7 +43,7 @@ def _assert_same_schedule_without_missed_run(node: ScheduleTriggerNode):
 
 @pytest.mark.django_db
 def test_copied_flow_does_not_carry_the_missed_run(missed_node):
-    new_graph = GraphCopyService().copy(missed_node.graph, name="Flow copy")
+    new_graph = GraphCopyService().copy(missed_node.graph, name="Flow copy").instance
 
     _assert_same_schedule_without_missed_run(new_graph.schedule_trigger_node_list.get())
 

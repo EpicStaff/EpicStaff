@@ -54,7 +54,7 @@ def test_create_version_stores_it_and_returns_its_fields(auth_client, graph):
 
 
 @pytest.mark.django_db
-def test_create_version_of_another_orgs_flow_is_404(auth_client):
+def test_create_version_of_another_orgs_flow_is_refused_like_a_missing_flow(auth_client):
     foreign_graph = Graph.objects.create(
         name="foreign-flow", org=Organization.objects.create(name="Foreign Org")
     )
@@ -65,7 +65,9 @@ def test_create_version_of_another_orgs_flow_is_404(auth_client):
         format="json",
     )
 
-    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    [error] = response.json()["errors"]
+    assert (error["code"], error["attr"]) == ("does_not_exist", "graph_id")
     assert not GraphVersion.all_objects.filter(graph=foreign_graph).exists()
 
 

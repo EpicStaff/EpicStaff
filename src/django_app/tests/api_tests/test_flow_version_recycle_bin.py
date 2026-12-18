@@ -12,11 +12,9 @@ The lifecycle, cross-org, paging and "Deleted by" checks every bin gets run on t
 
 import pytest
 
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.models.enums import Permission, ResourceType
-from tables.exceptions import (
-    CodeWithSecretsRequiresSecretsUsePermissionError,
-    FlowWithTriggerNodesRequiresUsePermissionError,
-)
+from tables.exceptions import FlowWithTriggerNodesRequiresUsePermissionError
 from tables.graph_versioning.services import GraphVersioningService
 from tables.models import Graph, GraphVersion, PythonCode, WebhookTrigger
 from tables.models.graph_models import PythonNode, TaskNode, WebhookTriggerNode
@@ -241,7 +239,8 @@ def test_restore_with_binned_flow_creates_a_flow_and_moves_the_version(acme_admi
             _add_secret_code_node,
             True,
             False,
-            CodeWithSecretsRequiresSecretsUsePermissionError.default_code,
+            # Use is asked on each secret the snapshot's code declares, as a reference.
+            EntityPermissionDeniedError.default_code,
             id="secret-code-needs-secrets-use",
         ),
     ],

@@ -23,6 +23,7 @@ from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from tables.graph_versioning.services import GraphVersioningService
 from tables.models import Graph, Secret
@@ -659,6 +660,9 @@ _NO_SECRETS_USE_ACCESS = [
     for entry in ACCESS
 ]
 _RECREATE_REFUSED = CodeWithSecretsRequiresSecretsUsePermissionError.default_code
+# Use on each declared secret is asked as a reference first, so a plugin without
+# secrets:USE is refused there, before the pinned-principal rule.
+_REFERENCE_REFUSED = EntityPermissionDeniedError.default_code
 
 
 @pytest.fixture
@@ -687,31 +691,37 @@ def _create_graph_from(client, version):
     return client.post(f"/api/graph-versions/{version.id}/create-graph/")
 
 
-def _assert_recreate_refused(response):
+def _assert_recreate_refused(response, code=_RECREATE_REFUSED):
     assert response.status_code == 403, response.content
-    assert response.json()["errors"][0]["code"] == _RECREATE_REFUSED
+    assert response.json()["errors"][0]["code"] == code
 
 
-@pytest.mark.parametrize("recreate", [_restore_version, _create_graph_from], ids=["restore", "create-graph"])
-def test_a_plugin_without_secrets_use_cannot_restore_a_version_declaring_secrets(
-    no_secrets_use_client, acme, org_secret, recreate
+def test_a_plugin_without_secrets_use_cannot_create_a_flow_from_a_version_declaring_secrets(
+    no_secrets_use_client, acme, org_secret
 ):
     source = _flow_with_a_declaring_node(acme, org_secret)
     version = GraphVersioningService().save_version(graph=source, name="v1")
     graph_ids_before = set(Graph.objects.values_list("pk", flat=True))
     reader_before = source.python_node_list.get().pk
 
-    _assert_recreate_refused(recreate(no_secrets_use_client, version))
+    _assert_recreate_refused(
+        _create_graph_from(no_secrets_use_client, version), code=_REFERENCE_REFUSED
+    )
 
     assert set(Graph.objects.values_list("pk", flat=True)) == graph_ids_before
     assert source.python_node_list.get().pk == reader_before
 
 
-def test_a_plugin_with_secrets_use_restores_but_drops_an_org_secret(client, acme, org_secret):
+@pytest.mark.parametrize(
+    "restorer", ["client", "no_secrets_use_client"], ids=["secrets-use", "no-secrets-use"]
+)
+def test_a_plugin_restoring_in_place_drops_an_org_secret(request, restorer, acme, org_secret):
+    """The flow already declares the secret, so a restore asks no Use on it; the plugin's
+    node is still never bound to a secret it did not create."""
     source = _flow_with_a_declaring_node(acme, org_secret)
     version = GraphVersioningService().save_version(graph=source, name="v1")
 
-    response = _restore_version(client, version)
+    response = _restore_version(request.getfixturevalue(restorer), version)
 
     assert response.status_code == 200, response.content
     assert any(warning["type"] == "secret_declaration_dropped" for warning in response.json()["warnings"])
@@ -743,7 +753,7 @@ COPIES = [pytest.param(_copy_flow, id="flow"), pytest.param(_copy_tool, id="tool
 def test_a_plugin_without_secrets_use_cannot_copy_code_declaring_secrets(no_secrets_use_client, acme, org_secret, copy):
     codes_before = PythonCode.objects.count() + 1  # the source's own code, created by `copy`
 
-    _assert_recreate_refused(copy(no_secrets_use_client, acme, org_secret))
+    _assert_recreate_refused(copy(no_secrets_use_client, acme, org_secret), code=_REFERENCE_REFUSED)
 
     assert PythonCode.objects.count() == codes_before
 

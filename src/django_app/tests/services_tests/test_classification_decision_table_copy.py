@@ -130,7 +130,7 @@ def test_copy_keeps_the_choice_of_default_llm(default_org, llm_config, uses_defa
         default_llm_config=None if uses_default else llm_config,
     )
 
-    new_graph = GraphCopyService().copy(src, org_id=default_org.id)
+    new_graph = GraphCopyService().copy(src, org_id=default_org.id).instance
 
     copied = ClassificationDecisionTableNode.objects.get(graph=new_graph)
     assert (copied.use_default_llm_config, copied.default_llm_config_id) == (
