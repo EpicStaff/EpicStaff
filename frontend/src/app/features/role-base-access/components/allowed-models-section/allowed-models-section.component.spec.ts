@@ -23,12 +23,18 @@ const TWO_ENABLED_LLMS: OrganizationModelPolicy['enabled_llm_models'] = [
     { provider: 'anthropic', model: 'claude-large' },
 ];
 
-// One of 3,005 LLMs enabled; none of 40 embeddings.
+const ONE_ENABLED_SYSTEM_ONE = {
+    enabled_decision_models: [{ provider: 'typesafe', model: 'typesafe/jev-1.14.0' }],
+    system_one_llm_allowed: true,
+};
+const CATALOG_COUNTS = { llm: 3005, embedding: 40, decision: 12 };
+// One of 3,005 LLMs enabled; none of 40 embeddings; one of 12 System One models.
 const POLICY: OrganizationModelPolicy = {
     enabled_llm_models: [{ provider: 'openai', model: 'gpt-large' }],
     enabled_embedding_models: [],
     custom_models_allowed: true,
-    catalog_counts: { llm: 3005, embedding: 40 },
+    ...ONE_ENABLED_SYSTEM_ONE,
+    catalog_counts: CATALOG_COUNTS,
     updated_at: null,
     updated_by: null,
 };
@@ -82,11 +88,19 @@ describe('AllowedModelsSectionComponent', () => {
         fixture.detectChanges();
     }
 
-    function rowText(name: string): string {
-        const row = Array.from(element.querySelectorAll<HTMLElement>('.allowed-models__row')).find(
+    function row(name: string): HTMLElement {
+        const found = Array.from(element.querySelectorAll<HTMLElement>('.allowed-models__row')).find(
             (candidate) => candidate.querySelector('.allowed-models__name')?.textContent?.trim() === name
-        )!;
-        return row.querySelector('.allowed-models__meta')!.textContent!.replace(/\s+/g, ' ').trim();
+        );
+        if (!found) throw new Error(`No row "${name}"`);
+        return found;
+    }
+
+    /** The count of each kind in the "Enabled models" row, e.g. "LLM 1 of 3,005". */
+    function enabledCounts(): string[] {
+        return Array.from(row('Enabled models').querySelectorAll('.allowed-models__count'), (count) =>
+            count.textContent!.replace(/\s+/g, ' ').trim()
+        );
     }
 
     function editButton(label: string): HTMLButtonElement | null {
@@ -98,16 +112,25 @@ describe('AllowedModelsSectionComponent', () => {
     }
 
     it.each([
-        { case: 'restricted lists', policy: POLICY, text: 'LLM 1 of 3,005 Embedding 0 of 40' },
+        {
+            case: 'restricted lists',
+            policy: POLICY,
+            counts: ['LLM 1 of 3,005', 'Embedding 0 of 40', 'System One 1 of 12'],
+        },
         {
             case: 'unrestricted lists',
-            policy: { ...POLICY, enabled_llm_models: null, enabled_embedding_models: null },
-            text: 'LLM All models Embedding All models',
+            policy: {
+                ...POLICY,
+                enabled_llm_models: null,
+                enabled_embedding_models: null,
+                enabled_decision_models: null,
+            },
+            counts: ['LLM All models', 'Embedding All models', 'System One All models'],
         },
-    ])('counts the enabled models against the catalog: $case', ({ policy, text }) => {
+    ])('counts the enabled models against the catalog: $case', ({ policy, counts }) => {
         render(policy);
 
-        expect(rowText('Enabled models')).toBe(text);
+        expect(enabledCounts()).toEqual(counts);
     });
 
     it('reads the policy again only after the editor saved', () => {
@@ -130,7 +153,7 @@ describe('AllowedModelsSectionComponent', () => {
         });
         settle();
 
-        expect(rowText('Enabled models')).toBe('LLM 2 of 3,005 Embedding 0 of 40');
+        expect(enabledCounts()).toContain('LLM 2 of 3,005');
     });
 
     it('keeps a pressed switch unsaved, also when the policy is read again after an editor save', () => {
@@ -151,7 +174,7 @@ describe('AllowedModelsSectionComponent', () => {
         http.expectNone({ method: 'PATCH', url: POLICY_URL });
         expect(toast.success).not.toHaveBeenCalled();
         expect(customModelsSwitch().checked).toBe(false);
-        expect(rowText('Enabled models')).toBe('LLM 2 of 3,005 Embedding 0 of 40');
+        expect(enabledCounts()).toContain('LLM 2 of 3,005');
     });
 
     // No PermissionsService is provided: what an organization editor can do must not depend on being a superadmin.

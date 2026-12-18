@@ -13,8 +13,7 @@ from src.shared.models.system_one import (
     SystemOneResult,
 )
 from src.shared.spend import SpendLimitReached, TokenBudgetReached
-from src.shared.system_one.base import SystemOneError
-from src.shared.system_one.constants import LLM_PROVIDER
+from src.shared.system_one.base import LLM_PROVIDER, SystemOneError
 from src.shared.system_one.json_llm import run_json_llm
 
 

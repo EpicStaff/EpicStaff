@@ -1,6 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { UnsavedChangesDialogService, UnsavedChangesResult } from '@shared/components';
 import { of, Subject } from 'rxjs';
@@ -20,19 +20,26 @@ class ResizeObserverStub {
 
 const POLICY_URL = '/api/admin/organizations/7/model-policy/';
 const SEARCH_SETTLE_MS = 200;
+const RESTRICT_SWITCH = 'Restrict to selected models';
+const LLM_SWITCH = 'LLM in System One allowed';
 
 const LLM_PROVIDERS: ModelPolicyProvider[] = [
     { provider: 'openai', label: 'OpenAI', models: ['gpt-large', 'gpt-small'] },
     { provider: 'anthropic', label: 'Anthropic', models: ['claude-large', 'claude-small'] },
 ];
 const EMBEDDING_PROVIDERS: ModelPolicyProvider[] = [{ provider: 'openai', label: 'OpenAI', models: ['embed-large'] }];
+const SYSTEM_ONE_PROVIDERS: ModelPolicyProvider[] = [
+    { provider: 'typesafe', label: 'TypeSafe', models: ['typesafe/jev-1.13.0', 'typesafe/jev-1.14.0'] },
+];
 // "wide-" matches the 200 Bulk models; "wide" also matches Spare's one: 201 across two groups.
 const WIDE_PROVIDERS: ModelPolicyProvider[] = [
     { provider: 'bulk', label: 'Bulk', models: Array.from({ length: 200 }, (_, index) => `wide-${index}`) },
     { provider: 'spare', label: 'Spare', models: ['wider'] },
 ];
 
-// One model of each LLM provider is enabled; every embedding model is enabled.
+const SYSTEM_ONE_POLICY = { enabled_decision_models: null, system_one_llm_allowed: true };
+const CATALOG_COUNTS = { llm: 4, embedding: 1, decision: 2 };
+// One model of each LLM provider is enabled; every embedding and System One model is enabled.
 const POLICY: OrganizationModelPolicy = {
     enabled_llm_models: [
         { provider: 'openai', model: 'gpt-large' },
@@ -40,7 +47,8 @@ const POLICY: OrganizationModelPolicy = {
     ],
     enabled_embedding_models: null,
     custom_models_allowed: true,
-    catalog_counts: { llm: 4, embedding: 1 },
+    ...SYSTEM_ONE_POLICY,
+    catalog_counts: CATALOG_COUNTS,
     updated_at: null,
     updated_by: null,
 };
@@ -53,7 +61,7 @@ describe('AllowedModelsEditorComponent', () => {
     let toast: { success: Mock; error: Mock };
     let unsavedChanges: { confirm: Mock };
 
-    /** Creates the editor; its three load requests are left open. */
+    /** Creates the editor; its load requests are left open. */
     function create(): void {
         vi.useFakeTimers();
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
@@ -89,6 +97,7 @@ describe('AllowedModelsEditorComponent', () => {
         http.expectOne(POLICY_URL).flush(policy);
         http.expectOne(`${POLICY_URL}models/?kind=llm`).flush(llm);
         http.expectOne(`${POLICY_URL}models/?kind=embedding`).flush(EMBEDDING_PROVIDERS);
+        http.expectOne(`${POLICY_URL}models/?kind=decision`).flush(SYSTEM_ONE_PROVIDERS);
         settle();
     }
 
@@ -149,15 +158,25 @@ describe('AllowedModelsEditorComponent', () => {
         settle();
     }
 
-    function clickRestrict(): void {
-        element.querySelector<HTMLInputElement>('.restrict app-toggle-switch input')!.click();
+    function switchLabelled(label: string): HTMLInputElement | null {
+        return element.querySelector<HTMLInputElement>(`app-toggle-switch input[aria-label="${label}"]`);
+    }
+
+    function clickSwitch(label: string): void {
+        switchLabelled(label)!.click();
         settle();
     }
 
+    function clickRestrict(): void {
+        clickSwitch(RESTRICT_SWITCH);
+    }
+
     function openTab(label: string): void {
-        Array.from(element.querySelectorAll<HTMLButtonElement>('app-tab-button button'))
-            .find((button) => button.textContent?.includes(label))!
-            .click();
+        const tab = Array.from(element.querySelectorAll<HTMLButtonElement>('app-tab-button button')).find((button) =>
+            button.textContent?.includes(label)
+        );
+        if (!tab) throw new Error(`No tab "${label}"`);
+        tab.click();
         settle();
     }
 
@@ -198,7 +217,7 @@ describe('AllowedModelsEditorComponent', () => {
         settle();
     }
 
-    function expectPatch(): ReturnType<HttpTestingController['expectOne']> {
+    function expectPatch(): TestRequest {
         return http.expectOne({ method: 'PATCH', url: POLICY_URL });
     }
 
@@ -221,7 +240,7 @@ describe('AllowedModelsEditorComponent', () => {
             { type: 'server_error', errors: [{ code: 'error', detail: 'Server error', attr: null, context: null }] },
             { status: 500, statusText: 'Error' }
         );
-        // the failed load drops the other two requests
+        // the failed load drops the other requests
         http.match(() => true);
         settle();
 
@@ -390,7 +409,35 @@ describe('AllowedModelsEditorComponent', () => {
         expect(emptyLines()).toEqual(['No models match.']);
     });
 
-    it('saves both enabled lists and closes as saved', () => {
+    it('shows the LLM switch with its loaded value on the System One tab only', () => {
+        render();
+        expect(switchLabelled(LLM_SWITCH)).toBeNull();
+
+        openTab('Embedding models');
+        expect(switchLabelled(LLM_SWITCH)).toBeNull();
+
+        openTab('System One models');
+        expect(switchLabelled(LLM_SWITCH)!.checked).toBe(true);
+    });
+
+    // Each save below sends only what changed: an unchanged value sent along would undo another admin's change.
+    it('saves only the enabled System One models when only they changed', () => {
+        render();
+        openTab('System One models');
+        clickRestrict();
+        toggleGroup('TypeSafe');
+        clickModel('typesafe/jev-1.14.0');
+
+        clickButton('Save');
+
+        const request = expectPatch();
+        expect(request.request.body).toEqual({
+            enabled_decision_models: [{ provider: 'typesafe', model: 'typesafe/jev-1.14.0' }],
+        });
+        request.flush(POLICY);
+    });
+
+    it('saves only the changed list and closes as saved', () => {
         render();
         clickProviderBox('Anthropic');
 
@@ -403,7 +450,6 @@ describe('AllowedModelsEditorComponent', () => {
                 { provider: 'anthropic', model: 'claude-large' },
                 { provider: 'anthropic', model: 'claude-small' },
             ],
-            enabled_embedding_models: null,
         });
         request.flush(POLICY);
         settle();
@@ -416,22 +462,30 @@ describe('AllowedModelsEditorComponent', () => {
         {
             change: 'restriction off for LLM',
             tab: 'LLM models',
-            body: { enabled_llm_models: null, enabled_embedding_models: null },
+            pressed: RESTRICT_SWITCH,
+            changed: { enabled_llm_models: null },
         },
         {
             change: 'restriction on for embedding, nothing ticked',
             tab: 'Embedding models',
-            body: { enabled_llm_models: POLICY.enabled_llm_models, enabled_embedding_models: [] },
+            pressed: RESTRICT_SWITCH,
+            changed: { enabled_embedding_models: [] },
         },
-    ])('saves $change', ({ tab, body }) => {
+        {
+            change: 'LLM in System One off, with the System One restriction off',
+            tab: 'System One models',
+            pressed: LLM_SWITCH,
+            changed: { system_one_llm_allowed: false },
+        },
+    ])('saves $change, and nothing else', ({ tab, pressed, changed }) => {
         render();
         openTab(tab);
 
-        clickRestrict();
+        clickSwitch(pressed);
         clickButton('Save');
 
         const request = expectPatch();
-        expect(request.request.body).toEqual(body);
+        expect(request.request.body).toEqual(changed);
         request.flush(POLICY);
     });
 
@@ -516,4 +570,20 @@ describe('AllowedModelsEditorComponent', () => {
             expect(dialogRef.close.mock.calls.length > 0).toBe(closed);
         }
     );
+
+    it('asks on Cancel when only the LLM switch changed, and closes without asking once it is pressed back', () => {
+        render();
+        unsavedChanges.confirm.mockReturnValue(of('cancel' satisfies UnsavedChangesResult));
+        openTab('System One models');
+
+        clickSwitch(LLM_SWITCH);
+        clickButton('Cancel');
+        expect(unsavedChanges.confirm).toHaveBeenCalledTimes(1);
+        expect(dialogRef.close).not.toHaveBeenCalled();
+
+        clickSwitch(LLM_SWITCH);
+        clickButton('Cancel');
+        expect(unsavedChanges.confirm).toHaveBeenCalledTimes(1);
+        expect(dialogRef.close).toHaveBeenCalledWith();
+    });
 });

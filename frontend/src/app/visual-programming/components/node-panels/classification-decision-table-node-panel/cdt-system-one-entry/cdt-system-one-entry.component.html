@@ -1,21 +1,25 @@
 <div class="config-row">
     <ng-content select="[promptName]" />
-    <app-diff-field-mark
-        [diffField]="'prompts[].system_one_config'"
-        [diffPath]="configPath()"
-        [diffFormat]="configFormat"
-        [diffBadge]="false"
-    >
-        <app-select
-            class="config-select"
-            label="System One configuration"
-            placeholder="Select a configuration"
-            [items]="configItems()"
-            [selectedValue]="prompt().system_one_config ?? null"
-            [readonly]="readOnly()"
-            (changed)="onConfigChange($event)"
-        />
-    </app-diff-field-mark>
+    <div class="config-field">
+        <label class="config-field__label"><span [id]="configLabelId">System One configuration</span></label>
+        <app-diff-field-mark
+            class="config-field__mark"
+            [diffField]="'prompts[].system_one_config'"
+            [diffPath]="configPath()"
+            [diffFormat]="configFormat"
+            [diffBadge]="false"
+        >
+            <app-llm-model-selector
+                kind="decision"
+                placeholder="Select a configuration"
+                [ngModel]="prompt().system_one_config ?? null"
+                [ngModelOptions]="{ standalone: true }"
+                [readonly]="readOnly()"
+                [ariaLabelledby]="configLabelId"
+                (modelSelected)="onConfigChange($event)"
+            />
+        </app-diff-field-mark>
+    </div>
 </div>
 <app-missing-reference-note
     [fields]="['prompts[].system_one_config']"
@@ -180,6 +184,7 @@
         mod="small"
         leftIcon="plus"
         [disabled]="readOnly() || atQuestionLimit()"
+        [tooltip]="atQuestionLimit() ? questionLimitTooltip : undefined"
         (click)="addQuestion()"
         >Add question</app-button
     >

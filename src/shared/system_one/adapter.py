@@ -3,17 +3,13 @@ from typing import Any
 from src.shared.models.sessions import TokenUsage
 from src.shared.models.system_one import SystemOneConfigData, SystemOneQuestion, SystemOneResult
 from src.shared.spend import SpendLimitReached, TokenBudgetReached
-from src.shared.system_one.base import SystemOneAdapter, SystemOneError
-from src.shared.system_one.constants import LLM_PROVIDER, OPENAI_PROVIDER, TYPESAFE_PROVIDER
+from src.shared.system_one.base import LLM_PROVIDER, SystemOneAdapter, SystemOneError
+from src.shared.system_one.litellm_adapter import LiteLLMSystemOneAdapter
 from src.shared.system_one.llm_adapter import LlmSystemOneAdapter
-from src.shared.system_one.openai_adapter import OpenAIDecisionsAdapter
-from src.shared.system_one.typesafe_adapter import TypeSafeAdapter
 
-SYSTEM_ONE_ADAPTERS: dict[str, SystemOneAdapter] = {
-    TYPESAFE_PROVIDER: TypeSafeAdapter(),
-    LLM_PROVIDER: LlmSystemOneAdapter(),
-    OPENAI_PROVIDER: OpenAIDecisionsAdapter(),
-}
+# Providers with their own adapter; every other one is called through litellm.
+SYSTEM_ONE_ADAPTERS: dict[str, SystemOneAdapter] = {LLM_PROVIDER: LlmSystemOneAdapter()}
+_LITELLM_ADAPTER = LiteLLMSystemOneAdapter()
 
 
 def _check_answers(
@@ -21,13 +17,8 @@ def _check_answers(
 ) -> SystemOneResult:
     for name, question in questions.items():
         answer = result.answers.get(name)
-        if answer is None:
+        if answer is None or answer.type != question.type:
             raise SystemOneError(f"No answer for question '{name}'.")
-        if answer.type != question.type:
-            raise SystemOneError(
-                f"Answer for question '{name}' has type '{answer.type}', "
-                f"expected '{question.type}'."
-            )
         if answer.type == "choice" and answer.choice not in question.criteria:
             raise SystemOneError(
                 f"Answer for question '{name}' chose an option that was not asked."
@@ -56,9 +47,7 @@ async def evaluate(
         TokenBudgetReached: The session's token budget refuses the call.
         SpendLimitReached: The organisation's spend limit refuses the call.
     """
-    adapter = SYSTEM_ONE_ADAPTERS.get(config.provider)
-    if adapter is None:
-        raise SystemOneError(f"No System One adapter for provider '{config.provider}'.")
+    adapter = SYSTEM_ONE_ADAPTERS.get(config.provider, _LITELLM_ADAPTER)
     try:
         result, usage = await adapter.evaluate(
             config=config,

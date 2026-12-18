@@ -53,9 +53,6 @@ from src.shared.models.system_one import (
     SystemOneResult,
 )
 from src.shared.system_one.adapter import SYSTEM_ONE_ADAPTERS, SystemOneError
-from src.shared.system_one.llm_adapter import LlmSystemOneAdapter
-from src.shared.system_one.openai_adapter import OpenAIDecisionsAdapter
-from src.shared.system_one.typesafe_adapter import TypeSafeAdapter
 from utils.map_variables import map_variables_to_input
 from tests.secrets_cryptographer import TEST_SECRETS_CRYPTOGRAPHER
 from utils.singleton_meta import SingletonMeta
@@ -1368,7 +1365,7 @@ OPENAI_RECORDED = (
     '{"type":"score","name":"size","score":1.0,"probabilities":['
     '{"value":0,"label":"small","probability":0.0},{"value":1,"label":"medium",'
     '"probability":1.0},{"value":2,"label":"large","probability":0.0}],"confidence":1.0}],'
-    '"usage":{"input_tokens":420,"output_tokens":0}}'
+    '"usage":{"input_tokens":420,"output_tokens":0,"total_tokens":420}}'
 )
 LLM_MODEL = "gpt-4o-mini"
 
@@ -1418,27 +1415,19 @@ def real_llm_config() -> SystemOneConfigData:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("config", "expected_provider", "expected_model_version"),
+    ("config", "reply_body", "expected_provider", "expected_model_version"),
     [
-        pytest.param(real_typesafe_config(), "typesafe", "jev-1.14.0", id="typesafe"),
-        pytest.param(real_llm_config(), "llm", LLM_MODEL, id="llm"),
-        pytest.param(real_openai_config(), "openai", "gpt-6-luna", id="openai"),
+        pytest.param(
+            real_typesafe_config(), TYPESAFE_RECORDED, "typesafe", "jev-1.14.0", id="typesafe"
+        ),
+        pytest.param(real_llm_config(), None, "llm", LLM_MODEL, id="llm"),
+        pytest.param(real_openai_config(), OPENAI_RECORDED, "openai", "gpt-6-luna", id="openai"),
     ],
 )
 async def test_switching_the_provider_needs_no_table_change(
-    monkeypatch, sandbox, config, expected_provider, expected_model_version
+    provider_http, sandbox, config, reply_body, expected_provider, expected_model_version
 ):
-    typesafe = TypeSafeAdapter(
-        transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, content=TYPESAFE_RECORDED)
-        )
-    )
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "typesafe", typesafe)
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "llm", LlmSystemOneAdapter())
-    openai = OpenAIDecisionsAdapter(
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=OPENAI_RECORDED))
-    )
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "openai", openai)
+    provider_http.reply = httpx.Response(200, content=reply_body)
     subgraph, redis_service = build_subgraph_with_redis(system_one_node(config))
 
     with patch("litellm.acompletion", new_callable=AsyncMock, return_value=llm_system_one_reply()):
@@ -1927,14 +1916,6 @@ def sealed(value: str) -> str:
     return TEST_SECRETS_CRYPTOGRAPHER.encrypt(value)
 
 
-def recording_transport(reply_body: str, requests: list[httpx.Request]) -> httpx.MockTransport:
-    def handle(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        return httpx.Response(200, content=reply_body)
-
-    return httpx.MockTransport(handle)
-
-
 @pytest.mark.asyncio
 async def test_prompt_llm_call_gets_the_decrypted_api_key_and_header_markers(monkeypatch):
     kwargs = await run_prompt_row_and_capture_acompletion_kwargs(
@@ -1955,18 +1936,16 @@ async def test_prompt_llm_call_gets_the_decrypted_api_key_and_header_markers(mon
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("provider", "adapter_class", "model_name", "reply_body"),
+    ("provider", "model_name", "reply_body"),
     [
-        pytest.param("typesafe", TypeSafeAdapter, "jev-1.14.0", TYPESAFE_RECORDED, id="typesafe"),
-        pytest.param("openai", OpenAIDecisionsAdapter, "gpt-6-luna", OPENAI_RECORDED, id="openai"),
+        pytest.param("typesafe", "jev-1.14.0", TYPESAFE_RECORDED, id="typesafe"),
+        pytest.param("openai", "gpt-6-luna", OPENAI_RECORDED, id="openai"),
     ],
 )
 async def test_system_one_provider_request_carries_the_decrypted_api_key(
-    monkeypatch, sandbox, provider, adapter_class, model_name, reply_body
+    provider_http, sandbox, provider, model_name, reply_body
 ):
-    requests: list[httpx.Request] = []
-    adapter = adapter_class(transport=recording_transport(reply_body, requests))
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, provider, adapter)
+    provider_http.reply = httpx.Response(200, content=reply_body)
     config = SystemOneConfigData(
         id=1, provider=provider, model_name=model_name, api_key=sealed("provider-key")
     )
@@ -1975,12 +1954,13 @@ async def test_system_one_provider_request_carries_the_decrypted_api_key(
     result = await subgraph.ainvoke(make_state({"company": "Acme"}))
 
     assert result_node(result) == "eng_branch"
-    assert [request.headers["Authorization"] for request in requests] == ["Bearer provider-key"]
+    assert [request.headers["Authorization"] for request in provider_http.requests] == [
+        "Bearer provider-key"
+    ]
 
 
 @pytest.mark.asyncio
-async def test_system_one_llm_call_gets_the_decrypted_api_key(monkeypatch, sandbox):
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "llm", LlmSystemOneAdapter())
+async def test_system_one_llm_call_gets_the_decrypted_api_key(sandbox):
     config = SystemOneConfigData(
         id=2,
         provider="llm",
@@ -2466,18 +2446,19 @@ SPEND_ORG_ID = 7
 SYSTEM_ONE_CALL_COSTS = {"llm": 0.09, "typesafe": 0.000015834, "openai": 0.000042}
 
 
-def install_system_one_provider(monkeypatch, provider: str) -> tuple[SystemOneConfigData, list]:
-    """Register the real adapter for `provider` behind a fake provider; return its config
-    and the list every provider call lands in."""
-    provider_calls: list = []
+def system_one_provider(
+    monkeypatch, provider_http, provider: str
+) -> tuple[SystemOneConfigData, list]:
+    """Put a fake provider behind `provider`; return its config and the list every provider
+    call lands in."""
     if provider == "llm":
+        provider_calls: list = []
 
         async def fake_acompletion(**kwargs):
             provider_calls.append(kwargs)
             return llm_system_one_reply()
 
         monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
-        monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "llm", LlmSystemOneAdapter())
         llm_config = LLMConfigData(
             model=LLM_MODEL, input_cost_per_token=0.001, output_cost_per_token=0.002
         )
@@ -2486,16 +2467,15 @@ def install_system_one_provider(monkeypatch, provider: str) -> tuple[SystemOneCo
         )
         return config, provider_calls
 
-    adapter_class, model_name, reply_body = {
-        "typesafe": (TypeSafeAdapter, "jev-1.14.0", TYPESAFE_RECORDED),
-        "openai": (OpenAIDecisionsAdapter, "gpt-6-luna", OPENAI_RECORDED),
+    model_name, reply_body = {
+        "typesafe": ("jev-1.14.0", TYPESAFE_RECORDED),
+        "openai": ("gpt-6-luna", OPENAI_RECORDED),
     }[provider]
-    adapter = adapter_class(transport=recording_transport(reply_body, provider_calls))
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, provider, adapter)
+    provider_http.reply = httpx.Response(200, content=reply_body)
     config = SystemOneConfigData(
         id=1, provider=provider, model_name=model_name, api_key=sealed("provider-key")
     )
-    return config, provider_calls
+    return config, provider_http.requests
 
 
 def build_spend_scoped_subgraph(node_data, redis, token_budget: int | None = None):
@@ -2533,9 +2513,9 @@ async def session_at_its_token_budget(redis) -> None:
     ],
 )
 async def test_system_one_prompt_is_refused_before_the_provider_call_once_spend_is_used(
-    monkeypatch, sandbox, provider, exhaust, refusal
+    monkeypatch, sandbox, provider_http, provider, exhaust, refusal
 ):
-    config, provider_calls = install_system_one_provider(monkeypatch, provider)
+    config, provider_calls = system_one_provider(monkeypatch, provider_http, provider)
     redis = FakeAsyncRedis(decode_responses=True)
     await exhaust(redis)
     subgraph, redis_service = build_spend_scoped_subgraph(
@@ -2553,9 +2533,9 @@ async def test_system_one_prompt_is_refused_before_the_provider_call_once_spend_
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["llm", "typesafe", "openai"])
 async def test_system_one_prompt_cost_is_added_to_the_org_spend_as_classification(
-    monkeypatch, sandbox, provider
+    monkeypatch, sandbox, provider_http, provider
 ):
-    config, _ = install_system_one_provider(monkeypatch, provider)
+    config, _ = system_one_provider(monkeypatch, provider_http, provider)
     redis = FakeAsyncRedis(decode_responses=True)
     subgraph, _ = build_spend_scoped_subgraph(system_one_node(config), redis)
 
@@ -2572,14 +2552,13 @@ async def test_system_one_prompt_cost_is_added_to_the_org_spend_as_classificatio
 
 @pytest.mark.asyncio
 async def test_a_system_one_call_openai_declines_is_still_added_to_the_org_spend(
-    monkeypatch, sandbox
+    provider_http, sandbox
 ):
     declined_reply = (
         '{"model":"gpt-6-luna","answers":[{"type":"refusal","name":"is_engineering"}],'
-        '"usage":{"input_tokens":420,"output_tokens":0}}'
+        '"usage":{"input_tokens":420,"output_tokens":0,"total_tokens":420}}'
     )
-    adapter = OpenAIDecisionsAdapter(transport=recording_transport(declined_reply, []))
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "openai", adapter)
+    provider_http.reply = httpx.Response(200, content=declined_reply)
     config = SystemOneConfigData(
         id=1, provider="openai", model_name="gpt-6-luna", api_key=sealed("provider-key")
     )

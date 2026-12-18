@@ -1,4 +1,4 @@
-from ai_models.models import LLMConfig
+from ai_models.models import LLMConfig, SystemOneConfig
 from ai_models.serializers.uses_default_model_mixin import UsesDefaultModelConfigSerializerMixin
 from django.db import transaction
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
@@ -18,7 +18,6 @@ from tables.models.graph_models import (
     Graph,
     StartNode,
 )
-from tables.models.llm_models import SystemOneConfig
 from tables.serializers.base_serializer import (
     BaseGraphEntityMixin,
     ContentHashWritableMixin,

@@ -50,7 +50,6 @@ import {
     SecretUsageSummary,
     toSecretUsageSummary,
 } from '../../models/secret-usage.model';
-import { SystemOneConfigDialogComponent } from '../system-one-config-dialog/system-one-config-dialog.component';
 import {
     AddEditChannelDialogComponent,
     AddEditChannelDialogData,
@@ -259,21 +258,16 @@ export class SecretUsageDialogComponent implements OnInit {
             case 'system_one_config':
                 return {
                     configs: () => this.systemOneConfigStorageService.getAllConfigs(),
-                    open: (configId) => this.openSystemOneConfig(configId),
+                    open: (configId) => this.openModelConfig({ kind: 'decision', configId }),
                 };
             default:
                 return null;
         }
     }
 
-    /** The shared LLM and embedding dialog sizes itself. */
+    /** The shared LLM, embedding and System One dialog sizes itself. */
     private openModelConfig(data: ModelConfigDialogData): void {
         this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
-    }
-
-    /** The System One dialog sizes itself. */
-    private openSystemOneConfig(configId: number): void {
-        this.dialog.open(SystemOneConfigDialogComponent, { autoFocus: false, data: { configId } });
     }
 
     private navigateToTool(item: SecretUsageResourceItem): void {

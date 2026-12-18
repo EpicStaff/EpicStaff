@@ -7,7 +7,13 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { CreateEmbeddingConfigRequest, EmbeddingConfig } from '@shared/models';
-import { EmbeddingConfigStorageService, FullLLMConfig, FullLLMConfigService } from '@shared/services';
+import {
+    EmbeddingConfigStorageService,
+    FullLLMConfig,
+    FullLLMConfigService,
+    FullSystemOneConfig,
+    FullSystemOneConfigService,
+} from '@shared/services';
 import { Observable, of, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
@@ -276,5 +282,98 @@ describe('LlmModelSelectorComponent of kind embedding', () => {
         const [dialogComponent, dialogConfig] = dialogOpen.mock.calls[0];
         expect(dialogComponent).toBe(ModelConfigDialogComponent);
         expect((dialogConfig as { data: ModelConfigDialogData }).data.kind).toBe('embedding');
+    });
+});
+
+describe('LlmModelSelectorComponent of kind decision', () => {
+    function systemOneConfig(
+        id: number,
+        provider: string,
+        modelName: string,
+        configName: string,
+        reviewReasons: string[] = []
+    ): FullSystemOneConfig {
+        return {
+            id,
+            custom_name: configName,
+            provider,
+            modelDetails: { name: modelName },
+            providerDetails: { name: provider },
+            needs_review: reviewReasons.length > 0,
+            review_reasons: reviewReasons,
+        } as FullSystemOneConfig;
+    }
+
+    const SYSTEM_ONE_CONFIGS = [
+        systemOneConfig(21, 'typesafe', 'typesafe/jev-1.14.0', 'jev'),
+        systemOneConfig(22, 'cloudflare', 'cloudflare/clef', 'clef', ['Model was removed from the catalog']),
+        systemOneConfig(23, 'typesafe', 'typesafe/jev-2.0.0', 'jev next'),
+    ];
+
+    let dialogOpen: Mock;
+
+    /** The selector of System One configs; the LLM pool holds other configs, which it must not offer. */
+    function renderDecision(): { fixture: ComponentFixture<LlmModelSelectorComponent>; overlay: HTMLElement } {
+        dialogOpen = vi.fn();
+        TestBed.configureTestingModule({
+            providers: [
+                {
+                    provide: FullLLMConfigService,
+                    useValue: { fullLLMConfigs: signal(CONFIGS), getFullLLMConfigs: () => of(CONFIGS) },
+                },
+                {
+                    provide: FullSystemOneConfigService,
+                    useValue: {
+                        fullSystemOneConfigs: signal(SYSTEM_ONE_CONFIGS),
+                        getFullSystemOneConfigs: () => of(SYSTEM_ONE_CONFIGS),
+                    },
+                },
+                {
+                    provide: PermissionsService,
+                    useValue: { active: signal(null), can: () => true, canAny: () => true },
+                },
+                { provide: Dialog, useValue: { open: dialogOpen } },
+            ],
+        });
+        const fixture = TestBed.createComponent(LlmModelSelectorComponent);
+        fixture.componentRef.setInput('kind', 'decision');
+        fixture.detectChanges();
+        return { fixture, overlay: TestBed.inject(OverlayContainer).getContainerElement() };
+    }
+
+    it('lists the System One configs under their provider, each by its model and its name, flagging one to review', () => {
+        const { fixture, overlay } = renderDecision();
+
+        openDropdown(fixture);
+
+        const shown = Array.from(overlay.querySelector('.models-list')!.children, (row) =>
+            row.matches('.provider-group-label')
+                ? `group ${row.textContent!.trim()}`
+                : [row.querySelector('.model-name'), row.querySelector('.custom-name')]
+                      .map((name) => name!.textContent!.trim())
+                      .join(' | ')
+        );
+        expect(shown).toEqual([
+            'group TypeSafe',
+            'typesafe/jev-1.14.0 | jev',
+            'typesafe/jev-2.0.0 | jev next',
+            'group Cloudflare Workers AI',
+            'cloudflare/clef | clef',
+        ]);
+        const options = Array.from(overlay.querySelectorAll<HTMLButtonElement>('.models-list button'));
+        const flagged = options.filter((option) => option.textContent!.includes('Model was removed from the catalog'));
+        expect(flagged.map((option) => option.querySelector('.custom-name')!.textContent!.trim())).toEqual(['clef']);
+    });
+
+    it('creates a System One config from its "Create System One model" button', () => {
+        const { fixture, overlay } = renderDecision();
+
+        openDropdown(fixture);
+        overlay.querySelector<HTMLButtonElement>('button[aria-label="Create System One model"]')!.click();
+
+        expect(dialogOpen).toHaveBeenCalledTimes(1);
+        const [dialogComponent, dialogConfig] = dialogOpen.mock.calls[0];
+        expect(dialogComponent).toBe(ModelConfigDialogComponent);
+        expect((dialogConfig as { data: ModelConfigDialogData }).data).toEqual({ kind: 'decision' });
     });
 });

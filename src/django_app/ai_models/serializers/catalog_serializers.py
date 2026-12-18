@@ -1,13 +1,11 @@
 from rest_framework import serializers
 
 from ai_models.domain.specs import ModelKind
+from ai_models.services.model_access import SYSTEM_ONE_LLM_OPTION
 
 
 class CatalogKindQuerySerializer(serializers.Serializer):
-    # No config can use a decision model from the catalog yet, so the pickers do not offer them.
-    kind = serializers.ChoiceField(
-        choices=[kind.value for kind in ModelKind if kind is not ModelKind.DECISION]
-    )
+    kind = serializers.ChoiceField(choices=[kind.value for kind in ModelKind])
 
 
 class CatalogModelsQuerySerializer(CatalogKindQuerySerializer):
@@ -26,20 +24,31 @@ class CatalogFavoriteQuerySerializer(serializers.Serializer):
 
 
 class CatalogProviderSerializer(serializers.Serializer):
+    """A provider as the picker of one kind offers it.
+
+    The view passes that kind as `kind` and the organization's switch as
+    `custom_models_allowed`.
+    """
+
     name = serializers.CharField()
     label = serializers.CharField()
     recommended = serializers.BooleanField()
-    custom_models = serializers.BooleanField()
+    custom_models = serializers.SerializerMethodField()
     main_secret_label = serializers.CharField()
     main_secret_help_text = serializers.CharField()
     custom_models_allowed = serializers.SerializerMethodField()
+    links_llm_config = serializers.SerializerMethodField()
+
+    def get_custom_models(self, provider) -> bool:
+        return provider.takes_custom_models(self.context["kind"])
 
     def get_custom_models_allowed(self, provider) -> bool:
-        """The provider takes custom models and the organization allows them.
+        """The provider takes custom models and the organization allows them."""
+        return self.get_custom_models(provider) and self.context["custom_models_allowed"]
 
-        The view passes the organization's switch as `custom_models_allowed`.
-        """
-        return provider.custom_models and self.context["custom_models_allowed"]
+    def get_links_llm_config(self, provider) -> bool:
+        """A config of this provider links an LLM config instead of naming a model."""
+        return provider is SYSTEM_ONE_LLM_OPTION
 
 
 class CatalogModelSerializer(serializers.Serializer):

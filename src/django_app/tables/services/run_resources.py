@@ -235,8 +235,8 @@ TABLES_RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     # Model configs.
     FollowField("ai_models.LLMConfig", "model"),
     FollowField("ai_models.LLMConfig", "api_key_secret"),
-    FollowField("tables.SystemOneConfig", "api_key_secret"),
-    FollowField("tables.SystemOneConfig", "llm_config"),
+    FollowField("ai_models.SystemOneConfig", "api_key_secret"),
+    FollowField("ai_models.SystemOneConfig", "llm_config"),
     FollowField("ai_models.EmbeddingConfig", "model"),
     FollowField("ai_models.EmbeddingConfig", "api_key_secret"),
     # Webhooks.
@@ -251,6 +251,7 @@ RUN_SECRET_MARKERS: tuple[FollowSecretMarkers, ...] = (
     FollowSecretMarkers("ai_models.LLMConfig", "connection"),
     FollowSecretMarkers("ai_models.EmbeddingConfig", "extra_headers"),
     FollowSecretMarkers("ai_models.EmbeddingConfig", "connection"),
+    FollowSecretMarkers("ai_models.SystemOneConfig", "connection"),
 )
 
 # Every model the walk reaches that can run on its organization's default model.

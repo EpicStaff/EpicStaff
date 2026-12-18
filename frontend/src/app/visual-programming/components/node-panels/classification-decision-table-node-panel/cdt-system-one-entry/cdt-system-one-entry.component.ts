@@ -1,3 +1,4 @@
+import { _IdGenerator } from '@angular/cdk/a11y';
 import { Component, computed, DestroyRef, inject, input, OnInit, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormArray, FormControl, FormGroup, FormsModule, ReactiveFormsModule } from '@angular/forms';
@@ -8,6 +9,7 @@ import {
     DeleteButtonComponent,
     HintMessageComponent,
     KeyValueListComponent,
+    LlmModelSelectorComponent,
     SelectComponent,
     SelectItem,
     TextareaComponent,
@@ -15,7 +17,7 @@ import {
 } from '@shared/components';
 import { SystemOneConfig, SystemOneQuestion } from '@shared/models';
 import { FullLLMConfigService, SystemOneConfigStorageService } from '@shared/services';
-import { deepEqual } from '@shared/utils';
+import { deepEqual, providerDisplayName } from '@shared/utils';
 
 import { PromptConfig } from '../../../../core/models/classification-decision-table.model';
 import { NODE_PANEL_DIFF } from '../../../../core/providers/node-panel-diff.token';
@@ -84,6 +86,7 @@ const TYPE_HELP: Record<SystemOneQuestion['type'], string> = {
         HintMessageComponent,
         InputMapComponent,
         KeyValueListComponent,
+        LlmModelSelectorComponent,
         MissingReferenceNoteComponent,
         SelectComponent,
         TextareaComponent,
@@ -98,10 +101,6 @@ export class CdtSystemOneEntryComponent implements OnInit {
     readonly promptChange = output<Partial<PromptConfig>>();
 
     private readonly rows = signal<QuestionRow[]>([]);
-
-    protected readonly configItems = computed<SelectItem<number>[]>(() =>
-        this.configStorage.configs().map((config) => ({ name: this.configLabel(config), value: config.id }))
-    );
 
     protected readonly calibrationNote = computed<string | null>(() =>
         this.configStorage.configs().find((config) => config.id === this.prompt().system_one_config)?.provider === 'llm'
@@ -142,13 +141,15 @@ export class CdtSystemOneEntryComponent implements OnInit {
         }))
     );
 
+    protected readonly configLabelId = inject(_IdGenerator).getId('cdt-system-one-config-label-');
     protected readonly typeItems = QUESTION_TYPE_ITEMS;
     protected readonly typeHelp = TYPE_HELP;
+    protected readonly questionLimitTooltip = `One call takes at most ${MAX_SYSTEM_ONE_QUESTIONS} questions.`;
     protected readonly inputMapForm = new FormGroup({
         input_map: new FormArray<FormGroup<{ key: FormControl<string | null>; value: FormControl<string | null> }>>([]),
         test_input: new FormArray<FormGroup>([]),
     });
-    /** How a diff tooltip names a config: as the select does, else as "System One configuration #id" (deleted since). */
+    /** How a diff tooltip names a config: by its name and model, else as "System One configuration #id" (deleted since). */
     protected readonly configFormat = linkedEntityFormat('System One configuration', (id) => {
         const config = this.configStorage.configs().find((candidate) => candidate.id === id);
         return config ? this.configLabel(config) : undefined;
@@ -339,7 +340,7 @@ export class CdtSystemOneEntryComponent implements OnInit {
             const llmName = llm ? llm.custom_name || `LLM #${llm.id}` : '';
             return llmName ? `${config.custom_name} — LLM: ${llmName}` : `${config.custom_name} — LLM`;
         }
-        const provider = config.provider === 'openai' ? 'OpenAI' : 'TypeSafe';
+        const provider = providerDisplayName(config.provider) || 'No provider';
         return config.model_name
             ? `${config.custom_name} — ${config.model_name} (${provider})`
             : `${config.custom_name} — ${provider}`;

@@ -43,7 +43,7 @@ const PYTHON_IDENTIFIER = /^[\p{L}\p{Nl}_][\p{L}\p{Nl}\p{Mn}\p{Mc}\p{Nd}\p{Pc}]*
 
 export const MAX_CHOICE_OPTIONS = 255;
 export const MAX_SCORE_LEVELS = 10;
-export const MAX_SYSTEM_ONE_QUESTIONS = 400;
+export const MAX_SYSTEM_ONE_QUESTIONS = 128;
 
 const QUESTION_KEYS: ReadonlySet<string> = new Set(['type', 'instructions', 'criteria']);
 

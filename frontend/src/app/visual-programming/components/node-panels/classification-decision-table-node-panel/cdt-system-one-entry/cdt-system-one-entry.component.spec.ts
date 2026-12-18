@@ -2,14 +2,20 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { SystemOneConfig, SystemOneQuestion } from '@shared/models';
 import { FullLLMConfigService, SystemOneConfigStorageService } from '@shared/services';
 import { of } from 'rxjs';
 
 import { PromptConfig } from '../../../../core/models/classification-decision-table.model';
 import { CdtSystemOneEntryComponent } from './cdt-system-one-entry.component';
+import { MAX_SYSTEM_ONE_QUESTIONS } from './question-name.util';
 
-const TYPESAFE_CONFIG = { id: 7, custom_name: 'jev', provider: 'typesafe', model_name: 'Jev 1.14' } as SystemOneConfig;
+const CONFIGS = [
+    { id: 7, custom_name: 'jev', provider: 'typesafe', model_name: 'typesafe/jev-1.14.0' },
+    { id: 8, custom_name: 'clef', provider: 'cloudflare', model_name: 'cloudflare/clef' },
+] as SystemOneConfig[];
 
 type Entry = PromptConfig & { id: string };
 
@@ -40,9 +46,12 @@ describe('CdtSystemOneEntryComponent', () => {
                 provideHttpClientTesting(),
                 {
                     provide: SystemOneConfigStorageService,
-                    useValue: { configs: signal([TYPESAFE_CONFIG]), getAllConfigs: () => of([TYPESAFE_CONFIG]) },
+                    useValue: { configs: signal(CONFIGS), getAllConfigs: () => of(CONFIGS) },
                 },
-                { provide: FullLLMConfigService, useValue: { fullLLMConfigs: signal([]) } },
+                {
+                    provide: FullLLMConfigService,
+                    useValue: { fullLLMConfigs: signal([]), getFullLLMConfigs: () => of([]) },
+                },
             ],
         });
         fixture = TestBed.createComponent(CdtSystemOneEntryComponent);
@@ -80,6 +89,26 @@ describe('CdtSystemOneEntryComponent', () => {
         if (!option) throw new Error(`no option ${optionName}`);
         option.click();
         fixture.detectChanges();
+    }
+
+    /** The System One configuration field, found by its visible label. */
+    function configField(): HTMLButtonElement {
+        const label = [...host().querySelectorAll('span[id]')].find(
+            (candidate) => candidate.textContent?.trim() === 'System One configuration'
+        );
+        if (!label) throw new Error('no label "System One configuration"');
+        return field<HTMLButtonElement>(`button[aria-labelledby~="${label.id}"]`);
+    }
+
+    /** The model name and the config name a config is shown by. */
+    function shownNames(element: Element): (string | undefined)[] {
+        return ['.model-name', '.custom-name'].map((name) => element.querySelector(name)?.textContent?.trim());
+    }
+
+    function overlayButton(matches: (button: HTMLButtonElement) => boolean): HTMLButtonElement {
+        const button = [...document.querySelectorAll<HTMLButtonElement>('.cdk-overlay-container button')].find(matches);
+        if (!button) throw new Error('no such button in the open dropdown');
+        return button;
     }
 
     function addQuestion(): void {
@@ -144,12 +173,31 @@ describe('CdtSystemOneEntryComponent', () => {
         expect(lastQuestions()).toEqual({ a: { type: 'noul', instructions: 'Really first?' }, b: second });
     });
 
-    it('emits the chosen config', () => {
+    it.each([
+        { id: 7, modelName: 'typesafe/jev-1.14.0', configName: 'jev' },
+        { id: 8, modelName: 'cloudflare/clef', configName: 'clef' },
+    ])('emits the config chosen by its model and name: $configName', ({ id, modelName, configName }) => {
         mount();
 
-        pickOption(field('.config-select .selector__btn'), 'jev — Jev 1.14 (TypeSafe)');
+        configField().click();
+        fixture.detectChanges();
+        overlayButton((button) => shownNames(button).join(' | ') === `${modelName} | ${configName}`).click();
 
-        expect(changes).toEqual([{ system_one_config: 7 }]);
+        expect(changes).toEqual([{ system_one_config: id }]);
+    });
+
+    it('shows the selected config by its model and name, and emits no config once cleared', async () => {
+        mount(entry({ system_one_config: 7 }));
+        await fixture.whenStable(); // ngModel writes the selection a tick later
+        fixture.detectChanges();
+
+        expect(shownNames(configField())).toEqual(['typesafe/jev-1.14.0', 'jev']);
+
+        configField().click();
+        fixture.detectChanges();
+        overlayButton((button) => button.textContent?.trim() === 'Clear').click();
+
+        expect(changes).toEqual([{ system_one_config: null }]);
     });
 
     it('emits the result variable as it is typed', () => {
@@ -283,19 +331,23 @@ describe('CdtSystemOneEntryComponent', () => {
         expect(changes).toEqual([]);
     });
 
-    it('stops adding questions at the 400th', () => {
+    it('stops adding questions at the 128th, and says why', () => {
         const questions = Object.fromEntries(
-            Array.from({ length: 399 }, (_, index) => [`q${index}`, { type: 'noul', instructions: 'x' }])
+            Array.from({ length: 127 }, (_, index) => [`q${index}`, { type: 'noul', instructions: 'x' }])
         ) as Record<string, SystemOneQuestion>;
         const addButton = (): HTMLButtonElement =>
             [...host().querySelectorAll('button')].find((candidate) =>
                 candidate.textContent?.includes('Add question')
             )!;
+        const tooltip = (): string =>
+            fixture.debugElement.query(By.css('.add-question button')).injector.get(MatTooltip).message;
 
         mount(entry({ questions }));
         expect(addButton().disabled).toBe(false);
+        expect(tooltip()).toBe('');
 
         addQuestion();
         expect(addButton().disabled).toBe(true);
-    }, 60_000);
+        expect(tooltip()).toContain(String(MAX_SYSTEM_ONE_QUESTIONS));
+    });
 });

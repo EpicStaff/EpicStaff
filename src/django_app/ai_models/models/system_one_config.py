@@ -1,27 +1,27 @@
 from django.db import models
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
-from src.shared.system_one.constants import LLM_PROVIDER, OPENAI_PROVIDER, TYPESAFE_PROVIDER
+from src.shared.system_one.base import LLM_PROVIDER
 
 
 class SystemOneConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
     """An organization's setup for one System One provider, used by CDT prompt entries of kind system_one.
 
-    The database forbids only the other provider's fields; which fields a provider
-    needs is checked when saving (SystemOneConfigSerializer) and when running (crew),
-    so deleting a linked secret or LLM config clears the link instead of failing.
+    `provider` is a catalog provider of decision models, or "llm" when the linked LLM
+    config answers the questions. The database forbids only the other option's fields;
+    which fields a provider needs is checked when saving (SystemOneConfigSerializer; a
+    missing key is accepted) and before a run (SystemOneReviewService; a required key
+    too), so deleting a linked secret or LLM config clears the link instead of failing.
     """
 
-    class Provider(models.TextChoices):
-        TYPESAFE = TYPESAFE_PROVIDER, "TypeSafe"
-        OPENAI = OPENAI_PROVIDER, "OpenAI"
-        LLM = LLM_PROVIDER, "LLM"
-
     custom_name = models.TextField()
-    provider = models.CharField(max_length=32, choices=Provider.choices)
-    model_name = models.CharField(max_length=64, null=True, blank=True)
+    # Empty when an import named a provider the catalog does not know.
+    provider = models.CharField(max_length=32, blank=True)
+    model_name = models.CharField(max_length=255, null=True, blank=True)
+    # The provider's connection fields (the base URL…); the model catalog says which ones.
+    connection = models.JSONField(default=dict, db_default={}, blank=True)
     api_key_secret = models.ForeignKey(
-        "Secret",
+        "tables.Secret",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
@@ -37,6 +37,7 @@ class SystemOneConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta(OrgScopedModel.Meta):
+        db_table = "tables_systemoneconfig"
         constraints = [
             models.UniqueConstraint(
                 fields=["org", "custom_name"],
@@ -44,14 +45,12 @@ class SystemOneConfig(OrgScopedModel, LastEditTrackedModel, models.Model):
             ),
             models.CheckConstraint(
                 condition=(
-                    models.Q(
-                        provider__in=[TYPESAFE_PROVIDER, OPENAI_PROVIDER],
-                        llm_config__isnull=True,
-                    )
+                    models.Q(~models.Q(provider=LLM_PROVIDER), llm_config__isnull=True)
                     | models.Q(
                         provider=LLM_PROVIDER,
                         model_name__isnull=True,
                         api_key_secret__isnull=True,
+                        connection={},
                     )
                 ),
                 name="systemoneconfig_provider_fields",

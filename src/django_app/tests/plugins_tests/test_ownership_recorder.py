@@ -23,8 +23,8 @@ from rest_framework.test import APIRequestFactory
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
-from tables.models import Graph, KeyValueTable, Secret, StorageFile, SystemOneConfig
-from ai_models.models import LLMConfig, LLMModel
+from tables.models import Graph, KeyValueTable, Secret, StorageFile
+from ai_models.models import LLMConfig, LLMModel, SystemOneConfig
 from tables.models.graph_models import StartNode
 from tables.services.storage_service.db_sync import StorageFileSync
 

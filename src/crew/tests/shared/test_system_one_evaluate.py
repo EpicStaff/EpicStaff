@@ -67,11 +67,13 @@ async def test_evaluate_calls_the_adapter_for_the_config_provider(register):
 
 
 @pytest.mark.asyncio
-async def test_unknown_provider_is_a_system_one_error():
-    with pytest.raises(SystemOneError) as error:
-        await evaluate(SystemOneConfigData(id=1, provider="nope"), {}, QUESTIONS)
+async def test_unknown_provider_is_a_system_one_error_and_sends_nothing(provider_http):
+    config = SystemOneConfigData(id=1, provider="nope", model_name="nope/model", api_key="key")
 
-    assert str(error.value) == "No System One adapter for provider 'nope'."
+    with pytest.raises(SystemOneError):
+        await evaluate(config, {}, QUESTIONS)
+
+    assert provider_http.requests == []
 
 
 @pytest.mark.asyncio
@@ -92,10 +94,7 @@ async def test_wrong_answer_type_is_refused(register):
     with pytest.raises(SystemOneError) as error:
         await evaluate(CONFIG, {}, QUESTIONS)
 
-    assert (
-        str(error.value)
-        == "Answer for question 'is_engineering' has type 'score', expected 'noul'."
-    )
+    assert str(error.value) == "No answer for question 'is_engineering'."
 
 
 @pytest.mark.asyncio

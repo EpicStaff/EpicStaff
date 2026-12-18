@@ -52,6 +52,22 @@
 
         @if (activeTab(); as tab) {
             <div class="body">
+                @if (tab.kind === 'decision') {
+                    <div class="restrict">
+                        <app-toggle-switch
+                            ariaLabel="LLM in System One allowed"
+                            [checked]="systemOneLlmAllowed()"
+                            (checkedChange)="systemOneLlmAllowed.set($event)"
+                        />
+                        <div class="restrict__text">
+                            <span class="text-body-medium">LLM in System One</span>
+                            <span class="restrict__hint text-body-small">
+                                System One configurations can answer with an LLM configuration
+                            </span>
+                        </div>
+                    </div>
+                }
+
                 <div class="restrict">
                     <app-toggle-switch
                         ariaLabel="Restrict to selected models"

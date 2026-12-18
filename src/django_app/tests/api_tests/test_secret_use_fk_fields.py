@@ -6,8 +6,7 @@ write leaves the stored link as it was.
 
 import pytest
 
-from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMModel
-from tables.models import SystemOneConfig
+from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMModel, SystemOneConfig
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     Graph,

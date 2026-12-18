@@ -16,6 +16,7 @@ export * from './labels-store.token';
 export * from './llms/default-models.service';
 export * from './llms/default-models-storage.service';
 export * from './llms/full-llm-config.service';
+export * from './llms/full-system-one-config.service';
 export * from './llms/llm-config.service';
 export * from './llms/llm-config-storage.service';
 export * from './llms/llm-library.service';

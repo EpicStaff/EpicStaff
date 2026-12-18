@@ -2,11 +2,10 @@ import csv
 
 import pytest
 
-from ai_models.models import DefaultModels, LLMConfig
+from ai_models.models import DefaultModels, LLMConfig, SystemOneConfig
 from tables.import_export.export_tabular_projections.export_classification_decision_table_csv import (
     export_condition_groups_csv,
 )
-from tables.models import SystemOneConfig
 from tables.models.graph_models import ClassificationDecisionTablePrompt, Graph, PythonNode
 from tables.models.python_models import PythonCode
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401

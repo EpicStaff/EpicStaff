@@ -1317,7 +1317,7 @@ def test_get_node_trigger_never_exposes_test_payload(org_a, mock_telegram_servic
 
 @pytest.mark.django_db
 def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_a):
-    from tables.models import SystemOneConfig
+    from ai_models.models import SystemOneConfig
     from tables.models.graph_models import (
         ClassificationDecisionTableNode,
         ClassificationDecisionTablePrompt,
@@ -1373,7 +1373,7 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
 
 @pytest.mark.django_db
 def test_get_node_prompt_entry_whose_config_was_deleted_has_no_config(graph, org_a):
-    from tables.models import SystemOneConfig
+    from ai_models.models import SystemOneConfig
     from tables.models.graph_models import (
         ClassificationDecisionTableNode,
         ClassificationDecisionTablePrompt,

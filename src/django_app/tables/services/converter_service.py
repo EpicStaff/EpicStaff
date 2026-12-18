@@ -1,7 +1,7 @@
 from typing import Any, NamedTuple
 
 from agents.validators.surface_validator import agent_tool_name
-from ai_models.models import EmbeddingConfig, LLMConfig
+from ai_models.models import EmbeddingConfig, LLMConfig, SystemOneConfig
 from ai_models.services.config_parameters import (
     embedding_config_parameters,
     llm_config_parameters,
@@ -12,8 +12,10 @@ from ai_models.services.connection_arguments import (
     llm_config_connection,
     llm_config_main_secret_argument,
     provider_main_secret_argument,
+    system_one_config_connection,
 )
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
+from ai_models.services.system_one_review import SystemOneReviewService
 from django.db.models import Prefetch
 from loguru import logger
 from src.shared.models import (
@@ -80,7 +82,6 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.llm_models import SystemOneConfig
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCodeToolConfig
 from tables.models.webhook_models import (
@@ -633,15 +634,34 @@ class ConverterService(metaclass=SingletonMeta):
 
         return fallback_llm, None
 
-    def convert_system_one_config_to_pydantic(self, config: SystemOneConfig) -> SystemOneConfigData:
+    def convert_system_one_config_to_pydantic(
+        self, config: SystemOneConfig, review: SystemOneReviewService
+    ) -> SystemOneConfigData:
         """Convert a System One config into the payload sent to crew.
 
         `api_key` stays empty here: SecretResolver fills it from `api_key_secret_id`.
+        Issues no query of its own when the caller selected `api_key_secret`; a linked LLM
+        config is converted, and refused, as on an agent.
+
+        Args:
+            review: Shared by the entries of a run, so it reads the organization's limit once.
+
+        Raises:
+            ModelNotAllowedError: The organization does not allow the model, the LLM option
+                or the linked LLM config's model.
+            ConfigNeedsReviewError: The config lacks something it needs to run, or the
+                linked LLM config has a setting its model does not accept.
+            ConfigProviderMissingError: The linked LLM config's provider was deleted.
         """
+        # Security control: crew does not check the base URL, and LiteLLM signs a request
+        # to an AWS address with the server's own credentials. Must run before the payload
+        # is built.
+        review.assert_can_run(config)
         return SystemOneConfigData(
             id=config.id,
             provider=config.provider,
             model_name=config.model_name,
+            connection=system_one_config_connection(config),
             api_key_secret_id=config.api_key_secret_id,
             llm_data=(
                 self.convert_llm_config_to_pydantic(config.llm_config)
@@ -813,6 +833,7 @@ class ConverterService(metaclass=SingletonMeta):
         org_id: int | None = None,
         attached_storage_paths: list[str] | None = None,
         default_model_resolver: OrgDefaultModelResolver,
+        system_one_review: SystemOneReviewService | None = None,
     ):
         """Convert a Classification Decision Table node into its crew payload.
 
@@ -820,7 +841,11 @@ class ConverterService(metaclass=SingletonMeta):
         node's own config, or, while the node uses the organization default, the current
         Classification Decision Table default of the flow's organization (`org_id`), from
         `default_model_resolver`. A prompt left without an LLM fails in crew as before.
+
+        A System One entry whose config cannot run refuses the conversion. Pass one
+        `system_one_review` for all nodes of a run, so the organization's limit is read once.
         """
+        system_one_review = system_one_review or SystemOneReviewService()
         condition_groups = [
             ClassificationConditionGroupData(
                 group_name=cg.group_name,
@@ -852,7 +877,9 @@ class ConverterService(metaclass=SingletonMeta):
                     questions=pc.questions or {},
                     input_map=pc.input_map or {},
                     system_one_config=(
-                        self.convert_system_one_config_to_pydantic(pc.system_one_config)
+                        self.convert_system_one_config_to_pydantic(
+                            pc.system_one_config, system_one_review
+                        )
                         if pc.system_one_config
                         else None
                     ),

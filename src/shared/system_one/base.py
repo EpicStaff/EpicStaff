@@ -3,6 +3,8 @@ from typing import Any, Protocol
 from src.shared.models.sessions import TokenUsage
 from src.shared.models.system_one import SystemOneConfigData, SystemOneQuestion, SystemOneResult
 
+LLM_PROVIDER = "llm"
+
 
 class SystemOneError(Exception):
     """Message is written by us and safe to show in session messages.

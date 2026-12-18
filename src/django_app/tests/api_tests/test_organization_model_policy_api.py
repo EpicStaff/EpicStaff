@@ -24,7 +24,8 @@ GPT_41 = {"provider": "openai", "model": "gpt-4.1"}
 GPT_41_MINI = {"provider": "openai", "model": "gpt-4.1-mini"}
 GEMINI_FLASH = {"provider": "gemini", "model": "gemini/gemini-2.5-flash"}
 EMBEDDING_SMALL = {"provider": "openai", "model": "text-embedding-3-small"}
-LIST_FIELDS = ("enabled_llm_models", "enabled_embedding_models")
+JEV_114 = {"provider": "typesafe", "model": "typesafe/jev-1.14.0"}
+LIST_FIELDS = ("enabled_llm_models", "enabled_embedding_models", "enabled_decision_models")
 
 
 def policy_url(org_id):
@@ -70,10 +71,12 @@ def test_get_defaults_without_row(client_as, admin_acme, acme):
     body = response.json()
     assert all(body[field] is None for field in LIST_FIELDS)
     assert body["custom_models_allowed"] is True
+    assert body["system_one_llm_allowed"] is True
     assert body["updated_at"] is None
     assert body["updated_by"] is None
     assert body["catalog_counts"]["llm"] > 0
     assert body["catalog_counts"]["embedding"] > 0
+    assert body["catalog_counts"]["decision"] > 0
     assert stored_policy(acme) is None
 
 
@@ -124,6 +127,29 @@ def test_org_editor_sets_both_enabled_lists_and_the_switch(
     assert [(event.action, event.org_id, event.target_type, event.target_name) for event in sent_events] == [
         (UserAction.UPDATED, acme.id, "organization", acme.name)
     ]
+
+
+@pytest.mark.django_db
+def test_the_system_one_list_and_llm_switch_are_saved_and_read_back(client_as, admin_acme, acme):
+    client = client_as(admin_acme)
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[GPT_41])
+
+    response = client.patch(
+        policy_url(acme.id),
+        {
+            # The stored name needs no provider prefix in the request.
+            "enabled_decision_models": [{"provider": "typesafe", "model": "jev-1.14.0"}],
+            "system_one_llm_allowed": False,
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = client.get(policy_url(acme.id)).json()
+    assert body["enabled_decision_models"] == [JEV_114]
+    assert body["system_one_llm_allowed"] is False
+    assert body["enabled_llm_models"] == [GPT_41]
+    assert body["custom_models_allowed"] is True
 
 
 @pytest.mark.django_db
@@ -186,6 +212,9 @@ def test_null_enabled_list_resets_to_every_catalog_model(client_as, admin_acme, 
         # An embedding model is unknown as an LLM.
         ("enabled_llm_models", EMBEDDING_SMALL),
         ("enabled_embedding_models", GPT_41),
+        # An LLM that answers no decisions, and a provider LiteLLM cannot call for them.
+        ("enabled_decision_models", GPT_41),
+        ("enabled_decision_models", {"provider": "nace", "model": "nace/drex-v1.0"}),
         ("enabled_llm_models", {"provider": "openai"}),
         ("enabled_llm_models", "gpt-4.1"),
     ],
@@ -198,7 +227,7 @@ def test_unknown_entry_is_refused(client_as, admin_acme, acme, field, entry):
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     (error,) = response.json()["errors"]
-    kind = "llm" if field == "enabled_llm_models" else "embedding"
+    kind = {"enabled_llm_models": "llm", "enabled_embedding_models": "embedding"}.get(field, "decision")
     assert (error["attr"], error["detail"]) == (field, f"Not a catalog {kind} model.")
     assert stored_policy(acme) is None
 
@@ -236,16 +265,13 @@ def test_list_field_that_is_not_a_list_or_null_is_refused(client_as, admin_acme,
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("field", ["custom_models_allowed", "system_one_llm_allowed"])
 @pytest.mark.parametrize("value", ["false", 0, None])
-def test_custom_models_switch_must_be_a_boolean(client_as, superadmin, acme, value):
-    response = client_as(superadmin).patch(
-        policy_url(acme.id), {"custom_models_allowed": value}, format="json"
-    )
+def test_a_switch_must_be_a_boolean(client_as, superadmin, acme, field, value):
+    response = client_as(superadmin).patch(policy_url(acme.id), {field: value}, format="json")
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
-    assert attr_details(response.json()) == [
-        {"attr": "custom_models_allowed", "detail": "Must be true or false."}
-    ]
+    assert attr_details(response.json()) == [{"attr": field, "detail": "Must be true or false."}]
 
 
 @pytest.mark.django_db
@@ -449,6 +475,23 @@ def test_models_read_is_the_whole_catalog_whatever_the_enabled_list(client_as, a
     assert "text-embedding-3-small" not in catalog_by_provider["openai"]["models"]
     assert all(item["models"] for item in response.json())
     assert sum(len(item["models"]) for item in response.json()) == llm_count
+
+
+@pytest.mark.django_db
+def test_decision_models_read_groups_by_provider_without_the_llm_option(client_as, admin_acme, acme):
+    OrganizationModelPolicy.objects.create(org=acme)
+    client = client_as(admin_acme)
+
+    response = client.get(models_url(acme.id, "decision"))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    models_by_provider = {item["provider"]: item["models"] for item in response.json()}
+    assert len(models_by_provider) == 12
+    assert not {"llm", "nace"} & set(models_by_provider)
+    assert models_by_provider["openai"] == ["gpt-6-luna"]
+    assert {"typesafe/jev-1.13.0", "typesafe/jev-1.14.0"} <= set(models_by_provider["typesafe"])
+    decision_count = client.get(policy_url(acme.id)).json()["catalog_counts"]["decision"]
+    assert sum(len(models) for models in models_by_provider.values()) == decision_count
 
 
 @pytest.mark.django_db

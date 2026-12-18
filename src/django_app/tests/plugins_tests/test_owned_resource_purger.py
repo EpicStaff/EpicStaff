@@ -37,7 +37,6 @@ from tables.models import (
     Session,
     SourceCollection,
     StorageFile,
-    SystemOneConfig,
     WebhookTrigger,
 )
 from ai_models.models import (
@@ -45,6 +44,7 @@ from ai_models.models import (
     EmbeddingConfig,
     EmbeddingModel,
     LLMModel,
+    SystemOneConfig,
 )
 from realtime.models import (
     ElevenLabsRealtimeConfig,
@@ -97,8 +97,8 @@ ROOTS = {
     "ai_models.EmbeddingConfig": lambda organization: EmbeddingConfig.objects.create(
         org=organization, custom_name=_unique("Weather embeddings")
     ),
-    "tables.SystemOneConfig": lambda organization: SystemOneConfig.objects.create(
-        org=organization, custom_name=_unique("Weather decisions"), provider=SystemOneConfig.Provider.LLM
+    "ai_models.SystemOneConfig": lambda organization: SystemOneConfig.objects.create(
+        org=organization, custom_name=_unique("Weather decisions"), provider="llm"
     ),
     "realtime.OpenAIRealtimeConfig": lambda organization: OpenAIRealtimeConfig.objects.create(
         org=organization, custom_name=_unique("OpenAI voice")

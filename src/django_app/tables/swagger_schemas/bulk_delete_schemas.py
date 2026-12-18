@@ -188,6 +188,7 @@ LLM_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(
         ResourceType.AGENTS,
         ResourceType.FLOWS,
         ResourceType.KNOWLEDGE_SOURCES,
+        ResourceType.LLM_CONFIGS,
     ),
 )
 EMBEDDING_CONFIG_BULK_DELETE_POST = bulk_delete_post_schema(

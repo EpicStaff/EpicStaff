@@ -10,7 +10,9 @@ from ai_models.models import (
     LLMConfig,
     LLMConfigTag,
     LLMModel,
+    SystemOneConfig,
 )
+from ai_models.repository import CatalogRepository
 from ai_models.services.catalog_model_resolver import CatalogModelResolver
 from ai_models.services.config_validation import ConfigValidationService
 from ai_models.services.model_access import ModelAccessService
@@ -19,8 +21,6 @@ from django.db.models import Model
 from loguru import logger
 from rbac.authorship import record_last_edits, resolve_author
 from src.shared.models import UserAction
-from src.shared.system_one.constants import OPENAI_DECISIONS_MODELS, OPENAI_PROVIDER
-from tables.models.llm_models import SystemOneConfig
 from tables.models.secret_models import Secret
 from tables.models.user import User
 from tables.services.secrets import secret_service
@@ -180,10 +180,18 @@ class QuickstartService(metaclass=SingletonMeta):
                     )
                 ]
                 system_one_configs = []
-                if provider == "openai":
+                system_one_model = (
+                    self._openai_system_one_model(org_id) if provider == "openai" else None
+                )
+                if system_one_model is not None:
                     system_one_configs.append(
-                        self._create_openai_system_one_config(
-                            bundle_secret, config_name, org_id=org_id, author=author
+                        SystemOneConfig.objects.create(
+                            custom_name=config_name,
+                            provider=provider,
+                            model_name=system_one_model,
+                            api_key_secret=bundle_secret,
+                            org_id=org_id,
+                            created_by=author,
                         )
                     )
 
@@ -473,17 +481,21 @@ class QuickstartService(metaclass=SingletonMeta):
         service.validate(kind, provider, model_name, parameters, {}, org_id)
         return parameters
 
-    def _create_openai_system_one_config(
-        self, secret: Secret, config_name: str, org_id: int, author: User | None
-    ) -> SystemOneConfig:
-        return SystemOneConfig.objects.create(
-            custom_name=config_name,
-            provider=OPENAI_PROVIDER,
-            model_name=OPENAI_DECISIONS_MODELS[0],
-            api_key_secret=secret,
-            org_id=org_id,
-            created_by=author,
+    @staticmethod
+    def _openai_system_one_model(org_id: int) -> str | None:
+        """Return the catalog's first recommended OpenAI decision model.
+
+        None when there is none or the organization's policy blocks it: the bundle then
+        has no System One config.
+        """
+        # Recommended models come first.
+        model = next(iter(CatalogRepository.default().models(ModelKind.DECISION, "openai")), None)
+        if model is None or not model.recommended:
+            return None
+        block_reason = ModelAccessService().name_block_reason(
+            ModelKind.DECISION, model.provider, model.name, org_id, is_custom=False
         )
+        return model.name if block_reason is None else None
 
     def _generate_unique_quickstart_config_name(self, provider: str, *, org_id: int) -> str:
         """

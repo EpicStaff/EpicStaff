@@ -35,7 +35,7 @@ from plugins.ownership.request_scope import CreatedRoot, current_scope
 EXTRA_OWNABLE_MODELS = (
     "ai_models.LLMConfig",
     "ai_models.EmbeddingConfig",
-    "tables.SystemOneConfig",
+    "ai_models.SystemOneConfig",
     "realtime.OpenAIRealtimeConfig",
     "realtime.ElevenLabsRealtimeConfig",
     "realtime.GeminiRealtimeConfig",

@@ -1,12 +1,12 @@
 """System One entries in a Classification Decision Table's Prompt Library: what a save stores and refuses."""
 
 import pytest
-from tables.models import Graph, SystemOneConfig
+from tables.models import Graph
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     ClassificationDecisionTablePrompt,
 )
-from ai_models.models import LLMConfig
+from ai_models.models import LLMConfig, SystemOneConfig
 
 from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *

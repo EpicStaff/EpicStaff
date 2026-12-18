@@ -1,6 +1,6 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
-import { Component, DebugElement, signal } from '@angular/core';
+import { Component, DebugElement, Provider, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
@@ -24,12 +24,16 @@ import {
 import {
     BulkDeleteService,
     DefaultModelsStorageService,
+    EmbeddingConfigsService,
     EmbeddingConfigStorageService,
+    LLMConfigService,
     LlmConfigStorageService,
     LLMLibraryService,
+    SystemOneConfigService,
     SystemOneConfigStorageService,
 } from '@shared/services';
-import { EMPTY, of } from 'rxjs';
+import { EMPTY, Observable, of } from 'rxjs';
+import { Mock } from 'vitest';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
@@ -37,7 +41,6 @@ import { ToastService } from '../../../../services/notifications';
 import { DefaultLlmsSectionComponent } from '../../components/default-llms-section/default-llms-section.component';
 import { LlmLibraryCardComponent } from '../../components/llm-library-card/llm-library-card.component';
 import { RealtimeConfigDialogComponent } from '../../components/realtime-config-dialog/realtime-config-dialog.component';
-import { SystemOneConfigDialogComponent } from '../../components/system-one-config-dialog/system-one-config-dialog.component';
 import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';
@@ -92,28 +95,49 @@ const EMBEDDING_CONFIG: EmbeddingConfig = {
     last_edited_at: '2026-04-02T08:00:00Z',
 };
 
-const TYPESAFE_CONFIG: SystemOneConfig = {
-    id: 21,
-    custom_name: 'Jev prod',
-    provider: 'typesafe',
-    model_name: 'jev-1.14.0',
-    api_key_secret_id: 5,
-    llm_config: null,
-    created_at: '2026-10-01T10:00:00Z',
-    created_by: OWNER,
-    last_edited_by: null,
-    last_edited_at: null,
-};
+/** A TypeSafe config that needs no review, with `fields` on top. */
+function systemOneConfig(fields: object): SystemOneConfig {
+    const config = {
+        id: 21,
+        custom_name: 'Jev prod',
+        provider: 'typesafe',
+        model_name: 'typesafe/jev-1.14.0',
+        api_key_secret_id: 5,
+        llm_config: null,
+        connection: {},
+        needs_review: false,
+        review_reasons: [],
+        model_allowed: true,
+        created_at: '2026-10-01T10:00:00Z',
+        created_by: OWNER,
+        last_edited_by: null,
+        last_edited_at: null,
+        ...fields,
+    };
+    return config as SystemOneConfig;
+}
 
-const LLM_BACKED_CONFIG: SystemOneConfig = {
-    ...TYPESAFE_CONFIG,
+const TYPESAFE_CONFIG = systemOneConfig({});
+
+const LLM_BACKED_CONFIG = systemOneConfig({
     id: 22,
     custom_name: 'Judge',
     provider: 'llm',
     model_name: null,
     api_key_secret_id: null,
     llm_config: SHARED_ID,
-};
+});
+
+/** What an import leaves of a config whose provider the catalog does not know. */
+const IMPORTED_CONFIG = systemOneConfig({
+    id: 23,
+    custom_name: 'Imported judge',
+    provider: '',
+    model_name: null,
+    api_key_secret_id: null,
+    needs_review: true,
+    review_reasons: ['No provider is selected.'],
+});
 
 const OPENAI_VOICE_CONFIG: OpenAIRealtimeConfig = {
     id: 11,
@@ -221,6 +245,7 @@ function render(
         systemOneConfigs = [TYPESAFE_CONFIG],
         defaults = NO_DEFAULTS,
         isRealtimeEnabled = true,
+        providers = [],
     }: {
         grantedActions?: ActionCode[];
         queryParams?: Record<string, string>;
@@ -228,13 +253,18 @@ function render(
         systemOneConfigs?: SystemOneConfig[];
         defaults?: GetDefaultModelsResponse;
         isRealtimeEnabled?: boolean;
+        /** Replace the stubs of the same services. */
+        providers?: Provider[];
     } = {}
 ): {
     fixture: ComponentFixture<AiModelsPageComponent>;
     openDialog: ReturnType<typeof vi.fn>;
     runBulkDelete: ReturnType<typeof vi.fn>;
+    /** The server's list of System One configs; the storage that caches it is real. */
+    getSystemOneConfigs: Mock<() => Observable<SystemOneConfig[]>>;
 } {
     const openDialog = vi.fn();
+    const getSystemOneConfigs = vi.fn(() => of(systemOneConfigs));
     const runBulkDelete = vi.fn(() => EMPTY);
     const libraryService = {
         providerGroups: signal(
@@ -265,10 +295,7 @@ function render(
                 provide: GeminiRealtimeConfigStorageService,
                 useValue: realtimeStorageStub(voiceConfigs.filter((config) => config === GEMINI_VOICE_CONFIG)),
             },
-            {
-                provide: SystemOneConfigStorageService,
-                useValue: { configs: signal(systemOneConfigs), getAllConfigs: vi.fn(() => of(systemOneConfigs)) },
-            },
+            { provide: SystemOneConfigService, useValue: { getAll: getSystemOneConfigs } },
             { provide: AuthorshipDetailsDialogService, useValue: { open: vi.fn() } },
             { provide: BulkDeleteService, useValue: { run: runBulkDelete } },
             {
@@ -294,12 +321,17 @@ function render(
                 provide: Router,
                 useValue: { navigate: () => Promise.resolve(true), lastSuccessfulNavigation: () => null },
             },
+            ...providers,
         ],
     });
     TestBed.overrideComponent(AiModelsPageComponent, {
         remove: { imports: [DefaultLlmsSectionComponent] },
         add: { imports: [DefaultLlmsSectionStubComponent] },
     });
+    return { fixture: openPage(), openDialog, runBulkDelete, getSystemOneConfigs };
+}
+
+function openPage(): ComponentFixture<AiModelsPageComponent> {
     const fixture = TestBed.createComponent(AiModelsPageComponent);
     fixture.detectChanges();
     // Sections start collapsed; open each, as clicking its heading does.
@@ -307,7 +339,7 @@ function render(
         .querySelectorAll<HTMLButtonElement>('.section-toggle[aria-expanded="false"]')
         .forEach((toggle) => toggle.click());
     fixture.detectChanges();
-    return { fixture, openDialog, runBulkDelete };
+    return fixture;
 }
 
 function click(fixture: ComponentFixture<AiModelsPageComponent>, element: HTMLElement): void {
@@ -323,7 +355,128 @@ function tick(fixture: ComponentFixture<AiModelsPageComponent>, model: LlmLibrar
     fixture.detectChanges();
 }
 
+function systemOneSection(fixture: ComponentFixture<AiModelsPageComponent>): HTMLElement {
+    return (fixture.nativeElement as HTMLElement)
+        .querySelector('[data-test="ai-models-section-toggle-system_one"]')!
+        .closest<HTMLElement>('.library-section')!;
+}
+
+/** Per provider of the System One section, its cards as "config: model". */
+function systemOneCards(fixture: ComponentFixture<AiModelsPageComponent>): Record<string, string[]> {
+    const text = (parent: Element, selector: string): string => parent.querySelector(selector)!.textContent!.trim();
+    return Object.fromEntries(
+        Array.from(systemOneSection(fixture).querySelectorAll('.provider-group'), (group) => [
+            text(group, '.provider-name'),
+            Array.from(
+                group.querySelectorAll('.llm-card'),
+                (card) => `${text(card, '.llm-card__label')}: ${text(card, '.llm-card__name')}`
+            ),
+        ])
+    );
+}
+
+/** The configs whose card says they need review, with the reasons it gives. */
+function reviewedCards(fixture: ComponentFixture<AiModelsPageComponent>): { config: string; reasons: string }[] {
+    return fixture.debugElement.queryAll(By.directive(LlmLibraryCardComponent)).flatMap((card) =>
+        card.queryAll(By.css('.llm-card__badge--review')).map((badge) => ({
+            config: (card.componentInstance as LlmLibraryCardComponent).model().customName,
+            reasons: badge.injector.get(MatTooltip).message,
+        }))
+    );
+}
+
 describe('AiModelsPageComponent', () => {
+    it('marks the System One config that needs review with its reasons, and counts it in the section', () => {
+        const { fixture } = render([], { systemOneConfigs: [TYPESAFE_CONFIG, IMPORTED_CONFIG] });
+
+        expect(reviewedCards(fixture)).toEqual([{ config: 'Imported judge', reasons: 'No provider is selected.' }]);
+        expect(systemOneSection(fixture).querySelector('.section-review')?.textContent).toContain('1');
+    });
+
+    it('marks the configs that came to need review since the page was last open: a blocked model, a deleted key', () => {
+        const getLlmConfigs = vi.fn(() => of([LLM_CONFIG]));
+        const getEmbeddingConfigs = vi.fn(() => of([EMBEDDING_CONFIG]));
+        const { fixture, getSystemOneConfigs } = render([], {
+            systemOneConfigs: [TYPESAFE_CONFIG],
+            // The real library and storages, which keep the configs while the page is closed.
+            providers: [
+                LLMLibraryService,
+                LlmConfigStorageService,
+                EmbeddingConfigStorageService,
+                { provide: LLMConfigService, useValue: { getAllConfigsLLM: getLlmConfigs } },
+                { provide: EmbeddingConfigsService, useValue: { getEmbeddingConfigs } },
+            ],
+        });
+        expect(reviewedCards(fixture)).toEqual([]);
+        fixture.destroy();
+        const blocked = { needs_review: true, review_reasons: ['Model is blocked.'], model_allowed: false };
+        getLlmConfigs.mockReturnValue(of([{ ...LLM_CONFIG, ...blocked }]));
+        getEmbeddingConfigs.mockReturnValue(of([{ ...EMBEDDING_CONFIG, ...blocked }]));
+        getSystemOneConfigs.mockReturnValue(
+            of([
+                systemOneConfig({
+                    api_key_secret_id: null,
+                    needs_review: true,
+                    review_reasons: ['No provider key is selected.'],
+                }),
+            ])
+        );
+
+        expect(reviewedCards(openPage())).toEqual([
+            { config: 'gpt-4.1-chat', reasons: 'Model is blocked.' },
+            { config: 'text-embedding-3', reasons: 'Model is blocked.' },
+            { config: 'Jev prod', reasons: 'No provider key is selected.' },
+        ]);
+    });
+
+    it('shows every System One config under its provider with its model, and says when it has none', () => {
+        const { fixture } = render([], {
+            systemOneConfigs: [
+                TYPESAFE_CONFIG,
+                systemOneConfig({
+                    id: 24,
+                    custom_name: 'Sonar judge',
+                    provider: 'perplexity',
+                    model_name: 'perplexity/sonar',
+                }),
+                IMPORTED_CONFIG,
+            ],
+        });
+
+        expect(systemOneCards(fixture)).toEqual({
+            TypeSafe: ['Jev prod: typesafe/jev-1.14.0'],
+            Perplexity: ['Sonar judge: perplexity/sonar'],
+            'No provider': ['Imported judge: No model'],
+        });
+    });
+
+    it('keeps the System One cards of the provider searched for and hides the others', () => {
+        const { fixture } = render([], {
+            systemOneConfigs: [
+                TYPESAFE_CONFIG,
+                // Only its provider matches the search.
+                systemOneConfig({ id: 25, custom_name: 'Edge judge', provider: 'cloudflare', model_name: 'clef' }),
+            ],
+        });
+        const search = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('app-search input')!;
+
+        search.value = 'cloudflare';
+        search.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+
+        expect(systemOneCards(fixture)).toEqual({ 'Cloudflare Workers AI': ['Edge judge: clef'] });
+    });
+
+    it('adds a System One config in the shared dialog', () => {
+        const { fixture, openDialog } = render([], { grantedActions: [ActionCode.Create] });
+
+        click(fixture, systemOneSection(fixture).querySelector<HTMLButtonElement>('.section-add button')!);
+
+        expect(openDialog.mock.calls).toEqual([
+            [ModelConfigDialogComponent, expect.objectContaining({ data: { kind: 'decision' } })],
+        ]);
+    });
+
     it('marks the embedding config the Embedding Model role uses as Default, and not the LLM config sharing its id', () => {
         const llmModel = libraryModel(ModelTypes.LLM, SHARED_ID);
         const embeddingModel = libraryModel(ModelTypes.EMBEDDING, SHARED_ID);
@@ -392,7 +545,12 @@ describe('AiModelsPageComponent', () => {
         [
             'a System One config',
             { configType: 'system-one', configId: String(TYPESAFE_CONFIG.id) },
-            [[SystemOneConfigDialogComponent, expect.objectContaining({ data: { config: TYPESAFE_CONFIG } })]],
+            [
+                [
+                    ModelConfigDialogComponent,
+                    expect.objectContaining({ data: { kind: 'decision', configId: TYPESAFE_CONFIG.id } }),
+                ],
+            ],
         ],
         [
             'an OpenAI voice config',
@@ -472,25 +630,30 @@ describe('AiModelsPageComponent', () => {
         ]);
     });
 
-    it('reloads System One configs after an LLM config is deleted, since the server clears their link to it', () => {
-        const { fixture, runBulkDelete } = render([libraryModel(ModelTypes.LLM, SHARED_ID)], {
-            systemOneConfigs: [LLM_BACKED_CONFIG],
-            grantedActions: [ActionCode.Delete],
-        });
-        const systemOneStorage = TestBed.inject(SystemOneConfigStorageService);
-        runBulkDelete.mockReturnValueOnce(
+    it.each([
+        { change: 'deleted', button: 'Delete', reason: 'No LLM configuration is linked.' },
+        { change: 'edited', button: 'Edit', reason: 'Linked LLM configuration "llm-3": Deprecated model.' },
+    ])('shows what the server now says of a System One config once its linked LLM config is $change', (testCase) => {
+        const { fixture, openDialog, runBulkDelete, getSystemOneConfigs } = render(
+            [libraryModel(ModelTypes.LLM, SHARED_ID)],
+            { systemOneConfigs: [LLM_BACKED_CONFIG], grantedActions: [ActionCode.Update, ActionCode.Delete] }
+        );
+        openDialog.mockReturnValue({ closed: of(true) });
+        runBulkDelete.mockReturnValue(
             of([{ group: { target: TestBed.inject(LlmConfigStorageService) }, response: { deleted_count: 1 } }])
         );
-        vi.mocked(systemOneStorage.getAllConfigs).mockClear();
+        getSystemOneConfigs.mockReturnValue(
+            of([{ ...LLM_BACKED_CONFIG, needs_review: true, review_reasons: [testCase.reason] }])
+        );
 
         click(
             fixture,
             (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
-                `button[aria-label="Delete llm-${SHARED_ID}"]`
+                `button[aria-label="${testCase.button} llm-${SHARED_ID}"]`
             )!
         );
 
-        expect(systemOneStorage.getAllConfigs).toHaveBeenCalledExactlyOnceWith(true);
+        expect(reviewedCards(fixture)).toEqual([{ config: 'Judge', reasons: testCase.reason }]);
     });
 
     it.each([

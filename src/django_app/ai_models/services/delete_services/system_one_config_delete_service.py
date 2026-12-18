@@ -1,11 +1,13 @@
 from rbac.models.enums import ResourceType
-from tables.models import ClassificationDecisionTablePrompt, SystemOneConfig
+from tables.models import ClassificationDecisionTablePrompt
 from tables.services.delete_services.base_delete_service import BaseDeleteService
 from tables.services.delete_services.usage import (
     BucketCollector,
     UsageReport,
     build_reports,
 )
+
+from ai_models.models import SystemOneConfig
 
 
 class SystemOneConfigDeleteService(BaseDeleteService):

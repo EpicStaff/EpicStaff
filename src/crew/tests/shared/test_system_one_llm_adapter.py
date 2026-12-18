@@ -6,7 +6,7 @@ import pytest
 from litellm.types.utils import ModelResponse, Usage
 from src.shared.models.ai_providers import LLMConfigData, LLMData
 from src.shared.models.system_one import SYSTEM_ONE_QUESTIONS_ADAPTER, SystemOneConfigData
-from src.shared.system_one.adapter import SYSTEM_ONE_ADAPTERS
+from src.shared.system_one.adapter import evaluate
 from src.shared.system_one.base import SystemOneError
 from src.shared.system_one.llm_adapter import LlmSystemOneAdapter
 
@@ -63,9 +63,16 @@ async def evaluate_with(content: str, mock_completion):
     )
 
 
-def test_the_llm_adapter_is_registered_next_to_typesafe():
-    assert isinstance(SYSTEM_ONE_ADAPTERS["llm"], LlmSystemOneAdapter)
-    assert "typesafe" in SYSTEM_ONE_ADAPTERS
+@pytest.mark.asyncio
+async def test_the_llm_option_is_answered_by_the_linked_llm(mock_completion):
+    mock_completion.return_value = response_with(json.dumps(LLM_ANSWER))
+
+    result, _ = await evaluate(
+        SystemOneConfigData(id=2, provider="llm", llm_data=LLM), STATE, QUESTIONS
+    )
+
+    assert (result.provider, result.model_version) == ("llm", "gpt-4o-mini")
+    assert result.answers["is_engineering"].noul == 0.92
 
 
 @pytest.mark.asyncio

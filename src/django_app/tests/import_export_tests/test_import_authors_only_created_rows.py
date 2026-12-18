@@ -35,7 +35,6 @@ from tables.import_export.strategies.nodes.node_maps import NODE_TYPE_TO_ENTITY_
 from tables.models import (
     Graph,
     StartNode,
-    SystemOneConfig,
     WebhookTrigger,
 )
 from ai_models.models import (
@@ -43,6 +42,7 @@ from ai_models.models import (
     EmbeddingModel,
     LLMConfig,
     LLMModel,
+    SystemOneConfig,
 )
 from tables.models.audit_filter_preset_models import AuditFilterPreset
 from tables.models.label_models import Label

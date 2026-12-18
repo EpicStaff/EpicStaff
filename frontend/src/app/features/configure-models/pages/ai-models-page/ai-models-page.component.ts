@@ -52,6 +52,7 @@ import {
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     LLMLibraryService,
+    NO_MODEL,
     SystemOneConfigStorageService,
 } from '@shared/services';
 import { getProviderHeadingIcon, getProviderIconPath, providerDisplayName, takeQueryParams } from '@shared/utils';
@@ -74,13 +75,8 @@ import {
     RealtimeConfigDialogData,
 } from '../../components/realtime-config-dialog/realtime-config-dialog.component';
 import { RealtimeConfig, RealtimeProvider } from '../../components/realtime-config-form/realtime-config-form.component';
-import {
-    SystemOneConfigDialogComponent,
-    SystemOneConfigDialogData,
-} from '../../components/system-one-config-dialog/system-one-config-dialog.component';
 import { DEFAULT_LLMS_CARDS } from '../../constants/default-llms-cards.constant';
 import { AI_MODELS_SECTION_TITLES, SYSTEM_ONE_LABEL } from '../../constants/llm-library-capabilities.constant';
-import { SYSTEM_ONE_PROVIDERS } from '../../constants/system-one-providers.constant';
 import {
     LibraryCard,
     LibraryLoadKey,
@@ -127,13 +123,13 @@ function toSystemOneCardModel(config: SystemOneConfig, llmConfigName: string | u
     return {
         id: config.id,
         customName: config.custom_name,
-        modelName: config.provider === 'llm' ? `LLM: ${llmConfigName ?? 'not set'}` : (config.model_name ?? ''),
+        modelName: config.provider === 'llm' ? `LLM: ${llmConfigName ?? 'not set'}` : (config.model_name ?? NO_MODEL),
         tags: [],
         temperature: null,
         usedByCount: null,
         configType: ModelTypes.LLM,
-        needsReview: false,
-        reviewReasons: [],
+        needsReview: config.needs_review,
+        reviewReasons: config.review_reasons,
     };
 }
 
@@ -181,7 +177,7 @@ const SYSTEM_ONE_BULK_DELETE_LABEL: BulkDeleteLabel = {
 /** A collapsible section of the page: one of the config sections, or Default Models. */
 type PageSectionKey = LibrarySectionKey | 'defaults';
 
-/** The Voice dialog has a fixed height, the others' maximum; the model config and System One dialogs size themselves. */
+/** The Voice dialog has a fixed height, the others' maximum; the model config dialog sizes itself. */
 const VOICE_DIALOG_SIZE = { height: '800px', maxHeight: '90vh', width: '560px' };
 
 /**
@@ -441,7 +437,8 @@ export class AiModelsPageComponent implements OnInit {
             case 'embedding':
                 return this.llmLibraryService.loadEmbeddingData();
             case 'system_one':
-                return this.systemOneStorage.getAllConfigs();
+                // Never from the cache: the review reasons also change with keys, LLM configs and the organization limit.
+                return this.systemOneStorage.getAllConfigs(true);
             default:
                 return this.voiceProviders.find((p) => p.key === key)!.storage.getAllConfigs();
         }
@@ -537,7 +534,7 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     onEditSystemOne(config: SystemOneConfig): void {
-        this.openSystemOneDialog({ config });
+        this.openModelConfig({ kind: 'decision', configId: config.id });
     }
 
     onViewSystemOneDetails(config: SystemOneConfig, trigger: HTMLElement): void {
@@ -597,7 +594,7 @@ export class AiModelsPageComponent implements OnInit {
         this.selectedSectionFilter.set(value);
     }
 
-    /** Opens the create dialog of a section's kind: the catalog dialog for LLM and Embeddings, today's for the rest. */
+    /** Opens the create dialog of a section's kind: the catalog dialog, or the Voice one. */
     protected onAdd(key: LibrarySectionKey): void {
         switch (key) {
             case 'llm':
@@ -608,7 +605,7 @@ export class AiModelsPageComponent implements OnInit {
                 this.openRealtimeDialog({ config: null, provider: 'openai' });
                 break;
             case 'system_one':
-                this.openSystemOneDialog({ config: null });
+                this.openModelConfig({ kind: 'decision' });
                 break;
         }
     }
@@ -731,15 +728,19 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     private openModelConfig(data: ModelConfigDialogData): void {
-        this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
+        const dialogRef = this.dialog.open<boolean>(ModelConfigDialogComponent, { autoFocus: false, data });
+        const isLinkedLlmConfig =
+            data.kind === 'llm' &&
+            this.systemOneStorage.configs().some((config) => config.llm_config === data.configId);
+        if (!isLinkedLlmConfig) return;
+        // What needs review in an LLM config is also a reason of each System One config linked to it.
+        dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((saved) => {
+            if (saved) this.reloadSystemOneConfigs();
+        });
     }
 
     private openRealtimeDialog(data: RealtimeConfigDialogData): void {
         this.dialog.open(RealtimeConfigDialogComponent, { ...VOICE_DIALOG_SIZE, disableClose: true, data });
-    }
-
-    private openSystemOneDialog(data: SystemOneConfigDialogData): void {
-        this.dialog.open(SystemOneConfigDialogComponent, { disableClose: true, data });
     }
 
     /**
@@ -848,9 +849,10 @@ export class AiModelsPageComponent implements OnInit {
                 ),
             }))
             .filter(
-                ({ model }) =>
+                ({ config, model }) =>
                     !query ||
                     model.customName.toLowerCase().includes(query) ||
+                    providerDisplayName(config.provider).toLowerCase().includes(query) ||
                     SYSTEM_ONE_LABEL.toLowerCase().includes(query)
             );
     }
@@ -931,17 +933,15 @@ export class AiModelsPageComponent implements OnInit {
         };
     }
 
-    /** One group per System One provider that has cards (TypeSafe, OpenAI, LLM), in the order they were added. */
+    /** One group per provider the cards' configs name, also one the catalog no longer has. */
     private toSystemOneGroups(cards: { config: SystemOneConfig; model: LlmLibraryModel }[]): LibraryProviderGroup[] {
-        return SYSTEM_ONE_PROVIDERS.map((provider) => ({
-            provider,
-            providerCards: cards.filter(({ config }) => config.provider === provider.key),
-        }))
-            .filter(({ providerCards }) => providerCards.length > 0)
-            .map(({ provider, providerCards }) => ({
-                id: `system_one-${provider.key}`,
-                name: provider.label,
-                ...getProviderHeadingIcon(provider.key, getProviderIconPath(provider.key)),
+        const providers = [...new Set(cards.map(({ config }) => config.provider))];
+        return providers.map((provider) => {
+            const providerCards = cards.filter(({ config }) => config.provider === provider);
+            return {
+                id: `system_one-${provider}`,
+                name: provider ? providerDisplayName(provider) : 'No provider',
+                ...getProviderHeadingIcon(provider, getProviderIconPath(provider)),
                 order: providerCreationOrder(
                     providerCards.map(({ config }) => ({ id: config.id, createdAt: config.created_at }))
                 ),
@@ -954,7 +954,8 @@ export class AiModelsPageComponent implements OnInit {
                     remove: () => this.onDeleteSystemOne(config),
                     viewDetails: (trigger: HTMLElement) => this.onViewSystemOneDetails(config, trigger),
                 })),
-            }));
+            };
+        });
     }
 
     private kindForModel(model: LlmLibraryModel): LlmLibrarySelectionKind {
@@ -1009,13 +1010,15 @@ export class AiModelsPageComponent implements OnInit {
             (outcome) =>
                 outcome.group.target === this.llmConfigStorageService && (outcome.response?.deleted_count ?? 0) > 0
         );
-        if (deletedLlmConfig) {
-            this.systemOneStorage
-                .getAllConfigs(true)
-                .pipe(takeUntilDestroyed(this.destroyRef))
-                .subscribe({
-                    error: () => {},
-                });
-        }
+        if (deletedLlmConfig) this.reloadSystemOneConfigs();
+    }
+
+    private reloadSystemOneConfigs(): void {
+        this.systemOneStorage
+            .getAllConfigs(true)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+                error: () => {},
+            });
     }
 }

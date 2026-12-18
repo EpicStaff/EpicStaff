@@ -8,7 +8,7 @@ deleted or belongs to another organization: another organization's config is nev
 
 import pytest
 
-from tables.models import SystemOneConfig
+from ai_models.models import SystemOneConfig
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     ClassificationDecisionTablePrompt,

@@ -8,12 +8,6 @@ from src.shared.models.system_one import (
     SystemOneConfigData,
     SystemOneResult,
 )
-from src.shared.system_one.constants import (
-    JEV_INPUT_PRICE_USD_PER_TOKEN,
-    JEV_MODEL_VERSIONS,
-    OPENAI_DECISIONS_MODELS,
-    OPENAI_INPUT_PRICE_USD_PER_TOKEN,
-)
 
 NOUL = {"type": "noul", "instructions": "Is this an engineering company?"}
 
@@ -59,7 +53,7 @@ NOUL = {"type": "noul", "instructions": "Is this an engineering company?"}
             {"level": {"type": "score", "instructions": "x", "criteria": ["low", "high"]}},
             id="score-2-is-the-lower-limit",
         ),
-        pytest.param({f"q{i}": NOUL for i in range(400)}, id="400-questions-is-the-upper-limit"),
+        pytest.param({f"q{i}": NOUL for i in range(128)}, id="128-questions-is-the-upper-limit"),
     ],
 )
 def test_valid_questions_are_accepted(questions):
@@ -108,7 +102,7 @@ def test_valid_questions_are_accepted(questions):
         pytest.param(
             {"q": {"type": "score", "instructions": "x", "criteria": ["l"]}}, id="score-1"
         ),
-        pytest.param({f"q{i}": NOUL for i in range(401)}, id="401-questions"),
+        pytest.param({f"q{i}": NOUL for i in range(129)}, id="129-questions"),
     ],
 )
 def test_invalid_questions_are_refused(questions):
@@ -190,14 +184,6 @@ def test_a_score_that_is_not_a_finite_number_is_refused(score):
 
 def test_score_is_not_limited_to_zero_to_one():
     assert ScoreAnswer(type="score", score=2.4, confidence=1, probabilities={"2": 1}).score == 2.4
-
-
-def test_every_pinned_jev_version_has_a_price():
-    assert set(JEV_MODEL_VERSIONS) == set(JEV_INPUT_PRICE_USD_PER_TOKEN)
-
-
-def test_every_pinned_openai_model_has_a_price():
-    assert set(OPENAI_DECISIONS_MODELS) == set(OPENAI_INPUT_PRICE_USD_PER_TOKEN)
 
 
 def test_config_repr_hides_the_key():

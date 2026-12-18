@@ -2,7 +2,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from ai_models.models import EmbeddingConfig, LLMConfig
+from ai_models.models import EmbeddingConfig, LLMConfig, SystemOneConfig
 from django.db.models import (
     BooleanField,
     Exists,
@@ -18,7 +18,6 @@ from rbac.scoping.fields import org_visible_queryset
 from tables.models import (
     McpTool,
     Secret,
-    SystemOneConfig,
 )
 from tables.models.graph_models import (
     TelegramTriggerNode,

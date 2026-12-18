@@ -12,6 +12,8 @@ import {
 const KNOWN_USAGE_LABELS: Record<string, BulkDeleteLabel> = {
     flows: { singular: 'flow', plural: 'flows' },
     agents: { singular: 'agent', plural: 'agents' },
+    // The configurations that depend on a deleted LLM configuration: System One ones, linked to it.
+    llm_configs: { singular: 'System One configuration', plural: 'System One configurations' },
     knowledge_sources: { singular: 'knowledge collection', plural: 'knowledge collections' },
 };
 

@@ -1,6 +1,7 @@
 """Check a config's `parameters` and `connection` against the model catalog."""
 
 import functools
+import re
 from collections import defaultdict
 from datetime import UTC, datetime
 
@@ -20,6 +21,9 @@ _NOT_AN_OBJECT = "Must be an object."
 # Stands in for the validator's own message on a secret field, which quotes the value.
 _SECRET_FIELD = "Must be an epicstaff_secret(<name>) marker naming a secret."
 _MARKER_OUTSIDE_SECRET_FIELD = "Secret markers are only allowed in secret fields."
+BASE_URL_FIELD = "base_url"
+_NOT_HTTP = "Must start with http:// or https://."
+_HTTP_URL_START = re.compile(r"https?://", re.IGNORECASE | re.ASCII)
 
 
 def parameters_to_send(parameters: object) -> object:
@@ -76,7 +80,8 @@ class ConfigValidationService:
                 lacks and `connection` still lacks is not asked for, and a field the
                 provider does not declare that `connection` resends unchanged is not
                 refused: such a config, often one the data migration could not fill or
-                left a field on, shows "needs review" instead.
+                left a field on, shows "needs review" instead. A `DECISION` config is
+                always asked for its required fields.
 
         Raises:
             ConfigValidationError: Its detail is `{"parameters": {name: [message]},
@@ -88,14 +93,14 @@ class ConfigValidationService:
         parameter_errors = _errors(
             self._schemas.parameters_schema(kind, provider, model_name), parameters
         )
-        connection_errors = self._connection_errors(provider, connection, org_id)
+        connection_errors = self._connection_errors(kind, provider, connection, org_id)
         if stored_connection is not None and isinstance(connection_errors, dict):
-            declared = self._schemas.connection_schema(provider)["properties"]
+            declared = self._schemas.connection_schema(kind, provider)["properties"]
             connection_errors = {
                 name: messages
                 for name, messages in connection_errors.items()
                 # A field absent from both can only carry the "required" error.
-                if (name in connection or name in stored_connection)
+                if (kind == ModelKind.DECISION or name in connection or name in stored_connection)
                 # An undeclared field resent unchanged is one no form shows (a catalog
                 # update or the data migration left it): the config shows "needs review".
                 and not (
@@ -107,7 +112,12 @@ class ConfigValidationService:
         _raise_errors(parameter_errors, connection_errors)
 
     def validate_import(
-        self, provider: str, parameters: object, connection: object, org_id: int
+        self,
+        kind: ModelKind,
+        provider: str,
+        parameters: object,
+        connection: object,
+        org_id: int,
     ) -> None:
         """Refuse what no imported config may store, whatever export version it came from.
 
@@ -122,7 +132,7 @@ class ConfigValidationService:
             ConfigValidationError: Shaped as in `validate`.
         """
         parameter_errors = {} if isinstance(parameters, dict) else [_NOT_AN_OBJECT]
-        connection_errors = self._connection_errors(provider, connection, org_id)
+        connection_errors = self._connection_errors(kind, provider, connection, org_id)
         if isinstance(connection_errors, dict):
             connection_errors = {
                 name: messages for name, messages in connection_errors.items() if name in connection
@@ -163,32 +173,47 @@ class ConfigValidationService:
             custom_model: The config's model is an organization's own model. One the
                 catalog does not know was never in it, so it did not leave it.
         """
-        reasons = []
-        model = self._repository.model(kind, provider, model_name)
-        if model is None:
-            if not custom_model:
-                reasons.append("Model left the catalog.")
-        # Same rule as CatalogRepository.models: deprecated once past the date.
-        elif (
-            model.deprecation_date is not None and model.deprecation_date < datetime.now(UTC).date()
-        ):
-            reasons.append("Deprecated model.")
+        model_reason = self.model_reason(kind, provider, model_name, custom_model=custom_model)
+        reasons = [model_reason] if model_reason else []
         # Checked as the run checks them: a null left for a setting the catalog dropped
         # is never sent, so it never blocks a run and needs no review.
         reasons.extend(
             self.parameter_problems(kind, provider, model_name, parameters_to_send(parameters))
         )
-        connection_schema = self._schemas.connection_schema(provider)
-        reasons.extend(_reason_lines(_errors(connection_schema, connection)))
+        reasons.extend(self.connection_problems(kind, provider, connection))
+        return reasons
+
+    def model_reason(
+        self, kind: ModelKind, provider: str, model_name: str, *, custom_model: bool = False
+    ) -> str | None:
+        """Return why the catalog makes a stored model need review, or None when it does not.
+
+        `custom_model` is as in `review_reasons`.
+        """
+        model = self._repository.model(kind, provider, model_name)
+        if model is None:
+            return None if custom_model else "Model left the catalog."
+        # Same rule as CatalogRepository.models: deprecated once past the date.
+        if model.deprecation_date is not None and model.deprecation_date < datetime.now(UTC).date():
+            return "Deprecated model."
+        return None
+
+    def connection_problems(self, kind: ModelKind, provider: str, connection: object) -> list[str]:
+        """Return one `name: reason` line per problem of a stored `connection`; empty when it fits.
+
+        Checks what `validate` checks, except that a marker in a secret field names a secret.
+        """
+        connection_schema = self._schemas.connection_schema(kind, provider)
+        problems = _reason_lines(_connection_field_errors(kind, connection_schema, connection))
         if isinstance(connection, dict):
             # The run drops such a value instead of resolving it (`connection_arguments`).
             secret_fields = _secret_fields(connection_schema)
-            reasons.extend(
+            problems.extend(
                 f"{name}: {_MARKER_OUTSIDE_SECRET_FIELD}"
                 for name, value in connection.items()
                 if name not in secret_fields and extract_secret_marker_names({name: value})
             )
-        return reasons
+        return problems
 
     def parameter_problems(
         self, kind: ModelKind, provider: str, model_name: str, parameters: object
@@ -238,16 +263,18 @@ class ConfigValidationService:
         names = self._repository.parameter_names(kind, provider, model_name)
         return {name: value for name, value in parameters.items() if name in names}
 
-    def drop_undeclared_connection_fields(self, provider: str, connection: dict) -> dict:
+    def drop_undeclared_connection_fields(
+        self, kind: ModelKind, provider: str, connection: dict
+    ) -> dict:
         """Return `connection` without the fields the provider does not declare; values are kept as they are."""
-        declared = self._schemas.connection_schema(provider)["properties"]
+        declared = self._schemas.connection_schema(kind, provider)["properties"]
         return {name: value for name, value in connection.items() if name in declared}
 
     def _connection_errors(
-        self, provider: str, connection: object, org_id: int
+        self, kind: ModelKind, provider: str, connection: object, org_id: int
     ) -> dict[str, list[str]] | list[str]:
-        schema = self._schemas.connection_schema(provider)
-        errors = _errors(schema, connection)
+        schema = self._schemas.connection_schema(kind, provider)
+        errors = _connection_field_errors(kind, schema, connection)
         if isinstance(errors, dict):
             for field, messages in _marker_errors(
                 connection, _secret_fields(schema), org_id
@@ -287,6 +314,26 @@ def _errors(schema: dict, value: object) -> dict[str, list[str]] | list[str]:
         if name not in value:
             errors[name].append(_REQUIRED)
     return dict(errors)
+
+
+def _connection_field_errors(
+    kind: ModelKind, schema: dict, connection: object
+) -> dict[str, list[str]] | list[str]:
+    """Return `_errors` of `connection`, with the base URL rule of a `DECISION` config.
+
+    Security control: LiteLLM also takes an AWS ARN as Strands Decider's base URL and then
+    signs the request with this server's own AWS credentials, so only an http(s) address
+    may be stored or run.
+    """
+    errors = _errors(schema, connection)
+    if kind != ModelKind.DECISION or not isinstance(errors, dict):
+        return errors
+    base_url = connection.get(BASE_URL_FIELD)
+    if base_url in (None, "") and BASE_URL_FIELD in schema.get("required", ()):
+        errors[BASE_URL_FIELD] = [_REQUIRED]
+    elif isinstance(base_url, str) and base_url and not _HTTP_URL_START.match(base_url):
+        errors[BASE_URL_FIELD] = [_NOT_HTTP]
+    return errors
 
 
 def _reason_lines(errors: dict[str, list[str]] | list[str]) -> list[str]:

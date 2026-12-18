@@ -4,8 +4,7 @@ from django.utils import timezone
 
 from rbac.identity.api_keys.principals import SystemServicePrincipal
 from rbac.models import ResourceLastEdit
-from ai_models.models import Provider
-from tables.models.llm_models import SystemOneConfig
+from ai_models.models import Provider, SystemOneConfig
 from realtime.models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from tables.services.quickstart_service import QuickstartService
 from tests.ai_models_tests.builtin_models import seed_builtin_models

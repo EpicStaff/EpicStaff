@@ -46,7 +46,8 @@ def _require_identifier_names(questions: dict) -> dict:
     return questions
 
 
-MAX_SYSTEM_ONE_QUESTIONS = 400
+# litellm refuses more questions in one call.
+MAX_SYSTEM_ONE_QUESTIONS = 128
 
 SystemOneQuestions = Annotated[
     dict[str, SystemOneQuestion],
@@ -95,8 +96,10 @@ class SystemOneConfigData(BaseModel):
     """A System One config as crew receives it; SecretResolver fills `api_key` from `api_key_secret_id`."""
 
     id: int
-    provider: str  # a str, not a Literal: the adapter registry decides which providers exist
+    provider: str  # a str, not a Literal: the model catalog decides which providers exist
     model_name: str | None = None
+    connection: dict[str, str] = Field(default_factory=dict, repr=False)
+    """Provider connection arguments under their litellm names (`api_base`, `api_version`)."""
     api_key: str | None = Field(default=None, repr=False)
     api_key_secret_id: int | None = Field(default=None, exclude=True)
     llm_data: LLMData | None = None

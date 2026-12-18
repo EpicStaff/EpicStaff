@@ -171,9 +171,11 @@ The JSON-LLM helper (`run_json_llm`, `extract_first_json_object`) lives in `src/
 
 ## System One entries
 
-A System One entry is a prompt with `kind: "system_one"` and a `system_one_config`: either TypeSafe Jev or an LLM config. It asks typed questions (`noul`, `choice`, `score`) about a JSON state and returns structured answers. Switching the provider changes only the config, not the table.
+A System One entry is a prompt with `kind: "system_one"` and a `system_one_config`: a decision model of the model catalog (TypeSafe, OpenAI, Gemini and others) or an LLM config. It asks up to 128 typed questions (`noul`, `choice`, `score`) about a JSON state and returns structured answers. Switching the provider changes only the config, not the table.
 
 **Row pattern.** Row 1 runs the entry (`prompt_id` set, Continue on). Rows below route on the stored result: `<result_variable>.answers.<question>.noul|choice|score|confidence`, for example `company_check.answers.is_engineering.noul > 0.8`.
+
+**Before the run.** A config that cannot work (no provider, model, required key or base URL, a provider key in the recycle bin, a deleted LLM config) or that the organization does not allow refuses the run with a 400 before the session is sent to crew. A model that is deprecated or left the catalog still runs.
 
 **State sent.** The entry's input map becomes one JSON object, read as described in **Input Map Path Resolution**. A missing path fails the entry unless it has a default, such as `variables.region|null`. If every value is `None`, the entry fails before any call.
 
@@ -184,9 +186,9 @@ A System One entry is a prompt with `kind: "system_one"` and a `system_one_confi
 - `System One entry '<id>' has no valid questions.`
 - `System One entry '<id>' has no input values.`
 - `Prompt '<id>' input map entry '<name>': ...` — a path of the entry's input map cannot be read (see **Input Map Path Resolution**).
-- `System One call failed for prompt '<id>': <message>`. The message comes from the adapter. TypeSafe messages are in `src/shared/system_one/typesafe_adapter.py` (for example "TypeSafe rejected the API key.", "TypeSafe rate limit reached.", "TypeSafe is unreachable.", "TypeSafe returned a malformed answer.").
+- `System One call failed for prompt '<id>': <message>`. The message comes from the adapter and never quotes the provider. The messages for catalog providers are in `src/shared/system_one/litellm_adapter.py` (for example "The provider rejected the API key.", "The provider's rate limit was reached.", "The provider did not answer in time.").
 
-**Cost.** TypeSafe: input tokens x the pinned Jev price in `src/shared/system_one/constants.py`. LLM: the litellm cost.
+**Cost.** The litellm cost, for catalog providers and for an LLM config. A model litellm has no price for costs 0.
 
 **Run message.** The prompt message carries `provider` and `model_version`. `prompt_text` is the state sent, `raw_response` is the stored result JSON.
 

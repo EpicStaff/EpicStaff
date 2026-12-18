@@ -1,8 +1,9 @@
-"""Decide whether an organization may use an LLM or embedding model, and why not."""
+"""Decide whether an organization may use a model, and why not."""
 
 from dataclasses import dataclass
 
 from src.shared.litellm_model_names import litellm_call_model, litellm_routed_provider
+from src.shared.system_one.base import LLM_PROVIDER
 
 from ai_models.domain.specs import ModelKind, ModelSpec, ProviderSpec
 from ai_models.models import EmbeddingModel, LLMModel, OrganizationModelPolicy
@@ -16,7 +17,20 @@ CUSTOM_MODELS_NOT_ALLOWED = "Custom models are not allowed in this organization.
 LIST_FIELD: dict[ModelKind, str] = {
     ModelKind.LLM: "enabled_llm_models",
     ModelKind.EMBEDDING: "enabled_embedding_models",
+    ModelKind.DECISION: "enabled_decision_models",
 }
+
+# Offered next to the catalog's decision providers: an LLM config answers the System One
+# questions. Not in the catalog, because it has no models, key or connection of its own.
+SYSTEM_ONE_LLM_OPTION = ProviderSpec(
+    name=LLM_PROVIDER,
+    label="LLM",
+    recommended=False,
+    kinds=(ModelKind.DECISION,),
+    custom_models=False,
+    connection_fields=(),
+    common_parameters={},
+)
 
 # A catalog identity: the canonical catalog provider name and the catalog model name.
 _Identity = tuple[str, str]
@@ -25,6 +39,7 @@ _Identity = tuple[str, str]
 @dataclass(frozen=True)
 class _OrganizationRules:
     custom_models_allowed: bool
+    system_one_llm_allowed: bool
     # Per kind, the enabled identities; None where the list allows every catalog model.
     lists: dict[ModelKind, frozenset[_Identity] | None]
 
@@ -34,7 +49,7 @@ class ModelAccessService:
 
     One instance per request or per serializer: it caches each organization's policy, so
     a change saved while it lives is not seen. An organization without a policy row is
-    unrestricted and allows custom models.
+    unrestricted and allows custom models and the LLM option of System One.
     """
 
     def __init__(self, repository: CatalogRepository | None = None) -> None:
@@ -105,7 +120,7 @@ class ModelAccessService:
         return [
             provider
             for provider in self._repository.providers(kind)
-            if (provider.custom_models and custom_models_allowed)
+            if (provider.takes_custom_models(kind) and custom_models_allowed)
             or self.offered_catalog_models(kind, provider.name, org_id)
         ]
 
@@ -129,6 +144,11 @@ class ModelAccessService:
         rules = self._rules(org_id)
         return rules is None or rules.custom_models_allowed
 
+    def system_one_llm_allowed(self, org_id: int) -> bool:
+        """Return whether a System One config of `org_id` may link an LLM config; True without a policy row."""
+        rules = self._rules(org_id)
+        return rules is None or rules.system_one_llm_allowed
+
     def _rules(self, org_id: int) -> _OrganizationRules | None:
         if org_id not in self._rules_by_org:
             policy = OrganizationModelPolicy.for_org(org_id)
@@ -137,7 +157,7 @@ class ModelAccessService:
 
     def _catalog_model(self, kind: ModelKind, provider: str, name: str) -> ModelSpec | None:
         catalog_model = self._repository.model(kind, provider, name)
-        # Embeddings run on the row's own provider; only an LLM name may route elsewhere.
+        # The other kinds run on the provider given; only an LLM name may route elsewhere.
         if catalog_model is not None or kind is not ModelKind.LLM:
             return catalog_model
         call_model = litellm_call_model(provider, name)
@@ -151,6 +171,7 @@ class ModelAccessService:
 def _rules_of(policy: OrganizationModelPolicy) -> _OrganizationRules:
     return _OrganizationRules(
         custom_models_allowed=policy.custom_models_allowed,
+        system_one_llm_allowed=policy.system_one_llm_allowed,
         lists={kind: _identities(getattr(policy, field)) for kind, field in LIST_FIELD.items()},
     )
 

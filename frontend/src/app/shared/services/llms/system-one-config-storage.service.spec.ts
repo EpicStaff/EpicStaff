@@ -6,6 +6,7 @@ import { BulkDeleteResponse, SystemOneConfig } from '@shared/models';
 import { ConfigService } from '../../../services/config';
 import { SystemOneConfigStorageService } from './system-one-config-storage.service';
 
+const NO_REVIEW = { connection: {}, needs_review: false, review_reasons: [], model_allowed: true };
 const NO_AUTHORSHIP = {
     created_by: null,
     created_at: '2026-10-01T10:00:00Z',
@@ -21,6 +22,7 @@ function config(id: number, name: string): SystemOneConfig {
         model_name: 'jev-1.14.0',
         api_key_secret_id: 5,
         llm_config: null,
+        ...NO_REVIEW,
         ...NO_AUTHORSHIP,
     };
 }

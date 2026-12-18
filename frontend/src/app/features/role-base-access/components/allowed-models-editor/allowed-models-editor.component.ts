@@ -74,7 +74,7 @@ interface ProviderMatch {
     models: string[];
 }
 
-/** The two lists of one kind, both loaded on open. */
+/** One kind's catalog providers and its enabled models, both loaded on open. */
 interface KindState {
     providers: ModelPolicyProvider[];
     selection: AllowedModelsSelection;
@@ -82,8 +82,19 @@ interface KindState {
     savedValue: string;
 }
 
-const KINDS: ModelPolicyKind[] = ['llm', 'embedding'];
-const KIND_NOUNS: Record<ModelPolicyKind, string> = { llm: 'LLM', embedding: 'embedding' };
+const KINDS: ModelPolicyKind[] = ['llm', 'embedding', 'decision'];
+const KIND_TAB_LABELS: Record<ModelPolicyKind, string> = {
+    llm: 'LLM models',
+    embedding: 'Embedding models',
+    decision: 'System One models',
+};
+/** The policy field that holds each kind's enabled models. */
+const KIND_LIST_FIELDS = {
+    llm: 'enabled_llm_models',
+    embedding: 'enabled_embedding_models',
+    decision: 'enabled_decision_models',
+} as const satisfies Record<ModelPolicyKind, keyof OrganizationModelPolicy>;
+const KIND_NOUNS: Record<ModelPolicyKind, string> = { llm: 'LLM', embedding: 'embedding', decision: 'System One' };
 /** A search opens the groups it matched only from this many characters on... */
 const SEARCH_EXPAND_MIN_LENGTH = 2;
 /** ...and only up to this many matching models in all: thousands of rows at once freeze the editor. */
@@ -95,8 +106,10 @@ const SEARCH_DEBOUNCE_MS = 200;
 export const ALLOWED_MODELS_EDITOR_TITLE_ID = 'allowed-models-editor-title';
 
 /**
- * Edits the organization's enabled models, both kinds at once: a tab per kind, the catalog's providers as collapsed
- * groups with a tri-state box, and one save for the two lists.
+ * Edits the organization's enabled models, all kinds at once: a tab per kind, the catalog's providers as collapsed
+ * groups with a tri-state box. The System One tab also has the switch that lets its configurations answer with an LLM
+ * configuration. One save sends the lists and the switch that were changed, and only those: an unchanged one sent back
+ * would undo what another admin saved since the editor was opened.
  */
 @Component({
     selector: 'app-allowed-models-editor',
@@ -145,6 +158,11 @@ export class AllowedModelsEditorComponent implements OnInit {
     });
     /** Bumped after each change to a selection, which is mutable. */
     private readonly selectionVersion = signal(0);
+    private readonly savedSystemOneLlmAllowed = signal(false);
+    protected readonly systemOneLlmAllowed = linkedSignal(() => this.savedSystemOneLlmAllowed());
+    private readonly systemOneLlmChanged = computed(
+        () => this.systemOneLlmAllowed() !== this.savedSystemOneLlmAllowed()
+    );
 
     protected readonly tabs = computed<KindTab[]>(() => {
         this.selectionVersion();
@@ -152,7 +170,7 @@ export class AllowedModelsEditorComponent implements OnInit {
         if (!kinds) return [];
         return KINDS.map((kind) => ({
             kind,
-            label: kind === 'llm' ? 'LLM models' : 'Embedding models',
+            label: KIND_TAB_LABELS[kind],
             restricted: kinds[kind].selection.restricted,
             selected: kinds[kind].selection.selectedCount,
             total: kinds[kind].selection.total,
@@ -223,9 +241,8 @@ export class AllowedModelsEditorComponent implements OnInit {
     protected readonly hasChanges = computed(() => {
         this.selectionVersion();
         const kinds = this.kinds();
-        return (
-            !!kinds && KINDS.some((kind) => JSON.stringify(kinds[kind].selection.toValue()) !== kinds[kind].savedValue)
-        );
+        if (!kinds) return false;
+        return this.systemOneLlmChanged() || KINDS.some((kind) => isListChanged(kinds[kind]));
     });
 
     protected readonly noneSelectedWarning = computed(() => {
@@ -261,17 +278,21 @@ export class AllowedModelsEditorComponent implements OnInit {
             policy: this.organizationsApi.getModelPolicy(organizationId),
             llm: this.organizationsApi.getModelPolicyModels(organizationId, 'llm'),
             embedding: this.organizationsApi.getModelPolicyModels(organizationId, 'embedding'),
+            decision: this.organizationsApi.getModelPolicyModels(organizationId, 'decision'),
         })
             .pipe(
                 takeUntilDestroyed(this.destroyRef),
                 finalize(() => this.isLoading.set(false))
             )
             .subscribe({
-                next: ({ policy, llm, embedding }) =>
+                next: ({ policy, llm, embedding, decision }) => {
+                    this.savedSystemOneLlmAllowed.set(policy.system_one_llm_allowed);
                     this.kinds.set({
                         llm: this.kindState(llm, policy.enabled_llm_models),
                         embedding: this.kindState(embedding, policy.enabled_embedding_models),
-                    }),
+                        decision: this.kindState(decision, policy.enabled_decision_models),
+                    });
+                },
                 error: (err: HttpErrorResponse) =>
                     this.toast.error(rbacErrorMessage(err, 'Failed to load allowed models.')),
             });
@@ -332,7 +353,13 @@ export class AllowedModelsEditorComponent implements OnInit {
     protected setHidesUnselectedProviders(on: boolean): void {
         const kinds = this.kinds();
         this.selectedSnapshot.set(
-            on && kinds ? { llm: kinds.llm.selection.copy(), embedding: kinds.embedding.selection.copy() } : null
+            on && kinds
+                ? {
+                      llm: kinds.llm.selection.copy(),
+                      embedding: kinds.embedding.selection.copy(),
+                      decision: kinds.decision.selection.copy(),
+                  }
+                : null
         );
     }
 
@@ -352,10 +379,11 @@ export class AllowedModelsEditorComponent implements OnInit {
     private save(): Observable<boolean> {
         const kinds = this.kinds();
         if (!kinds || this.isSaving()) return of(false);
-        const update: Partial<OrganizationModelPolicy> = {
-            enabled_llm_models: kinds.llm.selection.toValue(),
-            enabled_embedding_models: kinds.embedding.selection.toValue(),
-        };
+        const update: Partial<OrganizationModelPolicy> = {};
+        for (const kind of KINDS) {
+            if (isListChanged(kinds[kind])) update[KIND_LIST_FIELDS[kind]] = kinds[kind].selection.toValue();
+        }
+        if (this.systemOneLlmChanged()) update.system_one_llm_allowed = this.systemOneLlmAllowed();
 
         this.isSaving.set(true);
         return this.organizationsApi.updateModelPolicy(this.data.organizationId, update).pipe(
@@ -380,6 +408,10 @@ export class AllowedModelsEditorComponent implements OnInit {
         const selection = new AllowedModelsSelection(providers, stored);
         return { providers, selection, savedValue: JSON.stringify(selection.toValue()) };
     }
+}
+
+function isListChanged({ selection, savedValue }: KindState): boolean {
+    return JSON.stringify(selection.toValue()) !== savedValue;
 }
 
 function groupKey(kind: ModelPolicyKind, provider: string): string {

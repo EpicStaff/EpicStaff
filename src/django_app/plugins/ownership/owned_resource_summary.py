@@ -24,7 +24,7 @@ OWNED_RESOURCE_LABELS = {
     "realtime.RealtimeChannel": "Voice channels",
     "ai_models.LLMConfig": "LLM configs",
     "ai_models.EmbeddingConfig": "Embedding configs",
-    "tables.SystemOneConfig": "System One configs",
+    "ai_models.SystemOneConfig": "System One configs",
     "realtime.OpenAIRealtimeConfig": "OpenAI voice configs",
     "realtime.ElevenLabsRealtimeConfig": "ElevenLabs voice configs",
     "realtime.GeminiRealtimeConfig": "Gemini voice configs",

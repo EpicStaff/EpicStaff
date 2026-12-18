@@ -11,13 +11,22 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from tables.models import Secret
-from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
-from tables.models.llm_models import SystemOneConfig
+from ai_models.domain.specs import ModelKind
+from ai_models.models import (
+    EmbeddingConfig,
+    EmbeddingModel,
+    LLMConfig,
+    LLMModel,
+    OrganizationModelPolicy,
+    Provider,
+    SystemOneConfig,
+)
 from realtime.models import OpenAIRealtimeConfig
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.services.quickstart_service import QuickstartService
 from tables.services.secrets import secret_encryption, secret_service
+from tests.ai_models_tests.factories import make_model, patch_decision_models
 from tests.error_envelope import error_codes, error_text
 
 
@@ -259,6 +268,53 @@ def test_quickstart_uses_the_org_s_own_model_when_no_built_in_and_sends_to_the_p
     config = config_class.objects.get(custom_name="quickstart_openai")
     assert (config.model_id, config.connection) == (own_model.id, {})
     assert model_class.objects.filter(name=model_name).count() == 1
+
+
+def _openai_decision_model(name, *, recommended):
+    return make_model(
+        name=name, provider="openai", kind=ModelKind.DECISION, recommended=recommended
+    )
+
+
+@pytest.mark.django_db
+def test_quickstart_takes_the_recommended_openai_decision_model_of_the_catalog(
+    monkeypatch, client_a, openai_seeded, quickstart_url
+):
+    patch_decision_models(
+        monkeypatch,
+        "openai",
+        _openai_decision_model("gpt-6-luna", recommended=False),
+        _openai_decision_model("gpt-7-decider", recommended=True),
+    )
+
+    resp = client_a.post(
+        quickstart_url, {"provider": "openai", "api_key": "sk-cold-start"}, format="json"
+    )
+
+    assert resp.status_code == 200, resp.content
+    config = SystemOneConfig.objects.get(custom_name="quickstart_openai")
+    assert (config.provider, config.model_name) == ("openai", "gpt-7-decider")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("blocked", [True, False], ids=["blocked-by-the-org", "none-recommended"])
+def test_quickstart_succeeds_without_a_system_one_config_when_no_model_can_be_taken(
+    monkeypatch, client_a, org, openai_seeded, quickstart_url, blocked
+):
+    if blocked:
+        OrganizationModelPolicy.objects.create(org=org, enabled_decision_models=[])
+    else:
+        patch_decision_models(
+            monkeypatch, "openai", _openai_decision_model("gpt-6-luna", recommended=False)
+        )
+
+    resp = client_a.post(
+        quickstart_url, {"provider": "openai", "api_key": "sk-cold-start"}, format="json"
+    )
+
+    assert resp.status_code == 200, resp.content
+    assert LLMConfig.objects.filter(org=org, custom_name="quickstart_openai").exists()
+    assert not SystemOneConfig.objects.filter(org=org).exists()
 
 
 @pytest.mark.django_db

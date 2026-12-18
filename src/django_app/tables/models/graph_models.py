@@ -994,7 +994,7 @@ class ClassificationDecisionTablePrompt(TimestampMixin, SoftDeleteFields):
         related_name="cdt_prompts",
     )
     system_one_config = models.ForeignKey(
-        "SystemOneConfig",
+        "ai_models.SystemOneConfig",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,

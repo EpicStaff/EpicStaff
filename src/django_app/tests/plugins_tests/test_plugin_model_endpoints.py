@@ -9,7 +9,14 @@ names a model that way. The name, the model and the settings otherwise stay edit
 """
 
 import pytest
-from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
+from ai_models.models import (
+    EmbeddingConfig,
+    EmbeddingModel,
+    LLMConfig,
+    LLMModel,
+    Provider,
+    SystemOneConfig,
+)
 from ai_models.repository import CatalogRepository
 from django.apps import apps
 from plugins.identity.service_account_authentication import PluginServiceAccountAuthentication
@@ -27,7 +34,7 @@ from tables.services.secrets.secret_use_checks import check_llm_config_write
 from tables.services.secrets.secret_use_service import SecretActor
 
 from tests.plugins_tests.conftest import GATEWAY_SECRET, service_account_client
-from tests.error_envelope import error_text
+from tests.error_envelope import details_by_attr, error_text
 
 pytestmark = [pytest.mark.django_db]
 
@@ -180,6 +187,30 @@ def test_an_embedding_config_s_endpoint_is_not_the_plugin_s_to_set(client, acme)
     _refused(repointed, "base_url")
 
 
+def test_a_system_one_config_s_base_url_is_not_the_plugin_s_to_set(client, acme):
+    url = "/api/system-one-configs/"
+    config = SystemOneConfig.objects.create(
+        custom_name="acme-laya",
+        provider="laya",
+        model_name="laya/english",
+        connection={"base_url": ACME_URL},
+        org=acme,
+    )
+    elsewhere = {"connection": {"base_url": ELSEWHERE}}
+
+    created = client.post(
+        url, {"custom_name": "weather-laya", "provider": "laya", "model_name": "laya/english", **elsewhere}, format="json"
+    )
+    repointed = client.patch(f"{url}{config.pk}/", elsewhere, format="json")
+
+    for response in (created, repointed):
+        _refused(response)
+        assert list(details_by_attr(response.json())) == ["connection.base_url"]
+    assert not SystemOneConfig.objects.filter(custom_name="weather-laya").exists()
+    config.refresh_from_db()
+    assert config.connection == {"base_url": ACME_URL}
+
+
 # ---- a model whose name routes to a URL ----
 
 
@@ -292,6 +323,18 @@ def test_an_import_by_a_plugin_cannot_create_a_config_with_an_endpoint(
     assert REFUSED in str(refusal.value.detail["connection.base_url"])
     created = strategy.create_entity({**entry, "connection": {}}, id_mapper, org_id=acme.pk, user=principal)
     assert (created.org_id, created.connection) == (acme.pk, {})
+
+
+def test_an_import_by_a_plugin_cannot_create_a_system_one_config_with_a_base_url(acme_key, acme):
+    strategy = entity_registry.get_strategy(EntityType.SYSTEM_ONE_CONFIG)
+    principal = _authenticated_principal(acme_key)
+    entry = {"custom_name": "imported", "provider": "typesafe", "model_name": "typesafe/jev-1.14.0", "llm_config": None}
+
+    with pytest.raises(ValidationError) as refusal:
+        strategy.create_entity({**entry, "connection": {"base_url": ELSEWHERE}}, IDMapper(), org_id=acme.pk, user=principal)
+
+    assert REFUSED in str(refusal.value.detail["connection.base_url"])
+    assert not SystemOneConfig.objects.filter(org=acme).exists()
 
 
 # ---- quickstart reuses an organization's model by name ----

@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 
-from tables.models import SystemOneConfig
+from ai_models.models import SystemOneConfig
 from tables.models.graph_models import (
     ClassificationConditionGroup,
     ClassificationConditionGroupSection,

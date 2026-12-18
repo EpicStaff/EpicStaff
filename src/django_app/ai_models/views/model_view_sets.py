@@ -27,10 +27,12 @@ from tables.services.secrets.secret_use_checks import (
     check_embedding_model_write,
     check_llm_config_write,
     check_llm_model_write,
+    check_system_one_config_write,
 )
 from tables.swagger_schemas.bulk_delete_schemas import (
     EMBEDDING_CONFIG_BULK_DELETE_POST,
     LLM_CONFIG_BULK_DELETE_POST,
+    SYSTEM_ONE_CONFIG_BULK_DELETE_POST,
 )
 from tables.swagger_schemas.embedding_change_schemas import (
     EMBEDDING_CONFIG_UPDATE,
@@ -41,7 +43,14 @@ from tables.views.secret_use import SecretUseCheckedViewSetMixin
 from utils.logger import logger
 
 from ai_models.filters import EmbeddingModelFilter, LLMModelFilter, ProviderFilter
-from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
+from ai_models.models import (
+    EmbeddingConfig,
+    EmbeddingModel,
+    LLMConfig,
+    LLMModel,
+    Provider,
+    SystemOneConfig,
+)
 from ai_models.serializers.model_serializers.embedding_serializers import (
     EmbeddingConfigSerializer,
     EmbeddingModelSerializer,
@@ -51,10 +60,14 @@ from ai_models.serializers.model_serializers.llm_serializers import (
     LLMModelSerializer,
 )
 from ai_models.serializers.model_serializers.provider_serializers import ProviderSerializer
+from ai_models.serializers.model_serializers.system_one_serializers import SystemOneConfigSerializer
 from ai_models.services.delete_services.embedding_config_delete_service import (
     EmbeddingConfigDeleteService,
 )
 from ai_models.services.delete_services.llm_config_delete_service import LLMConfigDeleteService
+from ai_models.services.delete_services.system_one_config_delete_service import (
+    SystemOneConfigDeleteService,
+)
 from ai_models.services.model_access import CUSTOM_MODELS_NOT_ALLOWED, ModelAccessService
 
 
@@ -328,3 +341,18 @@ class EmbeddingConfigReadWriteViewSet(
             partial(super().perform_update, serializer),
             org_id=self.get_active_org_id(),
         )
+
+
+@extend_schema_view(bulk_delete=extend_schema(**SYSTEM_ONE_CONFIG_BULK_DELETE_POST))
+class SystemOneConfigReadWriteViewSet(
+    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, BulkDeleteActionMixin, ModelViewSet
+):
+    permission_classes = [IsAuthenticated, HasOrgPermission]
+    rbac_resource_type = ResourceType.LLM_CONFIGS
+    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
+    delete_service_class = SystemOneConfigDeleteService
+    secret_use_check = check_system_one_config_write
+    queryset = SystemOneConfig.objects.select_related(
+        "api_key_secret", "llm_config__model__llm_provider"
+    ).prefetch_related(*authorship_prefetches())
+    serializer_class = SystemOneConfigSerializer

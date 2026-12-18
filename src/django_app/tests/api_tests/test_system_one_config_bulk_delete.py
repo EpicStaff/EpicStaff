@@ -4,7 +4,8 @@ import pytest
 
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, SystemOneConfig
+from ai_models.models import SystemOneConfig
+from tables.models import Graph
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     ClassificationDecisionTablePrompt,

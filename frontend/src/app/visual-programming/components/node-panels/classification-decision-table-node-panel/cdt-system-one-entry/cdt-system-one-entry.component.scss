@@ -13,6 +13,38 @@
     align-items: start;
 }
 
+// Label styled as the panel's LLM Override label; the gap matches the paired prompt name's, so the two line up.
+.config-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+
+    &__label {
+        color: var(--color-text-secondary);
+        font-size: var(--text-body-medium-size);
+        font-weight: var(--text-body-medium-weight);
+        line-height: var(--text-body-medium-line-height);
+    }
+}
+
+// Version diff: the model selector draws no border of its own, so the mark frames it, as the panel's LLM Override.
+.config-field__mark.diff-field-mark--shown {
+    position: relative;
+    border-radius: 4px;
+    @include diff-value-mark.row-frame(var(--color-diff-changed));
+
+    // Above the selector's box, which paints its own background.
+    &::before {
+        z-index: 1;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--accent-color);
+        outline-offset: 2px;
+    }
+}
+
 .section {
     display: flex;
     flex-direction: column;

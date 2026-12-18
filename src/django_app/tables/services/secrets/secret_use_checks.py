@@ -10,7 +10,7 @@ The LLM and embedding config and model checks lock the model rows they read
 (`select_for_update`), so they must run inside the transaction that saves the write.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from ai_models.repository import CatalogRepository
@@ -81,12 +81,40 @@ def check_embedding_model_write(actor: SecretActor | None, instance, data: dict)
 
 
 def check_system_one_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a change of a SystemOneConfig's API-key secret.
+    """Gate a SystemOneConfig write: its API-key secret, and its base URL and provider while it has one.
 
-    The config has no destination field: the TypeSafe and OpenAI endpoints are constants.
-    Choosing an LLM config is not a secret use, as for agents.
+    The provider and the connection's endpoint fields decide where the key goes, so
+    changing either on a config that keeps a key needs secrets:USE, reported under that
+    field. A pinned-org principal never sets an endpoint field, key or not. Choosing an
+    LLM config is not a secret use, as for agents.
     """
+    current_provider = _persisted_value(instance, "provider")
+    incoming_provider = data.get("provider", current_provider)
+    current_connection = _persisted_value(instance, "connection") or {}
+    incoming_connection = data.get("connection", current_connection)
+    endpoint_names = _endpoint_field_names(
+        (current_provider, incoming_provider), current_connection, incoming_connection
+    )
+    _refuse_endpoint_change_by_principal(
+        actor, endpoint_names, current_connection, incoming_connection
+    )
+
     check_secret_reference(actor, instance, data, attribute="api_key_secret")
+    carries_secret = references_secret_after_write(instance, data, "api_key_secret")
+    _check_endpoints(
+        actor,
+        endpoint_names,
+        current_connection,
+        incoming_connection,
+        carries_secret=carries_secret,
+    )
+    secret_use_service.check_destination(
+        actor,
+        field_path=("provider",),
+        carries_secret=carries_secret,
+        current=current_provider,
+        incoming=incoming_provider,
+    )
 
 
 def check_mcp_tool_write(actor: SecretActor | None, instance, data: dict) -> None:
@@ -427,7 +455,7 @@ def _check_model_config_write(
     current_connection = _persisted_value(instance, "connection") or {}
     incoming_connection = data.get("connection", current_connection)
     endpoint_names = _endpoint_field_names(
-        instance, data, current_connection, incoming_connection, provider_field=provider_field
+        _provider_names(instance, data, provider_field), current_connection, incoming_connection
     )
     _refuse_endpoint_change_by_principal(
         actor, endpoint_names, current_connection, incoming_connection
@@ -446,16 +474,13 @@ def _check_model_config_write(
         )
         carries_secret = carries_secret or bool(extract_secret_marker_names(incoming_value))
 
-    # Checked one field at a time so the denial names the field the caller changed.
-    for name in endpoint_names:
-        secret_use_service.check_destination(
-            actor,
-            field_path=("connection", name),
-            carries_secret=carries_secret,
-            current=current_connection.get(name),
-            incoming=incoming_connection.get(name),
-        )
-
+    _check_endpoints(
+        actor,
+        endpoint_names,
+        current_connection,
+        incoming_connection,
+        carries_secret=carries_secret,
+    )
     _check_model_switch(
         actor,
         instance,
@@ -667,9 +692,14 @@ def _any_config_of_model_carries_secret(config_class: type[models.Model], model_
     )
 
 
-def _endpoint_field_names(
-    instance, data: dict, *connections: dict, provider_field: str
-) -> list[str]:
+def _provider_names(instance, data: dict, provider_field: str) -> list[str | None]:
+    """The provider names of a config's model before and after the write, None where there is none."""
+    models_of_config = (_persisted_value(instance, "model"), data.get("model"))
+    providers = (getattr(model, provider_field, None) for model in models_of_config)
+    return [provider.name if provider is not None else None for provider in providers]
+
+
+def _endpoint_field_names(provider_names: Iterable[str | None], *connections: dict) -> list[str]:
     """The keys of `connections` that decide where the config's requests go.
 
     A key counts when the catalog marks it an endpoint for the config's provider
@@ -679,15 +709,33 @@ def _endpoint_field_names(
     """
     repository = CatalogRepository.default()
     declared, endpoints = set(), set()
-    for model in (_persisted_value(instance, "model"), data.get("model")):
-        provider = getattr(model, provider_field, None) if model is not None else None
-        provider_spec = repository.provider(provider.name) if provider is not None else None
+    for provider_name in provider_names:
+        provider_spec = repository.provider(provider_name) if provider_name else None
         for field in provider_spec.connection_fields if provider_spec else ():
             declared.add(field.name)
             if field.endpoint:
                 endpoints.add(field.name)
     keys = set().union(*connections)
     return sorted(name for name in keys if name in endpoints or name not in declared)
+
+
+def _check_endpoints(
+    actor: SecretActor | None,
+    endpoint_names: list[str],
+    current: dict,
+    incoming: dict,
+    *,
+    carries_secret: bool,
+) -> None:
+    # Checked one field at a time so the denial names the field the caller changed.
+    for name in endpoint_names:
+        secret_use_service.check_destination(
+            actor,
+            field_path=("connection", name),
+            carries_secret=carries_secret,
+            current=current.get(name),
+            incoming=incoming.get(name),
+        )
 
 
 def _refuse_endpoint_change_by_principal(

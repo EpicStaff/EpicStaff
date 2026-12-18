@@ -73,7 +73,7 @@ class World:
 
     def typesafe_config(self):
         return self.make(
-            "tables.SystemOneConfig",
+            "ai_models.SystemOneConfig",
             custom_name=self.name("typesafe"),
             provider="typesafe",
             model_name="jev-1.14.0",
@@ -83,7 +83,7 @@ class World:
 
     def llm_backed_system_one_config(self):
         return self.make(
-            "tables.SystemOneConfig",
+            "ai_models.SystemOneConfig",
             custom_name=self.name("llm-backed"),
             provider="llm",
             llm_config=self.llm_config(),

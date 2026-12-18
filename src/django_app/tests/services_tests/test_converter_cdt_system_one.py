@@ -1,8 +1,8 @@
 import pytest
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from rbac.models import Organization
-from tables.models import ClassificationDecisionTableNode, Graph, SystemOneConfig
-from ai_models.models import LLMConfig, LLMModel, Provider
+from tables.models import ClassificationDecisionTableNode, Graph
+from ai_models.models import LLMConfig, LLMModel, Provider, SystemOneConfig
 from tables.models.graph_models import ClassificationDecisionTablePrompt
 from tables.services.converter_service import ConverterService
 from tables.services.secrets import secret_resolver, secret_service
@@ -87,6 +87,26 @@ def test_system_one_entry_converts_without_the_default_llm_fallback(node, typesa
     assert entry.questions["is_engineering"].type == "noul"
     assert entry.input_map == INPUT_MAP
     assert entry.result_variable == "company_check"
+
+
+@pytest.mark.django_db
+def test_the_connection_is_sent_under_litellm_argument_names(org, node, secret):
+    config = SystemOneConfig.objects.create(
+        org=org,
+        custom_name="azure",
+        provider="azure_ai",
+        model_name="azure_ai/Microsoft-Decision-1",
+        api_key_secret=secret,
+        connection={"base_url": "https://acme.services.ai.azure.com", "api_version": "2026-10-01"},
+    )
+    add_entry(node, config)
+
+    entry = convert(node).prompts["company_check"]
+
+    assert entry.system_one_config.connection == {
+        "api_base": "https://acme.services.ai.azure.com",
+        "api_version": "2026-10-01",
+    }
 
 
 @pytest.mark.django_db

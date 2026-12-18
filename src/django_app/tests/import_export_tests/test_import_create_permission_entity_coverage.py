@@ -26,7 +26,8 @@ from rbac.models import OrganizationUser, Role
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
 from tables.import_export.enums import EntityType
-from tables.models import Graph, StartNode, SystemOneConfig
+from ai_models.models import SystemOneConfig
+from tables.models import Graph, StartNode
 from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,

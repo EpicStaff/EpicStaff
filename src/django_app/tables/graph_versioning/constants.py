@@ -1,5 +1,5 @@
 from agents.models import AgentDefinition, Surface
-from ai_models.models import LLMConfig
+from ai_models.models import LLMConfig, SystemOneConfig
 from proxies.sandbox.models import SandboxVenvBinding
 
 from tables.import_export.enums import EntityType, NodeType
@@ -8,7 +8,6 @@ from tables.models import (
     Graph,
     McpTool,
     PythonCodeTool,
-    SystemOneConfig,
     WebhookTrigger,
 )
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES

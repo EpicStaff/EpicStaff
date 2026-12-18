@@ -5,6 +5,7 @@ from ai_models.views.model_view_sets import (
     LLMConfigReadWriteViewSet,
     LLMModelReadWriteViewSet,
     ProviderReadWriteViewSet,
+    SystemOneConfigReadWriteViewSet,
 )
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
@@ -79,7 +80,6 @@ from tables.views.model_view_sets import (
     SecretViewSet,
     StartNodeModelViewSet,
     SubGraphNodeModelViewSet,
-    SystemOneConfigReadWriteViewSet,
     TaskNodeViewSet,
     TelegramTriggerNodeViewSet,
     ToolFilterPresetViewSet,
