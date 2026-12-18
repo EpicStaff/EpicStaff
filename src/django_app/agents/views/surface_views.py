@@ -14,8 +14,8 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from tables.services.checked_save_locks import lock_org_checked_saves
-from tables.services.machine_file_access.agent_run_lock import AgentRunLock
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
 from tables.services.machine_file_access.rows import _show_only_viewable_files
 from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
 from tables.services.recycle_bin.sources import RecycleBinSource
@@ -134,7 +134,7 @@ class SurfaceViewSet(
         write_serializer.is_valid(raise_exception=True)
         self.run_secret_use_check(instance, write_serializer.validated_data)
         # What the surface gives a node listing it is locked by that node's file access.
-        with AgentRunLock(_ceiling_for_request(request)).guarding_surface(
+        with NodeRunInputLock(_ceiling_for_request(request)).guarding_surface(
             write_serializer, instance
         ):
             instance = write_serializer.save()

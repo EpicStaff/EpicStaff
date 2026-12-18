@@ -18,11 +18,11 @@ from tables.serializers.serializers import ImportRequestSerializer
 from tables.serializers.transfer_job_serializers import KnowledgeExportJobCreateSerializer
 from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.import_export_service import ViewSetImportExportService
-from tables.services.machine_file_access.agent_run_lock import AgentRunLock
 from tables.services.machine_file_access.ceiling import (
     MachineFileAccessCeiling,
     _ceiling_for_request,
 )
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
 from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.transfer_jobs.export_definitions import export_definition
@@ -107,7 +107,7 @@ class AgentDefinitionViewSet(
         serializer.instance.refresh_from_db(
             from_queryset=AgentDefinition.all_objects.select_for_update(no_key=True, of=("self",))
         )
-        AgentRunLock(
+        NodeRunInputLock(
             MachineFileAccessCeiling(self.get_entity_permission_resolver())
         ).assert_may_change_agent(serializer.instance, serializer.validated_data)
         super().perform_update(serializer)

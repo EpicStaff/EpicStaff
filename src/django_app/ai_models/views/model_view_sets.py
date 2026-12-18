@@ -24,8 +24,8 @@ from rest_framework.viewsets import ModelViewSet
 from tables.exceptions import InUseRestrictedError
 from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.knowledge_services.embedding_change_service import EmbeddingChangeService
-from tables.services.machine_file_access.agent_run_lock import AgentRunLock
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
 from tables.services.secrets.secret_use_checks import (
     check_embedding_config_write,
     check_embedding_model_write,
@@ -216,7 +216,7 @@ class LLMConfigReadWriteViewSet(
         serializer.instance.refresh_from_db(
             from_queryset=LLMConfig.objects.select_for_update(no_key=True, of=("self",))
         )
-        AgentRunLock(_ceiling_for_request(self.request)).assert_may_change_llm_config(
+        NodeRunInputLock(_ceiling_for_request(self.request)).assert_may_change_llm_config(
             serializer.instance, serializer.validated_data
         )
         super().perform_update(serializer)
@@ -288,7 +288,7 @@ class LLMModelReadWriteViewSet(
         serializer.instance.refresh_from_db(
             from_queryset=LLMModel.objects.select_for_update(no_key=True, of=("self",))
         )
-        AgentRunLock(_ceiling_for_request(self.request)).assert_may_change_llm_model(
+        NodeRunInputLock(_ceiling_for_request(self.request)).assert_may_change_llm_model(
             serializer.instance, serializer.validated_data
         )
         super().perform_update(serializer)

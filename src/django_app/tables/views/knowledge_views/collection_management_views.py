@@ -34,8 +34,8 @@ from tables.services.import_export_service import ViewSetImportExportService
 from tables.services.knowledge_services.collection_management_service import (
     CollectionManagementService,
 )
-from tables.services.machine_file_access.agent_run_lock import AgentRunLock
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
 from tables.services.transfer_jobs.export_definitions import export_definition
@@ -187,7 +187,7 @@ class SourceCollectionViewSet(
         instance.refresh_from_db(
             from_queryset=SourceCollection.all_objects.select_for_update(no_key=True, of=("self",))
         )
-        AgentRunLock(
+        NodeRunInputLock(
             MachineFileAccessCeiling(self.get_entity_permission_resolver())
         ).assert_may_change_knowledge_source(instance, serializer.validated_data)
 

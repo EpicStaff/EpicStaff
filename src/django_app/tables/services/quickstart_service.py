@@ -24,8 +24,8 @@ from tables.models.llm_models import SystemOneConfig
 from tables.models.secret_models import Secret
 from tables.models.user import User
 from tables.services.checked_save_locks import lock_org_checked_saves
-from tables.services.machine_file_access.agent_run_lock import AgentRunLock
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
 from tables.services.secrets import secret_service
 from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
@@ -333,7 +333,7 @@ class QuickstartService(metaclass=SingletonMeta):
                         continue
                     setattr(default_models, field_name, config)
                     changed_fields.append(field_name)
-            AgentRunLock(ceiling).assert_may_change_org_defaults(org_id, changed_fields)
+            NodeRunInputLock(ceiling).assert_may_change_org_defaults(org_id, changed_fields)
             if changed_fields:
                 default_models.save(update_fields=changed_fields)
                 record_user_action(action=UserAction.UPDATED, org_id=org_id, target=default_models)

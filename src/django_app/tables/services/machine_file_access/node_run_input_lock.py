@@ -129,8 +129,8 @@ _DEFAULT_CONFIG_LOCKED = (
 _NodeKey = tuple[type[Model], int]
 
 
-class AgentRunLock:
-    """Who may change what locked nodes run on: agent definitions, surfaces, LLM configs and models.
+class NodeRunInputLock:
+    """May this person change something a locked node's run takes in?
 
     The saver must hold every file action of every node that runs on what the save
     changes, under the delegation ceiling. The refusal is the node lock's

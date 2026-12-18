@@ -249,12 +249,12 @@ from tables.services.import_export_service import (
     opened_sync_import,
 )
 from tables.services.key_value_table_service import KeyValueTableService
-from tables.services.machine_file_access.agent_run_lock import AgentRunLock
 from tables.services.machine_file_access.ceiling import (
     MachineFileAccessCeiling,
     _ceiling_for_request,
 )
 from tables.services.machine_file_access.flow_file_access_summary import FlowFileAccessSummary
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
 from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
@@ -402,7 +402,7 @@ class SystemOneConfigReadWriteViewSet(
         serializer.instance.refresh_from_db(
             from_queryset=SystemOneConfig.objects.select_for_update(no_key=True, of=("self",))
         )
-        AgentRunLock(_ceiling_for_request(self.request)).assert_may_change_system_one_config(
+        NodeRunInputLock(_ceiling_for_request(self.request)).assert_may_change_system_one_config(
             serializer.instance, serializer.validated_data
         )
         super().perform_update(serializer)
@@ -2121,7 +2121,7 @@ class McpToolViewSet(
         serializer.instance.refresh_from_db(
             from_queryset=McpTool.all_objects.select_for_update(no_key=True, of=("self",))
         )
-        AgentRunLock(
+        NodeRunInputLock(
             MachineFileAccessCeiling(self.get_entity_permission_resolver())
         ).assert_may_change_mcp_tool(serializer.instance, serializer.validated_data)
         super().perform_update(serializer)

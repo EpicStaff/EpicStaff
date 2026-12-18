@@ -11,8 +11,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from src.shared.models import UserAction
 from tables.services.checked_save_locks import lock_org_checked_saves
-from tables.services.machine_file_access.agent_run_lock import AgentRunLock
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
+from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
 from tables.swagger_schemas.default_config_schemas import (
     DEFAULT_MODELS_GET,
     DEFAULT_MODELS_PUT,
@@ -122,7 +122,7 @@ class DefaultModelsAPIView(BaseDefaultConfigAPIView):
             if role in data
             and getattr(data[role], "pk", None) != getattr(default_models, f"{role.value}_id")
         ]
-        AgentRunLock(_ceiling_for_request(self.request)).assert_may_change_org_defaults(
+        NodeRunInputLock(_ceiling_for_request(self.request)).assert_may_change_org_defaults(
             default_models.org_id, changed_roles
         )
         serializer.save()

@@ -22,9 +22,9 @@ and nothing else:
   (`FlowFilePickSave`).
 - `node_lock`: a node is read-only, but for its position and connections, for a person
   who lacks an action of the file access it has (`NodeFileAccessLock`).
-- `agent_run_lock`: the node lock beyond the node: what a node runs on through its agent
+- `node_run_input_lock`: the node lock beyond the node: what a node runs on through its agent
   definition, the stored surfaces it lists, its LLM configs and their models
-  (`AgentRunLock`).
+  (`NodeRunInputLock`).
 - `surface_rows`: the rows surfaces give agents: a surface's own rows, the surfaces a
   copy or an import attaches, and a node save judged on what the node gets in its flow.
 - `default_surfaces`: the rows an agent's realtime chat gets from its default and
