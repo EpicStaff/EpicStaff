@@ -1,7 +1,8 @@
 """Mappings from DRF action names to required `Permission` bits.
 
 `HasOrgPermission` reads a view's `rbac_action_map` and falls back to
-`DEFAULT_ACTION_MAP` when the view declares none. `FLOW_CONTENT_ACTION_MAP`
+`DEFAULT_ACTION_MAP` only when the view declares none. An empty
+`rbac_action_map = {}` is valid and denies every action. `FLOW_CONTENT_ACTION_MAP`
 is for the viewsets over a flow's nodes, edges and notes.
 """
 
