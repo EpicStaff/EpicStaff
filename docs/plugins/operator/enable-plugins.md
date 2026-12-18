@@ -1099,13 +1099,19 @@ memory, the last error and, for a failed plugin, the end of its log.
 | The plugin shows "<plugin name> isn't available right now" when opened, or sign-in answers `503 plugin_host_not_served_here`, or approving its package is refused with it | The plugin's host failed [the host check](#the-host-check). Look for `plugins.host_unverified` in django_app's log (`docker compose logs django_app`): `wrong_proof` or `not_a_proof` means the name is answered by another server, so check DNS for that name (a specific record beats the wildcard); `unreachable`, `too_slow` or a `5xx` status usually means django_app cannot reach the name, or reaches it too slowly, so check that the container resolves it and has a route back to this server; another `status_<code>` such as `status_404` means another server answered. A fixed record is picked up within a minute. A plugin that answers `503` only on its very first sign-in and works when tried again was being checked at that moment. |
 | A plugin page reports `insecure_context` | The plugin host is served over plain http on a name that does not end in `.localhost`; browsers allow sign-in only in a secure context. Use HTTPS. |
 
-A backend's output is also in the node's log, each line prefixed with `[<identifier>]`
-(`docker compose logs es_plugins`), and in `/var/lib/es_plugins/logs/<identifier>/` inside the
-`es_plugins_data` volume (10 MB, three files). The compose file gives es_plugins, plugins_db and
-plugins_egress Docker's `json-file` log driver with a size limit, so one plugin cannot fill the
-host's disk through the node's log. That overrides a log driver you set for the Docker daemon;
-to send these logs elsewhere, set their `logging:` in a `docker-compose.override.yaml`, with a
-size limit of its own.
+A backend's output is in `/var/lib/es_plugins/logs/<identifier>/current.log` inside the
+`es_plugins_data` volume (10 MB, three files). Read it as the node agent, which owns the
+log folder (the container's root lacks the right to read another user's files):
+`docker compose exec -u 10000:10000 es_plugins tail -f /var/lib/es_plugins/logs/<identifier>/current.log`.
+When the backend fails, its last 200 lines also show on the plugin's Runtime tab.
+`docker compose logs es_plugins` holds only the node's own lines (watchdogs, stopped plugins,
+installs), so a plugin's output cannot push them out of that size-bounded log. The compose file
+gives es_plugins, plugins_db and plugins_egress Docker's `json-file` log driver with a size
+limit, so a container's log cannot fill the host's disk. That overrides a log driver you set
+for the Docker daemon; to send these logs elsewhere, set their `logging:` in a
+`docker-compose.override.yaml`, with a size limit of its own. A plugin's output is not in the
+container log, so a log driver does not ship it: to collect it centrally, collect
+`/var/lib/es_plugins/logs/<identifier>/` from the `es_plugins_data` volume instead.
 
 ## Local development
 

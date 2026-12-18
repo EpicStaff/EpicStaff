@@ -539,8 +539,10 @@ echo "# reports and logs"
 
 reported=$(report | jq -r '[.agent_version, (.placements | length)] | map(tostring) | join(" ")')
 check "the node reports its agent version and all three placements ($reported)" test "$reported" = "0.1.0 3"
-check "plugin output reaches the node's log, prefixed with the plugin" \
-  sh -c "docker logs $node 2>&1 | grep -q '^\[probe-a\] '"
+check "plugin output reaches its own log file" \
+  docker exec --user 10000:10000 "$node" grep -q . /var/lib/es_plugins/logs/probe-a/current.log
+check "plugin output stays out of the node's log" \
+  sh -c "! docker logs $node 2>&1 | grep -q '^\[probe-a\] '"
 # Searched for with -F -f, so no secret is on a command line of its own.
 printf '%s\n' "$PLUGINS_NODE_KEY" "$PLUGINS_DB_ADMIN_PASSWORD" "$PLUGINS_DB_BACKUP_PASSWORD" > "$work/node-secrets"
 { cat "$work/node-secrets"; echo secret-token; } > "$work/all-secrets"
