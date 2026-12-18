@@ -20,15 +20,12 @@ describe('VenvStatusBadgeComponent', () => {
         ['declared', 'Queued', 'neutral'],
         ['processing', 'Building', 'info'],
         ['failed', 'Failed', 'error'],
+        ['completed', 'Ready', 'accent'],
     ])('shows %s as "%s" in the %s tone', (status, label, tone) => {
         const badge = render(status).querySelector('.status-badge')!;
 
         expect(badge.querySelector('.status-badge__label')?.textContent?.trim()).toBe(label);
         expect(badge.classList).toContain(`status-badge--${tone}`);
-    });
-
-    it('shows no badge for a completed build', () => {
-        expect(render('completed').querySelector('app-status-badge')).toBeNull();
     });
 
     it.each([

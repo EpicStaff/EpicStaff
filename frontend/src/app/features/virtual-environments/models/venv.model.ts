@@ -27,8 +27,8 @@ export interface VenvStatusView {
 }
 
 /** How each status is shown, wherever it is shown: the card's badge and the picker's label
- *  read the same wording and the same color. `completed` has nothing to say, so it has no view. */
-export const VENV_STATUS_VIEWS: Record<VenvStatus, VenvStatusView | null> = {
+ *  read the same wording and the same color. */
+export const VENV_STATUS_VIEWS: Record<VenvStatus, VenvStatusView> = {
     processing: {
         label: 'Building',
         icon: 'loader',
@@ -44,7 +44,11 @@ export const VENV_STATUS_VIEWS: Record<VenvStatus, VenvStatusView | null> = {
         icon: 'edit-pencil',
         tone: 'neutral',
     },
-    completed: null,
+    completed: {
+        label: 'Ready',
+        icon: 'check',
+        tone: 'accent',
+    },
 };
 
 /** The statuses a venv is in while its build is still ahead of it or under way. Code that

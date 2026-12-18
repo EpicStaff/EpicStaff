@@ -13,7 +13,7 @@ export interface GraphSessionStatusView {
 
 /** The one place a run status gets its label, colour and icon: the run headers, the sessions table, its filter. */
 export const GRAPH_SESSION_STATUS_VIEWS: Readonly<Record<GraphSessionStatus, GraphSessionStatusView>> = {
-    [GraphSessionStatus.RUNNING]: { label: 'Running', shortLabel: 'Running', tone: 'info', icon: 'play' },
+    [GraphSessionStatus.RUNNING]: { label: 'Running', shortLabel: 'Running', tone: 'info', icon: 'player-play' },
     [GraphSessionStatus.ERROR]: { label: 'Error', shortLabel: 'Error', tone: 'error', icon: 'alert-triangle' },
     [GraphSessionStatus.ENDED]: { label: 'Completed', shortLabel: 'Completed', tone: 'accent', icon: 'check' },
     [GraphSessionStatus.WAITING_FOR_USER]: {
@@ -23,7 +23,7 @@ export const GRAPH_SESSION_STATUS_VIEWS: Readonly<Record<GraphSessionStatus, Gra
         icon: 'hourglass',
     },
     [GraphSessionStatus.PENDING]: { label: 'Pending', shortLabel: 'Pending', tone: 'warning', icon: 'loader' },
-    [GraphSessionStatus.EXPIRED]: { label: 'Expired', shortLabel: 'Expired', tone: 'neutral', icon: 'clock' },
+    [GraphSessionStatus.EXPIRED]: { label: 'Expired', shortLabel: 'Expired', tone: 'neutral', icon: 'expired' },
     [GraphSessionStatus.STOP]: { label: 'Stopped', shortLabel: 'Stopped', tone: 'error', icon: null },
 };
 

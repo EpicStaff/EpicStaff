@@ -42,6 +42,7 @@ import {
     hasIssue,
     STAGED_WHEEL_ISSUE_TEXT,
     StagedWheel,
+    StagedWheelIssueView,
 } from '../../utils/staged-wheel';
 import { VenvStatusBadgeComponent } from '../venv-status-badge/venv-status-badge.component';
 
@@ -200,7 +201,7 @@ export class CustomLibraryDialogComponent {
     }
 
     /** What the line shows on its right: a build status, a version, or what is wrong with it. */
-    issueText(row: VersionRow): { label: string; reason: string } | null {
+    issueText(row: VersionRow): StagedWheelIssueView | null {
         const issue = row.staged?.issue;
         return issue ? STAGED_WHEEL_ISSUE_TEXT[issue] : null;
     }

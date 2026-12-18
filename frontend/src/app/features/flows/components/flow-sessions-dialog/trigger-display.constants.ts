@@ -10,7 +10,7 @@ export interface TriggerDisplay {
 }
 
 export const TRIGGER_DISPLAY: Record<TriggerType, TriggerDisplay> = {
-    manual: { label: 'Manual Run', tone: 'neutral', icon: 'play' },
+    manual: { label: 'Manual Run', tone: 'neutral', icon: 'player-play' },
     webhook: { label: 'Webhook', tone: 'success', icon: 'world' },
     telegram: { label: 'Telegram', tone: 'info', icon: 'telegram' },
     schedule: { label: 'Schedule', tone: 'orange', icon: 'calendar' },

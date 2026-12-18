@@ -109,12 +109,11 @@
                             >
 
                             @if (issue) {
-                                @let otherLibrary = row.staged?.issue === 'other-library';
                                 <app-status-badge
                                     class="custom-library-dialog__badge"
                                     [label]="issue.label"
-                                    [tone]="otherLibrary ? 'orange' : 'error'"
-                                    [icon]="otherLibrary ? 'route-alt-left' : 'alert-triangle'"
+                                    [tone]="issue.tone"
+                                    [icon]="issue.icon"
                                     [matTooltip]="issue.reason"
                                     matTooltipPosition="above"
                                 />

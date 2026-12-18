@@ -26,12 +26,12 @@ describe('GraphSessionStatusBadgeComponent', () => {
     }
 
     it.each<[string, string, string, string | null]>([
-        [GraphSessionStatus.RUNNING, 'Running', 'info', '#icon-play'],
+        [GraphSessionStatus.RUNNING, 'Running', 'info', '#icon-player-play'],
         [GraphSessionStatus.ERROR, 'Error', 'error', '#icon-alert-triangle'],
         [GraphSessionStatus.ENDED, 'Completed', 'accent', '#icon-check'],
         [GraphSessionStatus.WAITING_FOR_USER, 'Waiting for User', 'orange', '#icon-hourglass'],
         [GraphSessionStatus.PENDING, 'Pending', 'warning', '#icon-loader'],
-        [GraphSessionStatus.EXPIRED, 'Expired', 'neutral', '#icon-clock'],
+        [GraphSessionStatus.EXPIRED, 'Expired', 'neutral', '#icon-expired'],
         // A stopped run draws a stop square instead of an icon.
         [GraphSessionStatus.STOP, 'Stopped', 'error', null],
         // A status from a newer backend still shows, as Unknown.

@@ -19,7 +19,7 @@ describe('TriggerFilterDropdownComponent', () => {
             return badge ? [badge.label(), badge.tone(), badge.icon()] : null;
         });
         expect(options).toEqual([
-            ['Manual Run', 'neutral', 'play'],
+            ['Manual Run', 'neutral', 'player-play'],
             ['Schedule', 'orange', 'calendar'],
             ['Webhook', 'success', 'world'],
             ['Telegram', 'info', 'telegram'],

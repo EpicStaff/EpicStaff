@@ -28,7 +28,8 @@ function librarySummary(venv: Venv): string | undefined {
 
 export function toVenvSelectItems(venvs: Venv[]): SelectItem[] {
     const toItem = (venv: Venv): SelectItem => {
-        const statusView = VENV_STATUS_VIEWS[venv.status];
+        // A ready venv is the usual case, so the picker names only the statuses worth a second look.
+        const statusView = venv.status === 'completed' ? null : VENV_STATUS_VIEWS[venv.status];
         return {
             name: venv.name,
             value: venv.id,
