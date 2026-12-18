@@ -54,6 +54,25 @@ MAX_HELD_EXECUTIONS = env.int("SANDBOX_MAX_HELD_EXECUTIONS", 100)
 if MAX_HELD_EXECUTIONS is None or MAX_HELD_EXECUTIONS < 1:
     raise ValueError("SANDBOX_MAX_HELD_EXECUTIONS must be at least 1.")
 
+# One organization's executions accepted at once (held, queued or running) before intake
+# answers it 503 while still accepting other organizations' work. It bounds how much of
+# the in-flight and held caps one organization can fill; below the held cap, one
+# organization cannot take every held place. Turn-taking in the job queue, not this cap,
+# keeps one organization's backlog from delaying the others' runs. Run slots are shared:
+# one organization's long runs can hold every slot until they finish unless this cap is
+# set below the worker's run floor -- an operator choice, not something enforced here.
+MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION = env.int(
+    "SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION", 50
+)
+if (
+    MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION is None
+    or not 1 <= MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION <= MAX_ACCEPTED_EXECUTIONS
+):
+    raise ValueError(
+        "SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION must be at least 1 and at most "
+        "SANDBOX_MAX_ACCEPTED_EXECUTIONS."
+    )
+
 DB_USER = env.str("SANDBOX_DB_USER")
 DB_PASSWORD = env.str("SANDBOX_DB_PASSWORD")
 DB_HOST = env.str("DB_HOST")
