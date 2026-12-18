@@ -159,16 +159,18 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                                 aria-label="Search models"
                                 (click)="$event.stopPropagation()"
                             />
-                            <button
-                                *appHasPermission="[ResourceCode.LlmConfigs, ActionCode.Create]"
-                                type="button"
-                                class="create-btn"
-                                [attr.aria-label]="createButtonLabel()"
-                                [matTooltip]="createButtonLabel()"
-                                (click)="onCreateLlm()"
-                            >
-                                +
-                            </button>
+                            @if (allowCreate()) {
+                                <button
+                                    *appHasPermission="[ResourceCode.LlmConfigs, ActionCode.Create]"
+                                    type="button"
+                                    class="create-btn"
+                                    [attr.aria-label]="createButtonLabel()"
+                                    [matTooltip]="createButtonLabel()"
+                                    (click)="onCreateLlm()"
+                                >
+                                    +
+                                </button>
+                            }
                         </div>
 
                         @if (defaultConfigOption(); as option) {
@@ -233,14 +235,16 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                             }
                         </div>
 
-                        <div class="dropdown-footer">
-                            <app-button
-                                type="outline-primary"
-                                [disabled]="!hasSelection()"
-                                (click)="deselectConfig()"
-                                >Clear</app-button
-                            >
-                        </div>
+                        @if (allowClear()) {
+                            <div class="dropdown-footer">
+                                <app-button
+                                    type="outline-primary"
+                                    [disabled]="!hasSelection()"
+                                    (click)="deselectConfig()"
+                                    >Clear</app-button
+                                >
+                            </div>
+                        }
                     </div>
                 </ng-template>
             }
@@ -616,6 +620,15 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     // It is not hidden from the trigger if it is already the selected value.
     readonly excludedConfigId = input<number | null>(null);
 
+    /** Limits the dropdown to these config ids; null offers every config. Names still come from the full list. */
+    readonly configIds = input<number[] | null>(null);
+
+    /** False hides the "Create AI model" button, for hosts that must offer only existing configs. */
+    readonly allowCreate = input<boolean>(true);
+
+    /** False hides the "Clear" button, for hosts whose field must keep a value once it has one. */
+    readonly allowClear = input<boolean>(true);
+
     /**
      * Offers "Use Default" above the configs, following the organization's default of one role; its value is
      * `USE_DEFAULT_CONFIG`. Disabled, with the hint, while the role has no default; selectable without a hint while the
@@ -715,7 +728,10 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     public readonly filteredConfigs = computed<ModelSelectorConfig[]>(() => {
         const term = this.searchTerm().trim().toLowerCase();
         const excludedId = this.excludedConfigId();
-        const configs = this.configs().filter((config) => config.id !== excludedId);
+        const allowedIds = this.configIds();
+        const configs = this.configs().filter(
+            (config) => config.id !== excludedId && (allowedIds === null || allowedIds.includes(config.id))
+        );
         if (!term) return configs;
         return configs.filter((config) => {
             const modelName = config.modelDetails?.name?.toLowerCase() || '';

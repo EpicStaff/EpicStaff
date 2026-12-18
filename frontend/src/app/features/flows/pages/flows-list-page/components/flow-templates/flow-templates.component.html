@@ -1,0 +1,146 @@
+@if (showSidebar()) {
+    <app-label-sidebar
+        storageKey="flows"
+        allItemsLabel="All templates"
+        [readonly]="true"
+        (closeSidebar)="showSidebar.set(false)"
+    />
+}
+<div class="templates-content">
+    <div class="breadcrumb-bar">
+        <button
+            type="button"
+            class="expand-sidebar-btn"
+            [class.active]="showSidebar()"
+            [attr.aria-label]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
+            [attr.aria-expanded]="showSidebar()"
+            [matTooltip]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
+            matTooltipPosition="right"
+            (click)="showSidebar.set(!showSidebar())"
+        >
+            <app-svg-icon
+                icon="expand-sidebar"
+                size="0.85rem"
+            />
+        </button>
+        <div class="breadcrumb-path">
+            <button
+                type="button"
+                class="breadcrumb-home"
+                aria-label="All templates"
+                matTooltip="All templates"
+                matTooltipPosition="right"
+                (click)="selectAllLabels()"
+            >
+                <app-svg-icon
+                    icon="home"
+                    size="1rem"
+                />
+            </button>
+            @if (activeLabelName(); as labelName) {
+                <span class="breadcrumb-sep">/</span>
+                <span class="breadcrumb-label">{{ labelName }}</span>
+            }
+        </div>
+
+        <div class="breadcrumb-actions">
+            <button
+                #sortTrigger="cdkOverlayOrigin"
+                cdkOverlayOrigin
+                type="button"
+                class="menu-trigger"
+                [class.active]="sortMenuOpen() || sortOrder() !== 'catalog'"
+                aria-haspopup="menu"
+                [attr.aria-expanded]="sortMenuOpen()"
+                (click)="sortMenuOpen.set(!sortMenuOpen())"
+            >
+                <app-svg-icon
+                    icon="arrow-up-down"
+                    size="0.875rem"
+                />
+                <span>{{ sortTriggerLabel() }}</span>
+                <app-svg-icon
+                    icon="chevron-down"
+                    size="0.875rem"
+                    class="menu-chevron"
+                    [class.open]="sortMenuOpen()"
+                />
+            </button>
+            <!-- Escape detaches the overlay, which closes the menu; its focus trap returns the focus here. -->
+            <ng-template
+                cdkConnectedOverlay
+                [cdkConnectedOverlayOrigin]="sortTrigger"
+                [cdkConnectedOverlayOpen]="sortMenuOpen()"
+                [cdkConnectedOverlayHasBackdrop]="true"
+                cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+                [cdkConnectedOverlayOffsetY]="6"
+                [cdkConnectedOverlayPositions]="[
+                    {
+                        originX: 'end',
+                        originY: 'bottom',
+                        overlayX: 'end',
+                        overlayY: 'top',
+                    },
+                ]"
+                (backdropClick)="sortMenuOpen.set(false)"
+                (detach)="sortMenuOpen.set(false)"
+            >
+                <div
+                    class="sort-menu"
+                    role="menu"
+                    cdkTrapFocus
+                    [cdkTrapFocusAutoCapture]="true"
+                >
+                    @for (option of sortOptions; track option.value) {
+                        <button
+                            type="button"
+                            class="menu-item"
+                            role="menuitemradio"
+                            [class.is-active]="sortOrder() === option.value"
+                            [attr.aria-checked]="sortOrder() === option.value"
+                            (click)="selectSort(option.value)"
+                        >
+                            <span class="label">{{ option.label }}</span>
+                        </button>
+                    }
+                </div>
+            </ng-template>
+        </div>
+    </div>
+
+    <div class="templates-list">
+        @if (loadFailed()) {
+            <app-fetch-error-state
+                title="Could not load templates."
+                (retry)="loadExamples()"
+            />
+        } @else if (!isLoaded()) {
+            <app-loading-spinner
+                size="md"
+                message="Loading templates..."
+            />
+        } @else if (examples().length === 0) {
+            <p
+                class="empty-message"
+                data-test="flows-templates-empty"
+            >
+                No templates available yet.
+            </p>
+        } @else if (visibleExamples().length === 0) {
+            <p
+                class="empty-message"
+                data-test="flows-templates-none-found"
+            >
+                No templates found.
+            </p>
+        } @else {
+            @for (example of visibleExamples(); track example.slug) {
+                <app-example-flow-card
+                    [example]="example"
+                    (opened)="openExample(example)"
+                    (saveAsFlow)="saveAsFlow(example)"
+                />
+            }
+        }
+    </div>
+</div>

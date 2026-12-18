@@ -23,8 +23,9 @@ export interface DefaultableLlmConfig {
 export interface DefaultConfigOption {
     /**
      * The organization's current default config of the role: its id, null when the organization has none, or
-     * undefined while that is not known (the defaults are loading or failed to load). Only null disables the option
-     * and shows `unavailableHint`; an unknown default keeps it selectable and shows no hint.
+     * undefined when there is no single default to name (the defaults are loading or failed to load, or the option
+     * covers several roles whose defaults differ). Only null disables the option and shows `unavailableHint`;
+     * undefined keeps it selectable as plain "Use Default" and shows no hint.
      */
     configId: number | null | undefined;
     /** Shown on the disabled option while there is no default, e.g. where to set one (see `noDefaultConfigHint`). */

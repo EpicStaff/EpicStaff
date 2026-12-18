@@ -2,7 +2,7 @@ import { computed, inject, Injectable, signal } from '@angular/core';
 import { BulkDeleteResponse, BulkDeleteTarget } from '@shared/models';
 import { StorageService } from '@shared/services';
 import { Observable, of, throwError } from 'rxjs';
-import { catchError, delay, shareReplay, tap } from 'rxjs/operators';
+import { catchError, shareReplay, tap } from 'rxjs/operators';
 
 import { EMPTY_FLOWS_FILTER, FlowsFilterState } from '../models/flow-filter.model';
 import {
@@ -16,8 +16,6 @@ import { compareFlows, evaluateCustomFilter, evaluateFlowConditionGroups } from 
 import { FlowsApiService } from './flows-api.service';
 import { LabelsStorageService } from './labels-storage.service';
 
-const TEMPLATE_FLOWS: GraphDto[] = [];
-
 @Injectable({
     providedIn: 'root',
 })
@@ -28,13 +26,10 @@ export class FlowsStorageService implements StorageService, BulkDeleteTarget {
     // --- State Signals ---
     private flowsSignal = signal<GetGraphLightRequest[]>([]);
     private flowsLoaded = signal<boolean>(false);
-    private templatesSignal = signal<GraphDto[]>([]);
-    private templatesLoaded = signal<boolean>(false);
     private filterSignal = signal<FlowsFilterState>(EMPTY_FLOWS_FILTER);
 
     // --- Public State Accessors ---
     public readonly isFlowsLoaded = this.flowsLoaded.asReadonly();
-    public readonly isTemplatesLoaded = this.templatesLoaded.asReadonly();
     public readonly flows = this.flowsSignal.asReadonly();
     public readonly filter = this.filterSignal.asReadonly();
 
@@ -87,23 +82,10 @@ export class FlowsStorageService implements StorageService, BulkDeleteTarget {
         return filtered.slice().sort(compareFlows(filter.sortOrder));
     });
 
-    public readonly filteredTemplates = computed(() => {
-        const templates = this.templatesSignal();
-        const filter = this.filterSignal();
-        if (!filter.searchTerm) return templates;
-        const term = filter.searchTerm.toLowerCase();
-        return templates.filter((t) => t.name.toLowerCase().includes(term));
-    });
-
     // --- State Mutators ---
     public setFlows(flows: GraphDto[]) {
         this.flowsSignal.set(flows);
         this.flowsLoaded.set(true);
-    }
-
-    public setTemplates(templates: GraphDto[]) {
-        this.templatesSignal.set(templates);
-        this.templatesLoaded.set(true);
     }
 
     public setFilter(filter: FlowsFilterState): void {
@@ -156,19 +138,6 @@ export class FlowsStorageService implements StorageService, BulkDeleteTarget {
         if (!filter || filter === 'all') return undefined;
         if (filter === 'unlabeled') return { no_label: true };
         return { label_id: filter as number };
-    }
-
-    public getFlowTemplates(forceRefresh = false): Observable<GraphDto[]> {
-        if (this.templatesLoaded() && !forceRefresh) {
-            return of(this.templatesSignal());
-        }
-        return of(TEMPLATE_FLOWS).pipe(
-            delay(500),
-            tap((templates) => {
-                this.setTemplates(templates);
-            }),
-            shareReplay(1)
-        );
     }
 
     public getFlowById(id: number): Observable<GraphDto | undefined> {
@@ -339,8 +308,6 @@ export class FlowsStorageService implements StorageService, BulkDeleteTarget {
     clear(): void {
         this.flowsSignal.set([]);
         this.flowsLoaded.set(false);
-        this.templatesSignal.set([]);
-        this.templatesLoaded.set(false);
         this.filterSignal.set(EMPTY_FLOWS_FILTER);
         this.selectMode.set(false);
         this.selectedFlowIds.set([]);

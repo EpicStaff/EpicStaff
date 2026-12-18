@@ -87,6 +87,34 @@ describe('LlmModelSelectorComponent excludedConfigId', () => {
     });
 });
 
+describe('LlmModelSelectorComponent limited to given configs', () => {
+    // The user may create AI models (render() grants every permission), so only the inputs can hide "Create".
+    it.each([
+        {
+            case: 'without the limits, every config and the Create button, as before',
+            inputs: {},
+            offered: ['gpt-primary', 'claude-backup', 'gemini-extra'],
+            hasCreateButton: true,
+        },
+        {
+            case: 'limited to configs 1 and 3 with Create turned off, only those and no Create button',
+            inputs: { configIds: [1, 3], allowCreate: false },
+            offered: ['gpt-primary', 'gemini-extra'],
+            hasCreateButton: false,
+        },
+    ])('offers $case', ({ inputs, offered, hasCreateButton }) => {
+        const { fixture, overlay } = render();
+        for (const [name, value] of Object.entries(inputs)) {
+            fixture.componentRef.setInput(name, value);
+        }
+
+        openDropdown(fixture);
+
+        expect(optionNames(overlay)).toEqual(offered);
+        expect(overlay.querySelector('.create-btn') !== null).toBe(hasCreateButton);
+    });
+});
+
 describe('LlmModelSelectorComponent "Use Default"', () => {
     /** How the option or the trigger shows the default: "Use Default", then the default's names in grey, when known. */
     function shownNames(element: Element): string[] {
