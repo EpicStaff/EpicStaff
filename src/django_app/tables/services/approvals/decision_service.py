@@ -45,8 +45,8 @@ class ApprovalDecisionService:
 
         Args:
             decision: `approved` or `rejected` for a Boolean form, None for the others.
-            answer: The option(s) or text of a Choices or Text form, None for a Boolean
-                one; the caller has checked it against the request's options.
+            answer: The list of options of a Choices form or the text of a Text form, None
+                for a Boolean one; the caller has checked it against the request's options.
 
         Raises:
             NotFound: No such request in `org_id`, or `user` is not one of its approvers.

@@ -577,7 +577,10 @@ def _waiting_request(system_client, acme, admin_acme, approver_user, form: dict)
 @pytest.mark.parametrize(
     ("form", "body", "stored_answer"),
     [
-        pytest.param(ONE_ANSWER, {"answer": "Partial refund"}, "Partial refund", id="one-option"),
+        # One allowed option is sent as a string but stored as a list, like several options.
+        pytest.param(
+            ONE_ANSWER, {"answer": "Partial refund"}, ["Partial refund"], id="one-option"
+        ),
         pytest.param(
             SEVERAL_ANSWERS,
             {"answer": ["Store credit", "Refund in full"]},
@@ -645,7 +648,16 @@ def test_an_answer_that_does_not_fit_the_form_is_refused_and_the_request_stays_o
 
 
 @pytest.mark.django_db
-def test_a_text_answer_resumes_the_session_with_an_answered_decision(
+@pytest.mark.parametrize(
+    ("form", "body", "sent_answer"),
+    [
+        pytest.param(TEXT_FORM, {"answer": "ok"}, "ok", id="text"),
+        pytest.param(
+            ONE_ANSWER, {"answer": "Partial refund"}, ["Partial refund"], id="one-option-as-a-list"
+        ),
+    ],
+)
+def test_an_answer_resumes_the_session_with_an_answered_decision(
     system_client,
     acme,
     admin_acme,
@@ -653,14 +665,17 @@ def test_a_text_answer_resumes_the_session_with_an_answered_decision(
     names,
     redis_client_mock,
     django_capture_on_commit_callbacks,
+    form,
+    body,
+    sent_answer,
 ):
     session, approver, request_id = _waiting_request(
-        system_client, acme, admin_acme, member_only, TEXT_FORM
+        system_client, acme, admin_acme, member_only, form
     )
     redis_client_mock.publish.reset_mock()
 
     with django_capture_on_commit_callbacks(execute=True):
-        response = answer(approver, request_id, {"answer": "ok"})
+        response = answer(approver, request_id, body)
 
     assert response.status_code == status.HTTP_200_OK, response.content
     (payload,) = published_session_payloads(redis_client_mock)
@@ -669,7 +684,7 @@ def test_a_text_answer_resumes_the_session_with_an_answered_decision(
     decision.pop("decided_at")
     assert decision == {
         "decision": "answered",
-        "answer": "ok",
+        "answer": sent_answer,
         "comment": None,
         "decided_by": {"kind": "member", "user_id": member_only.id},
         "decided_by_display": "Mia Member",

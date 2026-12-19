@@ -174,7 +174,7 @@ def _not_offered() -> serializers.ValidationError:
 
 
 class OneChoiceAnswerSerializer(serializers.Serializer):
-    """One option of a Choices form that allows a single answer."""
+    """One option of a Choices form that allows a single answer, stored as a one-item list."""
 
     answer = _StrictCharField(trim_whitespace=False)
 
@@ -182,10 +182,10 @@ class OneChoiceAnswerSerializer(serializers.Serializer):
         super().__init__(*args, **kwargs)
         self._options = list(options)
 
-    def validate_answer(self, answer: str) -> str:
+    def validate_answer(self, answer: str) -> list[str]:
         if answer not in self._options:
             raise _not_offered()
-        return answer
+        return [answer]
 
 
 class SeveralChoicesAnswerSerializer(serializers.Serializer):

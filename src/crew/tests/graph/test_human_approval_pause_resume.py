@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import AsyncMock, Mock
+from datetime import datetime
+from unittest.mock import ANY, AsyncMock, Mock
 
 import httpx
 import pytest
@@ -41,6 +42,20 @@ DECISION_APPROVED = {
     "decided_at": "2026-12-11T09:00:00+00:00",
 }
 DECISION_REJECTED = {**DECISION_APPROVED, "decision": "rejected", "answer": False, "comment": None}
+
+# What the node writes to its output variable: the three answer keys are always there, and
+# only the one of the node's form holds a value.
+OUTPUT_APPROVED = {
+    "decision": "approved",
+    "boolean": True,
+    "choices": None,
+    "text": None,
+    "comment": "Looks fine",
+    "decided_by": {"kind": "member", "user_id": 5},
+    "decided_by_display": "Mia Member",
+    "decided_at": "2026-12-11T09:00:00+00:00",
+}
+OUTPUT_REJECTED = {**OUTPUT_APPROVED, "decision": "rejected", "boolean": False, "comment": None}
 
 
 def _python_node(name: str, code: str, output: str, input_map: dict | None = None) -> dict:
@@ -282,7 +297,7 @@ async def test_resume_continues_on_the_approved_route_with_the_same_state(
     assert variables["prepared"] == 8
     assert variables["paid"] == 70
     assert "told" not in variables
-    assert variables["approval"] == DECISION_APPROVED
+    assert variables["approval"] == OUTPUT_APPROVED
     after_resume = _messages(redis_service)
     decided = [
         message["message_data"]
@@ -310,16 +325,22 @@ async def test_resume_continues_on_the_approved_route_with_the_same_state(
 
 
 @pytest.mark.parametrize(
-    ("flow", "decision", "expected_variable"),
+    ("flow", "decision", "expected_output", "expected_variable"),
     [
-        pytest.param(_refund_flow(), DECISION_REJECTED, "told", id="rejected-runs-its-route"),
         pytest.param(
-            _refund_flow(approved=None), DECISION_APPROVED, None, id="empty-route-ends-the-flow"
+            _refund_flow(), DECISION_REJECTED, OUTPUT_REJECTED, "told", id="rejected-runs-its-route"
+        ),
+        pytest.param(
+            _refund_flow(approved=None),
+            DECISION_APPROVED,
+            OUTPUT_APPROVED,
+            None,
+            id="empty-route-ends-the-flow",
         ),
     ],
 )
 async def test_the_outcome_picks_the_route_and_an_empty_route_ends_the_session(
-    make_service, redis_service, flow, decision, expected_variable
+    make_service, redis_service, flow, decision, expected_output, expected_variable
 ):
     posted = await _paused(make_service, redis_service, flow)
     redis_service.aupdate_session_status.reset_mock()
@@ -329,64 +350,41 @@ async def test_the_outcome_picks_the_route_and_an_empty_route_ends_the_session(
     assert _statuses(redis_service)[-1]["status"] == "end"
     variables = _final_variables(redis_service)
     assert "paid" not in variables
-    # The output variable holds the whole decision, `answer` included: false for a rejection.
-    assert variables["approval"] == decision
+    # A rejection is `boolean` false, never an empty `choices` or `text`.
+    assert variables["approval"] == expected_output
     if expected_variable is not None:
         assert expected_variable in variables
 
 
-DECISION_ANSWERED = {
-    **DECISION_APPROVED,
-    "decision": "answered",
-    "answer": ["Refund in full", "Store credit"],
-    "comment": None,
-}
+def _answered(answer) -> dict:
+    """The decision Django sends when a member answers a Choices or Text form with `answer`."""
+    return {**DECISION_APPROVED, "decision": "answered", "answer": answer, "comment": None}
 
 
-def _choices_flow(answered: str | None) -> dict:
-    """Prepare -> Refund approval (Choices, several answers) -> Answered: Pay out."""
+def _answered_output(choices: list[str] | None = None, text: str | None = None) -> dict:
+    return {
+        **OUTPUT_APPROVED,
+        "decision": "answered",
+        "boolean": None,
+        "choices": choices,
+        "text": text,
+        "comment": None,
+    }
+
+
+def _choices_flow(answered: str | None, allow_multiple: bool = True) -> dict:
+    """Prepare -> Refund approval (Choices) -> Answered: `answered`."""
     flow = _refund_flow()
     flow["human_approval_node_list"] = [
         {
             **_human_node(approved=None, rejected=None),
             "response_type": "choices",
             "choices": ["Refund in full", "Partial refund", "Store credit"],
-            "allow_multiple_choices": True,
+            "allow_multiple_choices": allow_multiple,
             "answered_next_node": answered,
         }
     ]
     return flow
-
-
-@pytest.mark.parametrize(
-    ("answered", "expected_paid"),
-    [
-        pytest.param("Pay out", 70, id="answered-runs-its-route"),
-        pytest.param(None, None, id="empty-answered-route-ends-the-flow"),
-    ],
-)
-async def test_an_answer_follows_the_answered_route_with_the_answer_in_the_output(
-    make_service, redis_service, answered, expected_paid
-):
-    flow = _choices_flow(answered)
-    posted = await _paused(make_service, redis_service, flow)
-    redis_service.aupdate_session_status.reset_mock()
-
-    await _run(
-        await make_service(Django()), _session(flow, resume=_resume(posted, DECISION_ANSWERED))
-    )
-
-    assert _statuses(redis_service)[-1]["status"] == "end"
-    variables = _final_variables(redis_service)
-    assert variables["approval"] == DECISION_ANSWERED
-    assert variables.get("paid") == expected_paid
-    assert "told" not in variables
-
-
-def _without_approvers(flow: dict) -> dict:
-    """`flow` with its Human approval node marked as having no active approver."""
-    (human_node,) = flow["human_approval_node_list"]
-    return {**flow, "human_approval_node_list": [{**human_node, "has_approvers": False}]}
 
 
 def _text_flow(answered: str | None) -> dict:
@@ -398,18 +396,70 @@ def _text_flow(answered: str | None) -> dict:
 
 
 @pytest.mark.parametrize(
-    ("flow", "expected_paid"),
+    ("flow", "decision", "expected_output", "expected_paid"),
     [
-        pytest.param(_refund_flow(), 70, id="boolean-takes-the-approved-route"),
-        pytest.param(_refund_flow(approved=None), None, id="boolean-empty-approved-route-ends"),
-        pytest.param(_choices_flow("Pay out"), 70, id="choices-takes-the-answered-route"),
-        pytest.param(_choices_flow(None), None, id="choices-empty-answered-route-ends"),
-        pytest.param(_text_flow("Pay out"), 70, id="text-takes-the-answered-route"),
-        pytest.param(_text_flow(None), None, id="text-empty-answered-route-ends"),
+        pytest.param(
+            _choices_flow("Pay out"),
+            _answered(["Refund in full", "Store credit"]),
+            _answered_output(choices=["Refund in full", "Store credit"]),
+            70,
+            id="several-choices-run-the-answered-route",
+        ),
+        # One allowed answer is still a list, so flows read `choices` the same way.
+        pytest.param(
+            _choices_flow(None, allow_multiple=False),
+            _answered(["Partial refund"]),
+            _answered_output(choices=["Partial refund"]),
+            None,
+            id="one-choice-empty-answered-route-ends-the-flow",
+        ),
+        pytest.param(
+            _text_flow("Pay out"),
+            _answered("Refund it today"),
+            _answered_output(text="Refund it today"),
+            70,
+            id="text-runs-the-answered-route",
+        ),
+    ],
+)
+async def test_an_answer_follows_the_answered_route_with_the_answer_in_the_output(
+    make_service, redis_service, flow, decision, expected_output, expected_paid
+):
+    posted = await _paused(make_service, redis_service, flow)
+    redis_service.aupdate_session_status.reset_mock()
+
+    await _run(await make_service(Django()), _session(flow, resume=_resume(posted, decision)))
+
+    assert _statuses(redis_service)[-1]["status"] == "end"
+    variables = _final_variables(redis_service)
+    assert variables["approval"] == expected_output
+    assert variables.get("paid") == expected_paid
+    assert "told" not in variables
+
+
+def _without_approvers(flow: dict) -> dict:
+    """`flow` with its Human approval node marked as having no active approver."""
+    (human_node,) = flow["human_approval_node_list"]
+    return {**flow, "human_approval_node_list": [{**human_node, "has_approvers": False}]}
+
+
+@pytest.mark.parametrize(
+    ("flow", "expected_decision", "expected_paid"),
+    [
+        pytest.param(_refund_flow(), "approved", 70, id="boolean-takes-the-approved-route"),
+        pytest.param(
+            _refund_flow(approved=None), "approved", None, id="boolean-empty-approved-route-ends"
+        ),
+        pytest.param(
+            _choices_flow("Pay out"), "answered", 70, id="choices-takes-the-answered-route"
+        ),
+        pytest.param(_choices_flow(None), "answered", None, id="choices-empty-answered-route-ends"),
+        pytest.param(_text_flow("Pay out"), "answered", 70, id="text-takes-the-answered-route"),
+        pytest.param(_text_flow(None), "answered", None, id="text-empty-answered-route-ends"),
     ],
 )
 async def test_a_node_without_approvers_runs_past_without_pausing(
-    make_service, redis_service, flow, expected_paid
+    make_service, redis_service, flow, expected_decision, expected_paid
 ):
     django = Django()
 
@@ -419,7 +469,18 @@ async def test_a_node_without_approvers_runs_past_without_pausing(
     assert "approval_requested" not in _types(_messages(redis_service))
     assert _statuses(redis_service)[-1]["status"] == "end"
     variables = _final_variables(redis_service)
-    assert variables["approval"] is None
+    # Nobody answered, so no answer key holds a value; the system made the decision.
+    assert variables["approval"] == {
+        "decision": expected_decision,
+        "boolean": None,
+        "choices": None,
+        "text": None,
+        "comment": None,
+        "decided_by": {"kind": "system", "user_id": None},
+        "decided_by_display": "System",
+        "decided_at": ANY,
+    }
+    assert datetime.fromisoformat(variables["approval"]["decided_at"]).utcoffset() is not None
     assert variables.get("paid") == expected_paid
     assert "told" not in variables
 
@@ -439,7 +500,7 @@ async def test_a_paused_node_whose_approvers_left_still_follows_the_decision(
 
     assert _statuses(redis_service)[-1]["status"] == "end"
     variables = _final_variables(redis_service)
-    assert variables["approval"] == DECISION_REJECTED
+    assert variables["approval"] == OUTPUT_REJECTED
     assert variables["told"] == "sorry"
     assert "paid" not in variables
 
@@ -462,6 +523,16 @@ async def test_the_approval_request_message_carries_only_the_message(make_servic
 DECISION_TIMEOUT = {
     "decision": "timeout",
     "answer": None,
+    "comment": None,
+    "decided_by": {"kind": "system", "user_id": None},
+    "decided_by_display": "Timeout",
+    "decided_at": "2026-12-11T10:00:00+00:00",
+}
+OUTPUT_TIMEOUT = {
+    "decision": "timeout",
+    "boolean": None,
+    "choices": None,
+    "text": None,
     "comment": None,
     "decided_by": {"kind": "system", "user_id": None},
     "decided_by_display": "Timeout",
@@ -498,7 +569,8 @@ async def test_a_timeout_follows_the_timeout_route(
 
     assert _statuses(redis_service)[-1]["status"] == "end"
     variables = _final_variables(redis_service)
-    assert variables["approval"] == DECISION_TIMEOUT
+    # A timeout on a Boolean form is not a rejection: `boolean` stays null, not false.
+    assert variables["approval"] == OUTPUT_TIMEOUT
     assert variables.get("told") == expected_told
     assert "paid" not in variables
 

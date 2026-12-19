@@ -20,12 +20,12 @@ class DecidedBy(BaseModel):
 
 
 class Decision(BaseModel):
-    """The outcome of an approval request, and the value the node writes to its output variable.
+    """The outcome of an approval request, as Django resumes the paused node with it.
 
     `answer` follows the node's form: `True` for approved and `False` for rejected, the
-    chosen option (a list in the options' order when several are allowed) or the text for
-    `answered`, None for a timeout. `decided_by_display` is filled by Django, so crew can
-    write its `approval_decided` message without looking anything up.
+    chosen options as a list in the options' order (one item when one answer is allowed)
+    or the text for `answered`, None for a timeout. `decided_by_display` is filled by
+    Django, so crew can write its `approval_decided` message without looking anything up.
     """
 
     decision: Literal["approved", "rejected", "answered", "timeout"]

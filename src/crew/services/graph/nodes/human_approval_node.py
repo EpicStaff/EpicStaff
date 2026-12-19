@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Any
 
 from langgraph.types import StreamWriter, interrupt
@@ -7,7 +8,7 @@ from services.graph.events import StopEvent
 from services.graph.exceptions import RefusedTemplatePlaceholderError
 from services.graph.nodes.base_node import BaseNode
 from src.shared.flow_templates import RefusedPlaceholderError, render_template
-from src.shared.models import Decision, HumanApprovalNodeData
+from src.shared.models import DecidedBy, Decision, HumanApprovalNodeData
 
 
 class PendingResume:
@@ -35,10 +36,10 @@ class HumanApprovalNode(BaseNode):
 
     The first run sends `approval_requested` and calls LangGraph `interrupt()`; crew then
     hands the checkpoint to Django. On resume LangGraph runs the node again and
-    `interrupt()` returns the `Decision`, which becomes the node's output.
+    `interrupt()` returns the `Decision`, which becomes the node's output (see `_output`).
 
-    A node without approvers does not pause: it outputs None and takes the Approved route,
-    or the Answered route of a Choices or Text form.
+    A node without approvers does not pause: it outputs a system decision with no answer
+    and takes the Approved route, or the Answered route of a Choices or Text form.
     """
 
     TYPE = "HUMAN_APPROVAL"
@@ -67,8 +68,7 @@ class HumanApprovalNode(BaseNode):
     async def execute(self, state: State, writer: StreamWriter, execution_order: int, input_: Any):
         # The paused node still takes its decision when its approvers were removed meanwhile.
         if not self.node_data.has_approvers and not self.pending_resume.pending:
-            self._pass_without_approvers(state)
-            return None
+            return self._pass_without_approvers(state)
         message = self._render_message(input_)
         if not self.pending_resume.take():
             self.custom_session_message_writer.add_approval_requested_message(
@@ -95,16 +95,35 @@ class HumanApprovalNode(BaseNode):
             node_type=self.TYPE,
         )
         self._set_next_node(state, decision.decision)
-        # Flow variables hold JSON values only; `decided_at` keeps its UTC offset form.
-        return {
-            **decision.model_dump(mode="json"),
-            "decided_at": decision.decided_at.isoformat(),
-        }
+        return self._output(decision)
 
-    def _pass_without_approvers(self, state: State) -> None:
+    def _pass_without_approvers(self, state: State) -> dict:
         logger.info("Human approval node {} has no approvers; not pausing", self.node_name)
         outcome = "approved" if self.node_data.response_type == "boolean" else "answered"
         self._set_next_node(state, outcome)
+        return self._output(
+            Decision(
+                decision=outcome,
+                decided_by=DecidedBy(kind="system"),
+                decided_by_display="System",
+                decided_at=datetime.now(UTC),
+            )
+        )
+
+    def _output(self, decision: Decision) -> dict:
+        """Map the decision to the node's output, with no polymorphic `answer`.
+
+        `boolean`, `choices` and `text` are always there; only the key of the node's form
+        holds the answer, so a timeout or a skip leaves all three None.
+        """
+        answers = {"boolean": None, "choices": None, "text": None}
+        answers[self.node_data.response_type] = decision.answer
+        # Flow variables hold JSON values only; `decided_at` keeps its UTC offset form.
+        return {
+            **decision.model_dump(mode="json", exclude={"answer"}),
+            **answers,
+            "decided_at": decision.decided_at.isoformat(),
+        }
 
     def _set_next_node(self, state: State, outcome: str) -> None:
         """Store the outcome's route as a runtime node name for the edge; None ends the flow."""
