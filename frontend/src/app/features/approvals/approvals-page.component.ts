@@ -91,7 +91,7 @@ const CLOSED_STATUS_FILTERS: Record<ClosedStatusFilter, string> = {
 
 const DEFAULT_ORDERS: Record<ApprovalListStatus, ApprovalListOrder> = { pending: 'oldest', decided: 'newest' };
 
-/** The approval requests the user is a listed approver of: decide the pending ones, look back at the closed ones. */
+/** The approval requests the user is a listed approver of: decide the waiting ones, look back at the closed ones. */
 @Component({
     selector: 'app-approvals-page',
     imports: [
@@ -146,7 +146,7 @@ export class ApprovalsPageComponent implements OnInit {
     protected readonly now = tickingNow(TIME_LEFT_TICK_MS);
 
     protected readonly tabs: ApprovalTab[] = [
-        { status: 'pending', label: 'Pending' },
+        { status: 'pending', label: 'Waiting' },
         { status: 'decided', label: 'Closed' },
     ];
     protected readonly responseTypeItems = toSelectItems(RESPONSE_TYPE_FILTERS);
@@ -345,7 +345,7 @@ export class ApprovalsPageComponent implements OnInit {
         this.load();
     }
 
-    /** Another approver (or the deadline, or a stop) got there first: say who, and take the row off the Pending tab. */
+    /** Another approver (or the deadline, or a stop) got there first: say who, and take the row off the Waiting tab. */
     private handleDecideError(request: ApprovalRequest, error: unknown): void {
         if (extractErrorCode(error) !== ALREADY_DECIDED) {
             this.toast.error(extractServerMessage(error) ?? `Couldn't save the decision. ${httpFailureReason(error)}`);
@@ -365,7 +365,7 @@ export class ApprovalsPageComponent implements OnInit {
         this.removeRequest(request);
     }
 
-    /** The request left Pending for Closed: the counts follow it, as the next read would show them. */
+    /** The request left Waiting for Closed: the counts follow it, as the next read would show them. */
     private removeRequest(request: ApprovalRequest): void {
         this.decidedCount++;
         this.draftIds.delete(request.id);

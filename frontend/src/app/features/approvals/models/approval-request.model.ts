@@ -9,7 +9,7 @@ export type ApprovalListStatus = 'pending' | 'decided';
 /** A status of the Closed tab: every status except `pending`. */
 export type ApprovalClosedStatus = Exclude<ApprovalRequestStatus, 'pending'>;
 
-/** The order of a list, by when the request came (Pending) or was decided (Closed). */
+/** The order of a list, by when the request came (Waiting) or was decided (Closed). */
 export type ApprovalListOrder = 'oldest' | 'newest';
 
 /** What an approver can decide on a Boolean request. */
@@ -58,7 +58,7 @@ export interface ApprovalListQuery {
     /** Matches the flow name, the node name and the question; empty for all. */
     search: string;
     responseType: ApprovalResponseType | null;
-    /** Closed tab only; ignored on Pending. */
+    /** Closed tab only; ignored on Waiting. */
     closedStatus: ApprovalClosedStatus | null;
     order: ApprovalListOrder;
     limit: number;

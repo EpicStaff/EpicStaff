@@ -111,7 +111,7 @@
                         icon="inbox"
                         size="3rem"
                     />
-                    <p class="empty-state__title text-h4">No pending requests</p>
+                    <p class="empty-state__title text-h4">No requests waiting</p>
                     <p class="empty-state__text text-body">Requests that wait for your decision show up here.</p>
                 } @else {
                     <app-svg-icon
@@ -136,7 +136,7 @@
                             />
                             <h2 class="flow-group__name text-body-medium">{{ group.name }}</h2>
                             <span class="flow-group__count text-body-small"
-                                >{{ group.count }} {{ activeTab() === 'pending' ? 'pending' : 'closed' }}</span
+                                >{{ group.count }} {{ activeTab() === 'pending' ? 'waiting' : 'closed' }}</span
                             >
                         </div>
                         @if (group.canOpenFlow) {

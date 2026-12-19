@@ -35,7 +35,7 @@ export const APPROVAL_OUTCOMES: Record<ApprovalClosedStatus, ApprovalOutcome> = 
     approved: { tone: 'approved', label: 'Approved' },
     answered: { tone: 'answered', label: 'Answered' },
     rejected: { tone: 'rejected', label: 'Rejected' },
-    timed_out: { tone: 'expired', label: 'Expired' },
+    timed_out: { tone: 'timed-out', label: 'Timed out' },
     cancelled: { tone: 'stopped', label: 'Stopped' },
 };
 
@@ -82,7 +82,7 @@ export class ApprovalRequestRowComponent {
         if (request.response_type === 'choices' && request.allow_multiple_choices) return 'Choose one or more';
         return FORM_LABELS[request.response_type];
     });
-    /** Pending only; empty when the request waits forever. */
+    /** Waiting only; empty when the request waits forever. */
     protected readonly timeLeft = computed(() => {
         const request = this.request();
         if (request.status !== 'pending' || !request.expires_at) return '';

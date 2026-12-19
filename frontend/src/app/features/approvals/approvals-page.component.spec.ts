@@ -124,7 +124,7 @@ describe('ApprovalsPageComponent', () => {
     let toast: Record<'success' | 'error' | 'warning' | 'info' | 'show', ReturnType<typeof vi.fn>>;
     let fixture: ComponentFixture<ApprovalsPageComponent>;
 
-    /** Answers every waiting list read: the Pending tab gets `open`, the Closed tab `decided`. */
+    /** Answers every waiting list read: the Waiting tab gets `open`, the Closed tab `decided`. */
     function serveLists(open: ListRow[], decided: ListRow[]): void {
         for (const read of httpMock.match(isListRead)) {
             read.flush(page(read.request.params.get('status') === 'decided' ? decided : open));
@@ -149,7 +149,7 @@ describe('ApprovalsPageComponent', () => {
     }
 
     /** The tab whose label starts with `label`; its text also carries its count. */
-    function tab(label: 'Pending' | 'Closed'): HTMLElement {
+    function tab(label: 'Waiting' | 'Closed'): HTMLElement {
         const found = Array.from(element().querySelectorAll<HTMLElement>('.tab-btn')).find((candidate) =>
             candidate.textContent?.trim().startsWith(label)
         );
@@ -157,7 +157,7 @@ describe('ApprovalsPageComponent', () => {
         return found!;
     }
 
-    function tabCount(label: 'Pending' | 'Closed'): number {
+    function tabCount(label: 'Waiting' | 'Closed'): number {
         return Number(tab(label).textContent!.replace(/\D/g, ''));
     }
 
@@ -173,11 +173,11 @@ describe('ApprovalsPageComponent', () => {
         fixture.detectChanges();
     }
 
-    /** Reloads the Pending tab so it shows `rows`. */
+    /** Reloads the Waiting tab so it shows `rows`. */
     function showOpenRows(rows: ListRow[]): void {
         click(tab('Closed'));
         serveLists([], []);
-        click(tab('Pending'));
+        click(tab('Waiting'));
         serveLists(rows, []);
     }
 
@@ -391,7 +391,7 @@ describe('ApprovalsPageComponent', () => {
         });
         click(tab('Closed'));
         serveLists([], []);
-        click(tab('Pending'));
+        click(tab('Waiting'));
         httpMock.expectOne(isListRead).flush(
             page([row(1, onboarding), row(2, refunds), row(3, onboarding), row(4, refunds)], {
                 count: 40,
@@ -411,10 +411,10 @@ describe('ApprovalsPageComponent', () => {
         ]);
     });
 
-    it('takes a decided request out of the Pending count and its flow total, and adds it to Closed', () => {
+    it('takes a decided request out of the Waiting count and its flow total, and adds it to Closed', () => {
         click(tab('Closed'));
         serveLists([], []);
-        click(tab('Pending'));
+        click(tab('Waiting'));
         httpMock.expectOne(isListRead).flush(
             page([OPEN_ROW, { ...OPEN_ROW, id: 32 }], {
                 count: 9,
@@ -428,7 +428,7 @@ describe('ApprovalsPageComponent', () => {
         httpMock.expectOne(isDecide).flush({ ...OPEN_ROW, status: 'approved' });
         fixture.detectChanges();
 
-        expect(tabCount('Pending')).toBe(8);
+        expect(tabCount('Waiting')).toBe(8);
         expect(tabCount('Closed')).toBe(5);
         expect(parseInt(element().querySelector('.flow-group__count')!.textContent!, 10)).toBe(8);
         httpMock.expectNone(isListRead);
@@ -483,11 +483,11 @@ describe('ApprovalsPageComponent', () => {
             fixture.detectChanges();
         }
 
-        /** Page 2 of the Pending tab, its read answered. */
+        /** Page 2 of the Waiting tab, its read answered. */
         function pendingPageTwo(): void {
             click(tab('Closed'));
             serveLists([], []);
-            click(tab('Pending'));
+            click(tab('Waiting'));
             toPageTwo();
         }
 
@@ -521,7 +521,7 @@ describe('ApprovalsPageComponent', () => {
                 expected: { ...PENDING_DEFAULTS, response_type: 'text' },
             },
             {
-                change: 'sort on Pending',
+                change: 'sort on Waiting',
                 act: () => {
                     pendingPageTwo();
                     click(byTestId('approvals-sort'));
@@ -561,13 +561,13 @@ describe('ApprovalsPageComponent', () => {
                 expected: { ...CLOSED_DEFAULTS, decided_status: 'approved' },
             },
             {
-                change: 'back to Pending with a Closed status filter set',
+                change: 'back to Waiting with a Closed status filter set',
                 act: () => {
                     click(tab('Closed'));
                     serveLists([], []);
                     pick('approvals-status-filter', 'Approved');
                     toPageTwo();
-                    click(tab('Pending'));
+                    click(tab('Waiting'));
                 },
                 expected: PENDING_DEFAULTS,
             },
@@ -581,7 +581,7 @@ describe('ApprovalsPageComponent', () => {
         it('goes back to page 1 and reads it again once the last open row of page 2 is decided', () => {
             click(tab('Closed'));
             serveLists([], []);
-            click(tab('Pending'));
+            click(tab('Waiting'));
             const firstPage = Array.from({ length: DEFAULT_PAGE_SIZE }, (_, index) => ({
                 ...OPEN_ROW,
                 id: 100 + index,
@@ -786,7 +786,7 @@ describe('ApprovalsPageComponent', () => {
                 const row = (id: number) => ({ ...OPEN_ROW, id, message: `Request ${id}` });
                 click(tab('Closed'));
                 serveLists([], []);
-                click(tab('Pending'));
+                click(tab('Waiting'));
                 const fullPage = Array.from({ length: DEFAULT_PAGE_SIZE }, (_, index) => row(100 + index));
                 httpMock.expectOne(isListRead).flush(page(fullPage, { count: 2 * DEFAULT_PAGE_SIZE + 1 }));
                 fixture.detectChanges();

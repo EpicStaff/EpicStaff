@@ -278,7 +278,9 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         document
             .querySelectorAll<HTMLElement>('[data-test^="checklist-dropdown-"]')
             .forEach((control) => control.click());
-        const message = fixture.nativeElement.querySelector('app-textarea textarea') as HTMLTextAreaElement;
+        const message = fixture.nativeElement.querySelector(
+            'app-variable-highlight-textarea textarea'
+        ) as HTMLTextAreaElement;
         message.value = 'Approve the refund of 50 EUR?';
         message.dispatchEvent(new Event('input'));
         fixture.detectChanges();
@@ -304,7 +306,9 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
     // The flow save checks approvers and message; the panel never holds the node back.
     it('saves the node with no approvers and an empty message', () => {
         const panel = open(loadedHumanNode());
-        const message = fixture.nativeElement.querySelector('app-textarea textarea') as HTMLTextAreaElement;
+        const message = fixture.nativeElement.querySelector(
+            'app-variable-highlight-textarea textarea'
+        ) as HTMLTextAreaElement;
         message.value = '';
         message.dispatchEvent(new Event('input'));
         fixture.detectChanges();

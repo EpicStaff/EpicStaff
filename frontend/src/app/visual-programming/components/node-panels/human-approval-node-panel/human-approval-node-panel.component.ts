@@ -12,7 +12,6 @@ import {
     SelectComponent,
     SelectItem,
     StringListComponent,
-    TextareaComponent,
     TooltipComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
@@ -43,6 +42,8 @@ import { fieldChangeFor, mapFieldRowChanges, showsFieldMarks } from '../../../ut
 import { DiffFieldMarkChange, DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { InputMapComponent } from '../../input-map/input-map.component';
 import { inputMapFromRows } from '../../input-map/input-map-rows';
+import { getInputMapKeys } from '../node-panel-form.utils';
+import { VariableHighlightTextareaComponent } from '../shared/variable-highlight-textarea/variable-highlight-textarea.component';
 
 /** The backend's limit for the message. */
 const MESSAGE_MAX_LENGTH = 5000;
@@ -104,13 +105,13 @@ let nextPanelId = 0;
         ChecklistDropdownComponent,
         CustomInputComponent,
         HintMessageComponent,
-        TextareaComponent,
         TooltipComponent,
         ValidationErrorsComponent,
         StringListComponent,
         CheckboxComponent,
         InputMapComponent,
         DiffFieldMarkComponent,
+        VariableHighlightTextareaComponent,
     ],
     templateUrl: './human-approval-node-panel.component.html',
     styleUrls: ['./human-approval-node-panel.component.scss'],
@@ -188,6 +189,18 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
             ),
             version: timeoutText(data.timeout_enabled, data.timeout_seconds),
         };
+    });
+    /** The `{placeholders}` the message may use: the runtime fills them from the input map. */
+    protected readonly inputMapKeys = computed<string[]>(() => {
+        this.dirtyCheckTick();
+        if (!this.form) return [];
+        return getInputMapKeys(this.inputMapPairs);
+    });
+    protected readonly messageInvalid = computed<boolean>(() => {
+        this.dirtyCheckTick();
+        const control = this.form?.get('message');
+        // `dirty`, not only `touched`: a blur emits no value change, so the tick would miss it.
+        return !!control && control.invalid && (control.dirty || control.touched);
     });
     /** The Timeout as text, for the read-only panel. */
     protected readonly timeoutReadonlyText = computed(() =>

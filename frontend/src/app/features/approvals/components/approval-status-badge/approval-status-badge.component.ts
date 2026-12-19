@@ -1,8 +1,8 @@
 import { Component, computed, input } from '@angular/core';
 import { AppSvgIconComponent } from '@shared/components';
 
-/** The look of a badge: one per closed status, and `waiting` for the time left on a pending request. */
-export type ApprovalBadgeTone = 'waiting' | 'approved' | 'answered' | 'rejected' | 'expired' | 'stopped';
+/** The look of a badge: one per closed status, and `waiting` for the time left on a waiting request. */
+export type ApprovalBadgeTone = 'waiting' | 'approved' | 'answered' | 'rejected' | 'timed-out' | 'stopped';
 
 /** The sprite icon of each tone, and its size in the 20px icon box; `stopped` draws a filled square instead. */
 const BADGE_ICONS: Record<Exclude<ApprovalBadgeTone, 'stopped'>, { icon: string; size: string }> = {
@@ -11,7 +11,7 @@ const BADGE_ICONS: Record<Exclude<ApprovalBadgeTone, 'stopped'>, { icon: string;
     approved: { icon: 'check', size: '20px' },
     answered: { icon: 'check', size: '20px' },
     rejected: { icon: 'x', size: '20px' },
-    expired: { icon: 'history', size: '18px' },
+    'timed-out': { icon: 'history', size: '18px' },
 };
 
 /** The status of an approval request: an icon and a short label on a tint of the same colour. */
