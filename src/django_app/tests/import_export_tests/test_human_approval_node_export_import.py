@@ -2,13 +2,15 @@
 to the members of the importing organization, and its routes to the imported nodes.
 
 Approvers decide how the flow runs, so bringing a node with approvers in by a flow import
-or a paste (partial import) needs FLOWS:USE as well as the import's own permission.
+or a paste (partial import) needs FLOWS:USE and MEMBERSHIPS:READ as well as the import's own
+permission.
 An import that would replace a flow whose sessions wait for approval is refused.
 """
 
 import io
 import json
 import os
+from types import SimpleNamespace
 
 import pytest
 from django.urls import reverse
@@ -135,9 +137,10 @@ def test_import_keeps_the_choices_form_and_points_answered_at_the_imported_node(
     assert imported_pay_out != pay_out.id
 
 
-# --- Bringing approvers in needs FLOWS:USE --------------------------------------------------
+# --- Bringing approvers in needs FLOWS:USE and MEMBERSHIPS:READ ---------------------------
 
 APPROVERS_DENIED_CODE = "approvers_need_run_permission"
+APPROVERS_NEED_MEMBER_VIEW_CODE = "approvers_need_member_view_permission"
 FLOWS_EDITOR = Permission.CREATE | Permission.READ | Permission.UPDATE
 
 
@@ -196,14 +199,43 @@ def _partial_import(client, target: Graph, export_data: dict):
     )
 
 
-def _import_the_flow(source, node, target):
-    export_data = _export(source)
+NON_MEMBER_EMAIL = "stranger@elsewhere.example"
+
+
+def _with_approver_emails(export_data: dict, emails: list[str] | None) -> dict:
+    """`export_data` with every Human approval node listing `emails`; None keeps the file."""
+    if emails is not None:
+        node_entries = [
+            *export_data.get(EntityType.HUMAN_APPROVAL_NODE, []),
+            *(
+                entry
+                for flow in export_data.get(EntityType.GRAPH, [])
+                for entry in flow.get("nodes", [])
+                if entry.get("node_type") == EntityType.HUMAN_APPROVAL_NODE
+            ),
+        ]
+        assert node_entries
+        for entry in node_entries:
+            entry["approver_member_emails"] = emails
+    return export_data
+
+
+def _import_the_flow(source, node, target, approver_emails=None):
+    export_data = _with_approver_emails(_export(source), approver_emails)
     return lambda client: _import(client, export_data)
 
 
-def _paste_the_node(source, node, target):
-    export_data = _partial_export(source, node)
+def _paste_the_node(source, node, target, approver_emails=None):
+    export_data = _with_approver_emails(_partial_export(source, node), approver_emails)
     return lambda client: _partial_import(client, target, export_data)
+
+
+# The refusal must not depend on whether an email is a member: if it did, the answer
+# would tell a caller who may not view members which emails belong to one.
+APPROVER_EMAILS_IN_THE_FILE = [
+    pytest.param(None, id="member-email"),
+    pytest.param([NON_MEMBER_EMAIL], id="non-member-email"),
+]
 
 
 def _row_counts() -> dict:
@@ -215,6 +247,21 @@ def _row_counts() -> dict:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
+    ("grants", "denied_code"),
+    [
+        pytest.param(
+            {ResourceType.FLOWS: FLOWS_EDITOR, ResourceType.MEMBERSHIPS: Permission.READ},
+            APPROVERS_DENIED_CODE,
+            id="without-flows-use",
+        ),
+        pytest.param(
+            {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE},
+            APPROVERS_NEED_MEMBER_VIEW_CODE,
+            id="without-member-view",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
     "prepare",
     [
         # A new flow made by an import counts every node with approvers as a change.
@@ -222,26 +269,88 @@ def _row_counts() -> dict:
         pytest.param(_paste_the_node, id="paste"),
     ],
 )
-def test_bringing_in_a_node_with_approvers_without_flows_use_is_refused_and_writes_nothing(
-    acme, source_with_approvers, paste_target, custom_role_member, prepare
+@pytest.mark.parametrize("approver_emails", APPROVER_EMAILS_IN_THE_FILE)
+def test_bringing_in_a_node_with_approvers_without_flows_use_or_member_view_is_refused(
+    acme,
+    source_with_approvers,
+    paste_target,
+    custom_role_member,
+    prepare,
+    grants,
+    denied_code,
+    approver_emails,
 ):
-    send = prepare(*source_with_approvers, paste_target)
-    importer_without_use = custom_role_member(
-        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "approver-importer-no-use"
-    )
+    send = prepare(*source_with_approvers, paste_target, approver_emails)
+    importer_without_access = custom_role_member(acme, grants, "approver-importer-without-access")
     before = _row_counts()
 
-    response = send(org_client(importer_without_use, acme))
+    response = send(org_client(importer_without_access, acme))
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
+    assert response.data["errors"][0]["code"] == denied_code
+    assert _row_counts() == before
+
+
+def _archive_of(export_data: dict) -> bytes:
+    path = ArchiveExportFormatStrategy().render_to_file(SimpleNamespace(data=export_data))
+    try:
+        with open(path, "rb") as archive:
+            return archive.read()
+    finally:
+        os.unlink(path)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "grants",
+    [
+        pytest.param(
+            {ResourceType.FLOWS: FLOWS_EDITOR, ResourceType.MEMBERSHIPS: Permission.READ},
+            id="without-flows-use",
+        ),
+        pytest.param({ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE}, id="without-member-view"),
+    ],
+)
+@pytest.mark.parametrize("approver_emails", APPROVER_EMAILS_IN_THE_FILE)
+def test_an_import_job_with_approvers_without_flows_use_or_member_view_fails_and_writes_nothing(
+    acme, source_with_approvers, custom_role_member, grants, approver_emails
+):
+    # A job reports every 403 as `permission_denied`.
+    source, _node = source_with_approvers
+    archive = _archive_of(_with_approver_emails(_export(source), approver_emails))
+    importer_without_access = custom_role_member(acme, grants, "approver-job-without-access")
+    store = TransferArchiveStore(backend=FakeStorageBackend())
+    job = TransferJob.objects.create(
+        org=acme,
+        created_by=importer_without_access,
+        kind=TransferJob.Kind.IMPORT,
+        main_entity=TransferJob.MainEntity.FLOW,
+        request={"settings": {}},
+    )
+    job.archive_key = store.upload_file(job.id, IMPORT_ARCHIVE_NAME, io.BytesIO(archive))
+    job.save(update_fields=["archive_key"])
+    before = _row_counts()
+
+    TransferJobRunner(store=store).run(job.id)
+
+    job.refresh_from_db()
+    assert (job.status, (job.error or {}).get("code")) == (
+        TransferJob.Status.FAILED,
+        "permission_denied",
+    )
     assert _row_counts() == before
 
 
 @pytest.fixture
 def importer_with_use(acme, custom_role_member):
+    """An importer allowed to bring approvers in: FLOWS:USE and MEMBERSHIPS:READ."""
     return custom_role_member(
-        acme, {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE}, "approver-importer-use"
+        acme,
+        {
+            ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE,
+            ResourceType.MEMBERSHIPS: Permission.READ,
+        },
+        "approver-importer-use",
     )
 
 
@@ -323,7 +432,9 @@ def test_replacing_a_flow_with_other_approvers_without_flows_use_is_refused_and_
 ):
     source, export_data = exported_then_approvers_changed
     importer_without_use = custom_role_member(
-        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "approver-replacer-no-use"
+        acme,
+        {ResourceType.FLOWS: FLOWS_EDITOR, ResourceType.MEMBERSHIPS: Permission.READ},
+        "approver-replacer-no-use",
     )
     source.refresh_from_db()
     save_version_before = source.save_version

@@ -31,9 +31,10 @@ class RecycleBinBulkService:
     ) -> BulkRestoreResult:
         """Restore `ids` in order, or every item of the org's bin when `ids` is None.
 
-        An item `user` may not restore (it brings trigger nodes or Human node approvers
-        back without flows:USE, or code declaring secrets without secrets:USE) is
-        reported as failed with that refusal; the others are still restored.
+        An item `user` may not restore (it brings trigger nodes back without flows:USE,
+        Human node approvers back without flows:USE and memberships:READ, or code declaring
+        secrets without secrets:USE) is reported as failed with that refusal; the others are
+        still restored.
 
         Raises:
             NotInRecycleBinError: an id isn't in this org's bin; nothing is restored.

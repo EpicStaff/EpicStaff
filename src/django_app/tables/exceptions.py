@@ -1542,6 +1542,17 @@ class ApproversNeedRunPermissionError(CustomAPIExeption):
     )
 
 
+class ApproversNeedMemberViewPermissionError(CustomAPIExeption):
+    """A write would add or change Human approval node approvers without READ on memberships.
+
+    Picking approvers means seeing who the org's members are.
+    """
+
+    status_code = 403
+    default_code = "approvers_need_member_view_permission"
+    default_detail = "Changing approvers needs permission to view members."
+
+
 class DecisionDoesNotFitFormError(CustomAPIExeption):
     """A Boolean form takes `approved` or `rejected` and no answer; the others take an answer."""
 

@@ -6,6 +6,8 @@ from rbac.authorship import record_last_edit
 
 from tables.graph_versioning.manager import GraphVersioningManager
 from tables.import_export.constants import IMPORT_VERSION
+from tables.import_export.enums import NodeType
+from tables.import_export.serializers.human_approval_node import APPROVER_MEMBER_EMAILS_FIELD
 from tables.models import (
     Graph,
     GraphVersion,
@@ -36,6 +38,19 @@ def _scrub_plaintext_secrets(value):
     if isinstance(value, list):
         return [_scrub_plaintext_secrets(item) for item in value]
     return value
+
+
+def _hide_approver_emails(snapshot_nodes: list[dict]) -> list[dict]:
+    return [
+        {
+            **node,
+            APPROVER_MEMBER_EMAILS_FIELD: [None]
+            * len(node.get(APPROVER_MEMBER_EMAILS_FIELD) or []),
+        }
+        if node.get("node_type") == NodeType.HUMAN_APPROVAL_NODE
+        else node
+        for node in snapshot_nodes
+    ]
 
 
 def _backup_version_name(restored_name: str) -> str:
@@ -150,7 +165,9 @@ class GraphVersioningService:
             "warnings": warnings,
         }
 
-    def preview_version(self, version: GraphVersion, user=None) -> VersionPreview:
+    def preview_version(
+        self, version: GraphVersion, user=None, *, show_approver_emails: bool = False
+    ) -> VersionPreview:
         """Return the snapshot that restoring or creating a graph from ``version`` would apply.
 
         Runs the same conversion and dependency filtering as ``restore_version`` and
@@ -173,6 +190,11 @@ class GraphVersioningService:
 
         Key-Value nodes carry the live id of the table a restore by ``user`` would bind, not
         the stored id (see ``GraphVersioningManager.bind_key_value_tables``).
+
+        Unless ``show_approver_emails`` is set, each email in a Human approval node's
+        ``approver_member_emails`` becomes ``None``: the approvers are org members, whom only
+        a caller with READ on memberships may see, but the count still shows. The stored
+        snapshot keeps the emails for the restore.
 
         Returns:
             ``snapshot``: the filtered snapshot, with the version's original node ids.
@@ -198,6 +220,8 @@ class GraphVersioningService:
                 prepared.filtered_snapshot["nodes"], version.graph.org_id, user
             ),
         }
+        if not show_approver_emails:
+            snapshot["nodes"] = _hide_approver_emails(snapshot["nodes"])
         if "metadata" in snapshot:
             snapshot = {**snapshot, "metadata": _scrub_plaintext_secrets(snapshot["metadata"])}
         recorded_authorship = snapshot.pop("node_authorship", None)

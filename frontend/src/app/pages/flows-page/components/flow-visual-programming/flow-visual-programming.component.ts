@@ -777,8 +777,8 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
     /**
      * Unpacking creates the subflow's nodes in this flow, and a new Human approval node brings in approvers, which
-     * needs Flows:Use, so for a user without it a subflow with Human approval nodes is refused as a whole. Returns
-     * true when it refused, after telling the user why.
+     * needs Flows:Use and Members:Read, so for a user without either a subflow with Human approval nodes is refused as
+     * a whole. Returns true when it refused, after telling the user which permission is missing.
      */
     private refuseUnpackOfHumanApprovalNodes(subflowFlowModel: FlowModel): boolean {
         if (
@@ -787,7 +787,11 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         ) {
             return false;
         }
-        this.usePermissionRefusal.showApproversRefusal('unpack');
+        if (this.flowReadOnly.approversMissingPermission() === 'members-read') {
+            this.usePermissionRefusal.showApproversMemberViewRefusal('unpack');
+        } else {
+            this.usePermissionRefusal.showApproversRefusal('unpack');
+        }
         return true;
     }
 

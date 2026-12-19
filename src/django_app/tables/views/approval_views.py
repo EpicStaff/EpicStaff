@@ -43,21 +43,32 @@ from utils.pagination import DefaultLimitOffsetPagination
 
 
 class ApproverCandidatesView(OrgScopedServiceViewSetMixin, APIView):
-    """Members a flow editor with FLOWS:UPDATE and FLOWS:USE can list as approvers."""
+    """List the members a flow editor may pick as approvers.
+
+    Needs FLOWS:UPDATE, FLOWS:USE and MEMBERSHIPS:READ in the active org.
+    """
 
     # The member directory is for a person filling the picker: never a plugin or the system key.
     permission_classes = [IsAuthenticated, DenyPluginCredential, IsPerson]
 
     @extend_schema(
         parameters=[ApproverCandidatesQuerySerializer],
-        responses={200: ApproverCandidateSerializer(many=True)},
+        description="Needs UPDATE and USE on flows and READ on memberships in the active org.",
+        responses={
+            200: ApproverCandidateSerializer(many=True),
+            403: OpenApiResponse(
+                description="Missing UPDATE or USE on flows, or READ on memberships."
+            ),
+        },
     )
     @reads_only
     def get(self, request, graph_id: int):
         org_id = self.get_active_org_id()
-        # Only a caller who may change approvers (edit and run the flow) may list candidates.
+        # Only a caller who may change approvers (edit and run the flow, see the members)
+        # may list candidates.
         assert_org_permission(request.user, org_id, ResourceType.FLOWS, Permission.UPDATE)
         assert_org_permission(request.user, org_id, ResourceType.FLOWS, Permission.USE)
+        assert_org_permission(request.user, org_id, ResourceType.MEMBERSHIPS, Permission.READ)
         self.get_in_active_org_or_404(Graph, graph_id)
         query = ApproverCandidatesQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)

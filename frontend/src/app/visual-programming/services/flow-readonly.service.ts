@@ -17,10 +17,16 @@ export const FILE_NODES_NEED_FILES_READ_MESSAGE = 'You need Files: Read to use t
 
 export const HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE = 'Adding Human approval nodes needs the Use permission on flows.';
 
+export const HUMAN_APPROVAL_NODES_NEED_MEMBER_VIEW_MESSAGE =
+    'Adding Human approval nodes needs the Read permission on members.';
+
+/** The permission changing approvers lacks in an editable flow, Flows:Use first, as the backend checks them. */
+export type ApproversMissingPermission = 'flows-use' | 'members-read';
+
 /**
  * Whether the visual-programming editor may change the flow: not for a user with Flows:Read
- * without Flows:Update, and never inside a version preview. Trigger nodes also need Flows:Use, and so does
- * adding a Human approval node.
+ * without Flows:Update, and never inside a version preview. Trigger nodes also need Flows:Use, and adding a
+ * Human approval node needs Flows:Use and Members:Read.
  * Also owns the throttled messages shown when a write interaction is blocked.
  *
  * `providedIn: 'root'` for the live editor; the version preview gets its own instance through
@@ -46,11 +52,23 @@ export class FlowReadOnlyService {
         () => !this.isReadOnly() && this.perms.can(ResourceCode.Flows, ActionCode.Use)
     );
 
-    /** The approvers of a Human approval node decide how the flow runs, so changing them needs Flows:Use too.
-     *  Same rule as `canEditTriggerNodes` on purpose: both gate what decides how the flow runs. */
+    /** Whether the user may see who the members are (names, emails), e.g. the approvers of a Human approval node. */
+    public readonly canViewMembers = computed(() => this.perms.can(ResourceCode.Memberships, ActionCode.Read));
+
+    /**
+     * The approvers of a Human approval node decide how the flow runs, so changing them needs Flows:Use too (same
+     * rule as `canEditTriggerNodes`), and picking them shows the members, so it needs Members:Read.
+     */
     public readonly canChangeApprovers = computed(
-        () => !this.isReadOnly() && this.perms.can(ResourceCode.Flows, ActionCode.Use)
+        () => !this.isReadOnly() && this.approversMissingPermission() === null
     );
+
+    /** Why an editable flow's approvers may not be changed; `null` when they may, or when the flow is read-only. */
+    public readonly approversMissingPermission = computed<ApproversMissingPermission | null>(() => {
+        if (this.isReadOnly()) return null;
+        if (!this.perms.can(ResourceCode.Flows, ActionCode.Use)) return 'flows-use';
+        return this.canViewMembers() ? null : 'members-read';
+    });
 
     private readonly blocked$ = new Subject<void>();
     private readonly triggerNodesBlocked$ = new Subject<void>();
@@ -73,7 +91,7 @@ export class FlowReadOnlyService {
             .subscribe(() => this.toast.info(FILE_NODES_NEED_FILES_READ_MESSAGE));
         this.humanApprovalNodesBlocked$
             .pipe(throttleTime(3000), takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.toast.info(HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE));
+            .subscribe(() => this.toast.info(this.humanApprovalNodesBlockedMessage()));
     }
 
     /** Whether a node of this type may not be created or changed in this editor. */
@@ -133,6 +151,13 @@ export class FlowReadOnlyService {
         } else {
             this.notifyNodeTypeBlocked(type);
         }
+    }
+
+    /** Why a new Human approval node may not be added in this editable flow, naming the missing permission. */
+    public humanApprovalNodesBlockedMessage(): string {
+        return this.approversMissingPermission() === 'members-read'
+            ? HUMAN_APPROVAL_NODES_NEED_MEMBER_VIEW_MESSAGE
+            : HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE;
     }
 
     private isHumanApprovalCreationBlocked(type: NodeType): boolean {

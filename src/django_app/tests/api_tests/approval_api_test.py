@@ -1,5 +1,6 @@
 """Approver candidates for the flow editor, the Approvals list and the in-app decision."""
 
+import json
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from types import SimpleNamespace
@@ -102,25 +103,45 @@ def test_candidates_are_filtered_by_name_or_email(candidate_org, acme, admin_acm
     assert [row["id"] for row in response.data] == [member_only.id]
 
 
+FLOWS_UPDATE_AND_USE = Permission.READ | Permission.UPDATE | Permission.USE
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("flows_permissions", "expected_status"),
+    ("grants", "expected_status"),
     [
-        pytest.param(Permission.READ | Permission.UPDATE, status.HTTP_403_FORBIDDEN, id="update-only"),
-        pytest.param(Permission.READ | Permission.USE, status.HTTP_403_FORBIDDEN, id="use-only"),
         pytest.param(
-            Permission.READ | Permission.UPDATE | Permission.USE,
+            {
+                ResourceType.FLOWS: Permission.READ | Permission.UPDATE,
+                ResourceType.MEMBERSHIPS: Permission.READ,
+            },
+            status.HTTP_403_FORBIDDEN,
+            id="update-without-use",
+        ),
+        pytest.param(
+            {
+                ResourceType.FLOWS: Permission.READ | Permission.USE,
+                ResourceType.MEMBERSHIPS: Permission.READ,
+            },
+            status.HTTP_403_FORBIDDEN,
+            id="use-without-update",
+        ),
+        pytest.param(
+            {ResourceType.FLOWS: FLOWS_UPDATE_AND_USE},
+            status.HTTP_403_FORBIDDEN,
+            id="update-and-use-without-member-view",
+        ),
+        pytest.param(
+            {ResourceType.FLOWS: FLOWS_UPDATE_AND_USE, ResourceType.MEMBERSHIPS: Permission.READ},
             status.HTTP_200_OK,
-            id="update-and-use",
+            id="update-use-and-member-view",
         ),
     ],
 )
-def test_candidates_need_flow_update_and_use(
-    candidate_org, acme, custom_role_user, flows_permissions, expected_status
+def test_candidates_need_flow_update_and_use_and_member_view(
+    candidate_org, acme, custom_role_user, grants, expected_status
 ):
-    caller = custom_role_user(
-        acme, "candidates-caller@example.com", {ResourceType.FLOWS: flows_permissions}
-    )
+    caller = custom_role_user(acme, "candidates-caller@example.com", grants)
 
     response = _candidates(org_client(caller, acme), candidate_org)
 
@@ -154,10 +175,21 @@ def test_candidates_of_another_orgs_flow_are_not_found(candidate_org, acme, beta
 
 @pytest.mark.django_db
 def test_the_list_shows_only_my_requests_in_the_active_org(
-    system_client, acme, beta, admin_acme, member_only, role_member, custom_role_user, names
+    system_client,
+    acme,
+    beta,
+    admin_acme,
+    member_only,
+    role_member,
+    role_org_admin,
+    custom_role_user,
+    django_user_model,
+    names,
 ):
     # I am a member of both orgs and listed in a request of each.
     OrganizationUser.objects.create(user=member_only, org=beta, role=role_member)
+    # Setting approvers needs Members:Read, which the built-in Member role lacks.
+    admin_beta = add_member(django_user_model, beta, role_org_admin, "admin-beta@example.com", "Beta Admin")
     approver_without_flows = custom_role_user(
         acme, "approver-only@example.com", {ResourceType.AGENTS: Permission.READ}
     )
@@ -165,7 +197,7 @@ def test_the_list_shows_only_my_requests_in_the_active_org(
         acme, admin_acme, "Refunds", [member_only, admin_acme, approver_without_flows]
     )
     others_graph, others_node = approval_flow(acme, admin_acme, "Payroll", [admin_acme])
-    beta_graph, beta_node = approval_flow(beta, member_only, "Beta refunds", [member_only])
+    beta_graph, beta_node = approval_flow(beta, admin_beta, "Beta refunds", [member_only])
     open_session = waiting_session(system_client, mine_graph, mine_node)
     decided_session = waiting_session(system_client, mine_graph, mine_node)
     waiting_session(system_client, others_graph, others_node)
@@ -512,10 +544,12 @@ def test_only_a_listed_member_of_the_org_can_decide(
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("first_decider_name", "shown_by_email"),
+    ("first_decider_name", "expected_display"),
     [
-        pytest.param("Zoe Admin", False, id="named-member"),
-        pytest.param("   ", True, id="member-with-an-empty-name-shows-the-email"),
+        pytest.param("Zoe Admin", "Zoe Admin", id="named-member"),
+        # Approvers do not see each other's emails: the name is derived from
+        # admin-acme-xorg@example.com, never the email itself.
+        pytest.param("   ", "Admin Acme Xorg", id="member-with-an-empty-name-shows-a-derived-name"),
     ],
 )
 def test_the_first_decision_wins(
@@ -527,11 +561,10 @@ def test_the_first_decision_wins(
     redis_client_mock,
     django_capture_on_commit_callbacks,
     first_decider_name,
-    shown_by_email,
+    expected_display,
 ):
     admin_acme.display_name = first_decider_name
     admin_acme.save(update_fields=["display_name"])
-    expected_display = admin_acme.email if shown_by_email else first_decider_name
     graph, node = approval_flow(acme, admin_acme, "Refunds", [admin_acme, member_only])
     session = waiting_session(system_client, graph, node)
     first = org_client(admin_acme, acme)
@@ -540,15 +573,44 @@ def test_the_first_decision_wins(
     redis_client_mock.publish.reset_mock()
 
     with django_capture_on_commit_callbacks(execute=True):
-        assert decide(first, request_id, "approved").status_code == status.HTTP_200_OK
+        first_response = decide(first, request_id, "approved")
         response = decide(second, request_id, "rejected")
 
+    assert first_response.status_code == status.HTTP_200_OK, first_response.content
+    assert first_response.data["decided_by_display"] == expected_display
     assert response.status_code == status.HTTP_409_CONFLICT, response.content
     (item,) = response.json()["errors"]
     assert item["code"] == "already_decided"
     assert item["context"]["status"] == "approved"
     assert item["context"]["decided_by_display"] == expected_display
-    assert len(published_session_payloads(redis_client_mock)) == 1
+    (listed,) = [
+        row
+        for row in list_requests(second, status="decided").data["results"]
+        if row["id"] == request_id
+    ]
+    assert listed["decided_by_display"] == expected_display
+    (payload,) = published_session_payloads(redis_client_mock)
+    assert payload["resume"]["decision"]["decided_by_display"] == expected_display
+    closed_events = [
+        event
+        for user in (admin_acme, member_only)
+        for event in published_on(
+            redis_client_mock, f"approval_requests:org:{acme.id}:user:{user.id}"
+        )
+    ]
+    assert [event["decided_by_display"] for event in closed_events] == [expected_display] * 2
+    # The email reaches no other approver: not the answers, not crew, not the live events.
+    seen_by_others = json.dumps(
+        [
+            first_response.data,
+            response.json(),
+            listed,
+            payload["resume"]["decision"],
+            closed_events,
+        ],
+        default=str,
+    )
+    assert admin_acme.email not in seen_by_others
 
 
 # --- Answering a Choices or Text form ------------------------------------------------------

@@ -65,6 +65,7 @@ function unionOf(
             versionWarningReferences,
             versionKeyValueTableNames: new Map(),
             executionTimeoutLimits: TEST_EXECUTION_TIMEOUT_LIMITS,
+            canViewMembers: true,
         })
     );
 }

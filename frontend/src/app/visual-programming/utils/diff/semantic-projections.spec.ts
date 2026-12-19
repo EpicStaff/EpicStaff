@@ -1,6 +1,7 @@
 import { NodeType } from '@shared/models';
 
 import { GraphDto } from '../../../features/flows/models/graph.model';
+import { GraphVersionSnapshot } from '../../../features/flows/models/graph-version-preview.model';
 import { TEST_EXECUTION_TIMEOUT_LIMITS } from '../../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { PromptConfig } from '../../core/models/classification-decision-table.model';
 import {
@@ -14,8 +15,16 @@ import {
 } from '../../core/models/node.model';
 import { ScheduleTriggerNodeData } from '../../core/models/schedule-trigger.model';
 import { buildFlowModelFromGraphDto } from '../load';
+import { buildPreviewFlowModel } from '../load/snapshot/map-snapshot-to-graph-dto';
 import { getNodeDiff } from '../save';
-import { liveAgent, liveClassificationTable, liveGraph, liveTask } from '../testing/live-graph.fixture';
+import {
+    liveAgent,
+    liveClassificationTable,
+    liveGraph,
+    liveHumanApproval,
+    liveTask,
+} from '../testing/live-graph.fixture';
+import { exported } from '../testing/version-snapshot.fixture';
 import { diffProjections } from './diff-fields';
 import { IGNORED_NODE_PATHS, ProjectionContext, projectNode, SEMANTIC_PROJECTIONS } from './semantic-projections';
 
@@ -100,6 +109,7 @@ function expectedSavedPath(type: NodeType): string {
 const stubContext: ProjectionContext = {
     nodeKey: (canvasId) => (canvasId ? `key:${canvasId}` : null),
     executionTimeoutLimits: TEST_EXECUTION_TIMEOUT_LIMITS,
+    canViewMembers: true,
 };
 
 function recordReads<T extends object>(target: T, reads: Set<string>, path = ''): T {
@@ -546,5 +556,62 @@ describe('text the backend stores trimmed', () => {
         ],
     ])('%s typed with a trailing newline is not a change; an edit is', (_case, stored, edit) => {
         expect(changedPaths(stored, edit)).toEqual([]);
+    });
+});
+
+describe('human approval approvers projection', () => {
+    const MIA = { id: 5, name: 'Mia Member', email: 'mia@example.com' };
+    const ZOE = { id: 6, name: 'Zoe Admin', email: 'zoe@example.com' };
+    const LIAM = { id: 9, name: 'Liam Lee', email: 'liam@example.com' };
+
+    /**
+     * The live node as the graph GET sends it: the approvers' names and emails only to a reader who may view members,
+     * their ids to everyone.
+     */
+    function liveNode(approvers: (typeof MIA)[], canViewMembers: boolean): NodeModel {
+        const graph: GraphDto = {
+            ...liveGraph,
+            human_approval_node_list: [
+                {
+                    ...liveHumanApproval,
+                    approver_user_ids: approvers.map((approver) => approver.id),
+                    approvers: canViewMembers ? approvers : [],
+                },
+            ],
+        };
+        return buildFlowModelFromGraphDto(graph).nodes.find((node) => node.type === NodeType.HUMAN_APPROVAL)!;
+    }
+
+    /** The version's node as the preview loads it; the preview sends `null` emails to a reader who may not view members. */
+    function versionNode(approvers: (typeof MIA)[], canViewMembers: boolean): NodeModel {
+        const row: Record<string, unknown> = { ...liveHumanApproval };
+        delete row['approver_user_ids'];
+        delete row['approvers'];
+        const emails = approvers.map((approver) => (canViewMembers ? approver.email : null));
+        const snapshot = {
+            nodes: [exported('HumanApprovalNode', { ...row, approver_member_emails: emails })],
+            edge_list: [],
+        } as unknown as GraphVersionSnapshot;
+        return buildPreviewFlowModel(snapshot, new Map(), []).flow.nodes.find(
+            (node) => node.type === NodeType.HUMAN_APPROVAL
+        )!;
+    }
+
+    function changedFields(current: (typeof MIA)[], version: (typeof MIA)[], canViewMembers: boolean): string[] {
+        const context: ProjectionContext = { ...stubContext, canViewMembers };
+        return diffProjections(
+            projectNode(liveNode(current, canViewMembers), context),
+            projectNode(versionNode(version, canViewMembers), context)
+        ).map((change) => change.field);
+    }
+
+    it.each([
+        // Without Members:Read only the count is known, so the same count is no change.
+        ['without Members:Read, the same number of approvers is no change', false, [MIA, ZOE], [ZOE, MIA], 0],
+        ['without Members:Read, another number of approvers is a change', false, [MIA], [MIA, ZOE], 1],
+        ['with Members:Read, the same approvers is no change', true, [MIA, ZOE], [ZOE, MIA], 0],
+        ['with Members:Read, another approver is a change', true, [MIA, ZOE], [MIA, LIAM], 1],
+    ])('%s', (_case, canViewMembers, current, version, changes) => {
+        expect(changedFields(current, version, canViewMembers)).toHaveLength(changes);
     });
 });

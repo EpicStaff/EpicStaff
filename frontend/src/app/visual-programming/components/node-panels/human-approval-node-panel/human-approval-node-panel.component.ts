@@ -1,11 +1,11 @@
-import { Component, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
+import { Component, computed, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormArray, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { MatTooltipModule } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
-    ButtonComponent,
     CheckboxComponent,
+    ChecklistDropdownComponent,
+    ChecklistItem,
+    ChecklistSelectedItem,
     CustomInputComponent,
     HintMessageComponent,
     NumberStepperComponent,
@@ -53,6 +53,10 @@ const CHOICES_MIN = 2;
 const CHOICES_MAX = 20;
 const CHOICE_MAX_LENGTH = 200;
 
+const APPROVERS_NEED_RUN_PERMISSION_TEXT = 'You need permission to run this flow to change approvers.';
+const APPROVERS_NEED_MEMBER_VIEW_TEXT = 'You need permission to view members to change approvers.';
+const APPROVERS_HIDDEN_TEXT = 'You need permission to view members to see the approvers.';
+
 /** What the Timeout select offers: no limit, or a wait counted in one unit. */
 type TimeoutUnit = 'forever' | HumanApprovalWaitUnit;
 
@@ -81,6 +85,14 @@ function timeoutText(enabled: unknown, seconds: unknown): string {
     return typeof seconds === 'number' ? formatWaitSeconds(seconds) : 'Not set';
 }
 
+/** A member as a dropdown row: the name, then the email when it is not the name already. */
+function approverItem(member: ApproverCandidate): ChecklistItem;
+function approverItem(member: ListedApprover): ChecklistSelectedItem;
+function approverItem(member: ListedApprover): ChecklistSelectedItem {
+    const secondary = member.email && member.email !== member.name ? member.email : undefined;
+    return { id: member.id, label: member.name, secondary };
+}
+
 let nextPanelId = 0;
 
 @Component({
@@ -89,9 +101,7 @@ let nextPanelId = 0;
         ReactiveFormsModule,
         SelectComponent,
         NumberStepperComponent,
-        ButtonComponent,
-        MatTooltipModule,
-        AppSvgIconComponent,
+        ChecklistDropdownComponent,
         CustomInputComponent,
         HintMessageComponent,
         TextareaComponent,
@@ -108,16 +118,16 @@ let nextPanelId = 0;
 export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApprovalNodeModel> {
     public readonly graphId = input<number | null>(null);
 
-    private readonly approverSelect = viewChild<SelectComponent>('approverSelect');
-
     /** The members the last search returned. */
     protected readonly candidates = signal<ApproverCandidate[]>([]);
+    protected readonly candidatesLoading = signal(false);
     protected readonly candidatesFailed = signal(false);
     /** Ids of the listed members, in the order they were picked. */
     protected readonly pickedIds = signal<number[]>([]);
     /**
-     * The names of the listed members: from the node (the graph GET sends them to any reader) plus every member
-     * picked while the panel is open. A version snapshot lists its members by email only, without ids.
+     * The names of the listed members: from the node (the graph GET sends them only to a reader who may view
+     * members) plus every member picked while the panel is open. A version snapshot lists its members by email only,
+     * without ids.
      */
     private readonly listedApprovers = signal<ListedApprover[]>([]);
     protected readonly pickedMembers = computed<ListedApprover[]>(() => {
@@ -127,26 +137,37 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         const members = this.pickedIds().map((id) => byId.get(id) ?? { id, name: `Member ${id}`, email: '' });
         return [...members, ...listed.filter((approver) => approver.id === null)];
     });
-    /** The members the search returned that are not listed yet. */
-    protected readonly approverItems = computed<SelectItem<number>[]>(() => {
-        const picked = new Set(this.pickedIds());
-        return this.candidates()
-            .filter((candidate) => !picked.has(candidate.id))
-            .map((candidate) => ({
-                value: candidate.id,
-                name: candidate.name,
-                subtitle: candidate.email !== candidate.name ? candidate.email : undefined,
-            }));
+    protected readonly approversSummary = computed(() => {
+        const count = this.pickedMembers().length;
+        if (count === 0) return 'No users selected';
+        return count === 1 ? '1 user selected' : `${count} users selected`;
     });
+    protected readonly approverItems = computed<ChecklistItem[]>(() =>
+        this.candidates().map((candidate) => approverItem(candidate))
+    );
+    /** The listed members; the dropdown unticks those with an id and lists all of them when read-only. */
+    protected readonly listedApproverItems = computed<ChecklistSelectedItem[]>(() =>
+        this.pickedMembers().map((approver) => approverItem(approver))
+    );
     protected readonly approversNotFoundText = computed(() =>
-        this.candidatesFailed() ? 'Could not load the members.' : 'No members to add.'
+        this.candidatesFailed() ? 'Could not load the members.' : 'No members found.'
     );
-    /** Only a user who may both edit and run the flow changes the approvers: they decide how the flow runs. */
+    /**
+     * Only a user who may edit and run the flow and view the members changes the approvers: they decide how the flow
+     * runs, and picking them shows the members (`FlowReadOnlyService.canChangeApprovers`).
+     */
     protected readonly approversLocked = computed(() => this.isReadOnly() || !this.flowReadOnly.canChangeApprovers());
-    /** Editable flow, but no Flows:Use: the picker says why it is locked. */
+    /** Editable flow, but no Flows:Use: a hint under the picker says why it is locked. */
     protected readonly approversNeedRunPermission = computed(
-        () => !this.isReadOnly() && !this.flowReadOnly.canChangeApprovers()
+        () => !this.isReadOnly() && this.flowReadOnly.approversMissingPermission() === 'flows-use'
     );
+    /** Without Members:Read the picker shows only the count and never opens; its tooltip says why. */
+    protected readonly approversHidden = computed(() => !this.flowReadOnly.canViewMembers());
+    protected readonly approversHiddenTooltip = computed<string | null>(() => {
+        if (!this.approversHidden()) return null;
+        return this.isReadOnly() ? APPROVERS_HIDDEN_TEXT : APPROVERS_NEED_MEMBER_VIEW_TEXT;
+    });
+    protected readonly approversNeedRunPermissionText = APPROVERS_NEED_RUN_PERMISSION_TEXT;
     /** Changes tab of a version preview: what a restore does to each Input List row; `null` anywhere else. */
     protected readonly inputMapRowChanges = computed(() => mapFieldRowChanges(this.panelDiff(), 'input_map'));
     /**
@@ -197,20 +218,14 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
 
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
     private readonly flowsApi = inject(FlowsApiService);
+    /** Every member a search returned while the panel is open, to name the members picked from an earlier search. */
+    private readonly seenCandidates = new Map<number, ApproverCandidate>();
     private searchQuery = '';
     private searchTimer: ReturnType<typeof setTimeout> | null = null;
     private candidatesRequest: Subscription | null = null;
 
     constructor() {
         super();
-        // The first members show as soon as the flow is known, before anything is typed. Locked approvers list no
-        // candidates: nothing can be picked, and the list needs Flows:Update and Flows:Use (a 403 would make the
-        // forbidden interceptor reload the page).
-        effect(() => {
-            this.graphId();
-            if (this.approversLocked()) return;
-            untracked(() => this.loadCandidates());
-        });
         this.destroyRef.onDestroy(() => this.cancelSearchTimer());
     }
 
@@ -268,24 +283,35 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         }, SEARCH_DEBOUNCE_MS);
     }
 
-    /** The select only adds to the list: it shows its placeholder again after every pick. */
-    protected onApproverPicked(value: unknown): void {
-        this.approverSelect()?.selectedValue.set(null);
-        const candidate = this.candidates().find((member) => member.id === value);
-        if (candidate) this.pickMember(candidate);
+    /**
+     * The dropdown opened with an empty search: the first members show at once, never the last search's. A locked
+     * dropdown opens read-only and asks for nothing: the candidates need Flows:Update, Flows:Use and Members:Read (a
+     * 403 would make the forbidden interceptor reload the page).
+     */
+    protected onApproversOpened(): void {
+        this.stopSearch();
+        this.candidates.set([]);
+        this.candidatesFailed.set(false);
+        this.loadCandidates();
     }
 
-    protected removeMember(id: number | null): void {
-        if (this.approversLocked() || id === null) return;
-        this.pickedIds.update((ids) => ids.filter((pickedId) => pickedId !== id));
-        this.listedApprovers.update((listed) => listed.filter((approver) => approver.id !== id));
-        this.notifyExternalChange();
+    /** A search still waiting for typing to pause, or still loading, is dropped with the dropdown. */
+    protected onApproversClosed(): void {
+        this.stopSearch();
     }
 
-    protected clearMembers(): void {
+    /** Save changes in the dropdown: the ticked members, in the order they were ticked. */
+    protected onApproversSaved(ids: number[]): void {
         if (this.approversLocked()) return;
-        this.pickedIds.set([]);
-        this.listedApprovers.set([]);
+        const known = new Map<number, ListedApprover>(this.seenCandidates);
+        for (const approver of this.listedApprovers()) {
+            if (approver.id !== null) known.set(approver.id, approver);
+        }
+        this.pickedIds.set([...ids]);
+        this.listedApprovers.update((listed) => [
+            ...ids.flatMap((id) => known.get(id) ?? []),
+            ...listed.filter((approver) => approver.id === null),
+        ]);
         this.notifyExternalChange();
     }
 
@@ -362,16 +388,6 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         };
     }
 
-    private pickMember(candidate: ApproverCandidate): void {
-        if (this.approversLocked() || this.pickedIds().includes(candidate.id)) return;
-        this.pickedIds.update((ids) => [...ids, candidate.id]);
-        this.listedApprovers.update((listed) => [
-            ...listed.filter((approver) => approver.id !== candidate.id),
-            { id: candidate.id, name: candidate.name, email: candidate.email },
-        ]);
-        this.notifyExternalChange();
-    }
-
     /** The names kept on the node for the listed members, in the order of `approver_user_ids`. */
     private savedApprovers(): ListedApprover[] {
         const byId = new Map(this.listedApprovers().map((approver) => [approver.id, approver]));
@@ -384,14 +400,20 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         const graphId = this.graphId();
         if (graphId == null || this.approversLocked()) return;
         this.candidatesFailed.set(false);
+        this.candidatesLoading.set(true);
         this.candidatesRequest = this.flowsApi
             .getApproverCandidates(graphId, this.searchQuery)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: (candidates) => this.candidates.set(candidates),
+                next: (candidates) => {
+                    candidates.forEach((candidate) => this.seenCandidates.set(candidate.id, candidate));
+                    this.candidates.set(candidates);
+                    this.candidatesLoading.set(false);
+                },
                 error: () => {
                     this.candidates.set([]);
                     this.candidatesFailed.set(true);
+                    this.candidatesLoading.set(false);
                 },
             });
     }
@@ -401,6 +423,14 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
             clearTimeout(this.searchTimer);
             this.searchTimer = null;
         }
+    }
+
+    private stopSearch(): void {
+        this.cancelSearchTimer();
+        this.candidatesRequest?.unsubscribe();
+        this.candidatesRequest = null;
+        this.candidatesLoading.set(false);
+        this.searchQuery = '';
     }
 
     private initializeInputMap(form: FormGroup, inputMap: Record<string, unknown>): void {

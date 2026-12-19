@@ -184,12 +184,13 @@ const SNAPSHOT_NODE_ADAPTERS: SnapshotNodeAdapters = {
         entries: node.entries,
         ...NOT_PERSISTED,
     }),
-    // The members are known by email only, so they show by email and have no id.
+    // The members are known by email only, so they show by email and have no id. A reader who may not view members
+    // gets `null` emails: they count, nothing more.
     HumanApprovalNode: ({ approver_member_emails, ...node }) => ({
         ...node,
         ...NOT_PERSISTED,
         approver_user_ids: [],
-        approvers: (approver_member_emails ?? []).map((email) => ({ id: null, name: email, email })),
+        approvers: (approver_member_emails ?? []).map((email) => ({ id: null, name: email ?? '', email: email ?? '' })),
     }),
 };
 

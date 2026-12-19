@@ -17,7 +17,12 @@ export const CODE_WITH_SECRETS_REQUIRES_SECRETS_USE_PERMISSION = 'code_with_secr
  *  Bin restore would add or change Human approval node approvers for a user without Flows:Use; nothing is changed. */
 export const APPROVERS_NEED_RUN_PERMISSION = 'approvers_need_run_permission';
 
+/** The same refusal, for a user with Flows:Use but without Members:Read. */
+export const APPROVERS_NEED_MEMBER_VIEW_PERMISSION = 'approvers_need_member_view_permission';
+
 export const USE_PERMISSION_REQUIRED_TITLE = 'Use permission required';
+
+export const MEMBER_VIEW_PERMISSION_REQUIRED_TITLE = 'Members permission required';
 
 /** An operation refused when what it brings in contains trigger nodes or Human approval node approvers (without
  *  Flows:Use), or code that reads secrets (without Secrets:Use). */
@@ -55,7 +60,8 @@ function refusalCode(error: unknown): string | null {
     const code = extractErrorCode(error);
     return code === FLOW_WITH_TRIGGER_NODES_REQUIRES_USE_PERMISSION ||
         code === CODE_WITH_SECRETS_REQUIRES_SECRETS_USE_PERMISSION ||
-        code === APPROVERS_NEED_RUN_PERMISSION
+        code === APPROVERS_NEED_RUN_PERMISSION ||
+        code === APPROVERS_NEED_MEMBER_VIEW_PERMISSION
         ? code
         : null;
 }
@@ -83,6 +89,8 @@ export class UsePermissionRefusalService {
                 this.showSecretsRefusal(operation);
             } else if (code === APPROVERS_NEED_RUN_PERMISSION) {
                 this.showApproversRefusal(operation);
+            } else if (code === APPROVERS_NEED_MEMBER_VIEW_PERMISSION) {
+                this.showApproversMemberViewRefusal(operation);
             } else {
                 this.showRefusal(operation);
             }
@@ -114,6 +122,20 @@ export class UsePermissionRefusalService {
             title: USE_PERMISSION_REQUIRED_TITLE,
             message: `${source} contains Human approval nodes and their approvers.`,
             caution: `${action} requires the <strong>Use</strong> permission on flows.`,
+            type: 'warning',
+            hideConfirm: true,
+            cancelText: 'OK',
+        });
+    }
+
+    /** Says, OK-only, why bringing in Human approval node approvers needs Members:Read. */
+    showApproversMemberViewRefusal(operation: UsePermissionRefusalOperation): void {
+        const { source, action } = REFUSAL_COPY[operation];
+        // Static text only, as in `showRefusal`.
+        this.confirmationDialog.confirm({
+            title: MEMBER_VIEW_PERMISSION_REQUIRED_TITLE,
+            message: `${source} contains Human approval nodes and their approvers.`,
+            caution: `${action} requires the <strong>Read</strong> permission on members.`,
             type: 'warning',
             hideConfirm: true,
             cancelText: 'OK',

@@ -2,8 +2,9 @@ from ai_models.models import LLMConfig
 from ai_models.serializers.uses_default_model_mixin import UsesDefaultModelConfigSerializerMixin
 from django.db import transaction
 from drf_spectacular.utils import extend_schema_field
-from rbac.access.principals import is_pinned_org_principal
+from rbac.access.resolver import resolve_request_permissions
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
+from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
 )
@@ -192,7 +193,7 @@ class ApproverUserIdsField(serializers.ListField):
 class HumanApprovalApproverSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     name = serializers.CharField()
-    email = serializers.EmailField(required=False, help_text="Left out for a plugin caller.")
+    email = serializers.EmailField()
 
 
 class HumanApprovalNodeSerializer(
@@ -207,7 +208,8 @@ class HumanApprovalNodeSerializer(
     approver_user_ids = ApproverUserIdsField(source="approver_users", default=list)
     approvers = serializers.SerializerMethodField(
         help_text="The listed approvers who are active members of the flow's organization, in "
-        "id order; `name` is the display name, else the email. Read-only: writes use "
+        "id order; `name` is the display name, else the email. Empty for a caller without "
+        "READ on memberships, who still gets `approver_user_ids`. Read-only: writes use "
         "`approver_user_ids`."
     )
     # Option text is checked by HumanApprovalNodeValidator, with the codes the editor shows.
@@ -298,6 +300,8 @@ class HumanApprovalNodeSerializer(
 
     @extend_schema_field(HumanApprovalApproverSerializer(many=True))
     def get_approvers(self, node: HumanApprovalNode) -> list[dict]:
+        if not self._can_view_members():
+            return []
         users = sorted(node.approver_users.all(), key=lambda user: user.pk)
         if users and OrgApproverDirectory.is_active_member(users[0]) is None:
             # Not loaded through the graph view's annotated prefetch: one query per node.
@@ -307,14 +311,18 @@ class HumanApprovalNodeSerializer(
             users = [user for user in users if user.pk in active_ids]
         else:
             users = [user for user in users if OrgApproverDirectory.is_active_member(user)]
-        request = self.context.get("request")
-        if request is not None and is_pinned_org_principal(request.user):
-            # Plugins never get the member directory; names are enough to show the node.
-            return [{"id": user.pk, "name": member_display_name(user)} for user in users]
         return [
             {"id": user.pk, "name": member_display_name(user), "email": user.email}
             for user in users
         ]
+
+    def _can_view_members(self) -> bool:
+        # No request (internal use): nobody to show the members to. Resolved once per
+        # request, shared with HasOrgPermission, so a graph of many nodes runs no extra query.
+        request = self.context.get("request")
+        if request is None:
+            return False
+        return resolve_request_permissions(request).can(ResourceType.MEMBERSHIPS, Permission.READ)
 
 
 class ClassificationConditionGroupSerializer(serializers.ModelSerializer):

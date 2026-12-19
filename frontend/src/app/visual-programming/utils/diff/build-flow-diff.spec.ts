@@ -40,6 +40,7 @@ const NO_VERSION_INPUTS = {
     versionWarningReferences: new Map(),
     versionKeyValueTableNames: new Map(),
     executionTimeoutLimits: TIMEOUT_LIMITS,
+    canViewMembers: true,
 } as const;
 
 function loadLive(): FlowModel {
@@ -62,6 +63,7 @@ function diffVersion(
         versionWarningReferences: buildVersionWarningReferences(options.warnings ?? [], snapshotIdToCanvasId),
         versionKeyValueTableNames: buildVersionKeyValueTableNames(version.nodes, snapshotIdToCanvasId),
         executionTimeoutLimits: TIMEOUT_LIMITS,
+        canViewMembers: true,
     });
 }
 

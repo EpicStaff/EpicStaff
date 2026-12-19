@@ -107,7 +107,6 @@ import { FlowDiffStateService } from '../services/flow-diff-state.service';
 import {
     FILE_NODES_NEED_FILES_READ_MESSAGE,
     FlowReadOnlyService,
-    HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE,
     TRIGGER_NODES_NEED_USE_MESSAGE,
 } from '../services/flow-readonly.service';
 import { FlowSettingsService } from '../services/flow-settings.service';
@@ -996,7 +995,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         const isFileNodeBlocked = (node: NodeModel): boolean => this.flowReadOnly.needsFilesRead(node.type);
         const isTriggerBlocked = (node: NodeModel): boolean =>
             !isFileNodeBlocked(node) && this.flowReadOnly.isNodeTypeReadOnly(node.type);
-        // A pasted Human approval node is a new one: its approvers need Flows:Use.
+        // A pasted Human approval node is a new one: its approvers need Flows:Use and Members:Read.
         const isHumanApprovalBlocked = (node: NodeModel): boolean =>
             !isFileNodeBlocked(node) && !isTriggerBlocked(node) && !this.flowReadOnly.canCreateNodeType(node.type);
         const isSecretCodeBlocked = (node: NodeModel): boolean =>
@@ -1020,7 +1019,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
                     ? `${triggerCount} trigger node${triggerCount > 1 ? 's were' : ' was'} not pasted. ${TRIGGER_NODES_NEED_USE_MESSAGE}`
                     : null,
                 humanApprovalCount > 0
-                    ? `${humanApprovalCount} Human approval node${humanApprovalCount > 1 ? 's were' : ' was'} not pasted. ${HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE}`
+                    ? `${humanApprovalCount} Human approval node${humanApprovalCount > 1 ? 's were' : ' was'} not pasted. ${this.flowReadOnly.humanApprovalNodesBlockedMessage()}`
                     : null,
                 fileNodeCount > 0
                     ? `${fileNodeCount} node${fileNodeCount > 1 ? 's were' : ' was'} not pasted. ${FILE_NODES_NEED_FILES_READ_MESSAGE}`

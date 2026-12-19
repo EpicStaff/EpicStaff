@@ -3,7 +3,8 @@ a new flow from a version or a recycle-bin restore.
 
 A copied flow's node routes to the copy's own nodes. Approvers decide how the flow runs,
 so a copy, a new flow from a version or a recycle-bin restore of a flow with approvers,
-and a version restore that brings back other approvers than the live flow has, need FLOWS:USE.
+and a version restore that brings back other approvers than the live flow has, need FLOWS:USE
+and MEMBERSHIPS:READ.
 """
 
 import pytest
@@ -141,9 +142,14 @@ def test_restoring_a_version_brings_back_the_choices_form(acme, admin_acme, choi
     }
 
 
-# --- Version restore: bringing other approvers back needs FLOWS:USE -----------------------
+# --- Version restore: bringing other approvers back needs FLOWS:USE and MEMBERSHIPS:READ --
 
 APPROVERS_DENIED_CODE = "approvers_need_run_permission"
+APPROVERS_NEED_MEMBER_VIEW_CODE = "approvers_need_member_view_permission"
+NO_USE_WITH_MEMBER_VIEW = {
+    ResourceType.FLOWS: Permission.CREATE | Permission.READ | Permission.UPDATE,
+    ResourceType.MEMBERSHIPS: Permission.READ,
+}
 FLOWS_EDITOR = Permission.CREATE | Permission.READ | Permission.UPDATE
 
 
@@ -184,8 +190,19 @@ def _live_approver_ids(editor, flow: Graph) -> list[int]:
 
 
 @pytest.mark.django_db
-def test_restoring_other_approvers_without_flows_use_is_refused_and_writes_nothing(
-    acme, admin_acme, versioned_flow, custom_role_member
+@pytest.mark.parametrize(
+    ("grants", "denied_code"),
+    [
+        pytest.param(NO_USE_WITH_MEMBER_VIEW, APPROVERS_DENIED_CODE, id="without-flows-use"),
+        pytest.param(
+            {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE},
+            APPROVERS_NEED_MEMBER_VIEW_CODE,
+            id="without-member-view",
+        ),
+    ],
+)
+def test_restoring_other_approvers_without_flows_use_or_member_view_is_refused(
+    acme, admin_acme, versioned_flow, custom_role_member, grants, denied_code
 ):
     editor = org_client(admin_acme, acme)
     flow, version = versioned_flow
@@ -193,14 +210,12 @@ def test_restoring_other_approvers_without_flows_use_is_refused_and_writes_nothi
     flow.refresh_from_db()
     save_version_before = flow.save_version
     versions_before = GraphVersion.objects.filter(graph=flow).count()
-    restorer_without_use = custom_role_member(
-        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "approver-restorer-no-use"
-    )
+    restorer_without_access = custom_role_member(acme, grants, "approver-restorer-no-access")
 
-    response = _restore(org_client(restorer_without_use, acme), version)
+    response = _restore(org_client(restorer_without_access, acme), version)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
+    assert response.data["errors"][0]["code"] == denied_code
     flow.refresh_from_db()
     assert flow.save_version == save_version_before
     assert GraphVersion.objects.filter(graph=flow).count() == versions_before
@@ -224,14 +239,19 @@ def test_restoring_the_same_approvers_needs_no_flows_use(
 
 
 @pytest.mark.django_db
-def test_restoring_other_approvers_with_flows_update_and_use_brings_them_back(
+def test_restoring_other_approvers_with_flows_update_use_and_member_view_brings_them_back(
     acme, admin_acme, member_only, versioned_flow, custom_role_member
 ):
     editor = org_client(admin_acme, acme)
     flow, version = versioned_flow
     _change_live_approvers(editor, flow, [admin_acme.id])
     restorer_with_use = custom_role_member(
-        acme, {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE}, "approver-restorer-use"
+        acme,
+        {
+            ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE,
+            ResourceType.MEMBERSHIPS: Permission.READ,
+        },
+        "approver-restorer-use",
     )
 
     response = _restore(org_client(restorer_with_use, acme), version)
@@ -241,6 +261,7 @@ def test_restoring_other_approvers_with_flows_update_and_use_brings_them_back(
 
 
 # --- Copy, new flow from a version, recycle-bin restore: a flow with approvers needs FLOWS:USE
+# and MEMBERSHIPS:READ
 
 
 @pytest.fixture
@@ -284,6 +305,17 @@ def _restore_from_the_bin(flow: Graph):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
+    ("grants", "denied_code"),
+    [
+        pytest.param(NO_USE_WITH_MEMBER_VIEW, APPROVERS_DENIED_CODE, id="without-flows-use"),
+        pytest.param(
+            {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE},
+            APPROVERS_NEED_MEMBER_VIEW_CODE,
+            id="without-member-view",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
     "prepare",
     [
         pytest.param(_copy, id="copy"),
@@ -291,19 +323,17 @@ def _restore_from_the_bin(flow: Graph):
         pytest.param(_restore_from_the_bin, id="recycle-bin-restore"),
     ],
 )
-def test_bringing_back_a_flow_with_approvers_without_flows_use_is_refused_and_writes_nothing(
-    acme, flow_with_approvers, custom_role_member, prepare
+def test_bringing_back_a_flow_with_approvers_without_flows_use_or_member_view_is_refused(
+    acme, flow_with_approvers, custom_role_member, prepare, grants, denied_code
 ):
     send = prepare(flow_with_approvers)
-    caller_without_use = custom_role_member(
-        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "approver-copier-no-use"
-    )
+    caller_without_access = custom_role_member(acme, grants, "approver-copier-without-access")
     before = _row_counts()
 
-    response = send(org_client(caller_without_use, acme))
+    response = send(org_client(caller_without_access, acme))
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
+    assert response.data["errors"][0]["code"] == denied_code
     assert _row_counts() == before
 
 
@@ -333,7 +363,12 @@ def test_bringing_back_a_flow_with_approvers_with_flows_use_keeps_the_approvers(
 ):
     send = prepare(flow_with_approvers)
     caller_with_use = custom_role_member(
-        acme, {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE}, "approver-copier-use"
+        acme,
+        {
+            ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE,
+            ResourceType.MEMBERSHIPS: Permission.READ,
+        },
+        "approver-copier-use",
     )
 
     response = send(org_client(caller_with_use, acme))

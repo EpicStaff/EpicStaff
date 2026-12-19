@@ -165,4 +165,6 @@ export interface FlowDiffInput {
     versionKeyValueTableNames: VersionKeyValueTableNames;
     /** The deployment's execution timeout limits (default and maximum, in seconds). */
     executionTimeoutLimits: ExecutionTimeoutLimits;
+    /** Whether the user holds Members:Read; without it both sides hide the approvers' emails. */
+    canViewMembers: boolean;
 }

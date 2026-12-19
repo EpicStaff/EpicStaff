@@ -30,67 +30,26 @@
                         icon="help-circle"
                     />
 
-                    @if (pickedMembers().length > 0) {
-                        <ul
-                            class="picked-members"
-                            aria-label="Listed members"
-                        >
-                            @for (member of pickedMembers(); track member.id ?? member.email) {
-                                <li class="picked-member">
-                                    <span
-                                        class="picked-member__name"
-                                        [matTooltip]="member.email"
-                                        [matTooltipDisabled]="!member.email || member.email === member.name"
-                                        >{{ member.name }}</span
-                                    >
-                                    @if (!approversLocked()) {
-                                        <button
-                                            type="button"
-                                            class="picked-member__remove"
-                                            [attr.aria-label]="'Remove ' + member.name"
-                                            matTooltip="Remove"
-                                            (click)="removeMember(member.id)"
-                                        >
-                                            <app-svg-icon
-                                                icon="close"
-                                                size="1rem"
-                                            />
-                                        </button>
-                                    }
-                                </li>
-                            }
-                            @if (!approversLocked()) {
-                                <li>
-                                    <app-button
-                                        type="ghost"
-                                        mod="small"
-                                        data-testid="approvers-clear-all"
-                                        (click)="clearMembers()"
-                                    >
-                                        Clear all
-                                    </app-button>
-                                </li>
-                            }
-                        </ul>
-                    }
-
-                    @if (!approversLocked()) {
-                        <app-select
-                            #approverSelect
-                            data-testid="approver-search"
-                            variant="boxed"
-                            placeholder="Search members by name or email"
-                            [ariaLabelledby]="approversLabelId"
-                            [showSearch]="true"
-                            [searchInTrigger]="true"
-                            [filterItems]="false"
-                            [items]="approverItems()"
-                            [searchNotFoundText]="approversNotFoundText()"
-                            (searchChange)="onApproverSearch($event)"
-                            (changed)="onApproverPicked($event)"
-                        />
-                    } @else if (approversNeedRunPermission()) {
-                        <app-hint-message>You need permission to run this flow to change approvers.</app-hint-message>
+                    <app-checklist-dropdown
+                        data-testid="approvers"
+                        searchPlaceholder="Search users..."
+                        [ariaLabelledby]="approversLabelId"
+                        [summary]="approversSummary()"
+                        [items]="approverItems()"
+                        [selectedIds]="pickedIds()"
+                        [selectedItems]="listedApproverItems()"
+                        [loading]="candidatesLoading()"
+                        [emptyText]="approversNotFoundText()"
+                        [disabled]="approversHidden()"
+                        [readonly]="approversLocked()"
+                        [disabledTooltip]="approversHiddenTooltip()"
+                        (opened)="onApproversOpened()"
+                        (closed)="onApproversClosed()"
+                        (searchChange)="onApproverSearch($event)"
+                        (selectionChange)="onApproversSaved($event)"
+                    />
+                    @if (approversNeedRunPermission()) {
+                        <app-hint-message>{{ approversNeedRunPermissionText }}</app-hint-message>
                     }
                 </div>
             </app-diff-field-mark>

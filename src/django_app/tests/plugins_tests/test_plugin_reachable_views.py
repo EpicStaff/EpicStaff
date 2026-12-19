@@ -72,6 +72,7 @@ PLUGIN_REACHABLE_VIEWS: dict[str, tuple[str, str]] = {
     "tables.views.recycle_bin_views.RecycleBinSettingsView": (GLOBAL_READ_ONLY, "the deployment's recycle-bin retention"),
     "tables.views.execution_timeout_limits_views.ExecutionTimeoutLimitsAPIView": (GLOBAL_READ_ONLY, "the deployment's execution timeout limits for Python code"),
     "tables.views.sse_views.RunSessionSSEViewSwagger": (GLOBAL_READ_ONLY, "a documentation stub that answers nothing"),
+    "tables.views.sse_views.ApprovalRequestsSSEViewSwagger": (GLOBAL_READ_ONLY, "a documentation stub that answers nothing"),
     "tables.views.approval_views.ApprovalRequestListView": (RESOLVER_IN_CODE, "lists only requests naming the caller as a member approver; a plugin credential is never one, so it gets an empty list"),
     "tables.views.approval_views.ApprovalRequestDecideView": (RESOLVER_IN_CODE, "decides only requests naming the caller as a member approver; a plugin credential gets a 404"),
     "tables.views.knowledge_views.naive_rag_views.ProcessNaiveRagDocumentChunkingView": (RESOLVER_IN_CODE, "assert_org_permission on the knowledge source, fetched in the active organization"),

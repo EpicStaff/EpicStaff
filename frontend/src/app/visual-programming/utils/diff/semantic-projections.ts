@@ -16,6 +16,7 @@ import {
 import { findCdtSection } from '../../core/models/cdt-section.model';
 import { ComputationConfig, PromptConfig } from '../../core/models/classification-decision-table.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
+import { HumanApprovalNodeData } from '../../core/models/human-approval-node.model';
 import { AgentNodeModel, BaseNodeModel, NodeModel, NoteLinkedRegion } from '../../core/models/node.model';
 import { ScheduleTriggerNodeData } from '../../core/models/schedule-trigger.model';
 import { StorageGrants } from '../../core/models/storage-grants.model';
@@ -82,6 +83,11 @@ export interface ProjectionContext {
      * its own (a new node on the canvas, a version saved before code had one), and the maximum it caps a timeout at.
      */
     executionTimeoutLimits: ExecutionTimeoutLimits;
+    /**
+     * Whether the user holds Members:Read. Without it the live node lists the approvers' ids only and a version their
+     * emails as `null`, so only the count of approvers compares.
+     */
+    canViewMembers: boolean;
 }
 
 export interface NodeProjection<TNode extends NodeModel> {
@@ -364,13 +370,12 @@ export const SEMANTIC_PROJECTIONS = {
         },
     },
     // The routes are canvas connections, so the version diff shows them as edges (`collectSemanticEdges`).
-    // A version keeps the members by email (user ids differ between organizations), so both sides compare emails.
     [NodeType.HUMAN_APPROVAL]: {
-        project: (node) => ({
+        project: (node, context) => ({
             node_name: nodeName(node),
             ...inputOutput(node),
             message: storedText(node.data.message ?? ''),
-            approver_members: sortedStrings((node.data.approvers ?? []).map((approver) => approver.email)),
+            approver_members: approverMembers(node.data, context.canViewMembers),
             response_type: node.data.response_type ?? 'boolean',
             // The author's order is the answer order, so it counts.
             choices: node.data.choices ?? [],
@@ -379,7 +384,8 @@ export const SEMANTIC_PROJECTIONS = {
             timeout_seconds: node.data.timeout_seconds ?? null,
         }),
         ignored: {
-            'data.approver_user_ids': 'members are compared by email in `approver_members`',
+            'data.approver_user_ids':
+                'members are compared by email in `approver_members`; only their count when the user may not view members',
         },
     },
     // Never loaded from or saved to the backend; kept so the registry covers every node type.
@@ -409,6 +415,19 @@ function nodeName(node: BaseNodeModel): string {
  */
 function storageGrants(grants: StorageGrants | undefined): Projection {
     return { read: grants?.read ?? true, write: grants?.write ?? true, delete: grants?.delete ?? true };
+}
+
+/**
+ * A version keeps the members by email (user ids differ between organizations), so both sides compare emails. A
+ * reader who may not view members gets no emails: the live node lists ids without `approvers`, a version lists
+ * members with empty emails. Then only the count compares, so a hidden list never reads as changed.
+ */
+function approverMembers(data: HumanApprovalNodeData, canViewMembers: boolean): string[] | string {
+    const approvers = data.approvers ?? [];
+    if (canViewMembers) return sortedStrings(approvers.map((approver) => approver.email));
+    // The live node counts by id, a version (no ids) by its listed members.
+    const count = Math.max(approvers.length, (data.approver_user_ids ?? []).length);
+    return count === 1 ? '1 user' : `${count} users`;
 }
 
 function inputOutput(node: BaseNodeModel): Projection {

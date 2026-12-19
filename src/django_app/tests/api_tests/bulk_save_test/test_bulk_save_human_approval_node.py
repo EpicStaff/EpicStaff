@@ -2,7 +2,8 @@
 comes back the same from the graph GET, and refuses settings it cannot run with.
 
 Approvers decide how the flow runs, so a save that adds or removes approvers also needs
-FLOWS:USE; a save that leaves the approver lists alone needs only FLOWS:UPDATE.
+FLOWS:USE and MEMBERSHIPS:READ; a save that leaves the approver lists alone needs only
+FLOWS:UPDATE. Approver names and emails are shown only to a reader with MEMBERSHIPS:READ.
 """
 
 import json
@@ -30,6 +31,7 @@ from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 NEW_NODE_TEMP_ID = "aaaa0001-0001-0001-0001-aaaaaaaaaaaa"
 APPROVERS_DENIED_CODE = "approvers_need_run_permission"
+APPROVERS_NEED_MEMBER_VIEW_CODE = "approvers_need_member_view_permission"
 FLOWS_EDITOR = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE
 
 
@@ -444,7 +446,7 @@ def test_duplicate_approver_ids_are_stored_once(editor, flow, member_only, admin
     assert sorted(node["approver_user_ids"]) == sorted([member_only.id, admin_acme.id])
 
 
-# --- Approver changes need FLOWS:UPDATE and FLOWS:USE --------------------------------------
+# --- Approver changes need FLOWS:UPDATE, FLOWS:USE and MEMBERSHIPS:READ ------------------
 
 
 @pytest.fixture
@@ -509,6 +511,21 @@ def approver_change_case(acme, member_only, role_member, django_user_model) -> d
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
+    ("grants", "denied_code"),
+    [
+        pytest.param(
+            {ResourceType.FLOWS: FLOWS_EDITOR, ResourceType.MEMBERSHIPS: Permission.READ},
+            APPROVERS_DENIED_CODE,
+            id="without-flows-use",
+        ),
+        pytest.param(
+            {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE},
+            APPROVERS_NEED_MEMBER_VIEW_CODE,
+            id="without-member-view",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
     "build_nodes",
     [
         pytest.param(_adds_an_approver, id="adds-an-approver"),
@@ -516,23 +533,29 @@ def approver_change_case(acme, member_only, role_member, django_user_model) -> d
         pytest.param(_adds_a_new_node_with_approvers, id="adds-a-new-node-with-approvers"),
     ],
 )
-def test_an_approver_change_without_flows_use_is_refused_and_writes_nothing(
-    editor, flow, acme, stored_node, approver_change_case, custom_role_member, build_nodes
+def test_an_approver_change_without_flows_use_or_member_view_is_refused_and_writes_nothing(
+    editor,
+    flow,
+    acme,
+    stored_node,
+    approver_change_case,
+    custom_role_member,
+    build_nodes,
+    grants,
+    denied_code,
 ):
-    editor_without_use = custom_role_member(
-        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "approver-editor-no-use"
-    )
+    editor_without_access = custom_role_member(acme, grants, "approver-editor-without-access")
     flow.refresh_from_db()
     save_version_before = flow.save_version
 
     response = save_flow(
-        org_client(editor_without_use, acme),
+        org_client(editor_without_access, acme),
         flow,
         human_approval_node_list=build_nodes(flow, stored_node, approver_change_case),
     )
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert response.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
+    assert response.data["errors"][0]["code"] == denied_code
     flow.refresh_from_db()
     assert flow.save_version == save_version_before
     (node,) = stored_human_nodes(editor, flow)
@@ -540,15 +563,16 @@ def test_an_approver_change_without_flows_use_is_refused_and_writes_nothing(
 
 
 @pytest.mark.django_db
-def test_a_save_that_keeps_the_approvers_needs_no_flows_use(
+def test_a_save_that_keeps_the_approvers_needs_no_flows_use_or_member_view(
     editor, flow, acme, stored_node, approver_change_case, custom_role_member
 ):
-    editor_without_use = custom_role_member(
-        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "message-editor-no-use"
+    # Neither FLOWS:USE nor MEMBERSHIPS:READ: a save that leaves the approvers alone passes anyway.
+    editor_without_access = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR}, "message-editor-without-access"
     )
 
     response = save_flow(
-        org_client(editor_without_use, acme),
+        org_client(editor_without_access, acme),
         flow,
         human_approval_node_list=_changes_only_the_message(flow, stored_node, approver_change_case),
     )
@@ -560,15 +584,20 @@ def test_a_save_that_keeps_the_approvers_needs_no_flows_use(
 
 
 @pytest.mark.django_db
-def test_an_approver_change_with_flows_update_and_use_is_saved(
+def test_an_approver_change_with_flows_update_use_and_member_view_is_saved(
     editor, flow, acme, stored_node, approver_change_case, custom_role_member
 ):
-    editor_with_use = custom_role_member(
-        acme, {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE}, "approver-editor-use"
+    editor_with_access = custom_role_member(
+        acme,
+        {
+            ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE,
+            ResourceType.MEMBERSHIPS: Permission.READ,
+        },
+        "approver-editor-with-access",
     )
 
     response = save_flow(
-        org_client(editor_with_use, acme),
+        org_client(editor_with_access, acme),
         flow,
         human_approval_node_list=_adds_an_approver(flow, stored_node, approver_change_case),
     )
@@ -612,7 +641,22 @@ def test_the_graph_lists_the_active_member_approvers_with_their_names(
     assert sorted(node["approvers"], key=lambda approver: approver["id"]) == sorted(
         [
             {"id": admin_acme.id, "name": "Zoe Admin", "email": admin_acme.email},
-            {"id": member_only.id, "name": member_only.email, "email": member_only.email},
+            {"id": member_only.id, "name": "Member Only Xorg", "email": member_only.email},
         ],
         key=lambda approver: approver["id"],
     )
+
+
+@pytest.mark.django_db
+def test_a_reader_without_member_view_gets_the_approver_ids_but_no_names_or_emails(
+    flow, acme, stored_node, custom_role_member
+):
+    # Flows editor with USE, so the only thing missing is MEMBERSHIPS:READ.
+    reader = custom_role_member(
+        acme, {ResourceType.FLOWS: FLOWS_EDITOR | Permission.USE}, "approver-reader-no-member-view"
+    )
+
+    (node,) = stored_human_nodes(org_client(reader, acme), flow)
+
+    assert node["approvers"] == []
+    assert sorted(node["approver_user_ids"]) == sorted(stored_node["approver_user_ids"])

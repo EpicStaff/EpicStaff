@@ -3,17 +3,22 @@ from collections.abc import Iterable
 from django.db.models import CharField, Exists, OuterRef, Q, QuerySet, Value
 from django.db.models.functions import Coalesce, Lower, NullIf, Trim
 from rbac.models import OrganizationUser
-from tables.models.user import User
+from tables.models.user import User, display_name_from_email
 
 CANDIDATES_LIMIT = 50
 
 
 def member_display_name(user: User) -> str:
-    """How a member approver is named to others: the display name, else the email.
+    """How a member is named to others: the display name, else a name derived from the email.
 
-    Deliberately not `User.effective_display_name`, which derives a name from the email.
+    Never the raw email: the name reaches people who may not see members' emails (the
+    decider on session messages, node output, the Approvals page and SSE events).
     """
-    return (user.display_name or "").strip() or user.email
+    return _display_name(user.display_name, user.email)
+
+
+def _display_name(display_name: str | None, email: str) -> str:
+    return (display_name or "").strip() or display_name_from_email(email)
 
 
 class OrgApproverDirectory:
@@ -31,21 +36,32 @@ class OrgApproverDirectory:
     def candidates(self, search: str, *, limit: int = CANDIDATES_LIMIT) -> list[dict]:
         """Return the first `limit` active members as `{user_id, name, user__email}`.
 
-        `name` is the display name, or the email when it is empty. Ordered by name, then
-        email; `search` matches either, case-insensitive.
+        `name` is built by `member_display_name`, so a member is named the same here as on
+        the node. Ordered by the display name, else the email, then the email; `search`
+        matches the display name or the email, case-insensitive.
         """
         members = self._active_memberships().annotate(
-            name=Coalesce(
+            sort_name=Coalesce(
                 NullIf(Trim("user__display_name"), Value("")),
                 "user__email",
                 output_field=CharField(),
             )
         )
         if search:
-            members = members.filter(Q(name__icontains=search) | Q(user__email__icontains=search))
-        return list(
-            members.order_by("name", "user__email").values("user_id", "name", "user__email")[:limit]
-        )
+            members = members.filter(
+                Q(sort_name__icontains=search) | Q(user__email__icontains=search)
+            )
+        rows = members.order_by("sort_name", "user__email").values(
+            "user_id", "user__display_name", "user__email"
+        )[:limit]
+        return [
+            {
+                "user_id": row["user_id"],
+                "name": _display_name(row["user__display_name"], row["user__email"]),
+                "user__email": row["user__email"],
+            }
+            for row in rows
+        ]
 
     def emails_of_active_members(self, user_ids: Iterable[int]) -> dict[int, str]:
         """Return `{user_id: email}` for the ids that are active members; the rest are left out."""

@@ -1,8 +1,8 @@
 """A plugin service account cannot read the organization's member directory through approvals.
 
 Approver candidates return every member's name and email, so they are for people only, even
-for a plugin that may edit and run flows. A plugin that may read flows sees each approver's
-id and name in the graph, never their email.
+for a plugin that may edit and run flows. A plugin cannot hold memberships:read, so a plugin
+that may read flows sees only the approvers' ids in the graph, never their names or emails.
 """
 
 import pytest
@@ -48,17 +48,13 @@ def test_a_plugin_that_may_edit_and_run_flows_gets_no_approver_candidates(
     assert admin_acme.email not in response.content.decode()
 
 
-def test_a_plugin_that_reads_a_flow_sees_approver_names_without_emails(
+def test_a_plugin_that_reads_a_flow_sees_only_approver_ids_not_names(
     flows_reader_client, flow_with_approvers, admin_acme, member_only
 ):
+    # A plugin cannot declare memberships:read, so it never sees who the approvers are.
     response = flows_reader_client.get(f"/api/graphs/{flow_with_approvers.id}/")
 
     assert response.status_code == 200, response.content
     (node,) = response.data["human_approval_node_list"]
-    assert sorted(node["approvers"], key=lambda approver: approver["id"]) == sorted(
-        [
-            {"id": admin_acme.id, "name": "Zoe Admin"},
-            {"id": member_only.id, "name": "Mia Member"},
-        ],
-        key=lambda approver: approver["id"],
-    )
+    assert node["approvers"] == []
+    assert sorted(node["approver_user_ids"]) == sorted([admin_acme.id, member_only.id])

@@ -219,7 +219,8 @@ export type SnapshotHumanApprovalNode = SnapshotNodeOf<
     'HumanApprovalNode',
     Omit<GetHumanApprovalNodeRequest, 'approver_user_ids' | 'approvers'>
 > & {
-    approver_member_emails?: string[];
+    /** `null` entries: the caller may not view members, so only the count is sent. */
+    approver_member_emails?: (string | null)[];
 };
 
 /** One exported node row, discriminated on `node_type`. */

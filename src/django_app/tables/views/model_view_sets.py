@@ -33,7 +33,7 @@ from rbac.access.gates import (
     IsPerson,
     IsSystemApiKeyAuthenticated,
 )
-from rbac.access.resolver import PermissionResolver
+from rbac.access.resolver import PermissionResolver, resolve_request_permissions
 from rbac.authorship import (
     LAST_EDIT_TRACKER_CONTEXT_KEY,
     LastEditDestroyViewSetMixin,
@@ -1327,7 +1327,13 @@ class GraphVersionViewSet(OrgScopedChildViewSetMixin, BulkDeleteActionMixin, vie
     @action(detail=True, methods=["get"], url_path="preview")
     def preview(self, request, *args, **kwargs):
         version = self.get_object()
-        result = GraphVersioningService().preview_version(version, user=request.user)
+        result = GraphVersioningService().preview_version(
+            version,
+            user=request.user,
+            show_approver_emails=resolve_request_permissions(request).can(
+                ResourceType.MEMBERSHIPS, Permission.READ
+            ),
+        )
         return Response(
             GraphVersionPreviewResponseSerializer(result, context={"request": request}).data,
             status=status.HTTP_200_OK,

@@ -1,7 +1,8 @@
-"""Who may change the approvers of Human approval nodes: the flows:USE gate around them.
+"""Who may change the approvers of Human approval nodes: the gate around them.
 
 Approvers decide how a flow runs, so every write that adds or changes a node's approver
-set needs USE on flows as well as the write's own permission. A new node with approvers
+set needs USE on flows as well as the write's own permission; picking them means seeing
+the org's members, so it also needs READ on memberships. A new node with approvers
 counts as a change; the same set in another order does not; deleting a node does not.
 Every path that writes approvers (bulk save, flow import and import over an existing
 flow, paste, version restore, flow from a version, flow copy, recycle-bin restore)
@@ -14,7 +15,10 @@ from django.db.models import Model
 from rbac.access.effective import EffectivePermissions
 from rbac.access.resolver import PermissionResolver
 from rbac.models.enums import Permission, ResourceType
-from tables.exceptions import ApproversNeedRunPermissionError
+from tables.exceptions import (
+    ApproversNeedMemberViewPermissionError,
+    ApproversNeedRunPermissionError,
+)
 from tables.import_export.enums import EntityType
 from tables.import_export.serializers.human_approval_node import (
     APPROVER_MEMBER_EMAILS_FIELD,
@@ -27,7 +31,10 @@ HUMAN_APPROVAL_NODE_TYPE = EntityType.HUMAN_APPROVAL_NODE.value
 
 
 class ApproverChangeAccess:
-    """The flows:USE gate for approver changes; the resolver decides, superadmin included."""
+    """The flows:USE and memberships:READ gate for approver changes.
+
+    The resolver decides, superadmin included.
+    """
 
     def __init__(self, resolver: PermissionResolver | None = None):
         self._resolver = resolver or PermissionResolver()
@@ -42,6 +49,8 @@ class ApproverChangeAccess:
         Raises:
             ApproversNeedRunPermissionError (403): an approver set changes and the role
                 lacks USE on flows.
+            ApproversNeedMemberViewPermissionError (403): an approver set changes and the
+                role has USE on flows but lacks READ on memberships.
         """
         if not human_node_payloads:
             return
@@ -53,31 +62,41 @@ class ApproverChangeAccess:
                 return
 
     def assert_may_import(
-        self, effective_permissions: EffectivePermissions, export_data: dict, org_id: int
+        self, effective_permissions: EffectivePermissions, export_data: dict
     ) -> None:
-        """Assert the caller may import a full export file into `org_id`.
+        """Assert the caller may import a full export file.
 
-        Covers a new flow and an import over an existing one alike: approvers are mapped
-        to the org's members by email, and any node left with one counts.
+        Covers a new flow and an import over an existing one alike. Any Human node entry
+        that lists an approver email counts, member of the org or not: comparing the file
+        with the org's members would let a refused caller learn who is a member from
+        whether the import is refused.
         """
-        if self._export_maps_any_approver(export_data, org_id):
+        if self._export_lists_any_approver(export_data):
             self.assert_may_change(effective_permissions)
 
     def assert_user_may_import(self, user, export_data: dict, org_id: int) -> None:
-        """Resolve `user` only when needed, then apply `assert_may_import` (import jobs)."""
-        if self._export_maps_any_approver(export_data, org_id):
+        """Resolve `user` in `org_id` only when needed, then apply `assert_may_import` (import jobs)."""
+        if self._export_lists_any_approver(export_data):
             self.assert_user_may_change(user, org_id)
 
     def assert_may_paste(
-        self, effective_permissions: EffectivePermissions, node_entries: list[dict], org_id: int
+        self, effective_permissions: EffectivePermissions, node_entries: list[dict]
     ) -> None:
-        """Assert the caller may paste these exported node entries (a partial import)."""
-        if self._maps_any_approver(node_entries, org_id):
+        """Assert the caller may paste these exported node entries (a partial import).
+
+        Any Human node entry that lists an approver email counts, as in `assert_may_import`.
+        """
+        if self._lists_any_approver(node_entries):
             self.assert_may_change(effective_permissions)
 
     def assert_user_may_create_from_snapshot(self, user, snapshot: dict, org_id: int) -> None:
-        """Assert `user` may create a new flow of `org_id` from a version snapshot."""
-        if self._maps_any_approver(snapshot.get("nodes", []), org_id):
+        """Assert `user` may create a new flow of `org_id` from a version snapshot.
+
+        Counts only approvers who are active members of `org_id`: the caller cannot write
+        the snapshot, so its emails tell them nothing about the org's members.
+        """
+        snapshot_nodes = self._human_node_entries(snapshot.get("nodes", []))
+        if snapshot_nodes and self._member_ids_by_email(snapshot_nodes, org_id):
             self.assert_user_may_change(user, org_id)
 
     def assert_user_may_restore_snapshot(self, user, graph: Graph, snapshot: dict) -> None:
@@ -115,16 +134,23 @@ class ApproverChangeAccess:
             self.assert_user_may_change(user, org_id)
 
     def assert_may_change(self, effective_permissions: EffectivePermissions) -> None:
-        """Raise `ApproversNeedRunPermissionError` unless the role has USE on flows."""
+        """Assert the role has USE on flows, then READ on memberships.
+
+        Raises:
+            ApproversNeedRunPermissionError (403): no USE on flows; wins when both are missing.
+            ApproversNeedMemberViewPermissionError (403): no READ on memberships.
+        """
         if not effective_permissions.can(ResourceType.FLOWS, Permission.USE):
             raise ApproversNeedRunPermissionError()
+        if not effective_permissions.can(ResourceType.MEMBERSHIPS, Permission.READ):
+            raise ApproversNeedMemberViewPermissionError()
 
     def assert_user_may_change(self, user, org_id: int) -> None:
         """Resolve `user` in `org_id`, then apply `assert_may_change`."""
         self.assert_may_change(self._resolver.resolve(user=user, org_id=org_id))
 
     @classmethod
-    def _export_maps_any_approver(cls, export_data: dict, org_id: int) -> bool:
+    def _export_lists_any_approver(cls, export_data: dict) -> bool:
         # The loose node lists and every flow's nodes, as ImportService imports both.
         node_entries = [
             *export_data.get(HUMAN_APPROVAL_NODE_TYPE, []),
@@ -134,16 +160,13 @@ class ApproverChangeAccess:
                 for node in flow.get("nodes", [])
             ),
         ]
-        return cls._maps_any_approver(node_entries, org_id)
+        return cls._lists_any_approver(node_entries)
 
     @classmethod
-    def _maps_any_approver(cls, node_entries: Iterable[dict], org_id: int) -> bool:
-        emails = [
-            email
-            for node in cls._human_node_entries(node_entries)
-            for email in approver_member_emails_of(node)
-        ]
-        return bool(OrgApproverDirectory(org_id).active_member_ids_by_email(emails))
+    def _lists_any_approver(cls, node_entries: Iterable[dict]) -> bool:
+        return any(
+            approver_member_emails_of(node) for node in cls._human_node_entries(node_entries)
+        )
 
     @staticmethod
     def _human_node_entries(node_entries: Iterable[dict]) -> list[dict]:

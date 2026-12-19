@@ -111,7 +111,7 @@ class PartialImportService:
         # The pasted nodes are saved later by the flow save, but a paste that brings
         # approvers is refused here, so the editor never shows nodes it cannot save.
         if effective_permissions is not None:
-            approver_change_access.assert_may_paste(effective_permissions, nodes_data, org_id)
+            approver_change_access.assert_may_paste(effective_permissions, nodes_data)
 
         # Venvs are created in the sandbox service, which the transaction does not
         # cover; a rollback has to undo them by hand.

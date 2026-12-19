@@ -75,10 +75,10 @@ class ImportService:
             export_data
         ):
             trigger_node_access.assert_may_recreate(effective_permissions)
-        # Approvers decide how a flow runs; bringing any in needs flows:USE, new flow or
-        # replaced one alike.
+        # Approvers decide how a flow runs; bringing any in needs flows:USE and
+        # memberships:READ, new flow or replaced one alike.
         if effective_permissions is not None:
-            approver_change_access.assert_may_import(effective_permissions, export_data, org_id)
+            approver_change_access.assert_may_import(effective_permissions, export_data)
         # A flow crew would refuse to run is refused here, before anything is written.
         assert_no_run_refusals_in_export(export_data)
         created_resources: list[LastEditTrackedModel] = []

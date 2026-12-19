@@ -5,6 +5,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import { GraphDto } from '../../../../features/flows/models/graph.model';
+import { GraphVersionSnapshot } from '../../../../features/flows/models/graph-version-preview.model';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { FlowModel } from '../../../core/models/flow.model';
@@ -15,9 +16,11 @@ import { FlowService } from '../../../services/flow.service';
 import { createFlowConnection } from '../../../utils/connection.factory';
 import { MapKeyChange } from '../../../utils/diff';
 import { mapGraphDtoToFlowModel } from '../../../utils/load/map-graph-dto-to-flow-model';
+import { buildPreviewFlowModel } from '../../../utils/load/snapshot/map-snapshot-to-graph-dto';
 import { getNodeDiff } from '../../../utils/save/diff';
 import { buildBulkSavePayload } from '../../../utils/save/payload';
 import { LIVE_AUTHORSHIP } from '../../../utils/testing/live-graph.fixture';
+import { exported } from '../../../utils/testing/version-snapshot.fixture';
 import { InputMapComponent } from '../../input-map/input-map.component';
 import { HumanApprovalNodePanelComponent } from './human-approval-node-panel.component';
 
@@ -32,7 +35,7 @@ const CANDIDATES = [
 /** A second Human approval node, only there to be a route's target. */
 const TARGET_ID = 104;
 
-type HumanNodeFields = Partial<Record<'timeout_enabled' | 'timeout_seconds', unknown>>;
+type HumanNodeFields = Partial<Record<'timeout_enabled' | 'timeout_seconds' | 'approvers', unknown>>;
 
 function humanNodeDto(id: number, name: string, listed: typeof CANDIDATES, fields: HumanNodeFields = {}) {
     return {
@@ -48,7 +51,7 @@ function humanNodeDto(id: number, name: string, listed: typeof CANDIDATES, field
         output_variable_path: 'variables.approval',
         message: 'Approve the refund?',
         approver_user_ids: listed.map((member) => member.id),
-        // Read-only, from the graph GET: the listed members' names for any reader of the flow.
+        // Read-only, from the graph GET: the listed members' names, only for a reader who may view members.
         approvers: listed,
         timeout_enabled: false,
         timeout_seconds: null,
@@ -81,6 +84,23 @@ function loadedHumanNode(listed: typeof CANDIDATES = [], fields: HumanNodeFields
     return loadedFlow(listed, fields).nodes.find((node) => node.backendId === HUMAN_ID)!;
 }
 
+/**
+ * The node as a version preview loads it from the stored snapshot, which lists the approvers by email only. The
+ * preview sends `null` for each email to a reader who may not view members.
+ */
+function previewHumanNode(emails: (string | null)[]): NodeModel {
+    const row: Record<string, unknown> = { ...humanNodeDto(HUMAN_ID, 'Refund approval', []) };
+    delete row['approver_user_ids'];
+    delete row['approvers'];
+    const snapshot = {
+        nodes: [exported('HumanApprovalNode', { ...row, approver_member_emails: emails })],
+        edge_list: [],
+    } as unknown as GraphVersionSnapshot;
+    return buildPreviewFlowModel(snapshot, new Map(), []).flow.nodes.find(
+        (node) => node.node_name === 'Refund approval'
+    )!;
+}
+
 // Stands in for the input map, whose own dependencies (sessions, code runs) are not under test here.
 @Component({ selector: 'app-input-map', template: '' })
 class InputMapStubComponent {
@@ -94,16 +114,20 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
     let httpMock: HttpTestingController;
 
     /**
-     * Opens the panel for a user whose role on flows lacks the `missing` actions; every other permission is held.
-     * Without Flows:Update the flow is read-only; without Flows:Use the approvers cannot be changed.
+     * Opens the panel for a user whose role on flows lacks the `missing` actions; every other permission is held,
+     * Members:Read too unless `canViewMembers` is false. Without Flows:Update the flow is read-only; without Flows:Use
+     * or Members:Read the approvers cannot be changed.
      */
     function open(
         node: NodeModel,
         missing: ActionCode[] = [],
-        options: { preview?: boolean } = {}
+        options: { preview?: boolean; canViewMembers?: boolean } = {}
     ): HumanApprovalNodePanelComponent {
-        const can = (resource: ResourceCode, action: ActionCode): boolean =>
-            !(resource === ResourceCode.Flows && missing.includes(action));
+        const canViewMembers = options.canViewMembers ?? true;
+        const can = (resource: ResourceCode, action: ActionCode): boolean => {
+            if (resource === ResourceCode.Memberships && action === ActionCode.Read) return canViewMembers;
+            return !(resource === ResourceCode.Flows && missing.includes(action));
+        };
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(),
@@ -126,53 +150,6 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         return fixture.componentInstance;
     }
 
-    /** Answers every pending candidates read, as the backend would for this flow. */
-    function serveCandidates(): void {
-        vi.advanceTimersByTime(1000);
-        for (const read of httpMock.match((request) => request.url.includes('/approver-candidates/'))) {
-            expect(read.request.url).toContain(`/api/graphs/${FLOW_ID}/approver-candidates/`);
-            read.flush(CANDIDATES);
-        }
-        fixture.detectChanges();
-    }
-
-    /** Opens the member dropdown; its options render in an overlay outside the panel. */
-    function openApproverPicker(): void {
-        const trigger = fixture.nativeElement.querySelector(
-            '[data-testid="approver-search"] [data-test="select-trigger"]'
-        ) as HTMLElement | null;
-        expect(trigger, 'approver picker').not.toBeNull();
-        trigger!.click();
-        fixture.detectChanges();
-    }
-
-    function approverOption(text: string): HTMLElement | undefined {
-        return Array.from(document.querySelectorAll<HTMLElement>('[data-test="select-option"]')).find((option) =>
-            option.textContent!.includes(text)
-        );
-    }
-
-    /** Searches the members for `name`, as the user types it, and picks the member the search returns. */
-    function pick(name: string): void {
-        // Answers the reads still open from earlier, so only this search is left.
-        serveCandidates();
-        openApproverPicker();
-        const search = document.querySelector('[data-test="select-search-input"]') as HTMLInputElement;
-        search.value = name;
-        search.dispatchEvent(new Event('input'));
-        fixture.detectChanges();
-        vi.advanceTimersByTime(300);
-        const read = httpMock.expectOne((request) => request.url.includes('/approver-candidates/'));
-        expect(read.request.url).toContain(`/api/graphs/${FLOW_ID}/approver-candidates/`);
-        expect(read.request.params.get('search')).toBe(name);
-        read.flush(CANDIDATES.filter((candidate) => candidate.name === name));
-        fixture.detectChanges();
-        const option = approverOption(name);
-        expect(option, `option ${name}`).toBeDefined();
-        option!.click();
-        fixture.detectChanges();
-    }
-
     beforeEach(() => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         // jsdom has no ResizeObserver; the tooltips that show only for cut-short text need one.
@@ -192,39 +169,115 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         document.querySelectorAll('.cdk-overlay-container').forEach((overlay) => overlay.remove());
     });
 
+    /** Answers every pending candidates read, as the backend would for this flow. */
+    function serveCandidates(): void {
+        vi.advanceTimersByTime(1000);
+        for (const read of httpMock.match((request) => request.url.includes('/approver-candidates/'))) {
+            expect(read.request.url).toContain(`/api/graphs/${FLOW_ID}/approver-candidates/`);
+            read.flush(CANDIDATES);
+        }
+        fixture.detectChanges();
+    }
+
     function candidatesReads(): number {
         vi.advanceTimersByTime(1000);
         return httpMock.match((request) => request.url.includes('/approver-candidates/')).length;
     }
 
-    function searchInput(): HTMLInputElement | null {
-        return fixture.nativeElement.querySelector('[data-testid="approver-search"]') as HTMLInputElement | null;
+    /** The approvers dropdown's trigger: it shows how many members are listed. */
+    function approversTrigger(): HTMLButtonElement {
+        const trigger = fixture.nativeElement.querySelector(
+            '[data-test="checklist-dropdown-trigger"]'
+        ) as HTMLButtonElement | null;
+        expect(trigger, 'approvers dropdown trigger').not.toBeNull();
+        return trigger!;
     }
+
+    /** A locked panel may show the count without a trigger; where there is one, a user may still click it. */
+    function clickTriggerIfShown(): void {
+        (
+            fixture.nativeElement.querySelector('[data-test="checklist-dropdown-trigger"]') as HTMLElement | null
+        )?.click();
+    }
+
+    /** The member rows of the open dropdown; its panel may render in an overlay outside the panel. */
+    function approverOptions(): HTMLElement[] {
+        return Array.from(document.querySelectorAll<HTMLElement>('[data-test="checklist-dropdown-option"]'));
+    }
+
+    /** Clicks the trigger, as a user opens the dropdown, and answers the candidates read it needs. */
+    function openApprovers(): void {
+        approversTrigger().click();
+        fixture.detectChanges();
+        serveCandidates();
+    }
+
+    /** Ticks or unticks the member row showing `name`. */
+    function toggle(name: string): void {
+        const option = approverOptions().find((row) => row.textContent!.includes(name));
+        expect(option, `member row ${name}`).toBeDefined();
+        option!.click();
+        fixture.detectChanges();
+    }
+
+    /** Types in the open dropdown's search and lets the typing pause, so the members are searched. */
+    function typeSearch(text: string): void {
+        const search = document.querySelector('[data-test="checklist-dropdown-search"]') as HTMLInputElement | null;
+        expect(search, 'dropdown search').not.toBeNull();
+        search!.value = text;
+        search!.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        vi.advanceTimersByTime(300);
+    }
+
+    function clickFooter(hook: 'save' | 'cancel' | 'clear-all'): void {
+        const button = document.querySelector(`[data-test="checklist-dropdown-${hook}"]`) as HTMLElement | null;
+        expect(button, `dropdown ${hook} button`).not.toBeNull();
+        button!.click();
+        fixture.detectChanges();
+    }
+
+    it('without Members:Read shows only how many members are listed, never opens and asks for no candidates', () => {
+        // The graph GET leaves the names out for such a reader; the ids still come.
+        open(loadedHumanNode([CANDIDATES[0], CANDIDATES[2]], { approvers: [] }), [], { canViewMembers: false });
+
+        approversTrigger().click();
+        fixture.detectChanges();
+
+        expect(approversTrigger().textContent).toContain('2 users selected');
+        expect(approverOptions()).toEqual([]);
+        expect(candidatesReads()).toBe(0);
+    });
 
     it.each([
         // A viewer may lack the member list (it needs Flows:Update), and nothing can be picked anyway.
-        ['in a read-only flow, without asking for candidates', [ActionCode.Update], 0],
-        // The candidates need Flows:Use too; their 403 would make the forbidden interceptor reload the page.
-        ['without Flows:Use, without asking for candidates', [ActionCode.Use], 0],
-        ['in an editable flow, before the candidates answer', [], 1],
-    ])('shows the listed members by name %s', (_case, missing, expectedReads) => {
-        open(loadedHumanNode([CANDIDATES[0], CANDIDATES[2]]), missing);
+        ['in a read-only flow', [ActionCode.Update], true],
+        // The candidates need Flows:Use and Members:Read too; their 403 would make the forbidden interceptor reload
+        // the page.
+        ['without Flows:Use', [ActionCode.Use], true],
+        ['without Members:Read', [], false],
+    ])('asks for no candidates %s', (_case, missing, canViewMembers) => {
+        open(loadedHumanNode([CANDIDATES[0], CANDIDATES[2]]), missing, { canViewMembers });
 
-        const shown = fixture.nativeElement.textContent as string;
-        expect(shown).toContain('Mia Member');
-        expect(shown).toContain('Liam Lee');
-        expect(candidatesReads()).toBe(expectedReads);
+        clickTriggerIfShown();
+        fixture.detectChanges();
+
+        expect(candidatesReads()).toBe(0);
     });
 
-    it('keeps the approvers unchangeable without Flows:Use, while the message stays editable', () => {
-        const panel = open(loadedHumanNode([CANDIDATES[0]]), [ActionCode.Use]);
+    it.each([
+        ['without Flows:Use', [ActionCode.Use], true],
+        ['without Members:Read', [], false],
+    ])('keeps the approvers unchangeable %s, while the message stays editable', (_case, missing, canViewMembers) => {
+        const panel = open(loadedHumanNode([CANDIDATES[0]]), missing, { canViewMembers });
 
-        const search = searchInput();
-        expect(search === null || search.disabled, 'approver search is disabled or absent').toBe(true);
-        // Whatever the picker still renders (a remove control, say) changes nothing.
-        fixture.nativeElement
-            .querySelectorAll('[data-testid="approver-picker"] button')
-            .forEach((button: HTMLButtonElement) => button.click());
+        // Whatever the dropdown still renders changes nothing.
+        clickTriggerIfShown();
+        fixture.detectChanges();
+        approverOptions().forEach((option) => option.click());
+        document
+            .querySelectorAll<HTMLElement>('[data-test^="checklist-dropdown-"]')
+            .forEach((control) => control.click());
         const message = fixture.nativeElement.querySelector('app-textarea textarea') as HTMLTextAreaElement;
         message.value = 'Approve the refund of 50 EUR?';
         message.dispatchEvent(new Event('input'));
@@ -262,12 +315,14 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         expect(saved!.data).toEqual(expect.objectContaining({ approver_user_ids: [], message: '' }));
     });
 
-    it('saves the ids of the two picked members as the node approvers', () => {
+    it('saves the ids of the two members ticked in the dropdown once Save changes is clicked', () => {
         const loaded = loadedHumanNode();
         const panel = open(loaded);
 
-        pick('Mia Member');
-        pick('Zoe Admin');
+        openApprovers();
+        toggle('Mia Member');
+        toggle('Zoe Admin');
+        clickFooter('save');
         const saved = panel.onSave()!;
 
         const previous = { nodes: [loaded], connections: [] } as unknown as FlowModel;
@@ -280,26 +335,98 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
             new Map(),
             1
         );
-        expect(payload['human_approval_node_list']).toEqual([
-            expect.objectContaining({ id: HUMAN_ID, approver_user_ids: [5, 6] }),
-        ]);
-        // Approvers are members only: the save sends no external email approvers.
         const [sent] = payload['human_approval_node_list'] as Record<string, unknown>[];
+        expect(sent).toEqual(expect.objectContaining({ id: HUMAN_ID }));
+        expect([...(sent['approver_user_ids'] as number[])].sort()).toEqual([5, 6]);
+        // Approvers are members only: the save sends no external email approvers.
         expect(sent).not.toHaveProperty('approver_emails');
     });
 
-    it('removes every listed approver through the Clear all button', () => {
-        const panel = open(loadedHumanNode([CANDIDATES[0], CANDIDATES[2]]));
-        serveCandidates();
+    it('keeps the listed approvers when the ticks are dropped with Cancel', () => {
+        const panel = open(loadedHumanNode([CANDIDATES[0]]));
 
-        const clearAll = fixture.nativeElement.querySelector(
-            '[data-testid="approvers-clear-all"] button'
-        ) as HTMLElement | null;
-        expect(clearAll, 'Clear all button').not.toBeNull();
-        clearAll!.click();
-        fixture.detectChanges();
+        openApprovers();
+        toggle('Mia Member');
+        toggle('Liam Lee');
+        clickFooter('cancel');
+
+        expect(panel.onSave()!.data).toEqual(expect.objectContaining({ approver_user_ids: [CANDIDATES[0].id] }));
+    });
+
+    it('removes every listed approver through Clear all and Save changes', () => {
+        const panel = open(loadedHumanNode([CANDIDATES[0], CANDIDATES[2]]));
+
+        openApprovers();
+        clickFooter('clear-all');
+        clickFooter('save');
 
         expect(panel.onSave()!.data).toEqual(expect.objectContaining({ approver_user_ids: [] }));
+    });
+
+    it('saves a member ticked from a server search, and keeps listing them once the search is cleared', () => {
+        const panel = open(loadedHumanNode());
+        openApprovers();
+
+        typeSearch('liam');
+        const search = httpMock.expectOne(
+            (request) => request.url.includes('/approver-candidates/') && request.params.get('search') === 'liam'
+        );
+        search.flush([CANDIDATES[2]]);
+        fixture.detectChanges();
+        toggle('Liam Lee');
+        typeSearch('');
+        for (const read of httpMock.match((request) => request.url.includes('/approver-candidates/'))) {
+            expect(read.request.params.get('search')).toBeNull();
+            // The first page of members, without Liam.
+            read.flush([CANDIDATES[0], CANDIDATES[1]]);
+        }
+        fixture.detectChanges();
+
+        expect(approverOptions().some((row) => row.textContent!.includes('Liam Lee'))).toBe(true);
+        clickFooter('save');
+        expect(panel.onSave()!.data).toEqual(expect.objectContaining({ approver_user_ids: [CANDIDATES[2].id] }));
+    });
+
+    it.each([
+        [
+            'in a read-only flow',
+            () => open(loadedHumanNode([CANDIDATES[0], CANDIDATES[2]]), [ActionCode.Update]),
+            [
+                ['Mia Member', 'mia@example.com'],
+                ['Liam Lee', 'liam@example.com'],
+            ],
+        ],
+        [
+            'in a version preview',
+            () => open(previewHumanNode(['liam@example.com', 'mia@example.com']), [], { preview: true }),
+            [['liam@example.com'], ['mia@example.com']],
+        ],
+    ])('with Members:Read %s lists the approvers without a way to change them', (_case, openPanel, expectedRows) => {
+        openPanel();
+
+        approversTrigger().click();
+        fixture.detectChanges();
+
+        const rows = approverOptions();
+        expect(rows).toHaveLength(expectedRows.length);
+        expectedRows.forEach((texts, index) =>
+            texts.forEach((text) => expect(rows[index].textContent).toContain(text))
+        );
+        rows.forEach((row) => expect(row.querySelector('app-checkbox, input[type="checkbox"]')).toBeNull());
+        for (const hook of ['save', 'cancel', 'clear-all']) {
+            expect(document.querySelector(`[data-test="checklist-dropdown-${hook}"]`), hook).toBeNull();
+        }
+        expect(candidatesReads()).toBe(0);
+    });
+
+    it('in a version preview without Members:Read shows how many approvers there are and never opens', () => {
+        open(previewHumanNode([null, null]), [], { preview: true, canViewMembers: false });
+
+        approversTrigger().click();
+        fixture.detectChanges();
+
+        expect(approversTrigger().textContent).toContain('2 users selected');
+        expect(approverOptions()).toEqual([]);
     });
 
     /** The option list: the shared string list the panel marks with `data-testid="choices"`. */

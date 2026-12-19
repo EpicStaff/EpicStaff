@@ -29,17 +29,28 @@ function serviceFor(isPreview: boolean, actions: Partial<Record<ResourceCode, Ac
 describe('FlowReadOnlyService', () => {
     it.each([
         {
-            user: 'may update and run flows',
+            user: 'may update and run flows and view members',
             isPreview: false,
             flowActions: FLOW_ACTIONS_WITH_USE,
+            canViewMembers: true,
             triggerReadOnly: false,
             otherReadOnly: false,
             approversChangeable: true,
         },
         {
+            user: 'may update and run flows but not view members',
+            isPreview: false,
+            flowActions: FLOW_ACTIONS_WITH_USE,
+            canViewMembers: false,
+            triggerReadOnly: false,
+            otherReadOnly: false,
+            approversChangeable: false,
+        },
+        {
             user: 'may update but not run flows',
             isPreview: false,
             flowActions: FLOW_ACTIONS_WITHOUT_USE,
+            canViewMembers: true,
             triggerReadOnly: true,
             otherReadOnly: false,
             approversChangeable: false,
@@ -48,6 +59,7 @@ describe('FlowReadOnlyService', () => {
             user: 'may run but not update flows',
             isPreview: false,
             flowActions: FLOW_ACTIONS_USE_WITHOUT_UPDATE,
+            canViewMembers: true,
             triggerReadOnly: true,
             otherReadOnly: true,
             approversChangeable: false,
@@ -56,14 +68,18 @@ describe('FlowReadOnlyService', () => {
             user: 'may update and run flows, in a version preview',
             isPreview: true,
             flowActions: FLOW_ACTIONS_WITH_USE,
+            canViewMembers: true,
             triggerReadOnly: true,
             otherReadOnly: true,
             approversChangeable: false,
         },
     ])(
         'for a user who $user: trigger nodes read-only $triggerReadOnly, other nodes $otherReadOnly, approvers changeable $approversChangeable',
-        ({ isPreview, flowActions, triggerReadOnly, otherReadOnly, approversChangeable }) => {
-            const service = serviceFor(isPreview, { [ResourceCode.Flows]: flowActions });
+        ({ isPreview, flowActions, canViewMembers, triggerReadOnly, otherReadOnly, approversChangeable }) => {
+            const service = serviceFor(isPreview, {
+                [ResourceCode.Flows]: flowActions,
+                [ResourceCode.Memberships]: canViewMembers ? [ActionCode.Read] : [],
+            });
 
             expect(service.isReadOnly()).toBe(otherReadOnly);
             expect(service.canEditTriggerNodes()).toBe(!triggerReadOnly);
@@ -121,9 +137,9 @@ describe('FlowReadOnlyService', () => {
                 toast: HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE,
             },
             {
-                case: 'a Human approval node with Flows:Use',
+                case: 'a Human approval node with Flows:Use and Members:Read',
                 type: NodeType.HUMAN_APPROVAL,
-                actions: { [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE },
+                actions: { [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE, [ResourceCode.Memberships]: [ActionCode.Read] },
                 allowed: true,
                 toast: null,
             },
