@@ -2,7 +2,10 @@ import { HttpRequest, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
+import { of } from 'rxjs';
 
+import { ActiveOrgService } from '../../services/auth/active-org.service';
+import { SseTicketService } from '../../services/auth/sse-ticket.service';
 import { ConfigService } from '../../services/config';
 import { ToastService } from '../../services/notifications';
 import { ApprovalsPageComponent } from './approvals-page.component';
@@ -36,6 +39,56 @@ const DECIDED_BY_ANOTHER = {
     decided_by_display: 'Zoe Admin',
 };
 const DEFAULT_PAGE_SIZE = 20;
+const ACTIVE_ORG_ID = 7;
+/** Longer than any debounce or reconnect backoff the live updates may wait. */
+const LONG_WAIT_MS = 60_000;
+
+/** EventSource double: records every stream the page opens and lets a test fire its events. */
+class FakeEventSource {
+    static instances: FakeEventSource[] = [];
+    readonly listeners = new Map<string, ((event: MessageEvent) => void)[]>();
+    onopen: (() => void) | null = null;
+    onerror: ((event: Event) => void) | null = null;
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    closed = false;
+
+    constructor(readonly url: string) {
+        FakeEventSource.instances.push(this);
+    }
+
+    static latest(): FakeEventSource {
+        const latest = FakeEventSource.instances.at(-1);
+        expect(latest, 'an open approvals stream').toBeDefined();
+        return latest!;
+    }
+
+    addEventListener(type: string, listener: (event: MessageEvent) => void): void {
+        this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+    }
+
+    removeEventListener(type: string, listener: (event: MessageEvent) => void): void {
+        this.listeners.set(
+            type,
+            (this.listeners.get(type) ?? []).filter((registered) => registered !== listener)
+        );
+    }
+
+    close(): void {
+        this.closed = true;
+    }
+
+    emit(type: string, data: unknown): void {
+        const event = new MessageEvent(type, { data: JSON.stringify(data) });
+        for (const listener of this.listeners.get(type) ?? []) listener(event);
+    }
+
+    /** The connection dropped, as the browser reports it. */
+    fail(): void {
+        const event = new Event('error');
+        this.onerror?.(event);
+        for (const listener of this.listeners.get('error') ?? []) listener(event as MessageEvent);
+    }
+}
 
 type ListRow = { flow: { id: number } } & Record<string, unknown>;
 
@@ -172,6 +225,10 @@ describe('ApprovalsPageComponent', () => {
                 disconnect(): void {}
             }
         );
+        FakeEventSource.instances = [];
+        vi.stubGlobal('EventSource', FakeEventSource);
+        let ticketsIssued = 0;
+        const fetchTicket = vi.fn(() => of(`ticket-${++ticketsIssued}`));
         toast = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn(), show: vi.fn() };
         TestBed.configureTestingModule({
             imports: [ApprovalsPageComponent],
@@ -181,8 +238,10 @@ describe('ApprovalsPageComponent', () => {
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
                 { provide: ToastService, useValue: toast },
+                { provide: SseTicketService, useValue: { fetchTicket } as unknown as SseTicketService },
             ],
         });
+        TestBed.inject(ActiveOrgService).set(ACTIVE_ORG_ID);
         httpMock = TestBed.inject(HttpTestingController);
         fixture = TestBed.createComponent(ApprovalsPageComponent);
         fixture.detectChanges();
@@ -547,6 +606,253 @@ describe('ApprovalsPageComponent', () => {
             reread.flush(page(firstPage, { count: DEFAULT_PAGE_SIZE }));
             fixture.detectChanges();
             expect(element().textContent).toContain('Request 0');
+        });
+
+        describe('live updates', () => {
+            const opened = (requestId: number) => ({
+                request_id: requestId,
+                event: 'opened',
+                status: 'pending',
+                decided_by_display: null,
+            });
+            const closedElsewhere = (requestId: number, status: string, decidedBy: string | null) => ({
+                request_id: requestId,
+                event: 'closed',
+                status,
+                decided_by_display: decidedBy,
+            });
+
+            function waitLong(): void {
+                vi.advanceTimersByTime(LONG_WAIT_MS);
+                fixture.detectChanges();
+            }
+
+            it('reads the page it shows again, with its search, order and offset, once for events that come together', () => {
+                typeSearch('Refund');
+                httpMock.expectOne(isListRead).flush(page([OPEN_ROW], { count: 3 * DEFAULT_PAGE_SIZE }));
+                fixture.detectChanges();
+                click(byTestId('approvals-sort'));
+                httpMock.expectOne(isListRead).flush(page([OPEN_ROW], { count: 3 * DEFAULT_PAGE_SIZE }));
+                fixture.detectChanges();
+                click(byTestId('approvals-pagination').querySelector<HTMLElement>('[aria-label="Page 2"]')!);
+                httpMock.expectOne(isListRead).flush(page([OPEN_ROW], { count: 3 * DEFAULT_PAGE_SIZE }));
+                fixture.detectChanges();
+
+                const stream = FakeEventSource.latest();
+                stream.emit('approval', opened(51));
+                stream.emit('approval', opened(52));
+                waitLong();
+
+                expect(httpMock.match(isListRead).map((read) => paramsOf(read.request))).toEqual([
+                    { ...PENDING_DEFAULTS, search: 'Refund', order: 'newest', offset: '20' },
+                ]);
+            });
+
+            /** The list reads waiting now, by their params; they are answered so the next check starts clean. */
+            function readsNow(): Record<string, string | null>[] {
+                const reads = httpMock.match(isListRead);
+                for (const read of reads) read.flush(page([OPEN_ROW]));
+                fixture.detectChanges();
+                return reads.map((read) => paramsOf(read.request));
+            }
+
+            function streamUrl(ticket: string): string {
+                return `/api/approval-requests/subscribe/${ACTIVE_ORG_ID}/?ticket=${ticket}`;
+            }
+
+            function setTabHidden(hidden: boolean): void {
+                Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+                Object.defineProperty(document, 'visibilityState', {
+                    configurable: true,
+                    value: hidden ? 'hidden' : 'visible',
+                });
+                document.dispatchEvent(new Event('visibilitychange'));
+                fixture.detectChanges();
+            }
+
+            /** The row showing `message`, found by what the approver reads. */
+            function rowShowing(message: string): HTMLElement {
+                const found = Array.from(element().querySelectorAll<HTMLElement>('li')).find((entry) =>
+                    entry.textContent?.includes(message)
+                );
+                expect(found, `row ${message}`).toBeDefined();
+                return found!;
+            }
+
+            afterEach(() => {
+                // Back to the jsdom getters on Document.prototype.
+                delete (document as { hidden?: boolean }).hidden;
+                delete (document as { visibilityState?: string }).visibilityState;
+            });
+
+            // Events sent while no stream was open are lost, so every ready reads the page again.
+            it('reads the page again on every ready: the first one, and after an error a new stream with a new ticket', () => {
+                const first = FakeEventSource.latest();
+                expect(first.url).toBe(streamUrl('ticket-1'));
+
+                first.emit('ready', {});
+                waitLong();
+                expect(readsNow()).toEqual([PENDING_DEFAULTS]);
+
+                first.fail();
+                waitLong();
+
+                const second = FakeEventSource.latest();
+                expect(second).not.toBe(first);
+                expect(second.url).toBe(streamUrl('ticket-2'));
+
+                second.emit('ready', {});
+                waitLong();
+
+                expect(readsNow()).toEqual([PENDING_DEFAULTS]);
+            });
+
+            it.each([
+                { state: 'an open stream', before: () => undefined },
+                { state: 'a reconnect waiting', before: () => FakeEventSource.latest().fail() },
+            ])(
+                'closes the stream while the tab is hidden, with $state, and opens a new one that reads the page when it shows again',
+                ({ before }) => {
+                    const first = FakeEventSource.latest();
+                    before();
+
+                    setTabHidden(true);
+                    waitLong();
+
+                    expect(first.closed).toBe(true);
+                    expect(FakeEventSource.instances).toEqual([first]);
+
+                    setTabHidden(false);
+                    const reopened = FakeEventSource.latest();
+                    expect(reopened).not.toBe(first);
+                    expect(reopened.closed).toBe(false);
+                    expect(reopened.url).toBe(streamUrl('ticket-2'));
+
+                    reopened.emit('ready', {});
+                    waitLong();
+
+                    expect(readsNow()).toEqual([PENDING_DEFAULTS]);
+                }
+            );
+
+            it('closes the stream when the page is left', () => {
+                const stream = FakeEventSource.latest();
+
+                fixture.destroy();
+
+                expect(stream.closed).toBe(true);
+            });
+
+            it('opens no new stream after the page is left while a reconnect waits', () => {
+                const first = FakeEventSource.latest();
+                first.fail();
+
+                fixture.destroy();
+                vi.advanceTimersByTime(LONG_WAIT_MS);
+
+                expect(FakeEventSource.instances).toEqual([first]);
+            });
+
+            it('keeps the comment typed on a row on screen while a live update reads the page again', () => {
+                const second = { ...OPEN_ROW, id: 32, message: 'Approve the second refund?' };
+                writeComment('Looks fine');
+
+                FakeEventSource.latest().emit('approval', opened(32));
+                waitLong();
+                expect(rowShowing(OPEN_ROW.message).querySelector('textarea')?.value).toBe('Looks fine');
+
+                httpMock.expectOne(isListRead).flush(page([OPEN_ROW, second]));
+                fixture.detectChanges();
+
+                expect(rowShowing(second.message)).toBeDefined();
+                expect(rowShowing(OPEN_ROW.message).querySelector('textarea')?.value).toBe('Looks fine');
+            });
+
+            it('warns of nothing when the request that closes is the one the approver just decided', () => {
+                writeComment('Looks fine');
+                click(button('Approve')!);
+                const decide = httpMock.expectOne(isDecide);
+
+                FakeEventSource.latest().emit('approval', closedElsewhere(OPEN_ROW.id, 'approved', 'Mia Member'));
+                waitLong();
+                serveLists([], []);
+                decide.flush({ ...OPEN_ROW, status: 'approved', decided_by_display: 'Mia Member' });
+                fixture.detectChanges();
+
+                expect(toast.warning).not.toHaveBeenCalled();
+            });
+
+            it('shows the last page that still has rows when a live update empties the page shown', () => {
+                const row = (id: number) => ({ ...OPEN_ROW, id, message: `Request ${id}` });
+                click(tab('Closed'));
+                serveLists([], []);
+                click(tab('Pending'));
+                const fullPage = Array.from({ length: DEFAULT_PAGE_SIZE }, (_, index) => row(100 + index));
+                httpMock.expectOne(isListRead).flush(page(fullPage, { count: 2 * DEFAULT_PAGE_SIZE + 1 }));
+                fixture.detectChanges();
+                click(byTestId('approvals-pagination').querySelector<HTMLElement>('[aria-label="Page 3"]')!);
+                httpMock.expectOne(isListRead).flush(page([row(200)], { count: 2 * DEFAULT_PAGE_SIZE + 1 }));
+                fixture.detectChanges();
+
+                FakeEventSource.latest().emit('approval', closedElsewhere(200, 'approved', 'Zoe Admin'));
+                waitLong();
+                const reload = httpMock.expectOne(isListRead);
+                expect(paramsOf(reload.request)['offset']).toBe('40');
+                reload.flush(page([], { count: 2 * DEFAULT_PAGE_SIZE }));
+                fixture.detectChanges();
+
+                const lastPageWithRows = httpMock.expectOne(isListRead);
+                expect(paramsOf(lastPageWithRows.request)).toEqual({ ...PENDING_DEFAULTS, offset: '20' });
+                lastPageWithRows.flush(page([row(120)], { count: 2 * DEFAULT_PAGE_SIZE }));
+                fixture.detectChanges();
+                expect(element().textContent).toContain('Request 120');
+            });
+
+            // Row 31 holds what the approver typed or picked; row 32 holds nothing.
+            it.each([
+                {
+                    input: 'a typed comment',
+                    row: OPEN_ROW,
+                    fill: () => writeComment('Looks fine'),
+                    status: 'approved',
+                    deciders: ['Zoe Admin', 'Liam Lee'],
+                    shown: 'Zoe Admin',
+                },
+                {
+                    input: 'a picked option',
+                    row: ONE_ANSWER_ROW,
+                    fill: () => choose('Partial refund'),
+                    status: 'timed_out',
+                    deciders: [null, null],
+                    shown: null,
+                },
+                {
+                    input: 'a typed answer',
+                    row: TEXT_ROW,
+                    fill: () => typeAnswer('Refund the shipping only'),
+                    status: 'cancelled',
+                    deciders: [null, null],
+                    shown: null,
+                },
+            ])(
+                'warns once, for the row with $input, when requests close elsewhere: $status',
+                ({ row, fill, status, deciders, shown }) => {
+                    showOpenRows([row, { ...row, id: 32, message: 'Approve the second refund?' }]);
+                    fill();
+
+                    const stream = FakeEventSource.latest();
+                    stream.emit('approval', closedElsewhere(31, status, deciders[0]));
+                    stream.emit('approval', closedElsewhere(32, status, deciders[1]));
+                    waitLong();
+                    serveLists([], []);
+
+                    expect(toast.warning).toHaveBeenCalledTimes(1);
+                    if (shown) {
+                        expect(JSON.stringify(toast.warning.mock.calls)).toContain(shown);
+                        expect(JSON.stringify(toast.warning.mock.calls)).not.toContain(deciders[1]);
+                    }
+                }
+            );
         });
     });
 });

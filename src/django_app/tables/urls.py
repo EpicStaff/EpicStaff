@@ -107,7 +107,7 @@ from tables.views.model_view_sets import (
     WebhookTriggerViewSet,
 )
 from tables.views.recycle_bin_views import RecycleBinEmptyView, RecycleBinSettingsView
-from tables.views.sse_views import RunSessionSSEView
+from tables.views.sse_views import ApprovalRequestsSSEView, RunSessionSSEView
 from tables.views.storage_views import StorageAPIView
 from tables.views.subflow_dispatch_views import SubflowDispatchAPIView
 from tables.views.transfer_job_views import TransferJobViewSet
@@ -267,6 +267,11 @@ urlpatterns = [
         "approval-requests/<int:request_id>/decide/",
         ApprovalRequestDecideView.as_view(),
         name="approval-request-decide",
+    ),
+    path(
+        "approval-requests/subscribe/<int:org_id>/",
+        ApprovalRequestsSSEView.as_view(),
+        name="approval-requests-subscribe",
     ),
     path("default-models/", DefaultModelsAPIView.as_view(), name="default_models"),
     path(

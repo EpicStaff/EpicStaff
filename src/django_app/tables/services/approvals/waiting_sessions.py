@@ -13,6 +13,7 @@ from django.db.models import Count
 from django.utils import timezone
 from tables.exceptions import WaitingSessionsExistError
 from tables.models import ApprovalRequest, Session, SessionCheckpoint
+from tables.services.approvals.approval_events import ApprovalEvent, ApprovalEventPublisher
 from tables.services.redis_service import RedisService
 
 STOPPED_WHILE_WAITING_REASON = "Stopped while waiting for approval"
@@ -34,7 +35,8 @@ class PausedSessionStopper:
 
         Locks the sessions, so a decision on one of them either finished before (the
         session left `from_status` and is skipped) or waits and then finds its request
-        cancelled. Publishes the `stop` status after the commit.
+        cancelled. Publishes the `stop` status, and the `closed` approval event of each
+        cancelled request, after the commit.
 
         Args:
             reason: Stored in `status_data.reason`.
@@ -57,13 +59,25 @@ class PausedSessionStopper:
                 status_updated_at=now,
                 finished_at=now,
             )
-            ApprovalRequest.objects.filter(
-                session_id__in=stopped_ids, status=ApprovalRequest.Status.PENDING
-            ).update(status=ApprovalRequest.Status.CANCELLED, decided_at=now)
+            cancelled_request_ids = list(
+                ApprovalRequest.objects.filter(
+                    session_id__in=stopped_ids, status=ApprovalRequest.Status.PENDING
+                ).values_list("pk", flat=True)
+            )
             SessionCheckpoint.objects.filter(session_id__in=stopped_ids).delete()
             transaction.on_commit(
                 lambda: self._publish_stops(stopped_ids, status_data), robust=True
             )
+            if cancelled_request_ids:
+                ApprovalRequest.objects.filter(
+                    pk__in=cancelled_request_ids, status=ApprovalRequest.Status.PENDING
+                ).update(status=ApprovalRequest.Status.CANCELLED, decided_at=now)
+                transaction.on_commit(
+                    lambda: ApprovalEventPublisher().publish(
+                        cancelled_request_ids, ApprovalEvent.CLOSED
+                    ),
+                    robust=True,
+                )
         return stopped_ids
 
     def stop_resuming(self, session_id: int) -> bool:

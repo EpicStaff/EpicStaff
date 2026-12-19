@@ -15,7 +15,7 @@
 #     DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE that is not a byte size greater than 0, which the
 #     import-job routes' body cap is rendered from in bytes;
 #   - that Django's upstreams are least_conn (requests) and round-robin (websockets, the session
-#     event stream) over django_app's servers, DJANGO_SGI_WORKERS of them on their own ports
+#     and approvals event streams) over django_app's servers, DJANGO_SGI_WORKERS of them on their own ports
 #     from DJANGO_PORT + 1 up, none of which nginx ever marks failed (max_fails=0) or keeps an
 #     idle connection to (keepalive 0);
 #   - that every X-Forwarded-Proto a template sets is $forwarded_proto, never the client's header,
@@ -1417,13 +1417,13 @@ if expect_valid "the highest ports are accepted" DJANGO_PORT=65532 DJANGO_SGI_WO
   expect_django_upstreams "DJANGO_PORT=65532 with three servers ends at 65535" \
     "server django:65533 max_fails=0 resolve;|server django:65534 max_fails=0 resolve;|server django:65535 max_fails=0 resolve;"
 fi
-# Only the websockets and the session event stream take the round-robin upstream; every other
-# location that reaches Django counts toward least_conn.
+# Only the websockets and the session and approvals event streams take the round-robin upstream;
+# every other location that reaches Django counts toward least_conn.
 stream_locations=$(directives | awk '/^[[:space:]]*location / { location = $0 }
   /proxy_pass http:\/\/backend_stream_server/ { sub(/^[[:space:]]+/, "", location); print location }' \
   | LC_ALL=C sort | paste -sd '|' -)
-if [ "$stream_locations" = "location ^~ /api/run-session/subscribe/ {|location ~ ^/ws/ {" ]; then
-  pass "only /ws/ and /api/run-session/subscribe/ proxy to backend_stream_server"
+if [ "$stream_locations" = "location ^~ /api/approval-requests/subscribe/ {|location ^~ /api/run-session/subscribe/ {|location ~ ^/ws/ {" ]; then
+  pass "only /ws/, /api/run-session/subscribe/ and /api/approval-requests/subscribe/ proxy to backend_stream_server"
 else
   fail "the locations proxying to backend_stream_server are [$stream_locations]"
 fi
@@ -2637,6 +2637,7 @@ for plugins_enabled in false true; do
     "/webhooks/x 8009 -" "/voice/x 8050 -" "/voice/stream 8050 -" "/realtime/x 8050 -" \
     "/auditor/api/x 8010 -" "/api/x/ 8000 django" "/admin/ 8000 django" "/rapidoc/ 8000 django" "/ws/x 8000 django" \
     "/api/storage/upload/stream 8000 django" "/api/run-session/subscribe/1/ 8000 django" \
+    "/api/approval-requests/subscribe/1/ 8000 django" \
     "/api/graphs/import-jobs/ 8000 django" "/api/source-collections/import-jobs/ 8000 django" \
     "/api/agent-definitions/import-jobs/ 8000 django" \
     "/static/x 8000 django" "/media/x 8000 django"; do
@@ -2700,7 +2701,8 @@ forwarded_proto_targets=("epicstaff.test /" "epicstaff.test /chat" "epicstaff.te
   "epicstaff.test /admin/" "epicstaff.test /ws/x" "epicstaff.test /api/storage/upload/stream"
   "epicstaff.test /api/graphs/import-jobs/" "epicstaff.test /api/source-collections/import-jobs/"
   "epicstaff.test /api/agent-definitions/import-jobs/"
-  "epicstaff.test /api/run-session/subscribe/1/" "epicstaff.test /static/x" "epicstaff.test /media/x"
+  "epicstaff.test /api/run-session/subscribe/1/" "epicstaff.test /api/approval-requests/subscribe/1/"
+  "epicstaff.test /static/x" "epicstaff.test /media/x"
   "alpha.plugins.epicstaff.test /.well-known/epicstaff/config.json")
 # $1 = description, $2 = the scheme to ask nginx in, $3 = the X-Forwarded-Proto the client sends
 # (- for none; "NAME: value" sends another header instead, several are joined with |), $4 = what

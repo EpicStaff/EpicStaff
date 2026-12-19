@@ -25,6 +25,7 @@ from tables.models import (
     SessionStorageFile,
     StorageFile,
 )
+from tables.services.approvals.approval_events import ApprovalEvent, ApprovalEventPublisher
 from tables.services.persistent_variables_service import PersistentVariablesService
 from tables.services.run_python_code_service import RunPythonCodeService
 from tables.services.schedule_trigger_service import ScheduleTriggerService
@@ -207,9 +208,21 @@ class RedisPubSub:
                     SessionCheckpoint.objects.filter(session_id=session.pk).delete()
                 if data["status"] in _FINISHED_STATUSES:
                     # A finished session never resumes, so nobody may decide its open request.
-                    ApprovalRequest.objects.filter(
-                        session_id=session.pk, status=ApprovalRequest.Status.PENDING
-                    ).update(status=ApprovalRequest.Status.CANCELLED, decided_at=timezone.now())
+                    cancelled_request_ids = list(
+                        ApprovalRequest.objects.filter(
+                            session_id=session.pk, status=ApprovalRequest.Status.PENDING
+                        ).values_list("pk", flat=True)
+                    )
+                    if cancelled_request_ids:
+                        ApprovalRequest.objects.filter(
+                            pk__in=cancelled_request_ids, status=ApprovalRequest.Status.PENDING
+                        ).update(status=ApprovalRequest.Status.CANCELLED, decided_at=timezone.now())
+                        transaction.on_commit(
+                            lambda: ApprovalEventPublisher().publish(
+                                cancelled_request_ids, ApprovalEvent.CLOSED
+                            ),
+                            robust=True,
+                        )
                 try:
                     self.session_callback_service.enqueue(
                         session_id=session.pk,

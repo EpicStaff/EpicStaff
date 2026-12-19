@@ -13,6 +13,7 @@ from tables.models import (
     Session,
     SessionCheckpoint,
 )
+from tables.services.approvals.approval_events import ApprovalEvent, ApprovalEventPublisher
 from tables.services.approvals.approver_directory import OrgApproverDirectory
 from tables.services.approvals.checkpoint_cipher import CheckpointCipher
 from tables.services.redis_service import RedisService
@@ -32,9 +33,10 @@ class SessionPauseService:
 
         The request keeps a copy of the node's form, so a later edit of the node does not
         change what it asks. One transaction for all of it, under the session's row lock.
-        After the commit the `wait_for_user` status is published, then the storage accounts
-        the session held before the pause are revoked. Accounts issued later belong to a resume that may
-        already be on its way to crew, so they are kept.
+        After the commit the `wait_for_user` status and the request's `opened` approval
+        event are published, then the storage accounts the session held before the pause
+        are revoked. Accounts issued later belong to a resume that may already be on its
+        way to crew, so they are kept.
 
         A session may still be `pending`: crew can reach the node before its `run` status
         is stored.
@@ -117,6 +119,10 @@ class SessionPauseService:
                 lambda: RedisService().publish_session_status(
                     session.pk, Session.SessionStatus.WAIT_FOR_USER, status_data={}
                 ),
+                robust=True,
+            )
+            transaction.on_commit(
+                lambda: ApprovalEventPublisher().publish([request.pk], ApprovalEvent.OPENED),
                 robust=True,
             )
             if account_ids:

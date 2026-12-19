@@ -37,4 +37,9 @@ export class ApprovalsApiService {
     decide(requestId: number, body: DecideApprovalRequest): Observable<ApprovalRequest> {
         return this.http.post<ApprovalRequest>(`${this.baseUrl}${requestId}/decide/`, body);
     }
+
+    /** The org's approvals stream, opened with a single-use SSE ticket. */
+    streamUrl(orgId: number, ticket: string): string {
+        return `${this.baseUrl}subscribe/${orgId}/?ticket=${encodeURIComponent(ticket)}`;
+    }
 }

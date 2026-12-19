@@ -21,7 +21,7 @@
         <div class="tabs">
             @for (tab of tabs; track tab.status; let last = $last) {
                 <app-tab-button
-                    mod="sm"
+                    mod="bar"
                     [active]="activeTab() === tab.status"
                     (action)="selectTab(tab.status)"
                 >
@@ -158,6 +158,7 @@
                                     [deciding]="isDeciding(request.id)"
                                     [now]="now()"
                                     (decided)="send(request, $event)"
+                                    (draftChanged)="trackDraft(request.id, $event)"
                                 />
                             </li>
                         }

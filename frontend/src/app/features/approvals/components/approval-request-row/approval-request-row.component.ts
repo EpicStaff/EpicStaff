@@ -1,5 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { Component, computed, inject, input, output, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
@@ -7,6 +8,7 @@ import { AppSvgIconComponent, ButtonComponent, UserAvatarComponent } from '@shar
 import { DATE_TIME_FORMAT_24H } from '@shared/constants';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { formatGroupedValue, getRelativeTime } from '@shared/utils';
+import { merge } from 'rxjs';
 
 import {
     ApprovalClosedStatus,
@@ -70,6 +72,8 @@ export class ApprovalRequestRowComponent {
     /** The current time, moved on by the page, for the time left. */
     readonly now = input.required<number>();
     readonly decided = output<DecideApprovalRequest>();
+    /** True while the approver has typed or picked something not sent yet. */
+    readonly draftChanged = output<boolean>();
 
     protected readonly chosen = signal<ReadonlySet<string>>(new Set());
     protected readonly isPending = computed(() => this.request().status === 'pending');
@@ -118,6 +122,13 @@ export class ApprovalRequestRowComponent {
     protected readonly maxLengthLabel = formatGroupedValue(TEXT_ANSWER_MAX_LENGTH);
 
     private readonly router = inject(Router);
+    private hasDraft = false;
+
+    constructor() {
+        merge(this.comment.valueChanges, this.answerText.valueChanges)
+            .pipe(takeUntilDestroyed())
+            .subscribe(() => this.reportDraft());
+    }
 
     protected openSession(): void {
         const { flow, session_id: sessionId } = this.request();
@@ -134,14 +145,15 @@ export class ApprovalRequestRowComponent {
     protected pickChoice(option: string): void {
         if (!this.request().allow_multiple_choices) {
             this.chosen.set(new Set([option]));
-            return;
+        } else {
+            this.chosen.update((chosen) => {
+                const next = new Set(chosen);
+                if (next.has(option)) next.delete(option);
+                else next.add(option);
+                return next;
+            });
         }
-        this.chosen.update((chosen) => {
-            const next = new Set(chosen);
-            if (next.has(option)) next.delete(option);
-            else next.add(option);
-            return next;
-        });
+        this.reportDraft();
     }
 
     protected isChosen(option: string): boolean {
@@ -195,6 +207,13 @@ export class ApprovalRequestRowComponent {
             case 'boolean':
                 return null;
         }
+    }
+
+    private reportDraft(): void {
+        const hasDraft = !!this.comment.value.trim() || !!this.trimmedAnswerText() || this.chosen().size > 0;
+        if (hasDraft === this.hasDraft) return;
+        this.hasDraft = hasDraft;
+        this.draftChanged.emit(hasDraft);
     }
 
     private trimmedAnswerText(): string {

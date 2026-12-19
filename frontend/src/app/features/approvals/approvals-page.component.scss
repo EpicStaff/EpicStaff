@@ -21,12 +21,12 @@ $page-inset: 32px;
     display: flex;
     flex-shrink: 0;
     flex-wrap: wrap;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
     gap: 0 var(--space-lg);
-    min-height: 48px;
+    min-height: 40px;
     margin: 0 (-$page-inset);
-    padding: var(--space-sm) $page-inset;
+    padding: 0 $page-inset;
     border-bottom: 1px solid var(--color-table-border);
 }
 
@@ -52,14 +52,14 @@ $page-inset: 32px;
     user-select: none;
 }
 
-// Every control is 28px high, 6px from the bar's edges.
+// Every control is 28px high, 6px from the bar's edges. One row: it takes the space the tabs leave, and the
+// tab bar moves it under the tabs when even the shrunk search does not fit.
 .toolbar {
     display: flex;
-    flex-wrap: wrap;
+    flex: 1 1 auto;
     align-items: center;
     justify-content: flex-end;
     gap: var(--space-sm);
-    min-width: 0;
     margin-left: auto;
     padding: 6px 0;
 

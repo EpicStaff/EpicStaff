@@ -7,6 +7,8 @@ from asgiref.sync import sync_to_async
 from drf_spectacular.utils import (
     extend_schema,
 )
+from rbac.access.asserts import assert_org_member
+from rbac.exceptions import OrganizationNotFoundError
 from rest_framework.exceptions import APIException
 from rest_framework.views import APIView
 from src.shared.redis_keys import (
@@ -16,8 +18,10 @@ from src.shared.redis_keys import (
 )
 from tables.models.graph_models import GraphSessionMessage
 from tables.models.session_models import Session
+from tables.services.approvals.approval_events import approval_requests_channel
 from tables.services.redis_service import RedisService
 from tables.services.session_access import get_accessible_session
+from tables.swagger_schemas.approval_schemas import APPROVAL_REQUESTS_SSE_GET
 from tables.swagger_schemas.sessions_schema import RUN_SESSION_SSE_GET
 from tables.utils.base64_preview import trim_base64_file_data
 from tables.utils.mixins import SerializedEvent, SSEMixin
@@ -301,3 +305,56 @@ class RunSessionSSEView(SSEMixin):
         """
         logger.info("Started run session SSE")
         return await super().get(request, *args, **kwargs)
+
+
+class ApprovalRequestsSSEViewSwagger(APIView):
+    uses_organization_context = False
+
+    @extend_schema(**APPROVAL_REQUESTS_SSE_GET)
+    def get(self, request, *args, **kwargs):
+        pass  # Just for docs
+
+
+class ApprovalRequestsSSEView(SSEMixin):
+    """The caller's approval request events in one org, for the Approvals page to refresh.
+
+    Sends `ready` once subscribed, then an `approval` event per request opened or closed
+    that lists the caller as an approver.
+    """
+
+    async def authorize(self, request, *args, **kwargs):
+        """Refuse with 404 unless the caller is an active member of the org (or a superadmin)
+        and, for a USER API key ticket, the key's org is this org.
+
+        No verb gate: approvers need no flow permission, and the channel carries only
+        the caller's own requests.
+        """
+        try:
+            await sync_to_async(assert_org_member)(
+                self.user,
+                self.kwargs["org_id"],
+                not_found=OrganizationNotFoundError(),
+                api_key_org_id=self.api_key_org_id,
+            )
+        except APIException as exc:
+            return self.refuse(exc)
+        return None
+
+    def get_channels(self) -> list[str]:
+        return [approval_requests_channel(self.kwargs["org_id"], self.user.pk)]
+
+    async def get_initial_data(self):
+        yield {"event": "ready", "data": {}}
+
+    async def get_live_updates(self, pubsub):
+        held_messages, self.held_live_messages = self.held_live_messages, []
+        for message in held_messages:
+            yield SerializedEvent(event="approval", data=message["data"])
+
+        messages = redis_service.redis_get_message(channels=self.get_channels(), pubsub=pubsub)
+        try:
+            async for message in messages:
+                # The publisher already wrote the payload as JSON: sent as it is.
+                yield SerializedEvent(event="approval", data=message["data"])
+        finally:
+            await messages.aclose()

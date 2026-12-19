@@ -12,6 +12,7 @@ from tables.exceptions import (
 )
 from tables.models import ApprovalRequest, ApprovalResponseType, Graph, Session
 from tables.models.user import User
+from tables.services.approvals.approval_events import ApprovalEvent, ApprovalEventPublisher
 from tables.services.approvals.approver_directory import member_display_name
 from tables.services.session_run.resume_session_service import ResumeSessionService
 from user_audit.actor import Actor
@@ -184,7 +185,10 @@ class ApprovalDecisionService:
         decided_by_user: User | None,
         now: datetime,
     ) -> None:
-        """Store the outcome, set the session `pending` and resume it after the commit."""
+        """Store the outcome, set the session `pending` and resume it after the commit.
+
+        After the commit the approvers also get the request's `closed` approval event.
+        """
         approval.decision = decision.model_dump(mode="json")
         approval.status = status
         approval.decided_by_user = decided_by_user
@@ -202,6 +206,11 @@ class ApprovalDecisionService:
         session_id = approval.session_id
         Session.objects.filter(pk=session_id).update(
             status=Session.SessionStatus.PENDING, status_updated_at=now
+        )
+        request_id = approval.pk
+        transaction.on_commit(
+            lambda: ApprovalEventPublisher().publish([request_id], ApprovalEvent.CLOSED),
+            robust=True,
         )
         transaction.on_commit(lambda: ResumeSessionService().resume(session_id), robust=True)
 

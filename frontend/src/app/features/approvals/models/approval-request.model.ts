@@ -83,3 +83,14 @@ export interface AnswerRequest {
 }
 
 export type DecideApprovalRequest = DecideBooleanRequest | AnswerRequest;
+
+/** An `approval` event of the org's approvals stream: a request the user is an approver of opened or closed. */
+export interface ApprovalStreamEvent {
+    request_id: number;
+    event: 'opened' | 'closed';
+    status: ApprovalRequestStatus;
+    decided_by_display: string | null;
+}
+
+/** What the approvals page hears from the stream: one event, or a reconnect after which it may have missed some. */
+export type ApprovalLiveUpdate = { kind: 'approval'; event: ApprovalStreamEvent } | { kind: 'resync' };
