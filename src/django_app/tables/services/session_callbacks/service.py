@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from django.db import transaction
 from django.db.models import DateTimeField, ExpressionWrapper, F, Q, Value
 from django.utils import timezone
-from tables.models import GraphSessionMessage, Session, SessionCallback
+from tables.models import GraphSessionMessage, Session, SessionCallback, SessionCallbackNotice
 from utils.logger import logger
 
 TERMINAL_STATUSES = (
@@ -19,7 +19,7 @@ REAP_BATCH_SIZE = 50
 
 
 class SessionCallbackService:
-    """Turn a finished session into a pending callback delivery."""
+    """Turn a finished session into a pending callback delivery, and a pause into a notice."""
 
     @staticmethod
     def end_node_result(session_id: int):
@@ -69,8 +69,62 @@ class SessionCallbackService:
             callback.status = SessionCallback.Status.PENDING
             callback.next_attempt_at = now
             callback.save(update_fields=["payload", "status", "next_attempt_at", "updated_at"])
+            self.drop_notice(session_id)
         logger.info("Session {} callback queued with status {}", session_id, status)
         return True
+
+    @staticmethod
+    def notify_paused(
+        session_id: int, *, changed_at: datetime, expires_at: datetime | None
+    ) -> bool:
+        """Queue a "session paused" notice for the callback receiver, replacing an earlier one.
+
+        Reports `wait_for_user`, the only non-terminal status the receiver accepts. Only a
+        `registered` callback gets one: once the final result is queued or settled, a notice
+        could only arrive after it. Call it inside the transaction that pauses the session;
+        the callback row is locked, so a terminal `enqueue` running at the same time either
+        sees the notice and drops it, or wins and no notice is made.
+
+        Args:
+            changed_at: When the session paused; also when the notice is first due.
+            expires_at: The pause's deadline, None when it has none. The notice is not sent
+                after it.
+
+        Returns:
+            True when a notice was queued.
+        """
+        callback = (
+            SessionCallback.objects.select_for_update()
+            .filter(session_id=session_id, status=SessionCallback.Status.REGISTERED)
+            .first()
+        )
+        if callback is None:
+            return False
+        notice = SessionCallbackNotice.objects.filter(
+            callback=callback
+        ).first() or SessionCallbackNotice(callback=callback, session_id=session_id)
+        notice.sequence += 1
+        notice.payload = {
+            "session_id": session_id,
+            "status": Session.SessionStatus.WAIT_FOR_USER,
+            "sequence": notice.sequence,
+            "changed_at": changed_at.isoformat(),
+            "expires_at": expires_at.isoformat() if expires_at else None,
+        }
+        notice.status = SessionCallbackNotice.Status.PENDING
+        notice.attempts = 0
+        notice.next_attempt_at = changed_at
+        notice.last_error = ""
+        notice.save()
+        logger.info("Session {} paused notice {} queued", session_id, notice.sequence)
+        return True
+
+    @staticmethod
+    def drop_notice(session_id: int) -> None:
+        """Drop the session's notice if it is not sent yet: the status it reports is over."""
+        SessionCallbackNotice.objects.filter(
+            session_id=session_id, status=SessionCallbackNotice.Status.PENDING
+        ).update(status=SessionCallbackNotice.Status.DROPPED, updated_at=timezone.now())
 
     def reap_stale(self, now: datetime) -> int:
         """Settle `registered` rows the Redis status listener should have moved by now.

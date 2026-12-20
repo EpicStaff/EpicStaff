@@ -27,6 +27,18 @@ OrgId = Annotated[int, BeforeValidator(_json_integer), Field(gt=0, le=INTEGER_CO
 PastCutoff = Annotated[AwareDatetime, AfterValidator(_not_in_the_future)]
 
 
+class RunNoticeInput(BaseSchema):
+    """What Django's "session paused" notice adds to `session_id` and `status`.
+
+    The run waits for a person and goes on afterwards. Signed and posted like the final callback,
+    to the same URL; keys not named here are ignored.
+    """
+
+    sequence: Annotated[int, BeforeValidator(_json_integer), Field(gt=0, le=INTEGER_COLUMN_MAX)]
+    changed_at: AwareDatetime
+    expires_at: AwareDatetime | None
+
+
 class RetentionPurgeInput(BaseSchema):
     org_id: OrgId = Field(description="The organization whose conversations expire.")
     older_than: PastCutoff = Field(

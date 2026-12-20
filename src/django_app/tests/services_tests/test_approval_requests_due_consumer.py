@@ -22,11 +22,14 @@ from tests.human_approval_helpers import (
     decide,
     error_items,
     flow_with_start,
+    notice_of,
     org_client,
     pause,
     published_session_payloads,
+    register_chat_callback,
     request_id_of,
     running_session,
+    send_due_callbacks,
     waiting_session,
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -286,6 +289,42 @@ def test_an_expired_request_times_out_and_resumes_the_session_on_the_timeout_rou
     assert decision.pop("decided_at")
     assert decision == TIMEOUT_DECISION
     assert _pending_entries(stream_redis) == 0
+
+
+def test_a_timeout_drops_the_undelivered_paused_notice_and_sends_the_chat_nothing(
+    system_client,
+    acme,
+    admin_acme,
+    member_only,
+    redis_client_mock,
+    stream_redis,
+    consumer,
+    django_capture_on_commit_callbacks,
+):
+    from tables.models import ApprovalRequest, SessionCallback
+
+    graph, start = flow_with_start(acme, "Refunds")
+    node = add_human_node(
+        org_client(admin_acme, acme),
+        graph,
+        approver_user_ids=[member_only.id],
+        timeout_enabled=True,
+        timeout_seconds=3600,
+    )
+    connect(graph, start.id, node["id"])
+    session = running_session(graph)
+    callback = register_chat_callback(session)
+    assert pause(system_client, session.id, node["id"]).status_code == 201
+    request_id = request_id_of(org_client(member_only, acme), session)
+    _deadline_in(request_id, seconds=-60)
+
+    _expire(stream_redis, consumer, request_id, django_capture_on_commit_callbacks)
+
+    assert ApprovalRequest.objects.get(pk=request_id).status == "timed_out"
+    assert notice_of(callback).status == "dropped"
+    assert send_due_callbacks() == []
+    stored = SessionCallback.objects.get(pk=callback.pk)
+    assert (stored.status, stored.encrypted_secret) == ("registered", callback.encrypted_secret)
 
 
 def test_a_timeout_is_recorded_in_the_audit_by_the_system(

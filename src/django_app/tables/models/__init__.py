@@ -124,7 +124,7 @@ from .realtime_models import (
     RealtimeSessionItem,
 )
 from .secret_models import Secret
-from .session_callback_models import SessionCallback
+from .session_callback_models import SessionCallback, SessionCallbackNotice
 from .session_models import (
     AgentSessionMessage,
     Session,
@@ -248,6 +248,7 @@ __all__ = [
     "Secret",
     "Session",
     "SessionCallback",
+    "SessionCallbackNotice",
     "SessionCheckpoint",
     "SessionStorageFile",
     "SessionTrigger",

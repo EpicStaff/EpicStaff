@@ -15,7 +15,7 @@ from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import ApprovalRecipient, ApprovalRequest, HumanApprovalNode, Session
+from tables.models import ApprovalRecipient, ApprovalRequest, HumanApprovalNode, Session, SessionCallback
 from tests.human_approval_helpers import (
     CHECKPOINT,
     CHECKPOINT_FORMAT,
@@ -32,12 +32,16 @@ from tests.human_approval_helpers import (
     decide,
     flow_with_start,
     list_requests,
+    notice_of,
     org_client,
     pause,
     published_on,
     published_session_payloads,
     python_node,
+    register_chat_callback,
     request_id_of,
+    running_session,
+    send_due_callbacks,
     waiting_session,
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -816,6 +820,32 @@ def test_a_resume_that_cannot_be_published(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert Session.objects.get(pk=session.pk).status == expected_status
+
+
+@pytest.mark.django_db
+def test_a_decision_drops_the_undelivered_paused_notice_and_sends_the_chat_nothing(
+    system_client,
+    acme,
+    admin_acme,
+    member_only,
+    redis_client_mock,
+    django_capture_on_commit_callbacks,
+):
+    graph, node = approval_flow(acme, admin_acme, "Refunds", [member_only])
+    session = running_session(graph)
+    callback = register_chat_callback(session)
+    assert pause(system_client, session.id, node["id"]).status_code == status.HTTP_201_CREATED
+    approver = org_client(member_only, acme)
+    request_id = request_id_of(approver, session)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert decide(approver, request_id, "approved").status_code == status.HTTP_200_OK
+
+    assert notice_of(callback).status == "dropped"
+    assert send_due_callbacks() == []
+    # The chat learns of the resume from its own poll; the final callback still waits.
+    stored = SessionCallback.objects.get(pk=callback.pk)
+    assert (stored.status, stored.encrypted_secret) == ("registered", callback.encrypted_secret)
 
 
 # --- The storage accounts a resume attempt issues ---------------------------------------

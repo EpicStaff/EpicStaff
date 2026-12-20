@@ -213,6 +213,7 @@ SESSION_CHILD_TABLES: tuple[SessionTreeLink, ...] = (
     SessionTreeLink("tables_sessiontrigger", "session_id"),
     SessionTreeLink("tables_sessionprincipal", "session_id"),
     SessionTreeLink("tables_sessioncallback", "session_id"),
+    SessionTreeLink("tables_sessioncallbacknotice", "session_id"),
     # The session's link to a storage file; the file's own row and object are kept.
     SessionTreeLink("tables_sessionstoragefile", "session_id"),
     SessionTreeLink("storage_credentials_temp_account", "session_id"),

@@ -17,6 +17,7 @@ from tables.services.approvals.approval_events import ApprovalEvent, ApprovalEve
 from tables.services.approvals.approver_directory import OrgApproverDirectory
 from tables.services.approvals.checkpoint_cipher import CheckpointCipher
 from tables.services.redis_service import RedisService
+from tables.services.session_callbacks.service import SessionCallbackService
 from utils.graph_utils import runtime_node_name
 
 PAUSABLE_STATUSES = (Session.SessionStatus.PENDING, Session.SessionStatus.RUN)
@@ -32,7 +33,8 @@ class SessionPauseService:
         """Store the checkpoint, open the approval request and set the session waiting.
 
         The request keeps a copy of the node's form, so a later edit of the node does not
-        change what it asks. One transaction for all of it, under the session's row lock.
+        change what it asks. The session's callback receiver, if it has one, gets a "session
+        paused" notice. One transaction for all of it, under the session's row lock.
         After the commit the `wait_for_user` status and the request's `opened` approval
         event are published, then the storage accounts the session held before the pause
         are revoked. Accounts issued later belong to a resume that may already be on its
@@ -107,6 +109,9 @@ class SessionPauseService:
             ApprovalRecipient.objects.bulk_create(self._recipients(session, request, node))
             Session.objects.filter(pk=session.pk).update(
                 status=Session.SessionStatus.WAIT_FOR_USER, status_updated_at=now
+            )
+            SessionCallbackService.notify_paused(
+                session.pk, changed_at=now, expires_at=request.expires_at
             )
             account_ids = list(
                 TemporaryStorageAccount.objects.filter(session_id=session.pk).values_list(

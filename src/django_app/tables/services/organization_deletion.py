@@ -122,6 +122,7 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.SessionTrigger",
         "tables.SessionPrincipal",
         "tables.SessionCallback",
+        "tables.SessionCallbackNotice",
         "tables.SessionCheckpoint",
         "tables.ApprovalRequest",
         "tables.ApprovalRecipient",

@@ -89,6 +89,7 @@ MANAGER_GRANTS = ServiceRoleGrants(
         TableGrant("tables_sessionwarningmessage", (SELECT, DELETE)),
         TableGrant("tables_sessionprincipal", (SELECT, DELETE)),
         TableGrant("tables_sessioncallback", (SELECT, DELETE)),
+        TableGrant("tables_sessioncallbacknotice", (SELECT, DELETE)),
         TableGrant("tables_sessionstoragefile", (SELECT, DELETE)),
         TableGrant("tables_sessioncheckpoint", (SELECT, DELETE)),
         TableGrant("tables_approvalrecipient", (SELECT, DELETE)),

@@ -7,12 +7,16 @@ these helpers read the feature the way the editor, crew and the Approvals page d
 import base64
 import json
 
+import httpx
 from django.conf import settings
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser
-from tables.models import Edge, Graph, PythonCode, PythonNode, Session, StartNode
+from tables.models import Edge, Graph, PythonCode, PythonNode, Session, SessionCallback, StartNode
+from tables.services.secrets import secret_encryption
+from tables.services.session_callbacks.sender import SessionCallbackSender
 
 CHECKPOINT = base64.b64encode(b"checkpoint tuples written by crew").decode()
 CHECKPOINT_FORMAT = "langgraph-jsonplus/1"
@@ -204,3 +208,40 @@ def published_on(redis_client_mock, channel: str) -> list[dict]:
 def published_session_payloads(redis_client_mock) -> list[dict]:
     """The `SessionData` payloads published to crew on the session schema channel."""
     return published_on(redis_client_mock, settings.SESSION_SCHEMA_CHANNEL)
+
+
+# --- The chat's session callback -------------------------------------------------------------
+
+CHAT_CALLBACK_URL = "http://chat:8200/chat/internal/v1/session-callbacks/0b6f8f8e-0d55-4b4c-9a59-2f6f0c6c1d11"
+CHAT_CALLBACK_SECRET = "c" * 43
+
+
+def register_chat_callback(session: Session, **fields) -> SessionCallback:
+    """The callback the chat registers when it starts `session`: `registered`, with its secret."""
+    values = {
+        "url": CHAT_CALLBACK_URL,
+        "encrypted_secret": secret_encryption.encrypt(text=CHAT_CALLBACK_SECRET).encryptedtext,
+        **fields,
+    }
+    return SessionCallback.objects.create(session=session, **values)
+
+
+def notice_of(callback: SessionCallback):
+    """The callback's "session paused" notice, read fresh from the database."""
+    return SessionCallback.objects.get(pk=callback.pk).notice
+
+
+def send_due_callbacks(now=None, status_code: int = 200) -> list:
+    """Run one pass of the callback sender; the chat answers `status_code`.
+
+    Returns:
+        The requests POSTed in this pass.
+    """
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return httpx.Response(status_code)
+
+    SessionCallbackSender(transport=httpx.MockTransport(handle)).send_due(now or timezone.now())
+    return requests

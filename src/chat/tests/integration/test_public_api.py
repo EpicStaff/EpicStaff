@@ -19,7 +19,7 @@ from sqlalchemy import func, select, update
 from tests.errors import error_items, first_error
 from tests.factories import make_binding
 from tests.infrastructure.test_django_client import CHAT_FLOW
-from tests.integration.test_callback_endpoint import CALLBACKS, _payload, _signed
+from tests.integration.test_callback_endpoint import CALLBACKS, _notice, _payload, _signed
 
 ORIGIN = "https://example.com"
 # What create and every state read add for the widget, on the `binding` fixture (max_message_length=20).
@@ -59,7 +59,7 @@ async def test_create_and_read_state(client, binding):
     headers = {"Authorization": f"Bearer {body['visitor_token']}", "Origin": ORIGIN}
     response = await client.get(f"/chat/public/v1/conversations/{body['conversation_id']}", headers=headers)
     assert response.status_code == 200
-    assert response.json() == {"mode": "bot", "state": "idle", "bot_display_name": "Bot", "operator_display_name": "Support", "status": "open", "close_reason": None, "closed_at": None, **FEATURES}
+    assert response.json() == {"mode": "bot", "state": "idle", "bot_display_name": "Bot", "operator_display_name": "Support", "status": "open", "close_reason": None, "closed_at": None, "run_pause": None, **FEATURES}
 
 
 async def test_a_renamed_binding_shows_its_new_names_on_the_next_read(client, binding, uow_factory):
@@ -534,7 +534,7 @@ async def test_ending_closes_the_conversation_and_answers_its_state_again_and_ag
     assert ended.status_code == 200, ended.text
     body = ended.json()
     assert {key: body[key] for key in ("mode", "state", "status", "close_reason")} == {"mode": "bot", "state": "idle", "status": "closed", "close_reason": "ended"}
-    assert body["closed_at"] is not None and set(body) == {"mode", "state", "bot_display_name", "operator_display_name", "status", "close_reason", "closed_at", *FEATURES}
+    assert body["closed_at"] is not None and set(body) == {"mode", "state", "bot_display_name", "operator_display_name", "status", "close_reason", "closed_at", "run_pause", *FEATURES}
     again = await client.post(f"{url}/end", headers=headers)
     assert (again.status_code, again.json()) == (200, body)
     assert (await client.get(url, headers=headers)).json() == body
@@ -594,7 +594,7 @@ async def test_stop_ends_the_run_keeps_the_conversation_with_the_bot_and_posts_n
         secret = (await uow.receipts.get(run_id)).secret
     stopped = await client.post(f"{url}/stop", headers=headers)
     assert stopped.status_code == 200, stopped.text
-    assert stopped.json() == {"mode": "bot", "state": "idle", "bot_display_name": "Bot", "operator_display_name": "Support", "status": "open", "close_reason": None, "closed_at": None, **FEATURES}
+    assert stopped.json() == {"mode": "bot", "state": "idle", "bot_display_name": "Bot", "operator_display_name": "Support", "status": "open", "close_reason": None, "closed_at": None, "run_pause": None, **FEATURES}
     assert django.stopped == [100]
     run_events = [(e.type, e.payload) for e in await _events_of(uow_factory, conversation_id) if e.type.startswith("run.")]
     assert run_events == [("run.started", {}), ("run.finished", {"status": "stop"})]
@@ -606,6 +606,55 @@ async def test_stop_ends_the_run_keeps_the_conversation_with_the_bot_and_posts_n
     assert (stored.mode, stored.run_state, stored.tokens_used, stored.handoff_reason) == (Mode.BOT, RunState.IDLE, 5, "")
     # The conversation takes the next message at once.
     assert (await client.post(f"{url}/messages", json={"content": "something else"}, headers=headers)).status_code == 202
+
+
+async def test_stop_while_the_run_waits_for_a_person_stops_the_session_and_ends_the_pause(client, binding, django, uow_factory):
+    conversation_id, headers = await _create(client, binding)
+    url = f"/chat/public/v1/conversations/{conversation_id}"
+    assert (await client.post(f"{url}/messages", json={"content": "refund me"}, headers=headers)).status_code == 202
+    async with uow_factory() as uow:
+        run_id = (await uow.conversations.get(UUID(conversation_id))).active_run_id
+        secret = (await uow.receipts.get(run_id)).secret
+    body, signed_headers = _signed(secret, _notice())
+    assert (await client.post(f"{CALLBACKS}/{run_id}", content=body, headers=signed_headers)).status_code == 200
+    assert (await client.get(url, headers=headers)).json()["run_pause"] is not None
+
+    stopped = await client.post(f"{url}/stop", headers=headers)
+
+    assert stopped.status_code == 200, stopped.text
+    assert (stopped.json()["state"], stopped.json()["run_pause"]) == ("idle", None)
+    # Django's stop cancels the open approval request.
+    assert django.stopped == [100]
+    run_events = [e.type for e in await _events_of(uow_factory, conversation_id) if e.type.startswith("run.")]
+    assert run_events[-2:] == ["run.paused", "run.finished"]
+    stored = await _stored_conversation(uow_factory, conversation_id)
+    assert (stored.run_state, stored.run_paused_at, stored.run_pause_expires_at) == (RunState.IDLE, None, None)
+
+
+async def test_a_pause_left_on_an_idle_row_does_not_leak_into_the_next_run(client, binding, django, uow_factory, session_factory):
+    # The previous release's container releases a run without clearing its pause.
+    conversation_id, headers = await _create(client, binding)
+    url = f"/chat/public/v1/conversations/{conversation_id}"
+    async with session_factory() as session:
+        await session.execute(
+            update(ConversationRow)
+            .where(ConversationRow.id == UUID(conversation_id))
+            .values(run_paused_at=utcnow() - timedelta(hours=1), run_pause_expires_at=utcnow(), run_notice_sequence=7)
+        )
+        await session.commit()
+
+    sent = await client.post(f"{url}/messages", json={"content": "refund me"}, headers=headers)
+
+    assert sent.status_code == 202, sent.text
+    assert (await client.get(url, headers=headers)).json()["run_pause"] is None
+    async with uow_factory() as uow:
+        run_id = (await uow.conversations.get(UUID(conversation_id))).active_run_id
+        secret = (await uow.receipts.get(run_id)).secret
+    # The new run's first notice counts from 1, whatever the old run reached.
+    body, signed_headers = _signed(secret, _notice(sequence=1))
+    response = await client.post(f"{CALLBACKS}/{run_id}", content=body, headers=signed_headers)
+    assert (response.status_code, response.json()) == (200, {"result": "applied"})
+    assert (await client.get(url, headers=headers)).json()["run_pause"] is not None
 
 
 async def test_stop_with_nothing_running_answers_the_state_and_changes_nothing(client, binding, django, uow_factory):
