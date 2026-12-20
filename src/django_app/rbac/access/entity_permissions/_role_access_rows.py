@@ -10,6 +10,7 @@ from django.contrib.postgres.aggregates import ArrayAgg
 from django.db.models import (
     Case,
     Count,
+    F,
     IntegerField,
     Model,
     OuterRef,
@@ -190,15 +191,16 @@ class _RoleAccessRows:
         self._caller = EntityPermissionResolver(caller, org_id)
 
     def items(self, kind: EntityPermissionKind, search: str = "") -> QuerySet:
-        """Return the rows of the kind to list, by name, for a page to be cut from.
+        """Return the rows of the kind to list, newest first, for a page to be cut from.
 
         Each row carries the caller's actions and the role's own rule: a page is one query.
         """
         rows = self._listed(kind, self._organization_items(kind))
         if search:
             rows = rows.filter(**{f"{kind.name_field}__icontains": search})
+        # Agents created before creation times were recorded have none: they count as oldest.
         return rows.annotate(**{_ROLE_RULE: self._own_rule_of_role(kind)}).order_by(
-            Lower(kind.name_field), "pk"
+            F("created_at").desc(nulls_last=True), "-pk"
         )
 
     def item_rows(self, kind: EntityPermissionKind, items: list[Model]) -> list[_RoleItemRow]:

@@ -1,5 +1,8 @@
 """The role editor's API for per-item rules: a dry run of a save, the items of one kind, the file tree."""
 
+from datetime import datetime
+from datetime import timezone as dt_timezone
+
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -399,17 +402,17 @@ def test_list_flows_of_a_role_shows_actions_and_source(admin_client, support, ac
     every_flow_action = ["read", "update", "delete", "export", "use"]
     assert body["results"] == [
         {
-            "entity_id": billing_bot.id,
-            "name": "Billing bot",
-            "actions": ["read", "export"],
-            "source": "default_actions",
-            "editable_actions": every_flow_action,
-        },
-        {
             "entity_id": refund_bot.id,
             "name": "Refund bot",
             "actions": ["read", "update"],
             "source": "own",
+            "editable_actions": every_flow_action,
+        },
+        {
+            "entity_id": billing_bot.id,
+            "name": "Billing bot",
+            "actions": ["read", "export"],
+            "source": "default_actions",
             "editable_actions": every_flow_action,
         },
     ]
@@ -496,7 +499,8 @@ def test_list_searches_by_name_and_pages(admin_client, support, acme):
     assert response.status_code == status.HTTP_200_OK, response.content
     body = response.json()
     assert body["count"] == 3
-    assert [row["name"] for row in body["results"]] == ["Refund bot 2"]
+    # Newest first: "Refund bot 2", "Refund bot 1" fill page 1.
+    assert [row["name"] for row in body["results"]] == ["Refund bot 0"]
 
 
 @pytest.mark.django_db
@@ -574,17 +578,17 @@ def test_list_returns_the_items_of_every_other_kind(
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["results"] == [
         {
-            "entity_id": by_default.pk,
-            "name": "Alpha",
-            "actions": ["read"],
-            "source": "default_actions",
-            "editable_actions": actions_of_the_kind,
-        },
-        {
             "entity_id": with_a_rule.pk,
             "name": "Bravo",
             "actions": own_actions,
             "source": "own",
+            "editable_actions": actions_of_the_kind,
+        },
+        {
+            "entity_id": by_default.pk,
+            "name": "Alpha",
+            "actions": ["read"],
+            "source": "default_actions",
             "editable_actions": actions_of_the_kind,
         },
     ]
@@ -953,13 +957,32 @@ def test_superadmin_sees_every_item_and_may_give_every_action(client_as, superad
 
 
 @pytest.mark.django_db
-def test_list_orders_by_name_ignoring_case(admin_client, support, acme):
-    for name in ("beta bot", "Alpha bot", "Gamma bot"):
-        Graph.objects.create(name=name, org=acme)
+@pytest.mark.parametrize(
+    ("entity_kind", "resource_type"),
+    [
+        ("flow", "flows"),
+        ("agent", "agents"),
+        ("python_tool", "tools"),
+        ("mcp_tool", "tools"),
+        ("knowledge_source", "knowledge_sources"),
+        ("secret", "secrets"),
+    ],
+)
+def test_list_orders_newest_first_then_by_id(admin_client, acme, entity_kind, resource_type):
+    """Names sort one way, ids another, creation dates a third: the list follows the dates,
+    and of two items created at the same moment the later stored comes first."""
+    night_shift = make_role(acme, "Night shift", **{resource_type: READ})
+    created_on = {"Zulu": (2026, 1, 1), "Alpha": (2026, 3, 1), "Mike": (2026, 3, 1), "Bravo": (2026, 2, 1)}
+    for name, (year, month, day) in created_on.items():
+        item = ITEM_FACTORIES[entity_kind](acme, name)
+        type(item).objects.filter(pk=item.pk).update(
+            created_at=datetime(year, month, day, tzinfo=dt_timezone.utc)
+        )
 
-    response = admin_client.get(items_url(support), {"entity_kind": "flow"})
+    response = admin_client.get(items_url(night_shift), {"entity_kind": entity_kind})
 
-    assert [row["name"] for row in response.json()["results"]] == ["Alpha bot", "beta bot", "Gamma bot"]
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [row["name"] for row in response.json()["results"]] == ["Mike", "Alpha", "Bravo", "Zulu"]
 
 
 @pytest.mark.django_db

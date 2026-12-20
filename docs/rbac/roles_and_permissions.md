@@ -685,6 +685,9 @@ name), `page`, `page_size`, and for a built-in role `org_id`.
 
 - Which rows are listed is the caller's: only items the caller can
   view; never items in the recycle bin or shared built-in items.
+- Rows come newest first: by creation time, then by id, both
+  descending. An agent created before creation times were recorded
+  has none and counts as the oldest.
 - `actions` and `source` are the role's. `source` is `own` only when
   the item's actions differ from the Default Actions, compared by
   value within the actions the item can hold; otherwise
