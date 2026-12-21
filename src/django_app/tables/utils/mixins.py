@@ -13,9 +13,10 @@ from django.db import connection
 from django.http import JsonResponse, StreamingHttpResponse
 from django.views import View
 from rbac.exceptions import InvalidSseTicketError
-from rbac.identity.tickets import sse_ticket_service
+from rbac.identity.tickets import reload_active_user, sse_ticket_service
 from rest_framework.exceptions import APIException
 from tables.services.redis_service import RedisService
+from tables.services.session_access import ACCESS_RECHECK_INTERVAL_SECONDS
 from tables.utils.memory_trim import read_rss_mb, start_periodic_malloc_trim
 from utils.exception_handler import api_exception_response
 from utils.logger import logger
@@ -52,20 +53,36 @@ def _close_database_connection() -> None:
     connection.close()
 
 
+class _StreamAccessRevokedError(Exception):
+    """The stream's user failed the access re-check; the stream ends without another frame."""
+
+
 class SSEMixin(View, ABC):
     """
     A reusable mixin to stream server-sent events (SSE).
     Override `authorize()`, `get_initial_data()` and `get_live_updates()` in your
     view, and `get_channels()` when the live updates come from Redis pub/sub.
+
+    Access is checked when the stream opens (`authorize()`) and again before the first
+    frame (pings included) once `access_recheck_interval` seconds have passed since the
+    last successful check (`recheck_access()`), so a stream whose user lost access ends
+    within about that long.
+
+    The mixin may close the stream's database connection between any two awaits of
+    `get_initial_data()` / `get_live_updates()`, so a view must not hold a server-side
+    cursor or an open transaction across an await.
     """
 
     ping_interval = 15  # seconds
+    access_recheck_interval: float = ACCESS_RECHECK_INTERVAL_SECONDS
     # Set from the ticket in `get()`; None for a session ticket.
     api_key_org_id: int | None = None
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.held_live_messages: list = []
+        # The view is created for the request whose `get()` runs the opening check.
+        self._access_checked_at = time.monotonic()
 
     def get_channels(self) -> list[str]:
         """Return the Redis channels whose messages `get_live_updates()` receives.
@@ -124,22 +141,30 @@ class SSEMixin(View, ABC):
         items = callback().__aiter__()
         next_item = None
         last_sent = time.monotonic()
+        access_revoked = False
         try:
             while True:
                 if next_item is None:
                     next_item = asyncio.ensure_future(items.__anext__())
 
                 # The live-update generator blocks inside one __anext__ until Redis
-                # delivers something, so the ping is timed from outside it. asyncio.wait
-                # leaves the pending __anext__ running when the timeout expires; wait_for
-                # would cancel it and break the generator.
-                done, _ = await asyncio.wait(
-                    {next_item},
-                    timeout=max(0.0, self.ping_interval - (time.monotonic() - last_sent)),
+                # delivers something, so the ping and the access re-check are timed from
+                # outside it. asyncio.wait leaves the pending __anext__ running when the
+                # timeout expires; wait_for would cancel it and break the generator.
+                # Waking for the re-check too ends an idle stream whose user lost access
+                # without waiting for its next ping.
+                next_deadline = min(
+                    last_sent + self.ping_interval,
+                    self._access_checked_at + self.access_recheck_interval,
                 )
+                done, _ = await asyncio.wait(
+                    {next_item}, timeout=max(0.0, next_deadline - time.monotonic())
+                )
+                await self._recheck_access_if_due()
                 if not done:
-                    last_sent = time.monotonic()
-                    yield ": ping\n\n"
+                    if time.monotonic() - last_sent >= self.ping_interval:
+                        last_sent = time.monotonic()
+                        yield ": ping\n\n"
                     continue
 
                 try:
@@ -163,12 +188,23 @@ class SSEMixin(View, ABC):
 
                 else:
                     yield f"data: {json.dumps(item, cls=DjangoJSONEncoder)}\n\n"
+        except _StreamAccessRevokedError:
+            access_revoked = True
+            raise
         finally:
             # An async generator cannot be closed while its __anext__ is still running.
             if next_item is not None:
                 next_item.cancel()
-                with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+                try:
                     await next_item
+                except (asyncio.CancelledError, StopAsyncIteration):
+                    pass
+                except Exception:
+                    # A read that failed while the re-check refused must not replace the
+                    # refusal: `event_stream` would send the refused user a fatal-error frame.
+                    if not access_revoked:
+                        raise
+                    logger.exception("SSE read failed while the stream was refused")
             await items.aclose()
 
     async def event_stream(self, test_mode=False):
@@ -213,6 +249,9 @@ class SSEMixin(View, ABC):
             # after GeneratorExit raises RuntimeError and skips the cleanup.
             logger.info("SSE stream {} closed by the client", view_name)
             raise
+        except _StreamAccessRevokedError:
+            # No closing event: the user may no longer learn anything from this stream.
+            logger.info("SSE stream {} ended: its user lost access", view_name)
         except Exception as e:
             logger.error(f"Sending fatal-error event due to error: {e}")
             await self.release_database_connection_before_error()
@@ -246,6 +285,28 @@ class SSEMixin(View, ABC):
         with contextlib.suppress(Exception):
             await self.release_database_connection()
 
+    async def _recheck_access_if_due(self) -> None:
+        """Repeat the opening access check once `access_recheck_interval` has passed.
+
+        Reloads `self.user`, refusing an inactive or deleted user as the ticket does at
+        open, then runs `recheck_access()`. Releases the database connection the check
+        used, as the stream waits next.
+
+        Raises:
+            _StreamAccessRevokedError: the user may no longer read this stream.
+        """
+        if time.monotonic() - self._access_checked_at < self.access_recheck_interval:
+            return
+        user = await sync_to_async(reload_active_user)(self.user.pk)
+        refusal = None
+        if user is not None:
+            self.user = user
+            refusal = await self.recheck_access(self.request, *self.args, **self.kwargs)
+        await self.release_database_connection()
+        if user is None or refusal is not None:
+            raise _StreamAccessRevokedError()
+        self._access_checked_at = time.monotonic()
+
     async def _hold_published_messages(self, pubsub) -> None:
         # Read what was published meanwhile rather than leaving it in Redis: past
         # client-output-buffer-limit Redis drops the subscriber, and a long initial
@@ -272,6 +333,22 @@ class SSEMixin(View, ABC):
             An HttpResponse to refuse the stream, or None to open it.
         """
         raise NotImplementedError
+
+    async def recheck_access(self, request, *args, **kwargs):
+        """Decide whether `self.user` may keep this open stream; return a response to end it.
+
+        Runs every `access_recheck_interval` seconds while the stream is open, with
+        `self.user` reloaded from the database. A refusal ends the stream; the
+        response itself is not sent. Default: `authorize()` again. Override it when
+        `authorize()` checks more than access, such as whether a run may start: the
+        re-check must refuse only a user who lost access to what the stream shows, so
+        an override repeats exactly the access part and leaves state the stream is
+        using untouched.
+
+        Returns:
+            An HttpResponse to end the stream, or None to keep it.
+        """
+        return await self.authorize(request, *args, **kwargs)
 
     def refuse(self, exc: APIException) -> JsonResponse:
         """Return the response refusing the stream for `exc`, for `authorize()` to return."""
