@@ -1,36 +1,23 @@
-import { computed, effect, inject, Injectable, linkedSignal, signal } from '@angular/core';
-import { rxResource } from '@angular/core/rxjs-interop';
-import { GetMcpToolRequest, GetPythonCodeToolRequest, LabelDto } from '@shared/models';
+import { HttpErrorResponse } from '@angular/common/http';
+import { computed, effect, inject, Injectable, signal, untracked } from '@angular/core';
+import { GetMcpToolRequest, GetPythonCodeToolRequest, toSecretIds } from '@shared/models';
 import { extractServerMessage } from '@shared/utils';
-import { forkJoin, Observable, of } from 'rxjs';
-import { map, tap } from 'rxjs/operators';
+import { Observable, of, Subscription } from 'rxjs';
+import { finalize, map } from 'rxjs/operators';
 
 import { wasHandledByForbiddenInterceptor } from '../../../core/interceptors/forbidden-interceptor-handled.util';
 import { ToastService } from '../../../services/notifications';
-import { GetBulkToolUsageItem } from '../../tools/models/tool-config.model';
-import {
-    EMPTY_TOOLS_FILTER,
-    ToolsFilterState,
-    ToolSortOrder,
-    USAGE_DEPENDENT_SORTS,
-    UsageBucket,
-} from '../../tools/models/tool-filter.model';
-import { ToolKind } from '../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
-import { CustomToolsPort } from '../../tools/pages/tools-list-page/components/tools-list/custom-tools.port';
-import { McpToolsPort } from '../../tools/pages/tools-list-page/components/tools-list/mcp-tools.port';
+import { ToolKind } from '../../tools/models/tool-card.model';
+import { ToolSortOrder, UsageBucket } from '../../tools/models/tool-filter.model';
+import { TOOL_LIST_MAX_LIMIT, ToolListPage, ToolListQuery, ToolListRow } from '../../tools/models/tool-list.model';
 import { CustomToolsService } from '../../tools/services/custom-tools/custom-tools.service';
 import { McpToolsService } from '../../tools/services/mcp-tools/mcp-tools.service';
+import { ToolListApiService } from '../../tools/services/tool-list-api.service';
 import { ToolsLabelsStorageService } from '../../tools/services/tools-labels-storage.service';
-import {
-    compareTools,
-    matchesToolFilter,
-    ToolFilterAdapter,
-    ToolFilterContext,
-} from '../../tools/utils/tools-cards.util';
 import { BranchToolNode, BranchTreeNode } from '../models/tree-node.model';
 import { ExplorerMultiSelection } from '../utils/explorer-multi-selection';
 import { AgentsPageStore } from './agents-page-store.service';
-import { LabelScope } from './label-scope';
+import { LabelScope, UNLABELED_FILTER_VALUE } from './label-scope';
 import { SurfaceCatalogsStore } from './surface-catalogs-store.service';
 import { DraggedTool } from './tool-drag.service';
 
@@ -44,15 +31,11 @@ export interface ExplorerTool {
     labelIds: number[];
     /** Built-in labels (built-in Python tools only): shown and filtered by, never saved with `labelIds`. */
     builtInLabelIds: number[];
-    /** Exactly one is set: the tool as the server sent it, which the editor panes open with. */
+    /** A custom tool whose code reads secrets: copying it needs Secrets: Use. */
+    usesSecrets: boolean;
+    /** The open tool only, exactly one set: the tool as the server sent it, which the editor panes open with. */
     pythonTool?: GetPythonCodeToolRequest;
     mcpTool?: GetMcpToolRequest;
-}
-
-interface LoadedTools {
-    python: GetPythonCodeToolRequest[];
-    mcp: GetMcpToolRequest[];
-    labels: LabelDto[];
 }
 
 export interface SelectedExplorerTool {
@@ -68,11 +51,6 @@ export const TOOL_TYPE_OPTIONS: readonly { value: ToolTypeValue; label: string }
 
 export type ToolTypeValue = 'custom' | 'built-in' | 'mcp';
 
-function toolType(tool: ExplorerTool): ToolTypeValue {
-    if (tool.kind === 'mcp') return 'mcp';
-    return tool.builtIn ? 'built-in' : 'custom';
-}
-
 /** What the page needs from the open tool editor pane. */
 export interface ToolEditorHandle {
     flush(): Observable<boolean>;
@@ -85,13 +63,57 @@ export function toolKey(kind: ToolKind, id: number): string {
     return `${kind}:${id}`;
 }
 
-/** Order inside a folder: custom Python tools, then built-in Python tools, then MCP tools. */
-function toolOrderGroup(tool: ExplorerTool): number {
-    if (tool.kind === 'mcp') return 2;
-    return tool.builtIn ? 1 : 0;
+/** Rows per page of the Tools section. */
+export const TOOL_PAGE_SIZE = 50;
+/** Filters and the search wait this long after the last change before asking the server. */
+const QUERY_DEBOUNCE_MS = 250;
+
+/** The pages loaded so far for the current filters. */
+interface ToolListState {
+    rows: ExplorerTool[];
+    /** Rows the server sent (duplicates included): the next page's offset. */
+    received: number;
+    count: number;
+    hasMore: boolean;
+    hasTools: boolean;
+    hasExportableTools: boolean;
 }
 
-/** Tools for the Agents page explorer: loads them on first use, filters them (type, usage, labels, search), and edits their labels. */
+type ToolDto = GetPythonCodeToolRequest | GetMcpToolRequest;
+
+function sameQuery(a: ToolListQuery, b: ToolListQuery): boolean {
+    return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Adds `rows` after `current`, leaving out a tool already listed (a page boundary can move between requests). */
+function appendUnique(current: ExplorerTool[], rows: ExplorerTool[]): ExplorerTool[] {
+    const seen = new Set(current.map((tool) => toolKey(tool.kind, tool.id)));
+    const added = rows.filter((tool) => {
+        const key = toolKey(tool.kind, tool.id);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+    return [...current, ...added];
+}
+
+function rowToTool(row: ToolListRow): ExplorerTool {
+    return {
+        kind: row.kind,
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        builtIn: row.built_in,
+        labelIds: row.labels,
+        builtInLabelIds: row.built_in_labels,
+        usesSecrets: row.uses_secrets,
+    };
+}
+
+/**
+ * Tools for the Agents page explorer: pages of the server's tool list (filtered, sorted and searched by the server),
+ * the open tool fetched on its own, and label edits.
+ */
 @Injectable()
 export class ExplorerToolsStore {
     /** Ticked Type options (`TOOL_TYPE_OPTIONS` values); none ticked shows every type, as on the Tools page. */
@@ -106,10 +128,10 @@ export class ExplorerToolsStore {
 
     private readonly customTools = inject(CustomToolsService);
     private readonly mcpTools = inject(McpToolsService);
+    private readonly toolList = inject(ToolListApiService);
     private readonly labelsStore = inject(ToolsLabelsStorageService);
     private readonly pageStore = inject(AgentsPageStore);
     private readonly catalogs = inject(SurfaceCatalogsStore);
-
     private readonly toast = inject(ToastService);
 
     /** Counts started tool drafts: each one is a new, empty editor. */
@@ -117,220 +139,224 @@ export class ExplorerToolsStore {
     /** The tool the latest draft was created as: its editor stays the same one, not rebuilt. */
     private readonly createdFromDraft = signal<{ kind: ToolKind; id: number; sequence: number } | null>(null);
 
-    /** Tools picked with Ctrl/Cmd + click or Shift + click, by `toolKey`, in the tree's order. */
+    private readonly requested = signal<boolean>(false);
+    private readonly list = signal<ToolListState | null>(null);
+    private readonly listFailed = signal<boolean>(false);
+    private readonly fetching = signal<boolean>(false);
+    private readonly loadingMoreState = signal<boolean>(false);
+    private readonly loadMoreFailedState = signal<boolean>(false);
+    private firstPageRequest?: Subscription;
+    private nextPageRequest?: Subscription;
+    /** Label lists the store PATCHes itself (a new tool's draft labels), by `toolKey`, until the server answers. */
+    private readonly labelPatchesInFlight = new Set<string>();
+    /** Counts writes of the open tool's saved state, so a fetch that started before one does not overwrite it. */
+    private openToolWrites = 0;
+    /** Tools fetched past the loaded pages (by "Select all" or "Select all" in export), by `toolKey`. */
+    private readonly fetchedBeyondPages = signal<ReadonlyMap<string, ExplorerTool>>(new Map());
+
+    /** The first load only: a reload after a save keeps the tree on screen. */
+    readonly loading = computed<boolean>(() => this.list() === null && this.fetching());
+    readonly failed = computed<boolean>(() => this.list() === null && this.listFailed());
+    /** A next page is on its way. */
+    readonly loadingMore = this.loadingMoreState.asReadonly();
+    /** The last next page failed to load; `loadMore` tries again. */
+    readonly loadMoreFailed = this.loadMoreFailedState.asReadonly();
+    /** A first page or a next page is on its way. */
+    readonly busy = computed<boolean>(() => this.fetching() || this.loadingMoreState());
+    /** The server has more rows for these filters than are loaded. */
+    readonly hasMore = computed<boolean>(() => this.list()?.hasMore ?? false);
+    /** The tools matching the filters on the server, loaded or not. */
+    readonly matchingCount = computed<number>(() => this.list()?.count ?? 0);
+    /** Whether the organization has any tool, filters aside. */
+    readonly hasTools = computed<boolean>(() => this.list()?.hasTools ?? false);
+    readonly hasExportableTools = computed<boolean>(() => this.list()?.hasExportableTools ?? false);
+
+    /**
+     * Label lists written locally that the loaded rows may not show yet, by `toolKey`. The server replaces a tool's
+     * labels with the list it is sent, so each change must build on the previous one even before the reload lands.
+     */
+    private readonly labelOverrides = signal<ReadonlyMap<string, number[]>>(new Map());
+
+    /** The loaded rows, in the server's order, with the label edits not reloaded yet. */
+    readonly tools = computed<ExplorerTool[]>(() => {
+        const overrides = this.labelOverrides();
+        return (this.list()?.rows ?? []).map((tool) => this.withLabelOverride(tool, overrides));
+    });
+
+    /** Every tool known by `toolKey`: the loaded rows, and those fetched beyond them. */
+    private readonly toolsByKey = computed<ReadonlyMap<string, ExplorerTool>>(() => {
+        const overrides = this.labelOverrides();
+        const beyond = [...this.fetchedBeyondPages()].map(
+            ([key, tool]) => [key, this.withLabelOverride(tool, overrides)] as const
+        );
+        return new Map([...beyond, ...this.tools().map((tool) => [toolKey(tool.kind, tool.id), tool] as const)]);
+    });
+
+    /** The open tool's key, while a tool row is selected. */
+    private readonly openToolKey = computed<{ kind: ToolKind; id: number } | undefined>(
+        () => {
+            const selection = this.pageStore.selectedNode();
+            return selection.kind === 'tool' ? { kind: selection.toolKind, id: selection.id } : undefined;
+        },
+        { equal: (a, b) => a?.kind === b?.kind && a?.id === b?.id }
+    );
+    /** The open tool in full, as fetched or as its editor last saved it; see `openToolKey` for which tool is open. */
+    private readonly openToolDto = signal<{ kind: ToolKind; dto: ToolDto } | null>(null);
+    /** Fetches the open tool for its editor pane; an id that no longer exists (404) closes the pane. */
+    private readonly fetchOpenTool = effect((onCleanup) => {
+        const open = this.openToolKey();
+        if (!open) return;
+        const detail$: Observable<ToolDto> =
+            open.kind === 'mcp'
+                ? this.mcpTools.getMcpToolById(open.id)
+                : this.customTools.getPythonCodeToolById(open.id);
+        const writesAtRequest = this.openToolWrites;
+        const subscription = detail$.subscribe({
+            next: (dto) => {
+                // The editor saved meanwhile: its reply is newer than this one.
+                if (this.openToolWrites !== writesAtRequest) return;
+                this.openToolDto.set({ kind: open.kind, dto });
+            },
+            error: (err: unknown) => {
+                if (err instanceof HttpErrorResponse && err.status === 404) {
+                    this.pageStore.clearSelection();
+                    return;
+                }
+                if (wasHandledByForbiddenInterceptor(err)) return;
+                this.toast.error(extractServerMessage(err) ?? 'Failed to load the tool.');
+            },
+        });
+        onCleanup(() => subscription.unsubscribe());
+    });
+
+    readonly selectedTool = computed<SelectedExplorerTool | null>(() => {
+        const key = this.openToolKey();
+        if (!key) return null;
+        const open = this.openToolDto();
+        if (open?.kind !== key.kind || open.dto.id !== key.id) return null;
+        const dto = open.dto;
+        const labels = this.labelOverrides().get(toolKey(key.kind, key.id)) ?? dto.labels;
+        if (key.kind === 'mcp') {
+            const mcpTool = { ...(dto as GetMcpToolRequest), labels };
+            return {
+                tool: {
+                    kind: 'mcp',
+                    id: mcpTool.id,
+                    name: mcpTool.name,
+                    description: '',
+                    builtIn: false,
+                    labelIds: labels,
+                    builtInLabelIds: [],
+                    usesSecrets: false,
+                    mcpTool,
+                },
+            };
+        }
+        const pythonTool = { ...(dto as GetPythonCodeToolRequest), labels };
+        return {
+            tool: {
+                kind: 'custom',
+                id: pythonTool.id,
+                name: pythonTool.name,
+                description: pythonTool.description,
+                builtIn: pythonTool.built_in,
+                labelIds: labels,
+                builtInLabelIds: pythonTool.built_in_labels,
+                usesSecrets: toSecretIds(pythonTool.python_code?.secrets).length > 0,
+                pythonTool,
+            },
+        };
+    });
+
+    /** The tool label tree and the tools' labels: filter, picker, and optimistic label edits. */
+    readonly labels = new LabelScope(this.labelsStore, {
+        items: computed(() => {
+            const byKey = this.toolsByKey();
+            const open = this.selectedTool()?.tool;
+            const tools = [...byKey.values()];
+            if (open && !byKey.has(toolKey(open.kind, open.id))) tools.push(open);
+            return tools.map((tool) => ({
+                key: toolKey(tool.kind, tool.id),
+                labelIds: tool.labelIds,
+                builtInLabelIds: tool.builtInLabelIds,
+            }));
+        }),
+        setLocal: (labels) => this.labelOverrides.update((current) => new Map([...current, ...labels])),
+        save: (key, labelIds) => {
+            const [kind, id] = key.split(':');
+            return kind === 'mcp'
+                ? this.mcpTools.patchMcpTool(Number(id), { labels: labelIds })
+                : this.customTools.patchPythonCodeTool(Number(id), { labels: labelIds });
+        },
+        noun: { one: 'tool', many: 'tools' },
+    });
+
+    /** The filters, sort and search as they are set now, in the server's terms. */
+    private readonly currentQuery = computed<ToolListQuery>(
+        () => {
+            const ticked = this.labels.filter();
+            return {
+                search: this.pageStore.search().trim(),
+                type: this.typeFilter(),
+                usage: this.unusedOnly() ? ['unused'] : this.usageBuckets(),
+                // Temporary ids (a label still being created) are not on the server yet.
+                labels: ticked
+                    .filter((value) => value !== UNLABELED_FILTER_VALUE)
+                    .map(Number)
+                    .filter((id) => id > 0),
+                unlabeled: ticked.includes(UNLABELED_FILTER_VALUE),
+                sort: this.sortOrder(),
+            };
+        },
+        { equal: sameQuery }
+    );
+    /**
+     * The query the list is loaded for: `currentQuery` once changes pause, so typing or ticking several filters asks
+     * the server once. A change loads the list from its first page.
+     */
+    private readonly appliedQuery = signal<ToolListQuery>(
+        untracked(() => this.currentQuery()),
+        { equal: sameQuery }
+    );
+    readonly listQuery = this.appliedQuery.asReadonly();
+    private readonly debounceQuery = effect((onCleanup) => {
+        const query = this.currentQuery();
+        const timer = setTimeout(() => this.appliedQuery.set(query), QUERY_DEBOUNCE_MS);
+        onCleanup(() => clearTimeout(timer));
+    });
+
+    /** One row per loaded tool, in the server's order. */
+    readonly tree = computed<BranchTreeNode[]>(() => this.tools().map((tool) => this.toNode(tool)));
+
+    /** The tool rows in the order shown, for Shift + click ranges. */
+    private readonly visibleToolKeys = computed<string[]>(() =>
+        this.tools().map((tool) => toolKey(tool.kind, tool.id))
+    );
+    readonly visibleToolCount = computed<number>(() => this.visibleToolKeys().length);
+
+    /** Tools picked with Ctrl/Cmd + click, Shift + click or "Select all", by `toolKey`. */
     private readonly multiSelection = new ExplorerMultiSelection(() => this.visibleToolKeys());
 
-    /** The multi-selected tools now shown: the section's actions leave out those a filter or the search hides. */
-    readonly selectedTools = computed<ExplorerTool[]>(() =>
-        this.visibleTools().filter((tool) => this.multiSelection.has(toolKey(tool.kind, tool.id)))
-    );
+    /** The multi-selected tools; a change of filters, sort or search clears the selection. */
+    readonly selectedTools = computed<ExplorerTool[]>(() => this.knownTools(this.multiSelection.keys()));
 
     /** The rows show checkboxes to tick for export; a tick stays while a filter or the search hides its tool. */
     readonly exportMode = signal<boolean>(false);
     /** The tools ticked for export, by `toolKey`; apart from the multi-selection. */
     readonly exportTicks = new ExplorerMultiSelection(() => this.visibleToolKeys());
     /** The ticked tools that still exist, hidden ones included. */
-    readonly toolsToExport = computed<ExplorerTool[]>(() =>
-        this.tools().filter((tool) => this.exportTicks.has(toolKey(tool.kind, tool.id)))
-    );
-    readonly hasExportableTools = computed<boolean>(() => this.tools().some((tool) => !tool.builtIn));
-    /** The tools now shown that can be ticked. */
-    private readonly visibleExportKeys = computed<string[]>(() =>
-        this.visibleTools()
-            .filter((tool) => !tool.builtIn)
-            .map((tool) => toolKey(tool.kind, tool.id))
-    );
+    readonly toolsToExport = computed<ExplorerTool[]>(() => this.knownTools(this.exportTicks.keys()));
+    /** The filters "Select all" in export last ticked every matching tool for. */
+    private readonly tickedAllFor = signal<ToolListQuery | null>(null);
     readonly allVisibleTicked = computed<boolean>(() => {
-        const keys = this.visibleExportKeys();
-        return keys.length > 0 && keys.every((key) => this.exportTicks.has(key));
-    });
-
-    private readonly requested = signal<boolean>(false);
-    private readonly customPort = inject(CustomToolsPort);
-    private readonly mcpPort = inject(McpToolsPort);
-    /** Bulk usage counts by `toolKey`, from the Tools page ports. */
-    private readonly usage = signal<ReadonlyMap<string, GetBulkToolUsageItem>>(new Map());
-    private readonly needsUsage = computed(
-        () =>
-            this.usageBuckets().length > 0 ||
-            this.unusedOnly() ||
-            (USAGE_DEPENDENT_SORTS as readonly ToolSortOrder[]).includes(this.sortOrder())
-    );
-    private editor: ToolEditorHandle | null = null;
-
-    private readonly data = rxResource({
-        params: () => (this.requested() ? true : undefined),
-        stream: () =>
-            forkJoin({
-                python: this.customTools.getPythonCodeTools(),
-                mcp: this.mcpTools.getMcpTools(),
-                labels: this.labelsStore.loadLabels(),
-            }).pipe(
-                tap({
-                    error: (err: unknown) => {
-                        if (this.loaded() === null || wasHandledByForbiddenInterceptor(err)) return;
-                        this.toast.error('Failed to reload the tools; the list shown may be out of date.');
-                    },
-                })
-            ),
-    });
-
-    /**
-     * The last good list, with the saves since then: a failed reload keeps it, and with it the open editor. Null until
-     * the first load succeeds.
-     */
-    private readonly loaded = linkedSignal<LoadedTools | undefined, LoadedTools | null>({
-        source: () => (this.data.hasValue() ? this.data.value() : undefined),
-        computation: (tools, previous) => tools ?? previous?.value ?? null,
-    });
-    /** The first load only: a reload after a save keeps the tree on screen. */
-    readonly loading = computed<boolean>(() => this.loaded() === null && this.data.isLoading());
-    readonly failed = computed<boolean>(() => this.loaded() === null && this.data.status() === 'error');
-
-    /**
-     * Label lists written since the tools last loaded, by `toolKey`. The server replaces a tool's labels with the list
-     * it is sent, so each change must build on the previous one even before the reload lands; a fresh load drops them.
-     */
-    private readonly labelOverrides = linkedSignal<LoadedTools | undefined, ReadonlyMap<string, number[]>>({
-        source: () => (this.data.hasValue() ? this.data.value() : undefined),
-        computation: (tools, previous) => (tools ? new Map() : (previous?.value ?? new Map())),
-    });
-
-    readonly tools = computed<ExplorerTool[]>(() => {
-        const value = this.loaded();
-        if (!value) return [];
-        const python: ExplorerTool[] = value.python.map((tool) => ({
-            kind: 'custom',
-            id: tool.id,
-            name: tool.name,
-            description: tool.description,
-            builtIn: tool.built_in,
-            labelIds: this.labelOverrides().get(toolKey('custom', tool.id)) ?? tool.labels,
-            builtInLabelIds: tool.built_in_labels,
-            pythonTool: { ...tool, labels: this.labelOverrides().get(toolKey('custom', tool.id)) ?? tool.labels },
-        }));
-        const mcp: ExplorerTool[] = value.mcp.map((tool) => ({
-            kind: 'mcp',
-            id: tool.id,
-            name: tool.name,
-            description: '',
-            builtIn: false,
-            labelIds: this.labelOverrides().get(toolKey('mcp', tool.id)) ?? tool.labels,
-            builtInLabelIds: [],
-            mcpTool: { ...tool, labels: this.labelOverrides().get(toolKey('mcp', tool.id)) ?? tool.labels },
-        }));
-        return [...python, ...mcp].sort(
-            (a, b) => toolOrderGroup(a) - toolOrderGroup(b) || a.name.localeCompare(b.name)
+        const keys = this.tools()
+            .filter((tool) => !tool.builtIn)
+            .map((tool) => toolKey(tool.kind, tool.id));
+        return (
+            keys.length > 0 &&
+            keys.every((key) => this.exportTicks.has(key)) &&
+            (!this.hasMore() || this.tickedAllFor() === this.listQuery())
         );
-    });
-
-    /** The tools by `toolKey`, so lookups don't scan the list. */
-    private readonly toolsByKey = computed<ReadonlyMap<string, ExplorerTool>>(
-        () => new Map(this.tools().map((tool) => [toolKey(tool.kind, tool.id), tool]))
-    );
-
-    /** The tool label tree and the tools' labels: filter, picker, and optimistic label edits. */
-    readonly labels = new LabelScope(this.labelsStore, {
-        items: computed(() =>
-            this.tools().map((tool) => ({
-                key: toolKey(tool.kind, tool.id),
-                labelIds: tool.labelIds,
-                builtInLabelIds: tool.builtInLabelIds,
-            }))
-        ),
-        setLocal: (labels) => this.labelOverrides.update((current) => new Map([...current, ...labels])),
-        save: (key, labelIds) => {
-            const tool = this.toolsByKey().get(key);
-            if (!tool) return of(null);
-            return tool.kind === 'mcp'
-                ? this.mcpTools.patchMcpTool(tool.id, { labels: labelIds })
-                : this.customTools.patchPythonCodeTool(tool.id, { labels: labelIds });
-        },
-        noun: { one: 'tool', many: 'tools' },
-    });
-
-    private readonly filteredTools = computed<ExplorerTool[]>(() => {
-        const types = this.typeFilter();
-        const query = this.pageStore.search().trim().toLowerCase();
-        const tools = this.tools();
-        const usage = this.usageByIndex();
-        const filter: ToolsFilterState = {
-            ...EMPTY_TOOLS_FILTER,
-            usageBuckets: this.usageBuckets(),
-            unusedOnly: this.unusedOnly(),
-        };
-        const context: ToolFilterContext = {
-            filter,
-            sidebarLabelFilter: 'all',
-            labelById: new Map(),
-            searchTerm: '',
-            usage,
-            applySourceFilter: false,
-        };
-        const indexOf = new Map(tools.map((tool, index) => [tool, index]));
-        const adapter = this.filterAdapter(indexOf);
-        const filtered = tools.filter(
-            (tool) =>
-                (types.length === 0 || types.includes(toolType(tool))) &&
-                (!query || tool.name.toLowerCase().includes(query)) &&
-                matchesToolFilter(tool, context, adapter)
-        );
-        const order = this.sortOrder();
-        return order === 'default' ? filtered : [...filtered].sort((a, b) => compareTools(a, b, order, usage, adapter));
-    });
-
-    /**
-     * Usage counts from the Tools page's bulk usage call, keyed by the tool's index in `tools` (Python and MCP ids
-     * can collide). Loaded only while a Usage filter or a usage sort needs them.
-     */
-    private readonly usageByIndex = computed<Map<number, GetBulkToolUsageItem>>(() => {
-        const usage = this.usage();
-        const result = new Map<number, GetBulkToolUsageItem>();
-        this.tools().forEach((tool, index) => {
-            const item = usage.get(toolKey(tool.kind, tool.id));
-            if (item) result.set(index, item);
-        });
-        return result;
-    });
-
-    readonly visibleToolCount = computed<number>(() => this.visibleToolKeys().length);
-
-    /** Puts every tool now shown (after filters and search) in the multi-selection. */
-    selectAllVisible(): void {
-        this.multiSelection.selectAll(this.visibleToolKeys());
-    }
-
-    /** The tools now shown, for "Delete all unused" (which, as on the Tools page, works on the filtered list). */
-    readonly visibleTools = computed<ExplorerTool[]>(() => {
-        const byKey = this.toolsByKey();
-        return this.visibleToolKeys()
-            .map((key) => byKey.get(key))
-            .filter((tool): tool is ExplorerTool => tool !== undefined);
-    });
-
-    /**
-     * One row per tool (custom Python, built-in Python, MCP; by name within each). Ticked labels filter it: a tool
-     * shows when it has any ticked label, built-in ones included (a ticked label also matches its child labels), or
-     * has no labels at all while "Unlabeled" is ticked.
-     */
-    readonly tree = computed<BranchTreeNode[]>(() => {
-        const matches = this.labels.matches();
-        return this.filteredTools()
-            .filter((tool) => matches([...tool.labelIds, ...tool.builtInLabelIds]))
-            .map((tool) => this.toNode(tool));
-    });
-
-    /** The tool rows in the order shown, for Shift + click ranges. */
-    private readonly visibleToolKeys = computed<string[]>(() =>
-        this.tree().flatMap((node) => (node.kind === 'tool' ? [toolKey(node.toolKind, node.toolId)] : []))
-    );
-
-    readonly selectedTool = computed<SelectedExplorerTool | null>(() => {
-        const selection = this.pageStore.selectedNode();
-        if (selection.kind !== 'tool') return null;
-        const tool = this.toolsByKey().get(toolKey(selection.toolKind, selection.id));
-        if (!tool) return null;
-        return { tool };
     });
 
     /**
@@ -357,9 +383,116 @@ export class ExplorerToolsStore {
     });
 
     /**
-     * Opens an empty editor for a new tool. While labels are ticked in the Filter tools popover, the tool gets those
-     * labels once it is created.
+     * The tools the section's actions ("Labels…", "Delete selected") apply to: the multi-selection, or else the tool
+     * open in the pane.
      */
+    readonly actionTools = computed<ExplorerTool[]>(() => {
+        const selected = this.selectedTools();
+        if (selected.length > 0) return selected;
+        const open = this.selectedTool();
+        return open ? [open.tool] : [];
+    });
+
+    /** `actionTools` as label keys, for "Labels…" in the section ⋮. */
+    readonly actionToolKeys = computed<string[]>(() => this.actionTools().map((tool) => toolKey(tool.kind, tool.id)));
+
+    private editor: ToolEditorHandle | null = null;
+
+    /**
+     * New filters, sort or search: the list starts over from its first page, and the selection clears. Tools fetched
+     * beyond the pages are dropped too, except those ticked for export (a tick outlives a filter hiding its tool).
+     */
+    private readonly fetchOnQueryChange = effect(() => {
+        if (!this.requested()) return;
+        const query = this.listQuery();
+        untracked(() => {
+            this.multiSelection.clear();
+            const ticked = this.exportTicks.keys();
+            this.fetchedBeyondPages.update((current) => new Map([...current].filter(([key]) => ticked.has(key))));
+            this.fetchFirstPage(query, TOOL_PAGE_SIZE);
+        });
+    });
+
+    /** Starts the first load (and the labels); later calls do nothing. */
+    load(): void {
+        if (this.requested()) return;
+        this.labels.load();
+        this.requested.set(true);
+    }
+
+    /** Loads the list again from the top, as many rows as are loaded now (up to the server's page cap). */
+    reload(): void {
+        if (!this.requested()) return;
+        const received = this.list()?.received ?? 0;
+        this.fetchFirstPage(this.listQuery(), Math.min(Math.max(received, TOOL_PAGE_SIZE), TOOL_LIST_MAX_LIMIT));
+    }
+
+    /** The next page, when there is one and none is on its way. */
+    loadMore(): void {
+        const list = this.list();
+        if (!list?.hasMore || this.fetching() || this.loadingMoreState()) return;
+        this.loadingMoreState.set(true);
+        this.loadMoreFailedState.set(false);
+        this.nextPageRequest = this.toolList
+            .getToolList({ ...this.listQuery(), limit: TOOL_PAGE_SIZE, offset: list.received })
+            .subscribe({
+                next: (page) => {
+                    this.loadingMoreState.set(false);
+                    this.list.update((current) =>
+                        current
+                            ? {
+                                  ...this.stateFrom(page, current.received + page.results.length),
+                                  rows: appendUnique(current.rows, page.results.map(rowToTool)),
+                              }
+                            : current
+                    );
+                },
+                error: (err: unknown) => {
+                    this.loadingMoreState.set(false);
+                    this.loadMoreFailedState.set(true);
+                    if (!wasHandledByForbiddenInterceptor(err)) {
+                        this.toast.error(extractServerMessage(err) ?? 'Failed to load more tools.');
+                    }
+                },
+            });
+    }
+
+    /**
+     * Every tool matching the filters (or `query`), up to the server's page cap; past it a toast says only the first
+     * ones are included.
+     */
+    fetchAllMatching(query: ToolListQuery = this.listQuery()): Observable<ExplorerTool[]> {
+        return this.toolList.getToolList({ ...query, limit: TOOL_LIST_MAX_LIMIT, offset: 0 }).pipe(
+            map((page) => {
+                if (page.count > TOOL_LIST_MAX_LIMIT) {
+                    this.toast.info(`Only the first ${TOOL_LIST_MAX_LIMIT} of ${page.count} tools are included.`);
+                }
+                const tools = page.results.map(rowToTool);
+                // A reply for filters no longer applied would bring back what a filter change dropped.
+                if (query !== this.listQuery()) return tools;
+                this.fetchedBeyondPages.update(
+                    (current) =>
+                        new Map([...current, ...tools.map((tool) => [toolKey(tool.kind, tool.id), tool] as const)])
+                );
+                return tools;
+            })
+        );
+    }
+
+    /** Puts every tool matching the filters and search in the multi-selection. */
+    selectAllVisible(): void {
+        const query = this.listQuery();
+        this.fetchAllMatching(query).subscribe({
+            next: (tools) => {
+                // The filters changed meanwhile: these tools are not the ones shown.
+                if (this.listQuery() !== query) return;
+                this.multiSelection.selectAll(tools.map((tool) => toolKey(tool.kind, tool.id)));
+            },
+            error: (err: unknown) => this.toast.error(extractServerMessage(err) ?? 'Failed to select the tools.'),
+        });
+    }
+
+    /** Opens an empty editor for a new tool. While labels are ticked in the filter, the tool gets them once created. */
     beginCreateTool(kind: ToolKind): void {
         const labelIds = this.labels.filterLabelIds();
         this.createdFromDraft.set(null);
@@ -371,57 +504,30 @@ export class ExplorerToolsStore {
      * The draft's first save created the tool: it gets the draft's labels, is selected, and the list reloads to show
      * it.
      */
-    draftCreated(kind: ToolKind, created: GetPythonCodeToolRequest | GetMcpToolRequest, labelIds: number[]): void {
-        this.putTool(kind, created);
+    draftCreated(kind: ToolKind, created: ToolDto, labelIds: number[]): void {
         this.createdFromDraft.set({ kind, id: created.id, sequence: this.draftSequence() });
         this.catalogs.reloadLoadedCatalogs();
         this.pageStore.selectTool(kind, created.id);
+        this.openToolWrites++;
+        this.openToolDto.set({ kind, dto: created });
         if (labelIds.length === 0) {
-            this.data.reload();
+            this.reload();
             return;
         }
         this.setLabelOverride(kind, created.id, labelIds);
+        const key = toolKey(kind, created.id);
+        this.labelPatchesInFlight.add(key);
         const patch$: Observable<unknown> =
             kind === 'mcp'
                 ? this.mcpTools.patchMcpTool(created.id, { labels: labelIds })
                 : this.customTools.patchPythonCodeTool(created.id, { labels: labelIds });
-        patch$.subscribe({
-            next: () => this.data.reload(),
+        patch$.pipe(finalize(() => this.labelPatchesInFlight.delete(key))).subscribe({
+            next: () => this.reload(),
             error: (err: unknown) => {
                 this.toast.error(extractServerMessage(err) ?? `Failed to add the label to "${created.name}".`);
-                this.data.reload();
+                this.reload();
             },
         });
-    }
-
-    constructor() {
-        // Usage, as the Tools page loads it: once a Usage filter or usage sort needs it, and again after a reload.
-        effect((onCleanup) => {
-            if (!this.needsUsage()) return;
-            const tools = this.tools();
-            const ids = (kind: ToolKind) => tools.filter((tool) => tool.kind === kind).map((tool) => tool.id);
-            const load = (kind: ToolKind, port: CustomToolsPort | McpToolsPort) => {
-                const kindIds = ids(kind);
-                return kindIds.length
-                    ? port.getBulkUsage(kindIds).pipe(map((items) => items.map((item) => [kind, item] as const)))
-                    : of([]);
-            };
-            const subscription = forkJoin([load('custom', this.customPort), load('mcp', this.mcpPort)]).subscribe({
-                next: ([custom, mcp]) =>
-                    this.usage.set(new Map([...custom, ...mcp].map(([kind, item]) => [toolKey(kind, item.id), item]))),
-                error: (err: unknown) => this.toast.error(extractServerMessage(err) ?? 'Failed to load tool usage.'),
-            });
-            onCleanup(() => subscription.unsubscribe());
-        });
-    }
-
-    /** Starts the first load; later calls do nothing. */
-    load(): void {
-        this.requested.set(true);
-    }
-
-    reload(): void {
-        this.data.reload();
     }
 
     /** The open editor pane registers how to save its pending edits; the returned function unregisters it. */
@@ -446,23 +552,14 @@ export class ExplorerToolsStore {
         this.editor?.hold(held);
     }
 
-    /** After a save: the tool is shown as the server stored it at once, so reopening it never shows the old one. */
-    toolSaved(kind: ToolKind, tool: GetPythonCodeToolRequest | GetMcpToolRequest): void {
-        this.putTool(kind, tool);
+    /** After a save: the open tool is shown as the server stored it at once, so reopening it never shows the old one. */
+    toolSaved(kind: ToolKind, tool: ToolDto): void {
+        const open = this.openToolKey();
+        if (open?.kind === kind && open.id === tool.id) {
+            this.openToolWrites++;
+            this.openToolDto.set({ kind, dto: tool });
+        }
         this.afterToolChanged();
-    }
-
-    private putTool(kind: ToolKind, tool: GetPythonCodeToolRequest | GetMcpToolRequest): void {
-        const put = <T extends { id: number }>(list: T[], saved: T): T[] =>
-            list.some((item) => item.id === saved.id)
-                ? list.map((item) => (item.id === saved.id ? saved : item))
-                : [...list, saved];
-        this.loaded.update((current) => {
-            if (!current) return current;
-            return kind === 'mcp'
-                ? { ...current, mcp: put(current.mcp, tool as GetMcpToolRequest) }
-                : { ...current, python: put(current.python, tool as GetPythonCodeToolRequest) };
-        });
     }
 
     /**
@@ -470,23 +567,9 @@ export class ExplorerToolsStore {
      * catalogs (a tool's required settings live there).
      */
     afterToolChanged(): void {
-        this.data.reload();
+        this.reload();
         this.catalogs.reloadLoadedCatalogs();
     }
-
-    /**
-     * The tools the section's actions ("Labels…", "Delete selected") apply to: the multi-selection, or else the tool
-     * open in the pane.
-     */
-    readonly actionTools = computed<ExplorerTool[]>(() => {
-        const selected = this.selectedTools();
-        if (selected.length > 0) return selected;
-        const open = this.selectedTool();
-        return open ? [open.tool] : [];
-    });
-
-    /** `actionTools` as label keys, for "Labels…" in the section ⋮. */
-    readonly actionToolKeys = computed<string[]>(() => this.actionTools().map((tool) => toolKey(tool.kind, tool.id)));
 
     /** Records a tool's new label list at once, so the tree and the next label change see it before the reload. */
     setLabelOverride(kind: ToolKind, id: number, labels: number[]): void {
@@ -529,13 +612,25 @@ export class ExplorerToolsStore {
         this.exportTicks.clear();
     }
 
-    /** Adds the tools now shown to the ticked ones; with all of them ticked, unticks everything. */
+    /** Ticks every exportable tool matching the filters, loaded or not; with all of them ticked, unticks everything. */
     toggleTickAll(): void {
-        if (this.allVisibleTicked()) this.exportTicks.clear();
-        else this.exportTicks.selectAll([...this.exportTicks.keys(), ...this.visibleExportKeys()]);
+        if (this.allVisibleTicked()) {
+            this.exportTicks.clear();
+            return;
+        }
+        const query = this.listQuery();
+        this.fetchAllMatching(query).subscribe({
+            next: (tools) => {
+                if (this.listQuery() !== query) return;
+                const keys = tools.filter((tool) => !tool.builtIn).map((tool) => toolKey(tool.kind, tool.id));
+                this.exportTicks.selectAll([...this.exportTicks.keys(), ...keys]);
+                this.tickedAllFor.set(query);
+            },
+            error: (err: unknown) => this.toast.error(extractServerMessage(err) ?? 'Failed to select the tools.'),
+        });
     }
 
-    /** What dragging this tool drags: the selected tools shown when the tool is in it, else the tool alone. */
+    /** What dragging this tool drags: the selected tools when the tool is in it, else the tool alone. */
     dragSetFor(kind: ToolKind, id: number): DraggedTool[] {
         const tool = this.findTool(kind, id);
         const tools = this.isMultiSelected(kind, id) ? this.selectedTools() : tool ? [tool] : [];
@@ -545,13 +640,16 @@ export class ExplorerToolsStore {
     /** After a copy or a create: reload and select the new tool. */
     showNewTool(kind: ToolKind, created: { id: number }): void {
         this.pageStore.selectTool(kind, created.id);
-        this.data.reload();
+        this.reload();
         this.catalogs.reloadLoadedCatalogs();
     }
 
     /** After tools were moved to the recycle bin: they leave the selection, and the pane if it showed one. */
     afterToolsDeleted(tools: { kind: ToolKind; id: number }[]): void {
-        this.multiSelection.remove(tools.map((tool) => toolKey(tool.kind, tool.id)));
+        const keys = tools.map((tool) => toolKey(tool.kind, tool.id));
+        this.multiSelection.remove(keys);
+        this.exportTicks.remove(keys);
+        this.fetchedBeyondPages.update((current) => new Map([...current].filter(([key]) => !keys.includes(key))));
         const selection = this.pageStore.selectedNode();
         if (
             selection.kind === 'tool' &&
@@ -559,25 +657,16 @@ export class ExplorerToolsStore {
         ) {
             this.pageStore.clearSelection();
         }
-        this.data.reload();
+        this.reload();
         this.catalogs.reloadLoadedCatalogs();
     }
 
-    /** The Tools page's filter and sort adapter for these tools; ids are list indexes (see `usageByIndex`). */
-    private filterAdapter(indexOf: ReadonlyMap<ExplorerTool, number>): ToolFilterAdapter<ExplorerTool> {
-        return {
-            idOf: (tool) => indexOf.get(tool) ?? -1,
-            nameOf: (tool) => tool.name,
-            labelIdsOf: (tool) => [...tool.labelIds, ...tool.builtInLabelIds],
-            searchableTextOf: (tool) => [tool.name],
-            updatedAtOf: (tool) => (tool.pythonTool ?? tool.mcpTool)?.updated_at,
-            builtInOf: (tool) => tool.builtIn,
-        };
-    }
-
-    /** Looks a tool up by kind and id (the server's copy is in `pythonTool` / `mcpTool`). */
+    /** Looks a tool up by kind and id among the loaded ones and the open one. */
     findTool(kind: ToolKind, id: number): ExplorerTool | null {
-        return this.toolsByKey().get(toolKey(kind, id)) ?? null;
+        const known = this.toolsByKey().get(toolKey(kind, id));
+        if (known) return known;
+        const open = this.selectedTool()?.tool;
+        return open?.kind === kind && open.id === id ? open : null;
     }
 
     toNode(tool: ExplorerTool): BranchToolNode {
@@ -589,5 +678,92 @@ export class ExplorerToolsStore {
             description: tool.description,
             builtIn: tool.builtIn,
         };
+    }
+
+    /** Loads the first `limit` rows for `query`, replacing what is loaded; the request it replaces is dropped. */
+    private fetchFirstPage(query: ToolListQuery, limit: number): void {
+        this.firstPageRequest?.unsubscribe();
+        this.nextPageRequest?.unsubscribe();
+        this.loadingMoreState.set(false);
+        this.loadMoreFailedState.set(false);
+        this.fetching.set(true);
+        const overridesAtRequest = this.labelOverrides();
+        const outstandingAtRequest = new Set(
+            [...overridesAtRequest.keys()].filter((key) => this.labelSaveOutstanding(key))
+        );
+        this.firstPageRequest = this.toolList.getToolList({ ...query, limit, offset: 0 }).subscribe({
+            next: (page) => {
+                this.fetching.set(false);
+                this.listFailed.set(false);
+                const pageKeys = new Set(page.results.map((row) => toolKey(row.kind, row.id)));
+                const overrides = this.labelOverrides();
+                // The open tool and the tools beyond the pages are not reloaded: they keep the edits themselves.
+                this.foldLabelOverrides(overrides);
+                // The page shows an edit only once the server held it before the request: else the edit stays.
+                this.labelOverrides.set(
+                    new Map(
+                        [...overrides].filter(
+                            ([key, labels]) =>
+                                !pageKeys.has(key) ||
+                                outstandingAtRequest.has(key) ||
+                                overridesAtRequest.get(key) !== labels ||
+                                this.labelSaveOutstanding(key)
+                        )
+                    )
+                );
+                this.list.set({
+                    ...this.stateFrom(page, page.results.length),
+                    rows: appendUnique([], page.results.map(rowToTool)),
+                });
+            },
+            error: (err: unknown) => {
+                this.fetching.set(false);
+                if (this.list() === null) {
+                    this.listFailed.set(true);
+                    return;
+                }
+                if (wasHandledByForbiddenInterceptor(err)) return;
+                this.toast.error('Failed to reload the tools; the list shown may be out of date.');
+            },
+        });
+    }
+
+    private stateFrom(page: ToolListPage, received: number): Omit<ToolListState, 'rows'> {
+        return {
+            received,
+            count: page.count,
+            hasMore: page.next !== null && received < page.count,
+            hasTools: page.has_tools,
+            hasExportableTools: page.has_exportable_tools,
+        };
+    }
+
+    /** Whether a tool's label list may not be on the server yet (waiting, or being sent). */
+    private labelSaveOutstanding(key: string): boolean {
+        return this.labels.hasUnsavedChange(key) || this.labelPatchesInFlight.has(key);
+    }
+
+    /** Writes the label edits into the open tool and the tools fetched beyond the pages. */
+    private foldLabelOverrides(overrides: ReadonlyMap<string, number[]>): void {
+        if (overrides.size === 0) return;
+        this.openToolDto.update((open) => {
+            const labels = open ? overrides.get(toolKey(open.kind, open.dto.id)) : undefined;
+            return open && labels ? { kind: open.kind, dto: { ...open.dto, labels } } : open;
+        });
+        this.fetchedBeyondPages.update(
+            (current) =>
+                new Map([...current].map(([key, tool]) => [key, this.withLabelOverride(tool, overrides)] as const))
+        );
+    }
+
+    private withLabelOverride(tool: ExplorerTool, overrides: ReadonlyMap<string, number[]>): ExplorerTool {
+        const labelIds = overrides.get(toolKey(tool.kind, tool.id));
+        return labelIds ? { ...tool, labelIds } : tool;
+    }
+
+    /** The known tools among `keys`. */
+    private knownTools(keys: ReadonlySet<string>): ExplorerTool[] {
+        const byKey = this.toolsByKey();
+        return [...keys].map((key) => byKey.get(key)).filter((tool): tool is ExplorerTool => tool !== undefined);
     }
 }

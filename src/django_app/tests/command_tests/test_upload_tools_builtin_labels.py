@@ -225,11 +225,23 @@ STORAGE_WRITE = [
     "Folder Create Tool",
     "Folder Delete Tool",
 ]
-EXPECTED_LABELS_BY_TOOL = {
-    **{name: {"Storage/Read"} for name in STORAGE_READ},
-    **{name: {"Storage/Write"} for name in STORAGE_WRITE},
+ONLINE = {
+    "Web Search Tool",
+    "Web Fetch Tool",
+    "Scrape Element From Website Tool",
+    "Scrapfly Web Scraper Tool",
+    "GitHub Search Tool",
+    "Vision Tool",
+    "Picture Tool",
+    "Qdrant Vector Search Tool",
+    "MongoDB Vector Search Tool",
+    "Natural Language To SQL Tool",
+}
+CATEGORY_BY_TOOL = {
+    **{name: "Storage/Read" for name in STORAGE_READ},
+    **{name: "Storage/Write" for name in STORAGE_WRITE},
     **{
-        name: {"Web"}
+        name: "Web"
         for name in (
             "Web Search Tool",
             "Web Fetch Tool",
@@ -237,31 +249,42 @@ EXPECTED_LABELS_BY_TOOL = {
             "Scrapfly Web Scraper Tool",
         )
     },
-    **{
-        name: {"Database/SQL"}
-        for name in ("MySQL Search Tool", "PostgreSQL Search Tool", "Natural Language To SQL Tool")
-    },
-    **{name: {"Database/Vector"} for name in ("Qdrant Vector Search Tool", "MongoDB Vector Search Tool")},
-    **{name: {"Images"} for name in ("Vision Tool", "Picture Tool")},
-    "GitHub Search Tool": {"Code"},
+    **{name: "Database/SQL" for name in ("MySQL Search Tool", "PostgreSQL Search Tool", "Natural Language To SQL Tool")},
+    **{name: "Database/Vector" for name in ("Qdrant Vector Search Tool", "MongoDB Vector Search Tool")},
+    **{name: "Images" for name in ("Vision Tool", "Picture Tool")},
+    "GitHub Search Tool": "Code",
+}
+# Every built-in tool carries its category plus exactly one of Online (needs the internet,
+# a cloud AI API included) and Offline.
+EXPECTED_LABELS_BY_TOOL = {
+    name: {category, "Online" if name in ONLINE else "Offline"} for name, category in CATEGORY_BY_TOOL.items()
 }
 
 
 @pytest.mark.django_db
-def test_the_shipped_tool_folders_carry_the_agreed_built_in_labels():
+def test_the_shipped_tool_folders_carry_the_agreed_built_in_labels(acme):
+    acme_online = _org_label(acme, "Online")
+    acme_offline = _org_label(acme, "offline")
+
     upload_tools()
 
     tools = PythonCodeTool.objects.filter(built_in=True).prefetch_related("labels")
-    assert {tool.name: {label.full_path for label in tool.labels.all()} for tool in tools} == EXPECTED_LABELS_BY_TOOL
+    labels_by_tool = {tool.name: {label.full_path for label in tool.labels.all()} for tool in tools}
+    assert labels_by_tool == EXPECTED_LABELS_BY_TOOL
+    assert sorted(name for name, paths in labels_by_tool.items() if "Online" in paths) == sorted(ONLINE)
+    assert len([name for name, paths in labels_by_tool.items() if "Offline" in paths]) == 20
     assert set(_built_in_labels()) == {
         "Code",
         "Database",
         "Database/SQL",
         "Database/Vector",
         "Images",
+        "Offline",
+        "Online",
         "Storage",
         "Storage/Read",
         "Storage/Write",
         "Web",
     }
+    assert _names(acme) == {acme_online.id: "Online #1", acme_offline.id: "offline #1"}
     assert [tool.name for tool in tools if "S3" in tool.description] == []

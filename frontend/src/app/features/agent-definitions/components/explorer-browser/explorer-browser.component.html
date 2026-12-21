@@ -21,7 +21,10 @@
         <app-tools-sort />
         <app-tools-filter />
     </header>
-    <div class="browser__body">
-        <app-tools-section />
+    <div
+        #body
+        class="browser__body"
+    >
+        <app-tools-section [scrollRoot]="body" />
     </div>
 </div>

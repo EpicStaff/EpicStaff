@@ -28,10 +28,30 @@
             (menuOpen)="menuOpen.emit($event)"
         />
     }
-    @if (tools.tools().length === 0) {
+    @if (!tools.hasTools()) {
         <div class="section-state">No tools yet</div>
     } @else if (tools.visibleToolCount() === 0) {
         <div class="section-state">No matching tools</div>
+    }
+    @if (tools.loadMoreFailed()) {
+        <app-fetch-error-state
+            mod="small"
+            title="Failed to load more tools"
+            message="Check your connection and try again."
+            (retry)="tools.loadMore()"
+        />
+    } @else if (tools.loadingMore()) {
+        <app-spinner
+            class="tools-section__loading-more"
+            [size]="16"
+            [isOverlay]="false"
+        />
+    } @else if (tools.hasMore() && !tools.busy()) {
+        <div
+            #sentinel
+            class="tools-section__sentinel"
+            aria-hidden="true"
+        ></div>
     }
 }
 

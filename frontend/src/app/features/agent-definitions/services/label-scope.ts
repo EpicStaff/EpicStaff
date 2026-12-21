@@ -4,7 +4,17 @@ import { compareLabels, getLabelColorOption, LABEL_COLOR_OPTIONS, LabelColor, La
 import { BaseLabelsStore } from '@shared/services';
 import { extractServerMessage } from '@shared/utils';
 import { from, Observable, of, ReplaySubject, Subject } from 'rxjs';
-import { catchError, concatMap, debounceTime, map, mergeMap, shareReplay, tap, toArray } from 'rxjs/operators';
+import {
+    catchError,
+    concatMap,
+    debounceTime,
+    finalize,
+    map,
+    mergeMap,
+    shareReplay,
+    tap,
+    toArray,
+} from 'rxjs/operators';
 
 import { ToastService } from '../../../services/notifications';
 
@@ -76,8 +86,9 @@ function plural(count: number, noun: { one: string; many: string }): string {
  */
 export class LabelScope {
     /**
-     * Ticked filter values: label ids as strings and `UNLABELED_FILTER_VALUE`. An item passes when it has a ticked
-     * label or one of its child labels, or has no labels while Unlabeled is ticked; nothing ticked lets all pass.
+     * Ticked filter values: label ids as strings, or `UNLABELED_FILTER_VALUE` alone (see `toggleFilter`). An item
+     * passes when it has every ticked label, each one by itself or one of its child labels, or has no labels while
+     * Unlabeled is ticked; nothing ticked lets all pass.
      */
     readonly filter = signal<string[]>([]);
     /** "Labels…" from a menu: the items it edits and the element it opens at; null while closed. */
@@ -167,21 +178,21 @@ export class LabelScope {
         () => new Map(this.items.items().map((item) => [item.key, item]))
     );
 
-    /** The filter as a test on an item's label ids. */
+    /** The filter as a test on an item's label ids (built-in ones included): every ticked value must hold. */
     readonly matches = computed<(labelIds: readonly number[]) => boolean>(() => {
         const ticked = this.filter();
         if (ticked.length === 0) return () => true;
         const rowsById = this.rowsById();
         const descendants = this.descendants();
         const unlabeledTicked = ticked.includes(UNLABELED_FILTER_VALUE);
-        const matching = new Set(
-            ticked
-                .filter((value) => value !== UNLABELED_FILTER_VALUE)
-                .flatMap((value) => descendants.get(Number(value)) ?? [])
-        );
+        // Each ticked label, as the set of ids that satisfy it: the label and its child labels.
+        const required = ticked
+            .filter((value) => value !== UNLABELED_FILTER_VALUE)
+            .map((value) => new Set(descendants.get(Number(value)) ?? []));
         return (labelIds) => {
             const known = labelIds.filter((id) => rowsById.has(id));
-            return known.length === 0 ? unlabeledTicked : known.some((id) => matching.has(id));
+            if (unlabeledTicked && known.length > 0) return false;
+            return required.every((satisfying) => known.some((id) => satisfying.has(id)));
         };
     });
 
@@ -201,6 +212,8 @@ export class LabelScope {
     /** Label lists not yet sent, by item key, and what each of those items had before its first unsent change. */
     private readonly unsent = new Map<string, number[]>();
     private readonly beforeUnsent = new Map<string, number[]>();
+    /** Label lists on their way to the server, counted by item key (a next batch can start before one ends). */
+    private readonly sending = new Map<string, number>();
     private readonly save$ = new Subject<void>();
 
     constructor(
@@ -220,6 +233,15 @@ export class LabelScope {
     /** Loads the labels; `force` asks the server again even when they are loaded. */
     load(force = false): void {
         this.storage.loadLabels(force).subscribe();
+    }
+
+    /** Ticks or unticks a filter value. Unlabeled excludes the labels: ticking it clears them, ticking a label clears it. */
+    toggleFilter(value: string): void {
+        this.filter.update((values) => {
+            if (values.includes(value)) return values.filter((item) => item !== value);
+            if (value === UNLABELED_FILTER_VALUE) return [value];
+            return [...values.filter((item) => item !== UNLABELED_FILTER_VALUE), value];
+        });
     }
 
     openPicker(keys: string[], anchor: HTMLElement): void {
@@ -355,6 +377,11 @@ export class LabelScope {
         });
     }
 
+    /** Whether the item has a label change the server may not hold yet (waiting to be sent, or being sent). */
+    hasUnsavedChange(key: string): boolean {
+        return this.unsent.has(key) || this.sending.has(key);
+    }
+
     /** Per label id, built-in labels included: on all of the items, some, or none. */
     checkStates(keys: readonly string[]): ReadonlyMap<number, LabelCheckState> {
         const byKey = this.itemsByKey();
@@ -425,6 +452,7 @@ export class LabelScope {
         const before = new Map(batch.map(([key]) => [key, this.beforeUnsent.get(key) ?? []]));
         this.unsent.clear();
         this.beforeUnsent.clear();
+        for (const [key] of batch) this.sending.set(key, (this.sending.get(key) ?? 0) + 1);
         return from(batch).pipe(
             mergeMap(
                 ([key, labels]) =>
@@ -445,6 +473,13 @@ export class LabelScope {
                 if (shown.size > 0) this.items.setLocal(shown);
                 const failed = results.filter((result) => !result.saved).length;
                 if (failed > 0) this.toast.error(`Failed to update the labels of ${plural(failed, this.items.noun)}`);
+            }),
+            finalize(() => {
+                for (const [key] of batch) {
+                    const count = (this.sending.get(key) ?? 1) - 1;
+                    if (count > 0) this.sending.set(key, count);
+                    else this.sending.delete(key);
+                }
             })
         );
     }

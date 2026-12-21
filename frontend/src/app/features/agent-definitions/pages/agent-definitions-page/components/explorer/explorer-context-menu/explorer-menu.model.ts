@@ -11,6 +11,8 @@ export interface ExplorerMenuItem {
     /** Disables the item and shows as its tooltip; the item stays focusable so the reason can be read. */
     disabledReason?: string;
     danger?: boolean;
+    /** `data-tour` anchor on the item, for a guided tour that points at it. */
+    tourAnchor?: string;
 }
 
 export interface ExplorerMenuPosition {

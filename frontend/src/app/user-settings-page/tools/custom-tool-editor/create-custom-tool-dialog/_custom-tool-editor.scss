@@ -151,10 +151,13 @@
         }
     }
 
+    // Never squeezed: the label keeps to one line and the header's title side shrinks instead.
     .parameters-mode-switch {
         display: flex;
+        flex-shrink: 0;
         align-items: center;
         gap: 12px;
+        white-space: nowrap;
         font-size: var(--text-body-medium-size);
         line-height: 18px;
         font-weight: var(--text-body-medium-weight);

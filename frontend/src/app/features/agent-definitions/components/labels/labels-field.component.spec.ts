@@ -6,7 +6,7 @@ import { ConfirmationDialogService } from '@shared/components';
 
 import { FILE_CREATE, PYTHON_TOOLS, TOOL_LABELS } from '../../../tools/utils/builtin-tool-labels.testing';
 import { toolKey } from '../../services/explorer-tools-store.service';
-import { loadedToolsStore } from '../../services/explorer-tools-store.testing';
+import { loadedToolsStore, pythonToolRows } from '../../services/explorer-tools-store.testing';
 import { ENTERPRISE, labelScopeHarness, stubResizeObserver, SUPPORT } from '../../services/label-scope.testing';
 import { LabelsFieldComponent } from './labels-field.component';
 
@@ -78,7 +78,7 @@ describe('LabelsFieldComponent', () => {
     });
 
     it("shows a built-in tool's built-in label as a locked chip before the organization's labels", async () => {
-        const store = await loadedToolsStore(PYTHON_TOOLS, TOOL_LABELS, [
+        const { store } = await loadedToolsStore(pythonToolRows(PYTHON_TOOLS), TOOL_LABELS, {}, [
             { provide: ConfirmationDialogService, useValue: {} },
         ]);
         const fixture = TestBed.createComponent(LabelsFieldComponent);

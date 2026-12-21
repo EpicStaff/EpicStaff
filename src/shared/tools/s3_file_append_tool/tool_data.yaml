@@ -1,7 +1,7 @@
 tool-data:
   name: "File Append Tool"
-  description: "Append text to the end of a stored file. Params: file_path, content (both required). Creates the file if it does not already exist. Use s3_file_insert_tool to add content at a specific line instead of the end, or s3_file_edit_tool to replace existing content."
+  description: "Append text to the end of a stored file. Params: file_path, content (both required). Creates the file if it does not already exist. Use File Insert Tool to add content at a specific line instead of the end, or File Edit Line Tool to replace existing content."
   args-schema: "args_schema.json"
   code-file: "main.py"
   entrypoint: "main"
-  labels: ["Storage/Write"]
+  labels: ["Storage/Write", "Offline"]

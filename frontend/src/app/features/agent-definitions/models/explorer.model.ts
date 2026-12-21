@@ -1,6 +1,6 @@
 ﻿import { ResourceCode } from '@shared/models';
 
-import { ToolKind } from '../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
+import { ToolKind } from '../../tools/models/tool-card.model';
 
 export type ExplorerSectionId = 'agents' | 'surfaces' | 'tools' | 'knowledge';
 

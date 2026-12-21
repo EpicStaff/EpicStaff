@@ -23,7 +23,6 @@ from tables.models.flow_filter_preset_models import FlowFilterPreset
 from tables.serializers.profile_preference_serializers import CodePreferencesSerializer
 from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tools.models import ToolFilterPreset
 
 PROFILE_URL = "/api/profile/"
 
@@ -52,7 +51,6 @@ CODE_DEFAULTS = {
 LISTS_DEFAULTS = {
     "page_size": None,
     "flow_preset_id": {},
-    "tool_preset_id": {},
     "audit_sessions_preset_id": {},
     "audit_user_actions_preset_id": {},
 }
@@ -122,6 +120,7 @@ def test_removed_preferences_still_stored_are_not_returned_and_do_not_block_a_sa
             "editor_font_size": 14,
             "editor_word_wrap": False,
         },
+        "lists": {"page_size": 20, "tool_preset_id": {"1": 3}},
     }
     member_only.save(update_fields=["preferences"])
 
@@ -130,6 +129,7 @@ def test_removed_preferences_still_stored_are_not_returned_and_do_not_block_a_sa
         section_url("general"), {"display_timezone": "Europe/Kyiv"}, format="json"
     )
     code_save = member_client.patch(section_url("code"), {"editor_font_size": 16}, format="json")
+    lists_save = member_client.patch(section_url("lists"), {"page_size": 30}, format="json")
 
     preferences = read.json()["preferences"]
     assert list(preferences) == SECTION_ORDER
@@ -146,6 +146,9 @@ def test_removed_preferences_still_stored_are_not_returned_and_do_not_block_a_sa
         "python_template": "def main():\n    return 1\n",
         "editor_font_size": 16,
     }
+    assert preferences["lists"] == {**LISTS_DEFAULTS, "page_size": 20}
+    assert lists_save.status_code == status.HTTP_200_OK
+    assert lists_save.json() == {**LISTS_DEFAULTS, "page_size": 30}
 
 
 # ---- Changing a section ----
@@ -191,6 +194,7 @@ def test_patch_rejects_unknown_key_and_bad_value(member_client, member_only, bod
         ("code", "mcp_timeout", 30),
         ("code", "mcp_init_timeout", 10),
         ("code", "editor_word_wrap", False),
+        ("lists", "tool_preset_id", {}),
     ],
 )
 def test_patch_rejects_a_removed_preference(member_client, member_only, section, key, value):
@@ -755,10 +759,6 @@ def _flow_preset(org, author, **fields) -> FlowFilterPreset:
     return FlowFilterPreset.objects.create(org=org, created_by=author, name="Flows", **fields)
 
 
-def _tool_preset(org, author, **fields) -> ToolFilterPreset:
-    return ToolFilterPreset.objects.create(org=org, created_by=author, name="Tools", **fields)
-
-
 def _sessions_preset(org, author, **fields) -> AuditFilterPreset:
     return AuditFilterPreset.objects.create(
         org=org, created_by=author, name="Sessions", domain=AuditPresetDomain.SESSIONS, **fields
@@ -796,14 +796,13 @@ def _patch_lists_in_acme(client_as, user, acme, key: str, preset_id: int):
     return client.patch(section_url("lists"), {key: {str(acme.id): preset_id}}, format="json")
 
 
-# The flow and tool rows run as a Member, the audit rows as an Org Admin: a Member has
+# The flow row runs as a Member, the audit rows as an Org Admin: a Member has
 # no audit read right, so only an admin can open an audit preset at all.
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("chooser_fixture", "key", "make_preset"),
     [
         ("member_only", "flow_preset_id", _flow_preset),
-        ("member_only", "tool_preset_id", _tool_preset),
         ("admin_acme", "audit_sessions_preset_id", _sessions_preset),
         ("admin_acme", "audit_user_actions_preset_id", _user_actions_preset),
     ],
@@ -849,7 +848,6 @@ def test_lists_shared_audit_preset_of_another_member_is_saved(
     ("key", "make_refused_preset"),
     [
         ("flow_preset_id", lambda acme, beta, me, colleague: _flow_preset(acme, colleague)),
-        ("tool_preset_id", lambda acme, beta, me, colleague: _tool_preset(acme, colleague)),
         (
             "audit_sessions_preset_id",
             lambda acme, beta, me, colleague: _sessions_preset(acme, colleague),
@@ -867,7 +865,6 @@ def test_lists_shared_audit_preset_of_another_member_is_saved(
             lambda acme, beta, me, colleague: _sessions_preset(acme, colleague, is_shared=True),
         ),
         ("flow_preset_id", lambda acme, beta, me, colleague: _flow_preset(beta, me)),
-        ("tool_preset_id", lambda acme, beta, me, colleague: _tool_preset(beta, me)),
         (
             "audit_sessions_preset_id",
             lambda acme, beta, me, colleague: _sessions_preset(beta, me, is_shared=True),
@@ -875,13 +872,11 @@ def test_lists_shared_audit_preset_of_another_member_is_saved(
     ],
     ids=[
         "flow-private-of-another-member",
-        "tool-private-of-another-member",
         "sessions-private-of-another-member",
         "user-actions-private-of-another-member",
         "own-preset-of-the-other-audit-tab",
         "shared-preset-of-the-other-audit-tab",
         "own-flow-preset-of-another-org",
-        "own-tool-preset-of-another-org",
         "shared-audit-preset-of-another-org",
     ],
 )
@@ -904,7 +899,7 @@ def _with_own_preset(user, org, make_preset):
     return user, make_preset(org, user)
 
 
-# Each preset list is gated on a read right: the audit tab's own, flows or tools. Without
+# Each preset list is gated on a read right: the audit tab's own or flows. Without
 # it a preset is refused exactly like an id that does not exist, so the answer does not
 # reveal which preset ids exist in the organization.
 @pytest.mark.django_db
@@ -935,22 +930,11 @@ def _with_own_preset(user, org, make_preset):
                 _flow_preset,
             ),
         ),
-        (
-            "tool_preset_id",
-            lambda acme, member, admin, custom_role_user: _with_own_preset(
-                custom_role_user(
-                    acme, "no-tools-read@example.com", {ResourceType.FLOWS: Permission.READ}
-                ),
-                acme,
-                _tool_preset,
-            ),
-        ),
     ],
     ids=[
         "member-picks-a-shared-sessions-preset",
         "member-picks-a-shared-user-actions-preset",
         "own-flow-preset-without-flows-read",
-        "own-tool-preset-without-tools-read",
     ],
 )
 def test_lists_preset_without_the_lists_read_right_is_refused_as_unknown(

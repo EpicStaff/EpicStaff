@@ -123,6 +123,7 @@
                                     [showAdd]="true"
                                     [resource]="ResourceCode.Tools"
                                     [showMenu]="true"
+                                    [addTourAnchor]="toolTourAnchors.addTool"
                                     [menuActions]="[
                                         ActionCode.Create,
                                         ActionCode.Update,
@@ -166,6 +167,7 @@
                                 }
                                 @case ('tools') {
                                     <app-tools-section
+                                        [scrollRoot]="sectionBody"
                                         (selectNode)="onSelect($event)"
                                         (menuAction)="onTreeMenuAction($event)"
                                         (menuOpen)="onTreeMenuOpen($event)"

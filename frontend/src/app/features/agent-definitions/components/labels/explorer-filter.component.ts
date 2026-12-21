@@ -26,8 +26,9 @@ const LABELS_TAB = 'labels';
 
 /**
  * A section header's filter button and its popover: the section's own tabs, then Labels (nested labels and
- * Unlabeled). Ticking applies at once; ticked options combine as ANY within a tab and AND between
- * tabs. Reset All clears every tab, Deselect the one shown. With `canCreate`, "+" creates a label on the Labels tab.
+ * Unlabeled). Ticking applies at once; ticked options combine as ANY within a plain tab, ticked labels as ALL
+ * (Unlabeled excludes them), and tabs as AND. Reset All clears every tab, Deselect the one shown; Apply only
+ * closes the popover. With `canCreate`, "+" creates a label on the Labels tab.
  */
 @Component({
     selector: 'app-explorer-filter',
@@ -115,10 +116,7 @@ export class ExplorerFilterComponent {
     }
 
     protected toggleLabel(labelId: number | string): void {
-        const value = String(labelId);
-        this.scope().filter.update((values) =>
-            values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
-        );
+        this.scope().toggleFilter(String(labelId));
     }
 
     protected resetAll(): void {

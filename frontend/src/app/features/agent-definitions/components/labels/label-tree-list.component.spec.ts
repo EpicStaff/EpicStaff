@@ -60,6 +60,7 @@ describe('LabelTreeListComponent', () => {
         });
         const toggled: number[] = [];
         fixture.componentInstance.toggle.subscribe((id) => toggled.push(id));
+        click(fixture, 'Expand Sales');
 
         expect(
             ['Sales', 'Enterprise', 'Support'].map((name) => {
@@ -77,14 +78,17 @@ describe('LabelTreeListComponent', () => {
         expect(toggled).toEqual([SUPPORT]);
     });
 
-    it('hides child labels under a collapsed label, and shows a matching child with its parent while searching', () => {
+    it('starts with parent labels collapsed, shows a matching child while searching, and expands on demand', () => {
         const { fixture, host } = render({});
-
-        click(fixture, 'Collapse Sales');
         expect(rowNames(host)).toEqual(['Sales', 'Support']);
 
         search(fixture, 'enter');
         expect(rowNames(host)).toEqual(['Sales', 'Enterprise']);
+
+        search(fixture, '');
+        expect(rowNames(host)).toEqual(['Sales', 'Support']);
+        click(fixture, 'Expand Sales');
+        expect(rowNames(host)).toEqual(['Sales', 'Enterprise', 'Support']);
     });
 
     it('creates a child label inline under its parent and reports its temporary id', () => {
@@ -139,6 +143,7 @@ describe('LabelTreeListComponent', () => {
             const { fixture, host } = render({ editable: true, labels: TOOL_LABELS });
             const toggled: number[] = [];
             fixture.componentInstance.toggle.subscribe((id) => toggled.push(id));
+            click(fixture, 'Expand Storage');
 
             const locked = fixture.debugElement
                 .queryAll(By.directive(MatTooltip))

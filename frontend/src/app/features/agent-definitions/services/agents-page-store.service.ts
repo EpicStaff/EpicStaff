@@ -19,7 +19,7 @@ import { StartedTransferJob, TransferJobsService } from '../../../core/services/
 import { PermissionsService } from '../../../services/auth/permissions.service';
 import { ToastService } from '../../../services/notifications';
 import { ImportWithReviewService } from '../../flows/components/import-review-dialog/import-with-review.service';
-import { ToolKind } from '../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
+import { ToolKind } from '../../tools/models/tool-card.model';
 import {
     AgentDefaultSurface,
     AgentDefinition,
@@ -473,14 +473,19 @@ export class AgentsPageStore {
     }
 
     openSharedSurfaceSource(id: number): void {
-        this.setVisibleSections(new Set([...this.visibleSections(), 'surfaces']));
+        this.revealSection('surfaces');
+        this.selectSurface(id);
+    }
+
+    /** Shows the section, even one the Sections window hid, and expands it. */
+    revealSection(id: ExplorerSectionId): void {
+        this.setVisibleSections(new Set([...this.visibleSections(), id]));
         this.expandedSections.update((set) => {
-            if (set.has('surfaces')) return set;
+            if (set.has(id)) return set;
             const next = new Set(set);
-            next.add('surfaces');
+            next.add(id);
             return next;
         });
-        this.selectSurface(id);
     }
 
     selectDraftTool(toolKind: ToolKind, labelIds: number[]): void {

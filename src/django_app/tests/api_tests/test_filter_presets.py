@@ -1,7 +1,7 @@
-"""Tool and flow filter presets: stored per author, private to the author and the org,
+"""Flow filter presets: stored per author, private to the author and the org,
 unique name per author, and a validated filter_body shape.
 
-Both endpoints share one shape, so every test runs against each.
+Saved tool filter presets were removed; their endpoint is gone.
 """
 
 import pytest
@@ -11,17 +11,9 @@ from rbac.models import OrganizationUser
 from tables.models.flow_filter_preset_models import FlowFilterPreset
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import details_by_attr, error_codes, error_text
-from tools.models import ToolFilterPreset
 
 
 PRESET_CONFIGS = {
-    "tool": {
-        "model": ToolFilterPreset,
-        "list_url": "toolfilterpreset-list",
-        "detail_url": "toolfilterpreset-detail",
-        "valid_body": {"sourceCustom": True, "sortOrder": "name"},
-        "valid_body_alt": {"unusedOnly": True},
-    },
     "flow": {
         "model": FlowFilterPreset,
         "list_url": "flowfilterpreset-list",
@@ -87,7 +79,7 @@ def _create(client, cfg, name, body_key="valid_body"):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("preset_type", ["tool", "flow"])
+@pytest.mark.parametrize("preset_type", ["flow"])
 def test_preset_is_stored_for_its_author_and_org_then_patched_and_deleted(
     acme_client, admin_acme, acme, preset_type
 ):
@@ -113,7 +105,7 @@ def test_preset_is_stored_for_its_author_and_org_then_patched_and_deleted(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("preset_type", ["tool", "flow"])
+@pytest.mark.parametrize("preset_type", ["flow"])
 @pytest.mark.parametrize("other_client", ["colleague_client", "beta_client"])
 def test_list_shows_no_presets_of_another_author_or_org(
     request, acme_client, preset_type, other_client
@@ -128,7 +120,7 @@ def test_list_shows_no_presets_of_another_author_or_org(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("preset_type", ["tool", "flow"])
+@pytest.mark.parametrize("preset_type", ["flow"])
 @pytest.mark.parametrize("other_client", ["colleague_client", "beta_client"])
 @pytest.mark.parametrize("method", ["get", "patch", "delete"])
 def test_detail_of_another_authors_or_orgs_preset_is_404_and_untouched(
@@ -147,7 +139,7 @@ def test_detail_of_another_authors_or_orgs_preset_is_404_and_untouched(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("preset_type", ["tool", "flow"])
+@pytest.mark.parametrize("preset_type", ["flow"])
 def test_author_cannot_reuse_own_preset_name(acme_client, preset_type):
     cfg = PRESET_CONFIGS[preset_type]
     alpha = _create(acme_client, cfg, "Alpha")
@@ -169,7 +161,7 @@ def test_author_cannot_reuse_own_preset_name(acme_client, preset_type):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("preset_type", ["tool", "flow"])
+@pytest.mark.parametrize("preset_type", ["flow"])
 @pytest.mark.parametrize("other_client", ["colleague_client", "beta_client"])
 def test_same_name_is_allowed_for_another_author_or_org(
     request, acme_client, preset_type, other_client
@@ -191,9 +183,6 @@ def test_same_name_is_allowed_for_another_author_or_org(
 @pytest.mark.parametrize(
     ("preset_type", "filter_body", "offending_key"),
     [
-        ("tool", {"bogusKey": True}, "bogusKey"),
-        ("tool", {"unusedOnly": "yes"}, "unusedOnly"),
-        ("tool", [1, 2, 3], None),
         ("flow", {"sortOrder": 123}, "sortOrder"),
         ("flow", {"unusedOnly": True}, "unusedOnly"),
         ("flow", "not a dict", None),
@@ -217,19 +206,6 @@ def test_malformed_filter_body_is_refused(acme_client, preset_type, filter_body,
     ("preset_type", "filter_body"),
     [
         (
-            "tool",
-            {
-                "sourceBuiltIn": True,
-                "sourceCustom": False,
-                "usageBuckets": [1, 2],
-                "unusedOnly": False,
-                "sortOrder": "name",
-                "includedToolIds": None,
-                "includedLabelIds": [1],
-                "customConditions": None,
-            },
-        ),
-        (
             "flow",
             {
                 "sortOrder": "updated_at",
@@ -252,7 +228,7 @@ def test_every_known_filter_key_is_stored(acme_client, preset_type, filter_body)
 
 
 @pytest.mark.parametrize(
-    "url", ["/api/tool-filter-presets/", "/api/flow-filter-presets/", "/api/audit-filter-presets/"]
+    "url", ["/api/flow-filter-presets/", "/api/audit-filter-presets/"]
 )
 @pytest.mark.parametrize("method", ["get", "post"])
 @pytest.mark.django_db
@@ -266,3 +242,20 @@ def test_the_system_api_key_is_refused_on_every_filter_preset_endpoint(
 
     assert response.status_code == 403, response.content
     assert error_codes(response.json()) == ["permission_denied"]
+
+
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [
+        ("get", "/api/tool-filter-presets/"),
+        ("post", "/api/tool-filter-presets/"),
+        ("get", "/api/tool-filter-presets/1/"),
+    ],
+)
+@pytest.mark.django_db
+def test_the_removed_tool_filter_preset_endpoint_is_not_found(acme_client, method, url):
+    response = getattr(acme_client, method)(
+        url, {"name": "Mine", "filter_body": {}}, format="json"
+    )
+
+    assert response.status_code == 404

@@ -1,7 +1,7 @@
 tool-data:
   name: "File Exists Tool"
-  description: "Check whether a path exists in storage (test -e semantics). Params: path (required). Returns one of: '<path> exists (file).', '<path> exists (folder).', or '<path> does not exist.' Use this before s3_file_create_tool/s3_folder_create_tool to decide whether to create or overwrite, or before s3_file_edit_tool to confirm a target is present."
+  description: "Check whether a path exists in storage (test -e semantics). Params: path (required). Returns one of: '<path> exists (file).', '<path> exists (folder).', or '<path> does not exist.' Use this before File Create Tool/Folder Create Tool to decide whether to create or overwrite, or before File Edit Line Tool to confirm a target is present."
   args-schema: "args_schema.json"
   code-file: "main.py"
   entrypoint: "main"
-  labels: ["Storage/Read"]
+  labels: ["Storage/Read", "Offline"]

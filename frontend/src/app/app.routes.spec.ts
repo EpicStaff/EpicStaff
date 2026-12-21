@@ -155,3 +155,31 @@ describe('agents route', () => {
         expect(router.url).toBe(landing);
     });
 });
+
+describe('old Tools page addresses', () => {
+    /** The routes next to the Agents page: the list holding it, searched through the whole tree. */
+    const siblingsOfAgents = (list: Route[]): Route[] | undefined =>
+        list.some((route) => route.path === 'agents')
+            ? list
+            : list.map((route) => siblingsOfAgents(route.children ?? [])).find((found) => found !== undefined);
+
+    it.each([
+        { url: '/tools', query: { section: 'tools' } },
+        { url: '/tools/custom', query: { section: 'tools' } },
+        { url: '/tools/mcp', query: { section: 'tools' } },
+        { url: '/tools/custom?toolId=7', query: { toolKind: 'custom', toolId: '7' } },
+        { url: '/tools/mcp?toolId=3', query: { toolKind: 'mcp', toolId: '3' } },
+        { url: '/tools/custom?toolId=abc', query: { section: 'tools' } },
+    ])('sends $url to the Agents page, with its tool open when it names one', async ({ url, query }) => {
+        const toolsRoutes = siblingsOfAgents(routes)!.filter((route) => route.path?.split('/')[0] === 'tools');
+        TestBed.configureTestingModule({
+            providers: [provideRouter([...toolsRoutes, { path: 'agents', component: StubPageComponent }])],
+        });
+        const router = TestBed.inject(Router);
+
+        await router.navigateByUrl(url);
+
+        expect(router.url.split('?')[0]).toBe('/agents');
+        expect(router.parseUrl(router.url).queryParams).toEqual(query);
+    });
+});

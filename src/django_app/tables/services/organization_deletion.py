@@ -52,7 +52,6 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "tables.KeyValueTable": "key_value_tables",
     "tables.AuditFilterPreset": "audit_filter_presets",
     "tables.FlowFilterPreset": "flow_filter_presets",
-    "tools.ToolFilterPreset": "tool_filter_presets",
     # org cascade -- swept (deprecated, SET_NULL-only reachable, removed by
     # TablesOrganizationDeletion.sweep, not the Collector)
     "tables.Task": "tasks",

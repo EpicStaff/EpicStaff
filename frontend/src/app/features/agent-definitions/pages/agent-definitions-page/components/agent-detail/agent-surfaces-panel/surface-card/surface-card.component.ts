@@ -51,7 +51,7 @@ import {
 import { StorageApiService } from '../../../../../../../files/services/storage-api.service';
 import { CreateCollectionDialogComponent } from '../../../../../../../knowledge-sources/components/create-collection-dialog/create-collection-dialog.component';
 import { CollectionsStorageService } from '../../../../../../../knowledge-sources/services/collections-storage.service';
-import { ToolKind } from '../../../../../../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
+import { ToolKind } from '../../../../../../../tools/models/tool-card.model';
 import { AgentSurfacePlace } from '../../../../../../models/agent-definition.model';
 import {
     CreateSurfaceRequest,

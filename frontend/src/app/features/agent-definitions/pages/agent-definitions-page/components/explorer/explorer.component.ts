@@ -4,6 +4,7 @@ import {
     ChangeDetectionStrategy,
     Component,
     computed,
+    DestroyRef,
     ElementRef,
     HostBinding,
     inject,
@@ -19,6 +20,8 @@ import { SectionHeightService, SidebarWidthService } from '@shared/services';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
+import { CreateCustomToolTourActions } from '../../../../../create-tool-tour/create-tool-tour-actions.service';
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../../create-tool-tour/create-tool-tour-anchors';
 import { ExplorerFilterComponent } from '../../../../components/labels/explorer-filter.component';
 import { EXPLORER_SECTIONS, ExplorerSectionId } from '../../../../models/explorer.model';
 import { BranchTreeNode } from '../../../../models/tree-node.model';
@@ -84,12 +87,15 @@ import { TreeSearchComponent } from './tree-search/tree-search.component';
 export class ExplorerComponent {
     protected readonly store: AgentsPageStore = inject(AgentsPageStore);
     protected readonly tourAnchors = CREATE_AGENT_TOUR_ANCHORS;
+    protected readonly toolTourAnchors = CREATE_TOOL_TOUR_ANCHORS;
     private readonly tools = inject(ExplorerToolsStore);
     private readonly surfaceDrag = inject(SurfaceDragService);
     private readonly permissions = inject(PermissionsService);
     private readonly el = inject(ElementRef<HTMLElement>);
     private readonly sidebarWidthService = inject(SidebarWidthService);
     private readonly sectionHeightService = inject(SectionHeightService);
+    private readonly toolTourActions = inject(CreateCustomToolTourActions);
+    private readonly destroyRef = inject(DestroyRef);
     private readonly sectionHeightSignals = new Map<ExplorerSectionId, Signal<number | null>>();
 
     protected readonly sidebarStorageKey = SIDEBAR_STORAGE_KEY;
@@ -131,6 +137,12 @@ export class ExplorerComponent {
                 for (const [id, height] of heights()) this.applyCorrectedHeight(id, height);
             },
         });
+        this.destroyRef.onDestroy(
+            this.toolTourActions.register({
+                revealToolsSection: () => this.store.revealSection('tools'),
+                closeExplorerMenu: () => this.closeMenu(),
+            })
+        );
     }
 
     private applyCorrectedHeight(sectionId: ExplorerSectionId, corrected: number | null): void {

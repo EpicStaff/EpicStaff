@@ -166,6 +166,26 @@ describe('LabelScope', () => {
             expect(saves.map(({ key, labelIds }) => [key, labelIds])).toEqual([['7', [SALES]]]);
         });
 
+        it('reports an item unsaved from its label change until the server has its last list', () => {
+            const { scope, saves } = setup([
+                { key: '7', labelIds: [] },
+                { key: '8', labelIds: [] },
+            ]);
+
+            scope.setLabel(['7'], SALES, true);
+            expect(scope.hasUnsavedChange('7')).toBe(true);
+            vi.advanceTimersByTime(300);
+            expect(scope.hasUnsavedChange('7')).toBe(true);
+            scope.setLabel(['7'], SUPPORT, true);
+            vi.advanceTimersByTime(300);
+            answer(saves[0].reply);
+            expect(scope.hasUnsavedChange('7')).toBe(true);
+            answer(saves[1].reply);
+
+            expect(scope.hasUnsavedChange('7')).toBe(false);
+            expect(scope.hasUnsavedChange('8')).toBe(false);
+        });
+
         it('keeps at most 6 saves in flight', () => {
             const keys = ['1', '2', '3', '4', '5', '6', '7', '8'];
             const { scope, saves } = setup(keys.map((key) => ({ key, labelIds: [] })));
@@ -205,16 +225,29 @@ describe('LabelScope', () => {
             { key: 'enterprise', labelIds: [ENTERPRISE] },
             { key: 'sales', labelIds: [SALES] },
             { key: 'support', labelIds: [SUPPORT] },
+            { key: 'enterprise+support', labelIds: [ENTERPRISE, SUPPORT] },
             { key: 'none', labelIds: [] },
         ];
 
         it.each([
-            ['nothing ticked lets every item through', [], ['enterprise', 'sales', 'support', 'none']],
-            ['a parent label includes its child labels', [String(SALES)], ['enterprise', 'sales']],
-            ['a child label matches only itself', [String(ENTERPRISE)], ['enterprise']],
-            ['any ticked label matches', [String(ENTERPRISE), String(SUPPORT)], ['enterprise', 'support']],
+            [
+                'nothing ticked lets every item through',
+                [],
+                ['enterprise', 'sales', 'support', 'enterprise+support', 'none'],
+            ],
+            [
+                'a parent label includes its child labels',
+                [String(SALES)],
+                ['enterprise', 'sales', 'enterprise+support'],
+            ],
+            ['a child label matches only itself', [String(ENTERPRISE)], ['enterprise', 'enterprise+support']],
+            ['an item must carry every ticked label', [String(ENTERPRISE), String(SUPPORT)], ['enterprise+support']],
+            [
+                'a ticked parent label is met by a child label, with the other ticked labels still required',
+                [String(SALES), String(SUPPORT)],
+                ['enterprise+support'],
+            ],
             ['Unlabeled matches items with no labels', [UNLABELED_FILTER_VALUE], ['none']],
-            ['Unlabeled adds to a ticked label', [UNLABELED_FILTER_VALUE, String(SUPPORT)], ['support', 'none']],
         ])('%s', (_case, ticked, expected) => {
             const { scope } = setup(items);
 

@@ -81,7 +81,8 @@ export function createCreateAgentTour(): TourDefinition {
                 // click on the Agents section's "+" button (`clicksTarget`), so tour-side Next and a click on the real
                 // button behave identically.
                 buttons: { next: { label: 'Next', clicksTarget: true } },
-                advance: { kind: 'target-click', timing: 'after-target' },
+                // Before the target: the section header's "+" stops its click from bubbling to the document.
+                advance: { kind: 'target-click', timing: 'before-target' },
                 // From here on every step points inside the Agents page.
                 routeScope: AGENTS_URL,
                 showProgress: true,

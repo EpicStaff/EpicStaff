@@ -54,8 +54,6 @@ def surfaces(acme):
         ("audit presets create", "post", "/api/audit-filter-presets/", {"name": "Mine", "filters": {}}),
         ("flow presets list", "get", "/api/flow-filter-presets/", None),
         ("flow presets create", "post", "/api/flow-filter-presets/", {"name": "Mine", "filter_body": {}}),
-        ("tool presets list", "get", "/api/tool-filter-presets/", None),
-        ("tool presets create", "post", "/api/tool-filter-presets/", {"name": "Mine", "filter_body": {}}),
         ("llm model favorite", "post", "/api/ai-models/favorite/?provider=openai&model=gpt-4o", None),
         ("flow assistant config", "get", flow_assistant, None),
         ("flow assistant conversations", "get", f"{flow_assistant}conversations/", None),

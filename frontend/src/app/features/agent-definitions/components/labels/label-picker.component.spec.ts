@@ -12,7 +12,7 @@ import {
     WEB_FETCH,
 } from '../../../tools/utils/builtin-tool-labels.testing';
 import { toolKey } from '../../services/explorer-tools-store.service';
-import { loadedToolsStore } from '../../services/explorer-tools-store.testing';
+import { loadedToolsStore, pythonToolRows } from '../../services/explorer-tools-store.testing';
 import { ENTERPRISE, labelScopeHarness, stubResizeObserver, SUPPORT } from '../../services/label-scope.testing';
 import { isClickInOtherDialog, LabelPickerComponent } from './label-picker.component';
 
@@ -58,7 +58,7 @@ describe('LabelPickerComponent on tools with built-in labels', () => {
         toolId: number,
         labels: LabelDto[] = TOOL_LABELS
     ): Promise<{ boxes: Map<string, HTMLInputElement>; announcedBuiltIn: string[]; list: Element }> {
-        const store = await loadedToolsStore(PYTHON_TOOLS, labels, [
+        const { store } = await loadedToolsStore(pythonToolRows(PYTHON_TOOLS), labels, {}, [
             { provide: ConfirmationDialogService, useValue: {} },
         ]);
         const fixture = TestBed.createComponent(LabelPickerComponent);

@@ -183,7 +183,7 @@
                             class="sidenav-nav-link"
                             [attr.data-tour]="
                                 item.id === 'agents'
-                                    ? createAgentTourAnchors.sidenavAgents
+                                    ? agentsNavTourAnchor()
                                     : item.id === 'flows'
                                       ? createFlowTourAnchors.sidenavFlows
                                       : item.id === 'files'

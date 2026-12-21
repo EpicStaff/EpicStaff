@@ -1,6 +1,6 @@
 import { computed, Injectable, signal } from '@angular/core';
 
-import { ToolKind } from '../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
+import { ToolKind } from '../../tools/models/tool-card.model';
 
 export interface DraggedTool {
     kind: ToolKind;

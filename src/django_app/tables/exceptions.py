@@ -286,6 +286,20 @@ class BuiltInToolModificationError(CustomAPIExeption):
         super().__init__(detail=detail, code=code, status_code=400)
 
 
+class UnknownToolLabelError(CustomAPIExeption):
+    """A tool list filter names a label that is not a tool label of the active org or a built-in one.
+
+    Another organization's label gets this same 400, so the answer does not reveal that it exists.
+    """
+
+    status_code = 400
+    default_code = "unknown_tool_label"
+
+    def __init__(self):
+        # Keyed by the query parameter, so the error item's `attr` names it.
+        super().__init__(detail={"labels": ["Unknown tool label."]})
+
+
 class NotInRecycleBinError(CustomAPIExeption):
     """The row isn't in the recycle bin (it's live, or was binned before batches existed)."""
 

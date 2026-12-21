@@ -1,16 +1,24 @@
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { GetMcpToolRequest, GetPythonCodeToolRequest } from '@shared/models';
 
 import { ConfigService } from '../../../../../../../services/config';
 import { ToastService } from '../../../../../../../services/notifications';
-import { CustomToolsPort } from '../../../../../../tools/pages/tools-list-page/components/tools-list/custom-tools.port';
-import { McpToolsPort } from '../../../../../../tools/pages/tools-list-page/components/tools-list/mcp-tools.port';
+import { ToolListRow } from '../../../../../../tools/models/tool-list.model';
+import { CustomToolsPort } from '../../../../../../tools/services/ports/custom-tools.port';
+import { McpToolsPort } from '../../../../../../tools/services/ports/mcp-tools.port';
 import { BranchTreeNode } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
 import { ExplorerToolActionsService } from '../../../../../services/explorer-tool-actions.service';
 import { ExplorerToolsStore } from '../../../../../services/explorer-tools-store.service';
+import {
+    customRows,
+    isToolListRequest,
+    offsetOf,
+    queryOf,
+    toolListPage,
+    toolRow,
+} from '../../../../../services/explorer-tools-store.testing';
 import { SurfaceCatalogsStore } from '../../../../../services/surface-catalogs-store.service';
 import { ToolsSectionComponent } from './tools-section.component';
 
@@ -22,21 +30,11 @@ const MCP_EXPORT_URL = `${MCP_URL}export-jobs/`;
 const MIXED_EXPORT_URL = '/api/tools/export-jobs/';
 const EXPORT_URLS = [PYTHON_EXPORT_URL, MCP_EXPORT_URL, MIXED_EXPORT_URL];
 
-function pythonTool(id: number, name: string, builtIn = false): GetPythonCodeToolRequest {
-    return {
-        id,
-        name,
-        description: '',
-        built_in: builtIn,
-        labels: [],
-    } as Partial<GetPythonCodeToolRequest> as GetPythonCodeToolRequest;
-}
-
-const PARSER = pythonTool(1, 'Parser');
-const REPORT = pythonTool(3, 'Report');
-const WEB_SEARCH = pythonTool(2, 'Web search', true);
+const PARSER = toolRow('custom', 1, 'Parser');
+const REPORT = toolRow('custom', 3, 'Report');
+const WEB_SEARCH = toolRow('custom', 2, 'Web search', { built_in: true });
 /** Shares its id with the Python tool "Parser". */
-const SLACK = { id: 1, name: 'Slack', labels: [] } as Partial<GetMcpToolRequest> as GetMcpToolRequest;
+const SLACK = toolRow('mcp', 1, 'Slack');
 
 // jsdom has no ResizeObserver; the tooltips and buttons only need it to exist.
 class ResizeObserverStub {
@@ -94,20 +92,41 @@ describe('ToolsSectionComponent export and import', () => {
         localStorage.clear();
     });
 
-    /** The server answers the tool lists, requested by the first load or a reload. */
-    async function answerTools(python: GetPythonCodeToolRequest[], mcp: GetMcpToolRequest[]): Promise<void> {
+    /** Waits for the tool list request(s) a load, a reload or a filter change makes (past the 250 ms pause). */
+    async function toolListRequests(): Promise<TestRequest[]> {
         fixture.detectChanges();
-        (await vi.waitFor(() => backend.expectOne(isGet(PYTHON_URL)))).flush(page(python));
-        backend.expectOne(isGet(MCP_URL)).flush(page(mcp));
-        backend.match(isGet(LABELS_URL)).forEach((request) => request.flush(page([])));
-        await vi.waitFor(() => {
-            fixture.detectChanges();
-            expect(tools.tools()).toHaveLength(python.length + mcp.length);
+        return vi.waitFor(() => {
+            const requests = backend.match(isToolListRequest);
+            expect(requests).not.toEqual([]);
+            return requests;
         });
     }
 
+    /** The server holds `rows` and answers the tool list requests: the page of the rows whose name has the search. */
+    async function answerTools(rows: ToolListRow[]): Promise<void> {
+        for (const request of await toolListRequests()) {
+            const query = queryOf(request.request);
+            const search = (query.get('search') ?? '').toLowerCase();
+            const matching = rows.filter((row) => row.name.toLowerCase().includes(search));
+            const offset = offsetOf(request.request);
+            const end = offset + Number(query.get('limit'));
+            request.flush({
+                ...toolListPage(matching.slice(offset, end), {
+                    count: matching.length,
+                    next: end < matching.length ? `/api/tool-list/?offset=${end}` : null,
+                }),
+                has_tools: rows.length > 0,
+                has_exportable_tools: rows.some((row) => !row.built_in),
+            });
+        }
+        backend.match(isGet(LABELS_URL)).forEach((request) => request.flush(page([])));
+        fixture.detectChanges();
+        await fixture.whenStable();
+        fixture.detectChanges();
+    }
+
     async function startExportMode(): Promise<void> {
-        await answerTools([PARSER, WEB_SEARCH, REPORT], [SLACK]);
+        await answerTools([PARSER, REPORT, WEB_SEARCH, SLACK]);
         tools.startExport();
         fixture.detectChanges();
     }
@@ -139,9 +158,10 @@ describe('ToolsSectionComponent export and import', () => {
         fixture.detectChanges();
     }
 
-    function search(query: string): void {
+    /** Types in the explorer search; the server answers for `rows`. */
+    async function search(query: string, rows: ToolListRow[]): Promise<void> {
         pageStore.search.set(query);
-        fixture.detectChanges();
+        await answerTools(rows);
     }
 
     describe('ticking tools', () => {
@@ -179,16 +199,19 @@ describe('ToolsSectionComponent export and import', () => {
         });
 
         it('selects all the tools shown on top of the hidden ticks, and deselects all of them', async () => {
+            const rows = [PARSER, REPORT, WEB_SEARCH, SLACK];
             await startExportMode();
             clickTool('Report');
             // Shows the built-in "Web search" and "Slack".
-            search('c');
+            await search('c', rows);
 
             clickBar(/^Select all$/);
-            search('');
+            // Ticking all asks the server for every tool matching the search.
+            await answerTools(rows);
+            await search('', rows);
             expect(tools.toolsToExport().map((tool) => tool.name)).toEqual(['Report', 'Slack']);
 
-            search('c');
+            await search('c', rows);
             clickBar(/^Deselect all$/);
             expect(tools.toolsToExport()).toEqual([]);
         });
@@ -200,19 +223,9 @@ describe('ToolsSectionComponent export and import', () => {
             expect(barButton(/^Export/).textContent).toContain('2');
 
             tools.reload();
-            await answerTools([PARSER, WEB_SEARCH], [SLACK]);
+            await answerTools([PARSER, WEB_SEARCH, SLACK]);
 
             expect(barButton(/^Export/).textContent).toContain('1');
-        });
-
-        it.each([
-            { python: [WEB_SEARCH], mcp: [], exportable: false },
-            { python: [WEB_SEARCH, PARSER], mcp: [], exportable: true },
-            { python: [WEB_SEARCH], mcp: [SLACK], exportable: true },
-        ])('has tools to export: $exportable', async ({ python, mcp, exportable }) => {
-            await answerTools(python, mcp);
-
-            expect(tools.hasExportableTools()).toBe(exportable);
         });
     });
 
@@ -313,11 +326,11 @@ describe('ToolsSectionComponent export and import', () => {
                 expect(toast.error).toHaveBeenCalledOnce();
                 expect(ticked()).toEqual(['Select Report', 'Select Slack']);
                 if (reloads) {
-                    await answerTools([PARSER, WEB_SEARCH], [SLACK]);
+                    await answerTools([PARSER, WEB_SEARCH, SLACK]);
                     expect(ticked()).toEqual(['Select Slack']);
                 } else {
-                    await new Promise((resolve) => setTimeout(resolve));
-                    backend.expectNone(isGet(PYTHON_URL));
+                    await new Promise((resolve) => setTimeout(resolve, 300));
+                    backend.expectNone(isToolListRequest);
                 }
 
                 clickBar(/^Export/);
@@ -331,7 +344,7 @@ describe('ToolsSectionComponent export and import', () => {
         { from: 'the bar', returns: true },
         { from: 'another control', returns: false },
     ])('when the bar closes with the focus on $from, returns it to the menu button: $returns', async (testCase) => {
-        await answerTools([PARSER], []);
+        await answerTools([PARSER]);
         const menuButton = document.createElement('button');
         const otherControl = document.createElement('input');
         document.body.append(menuButton, otherControl);
@@ -349,7 +362,7 @@ describe('ToolsSectionComponent export and import', () => {
     });
 
     it('inspects the picked file, imports it with its labels, then reports success and reloads', async () => {
-        await answerTools([PARSER], []);
+        await answerTools([PARSER]);
         const picker = document.createElement('input');
         vi.spyOn(picker, 'click').mockImplementation(() => undefined);
         const createElement = vi.spyOn(document, 'createElement').mockReturnValueOnce(picker);
@@ -374,6 +387,93 @@ describe('ToolsSectionComponent export and import', () => {
 
         expect(toast.success).toHaveBeenCalledExactlyOnceWith('Tools imported successfully.');
         backend.expectOne(isGet(LABELS_URL)).flush(page([]));
-        await answerTools([PARSER, REPORT], [SLACK]);
+        await answerTools([PARSER, REPORT, SLACK]);
+        expect(tools.tools().map((tool) => tool.name)).toEqual(['Parser', 'Report', 'Slack']);
+    });
+
+    describe('more pages', () => {
+        /** The sentinel's observers; `scrollIntoView` reports the sentinel in view to each. */
+        let observers: { callback: IntersectionObserverCallback; targets: Element[] }[];
+
+        beforeEach(() => {
+            observers = [];
+            vi.stubGlobal(
+                'IntersectionObserver',
+                class {
+                    private readonly entry: { callback: IntersectionObserverCallback; targets: Element[] };
+                    constructor(callback: IntersectionObserverCallback) {
+                        this.entry = { callback, targets: [] };
+                        observers.push(this.entry);
+                    }
+                    observe(target: Element): void {
+                        this.entry.targets.push(target);
+                    }
+                    disconnect(): void {
+                        observers.splice(observers.indexOf(this.entry), 1);
+                    }
+                }
+            );
+        });
+
+        function scrollToEnd(): void {
+            for (const { callback, targets } of [...observers]) {
+                callback(
+                    targets
+                        // A sentinel that left the page is not scrolled to.
+                        .filter((target) => target.isConnected)
+                        .map((target) => ({ target, isIntersecting: true }) as IntersectionObserverEntry),
+                    {} as IntersectionObserver
+                );
+            }
+            fixture.detectChanges();
+        }
+
+        const rowNames = () => Array.from(host.querySelectorAll('.row__name')).map((name) => name.textContent?.trim());
+
+        it('asks for the next page once the end of the list scrolls into view, and shows it after the first', async () => {
+            const rows = customRows(60);
+            await answerTools(rows);
+            expect(rowNames()).toHaveLength(50);
+
+            scrollToEnd();
+            const [next] = await toolListRequests();
+            expect(offsetOf(next.request)).toBe(50);
+            next.flush(toolListPage(rows.slice(50), { count: 60 }));
+            fixture.detectChanges();
+
+            expect(rowNames()).toEqual(rows.map((row) => row.name));
+        });
+
+        const sentinel = () => host.querySelector('.tools-section__sentinel');
+
+        it('hides the end of the list while the list reloads, and its end loads the next page after', async () => {
+            const rows = customRows(60);
+            await answerTools(rows);
+            expect(sentinel()).not.toBeNull();
+
+            tools.reload();
+            fixture.detectChanges();
+            expect(sentinel()).toBeNull();
+            await answerTools(rows);
+            expect(sentinel()).not.toBeNull();
+
+            scrollToEnd();
+            const [next] = await toolListRequests();
+            expect(offsetOf(next.request)).toBe(50);
+        });
+
+        it('offers to retry a next page that failed, and Retry asks for that page again', async () => {
+            await answerTools(customRows(60));
+            scrollToEnd();
+            (await toolListRequests())[0].flush(null, { status: 500, statusText: 'Server Error' });
+            fixture.detectChanges();
+
+            const retry = host.querySelector<HTMLElement>('app-fetch-error-state app-button')!;
+            expect(retry).not.toBeNull();
+            retry.click();
+
+            const [again] = await toolListRequests();
+            expect(offsetOf(again.request)).toBe(50);
+        });
     });
 });

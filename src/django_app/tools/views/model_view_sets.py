@@ -10,9 +10,7 @@ from drf_spectacular.utils import (
 )
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.gates import (
-    DenyPluginCredential,
     HasOrgPermission,
-    IsPerson,
 )
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import (
@@ -97,13 +95,11 @@ from tools.models import (
     McpTool,
     PythonCodeTool,
     PythonCodeToolConfig,
-    ToolFilterPreset,
 )
 from tools.serializers import (
     McpToolSerializer,
     PythonCodeToolConfigSerializer,
     PythonCodeToolSerializer,
-    ToolFilterPresetSerializer,
 )
 from tools.services.copy_services import McpToolCopyService, PythonCodeToolCopyService
 from tools.views.mixins import ToolImportActionMixin
@@ -382,29 +378,3 @@ class McpToolViewSet(
     @action(detail=True, methods=["get"], url_path="usage-detail")
     def usage_detail(self, request, pk=None):
         return self._usage_detail_response(pk, get_mcp_tool_usage_detail, "McpTool")
-
-
-class ToolFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
-    """Saved tool-list filter presets, private to the author.
-
-    Gated on TOOLS:read — presets are a convenience over tool browsing,
-    so every action maps to READ. A person's own: refused to a plugin's service
-    account, which is not a user and so can author none.
-    """
-
-    # Presets belong to a person: a plugin service account or the system key never reaches them.
-    permission_classes = [IsAuthenticated, DenyPluginCredential, IsPerson, HasOrgPermission]
-    rbac_resource_type = ResourceType.TOOLS
-    rbac_action_map = {
-        "list": Permission.READ,
-        "retrieve": Permission.READ,
-        "create": Permission.READ,
-        "update": Permission.READ,
-        "partial_update": Permission.READ,
-        "destroy": Permission.READ,
-    }
-    queryset = ToolFilterPreset.objects.all()
-    serializer_class = ToolFilterPresetSerializer
-
-    def get_queryset(self):
-        return super().get_queryset().filter(created_by=self.request.user)

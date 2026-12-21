@@ -25,12 +25,23 @@ import { CodeEditorComponent } from '../../../../user-settings-page/tools/custom
 import { NodeSecretsFieldComponent } from '../../../../visual-programming/components/node-secrets-field/node-secrets-field.component';
 import { AgentsPageStore } from '../../services/agents-page-store.service';
 import { ExplorerToolsStore } from '../../services/explorer-tools-store.service';
+import {
+    isToolListRequest,
+    offsetOf,
+    queryOf,
+    toolListPage,
+    toolRow,
+} from '../../services/explorer-tools-store.testing';
 import { AgentDefinitionsPageComponent } from './agent-definitions-page.component';
 import { CustomToolPaneComponent } from './components/tool-detail/custom-tool-pane.component';
 
 const PYTHON_URL = '/api/python-code-tool/';
 const MCP_URL = '/api/mcp-tools/';
 const TOOL_LABELS_URL = '/api/tool-labels/';
+/** A tool fetched by id: its list URL and the id. */
+const TOOL_DETAIL = /^(\/api\/(?:python-code-tool|mcp-tools)\/)(\d+)\/$/;
+/** The Tools section waits this long after a search or filter change before asking the server. */
+const QUERY_DEBOUNCE_MS = 250;
 /** Longer than the name check's pause (500 ms), the labels' (300 ms) and the pause before an autosave (500 ms). */
 const AFTER_PAUSES_MS = 600;
 
@@ -50,6 +61,7 @@ function pythonTool(id: number, name: string): GetPythonCodeToolRequest {
         description: 'Stored text',
         built_in: false,
         labels: [],
+        built_in_labels: [],
         variables: [variable('city'), variable('country')],
         python_code: {
             id: id * 10,
@@ -114,6 +126,7 @@ class ResizeObserverStub {
 
 const page = <T>(results: T[]) => ({ count: results.length, next: null, previous: null, results });
 const SERVER_ERROR = { status: 500, statusText: 'Server Error' };
+const NOT_FOUND = { status: 404, statusText: 'Not Found' };
 
 let fixture: ComponentFixture<AgentDefinitionsPageComponent>;
 let host: HTMLElement;
@@ -133,32 +146,59 @@ async function settle(ms = 0): Promise<void> {
     fixture.detectChanges();
 }
 
-/** The GET requests waiting for an answer, without the name checks. */
-const openLoads = (): TestRequest[] =>
+/** The GET requests waiting for an answer (of those `which` picks), without the name checks. */
+const openLoads = (which: (load: TestRequest) => boolean = () => true): TestRequest[] =>
     backend
-        .match((request) => request.method === 'GET' && !request.params.has('name'))
+        .match(
+            (request) => request.method === 'GET' && !request.params.has('name') && which({ request } as TestRequest)
+        )
         .filter((request) => !request.cancelled);
 
-async function answerLoads(): Promise<void> {
-    for (const load of openLoads()) {
-        const { url } = load.request;
-        loadedUrls.push(url);
-        if (url === PYTHON_URL) load.flush(page(stored.python));
-        else if (url === MCP_URL) load.flush(page(stored.mcp));
-        else if (url === TOOL_LABELS_URL) {
-            load.flush(page([{ id: 5, name: 'Mail', parent: null, full_path: 'Mail', metadata: {} }]));
-        } else load.flush({ ...page([]), result: [] });
-    }
+/** The server's tool list: the stored tools whose name has the search, Python first, one page of them. */
+function answerToolList(load: TestRequest): void {
+    const query = queryOf(load.request);
+    const search = (query.get('search') ?? '').toLowerCase();
+    const rows = [
+        ...stored.python.map((tool) =>
+            toolRow('custom', tool.id, tool.name, {
+                description: tool.description,
+                built_in: tool.built_in,
+                labels: tool.labels,
+            })
+        ),
+        ...stored.mcp.map((tool) => toolRow('mcp', tool.id, tool.name, { labels: tool.labels })),
+    ].filter((row) => row.name.toLowerCase().includes(search));
+    const offset = offsetOf(load.request);
+    const end = offset + Number(query.get('limit'));
+    load.flush(toolListPage(rows.slice(offset, end), { count: rows.length, next: end < rows.length ? 'more' : null }));
+}
+
+function answerLoad(load: TestRequest): void {
+    const { url } = load.request;
+    loadedUrls.push(url);
+    const detail = TOOL_DETAIL.exec(url);
+    if (isToolListRequest(load.request)) answerToolList(load);
+    else if (detail) {
+        const tools: { id: number }[] = detail[1] === MCP_URL ? stored.mcp : stored.python;
+        const tool = tools.find((candidate) => candidate.id === Number(detail[2]));
+        if (tool) load.flush(tool);
+        else load.flush(null, NOT_FOUND);
+    } else if (url === TOOL_LABELS_URL) {
+        load.flush(page([{ id: 5, name: 'Mail', parent: null, full_path: 'Mail', metadata: {} }]));
+    } else load.flush({ ...page([]), result: [] });
+}
+
+async function answerLoads(which?: (load: TestRequest) => boolean): Promise<void> {
+    openLoads(which).forEach(answerLoad);
     await settle();
 }
 
-/** Failing one of the lists cancels the others, as they are loaded together. */
 function failLoads(): void {
     for (const load of openLoads()) if (!load.cancelled) load.flush(null, SERVER_ERROR);
 }
 
 /** The page with the real explorer, stores, services and tool panes over a fake backend; Monaco stays out. */
-async function open(grants: Grants = EVERYTHING): Promise<void> {
+async function open(grants: Grants = EVERYTHING, queryParams: Record<string, string> = {}): Promise<void> {
     confirm = vi.fn(() => of(confirmAnswer));
     TestBed.configureTestingModule({
         providers: [
@@ -166,7 +206,7 @@ async function open(grants: Grants = EVERYTHING): Promise<void> {
             provideHttpClientTesting(),
             provideLoadedExecutionTimeoutLimits(),
             { provide: ConfigService, useValue: { apiUrl: '/api/' } },
-            { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap({}) } } },
+            { provide: ActivatedRoute, useValue: { snapshot: { queryParamMap: convertToParamMap(queryParams) } } },
             {
                 provide: Router,
                 useValue: { navigate: () => Promise.resolve(true), lastSuccessfulNavigation: () => null },
@@ -207,10 +247,11 @@ async function open(grants: Grants = EVERYTHING): Promise<void> {
     await settle();
 }
 
-async function openLoaded(grants?: Grants): Promise<void> {
-    await open(grants);
+async function openLoaded(grants?: Grants, queryParams?: Record<string, string>): Promise<void> {
+    await open(grants, queryParams);
     await answerLoads();
-    // The Tools section asks for its list once the agents have loaded.
+    // The Tools section asks for its list once the agents have loaded; a tool opened from a link is then fetched.
+    await answerLoads();
     await answerLoads();
 }
 
@@ -223,10 +264,10 @@ async function clickRow(name: string, modifiers: MouseEventInit = {}): Promise<v
         .find((row) => row.textContent?.trim() === name)!
         .dispatchEvent(new MouseEvent('click', { bubbles: true, ...modifiers }));
     await settle();
-    // What the pane loads for its pickers.
-    backend
-        .match((request) => request.url === '/api/venvs/')
-        .forEach((request) => request.flush({ ...page([]), result: [] }));
+    // The tool opened by the click, then what its pane loads for its pickers; a list reload stays unanswered.
+    const notTheList = (load: TestRequest) => !isToolListRequest(load.request);
+    await answerLoads(notTheList);
+    await answerLoads(notTheList);
 }
 
 function field(selector: string): HTMLInputElement {
@@ -253,9 +294,12 @@ const saveStatus = () => host.querySelector('app-tool-save-status')!.textContent
 const expectSave = (url: string, id: number) => backend.expectOne({ method: 'PUT', url: `${url}${id}/` });
 const expectNothingSent = () => backend.expectNone((request) => ['PUT', 'POST', 'PATCH'].includes(request.method));
 
-/** The server answers the save with the tool as sent. */
+/** The server stores the tool as sent and answers the save with it. */
 async function accept(save: TestRequest, tool: object): Promise<void> {
-    save.flush({ ...tool, ...save.request.body });
+    const saved = { ...tool, ...save.request.body };
+    const list = save.request.url.startsWith(MCP_URL) ? 'mcp' : 'python';
+    stored = { ...stored, [list]: [...stored[list].filter((each) => each.id !== saved.id), saved] };
+    save.flush(saved);
     await settle();
 }
 
@@ -312,11 +356,13 @@ async function openPicked(): Promise<void> {
     await clickRow(REPORT.name, { ctrlKey: true });
 }
 
+/** Types in the explorer search; the Tools section asks the server once the typing pauses. */
 async function searchFor(query: string): Promise<void> {
     const box = host.querySelector<HTMLInputElement>('app-tree-search input')!;
     box.value = query;
     box.dispatchEvent(new Event('input'));
-    await settle();
+    await settle(QUERY_DEBOUNCE_MS);
+    await answerLoads();
 }
 
 const unused = (ids: number[]) =>
@@ -584,6 +630,17 @@ describe('AgentDefinitionsPageComponent tools', () => {
         expect(error).toHaveBeenCalledOnce();
     });
 
+    it('closes the pane of an open tool that no longer exists', async () => {
+        await openLoaded();
+        await openTools();
+        stored = { python: [REPORT], mcp: [SLACK] };
+
+        await clickRow(PARSER.name);
+
+        expect(host.querySelector('app-custom-tool-pane')).toBeNull();
+        expect(fixture.debugElement.injector.get(AgentsPageStore).selectedNode().kind).not.toBe('tool');
+    });
+
     it('offers to retry when the first load fails', async () => {
         await open();
         await answerLoads();
@@ -595,10 +652,13 @@ describe('AgentDefinitionsPageComponent tools', () => {
     });
 
     describe("from the Tools section's ⋮", () => {
-        it('deletes only the picked tools now shown', async () => {
+        // A search clears the picked tools: a pick hidden by it is not acted on.
+        it('deletes only the tools picked among those now shown', async () => {
             confirmAnswer = true;
             await openPicked();
             await searchFor('Report');
+            expect(rowNames()).toEqual(['Report']);
+            await clickRow(REPORT.name, { ctrlKey: true });
 
             await openSectionMenu('tools', 'More');
             await pick('Delete selected');
@@ -608,9 +668,10 @@ describe('AgentDefinitionsPageComponent tools', () => {
             expect(remove.request.body).toEqual({ ids: [REPORT.id] });
         });
 
-        it('labels only the picked tools now shown', async () => {
+        it('labels only the tools picked among those now shown', async () => {
             await openPicked();
             await searchFor('Report');
+            await clickRow(REPORT.name, { ctrlKey: true });
 
             await openSectionMenu('tools', 'More');
             await pick('Labels…');
@@ -653,9 +714,14 @@ describe('AgentDefinitionsPageComponent tools', () => {
 
                 await openSectionMenu('tools', 'More');
                 await pick(action);
-                await answerUsage(PYTHON_URL);
-                // Both usages are asked for at once; the second answer is what opens the confirmation.
-                await answerUsage(MCP_URL);
+                if (action === 'Delete selected') {
+                    await answerUsage(PYTHON_URL);
+                    // Both usages are asked for at once; the second answer is what opens the confirmation.
+                    await answerUsage(MCP_URL);
+                } else {
+                    // The server lists the unused tools.
+                    await answerLoads();
+                }
                 backend.expectOne({ method: 'POST', url: `${PYTHON_URL}bulk-delete/` }).flush({ deleted: 2 });
                 backend.expectOne({ method: 'POST', url: `${MCP_URL}bulk-delete/` }).flush(null, SERVER_ERROR);
                 stored = { python: [], mcp: [SLACK] };
@@ -691,10 +757,38 @@ describe('AgentDefinitionsPageComponent tools', () => {
 
             await openSectionMenu(section, 'More');
             await pick(item);
+            // "Select all" asks the server for every matching tool.
+            await answerLoads();
 
             expect(confirm).not.toHaveBeenCalled();
             expect(done()).toBe(true);
         });
+    });
+
+    describe('opened from a link', () => {
+        const toolsExpanded = () =>
+            host.querySelector('[data-section-id="tools"] .header__toggle')?.getAttribute('aria-expanded');
+        const openPaneName = () =>
+            host.querySelector<HTMLInputElement>('#custom-tool-name, #mcp-tool-name')?.value ?? null;
+
+        beforeEach(() => localStorage.setItem('agents-explorer/hiddenSections', JSON.stringify(['tools'])));
+
+        it.each<{ link: string; queryParams: Record<string, string>; selected: string | null }>([
+            { link: '?section=tools', queryParams: { section: 'tools' }, selected: null },
+            { link: '?toolKind=custom&toolId=1', queryParams: { toolKind: 'custom', toolId: '1' }, selected: 'Parser' },
+            // Slack shares its id with the Python tool Parser: the kind picks the list.
+            { link: '?toolKind=mcp&toolId=1', queryParams: { toolKind: 'mcp', toolId: '1' }, selected: 'Slack' },
+        ])(
+            'shows and expands the Tools section the user hid, opening $selected for $link',
+            async ({ queryParams, selected }) => {
+                await openLoaded(EVERYTHING, queryParams);
+
+                expect(sectionIds('.explorer__section[data-section-id]')).toContain('tools');
+                expect(toolsExpanded()).toBe('true');
+                expect(rowNames()).toEqual(['Parser', 'Report', 'Slack']);
+                expect(openPaneName()).toBe(selected);
+            }
+        );
     });
 
     describe('for a user who may not read agents', () => {

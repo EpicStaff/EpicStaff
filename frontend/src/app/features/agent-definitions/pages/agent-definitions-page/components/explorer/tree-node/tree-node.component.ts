@@ -4,7 +4,7 @@ import { AppSvgIconComponent, CheckboxComponent } from '@shared/components';
 import { DragHoverDirective, TooltipOnOverflowDirective } from '@shared/directives';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
-import { ToolCardIcon } from '../../../../../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
+import { ToolCardIcon } from '../../../../../../tools/models/tool-card.model';
 import { ExplorerSelection } from '../../../../../models/explorer.model';
 import { BranchGroupNode, BranchTreeNode, nodeKey } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';

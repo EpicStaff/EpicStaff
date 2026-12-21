@@ -17,6 +17,7 @@ import { Surface } from '../../models/surface.model';
 import { AgentDefinitionsApiService } from '../../services/agent-definitions-api.service';
 import { AgentLabelsApiService, SurfaceLabelsApiService } from '../../services/agent-labels-api.service';
 import { ExplorerToolsStore } from '../../services/explorer-tools-store.service';
+import { isToolListRequest, toolListPage, toolRow } from '../../services/explorer-tools-store.testing';
 import { SurfacesApiService } from '../../services/surfaces-api.service';
 import { AgentDefinitionsPageComponent } from './agent-definitions-page.component';
 import { DetailHeaderComponent } from './components/detail-header/detail-header.component';
@@ -137,11 +138,17 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
         host = fixture.nativeElement as HTMLElement;
         fixture.detectChanges();
         const page = <T>(results: T[]) => ({ count: results.length, next: null, previous: null, results });
-        const list = (url: string) => (request: { method: string; url: string }) =>
-            request.method === 'GET' && request.url === url;
-        (await vi.waitFor(() => backend.expectOne(list(PYTHON_URL)))).flush(page([PARSER, WEB_SEARCH, SECRET_READER]));
-        backend.expectOne(list(MCP_URL)).flush(page([SLACK]));
-        backend.match(list('/api/tool-labels/')).forEach((request) => request.flush(page([])));
+        (await vi.waitFor(() => backend.expectOne(isToolListRequest))).flush(
+            toolListPage([
+                toolRow('custom', PARSER.id, PARSER.name),
+                toolRow('custom', WEB_SEARCH.id, WEB_SEARCH.name, { built_in: true }),
+                toolRow('custom', SECRET_READER.id, SECRET_READER.name, { uses_secrets: true }),
+                toolRow('mcp', SLACK.id, SLACK.name),
+            ])
+        );
+        backend
+            .match((request) => request.method === 'GET' && request.url === '/api/tool-labels/')
+            .forEach((request) => request.flush(page([])));
         await vi.waitFor(() => {
             fixture.detectChanges();
             expect(row(PARSER.name)).toBeDefined();
@@ -156,11 +163,23 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
 
     const PLACES = ['row', 'open page'] as const;
 
-    function openMenu(place: (typeof PLACES)[number], name: string): void {
-        if (place === 'open page') {
-            row(name)!.querySelector<HTMLElement>('.row__name')!.click();
-            fixture.detectChanges();
+    /** Opens the tool's page; the server answers the fetch of the whole tool. */
+    async function openPage(name: string): Promise<void> {
+        row(name)!.querySelector<HTMLElement>('.row__name')!.click();
+        fixture.detectChanges();
+        const tool = [PARSER, WEB_SEARCH, SECRET_READER, SLACK].find((candidate) => candidate.name === name);
+        if (tool) {
+            const url = `${tool === SLACK ? MCP_URL : PYTHON_URL}${tool.id}/`;
+            (await vi.waitFor(() => backend.expectOne({ method: 'GET', url }))).flush(tool);
         }
+        await vi.waitFor(() => {
+            fixture.detectChanges();
+            expect(host.querySelector('.body__detail button[aria-label="More actions"]')).not.toBeNull();
+        });
+    }
+
+    async function openMenu(place: (typeof PLACES)[number], name: string): Promise<void> {
+        if (place === 'open page') await openPage(name);
         const scope = place === 'row' ? row(name)! : host.querySelector('.body__detail')!;
         scope.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click();
         fixture.detectChanges();
@@ -231,14 +250,14 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
         ])('"$item" offers $offered to a user $user', async ({ item, can, surfaces, offered }) => {
             await render(can, surfaces);
 
-            openMenu(place, item);
+            await openMenu(place, item);
 
             expect(menuLabels()).toEqual(offered);
         });
 
         it('a copy this user may not make says why and does nothing', async () => {
             await render(allBut(ResourceCode.Secrets, ActionCode.Use));
-            openMenu(place, SECRET_READER.name);
+            await openMenu(place, SECRET_READER.name);
             const duplicate = fixture.debugElement
                 .queryAll(By.css('[role="menuitem"]'))
                 .find((item) => (item.nativeElement as HTMLElement).textContent?.trim() === 'Duplicate')!;
@@ -255,7 +274,7 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
 
         it('Export exports that one agent', async () => {
             await render(everything);
-            openMenu(place, READER.name);
+            await openMenu(place, READER.name);
 
             pick('Export');
 
@@ -267,7 +286,7 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
 
         it('Show used places opens the usage of that tool', async () => {
             await render(everything);
-            openMenu(place, PARSER.name);
+            await openMenu(place, PARSER.name);
 
             pick('Show used places');
             backend.expectOne(`${PYTHON_URL}${PARSER.id}/usage-detail/`).flush({
@@ -281,9 +300,27 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
         });
     });
 
+    // The list rows carry no owner: the tool is fetched by id for it.
+    it('View details on a tool row shows the owner of the tool the server returns by id', async () => {
+        await render(everything);
+        await openMenu('row', SLACK.name);
+
+        pick('View details');
+        (await vi.waitFor(() => backend.expectOne({ method: 'GET', url: `${MCP_URL}${SLACK.id}/` }))).flush({
+            ...SLACK,
+            created_by: { id: 9, display_name: 'Olena Petrenko', avatar_url: null },
+            created_at: '2026-03-12T13:28:23Z',
+            last_edited_by: null,
+            last_edited_at: null,
+        });
+        TestBed.tick();
+
+        expect(document.querySelector('app-authorship-details-dialog')?.textContent).toContain('Olena Petrenko');
+    });
+
     it('Duplicate on an open tool with unsaved edits copies it only once they are saved', async () => {
         await render(everything);
-        openMenu('open page', PARSER.name);
+        await openMenu('open page', PARSER.name);
         const saved = new Subject<boolean>();
         const copyUrl = `${PYTHON_URL}${PARSER.id}/copy/`;
         fixture.debugElement.injector
@@ -302,8 +339,7 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
             sharedSurface(30, 'CRM access', 'Ivan Bohun'),
             sharedSurface(31, 'HR access', 'Olena Petrenko'),
         ]);
-        row(PARSER.name)!.querySelector<HTMLElement>('.row__name')!.click();
-        fixture.detectChanges();
+        await openPage(PARSER.name);
         // A save that never ends: anything that waits for the open tool's edits would not happen.
         fixture.debugElement.injector.get(ExplorerToolsStore).registerEditor({
             flush: () => new Subject<boolean>(),
@@ -311,7 +347,7 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
             hasUnsavedEdits: () => true,
         });
 
-        openMenu('row', 'HR access');
+        await openMenu('row', 'HR access');
         expect(menuLabels()).toEqual(['Duplicate', 'View details', 'Delete']);
         pick('View details');
         TestBed.tick();

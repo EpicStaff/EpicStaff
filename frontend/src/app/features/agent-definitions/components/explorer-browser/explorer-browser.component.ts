@@ -1,8 +1,8 @@
 import { Component, inject } from '@angular/core';
 import { AppSvgIconComponent } from '@shared/components';
 
-import { CustomToolsPort } from '../../../tools/pages/tools-list-page/components/tools-list/custom-tools.port';
-import { McpToolsPort } from '../../../tools/pages/tools-list-page/components/tools-list/mcp-tools.port';
+import { CustomToolsPort } from '../../../tools/services/ports/custom-tools.port';
+import { McpToolsPort } from '../../../tools/services/ports/mcp-tools.port';
 import { ExplorerSelectionClearingDirective } from '../../pages/agent-definitions-page/components/explorer/explorer-selection-clearing.directive';
 import { ToolsFilterComponent } from '../../pages/agent-definitions-page/components/explorer/tools-section/tools-filter/tools-filter.component';
 import { ToolsSectionComponent } from '../../pages/agent-definitions-page/components/explorer/tools-section/tools-section.component';

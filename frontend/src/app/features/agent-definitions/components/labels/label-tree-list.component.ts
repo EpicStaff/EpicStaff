@@ -80,7 +80,8 @@ export class LabelTreeListComponent {
     private readonly list = viewChild.required<ElementRef<HTMLElement>>('list');
     private readonly editButtons = viewChildren<ElementRef<HTMLButtonElement>>('editButton');
 
-    protected readonly collapsed = signal<ReadonlySet<number>>(new Set());
+    /** Labels whose child labels show; every label starts collapsed. */
+    protected readonly expanded = signal<ReadonlySet<number>>(new Set());
     protected readonly editor = signal<LabelEditor | null>(null);
     protected readonly editorColor = signal<LabelColor>(LabelColor.Default);
 
@@ -91,7 +92,7 @@ export class LabelTreeListComponent {
         const rows = this.visibleRows();
         const editor = this.editor();
         const states = this.states();
-        const collapsed = this.collapsed();
+        const expanded = this.expanded();
         const searching = this.searching();
         const lockBuiltIn = this.lockBuiltIn();
         const entries: ListEntry[] = [];
@@ -106,7 +107,7 @@ export class LabelTreeListComponent {
                 row,
                 state: states.get(row.id) ?? 'none',
                 depth: lockBuiltIn && row.builtIn ? 0 : row.depth,
-                expanded: !collapsed.has(row.id),
+                expanded: expanded.has(row.id),
                 locked: lockBuiltIn && row.builtIn,
                 collapsible: row.hasChildren && !searching && !(lockBuiltIn && row.builtIn),
             });
@@ -132,7 +133,7 @@ export class LabelTreeListComponent {
     protected readonly indent = INDENT_PX;
 
     /**
-     * Without a search: every row not under a collapsed label. With one: the labels whose name matches, with their
+     * Without a search: every row not under a collapsed label (a built-in label shown flat never hides any). With one: the labels whose name matches, with their
      * parent labels for context.
      */
     private readonly visibleRows = computed<LabelRow[]>(() => {
@@ -150,8 +151,9 @@ export class LabelTreeListComponent {
             }
             return rows.filter((row) => keep.has(row.id));
         }
-        const collapsed = this.collapsed();
+        const expanded = this.expanded();
         const editor = this.editor();
+        const lockBuiltIn = this.lockBuiltIn();
         const visible: LabelRow[] = [];
         let hiddenBelowDepth: number | null = null;
         for (const row of rows) {
@@ -160,7 +162,8 @@ export class LabelTreeListComponent {
             visible.push(row);
             // A label getting a new child label stays open, so the create row shows under it.
             const opening = editor?.mode === 'create' && editor.parentId === row.id;
-            if (collapsed.has(row.id) && row.hasChildren && !opening) hiddenBelowDepth = row.depth;
+            const flat = lockBuiltIn && row.builtIn;
+            if (row.hasChildren && !expanded.has(row.id) && !opening && !flat) hiddenBelowDepth = row.depth;
         }
         return visible;
     });
@@ -187,6 +190,8 @@ export class LabelTreeListComponent {
     startCreate(parentId: number | null): void {
         this.createTrigger = document.activeElement as HTMLElement | null;
         this.editorColor.set(this.scope().nextColor());
+        // The parent stays open after the create row closes, so the new child label shows.
+        if (parentId !== null) this.expanded.update((current) => new Set(current).add(parentId));
         this.editor.set({ mode: 'create', parentId });
     }
 
@@ -196,7 +201,7 @@ export class LabelTreeListComponent {
     }
 
     protected toggleExpanded(labelId: number): void {
-        this.collapsed.update((current) => {
+        this.expanded.update((current) => {
             const next = new Set(current);
             if (!next.delete(labelId)) next.add(labelId);
             return next;

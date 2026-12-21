@@ -56,6 +56,7 @@
                         <input
                             #nameInput
                             id="custom-tool-name"
+                            [attr.data-tour]="tourAnchors.nameField"
                             type="text"
                             class="text-input"
                             formControlName="name"
@@ -78,7 +79,10 @@
                     />
                 </div>
 
-                <div class="field">
+                <div
+                    class="field"
+                    [attr.data-tour]="tourAnchors.description"
+                >
                     <div class="label label--with-help">
                         <button
                             id="custom-tool-description-label"
@@ -293,6 +297,7 @@
     <section
         class="section"
         aria-label="Python code"
+        [attr.data-tour]="tourAnchors.pythonEditor"
         [class.section--code-open]="codeExpanded() || codeMaximized()"
         [class.section--maximized]="codeMaximized()"
         (keydown.escape)="codeMaximized.set(false)"

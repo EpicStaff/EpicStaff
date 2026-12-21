@@ -73,7 +73,8 @@ describe('userActionTargetUrl', () => {
             { target_type: 'voice settings', target_id: '40', parent_type: 'agent', parent_id: '7' },
             '/agents?agentId=7',
         ],
-        ['a custom tool', { target_type: 'custom tool', target_id: '3' }, '/tools/custom?toolId=3'],
+        ['a custom tool', { target_type: 'custom tool', target_id: '3' }, '/agents?toolKind=custom&toolId=3'],
+        ['an MCP tool', { target_type: 'MCP tool', target_id: '5' }, '/agents?toolKind=mcp&toolId=5'],
         [
             'a naive RAG, on its collection with its configuration',
             { target_type: 'naive RAG', target_id: '11', ...inCollection },

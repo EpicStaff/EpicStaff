@@ -58,8 +58,6 @@
         [rowDropListConnectedTo]="!isArrayValuesMode() && rows().length > 0 ? rowDropListConnectedTo() : []"
         [rowSyncRevision]="effectiveRowSyncRevision()"
         [getCellTourAnchor]="getCellTourAnchor()"
-        [getCellDropdownTourAnchor]="getCellDropdownTourAnchor()"
-        [getCellOptionTourAnchor]="getCellOptionTourAnchor()"
         (rowsChange)="onRowsChange($event)"
         (navigateRow)="onNavigate($event)"
         (crossListDrop)="onCrossListDrop($any($event))"

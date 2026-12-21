@@ -7,3 +7,13 @@
     color: var(--color-text-secondary);
     font-size: 0.85rem;
 }
+
+.tools-section__sentinel {
+    height: 1px;
+}
+
+.tools-section__loading-more {
+    display: flex;
+    justify-content: center;
+    padding: 4px 0;
+}

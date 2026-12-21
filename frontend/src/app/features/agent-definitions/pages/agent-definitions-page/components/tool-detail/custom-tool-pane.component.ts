@@ -11,7 +11,7 @@ import {
     untracked,
     viewChild,
 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
@@ -36,6 +36,8 @@ import {
 } from '../../../../../../user-settings-page/tools/custom-tool-editor/create-custom-tool-dialog/custom-tool-editor.base';
 import { ToolVariable } from '../../../../../../user-settings-page/tools/custom-tool-editor/create-custom-tool-dialog/parameters';
 import { NodeSecretsFieldComponent } from '../../../../../../visual-programming/components/node-secrets-field/node-secrets-field.component';
+import { CreateCustomToolTourActions } from '../../../../../create-tool-tour/create-tool-tour-actions.service';
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../../create-tool-tour/create-tool-tour-anchors';
 import { ToolSaveOutcome } from '../../../../../tools/models/tool-save-outcome.model';
 import { LabelsFieldComponent } from '../../../../components/labels/labels-field.component';
 import { ExplorerToolsStore, toolKey } from '../../../../services/explorer-tools-store.service';
@@ -107,12 +109,14 @@ export class CustomToolPaneComponent extends CustomToolEditorBase {
         this.destroyRef
     );
     protected readonly saveError = computed(() => this.errorMessage());
+    protected readonly tourAnchors = CREATE_TOOL_TOUR_ANCHORS;
     protected override readonly quietSaves = true;
 
     /** Opened on a new tool: it is created by the first autosave that can be sent. */
     protected readonly isCreating = this.selectedTool() === null;
 
     private readonly tools = inject(ExplorerToolsStore);
+    private readonly tourActions = inject(CreateCustomToolTourActions);
     /** The labels a new tool gets once created (the label filters ticked when it was started). */
     protected readonly draftLabelIds = untracked(() => this.tools.draftTool()?.labelIds ?? []);
     /** The Labels field: the tool's labels in the tool label tree (`null` key while the tool is a draft). */
@@ -153,6 +157,18 @@ export class CustomToolPaneComponent extends CustomToolEditorBase {
                 this.nameAwaitsCheck = false;
                 this.autosave.saveNow();
             });
+        // The Create Tool tour gates its name step on a valid name (the async uniqueness check passed) and skips its
+        // add-row step once an Agent value exists.
+        const nameValue = toSignal(controls.name.valueChanges, { initialValue: controls.name.value });
+        const nameStatus = toSignal(controls.name.statusChanges, { initialValue: controls.name.status });
+        this.destroyRef.onDestroy(
+            this.tourActions.register({
+                validName: computed(() => (nameStatus() === 'VALID' ? nameValue() : null)),
+                agentValueCount: computed(
+                    () => this.tableVariables().filter((variable) => variable.input_type === 'agent_input').length
+                ),
+            })
+        );
         const unregister = this.tools.registerEditor({
             flush: () => this.autosave.flush(),
             hold: (held) => this.autosave.hold(held),

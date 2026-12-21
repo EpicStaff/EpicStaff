@@ -3,12 +3,12 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
 
-import { ToolSortOrder } from '../../../../../../../tools/models/tool-filter.model';
 import {
     TOOLS_SORT_MENU_ITEMS,
     ToolsSortMenuComponent,
     ToolsSortMenuItem,
-} from '../../../../../../../tools/pages/tools-list-page/components/tools-sort-menu/tools-sort-menu.component';
+} from '../../../../../../../tools/components/tools-sort-menu/tools-sort-menu.component';
+import { ToolSortOrder } from '../../../../../../../tools/models/tool-filter.model';
 import { ExplorerToolsStore } from '../../../../../../services/explorer-tools-store.service';
 
 /** "Type" is the default order (Python code, then built-in, then MCP), listed so the user can always go back to it. */

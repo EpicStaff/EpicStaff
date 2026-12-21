@@ -1,7 +1,8 @@
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
-import { ToolCardMenuAction } from '../../../../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../../create-tool-tour/create-tool-tour-anchors';
+import { ToolCardMenuAction } from '../../../../../tools/models/tool-card.model';
 import { Surface } from '../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../models/tree-node.model';
 import { ExplorerMenuItem } from './explorer-context-menu/explorer-menu.model';
@@ -71,6 +72,7 @@ export function toolsSectionAddMenuItems(): ExplorerMenuItem[] {
             label: 'Python',
             resource: ResourceCode.Tools,
             action: ActionCode.Create,
+            tourAnchor: CREATE_TOOL_TOUR_ANCHORS.addPythonTool,
         },
         {
             id: TOOLS_SECTION_MENU_ACTION.newMcpTool,

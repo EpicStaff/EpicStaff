@@ -19,6 +19,7 @@
                 tabindex="-1"
                 class="explorer-menu__item"
                 [attr.data-test]="'agents-explorer-menu-item-' + item.id"
+                [attr.data-tour]="item.tourAnchor ?? null"
                 [class.explorer-menu__item--disabled]="item.disabled || item.disabledReason"
                 [class.explorer-menu__item--danger]="item.danger"
                 [disabled]="item.disabled"

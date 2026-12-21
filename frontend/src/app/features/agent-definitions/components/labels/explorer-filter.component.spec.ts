@@ -10,6 +10,7 @@ import {
     ENTERPRISE,
     LabelScopeHarness,
     labelScopeHarness,
+    SALES,
     stubResizeObserver,
     SUPPORT,
 } from '../../services/label-scope.testing';
@@ -49,9 +50,29 @@ function render(labels?: LabelDto[]): {
     fixture.componentRef.setInput('noun', 'tools');
     fixture.componentRef.setInput('tabs', [tab]);
     fixture.detectChanges();
-    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.filter__trigger')!.click();
+    // A user's click focuses the button first; the popover hands the focus back to it when it closes.
+    const trigger = filterButton(fixture);
+    trigger.focus();
+    trigger.click();
     fixture.detectChanges();
     return { fixture, harness, tab, overlay: TestBed.inject(OverlayContainer).getContainerElement() };
+}
+
+function filterButton(fixture: ComponentFixture<ExplorerFilterComponent>): HTMLButtonElement {
+    return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+        'button[aria-label^="Filter tools"]'
+    )!;
+}
+
+function buttonByName(overlay: HTMLElement, text: string): HTMLButtonElement | undefined {
+    return Array.from(overlay.querySelectorAll<HTMLButtonElement>('button')).find(
+        (button) => button.textContent?.trim() === text
+    );
+}
+
+function expandLabel(fixture: ComponentFixture<ExplorerFilterComponent>, overlay: HTMLElement, path: string): void {
+    overlay.querySelector<HTMLButtonElement>(`button[aria-label="Expand ${path}"]`)!.click();
+    fixture.detectChanges();
 }
 
 function clickButton(fixture: ComponentFixture<ExplorerFilterComponent>, overlay: HTMLElement, text: string): void {
@@ -64,7 +85,7 @@ function clickButton(fixture: ComponentFixture<ExplorerFilterComponent>, overlay
 describe('ExplorerFilterComponent', () => {
     stubResizeObserver();
 
-    it('ticks a label and Unlabeled into the filter from the Labels tab', () => {
+    it('keeps Unlabeled and the labels apart: ticking one clears the other', () => {
         const { fixture, harness, overlay } = render();
         clickButton(fixture, overlay, 'Labels');
 
@@ -72,16 +93,48 @@ describe('ExplorerFilterComponent', () => {
             Array.from(overlay.querySelectorAll('.list__row'))
                 .find((row) => row.querySelector('.list__name')?.textContent?.trim() === name)!
                 .querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-        checkboxOf('Enterprise').click();
-        checkboxOf('Unlabeled').click();
+        checkboxOf('Sales').click();
+        checkboxOf('Support').click();
+        expect(harness.scope.filter()).toEqual([String(SALES), String(SUPPORT)]);
 
-        expect(harness.scope.filter()).toEqual([String(ENTERPRISE), UNLABELED_FILTER_VALUE]);
+        checkboxOf('Unlabeled').click();
+        expect(harness.scope.filter()).toEqual([UNLABELED_FILTER_VALUE]);
+
+        checkboxOf('Support').click();
+        expect(harness.scope.filter()).toEqual([String(SUPPORT)]);
+    });
+
+    it('closes on Apply, the last footer button, with the ticked filters kept, giving the focus back to the filter button', () => {
+        const { fixture, harness, tab, overlay } = render();
+        harness.scope.filter.set([String(SUPPORT)]);
+        fixture.detectChanges();
+        const footerButtons = Array.from(overlay.querySelectorAll('[labelPopoverFooter] button'));
+        expect(footerButtons.map((button) => button.textContent?.trim())).toEqual(['Reset All', 'Deselect', 'Apply']);
+        const apply = buttonByName(overlay, 'Apply');
+        expect(apply?.disabled).toBe(false);
+
+        apply!.click();
+        fixture.detectChanges();
+
+        expect(overlay.querySelector('[role="dialog"]')).toBeNull();
+        expect(filterButton(fixture).getAttribute('aria-expanded')).toBe('false');
+        expect(document.activeElement).toBe(filterButton(fixture));
+        expect([harness.scope.filter(), tab.ticked()]).toEqual([[String(SUPPORT)], ['python']]);
+    });
+
+    it('keeps Apply enabled with nothing ticked', () => {
+        const { fixture, tab, overlay } = render();
+        tab.clear();
+        fixture.detectChanges();
+
+        expect(buttonByName(overlay, 'Apply')?.disabled).toBe(false);
     });
 
     it('shows each label by its name alone, with no item count', () => {
         const { fixture, harness, overlay } = render();
         harness.items.set([{ key: '7', labelIds: [ENTERPRISE] }]);
         clickButton(fixture, overlay, 'Labels');
+        expandLabel(fixture, overlay, 'Sales');
 
         expect(
             Array.from(overlay.querySelectorAll('.list__row')).map((row) =>
@@ -128,6 +181,7 @@ describe('ExplorerFilterComponent', () => {
     it('lists the built-in labels first, in the order the server sends them, above the organization labels', () => {
         const { fixture, overlay } = render(TOOL_LABELS);
         clickButton(fixture, overlay, 'Labels');
+        expandLabel(fixture, overlay, 'Storage');
 
         const rows = Array.from(overlay.querySelectorAll('[role="group"][aria-label="Labels"] label'));
         const names = rows.map((label) => label.querySelector('.list__name')?.textContent?.trim());

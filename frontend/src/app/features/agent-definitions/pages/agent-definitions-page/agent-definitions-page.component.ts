@@ -38,9 +38,9 @@ import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
 import { CreateAgentTourActions } from '../../../create-agent-tour/create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../create-agent-tour/create-agent-tour-anchors';
-import { ToolCardMenuAction } from '../../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
-import { CustomToolsPort } from '../../../tools/pages/tools-list-page/components/tools-list/custom-tools.port';
-import { McpToolsPort } from '../../../tools/pages/tools-list-page/components/tools-list/mcp-tools.port';
+import { ToolCardMenuAction } from '../../../tools/models/tool-card.model';
+import { CustomToolsPort } from '../../../tools/services/ports/custom-tools.port';
+import { McpToolsPort } from '../../../tools/services/ports/mcp-tools.port';
 import { LabelsFieldComponent } from '../../components/labels/labels-field.component';
 import { AgentDefinition, AgentInstruction, AgentSurfacePlace } from '../../models/agent-definition.model';
 import { AgentFocus, ExplorerSectionId } from '../../models/explorer.model';
@@ -129,7 +129,7 @@ const ACTIONS_KEEPING_OPEN_ITEM: readonly string[] = [
         AgentsPageStore,
         SurfaceCatalogsStore,
         ExplorerToolsStore,
-        // The Tools page's ports, for the tool actions the explorer and the tool pane share.
+        // The tool kinds' ports, for the tool actions the explorer and the tool pane share.
         CustomToolsPort,
         McpToolsPort,
         ExplorerToolActionsService,
@@ -334,7 +334,19 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     }
 
     ngOnInit(): void {
-        this.queryPreselect = takeQueryParams(this.route, this.router, ['agentId', 'surfaceId']);
+        const { section, toolKind, toolId, ...preselect } = takeQueryParams(this.route, this.router, [
+            'agentId',
+            'surfaceId',
+            'section',
+            'toolKind',
+            'toolId',
+        ]);
+        this.queryPreselect = preselect;
+        if (section === 'tools' || toolKind != null) this.store.revealSection('tools');
+        if ((toolKind === 'custom' || toolKind === 'mcp') && toolId != null) {
+            // Opened by its own fetch, wherever it falls in the list; an id that no longer exists closes again.
+            this.store.selectTool(toolKind, Number(toolId));
+        }
         this.store.load();
     }
 
@@ -596,7 +608,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         } else if (action === TOOLS_SECTION_MENU_ACTION.export) {
             this.tools.startExport();
         } else if (action === TOOLS_SECTION_MENU_ACTION.deleteUnused) {
-            this.toolActions.deleteUnused(this.tools.visibleTools());
+            this.toolActions.deleteUnused();
         }
         return true;
     }
@@ -613,9 +625,8 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     private applyToolMenuAction({ node, action, trigger }: ExplorerTreeMenuEvent): void {
         if (node.kind !== 'tool') return;
         const tool = this.tools.findTool(node.toolKind, node.toolId);
-        const dto = tool?.pythonTool ?? tool?.mcpTool;
-        if (!tool || !dto) return;
-        const run = () => this.toolActions.run(tool.kind, dto, action as ToolCardMenuAction, trigger);
+        if (!tool) return;
+        const run = () => this.toolActions.run(tool.kind, tool, action as ToolCardMenuAction, trigger);
         if (action === 'duplicate') this.guardUnsaved(run);
         else run();
     }

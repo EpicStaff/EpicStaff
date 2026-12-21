@@ -3,8 +3,8 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AuthorshipDetailsDialogService, AuthorshipDetailsSource, ConfirmationDialogService } from '@shared/components';
-import { GetMcpToolRequest, GetPythonCodeToolRequest } from '@shared/models';
-import { extractServerMessage, movedToRecycleBinMessage } from '@shared/utils';
+import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest, ResourceCode } from '@shared/models';
+import { extractServerMessage, movedToRecycleBinMessage, SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { forkJoin, Observable, of } from 'rxjs';
 import { catchError, finalize, map, switchMap, tap } from 'rxjs/operators';
 
@@ -15,11 +15,13 @@ import { ToastService } from '../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../services/recycle-bin';
 import { ImportWithReviewService } from '../../flows/components/import-review-dialog/import-with-review.service';
 import { ToolUsageDialogComponent } from '../../tools/components/tool-usage-dialog/tool-usage-dialog.component';
+import { ToolCardMenuAction, ToolKind } from '../../tools/models/tool-card.model';
 import { GetBulkToolUsageItem } from '../../tools/models/tool-config.model';
-import { ToolCardMenuAction, ToolKind } from '../../tools/pages/tools-list-page/components/tool-card/tool-card.model';
-import { CustomToolsPort } from '../../tools/pages/tools-list-page/components/tools-list/custom-tools.port';
-import { McpToolsPort } from '../../tools/pages/tools-list-page/components/tools-list/mcp-tools.port';
-import { ToolsListPort } from '../../tools/pages/tools-list-page/components/tools-list/tools-list-port';
+import { CustomToolsService } from '../../tools/services/custom-tools/custom-tools.service';
+import { McpToolsService } from '../../tools/services/mcp-tools/mcp-tools.service';
+import { CustomToolsPort } from '../../tools/services/ports/custom-tools.port';
+import { McpToolsPort } from '../../tools/services/ports/mcp-tools.port';
+import { ToolsListPort } from '../../tools/services/ports/tools-list-port';
 import { ToolsImportApiService } from '../../tools/services/tools-import-api.service';
 import { ToolsLabelsStorageService } from '../../tools/services/tools-labels-storage.service';
 import {
@@ -73,6 +75,8 @@ export class ExplorerToolActionsService {
     private readonly labelsStorage = inject(ToolsLabelsStorageService);
     private readonly transferJobs = inject(TransferJobsService);
     private readonly importApi = inject(ToolsImportApiService);
+    private readonly customTools = inject(CustomToolsService);
+    private readonly mcpTools = inject(McpToolsService);
 
     /** The server has not answered the last export start yet: a second click would only repeat the job. */
     private exportStarting = false;
@@ -80,19 +84,19 @@ export class ExplorerToolActionsService {
     /** The tool's ⋮ menu, on its row and on its open page: the items this user may pick. */
     menuItems(kind: ToolKind, id: number): ExplorerMenuItem[] {
         const tool = this.tools.findTool(kind, id);
-        const dto = tool?.pythonTool ?? tool?.mcpTool;
-        if (!tool || !dto) return [];
-        return toolMenuItems(tool.builtIn, this.copyBlockedReason(kind, dto)).filter((item) =>
+        if (!tool) return [];
+        return toolMenuItems(tool.builtIn, this.copyBlockedReason(tool)).filter((item) =>
             this.permissions.can(item.resource, item.action)
         );
     }
 
     /** Why this user cannot copy the tool (a custom tool reading secrets they may not use); null when they can. */
-    private copyBlockedReason(kind: ToolKind, tool: ExplorerToolDto): string | null {
-        return kind === 'custom' ? (this.customPort.copyBlockedReason(tool as GetPythonCodeToolRequest) ?? null) : null;
+    private copyBlockedReason(tool: ExplorerTool): string | null {
+        const locked = tool.usesSecrets && !this.permissions.can(ResourceCode.Secrets, ActionCode.Use);
+        return tool.kind === 'custom' && locked ? SECRET_CODE_COPY_NEEDS_USE_MESSAGE : null;
     }
 
-    run(kind: ToolKind, tool: ExplorerToolDto, action: ToolCardMenuAction, trigger?: HTMLElement): void {
+    run(kind: ToolKind, tool: ExplorerTool, action: ToolCardMenuAction, trigger?: HTMLElement): void {
         switch (action) {
             case 'duplicate':
                 this.copy(kind, tool);
@@ -101,7 +105,7 @@ export class ExplorerToolActionsService {
                 this.transferExport.export(this.port(kind).startExport([tool.id])).subscribe();
                 return;
             case 'view_details':
-                this.authorshipDetailsDialog.open('Tool Details', tool as AuthorshipDetailsSource, trigger);
+                this.openDetails(kind, tool, trigger);
                 return;
             case 'show_used_places':
                 this.port(kind)
@@ -173,48 +177,40 @@ export class ExplorerToolActionsService {
     }
 
     /**
-     * The Tools page's "Delete all unused": of the tools shown, those with no agent, shared or inline usage (built-in
-     * tools left out) go to the recycle bin after its confirm. Afterwards the explorer reloads.
+     * The Tools page's "Delete all unused": of the tools the filters and search match, those with no agent, shared or
+     * inline usage (built-in tools left out) go to the recycle bin after its confirm. Afterwards the explorer reloads.
      */
-    deleteUnused(tools: ExplorerTool[]): void {
-        const byKind = (kind: ToolKind) => tools.filter((tool) => tool.kind === kind).map((tool) => tool.id);
-        const usage$ = (kind: ToolKind): Observable<GetBulkToolUsageItem[]> => {
-            const ids = byKind(kind);
-            return ids.length ? this.port(kind).getBulkUsage(ids) : of([]);
-        };
-        const unused = (items: GetBulkToolUsageItem[]) =>
-            items
-                .filter(
-                    (item) =>
-                        item.agent_surface_count === 0 &&
-                        item.shared_surface_count === 0 &&
-                        item.inline_surface_count === 0 &&
-                        !item.is_built_in
-                )
-                .map((item) => item.id);
-        forkJoin([usage$('custom'), usage$('mcp')])
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe({
-                next: ([customUsage, mcpUsage]) => {
-                    const customIds = unused(customUsage);
-                    const mcpIds = unused(mcpUsage);
-                    const count = customIds.length + mcpIds.length;
-                    if (count === 0) {
-                        this.toast.success('No unused tools to delete.');
-                        return;
-                    }
-                    this.confirmationDialog
-                        .confirm(
-                            buildUnusedDeleteDialog(count, 'tool', 'tools', this.recycleBinSettings.retentionDays())
+    deleteUnused(): void {
+        const query = this.tools.listQuery();
+        // A ticked usage bucket matches only used tools: none of them is unused.
+        const unused$ = query.usage.some((usage) => usage !== 'unused')
+            ? of([])
+            : this.tools.fetchAllMatching({ ...query, usage: ['unused'] });
+        unused$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+            next: (tools) => {
+                const deletable = tools.filter((tool) => !tool.builtIn);
+                const idsOf = (kind: ToolKind) => deletable.filter((tool) => tool.kind === kind).map((tool) => tool.id);
+                if (deletable.length === 0) {
+                    this.toast.success('No unused tools to delete.');
+                    return;
+                }
+                this.confirmationDialog
+                    .confirm(
+                        buildUnusedDeleteDialog(
+                            deletable.length,
+                            'tool',
+                            'tools',
+                            this.recycleBinSettings.retentionDays()
                         )
-                        .subscribe((result) => {
-                            if (result !== true) return;
-                            this.bulkDelete(customIds, mcpIds, 'Failed to delete unused tools.');
-                        });
-                },
-                error: (err: HttpErrorResponse) =>
-                    this.toast.error(extractServerMessage(err) ?? 'Failed to load usage data.'),
-            });
+                    )
+                    .subscribe((result) => {
+                        if (result !== true) return;
+                        this.bulkDelete(idsOf('custom'), idsOf('mcp'), 'Failed to delete unused tools.');
+                    });
+            },
+            error: (err: HttpErrorResponse) =>
+                this.toast.error(extractServerMessage(err) ?? 'Failed to load the unused tools.'),
+        });
     }
 
     /**
@@ -292,8 +288,24 @@ export class ExplorerToolActionsService {
         return kind === 'mcp' ? this.mcpPort : this.customPort;
     }
 
-    private copy(kind: ToolKind, tool: ExplorerToolDto): void {
-        if (this.copyBlockedReason(kind, tool)) return;
+    /** "View details": the tool's owner and last editor, which only its full record carries. */
+    private openDetails(kind: ToolKind, tool: ExplorerTool, trigger?: HTMLElement): void {
+        const dto = tool.pythonTool ?? tool.mcpTool;
+        const detail$: Observable<ExplorerToolDto> = dto
+            ? of(dto)
+            : kind === 'mcp'
+              ? this.mcpTools.getMcpToolById(tool.id)
+              : this.customTools.getPythonCodeToolById(tool.id);
+        detail$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+            next: (detail) =>
+                this.authorshipDetailsDialog.open('Tool Details', detail as AuthorshipDetailsSource, trigger),
+            error: (err: HttpErrorResponse) =>
+                this.toast.error(extractServerMessage(err) ?? `Failed to load the details of "${tool.name}".`),
+        });
+    }
+
+    private copy(kind: ToolKind, tool: ExplorerTool): void {
+        if (this.copyBlockedReason(tool)) return;
         this.port(kind)
             .copy(tool.id)
             .pipe(takeUntilDestroyed(this.destroyRef))
@@ -308,7 +320,7 @@ export class ExplorerToolActionsService {
     }
 
     /** The Tools page's single delete: its usage-aware confirm, then the move to the recycle bin. */
-    private moveToRecycleBin(kind: ToolKind, tool: ExplorerToolDto): void {
+    private moveToRecycleBin(kind: ToolKind, tool: ExplorerTool): void {
         const port = this.port(kind);
         port.getBulkUsage([tool.id])
             .pipe(

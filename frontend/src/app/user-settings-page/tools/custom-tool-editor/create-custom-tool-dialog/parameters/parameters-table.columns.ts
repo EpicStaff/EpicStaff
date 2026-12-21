@@ -71,6 +71,8 @@ const DESCRIPTION_COLUMN: TableColumnDef = {
     header: 'Description',
     type: 'input',
     width: '380px',
+    // Absorbs the spare width, so Required stays exactly as wide as its header.
+    grow: true,
     placeholder: 'What this variable is for',
     validators: DESCRIPTION_VALIDATORS,
     errorMessages: DESCRIPTION_ERROR_MESSAGES,

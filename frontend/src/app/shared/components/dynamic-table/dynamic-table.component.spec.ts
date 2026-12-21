@@ -36,6 +36,7 @@ describe('DynamicTableComponent fitHeader column', () => {
     const FIT_COLUMNS: TableColumnDef[] = [
         { key: 'name', header: 'Name', type: 'input', width: '200px' },
         { key: 'required', header: 'Required', type: 'checkbox', width: '40px', fitHeader: true },
+        { key: 'description', header: 'Description', type: 'input', width: '120px', grow: true },
     ];
     const FITTED_WIDTH = '77px';
 
@@ -73,10 +74,18 @@ describe('DynamicTableComponent fitHeader column', () => {
         return { fixture, header };
     }
 
-    it('sizes the column to its header, leaving other columns at their width', async () => {
-        const { header } = await render();
+    it('sizes the column to its header, leaving other columns at their width and the spare width to the grow column', async () => {
+        const { fixture, header } = await render();
+        // The data cells (the drag-handle and action cells carry no column width).
+        const bodyCells = Array.from(
+            (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('td.dt__td')
+        ).filter((cell) => cell.style.getPropertyValue('--default-col-w') !== '');
 
         expect([header('required').style.width, header('name').style.width]).toEqual([FITTED_WIDTH, '200px']);
+        expect(bodyCells.map((cell) => cell.style.width)).toEqual(['200px', FITTED_WIDTH, '']);
+        expect(header('description').style.width).toBe('');
+        // The Required checkbox is centred, not pushed to the cell's start.
+        expect(fixture.nativeElement.querySelector('.dt__cell-checkbox')?.className).not.toContain('--start');
     });
 
     it('keeps a width set by hand, and measures again when the columns change', async () => {
