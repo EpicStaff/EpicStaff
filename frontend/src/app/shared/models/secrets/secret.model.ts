@@ -58,9 +58,15 @@ export type SecretUsageResourceType =
     | 'mcp_tool'
     | 'python_code_tool'
     | 'twilio_channel'
-    | 'webhook_trigger_auth';
+    | 'webhook_trigger_auth'
+    | 'openai_realtime_config'
+    | 'openai_realtime_transcription_config'
+    | 'elevenlabs_realtime_config'
+    | 'gemini_realtime_config';
 
 export interface SecretUsageNamedItemDto {
+    /** The resource's id; one OpenAI voice config using the secret as both keys arrives twice, once per type. */
+    id: number;
     name: string;
     type: SecretUsageResourceType;
 }

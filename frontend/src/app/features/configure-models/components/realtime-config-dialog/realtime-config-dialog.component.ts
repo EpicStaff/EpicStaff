@@ -32,6 +32,9 @@ export interface RealtimeConfigDialogData {
     config: RealtimeConfig | null;
 }
 
+/** The Voice dialog has a fixed height, unlike the model config dialog, which sizes itself; open it with this size. */
+export const VOICE_DIALOG_SIZE = { height: '800px', maxHeight: '90vh', width: '560px' };
+
 @Component({
     selector: 'app-realtime-config-dialog',
     templateUrl: './realtime-config-dialog.component.html',

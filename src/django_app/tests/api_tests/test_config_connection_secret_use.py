@@ -83,11 +83,11 @@ def _usage_item_names(usage):
     return [item["name"] for category in usage["categories"] for item in category["items"]]
 
 
-def _without_item_names(usage):
+def _without_item_identity(usage):
     return {
         **usage,
         "categories": [
-            {**category, "items": [{**item, "name": None} for item in category["items"]]}
+            {**category, "items": [{**item, "id": None, "name": None} for item in category["items"]]}
             for category in usage["categories"]
         ],
     }
@@ -223,7 +223,7 @@ def test_a_connection_marker_shows_in_usage_and_delete_as_a_header_marker_does(
         ["header-user"],
         ["connection-user"],
     ]
-    assert _without_item_names(usage[0].data) == _without_item_names(usage[1].data)
+    assert _without_item_identity(usage[0].data) == _without_item_identity(usage[1].data)
     assert deleted[0].status_code == deleted[1].status_code
 
 

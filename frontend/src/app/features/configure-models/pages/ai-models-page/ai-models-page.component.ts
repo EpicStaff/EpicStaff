@@ -73,6 +73,7 @@ import { LlmLibraryHeaderComponent } from '../../components/llm-library-header/l
 import {
     RealtimeConfigDialogComponent,
     RealtimeConfigDialogData,
+    VOICE_DIALOG_SIZE,
 } from '../../components/realtime-config-dialog/realtime-config-dialog.component';
 import { RealtimeConfig, RealtimeProvider } from '../../components/realtime-config-form/realtime-config-form.component';
 import { DEFAULT_LLMS_CARDS } from '../../constants/default-llms-cards.constant';
@@ -176,9 +177,6 @@ const DECISION_BULK_DELETE_LABEL: BulkDeleteLabel = {
 
 /** A collapsible section of the page: one of the config sections, or Default Models. */
 type PageSectionKey = LibrarySectionKey | 'defaults';
-
-/** The Voice dialog has a fixed height, the others' maximum; the model config dialog sizes itself. */
-const VOICE_DIALOG_SIZE = { height: '800px', maxHeight: '90vh', width: '560px' };
 
 /**
  * Settings ▸ AI Models: the organization's LLM, Embeddings, Voice and decision model configs, each a collapsible
