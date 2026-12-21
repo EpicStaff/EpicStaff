@@ -51,6 +51,9 @@ const REALTIME_CONFIG_ENTITY_TYPES: ReadonlySet<string> = new Set([
 /** The legacy CrewAI-era top-level entity types. The server no longer imports them, so the preview never lists them. */
 const LEGACY_CREWAI_ENTITY_TYPES: ReadonlySet<string> = new Set(['Agent', 'Project', 'AgentTag', 'CrewTag']);
 
+/** The legacy CrewAI-era flow node types. The server drops them from an import, so the review never lists them. */
+export const LEGACY_CREWAI_NODE_TYPES: ReadonlySet<string> = new Set(['CrewNode']);
+
 export interface PreviewImportOptions {
     /** Voice is on (`ConfigService.isRealtimeEnabled`); without it the preview leaves the voice configs out. */
     isRealtimeEnabled: boolean;
