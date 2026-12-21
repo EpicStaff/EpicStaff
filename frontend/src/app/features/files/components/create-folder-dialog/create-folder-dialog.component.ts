@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { hasModifierKey } from '@angular/cdk/keycodes';
 import { OverlayModule } from '@angular/cdk/overlay';
@@ -28,7 +28,11 @@ import {
     HelpTooltipComponent,
     Spinner2Component,
 } from '@shared/components';
-import { EnterSubmitDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import {
+    EnterSubmitDirective,
+    LinkOverlayToModalDialogDirective,
+    TooltipOnOverflowDirective,
+} from '@shared/directives';
 import { extractHttpErrorMessage } from '@shared/utils';
 import { catchError, EMPTY, merge, Observable, of, switchMap } from 'rxjs';
 import { filter, map, tap, toArray } from 'rxjs/operators';
@@ -75,6 +79,7 @@ export interface CreateFolderDialogResult {
         FileUploaderComponent,
         DragDropAreaComponent,
         EnterSubmitDirective,
+        LinkOverlayToModalDialogDirective,
         FileSizePipe,
         TooltipOnOverflowDirective,
     ],
@@ -133,6 +138,7 @@ export class CreateFolderDialogComponent {
     readonly folderName = signal('');
     readonly files = signal<File[]>([]);
     readonly viewAllOpen = signal(false);
+    protected readonly formatsPopoverId = inject(_IdGenerator).getId('create-folder-formats-');
 
     toggleViewAll(): void {
         this.viewAllOpen.update((v) => !v);

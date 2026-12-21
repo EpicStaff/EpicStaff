@@ -3,11 +3,10 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { MatTooltipModule } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
     CustomInputComponent,
+    DialogShellComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
@@ -28,8 +27,7 @@ export interface KeyValueTableDialogData {
         CustomInputComponent,
         ValidationErrorsComponent,
         ButtonComponent,
-        AppSvgIconComponent,
-        MatTooltipModule,
+        DialogShellComponent,
         EnterSubmitDirective,
     ],
     templateUrl: './key-value-table-dialog.component.html',

@@ -2,7 +2,7 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { ButtonComponent, IconButtonComponent, SelectItem, TabButtonComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent, SelectItem, TabButtonComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { RealtimeVoicesMap, RealtimeVoicesService } from '@shared/services';
 import { map } from 'rxjs';
@@ -62,7 +62,7 @@ type VoiceFormValue = Pick<
     selector: 'app-agent-additional-settings-dialog',
     imports: [
         ReactiveFormsModule,
-        IconButtonComponent,
+        DialogShellComponent,
         ButtonComponent,
         TabButtonComponent,
         ExecutionTabComponent,

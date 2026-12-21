@@ -41,6 +41,7 @@
                 aria-label="Open calendar"
                 matTooltip="Open calendar"
                 [attr.aria-expanded]="isOpen()"
+                [attr.aria-controls]="isOpen() ? calendarId : null"
                 [disabled]="isDisabled()"
                 (click)="$event.stopPropagation(); toggleDropdown()"
             >
@@ -79,6 +80,7 @@
     <div
         class="date-picker__dropdown"
         cdkTrapFocus
+        [attr.id]="calendarId"
         [cdkTrapFocusAutoCapture]="true"
         [style.width.px]="dropdownWidth()"
         [style.min-width.px]="dropdownMinWidth()"

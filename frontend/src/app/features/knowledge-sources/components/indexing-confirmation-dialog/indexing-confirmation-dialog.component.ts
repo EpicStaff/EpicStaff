@@ -8,7 +8,7 @@ import {
     AppSvgIconComponent,
     ButtonComponent,
     ConfirmationResult,
-    IconButtonComponent,
+    DialogShellComponent,
 } from '@shared/components';
 import { EnterSubmitDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { catchError, map, Observable, of } from 'rxjs';
@@ -22,9 +22,6 @@ import {
 } from '../../helpers/format-indexing-estimate.util';
 import { IndexingEstimate, RagType } from '../../models/base-rag.model';
 import { IndexingDocumentInfo } from '../../models/rag-configuration';
-
-/** Pass as the dialog's `ariaLabelledBy` so screen readers announce the title. */
-export const INDEXING_CONFIRMATION_DIALOG_TITLE_ID = 'indexing-confirmation-dialog-title';
 
 export interface IndexingConfirmationDialogData {
     documents: IndexingDocumentInfo[];
@@ -63,7 +60,8 @@ let nextDialogId = 0;
 
 /**
  * Asks before indexing starts: how many files, the embedder, the token and cost estimate as it arrives, what
- * indexing costs, and the files to index and re-index. Closes with `true` (confirm), `false` (cancel) or `'close'`.
+ * indexing costs, and the files to index and re-index. Closes with `true` (confirm), `false` (cancel), `'close'` (the
+ * tour) or no result (the close button), which `IndexingConfirmationDialogService` turns into `'close'`.
  */
 @Component({
     selector: 'app-indexing-confirmation-dialog',
@@ -72,7 +70,7 @@ let nextDialogId = 0;
         AppIconComponent,
         AppSvgIconComponent,
         ButtonComponent,
-        IconButtonComponent,
+        DialogShellComponent,
         MatTooltip,
         EnterSubmitDirective,
         TooltipOnOverflowDirective,
@@ -107,7 +105,6 @@ export class IndexingConfirmationDialogComponent {
     protected readonly isAlreadyIndexed = computed(() => this.estimate().state === 'already-indexed');
     protected readonly expandedLists = signal<ReadonlySet<FileGroupKind>>(new Set());
 
-    protected readonly titleId = INDEXING_CONFIRMATION_DIALOG_TITLE_ID;
     protected readonly alreadyIndexedMessage = ALREADY_INDEXED_MESSAGE;
     protected readonly fileGroups: FileGroup[] = buildFileGroups(this.data.documents);
     protected readonly isReindex = this.data.documents.some((document) => document.wasIndexed);
@@ -147,10 +144,6 @@ export class IndexingConfirmationDialogComponent {
 
     protected onCancel(): void {
         this.dialogRef.close(false);
-    }
-
-    protected onClose(): void {
-        this.dialogRef.close('close');
     }
 }
 

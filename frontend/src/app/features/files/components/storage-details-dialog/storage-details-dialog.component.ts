@@ -1,4 +1,4 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { DOCUMENT } from '@angular/common';
 import {
     afterNextRender,
@@ -14,7 +14,12 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, AuthorshipDetailsComponent, ConfirmationDialogService } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    AuthorshipDetailsComponent,
+    ConfirmationDialogService,
+    DialogShellComponent,
+} from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode, UserSummary } from '@shared/models';
 import { isFocusLost, knownZone } from '@shared/utils';
@@ -30,16 +35,22 @@ interface StorageDetailsDialogData extends StorageItemInfo {
 
 @Component({
     selector: 'app-storage-details-dialog',
-    imports: [AppSvgIconComponent, AuthorshipDetailsComponent, MatTooltipModule, FileSizePipe, HasPermissionDirective],
+    imports: [
+        AppSvgIconComponent,
+        AuthorshipDetailsComponent,
+        DialogShellComponent,
+        MatTooltipModule,
+        FileSizePipe,
+        HasPermissionDirective,
+    ],
     templateUrl: './storage-details-dialog.component.html',
     styleUrls: ['./storage-details-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class StorageDetailsDialogComponent {
-    private readonly closeButton = viewChild.required<ElementRef<HTMLButtonElement>>('closeButton');
+    private readonly copyPathButton = viewChild.required<ElementRef<HTMLButtonElement>>('copyPathButton');
     private readonly removeButtons = viewChildren<ElementRef<HTMLButtonElement>>('removeButton');
 
-    readonly dialogRef = inject(DialogRef<void>);
     readonly data = inject<StorageDetailsDialogData>(DIALOG_DATA);
     private readonly destroyRef = inject(DestroyRef);
     private readonly injector = inject(Injector);
@@ -94,10 +105,6 @@ export class StorageDetailsDialogComponent {
         }
     }
 
-    close(): void {
-        this.dialogRef.close();
-    }
-
     onRemoveFromFlow(graph: StorageGraph): void {
         const itemType = this.data.type === 'folder' ? 'folder' : 'file';
         const itemTitle = this.data.type === 'folder' ? 'Remove Folder?' : 'Remove File?';
@@ -133,7 +140,7 @@ export class StorageDetailsDialogComponent {
 
     /**
      * The removed chip takes its focused Remove button along, which would drop the focus out of the dialog. It moves to
-     * the Remove button now in that place (or the last one), or to Close once no flow is left. Focus the user moved
+     * the Remove button now in that place (or the last one), or to Copy path once no flow is left. Focus the user moved
      * elsewhere meanwhile stays where it is.
      */
     private keepFocusAfterRemoval(index: number): void {
@@ -142,7 +149,7 @@ export class StorageDetailsDialogComponent {
                 if (!isFocusLost(this.document)) return;
                 const buttons = this.removeButtons();
                 const next = buttons[Math.min(index, buttons.length - 1)];
-                (next ?? this.closeButton()).nativeElement.focus();
+                (next ?? this.copyPathButton()).nativeElement.focus();
             },
             { injector: this.injector }
         );

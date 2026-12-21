@@ -1,4 +1,5 @@
 // Pins the confirm-before-indexing guard: the dialog answers true only from its confirm button.
+// The close button closes with no result; the service turns that into 'close' (its own spec).
 // Component layer, driven through the DOM with a stub DialogRef.
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
@@ -23,7 +24,7 @@ describe('IndexingConfirmationDialogComponent', () => {
         vi.unstubAllGlobals();
     });
 
-    it('closes with true only from the confirm button: false from Cancel, "close" from the close button', () => {
+    it('closes with true only from the confirm button: false from Cancel, nothing from the close button', () => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
         TestBed.configureTestingModule({
@@ -52,9 +53,9 @@ describe('IndexingConfirmationDialogComponent', () => {
         button('Start Indexing').click();
         button('Cancel').click();
         (fixture.nativeElement as HTMLElement)
-            .querySelector<HTMLButtonElement>('app-icon-button.dialog__close button')!
+            .querySelector<HTMLButtonElement>('[data-test="dialog-shell-close-button"] button')!
             .click();
 
-        expect(dialogRef.close.mock.calls).toEqual([[true], [false], ['close']]);
+        expect(dialogRef.close.mock.calls).toEqual([[true], [false], [undefined]]);
     });
 });

@@ -25,18 +25,17 @@
     }
 }
 
-// Top-aligned so ✕ stays put when a long title wraps; the 28px title line matches ✕.
+// The 28px title line matches ✕.
 .dialog-shell__header {
     display: flex;
     flex-shrink: 0;
-    align-items: flex-start;
+    align-items: center;
     gap: 8px;
     padding: 16px 24px;
     border-bottom: 1px solid var(--color-divider-regular);
 }
 
 .dialog-shell__icon {
-    margin-top: 4px;
     color: var(--dialog-shell-icon-color, var(--color-text-primary));
 }
 
@@ -47,7 +46,14 @@
     font-size: var(--text-h3-size);
     font-weight: var(--text-h3-weight);
     line-height: 28px;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+// Header actions sit between the title and ✕ and keep their size.
+.dialog-shell__header > ::ng-deep [dialogHeaderActions] {
+    flex-shrink: 0;
 }
 
 // Negative margin aligns the 16px icon with the 24px padding.
@@ -55,6 +61,20 @@
     display: inline-flex;
     flex-shrink: 0;
     margin-right: -6px;
+}
+
+// Stays in place while the body scrolls (a tab strip); hidden when empty. The body below keeps only its item gap on top.
+.dialog-shell__body-header {
+    flex-shrink: 0;
+    padding: 24px 24px 0;
+
+    &:empty {
+        display: none;
+    }
+}
+
+.dialog-shell__body-header:not(:empty) + .dialog-shell__body {
+    padding-top: 16px;
 }
 
 .dialog-shell__body {
@@ -65,6 +85,11 @@
     min-height: 0;
     padding: 24px;
     overflow-y: auto;
+
+    // The footer's top padding makes up the rest of the 24px gap, and stays when the body scrolls.
+    &:has(+ .dialog-shell__footer:not(:empty)) {
+        padding-bottom: 8px;
+    }
 }
 
 .dialog-shell__footer {
@@ -74,7 +99,7 @@
     align-items: center;
     justify-content: flex-end;
     gap: 8px;
-    padding: 0 24px 24px;
+    padding: 16px 24px 24px;
 
     > ::ng-deep * {
         flex-shrink: 0;
@@ -83,6 +108,11 @@
     &:empty {
         display: none;
     }
+}
+
+// Footer-start items are projected first; the first `dialogFooter` item after them takes the free space.
+.dialog-shell__footer > ::ng-deep [dialogFooterStart] + [dialogFooter] {
+    margin-left: auto;
 }
 
 // With three or more buttons, Cancel moves to the far left.

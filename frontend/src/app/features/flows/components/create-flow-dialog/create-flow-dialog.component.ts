@@ -3,10 +3,9 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, Inject, inject, OnDestroy, OnInit, ViewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { MatTooltipModule } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
+    DialogShellComponent,
     LabelDropdownComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
@@ -29,9 +28,8 @@ export interface FlowDialogData {
     selector: 'app-create-flow-dialog',
     imports: [
         ReactiveFormsModule,
-        MatTooltipModule,
         ButtonComponent,
-        AppSvgIconComponent,
+        DialogShellComponent,
         LabelDropdownComponent,
         ValidationErrorsComponent,
         ServerErrorsDirective,

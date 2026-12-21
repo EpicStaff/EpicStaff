@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { Overlay, OverlayModule, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import {
@@ -18,6 +18,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, DateRangePickerComponent } from '@shared/components';
 import { DateRangeFilter } from '@shared/models';
+import { linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs/operators';
 
 @Component({
@@ -43,6 +44,7 @@ export class DatePickerDropdownComponent {
     private readonly disposeOverlayOnDestroy = this.destroyRef.onDestroy(() => this.overlayRef?.dispose());
 
     public isOpen = false;
+    protected readonly popoverId = inject(_IdGenerator).getId('created-at-filter-');
 
     public get hasValue(): boolean {
         return !!(this.value && (this.value.after || this.value.before));
@@ -91,6 +93,7 @@ export class DatePickerDropdownComponent {
             hasBackdrop: true,
             backdropClass: 'transparent-backdrop',
         });
+        linkOverlayToModalDialog(this.overlayRef, this.triggerEl.nativeElement);
 
         this.overlayRef
             .backdropClick()

@@ -5,6 +5,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import {
+    ButtonComponent,
+    DialogShellComponent,
     HelpTooltipComponent,
     RadioButtonComponent,
     SelectComponent,
@@ -46,6 +48,8 @@ export interface AgentDefinitionRealtimeSettingsDialogData {
     selector: 'app-agent-definition-realtime-settings-dialog',
     imports: [
         MatTooltip,
+        ButtonComponent,
+        DialogShellComponent,
         EnterSubmitDirective,
         FormsModule,
         HelpTooltipComponent,

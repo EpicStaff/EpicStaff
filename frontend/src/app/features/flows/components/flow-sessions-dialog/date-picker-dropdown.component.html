@@ -5,6 +5,7 @@
     [class.cd-toggle--active]="hasValue || isOpen"
     aria-haspopup="dialog"
     [attr.aria-expanded]="isOpen"
+    [attr.aria-controls]="isOpen ? popoverId : null"
     matTooltip="Filter by date"
     (click)="toggle($event)"
 >
@@ -20,6 +21,7 @@
     <div
         cdkTrapFocus
         [cdkTrapFocusAutoCapture]="true"
+        [attr.id]="popoverId"
     >
         <app-date-range-picker
             [value]="value"

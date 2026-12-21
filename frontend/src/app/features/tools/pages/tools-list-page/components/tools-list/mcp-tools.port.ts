@@ -1,6 +1,7 @@
 import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { dialogShellConfig } from '@shared/components';
 import { GetMcpToolRequest } from '@shared/models';
 import { Observable } from 'rxjs';
 
@@ -90,21 +91,17 @@ export class McpToolsPort implements ToolsListPort<GetMcpToolRequest> {
     }
 
     public openConfigureDialog(dialog: Dialog, tool: GetMcpToolRequest): DialogRef<GetMcpToolRequest> {
-        return dialog.open<GetMcpToolRequest>(McpToolDialogComponent, {
-            data: { selectedTool: tool },
-            maxWidth: '95vw',
-            maxHeight: '90vh',
-            autoFocus: true,
-        });
+        return dialog.open<GetMcpToolRequest>(
+            McpToolDialogComponent,
+            dialogShellConfig({ data: { selectedTool: tool } })
+        );
     }
 
     public openCreateDialog(dialog: Dialog): void {
-        const ref = dialog.open<GetMcpToolRequest>(McpToolDialogComponent, {
-            data: {},
-            maxWidth: '95vw',
-            maxHeight: '90vh',
-            autoFocus: false,
-        });
+        const ref = dialog.open<GetMcpToolRequest>(
+            McpToolDialogComponent,
+            dialogShellConfig({ data: {}, autoFocus: false })
+        );
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (result) this.events.emitMcpToolCreated(result);
         });

@@ -27,6 +27,7 @@ import {
     AuthorshipDetailsSource,
     ButtonComponent,
     CheckboxComponent,
+    dialogShellConfig,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
     ModelConfigDialogComponent,
@@ -73,7 +74,6 @@ import { LlmLibraryHeaderComponent } from '../../components/llm-library-header/l
 import {
     RealtimeConfigDialogComponent,
     RealtimeConfigDialogData,
-    VOICE_DIALOG_SIZE,
 } from '../../components/realtime-config-dialog/realtime-config-dialog.component';
 import { RealtimeConfig, RealtimeProvider } from '../../components/realtime-config-form/realtime-config-form.component';
 import { DEFAULT_LLMS_CARDS } from '../../constants/default-llms-cards.constant';
@@ -726,7 +726,10 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     private openModelConfig(data: ModelConfigDialogData): void {
-        const dialogRef = this.dialog.open<boolean>(ModelConfigDialogComponent, { autoFocus: false, data });
+        const dialogRef = this.dialog.open<boolean>(
+            ModelConfigDialogComponent,
+            dialogShellConfig({ autoFocus: false, data })
+        );
         const isLinkedLlmConfig =
             data.kind === 'llm' &&
             this.decisionConfigStorage.configs().some((config) => config.llm_config === data.configId);
@@ -738,7 +741,7 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     private openRealtimeDialog(data: RealtimeConfigDialogData): void {
-        this.dialog.open(RealtimeConfigDialogComponent, { ...VOICE_DIALOG_SIZE, disableClose: true, data });
+        this.dialog.open(RealtimeConfigDialogComponent, dialogShellConfig({ disableClose: true, data }));
     }
 
     /**

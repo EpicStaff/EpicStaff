@@ -13,6 +13,7 @@ import { FormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
+    dialogShellConfig,
     LlmModelSelectorComponent,
     ModelConfigDialogComponent,
     ModelConfigDialogData,
@@ -65,7 +66,7 @@ export class DefaultLlmsCardComponent {
 
     public onAddModel(): void {
         const data: ModelConfigDialogData = { kind: this.modelKind() };
-        this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
+        this.dialog.open(ModelConfigDialogComponent, dialogShellConfig({ autoFocus: false, data }));
     }
 
     protected readonly ResourceCode = ResourceCode;

@@ -18,6 +18,7 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     DeleteButtonComponent,
+    dialogShellConfig,
     DuplicateButtonComponent,
     EditButtonComponent,
     LoadingSpinnerComponent,
@@ -250,11 +251,10 @@ export class RolesTabComponent {
         const id = row['id'] as number;
         const role = this.rolesService.customRoles().find((r) => r.id === id);
         if (!role) return;
-        const ref = this.dialog.open<'copied' | undefined, CopyRoleDialogData>(CopyRoleDialogComponent, {
-            width: '480px',
-            disableClose: true,
-            data: { source: role },
-        });
+        const ref = this.dialog.open<'copied' | undefined, CopyRoleDialogData>(
+            CopyRoleDialogComponent,
+            dialogShellConfig({ disableClose: true, data: { source: role } })
+        );
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (result === 'copied') this.reloadTrigger.update((v) => v + 1);
         });

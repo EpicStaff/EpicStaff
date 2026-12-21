@@ -179,7 +179,7 @@ describe('MarketSourceAddDialogComponent', () => {
         expect(key).toContain('SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU');
         expect(key).toContain('Key id A1B2C3D4E5F60718');
         expect(key).toContain('Compare this fingerprint with the one the market publishes');
-        expect(text(element.querySelector('.dialog__body'))).not.toContain("you'll be asked to confirm");
+        expect(text(element.querySelector('.dialog-shell__body'))).not.toContain("you'll be asked to confirm");
         expect(tokenInput()).toBeNull();
         expect(element.querySelector('[role="alert"]')).toBeNull();
         expect(button('Add source')!.disabled).toBe(false);

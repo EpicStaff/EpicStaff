@@ -18,6 +18,7 @@ import {
     AppIconComponent,
     AppSvgIconComponent,
     ButtonComponent,
+    dialogShellConfig,
     FlowNodeListComponent,
     HelpTooltipComponent,
     LoadingSpinnerComponent,
@@ -57,7 +58,6 @@ import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-r
 import {
     RealtimeConfigDialogComponent,
     RealtimeConfigDialogData,
-    VOICE_DIALOG_SIZE,
 } from '../realtime-config-dialog/realtime-config-dialog.component';
 import {
     AddEditChannelDialogComponent,
@@ -236,10 +236,17 @@ export class SecretUsageDialogComponent implements OnInit {
                     this.notFound(item.name);
                     return;
                 }
-                this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
-                    disableClose: true,
-                    data: { channel: match, action: 'update', voiceUrlError: match.twilio?.voice_url_error ?? null },
-                });
+                this.dialog.open<boolean, AddEditChannelDialogData>(
+                    AddEditChannelDialogComponent,
+                    dialogShellConfig({
+                        disableClose: true,
+                        data: {
+                            channel: match,
+                            action: 'update',
+                            voiceUrlError: match.twilio?.voice_url_error ?? null,
+                        } satisfies AddEditChannelDialogData,
+                    })
+                );
             });
     }
 
@@ -320,25 +327,19 @@ export class SecretUsageDialogComponent implements OnInit {
         this.toastService.error(extractHttpErrorMessage(error, `Couldn't open "${name}".`));
     }
 
-    /** The shared LLM, embedding and decision model dialog sizes itself. */
     private openModelConfig(data: ModelConfigDialogData): void {
-        this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
+        this.dialog.open(ModelConfigDialogComponent, dialogShellConfig({ autoFocus: false, data }));
     }
 
     /** Opens the voice config in the dialog the AI Models page edits it in. */
     private openVoiceConfig(data: RealtimeConfigDialogData): void {
-        this.dialog.open(RealtimeConfigDialogComponent, { ...VOICE_DIALOG_SIZE, disableClose: true, data });
+        this.dialog.open(RealtimeConfigDialogComponent, dialogShellConfig({ disableClose: true, data }));
     }
 
     private navigateToTool(item: SecretUsageResourceItem): void {
         if (item.type === 'mcp_tool') {
             this.openFetched(item, this.mcpToolsService.getMcpToolById(item.id), (mcpTool) =>
-                this.dialog.open(McpToolDialogComponent, {
-                    data: { selectedTool: mcpTool },
-                    maxWidth: '95vw',
-                    maxHeight: '90vh',
-                    autoFocus: true,
-                })
+                this.dialog.open(McpToolDialogComponent, dialogShellConfig({ data: { selectedTool: mcpTool } }))
             );
             return;
         }

@@ -20,6 +20,7 @@ import {
     AuthorshipDetailsDialogService,
     ButtonComponent,
     ConfirmationDialogService,
+    dialogShellConfig,
     FetchErrorStateComponent,
     HintMessageComponent,
     LoadingSpinnerComponent,
@@ -159,20 +160,34 @@ export class VoiceSettingsSectionComponent implements OnInit {
     }
 
     onAddChannel(): void {
-        const ref = this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
-            disableClose: true,
-            data: { channel: null, action: 'create', voiceUrlError: this.voiceUrlError() },
-        });
+        const ref = this.dialog.open<boolean, AddEditChannelDialogData>(
+            AddEditChannelDialogComponent,
+            dialogShellConfig({
+                disableClose: true,
+                data: {
+                    channel: null,
+                    action: 'create',
+                    voiceUrlError: this.voiceUrlError(),
+                } satisfies AddEditChannelDialogData,
+            })
+        );
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((saved) => {
             if (saved) this.refreshChannels();
         });
     }
 
     onEditChannel(channel: RealtimeChannel): void {
-        const ref = this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
-            disableClose: true,
-            data: { channel, action: 'update', voiceUrlError: this.voiceUrlError() },
-        });
+        const ref = this.dialog.open<boolean, AddEditChannelDialogData>(
+            AddEditChannelDialogComponent,
+            dialogShellConfig({
+                disableClose: true,
+                data: {
+                    channel,
+                    action: 'update',
+                    voiceUrlError: this.voiceUrlError(),
+                } satisfies AddEditChannelDialogData,
+            })
+        );
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((saved) => {
             if (saved) this.refreshChannels();
         });

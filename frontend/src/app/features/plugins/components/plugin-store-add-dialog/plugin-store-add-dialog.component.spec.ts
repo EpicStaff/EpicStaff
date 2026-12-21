@@ -114,7 +114,7 @@ describe('PluginStoreAddDialogComponent', () => {
     it('says which version the organization gets and what it may do there', () => {
         render();
 
-        expect(text(element.querySelector('.dialog__title'))).toBe('Add Weather to Acme');
+        expect(text(element.querySelector('h2.dialog-shell__title'))).toBe('Add Weather to Acme');
         expect(text(element.querySelector('.add__summary'))).toBe(
             'Acme gets Weather 1.2.0, the version this EpicStaff runs. Here is what it may do there.'
         );
@@ -182,7 +182,7 @@ describe('PluginStoreAddDialogComponent', () => {
         ['resume', 'Add Weather back to Acme', 'Add back', RESUME_URL],
     ])('%s: confirms, and closes with the plugin as the organization has it now', (kind, title, label, url) => {
         render({ kind });
-        expect(text(element.querySelector('.dialog__title'))).toBe(title);
+        expect(text(element.querySelector('h2.dialog-shell__title'))).toBe(title);
 
         button(label)!.click();
         fixture.detectChanges();

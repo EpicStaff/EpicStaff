@@ -44,7 +44,13 @@ import {
     FZoomDirective,
     ICurrentSelection,
 } from '@foblex/flow';
-import { AppSvgIconComponent, AuthorshipDetailsSource, Issue, IssuesPanelComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    AuthorshipDetailsSource,
+    dialogShellConfig,
+    Issue,
+    IssuesPanelComponent,
+} from '@shared/components';
 import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { fromEvent, Subject } from 'rxjs';
@@ -1598,11 +1604,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     protected openSettings(): void {
-        this.dialog.open(FlowSettingsPanelComponent, {
-            width: '480px',
-            maxWidth: '90vw',
-            injector: this.injector,
-        });
+        this.dialog.open(FlowSettingsPanelComponent, dialogShellConfig({ injector: this.injector }));
     }
 
     public updateMouseTrackerPosition(event: IPoint): void {
