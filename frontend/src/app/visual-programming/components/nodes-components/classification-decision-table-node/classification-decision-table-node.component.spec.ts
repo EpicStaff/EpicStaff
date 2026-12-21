@@ -4,7 +4,7 @@ import { getDebugNode, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { NodeType } from '@shared/models';
-import { DefaultModelsStorageService, LlmConfigStorageService, SystemOneConfigStorageService } from '@shared/services';
+import { DecisionConfigStorageService, DefaultModelsStorageService, LlmConfigStorageService } from '@shared/services';
 import { of } from 'rxjs';
 
 import {
@@ -19,8 +19,8 @@ import { ClassificationDecisionTableNodeComponent } from './classification-decis
 
 // A config that is missing or deleted fails the next save; the node header is where the user learns it.
 describe('ClassificationDecisionTableNodeComponent missing config warning', () => {
-    const systemOneConfigs = signal<{ id: number }[]>([]);
-    const systemOneLoaded = signal(false);
+    const decisionConfigs = signal<{ id: number }[]>([]);
+    const decisionLoaded = signal(false);
 
     function llmPrompt(llmConfig: number | null): PromptConfig {
         return {
@@ -32,13 +32,13 @@ describe('ClassificationDecisionTableNodeComponent missing config warning', () =
         };
     }
 
-    function systemOnePrompt(config: number | null): PromptConfig {
-        return { ...llmPrompt(null), kind: 'system_one', system_one_config: config };
+    function decisionPrompt(config: number | null): PromptConfig {
+        return { ...llmPrompt(null), kind: 'decision', decision_config: config };
     }
 
     beforeEach(() => {
-        systemOneConfigs.set([{ id: 7 }]);
-        systemOneLoaded.set(true);
+        decisionConfigs.set([{ id: 7 }]);
+        decisionLoaded.set(true);
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(),
@@ -55,11 +55,11 @@ describe('ClassificationDecisionTableNodeComponent missing config warning', () =
                     },
                 },
                 {
-                    provide: SystemOneConfigStorageService,
+                    provide: DecisionConfigStorageService,
                     useValue: {
                         getAllConfigs: () => of([]),
-                        configs: systemOneConfigs,
-                        isConfigsLoaded: systemOneLoaded,
+                        configs: decisionConfigs,
+                        isConfigsLoaded: decisionLoaded,
                     },
                 },
             ],
@@ -98,29 +98,29 @@ describe('ClassificationDecisionTableNodeComponent missing config warning', () =
 
     it.each([
         {
-            case: 'a System One entry with no config',
-            prompt: () => systemOnePrompt(null),
+            case: 'a decision model entry with no config',
+            prompt: () => decisionPrompt(null),
             fallback: null,
             loaded: true,
             warns: true,
         },
         {
-            case: 'a System One entry whose config exists',
-            prompt: () => systemOnePrompt(7),
+            case: 'a decision model entry whose config exists',
+            prompt: () => decisionPrompt(7),
             fallback: null,
             loaded: true,
             warns: false,
         },
         {
-            case: 'a System One entry whose config was deleted',
-            prompt: () => systemOnePrompt(8),
+            case: 'a decision model entry whose config was deleted',
+            prompt: () => decisionPrompt(8),
             fallback: null,
             loaded: true,
             warns: true,
         },
         {
-            case: 'a System One config before the configs have loaded',
-            prompt: () => systemOnePrompt(8),
+            case: 'a decision model config before the configs have loaded',
+            prompt: () => decisionPrompt(8),
             fallback: null,
             loaded: false,
             warns: false,
@@ -154,8 +154,8 @@ describe('ClassificationDecisionTableNodeComponent missing config warning', () =
             warns: true,
         },
     ])('warns only about a config that is missing: $case', ({ prompt, fallback, loaded, warns }) => {
-        systemOneLoaded.set(loaded);
-        if (!loaded) systemOneConfigs.set([]);
+        decisionLoaded.set(loaded);
+        if (!loaded) decisionConfigs.set([]);
 
         expect(headerWarning({ check: prompt() }, { fallback_llm_config: fallback }) !== null).toBe(warns);
     });

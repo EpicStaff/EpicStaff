@@ -7,7 +7,13 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { CreateEmbeddingConfigRequest, EmbeddingConfig } from '@shared/models';
-import { EmbeddingConfigStorageService, FullLLMConfig, FullLLMConfigService } from '@shared/services';
+import {
+    EmbeddingConfigStorageService,
+    FullDecisionConfig,
+    FullDecisionConfigService,
+    FullLLMConfig,
+    FullLLMConfigService,
+} from '@shared/services';
 import { Observable, of, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
@@ -276,5 +282,98 @@ describe('LlmModelSelectorComponent of kind embedding', () => {
         const [dialogComponent, dialogConfig] = dialogOpen.mock.calls[0];
         expect(dialogComponent).toBe(ModelConfigDialogComponent);
         expect((dialogConfig as { data: ModelConfigDialogData }).data.kind).toBe('embedding');
+    });
+});
+
+describe('LlmModelSelectorComponent of kind decision', () => {
+    function decisionConfig(
+        id: number,
+        provider: string,
+        modelName: string,
+        configName: string,
+        reviewReasons: string[] = []
+    ): FullDecisionConfig {
+        return {
+            id,
+            custom_name: configName,
+            provider,
+            modelDetails: { name: modelName },
+            providerDetails: { name: provider },
+            needs_review: reviewReasons.length > 0,
+            review_reasons: reviewReasons,
+        } as FullDecisionConfig;
+    }
+
+    const DECISION_CONFIGS = [
+        decisionConfig(21, 'typesafe', 'typesafe/jev-1.14.0', 'jev'),
+        decisionConfig(22, 'cloudflare', 'cloudflare/clef', 'clef', ['Model was removed from the catalog']),
+        decisionConfig(23, 'typesafe', 'typesafe/jev-2.0.0', 'jev next'),
+    ];
+
+    let dialogOpen: Mock;
+
+    /** The selector of decision model configs; the LLM pool holds other configs, which it must not offer. */
+    function renderDecision(): { fixture: ComponentFixture<LlmModelSelectorComponent>; overlay: HTMLElement } {
+        dialogOpen = vi.fn();
+        TestBed.configureTestingModule({
+            providers: [
+                {
+                    provide: FullLLMConfigService,
+                    useValue: { fullLLMConfigs: signal(CONFIGS), getFullLLMConfigs: () => of(CONFIGS) },
+                },
+                {
+                    provide: FullDecisionConfigService,
+                    useValue: {
+                        fullDecisionConfigs: signal(DECISION_CONFIGS),
+                        getFullDecisionConfigs: () => of(DECISION_CONFIGS),
+                    },
+                },
+                {
+                    provide: PermissionsService,
+                    useValue: { active: signal(null), can: () => true, canAny: () => true },
+                },
+                { provide: Dialog, useValue: { open: dialogOpen } },
+            ],
+        });
+        const fixture = TestBed.createComponent(LlmModelSelectorComponent);
+        fixture.componentRef.setInput('kind', 'decision');
+        fixture.detectChanges();
+        return { fixture, overlay: TestBed.inject(OverlayContainer).getContainerElement() };
+    }
+
+    it('lists the decision model configs under their provider, each by its model and its name, flagging one to review', () => {
+        const { fixture, overlay } = renderDecision();
+
+        openDropdown(fixture);
+
+        const shown = Array.from(overlay.querySelector('.models-list')!.children, (row) =>
+            row.matches('.provider-group-label')
+                ? `group ${row.textContent!.trim()}`
+                : [row.querySelector('.model-name'), row.querySelector('.custom-name')]
+                      .map((name) => name!.textContent!.trim())
+                      .join(' | ')
+        );
+        expect(shown).toEqual([
+            'group TypeSafe',
+            'typesafe/jev-1.14.0 | jev',
+            'typesafe/jev-2.0.0 | jev next',
+            'group Cloudflare Workers AI',
+            'cloudflare/clef | clef',
+        ]);
+        const options = Array.from(overlay.querySelectorAll<HTMLButtonElement>('.models-list button'));
+        const flagged = options.filter((option) => option.textContent!.includes('Model was removed from the catalog'));
+        expect(flagged.map((option) => option.querySelector('.custom-name')!.textContent!.trim())).toEqual(['clef']);
+    });
+
+    it('creates a decision model config from its "Create decision model" button', () => {
+        const { fixture, overlay } = renderDecision();
+
+        openDropdown(fixture);
+        overlay.querySelector<HTMLButtonElement>('button[aria-label="Create decision model"]')!.click();
+
+        expect(dialogOpen).toHaveBeenCalledTimes(1);
+        const [dialogComponent, dialogConfig] = dialogOpen.mock.calls[0];
+        expect(dialogComponent).toBe(ModelConfigDialogComponent);
+        expect((dialogConfig as { data: ModelConfigDialogData }).data).toEqual({ kind: 'decision' });
     });
 });

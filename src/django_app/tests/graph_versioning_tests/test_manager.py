@@ -403,7 +403,7 @@ def surface(default_org):
 def python_code_tool(python_code, default_org):
     """A custom tool of the flow's organization: restore links only tools the flow's org
     can see, so the shared org-less fixture would read as missing."""
-    from tables.models import PythonCodeTool
+    from tools.models import PythonCodeTool
 
     return PythonCodeTool.objects.create(
         org=default_org,

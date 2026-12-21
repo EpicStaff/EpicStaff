@@ -25,6 +25,8 @@ class Command(BaseCommand):
         upload_providers()
         upload_llm_models()
         upload_embedding_models()
+        # Decision models have no rows, only policy entries.
+        _prune_model_policies(ModelKind.DECISION)
         upload_tools()
 
 
@@ -154,9 +156,11 @@ def _prune_model_policies(kind: ModelKind) -> None:
     compares canonical names exactly and a catalog update may change the canonical form.
     A null list stays null, and a model that returns to the catalog later is not put back.
     Each policy is re-read under a row lock so a concurrent edit is not overwritten. A
-    system change: no audit record.
+    system change: no audit record. An empty catalog prunes nothing.
     """
     repository = CatalogRepository.default()
+    if not repository.providers(kind, include_deprecated=True):
+        return
     field = POLICY_LIST_FIELD[kind]
     for policy_id in OrganizationModelPolicy.objects.values_list("pk", flat=True):
         with transaction.atomic():

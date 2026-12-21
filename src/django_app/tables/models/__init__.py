@@ -86,7 +86,6 @@ from .knowledge_models.collection_models import (
     SourceCollection,
 )
 from .label_models import Label
-from .llm_models import SystemOneConfig
 from .organization_spend_models import OrganizationSpend
 from .python_models import (
     PythonCode,
@@ -197,7 +196,6 @@ __all__ = [
     "StartNode",
     "StorageFile",
     "SubGraphNode",
-    "SystemOneConfig",
     "Tag",
     "Task",
     "TaskContext",

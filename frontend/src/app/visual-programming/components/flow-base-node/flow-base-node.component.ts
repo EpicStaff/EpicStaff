@@ -19,10 +19,8 @@ import { MatTooltip, MatTooltipModule } from '@angular/material/tooltip';
 import { EFResizeHandleType, FFlowModule } from '@foblex/flow';
 import { AppSvgIconComponent, GoToButtonComponent } from '@shared/components';
 import { KEY_VALUE_MODE_COLORS, NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
-import { DefaultModelsStorageService, LlmConfigStorageService } from '@shared/services';
 import { flowUrl } from '@shared/utils';
 
-import { AgentDefinitionsApiService } from '../../../features/agent-definitions/services/agent-definitions-api.service';
 import { CreateFlowTourActions } from '../../../features/create-flow-tour/create-flow-tour-actions.service';
 import { KeyValueTablesStorageService } from '../../../features/key-value-tables/services/key-value-tables-storage.service';
 import { CAPTION_TABLE_NAME_LIMIT, keyValueSummaryParts } from '../../core/constants/key-value-mode-visuals';
@@ -35,7 +33,6 @@ import {
     enableTooltipOnlyWhenTruncated,
     NodeWarningBadge,
 } from '../../core/helpers/node-warning-badge.util';
-import { loadedOrgDefaultConfigId } from '../../core/helpers/org-default-models.util';
 import {
     AgentNodeModel,
     ClassificationDecisionTableNodeModel,
@@ -54,6 +51,7 @@ import { CustomPortId } from '../../core/models/port.model';
 import { NOTE_COLORS } from '../../core/utils/note-colors.util';
 import { FlowService } from '../../services/flow.service';
 import { FlowDiffStateService } from '../../services/flow-diff-state.service';
+import { FlowIssuesService } from '../../services/flow-issues.service';
 import { FlowReadOnlyService } from '../../services/flow-readonly.service';
 import { FlowSettingsService } from '../../services/flow-settings.service';
 import { WebhookTriggerStatesStorageService } from '../../services/webhook-trigger-states-storage.service';
@@ -88,9 +86,7 @@ import { NoteColorPickerComponent } from '../note-color-picker/note-color-picker
     },
 })
 export class FlowBaseNodeComponent implements OnInit {
-    private readonly agentDefinitionsApi = inject(AgentDefinitionsApiService);
-    private readonly llmConfigStorage = inject(LlmConfigStorageService);
-    private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
+    private readonly flowIssues = inject(FlowIssuesService);
     private readonly keyValueTablesStorage = inject(KeyValueTablesStorageService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly flowSettings = inject(FlowSettingsService);
@@ -341,91 +337,25 @@ export class FlowBaseNodeComponent implements OnInit {
         };
     }
 
-    public get hasMissingKeyValueTable(): boolean {
-        return !!this.keyValueNode && this.keyValueNode.data.key_value_table === null;
-    }
-
     protected get isHeaderWarningDeferred(): boolean {
-        return this.hasMissingKeyValueTable && this.node.backendId == null;
-    }
-
-    private get assignedAgentDefinitionId(): number | null {
-        return this.agentNode?.data.agent_definition ?? this.taskNode?.data.agent_definition ?? null;
+        return this.flowIssues.hasMissingKeyValueTable(this.node) && this.node.backendId == null;
     }
 
     public get hasMissingAgentLlm(): boolean {
-        return this.agentLlmProblem !== null;
-    }
-
-    public get agentLlmWarningTooltip(): string {
-        return this.agentLlmProblem ?? '';
-    }
-
-    /**
-     * Why the assigned agent has no model to run with; null when it has one, or while what is needed to tell has not
-     * loaded. An agent that follows the organization's default agent model lacks one only while there is no default
-     * (the server clears a default whose config is deleted).
-     */
-    private get agentLlmProblem(): string | null {
-        const agentId = this.assignedAgentDefinitionId;
-        if (agentId == null) return null;
-        const agent = this.agentDefinitionsApi.definitions().find((a) => a.id === agentId);
-        if (!agent) return null;
-        if (agent.use_default_llm_config) {
-            return loadedOrgDefaultConfigId(this.defaultModelsStorage, 'agent_llm_config') === null
-                ? 'The assigned agent uses the default Agent LLM, but the organization has none. Set one in Settings > AI Models.'
-                : null;
-        }
-        if (agent.llm_config == null) return 'The assigned agent has no AI model configured.';
-        if (!this.llmConfigStorage.isConfigsLoaded()) return null;
-        const availableIds = new Set(this.llmConfigStorage.configs().map((c) => c.id));
-        if (!availableIds.has(agent.llm_config)) {
-            return "The assigned agent's AI model was deleted. Reassign a model to the agent.";
-        }
-        return null;
+        return this.flowIssues.agentLlmProblem(this.node) !== null;
     }
 
     public get hasMissingAgent(): boolean {
-        // Only agent/task nodes carry an agent assignment.
-        if (this.agentNode === null && this.taskNode === null) return false;
-        if (this.node.backendId == null) return false;
-        return this.assignedAgentDefinitionId == null;
-    }
-
-    public get missingAgentTooltip(): string {
-        return this.hasMissingAgent
-            ? 'This node has no agent assigned (the agent may have been deleted). Assign an agent to this node.'
-            : '';
+        return this.flowIssues.hasMissingAgent(this.node);
     }
 
     /** The one badge the header shows: the single warning as it is, or a chip when there are several. */
     protected get headerWarning(): (NodeWarningBadge & { tooltipClass: string }) | null {
-        const badges = this.warningBadges;
+        const badges = this.flowIssues.nodeWarnings(this.node);
         if (badges.length === 0) return null;
         if (badges.length === 1) return { ...badges[0], tooltipClass: '' };
         const chip = buildNodeWarningChip(badges.map((badge) => badge.tooltip || badge.label));
         return { kind: 'warning', ...chip };
-    }
-
-    private get warningBadges(): NodeWarningBadge[] {
-        const badges: NodeWarningBadge[] = [];
-        if (this.isBlockedSubgraph) {
-            badges.push({ kind: 'blocked', label: 'Missing flow', tooltip: 'Referenced subgraph was deleted' });
-        }
-        if (this.hasMissingAgent) {
-            badges.push({ kind: 'warning', label: 'No agent', tooltip: this.missingAgentTooltip });
-        }
-        if (this.hasMissingAgentLlm) {
-            badges.push({ kind: 'warning', label: 'No LLM', tooltip: this.agentLlmWarningTooltip });
-        }
-        if (this.hasMissingKeyValueTable) {
-            badges.push({
-                kind: 'warning',
-                label: 'No table',
-                tooltip: this.isReadOnly() ? 'No table selected' : 'Select a table in the node panel',
-            });
-        }
-        return badges;
     }
 
     protected onTitleHover(tooltip: MatTooltip, nameElement: HTMLElement): void {

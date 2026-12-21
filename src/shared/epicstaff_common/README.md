@@ -4,8 +4,8 @@ Shared helper code for sandbox Python tools (`src/shared/tools/*/main.py`).
 
 Each tool ships as a standalone `main.py` uploaded to the sandbox — tools
 can't import from the repo directly. This package is installed into every
-tool's venv unconditionally (see `predefined_libraries` in
-`src/sandbox/dynamic_venv_executor_chain.py`), so shared code placed here is
+tool's venv unconditionally (see `PREDEFINED_VENV_PACKAGES` in
+`src/sandbox_new/manager/settings.py`), so shared code placed here is
 available to import in any tool without duplicating it per tool.
 
 Unlike `dotdict`, imports from this package are **not** auto-injected. Each

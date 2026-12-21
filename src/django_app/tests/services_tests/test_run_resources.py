@@ -73,7 +73,7 @@ class World:
 
     def typesafe_config(self):
         return self.make(
-            "tables.SystemOneConfig",
+            "ai_models.DecisionConfig",
             custom_name=self.name("typesafe"),
             provider="typesafe",
             model_name="jev-1.14.0",
@@ -81,9 +81,9 @@ class World:
             org=self.org,
         )
 
-    def llm_backed_system_one_config(self):
+    def llm_backed_decision_config(self):
         return self.make(
-            "tables.SystemOneConfig",
+            "ai_models.DecisionConfig",
             custom_name=self.name("llm-backed"),
             provider="llm",
             llm_config=self.llm_config(),
@@ -280,13 +280,13 @@ class World:
             prompt_key="route",
             llm_config=self.llm_config(),
         )
-        for config in (self.typesafe_config(), self.llm_backed_system_one_config()):
+        for config in (self.typesafe_config(), self.llm_backed_decision_config()):
             self.make(
                 "tables.ClassificationDecisionTablePrompt",
                 cdt_node=table,
                 prompt_key=self.name("ask"),
-                kind="system_one",
-                system_one_config=config,
+                kind="decision",
+                decision_config=config,
             )
         section = self.make(
             "tables.ClassificationConditionGroupSection",

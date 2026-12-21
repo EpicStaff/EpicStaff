@@ -2,7 +2,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from django_app.settings import env
 
-# NOTE: must equal MIN_EXECUTION_TIMEOUT in src/sandbox/settings.py.
+# NOTE: must equal MIN_EXECUTION_TIMEOUT in src/sandbox_new/common/settings.py.
 MIN_EXECUTION_TIMEOUT_SECONDS = 3
 
 _max_execution_timeout = env.time("SANDBOX_MAX_EXECUTION_TIMEOUT")

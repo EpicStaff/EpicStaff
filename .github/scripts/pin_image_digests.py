@@ -3,11 +3,13 @@
 
 Reads a `{service: digest}` JSON map (as produced by the build-and-push workflow's
 digest aggregation job) and rewrites each matching service's `image:` field from a
-tag-based reference (e.g. `ghcr.io/epicstaff/<svc>:${IMAGE_TAG:?}`) to a
-digest-pinned reference (`ghcr.io/epicstaff/<svc>@sha256:<digest>`).
+tag-based reference (e.g. `${IMAGE_REGISTRY:?}/<svc>:${IMAGE_TAG:?}`) to a
+digest-pinned reference (`${IMAGE_REGISTRY:?}/<svc>@sha256:<digest>`). The registry
+variable is kept, so an operator can still pull the pinned images from a registry of
+their own.
 
 Services not present in the digest map (e.g. third-party images such as redis,
-nginx, minio) are left completely untouched.
+nginx, postgres) are left completely untouched.
 
 Usage: pin_image_digests.py <digest_map.json> <source_compose.yaml> <dest_compose.yaml>
 """
@@ -20,10 +22,10 @@ import sys
 
 from ruamel.yaml import YAML
 
-# Matches `ghcr.io/epicstaff/<service>:<anything>` or `ghcr.io/epicstaff/<service>@<anything>`,
-# capturing the registry/owner/service prefix so the tag/digest suffix can be swapped out
+# Matches `${IMAGE_REGISTRY:?}/<service>:<anything>` or `${IMAGE_REGISTRY:?}/<service>@<anything>`,
+# capturing the registry/service prefix so the tag/digest suffix can be swapped out
 # regardless of its exact current form.
-IMAGE_PREFIX_RE = re.compile(r"^(ghcr\.io/epicstaff/(?P<service>[^:@]+))[:@].*$")
+IMAGE_PREFIX_RE = re.compile(r"^(\$\{IMAGE_REGISTRY:\?\}/(?P<service>[^:@]+))[:@].*$")
 
 
 def main() -> int:

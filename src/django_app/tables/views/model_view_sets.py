@@ -133,7 +133,6 @@ from tables.models.graph_models import (
     WebhookTriggerNode,
 )
 from tables.models.label_models import MAX_LABEL_DEPTH, Label
-from tables.models.llm_models import SystemOneConfig
 from tables.models.python_models import linked_secrets_prefetch
 from tables.models.webhook_models import (
     WebhookTrigger,
@@ -189,7 +188,6 @@ from tables.serializers.model_serializers.key_value_serializers import (
     KeyValueTableEntrySerializer,
     KeyValueTableSerializer,
 )
-from tables.serializers.model_serializers.llm_serializers import SystemOneConfigSerializer
 from tables.serializers.serializers import (
     GraphNodesPartialExportSerializer,
     ImportRequestSerializer,
@@ -211,7 +209,6 @@ from tables.services.copy_services import (
 from tables.services.delete_services import (
     GraphDeleteService,
     GraphVersionDeleteService,
-    SystemOneConfigDeleteService,
 )
 from tables.services.graph_bulk_save_service import GraphBulkSaveService
 from tables.services.graph_bulk_save_service.registry import TRIGGER_NODE_LIST_KEYS
@@ -231,12 +228,12 @@ from tables.services.secrets.secret_code_inspector import (
 from tables.services.secrets.secret_use_checks import (
     check_agent_node_write,
     check_python_node_write,
-    check_system_one_config_write,
     check_task_node_write,
     check_telegram_trigger_node_write,
     check_webhook_trigger_node_write,
     check_webhook_trigger_write,
 )
+from tables.services.session_manager_service import SessionManagerService
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
@@ -250,7 +247,6 @@ from tables.swagger_schemas.audit_filter_preset_schemas import (
 from tables.swagger_schemas.bulk_delete_schemas import (
     GRAPH_BULK_DELETE_POST,
     GRAPH_VERSION_BULK_DELETE_POST,
-    SYSTEM_ONE_CONFIG_BULK_DELETE_POST,
 )
 from tables.swagger_schemas.common_schemas import (
     FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
@@ -308,21 +304,6 @@ from utils.pagination import DefaultLimitOffsetPagination
 redis_service = RedisService()
 
 
-@extend_schema_view(bulk_delete=extend_schema(**SYSTEM_ONE_CONFIG_BULK_DELETE_POST))
-class SystemOneConfigReadWriteViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, BulkDeleteActionMixin, ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
-    delete_service_class = SystemOneConfigDeleteService
-    secret_use_check = check_system_one_config_write
-    queryset = SystemOneConfig.objects.select_related(
-        "api_key_secret", "llm_config"
-    ).prefetch_related(*authorship_prefetches())
-    serializer_class = SystemOneConfigSerializer
-
-
 class ContentHashPreconditionMixin:
     # """Passes content_hash from request data to the model instance before saving.
 
@@ -376,6 +357,7 @@ class GraphViewSet(
         "delete_by_uuid": Permission.DELETE,
         "bulk_delete": Permission.DELETE,
         "subflow_usage": Permission.READ,
+        "run_check": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.FLOW
     copy_service_class = GraphCopyService
@@ -637,6 +619,11 @@ class GraphViewSet(
             GraphSerializer(refreshed, context=self.get_serializer_context()).data,
             status=status.HTTP_200_OK,
         )
+
+    @action(detail=True, methods=["get"], url_path="run-check")
+    def run_check(self, request, pk=None):
+        """Why a run of this flow would be refused now; null when it would start."""
+        return Response({"run_refusal": SessionManagerService().run_refusal(self.get_object())})
 
     @action(detail=True, methods=["get"], url_path="subflow-usage")
     def subflow_usage(self, request, pk=None):

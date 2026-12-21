@@ -116,7 +116,7 @@ So `continue_flag = True` only keeps evaluation going across rows that match **w
 
 ### Input Map Path Resolution
 
-The pre-computation, post-computation and System One input maps are read with the same grammar as a regular node's input map (`src/crew/utils/map_variables.py`: `split_default`, `walk_state_path`, `to_plain_data`), through `_resolve_input_map` / `_read_state_path`. Bracket rules live in `src/shared/state_path.py` (`dynamic_key_path_refusal`), which crew applies at run time and Django on save and import. No `eval()` is used.
+The pre-computation, post-computation and decision model input maps are read with the same grammar as a regular node's input map (`src/crew/utils/map_variables.py`: `split_default`, `walk_state_path`, `to_plain_data`), through `_resolve_input_map` / `_read_state_path`. Bracket rules live in `src/shared/state_path.py` (`dynamic_key_path_refusal`), which crew applies at run time and Django on save and import. No `eval()` is used.
 
 - **Roots.** A path starts at `variables`, `system_variables`, `session_id` or `node_name`. (A regular node accepts only `variables`.) The root is always written by name, never read from a dynamic key: `[variables.k]` or `.[variables.k]` is refused, because the value of `variables.k` would pick a whole root such as `variables` or `system_variables`.
 - **Segments.** Dot access (`variables.chat_id`) and list indices (`variables.messages[0]`). No segment may start with `_`. An entry must name a path: `''` or `'|null'` is refused, default or not, because a path with no segment would read the whole state.
@@ -124,12 +124,12 @@ The pre-computation, post-computation and System One input maps are read with th
 - **Defaults.** `path|default` is used when a name in the path is not found, or when a dynamic key is not a key of the mapping it reads (`variables.inboxes[variables.chat_id].messages|null` on the first message of a chat that has no entry yet): `|null` / `|none` give `None`, `|true` / `|false` a bool (any letter case), digits an int (`|0`), anything else the text itself (`|-1` is the text `"-1"`). A path that is found keeps its value, even `None`. A default does not cover a list index the list does not have, whether written (`messages[5]`) or read from a dynamic key; a regular node fails on a missing list index too.
 - **Values.** The value is passed as plain JSON data. A path that reads a built-in method (`variables.update`, `variables.name.upper`) is refused.
 
-**Failures.** An entry without a path, a path that is not found and has no default, a missing list index, a `_` segment, an unsupported bracket and a path that reads a method all fail the table before the sandbox or System One call. The table then routes to `next_error_node` (or END) with an error message that names the map, the entry and the path, never a value:
+**Failures.** An entry without a path, a path that is not found and has no default, a missing list index, a `_` segment, an unsupported bracket and a path that reads a method all fail the table before the sandbox or decision model call. The table then routes to `next_error_node` (or END) with an error message that names the map, the entry and the path, never a value:
 
 - `Pre-computation input map entry '<name>' has no variable path.`
 - `Pre-computation input map entry '<name>': variable path '<path>' was not found and has no default (write '<path>|null' to allow a missing value).`
 - `Post-computation input map entry '<name>': variable path '<path>' reads a list index that its value does not have.`
-- `Prompt '<id>' input map entry '<name>': Variable path '<path>' is not allowed: path segments cannot start with '_'.` (a System One entry, reported as `Error in condition '<group_name>': ...`)
+- `Prompt '<id>' input map entry '<name>': Variable path '<path>' is not allowed: path segments cannot start with '_'.` (a decision model entry, reported as `Error in condition '<group_name>': ...`)
 
 A regular node is more lenient: a missing path without a default becomes `None` (or `"not found"` in an end node's output map) and only logs a warning.
 
@@ -167,26 +167,28 @@ The prompt is rendered by `src/shared/flow_templates.py` (the same rule applies 
 
 Two kinds of placeholder fail the node before the LLM is called, with a public error that names the placeholder, and route the table to its error node: a path segment starting with `_` (`{context._x}`, `{data[__class__]}`), and a conversion such as `{topic!r}`. A prompt that names a value that does not exist (a missing variable, key or index) is sent as written, with nothing substituted. So is a prompt holding a positional placeholder (`{}`, `{0}`), a format spec (`{topic:>10}`), a JSON example such as `{"label": "x"}` — even next to real placeholders — or a lone brace; write example braces as `{{` and `}}`. The rendered prompt is sent via `litellm.acompletion`. When `output_schema` is non-empty it is applied as a `response_format` of `{"type": "json_schema", "json_schema": {"name": ..., "schema": <output_schema>, "strict": True}}`; a string schema is JSON-parsed first. If `output_schema` is empty or invalid JSON, the request is sent without `response_format`. The response is parsed via `extract_first_json_object`, stored at `result_variable`, and `variable_mappings` extract individual fields into other state variables.
 
-The JSON-LLM helper (`run_json_llm`, `extract_first_json_object`) lives in `src/shared/system_one/json_llm.py`.
+The JSON-LLM helper (`run_json_llm`, `extract_first_json_object`) lives in `src/shared/decision_models/json_llm.py`.
 
-## System One entries
+## Decision model entries
 
-A System One entry is a prompt with `kind: "system_one"` and a `system_one_config`: either TypeSafe Jev or an LLM config. It asks typed questions (`noul`, `choice`, `score`) about a JSON state and returns structured answers. Switching the provider changes only the config, not the table.
+A decision model entry is a prompt with `kind: "decision"` and a `decision_config`: a decision model of the model catalog (TypeSafe, OpenAI, Gemini and others) or an LLM config. It asks up to 128 typed questions (`noul`, `choice`, `score`) about a JSON state and returns structured answers. Switching the provider changes only the config, not the table.
 
 **Row pattern.** Row 1 runs the entry (`prompt_id` set, Continue on). Rows below route on the stored result: `<result_variable>.answers.<question>.noul|choice|score|confidence`, for example `company_check.answers.is_engineering.noul > 0.8`.
+
+**Before the run.** A config that cannot work (no provider, model, required key or base URL, a provider key in the recycle bin, a deleted LLM config) or that the organization does not allow refuses the run with a 400 before the session is sent to crew. A model that is deprecated or left the catalog still runs.
 
 **State sent.** The entry's input map becomes one JSON object, read as described in **Input Map Path Resolution**. A missing path fails the entry unless it has a default, such as `variables.region|null`. If every value is `None`, the entry fails before any call.
 
 **Result.** Stored under the result variable as `{answers, provider, model_version}`.
 
 **Errors** (reported as `Error in condition '<group_name>': ...`, then `next_error_node`):
-- `System One entry '<id>' has no config.`
-- `System One entry '<id>' has no valid questions.`
-- `System One entry '<id>' has no input values.`
+- `Prompt "<id>" has no decision model config.`
+- `Prompt "<id>" has no valid decision model questions.`
+- `Prompt "<id>" has no input values.`
 - `Prompt '<id>' input map entry '<name>': ...` — a path of the entry's input map cannot be read (see **Input Map Path Resolution**).
-- `System One call failed for prompt '<id>': <message>`. The message comes from the adapter. TypeSafe messages are in `src/shared/system_one/typesafe_adapter.py` (for example "TypeSafe rejected the API key.", "TypeSafe rate limit reached.", "TypeSafe is unreachable.", "TypeSafe returned a malformed answer.").
+- `Prompt "<id>": <message>` when the call fails. The message comes from the adapter and never quotes the provider. The messages for catalog providers are in `src/shared/decision_models/litellm_adapter.py` (for example "The provider rejected the API key.", "The provider's rate limit was reached.", "The provider did not answer in time.").
 
-**Cost.** TypeSafe: input tokens x the pinned Jev price in `src/shared/system_one/constants.py`. LLM: the litellm cost.
+**Cost.** The litellm cost, for catalog providers and for an LLM config. A model litellm has no price for costs 0.
 
 **Run message.** The prompt message carries `provider` and `model_version`. `prompt_text` is the state sent, `raw_response` is the stored result JSON.
 

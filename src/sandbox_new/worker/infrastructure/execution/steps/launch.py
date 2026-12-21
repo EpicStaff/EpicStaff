@@ -39,7 +39,7 @@ from worker.infrastructure.execution.privileges import privilege_drop_kwargs
 __all__ = ["LaunchStep", "effective_timeout"]
 
 # Referenced by path, never imported: launcher.py must run as a script so its
-# flat ``import landlock`` resolves against its own directory on sys.path.
+# flat ``import seccomp`` resolves against its own directory on sys.path.
 LAUNCHER_PATH = Path(__file__).parents[2] / "isolation" / "launcher.py"
 
 # The most the launcher writes to its status pipe: a stage and an exception class name.

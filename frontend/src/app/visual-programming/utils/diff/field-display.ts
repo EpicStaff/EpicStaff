@@ -145,7 +145,7 @@ export const FIELD_DISPLAY = {
     'prompts[].result_variable': { label: 'Prompt result variable' },
     'prompts[].variable_mappings': { label: 'Prompt variable mappings' },
     'prompts[].kind': { label: 'Prompt kind' },
-    'prompts[].system_one_config': { label: 'Prompt System One configuration', kind: 'entityRef' },
+    'prompts[].decision_config': { label: 'Prompt decision model configuration', kind: 'entityRef' },
     'prompts[].input_map': { label: 'Prompt input to classify' },
     'prompts[].questions': { label: 'Prompt questions' },
 } as const satisfies Record<string, FieldDisplay>;

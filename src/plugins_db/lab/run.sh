@@ -186,9 +186,9 @@ memberships="SELECT coalesce(string_agg(r.rolname || ' grantor=' || g.rolname ||
   || ' inherit=' || m.inherit_option || ' set=' || m.set_option, ', ' ORDER BY r.rolname), '-') FROM pg_auth_members m
   JOIN pg_roles r ON r.oid = m.roleid JOIN pg_roles u ON u.oid = m.member JOIN pg_roles g ON g.oid = m.grantor
   WHERE u.rolname ="
-check "plugins_admin is a member of pg_signal_backend and pg_use_reserved_connections only" \
+check "plugins_admin is a member of pg_read_all_stats, pg_signal_backend and pg_use_reserved_connections only" \
   equals "$(superuser_query "$memberships 'plugins_admin'")" \
-  'pg_signal_backend grantor=postgres admin=false inherit=true set=true, pg_use_reserved_connections grantor=postgres admin=false inherit=true set=true'
+  'pg_read_all_stats grantor=postgres admin=false inherit=true set=true, pg_signal_backend grantor=postgres admin=false inherit=true set=true, pg_use_reserved_connections grantor=postgres admin=false inherit=true set=true'
 check "plugins_backup is a member of pg_read_all_data only" \
   equals "$(superuser_query "$memberships 'plugins_backup'")" 'pg_read_all_data grantor=postgres admin=false inherit=true set=true'
 

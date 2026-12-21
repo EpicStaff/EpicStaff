@@ -57,11 +57,7 @@ import { AgentSaveResult, AgentsPageStore } from '../../services/agents-page-sto
 import { ExplorerToolActionsService } from '../../services/explorer-tool-actions.service';
 import { ExplorerToolsStore } from '../../services/explorer-tools-store.service';
 import { SurfaceCatalogsStore } from '../../services/surface-catalogs-store.service';
-import {
-    buildDeleteAgentDialog,
-    buildDeleteSurfaceDialog,
-    DELETE_CONFIRM_DIALOG_WIDTH,
-} from '../../utils/delete-confirmation.util';
+import { buildDeleteAgentDialog, buildDeleteSurfaceDialog } from '../../utils/delete-confirmation.util';
 import { AgentDetailComponent, AgentSavePayload } from './components/agent-detail/agent-detail.component';
 import { AgentDocPreviewComponent } from './components/agent-doc-preview/agent-doc-preview.component';
 import { DetailCrumb, DetailHeaderComponent } from './components/detail-header/detail-header.component';
@@ -656,16 +652,13 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
                 ? ' The surfaces they own go with them.'
                 : ' They will be removed from every agent and flow that uses them.';
         this.confirmationDialog
-            .confirm(
-                {
-                    title: `Delete ${ids.length} ${noun}?`,
-                    message: `You are about to delete <strong>${ids.length} ${noun}</strong>.${extra} ${recycleBinNotice(this.recycleBinSettings.retentionDays(), ids.length)}`,
-                    confirmText: 'Delete',
-                    cancelText: 'Cancel',
-                    type: 'danger',
-                },
-                { width: DELETE_CONFIRM_DIALOG_WIDTH }
-            )
+            .confirm({
+                title: `Delete ${ids.length} ${noun}?`,
+                message: `You are about to delete <strong>${ids.length} ${noun}</strong>.${extra} ${recycleBinNotice(this.recycleBinSettings.retentionDays(), ids.length)}`,
+                confirmText: 'Delete',
+                cancelText: 'Cancel',
+                type: 'danger',
+            })
             .subscribe((result) => {
                 if (result !== true) return;
                 if (section === 'agents') this.store.deleteAgents(ids);
@@ -728,9 +721,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         const usage = { agents: 0, flows: 0, chats: 0 };
         const dialog = buildDeleteAgentDialog(usage, ownedSurfaceCount, this.recycleBinSettings.retentionDays());
 
-        return this.confirmationDialog
-            .confirm(dialog, { width: DELETE_CONFIRM_DIALOG_WIDTH })
-            .pipe(map((result) => result === true));
+        return this.confirmationDialog.confirm(dialog).pipe(map((result) => result === true));
     }
 
     private confirmDeleteSurface(surfaceId: number): Observable<boolean> {
@@ -756,9 +747,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
                     shared,
                     this.recycleBinSettings.retentionDays()
                 );
-                return this.confirmationDialog
-                    .confirm(dialog, { width: DELETE_CONFIRM_DIALOG_WIDTH })
-                    .pipe(map((result) => result === true));
+                return this.confirmationDialog.confirm(dialog).pipe(map((result) => result === true));
             }),
             finalize(() => this.surfaceDeletesInFlight.delete(surfaceId))
         );

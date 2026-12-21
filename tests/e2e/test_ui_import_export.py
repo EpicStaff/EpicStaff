@@ -41,7 +41,7 @@ def test_flow_is_exported_and_imported_back_as_a_copy(
     page.get_by_test_id("flow-card-menu-export").locator("button").click()
     export_dialog = page.get_by_test_id("confirm-dialog")
     with page.expect_download(timeout=EXPORT_DOWNLOAD_TIMEOUT_MILLISECONDS) as download_info:
-        export_dialog.get_by_test_id("confirm-dialog-confirm-button").click()
+        export_dialog.get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     archive_path = tmp_path / download_info.value.suggested_filename
     download_info.value.save_as(archive_path)
     with zipfile.ZipFile(io.BytesIO(archive_path.read_bytes())) as archive:

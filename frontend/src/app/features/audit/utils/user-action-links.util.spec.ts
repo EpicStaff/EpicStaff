@@ -92,6 +92,11 @@ describe('userActionTargetUrl', () => {
             '/settings/llm-library?configType=embedding&configId=2',
         ],
         [
+            'a decision model config recorded before the rename, by its old label',
+            { target_type: 'System One config', target_id: '5' },
+            '/settings/llm-library?configType=decision&configId=5',
+        ],
+        [
             'a secret, searched by its name',
             { target_type: 'secret', target_id: '30', target_name: 'OPENAI KEY' },
             '/settings/secrets?search=OPENAI%20KEY',

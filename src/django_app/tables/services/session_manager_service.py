@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from agents.models import AgentDefinition
 from agents.services.node_surface_service import NodeSurfaceService
+from ai_models.services.decision_config_review import DecisionConfigReviewService
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from django.db import transaction
 from django.db.models import Prefetch
@@ -11,6 +12,8 @@ from django.utils import timezone
 from rbac.access.principals import is_pinned_org_principal
 from rbac.governance.organization_retention import effective_retention_days_for_org
 from rbac.identity.api_keys.principals import SystemServicePrincipal
+from rest_framework import status
+from rest_framework.exceptions import APIException
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.models import (
     AgentNodeData,
@@ -31,6 +34,7 @@ from tables.exceptions import (
     SubflowEntryPointException,
     SubGraphValidationError,
 )
+from tables.import_export.utils import flatten_error_detail
 from tables.models import (
     AudioTranscriptionNode,
     Edge,
@@ -287,6 +291,31 @@ class SessionManagerService(metaclass=SingletonMeta):
             audit_retention_days=effective_retention_days_for_org(org_id, DataType.AUDIT),
             token_budget=token_budget,
         )
+
+    def run_refusal(self, graph: Graph) -> str | None:
+        """What a manual run of `graph` would be refused with now; None when it would start.
+
+        Goes through the checks of `run_session` without creating or publishing a session.
+        """
+        try:
+            assert_run_admitted(RunSubject(RunKind.FLOW, graph.pk, graph.org_id))
+            violations = secret_declaration_validator.violations(graph_id=graph.pk)
+            if violations:
+                raise UndeclaredSecretError(
+                    " ".join(violation.describe() for violation in violations)
+                )
+            self.subgraph_validator.validate(graph)
+            self._build_graph_data(
+                graph,
+                {},
+                start_node=StartNode.objects.filter(graph_id=graph.pk).first(),
+                default_model_resolver=self._default_model_resolver(graph.org_id),
+            )
+        except APIException as error:
+            if status.is_server_error(error.status_code):
+                raise
+            return flatten_error_detail(error.detail)
+        return None
 
     def _stop_refused_session(self, session: Session, refusal: RunAdmissionRefusedError) -> None:
         """End a session that run admission refused after it was created.
@@ -655,6 +684,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         visiting_graph_ids: set[int] | None = None,
         subflow_node: SubGraphNode | None = None,
         default_model_resolver: OrgDefaultModelResolver,
+        decision_config_review: DecisionConfigReviewService | None = None,
     ) -> GraphData:
         """Recursively build GraphData for a graph to handle subgraphs
 
@@ -672,7 +702,11 @@ class SessionManagerService(metaclass=SingletonMeta):
                 defaults. Agents and Classification Decision Tables that use the
                 organization default resolve their LLM from it; it reads the defaults only
                 when one of them does.
+            decision_config_review: The session's check of decision model configs, handed to the
+                subflows so that each organization's limit is read once; None for the
+                flow that was run, which creates it.
         """
+        decision_config_review = decision_config_review or DecisionConfigReviewService()
         if visiting_graph_ids is None:
             visiting_graph_ids = set()
 
@@ -739,7 +773,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                     "prompt_configs",
                     queryset=ClassificationDecisionTablePrompt.objects.select_related(
                         "llm_config__model__llm_provider",
-                        "system_one_config__llm_config__model__llm_provider",
+                        "decision_config__api_key_secret",
+                        "decision_config__llm_config__model__llm_provider",
                     ),
                 ),
                 secret_names_prefetch("pre_python_code__secrets"),
@@ -1028,6 +1063,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                         if subgraph.org_id == graph.org_id
                         else self._default_model_resolver(subgraph.org_id)
                     ),
+                    decision_config_review=decision_config_review,
                 )
                 # Not None here: _build_graph_data raises GraphEntryPointException without one.
                 variables = self._get_actual_variables(subgraph_start_node.variables or {})
@@ -1054,6 +1090,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                     org_id=org_id,
                     attached_storage_paths=attached_storage_paths,
                     default_model_resolver=default_model_resolver,
+                    decision_config_review=decision_config_review,
                 )
             )
 

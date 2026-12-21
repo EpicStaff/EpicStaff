@@ -80,7 +80,6 @@ import {
 import { categoryToPlace, SurfaceCategoryId } from '../../../../../../models/surface-category.model';
 import { StorageFileMeta, SurfaceCatalogsStore } from '../../../../../../services/surface-catalogs-store.service';
 import { ToolDragService } from '../../../../../../services/tool-drag.service';
-import { DELETE_CONFIRM_DIALOG_WIDTH } from '../../../../../../utils/delete-confirmation.util';
 import {
     buildClearSurfaceBundleDialog,
     SurfaceBundleClearKind,
@@ -993,7 +992,7 @@ export class SurfaceCardComponent {
     private confirmClearBundle(kind: SurfaceBundleClearKind, size: number, apply: () => void): void {
         if (this.readOnly() || size === 0) return;
         this.confirm
-            .confirm(buildClearSurfaceBundleDialog(kind, this.surface()?.name), { width: DELETE_CONFIRM_DIALOG_WIDTH })
+            .confirm(buildClearSurfaceBundleDialog(kind, this.surface()?.name))
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (result === true) apply();

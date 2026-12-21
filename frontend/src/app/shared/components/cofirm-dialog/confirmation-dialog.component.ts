@@ -1,5 +1,4 @@
 import { DIALOG_DATA, DialogModule, DialogRef } from '@angular/cdk/dialog';
-import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -7,12 +6,13 @@ import { EnterSubmitDirective } from '@shared/directives';
 import { Observable } from 'rxjs';
 
 import { AppIconComponent } from '../app-icon/app-icon.component';
-import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
-import { IconButtonComponent } from '../buttons/icon-button/icon-button.component';
+import { ButtonComponent } from '../buttons/button/button.component';
 import { CheckboxComponent } from '../checkbox/checkbox.component';
+import { DialogShellComponent } from '../dialog-shell/dialog-shell.component';
 
 export interface DialogResult {
-    action: 'confirm' | 'cancel' | 'close';
+    /** Closing with the X, Esc or the backdrop gives no result at all (`undefined`). */
+    action: 'confirm' | 'cancel';
     checked?: boolean;
 }
 
@@ -43,14 +43,13 @@ export interface ConfirmationDialogData {
     type?: 'warning' | 'danger' | 'info';
     caution?: string;
     cautionTitle?: string;
-    isShownBorder?: boolean;
     /** Hide the confirm button entirely -- for informational dialogs the caller
      *  cannot actually proceed with (e.g. blocked by a missing permission).
      *  The cancel button then acts as a plain close. */
     hideConfirm?: boolean;
     /**
-     * `raised`: the lighter `--color-ks-background` surface, a slim rounded caution bar with
-     * secondary text, and a Cancel button in the accent colour. Defaults to `default`.
+     * `raised`: a slimmer caution bar with secondary text. The surface and the Cancel colour are the same as
+     * in every dialog (the shell and the footer button rules). Defaults to `default`.
      */
     appearance?: 'default' | 'raised';
     /** Collapsible list of counted items shown under the message, with their total in the header. */
@@ -71,14 +70,22 @@ export interface ConfirmationCheckbox {
     checked?: boolean;
 }
 
+type ConfirmationType = NonNullable<ConfirmationDialogData['type']>;
+type ConfirmationButtonType = ButtonComponent['type'];
+
+const TITLE_ICONS: Record<ConfirmationType, string> = {
+    danger: 'alert-triangle',
+    warning: 'alert-circle',
+    info: 'info-circle',
+};
+
 @Component({
     selector: 'app-confirmation-dialog',
     imports: [
         MatTooltip,
-        CommonModule,
         DialogModule,
-        IconButtonComponent,
-        AppSvgIconComponent,
+        DialogShellComponent,
+        ButtonComponent,
         AppIconComponent,
         CheckboxComponent,
         EnterSubmitDirective,
@@ -91,11 +98,15 @@ export class ConfirmationDialogComponent {
     protected readonly isBreakdownExpanded = signal(false);
     protected readonly typedPhrase = signal('');
 
-    // `data` and `dialogRef` must stay above the fields below: they read them in their initializers.
+    // `data` must stay above the fields below: they read it in their initializers.
     readonly data = inject<ConfirmationDialogData>(DIALOG_DATA);
     private readonly dialogRef = inject<DialogRef<DialogResult>>(DialogRef);
-    /** Id of the title; the dialog that opened this one is labelled by it (`ariaLabelledBy`). */
-    protected readonly titleId = this.dialogRef.config.ariaLabelledBy ?? null;
+    protected readonly type = this.data.type ?? 'info';
+    protected readonly icon = TITLE_ICONS[this.type];
+    /** The main button is red for a destructive action, purple otherwise; Cancel is a grey outline next to red. */
+    protected readonly confirmButtonType: ConfirmationButtonType = this.type === 'danger' ? 'danger' : 'primary';
+    protected readonly cancelButtonType: ConfirmationButtonType =
+        this.type === 'danger' ? 'outline-secondary' : 'outline-primary';
     protected readonly footerMessage = signal(this.data.footerMessage ?? '');
     protected readonly checkboxChecked = signal(this.data.checkbox?.checked ?? false);
     protected readonly breakdownListId = `confirmation-breakdown-list-${nextBreakdownListId++}`;
@@ -135,9 +146,5 @@ export class ConfirmationDialogComponent {
     onConfirm(): void {
         if (this.isConfirmBlocked()) return;
         this.dialogRef.close({ action: 'confirm', checked: this.checkboxChecked() });
-    }
-
-    onClose(): void {
-        this.dialogRef.close({ action: 'close' });
     }
 }

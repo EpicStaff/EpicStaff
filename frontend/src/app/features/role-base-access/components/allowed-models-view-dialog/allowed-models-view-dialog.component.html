@@ -34,8 +34,11 @@
 
     <div class="content">
         @if (policy(); as loadedPolicy) {
-            <p class="custom-models text-body">
+            <p class="policy-switch text-body">
                 Custom models: {{ loadedPolicy.custom_models_allowed ? 'Allowed' : 'Not allowed' }}
+            </p>
+            <p class="policy-switch text-body">
+                LLM in decision models: {{ loadedPolicy.decision_llm_allowed ? 'Allowed' : 'Not allowed' }}
             </p>
         }
 

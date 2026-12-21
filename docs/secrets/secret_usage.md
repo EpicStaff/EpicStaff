@@ -31,7 +31,7 @@ and the registry disagree, the registry is right and this table is stale). One d
 | Model | Category | Shape | `code_field` | `rbac_resource_types` |
 |---|---|---|---|---|
 | `LLMConfig` | `llm_configs` | named | — | `{llm_configs}` |
-| `SystemOneConfig` | `llm_configs` | named | — | `{llm_configs}` |
+| `DecisionConfig` | `llm_configs` | named | — | `{llm_configs}` |
 | `EmbeddingConfig` | `llm_configs` | named | — | `{llm_configs}` |
 | `OpenAIRealtimeConfig` (`api_key_secret`) | `llm_configs` | named | — | `{llm_configs}` |
 | `OpenAIRealtimeConfig` (`transcription_api_key_secret`) | `llm_configs` | named | — | `{llm_configs}` |

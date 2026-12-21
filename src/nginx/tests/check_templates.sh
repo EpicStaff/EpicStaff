@@ -104,8 +104,11 @@ for hook_path in "$hooks_dir"/*; do
   hooks+=("${hook_path##*/}")
 done
 
+# The stack names its registry by THIRD_PARTY_IMAGE_REGISTRY; these checks pull the same image
+# from Docker Hub, by the short name the labs write too.
 image=$(awk '/^  epicstaff-nginx:$/ { in_service = 1; next }
-             in_service && /^    image:/ { print $2; exit }' "$compose_file")
+             in_service && /^    image:/ { sub(/^\$\{THIRD_PARTY_IMAGE_REGISTRY:\?\}\/library\//, "", $2); print $2; exit }' \
+  "$compose_file")
 if [ -z "$image" ]; then
   echo "ERROR: no image found for the epicstaff-nginx service in $compose_file" >&2
   exit 2

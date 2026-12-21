@@ -1,70 +1,49 @@
-"""Regression coverage for the sandbox code-assembly SyntaxError class of bug.
+"""Every built-in tool can run under the sandbox's code wrapper.
 
-Sandbox-executed python-code tools don't run `main.py` verbatim. The sandbox
-(`src/sandbox/dynamic_venv_executor_chain.py::ExecuteCodeHandler.wrap_code()`,
-~lines 224-273) indents the tool source by 4 spaces and splices it inside a
-`try:` block that already has `import sys` / `import json` / a `dotdict`
-import ahead of it — see the `wrapped_code` f-string assembly around
-lines 237-256. Python requires a `from __future__` import to be the very
-first statement in a module (only a docstring may precede it); prepending
-*anything* ahead of it — even a single `import sys` — turns it into a
-`SyntaxError: from __future__ imports must occur at the beginning of the
-file` at exec time inside the sandbox container. This bit a tool
-whose `main.py` opened with `from __future__ import annotations`.
-
-The rest of this suite (`conftest.load_tool`) imports each tool's `main.py`
-directly by file path via `importlib`, which never exercises this assembly
-step — that's exactly why the bug shipped undetected. These tests close that
-gap by simulating the real sandbox wrapping for every tool `main.py` under
-`src/shared/tools/`.
+The sandbox does not import a tool's code file: `wrap_code` in
+`src/sandbox_new/worker/infrastructure/execution/code_wrapper.py` parses the source as
+its own module (`<code>`) and refuses to run it unless the entrypoint named in the
+tool's `tool_data.yaml` is bound at the top level of that source. The rest of this
+suite imports each `main.py` by path and calls `main` directly, so a tool whose
+declared code file or entrypoint drifted from its source would pass there and fail on
+every call in the product.
 """
 
+import ast
+import re
 from pathlib import Path
 
 import pytest
 
 from conftest import TOOLS_ROOT
 
-_TOOL_MAIN_FILES = sorted(TOOLS_ROOT.glob("*/main.py"))
-_TOOL_IDS = [p.parent.name for p in _TOOL_MAIN_FILES]
-
-# Mirrors the real header ExecuteCodeHandler.wrap_code() prepends ahead of
-# the (4-space-indented) tool body. See
-# src/sandbox/dynamic_venv_executor_chain.py:237-248.
-_SANDBOX_HEADER = (
-    "import sys\n"
-    "import json\n"
-    "\n"
-    "try:\n"
-    "    from dotdict import DotDict, DotObject, DotList\n"
-    "    for k, v in {}.items():\n"
-    "        globals()[k] = v\n"
-    "\n"
-)
-# Mirrors wrap_code()'s tail: the entrypoint call + result write + except
-# clause that closes the try block the tool body was spliced into.
-_SANDBOX_FOOTER = (
-    "\n\n"
-    "    pass\n"
-    "except Exception as e:\n"
-    "    print(str(e), file=sys.stderr)\n"
-    "    sys.exit(1)\n"
-)
+_TOOL_DIRS = sorted(path.parent for path in TOOLS_ROOT.glob("*/tool_data.yaml"))
 
 
-def _indent(source: str) -> str:
-    """Mirrors wrap_code()'s `code_lines = ['    ' + line for line in ...]`."""
-    return "\n".join("    " + line for line in source.split("\n"))
+def _declared(tool_data: str, key: str) -> str:
+    match = re.search(rf'^\s*{key}:\s*"?([^"\n]+?)"?\s*$', tool_data, re.MULTILINE)
+    assert match, f"tool_data.yaml declares no {key}"
+    return match.group(1)
 
 
-@pytest.mark.parametrize("main_path", _TOOL_MAIN_FILES, ids=_TOOL_IDS)
-def test_tool_main_compiles_with_sandbox_header_prepended(main_path: Path) -> None:
-    """Simulates the real sandbox assembly (ExecuteCodeHandler.wrap_code) and
-    asserts the combined source still compiles. This is the check that
-    actually catches that class of bug — importing main.py
-    directly by path, as the rest of this suite does, never exercises the
-    sandbox's boilerplate-prepend step. A `from __future__` import anywhere in a
-    tool fails here too: after the header it is no longer the first statement."""
-    source = main_path.read_text(encoding="utf-8")
-    wrapped = _SANDBOX_HEADER + _indent(source) + _SANDBOX_FOOTER
-    compile(wrapped, f"<sandbox:{main_path.parent.name}/code.py>", "exec")
+def _top_level_names(tree: ast.Module) -> set[str]:
+    names: set[str] = set()
+    for statement in tree.body:
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.add(statement.name)
+        elif isinstance(statement, ast.Assign):
+            names.update(target.id for target in statement.targets if isinstance(target, ast.Name))
+    return names
+
+
+@pytest.mark.parametrize("tool_dir", _TOOL_DIRS, ids=[path.name for path in _TOOL_DIRS])
+def test_the_declared_entrypoint_is_defined_at_the_top_level_of_the_code_file(
+    tool_dir: Path,
+) -> None:
+    tool_data = (tool_dir / "tool_data.yaml").read_text(encoding="utf-8")
+    code_file = tool_dir / _declared(tool_data, "code-file")
+    entrypoint = _declared(tool_data, "entrypoint")
+
+    tree = ast.parse(code_file.read_text(encoding="utf-8"), "<code>")
+
+    assert entrypoint in _top_level_names(tree)

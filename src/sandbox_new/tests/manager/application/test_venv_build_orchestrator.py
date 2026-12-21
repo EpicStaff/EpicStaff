@@ -16,6 +16,10 @@ from manager.domain.models import CustomLibrary, Wheel
 from tests.builders import make_library, make_venv
 from tests.fakes import FakeUnitOfWork
 from tests.fakes.repositories import FakeCustomLibraryRepository, FakeWheelRepository
+from manager import settings as _manager_settings
+
+# Read at import, before the `venvs_dir` fixture narrows it for a test.
+_SERVICE_PREDEFINED_VENV_PACKAGES = _manager_settings.PREDEFINED_VENV_PACKAGES
 
 
 def expected_hash(venv_id: int, libs: list[str]) -> str:
@@ -67,6 +71,25 @@ async def test_build_installs_the_predefined_packages_into_the_final_venv(
     assert venv_path == venvs_dir / f"venv-{built.hash}"
     assert packages == settings.PREDEFINED_VENV_PACKAGES
     assert uv_provider.install_local_wheelhouses == [settings.PREDEFINED_WHEELHOUSE_DIR]
+
+
+async def test_every_built_venv_gets_the_shared_packages_the_wrapper_and_tools_import(
+    uow, uv_provider, venvs_dir, file_storage, monkeypatch
+):
+    """The wrapper imports dotdict and epicstaff_secrets in every run; the built-in tools
+    import epicstaff_common and epicstaff_storage. A venv without one of them fails every
+    execution (or every tool that uses it) with an ImportError."""
+    from manager import settings
+
+    # `venvs_dir` narrows the packages to keep the other tests small; this test needs the
+    # service's own list, read before any test patched it.
+    monkeypatch.setattr(settings, "PREDEFINED_VENV_PACKAGES", _SERVICE_PREDEFINED_VENV_PACKAGES)
+    stored = uow.venv_repo.seed(make_venv())[0]
+
+    await VenvBuildOrchestrator(uow, uv_provider, file_storage).build(stored)
+
+    _, packages = uv_provider.install_local_calls[0]
+    assert {"dotdict", "epicstaff-secrets", "epicstaff-common", "epicstaff-storage"} <= set(packages)
 
 
 async def test_build_marks_the_venv_processing_before_it_starts(uow, uv_provider, venvs_dir, file_storage):

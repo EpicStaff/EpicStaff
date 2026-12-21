@@ -64,12 +64,10 @@ export function cdtEffectiveDefaultLlmId(
 /**
  * Whether an LLM prompt of the table would run without a model, or the table names an LLM config that was deleted.
  * A prompt without its own LLM runs with the table's Default LLM, so it lacks a model only when the table has none
- * (including when it follows an organization that has no default). System One entries never use an LLM config.
+ * (including when it follows an organization that has no default). Decision model entries never use an LLM config.
  */
 export function hasMissingCdtLlmConfig(table: CdtLlmReferences, availability: CdtLlmAvailability): boolean {
-    const llmPrompts = Object.values(table.prompts ?? {}).filter(
-        (prompt: PromptConfig) => prompt.kind !== 'system_one'
-    );
+    const llmPrompts = Object.values(table.prompts ?? {}).filter((prompt: PromptConfig) => prompt.kind !== 'decision');
     const defaultLlmId = cdtEffectiveDefaultLlmId(table, availability.orgDefaultConfigId);
     if (defaultLlmId === null && llmPrompts.some((prompt) => prompt.llm_config == null)) return true;
 

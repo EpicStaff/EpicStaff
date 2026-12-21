@@ -21,6 +21,8 @@ from manager.application.ports.errors import (
 )
 from manager.domain.errors import BaseError
 from manager.domain.types import LibraryString
+from manager.infrastructure.providers import build_isolation
+from manager.infrastructure.providers.build_isolation import BuildWorkspace
 
 __all__ = ["UVProvider"]
 
@@ -191,14 +193,25 @@ class UVProvider(AbstractUVProvider):
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        cwd=None,
+        user=None,
+        group=None,
+        extra_groups=None,
+        launcher: Sequence[str] = (),
     ):
+        """Run uv with `args`; under `launcher`, a command that execs what follows it."""
         process = await asyncio.create_subprocess_exec(
+            *launcher,
             "uv",
             *args,
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,
             env=env,
+            cwd=cwd,
+            user=user,
+            group=group,
+            extra_groups=extra_groups,
         )
         if input is not None:
             input = input.encode()
@@ -324,27 +337,46 @@ class UVProvider(AbstractUVProvider):
 
     @classmethod
     async def build_wheel(cls, source_dir: Path, output_dir: Path) -> Path:
-        await cls.run(
-            "build",
-            "--wheel",
-            "--no-config",
-            "--no-progress",
-            "--out-dir",
-            str(output_dir),
-            str(source_dir),
-            env=cls._build_env(),
-        )
-        # The build backend decides what it writes; a source declaring several
-        # distributions would leave this ambiguous, so take only an unambiguous result.
-        wheels = list(output_dir.glob("*.whl"))
-        if len(wheels) != 1:
+        """Build `source_dir` in the build sandbox (see build_isolation) into `output_dir`.
+
+        Raises:
+            EnvironmentBuildError: The source could not be built or produced no single
+                wheel, or the manager runs as root and the build sandbox could not be
+                set up (no Landlock, no firewall), so no source is built at all.
+        """
+        if build_isolation.runs_as_root() and not build_isolation.is_isolated():
             raise EnvironmentBuildError(
-                f"The build produced {len(wheels)} wheels, expected exactly one."
+                "Source builds are unavailable: the build sandbox could not be set up."
             )
-        return wheels[0]
+        async with build_isolation.one_build_at_a_time:
+            return await cls._build_in_workspace(source_dir, output_dir)
+
+    @classmethod
+    async def _build_in_workspace(cls, source_dir: Path, output_dir: Path) -> Path:
+        workspace = await asyncio.to_thread(build_isolation.prepare_workspace, source_dir)
+        try:
+            await cls.run(
+                "build",
+                "--wheel",
+                "--no-config",
+                "--no-progress",
+                "--out-dir",
+                str(workspace.output),
+                str(workspace.source),
+                env=cls._build_env(workspace),
+                cwd=workspace.source,
+                launcher=build_isolation.launcher(workspace),
+                **build_isolation.spawn_kwargs(),
+            )
+            # The build backend decides what it writes; a source declaring several
+            # distributions would leave this ambiguous, so only an unambiguous result is
+            # taken.
+            return await build_isolation.collect_wheel(workspace, output_dir)
+        finally:
+            await build_isolation.discard_workspace(workspace)
 
     @staticmethod
-    def _build_env() -> dict[str, str]:
+    def _build_env(workspace: BuildWorkspace) -> dict[str, str]:
         """The environment a wheel build runs in: what uv needs, and nothing else.
 
         A source distribution's build backend is arbitrary code that inherits this
@@ -352,6 +384,14 @@ class UVProvider(AbstractUVProvider):
         are the object-store credentials, which would otherwise hand a crafted source
         the key to every bucket, and PYTHONPATH, which would put this service's code
         on the backend's import path.
+
+        This scrub alone does not keep the secrets from a build: running as root, the
+        backend could still read them from /proc/1/environ. That is what running it as
+        the build user is for (build_isolation).
+
+        The uv cache, HOME and TMPDIR are the build's own, inside its workspace. The
+        image's shared cache (UV_CACHE_DIR) is what every venv install reads, so a
+        build writing to it could plant packages in any organization's venv.
         """
         env = {
             # uv is resolved through it, and so is whatever toolchain a build shells out to.
@@ -359,11 +399,13 @@ class UVProvider(AbstractUVProvider):
             "LANG": "C.UTF-8",
             "PYTHONUTF8": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
+            "UV_CACHE_DIR": str(workspace.cache),
+            "HOME": str(workspace.home),
+            "TMPDIR": str(workspace.tmp),
         }
-        # Carried over so a wheel build uses the same cache and interpreter policy the
-        # image pins for venv builds, rather than downloading or caching elsewhere.
-        for name in ("UV_CACHE_DIR", "UV_PYTHON_DOWNLOADS"):
-            value = os.environ.get(name)
-            if value is not None:
-                env[name] = value
+        # Carried over so a wheel build uses the interpreter policy the image pins for
+        # venv builds, rather than downloading its own Python.
+        value = os.environ.get("UV_PYTHON_DOWNLOADS")
+        if value is not None:
+            env["UV_PYTHON_DOWNLOADS"] = value
         return env

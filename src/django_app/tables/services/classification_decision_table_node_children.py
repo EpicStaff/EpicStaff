@@ -19,7 +19,7 @@ from collections import Counter
 from typing import Any
 
 from rest_framework import serializers
-from src.shared.models.system_one import LLM_PROMPT_KIND, SYSTEM_ONE_PROMPT_KIND
+from src.shared.models.decision_models import DECISION_PROMPT_KIND, LLM_PROMPT_KIND
 from tables.exceptions import (
     PromptNotFoundError,
     SectionIdConflictError,
@@ -130,10 +130,10 @@ def _assert_prompt_kind_fields(prompt_data, existing):
     if existing is not None and sent_kind is not None and sent_kind != existing.kind:
         errors["kind"] = "Delete the entry and add a new one to change its kind."
     effective_kind = sent_kind or (existing.kind if existing else LLM_PROMPT_KIND)
-    if effective_kind == LLM_PROMPT_KIND and prompt_data.get("system_one_config") is not None:
-        errors.setdefault("kind", "Set kind to system_one to use a System One config.")
-    if effective_kind == SYSTEM_ONE_PROMPT_KIND and prompt_data.get("llm_config") is not None:
-        errors["llm_config"] = "A System One entry can't have an LLM config."
+    if effective_kind == LLM_PROMPT_KIND and prompt_data.get("decision_config") is not None:
+        errors.setdefault("kind", "Set kind to decision to use a decision model config.")
+    if effective_kind == DECISION_PROMPT_KIND and prompt_data.get("llm_config") is not None:
+        errors["llm_config"] = "A decision model entry can't have an LLM config."
     if errors:
         raise serializers.ValidationError({"prompt_configs": {prompt_data["prompt_key"]: errors}})
 

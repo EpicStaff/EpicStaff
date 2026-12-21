@@ -20,7 +20,7 @@ from agents.services.node_surface_service import NodeSurfaceService
 from django.db.models import Count, F
 from django.utils.dateparse import parse_datetime
 from src.shared.models import CombinedSurfaceData
-from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND
+from src.shared.models.decision_models import DECISION_PROMPT_KIND
 from tables.models.base_models import BaseGlobalNode
 from tables.models.graph_models import (
     ClassificationConditionGroup,
@@ -237,16 +237,16 @@ def _serialize_classification_decision_table_prompts(
 ) -> list[dict]:
     """Return the prompt entries of a ClassificationDecisionTableNode, ordered by key.
 
-    Shape (a System One entry; ``system_one_config`` is null once its config is deleted):
-      {"prompt_key", "kind": "system_one", "result_variable",
-       "system_one_config": {"name", "provider", "model_version"},
+    Shape (a decision model entry; ``decision_config`` is null once its config is deleted):
+      {"prompt_key", "kind": "decision", "result_variable",
+       "decision_config": {"name", "provider", "model_version"},
        "input_map": {...}, "questions": {...}}
     An LLM entry is {"prompt_key", "kind": "llm", "result_variable", "llm_config_id"}.
     """
     entries: list[dict] = []
     prompts = (
         ClassificationDecisionTablePrompt.objects.filter(cdt_node=node)
-        .select_related("system_one_config")
+        .select_related("decision_config")
         .order_by("prompt_key")
     )
     for prompt in prompts:
@@ -255,9 +255,9 @@ def _serialize_classification_decision_table_prompts(
             "kind": prompt.kind,
             "result_variable": prompt.result_variable,
         }
-        if prompt.kind == SYSTEM_ONE_PROMPT_KIND:
-            config = prompt.system_one_config
-            entry["system_one_config"] = (
+        if prompt.kind == DECISION_PROMPT_KIND:
+            config = prompt.decision_config
+            entry["decision_config"] = (
                 {
                     "name": config.custom_name,
                     "provider": config.provider,
