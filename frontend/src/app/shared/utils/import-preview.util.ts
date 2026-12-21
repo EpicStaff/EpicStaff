@@ -19,7 +19,6 @@ export type ImportFileData = Record<string, ImportFileEntity[]>;
  * entity under the name the import result will. Names composed from several fields are not mirrored.
  */
 const ENTITY_NAME_KEY: Record<string, string> = {
-    Agent: 'role',
     ElevenLabsRealtimeConfig: 'custom_name',
     EmbeddingConfig: 'custom_name',
     GeminiRealtimeConfig: 'custom_name',
@@ -32,8 +31,6 @@ const ENTITY_NAME_KEY: Record<string, string> = {
 
 const ENTITY_FILE_FIELDS: Record<string, string[]> = {
     Flow: ['description', 'time_to_live', 'persistent_variables'],
-    Project: ['description', 'process', 'memory', 'max_rpm', 'planning'],
-    Agent: ['goal', 'backstory', 'max_iter', 'memory', 'allow_delegation', 'allow_code_execution'],
     LLMModel: ['provider_name', 'predefined', 'is_custom', 'description'],
     LLMConfig: ['custom_name', 'temperature', 'max_tokens', 'timeout'],
     PythonCodeTool: ['description'],
@@ -48,6 +45,9 @@ const REALTIME_CONFIG_ENTITY_TYPES: ReadonlySet<string> = new Set([
     'GeminiRealtimeConfig',
     'OpenAIRealtimeConfig',
 ]);
+
+/** The legacy CrewAI-era top-level entity types. The server no longer imports them, so the preview never lists them. */
+const LEGACY_CREWAI_ENTITY_TYPES: ReadonlySet<string> = new Set(['Agent', 'Project', 'AgentTag', 'CrewTag']);
 
 export interface PreviewImportOptions {
     /** Voice is on (`ConfigService.isRealtimeEnabled`); without it the preview leaves the voice configs out. */
@@ -72,6 +72,7 @@ export function buildPreviewImportResult(fileData: ImportFileData, options: Prev
 
     for (const [entityType, entities] of Object.entries(fileData)) {
         if (SKIPPED_KEYS.has(entityType) || !Array.isArray(entities)) continue;
+        if (LEGACY_CREWAI_ENTITY_TYPES.has(entityType)) continue;
         if (!options.isRealtimeEnabled && REALTIME_CONFIG_ENTITY_TYPES.has(entityType)) continue;
 
         const nameKey = ENTITY_NAME_KEY[entityType] ?? 'name';

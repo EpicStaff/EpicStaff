@@ -73,3 +73,12 @@ class NodeType(StrEnum):
     KNOWLEDGE_NODE = "KnowledgeNode"
     AGENT_NODE = "AgentNode"
     TASK_NODE = "TaskNode"
+
+
+class ImportSkipReason(StrEnum):
+    """Why an import left a file's entry out; the `reason` of each `skipped` entry."""
+
+    # Its feature is switched off (the voice configs when realtime is off).
+    DISABLED = "disabled"
+    # No release reads this type any more (`constants.UNSUPPORTED_ENTITY_TYPES`).
+    UNSUPPORTED = "unsupported"

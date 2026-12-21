@@ -18,7 +18,7 @@ from tables.import_export.default_model_choices import resolve_default_model_cho
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
-from tables.import_export.preparation import leave_out_disabled_entities, prepare_import_data
+from tables.import_export.preparation import leave_out_skipped_entities, prepare_import_data
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.strategies.source_collection import remove_restored_graph_indexes
@@ -51,8 +51,8 @@ class ImportService:
         checks (CREATE on each new resource, and USE for trigger nodes) are skipped.
         `strategy_kwargs` reach every strategy's `import_entity` as keyword arguments.
 
-        Entries of a switched-off entity type are not created; the returned
-        IDMapper's `skipped` lists them.
+        Entries of an unsupported or switched-off entity type are not created; the
+        returned IDMapper's `skipped` lists them.
 
         Each main entity the file creates is recorded as a `created` user action by name
         (`updated` for one written over an existing row); dependencies it pulls in and
@@ -71,7 +71,7 @@ class ImportService:
         denied_resources = set()
         assert_no_top_level_node_lists(export_data)
         export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
-        export_data, id_mapper.skipped = leave_out_disabled_entities(export_data, self.registry)
+        export_data, id_mapper.skipped = leave_out_skipped_entities(export_data, self.registry)
         # A trigger node in the file is live once created, so the whole import needs
         # flows:USE; refused here, before the transaction opens, so nothing is written.
         if effective_permissions is not None and TriggerNodeInspector.has_any_in_export(

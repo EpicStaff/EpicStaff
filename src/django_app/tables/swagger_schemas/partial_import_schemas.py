@@ -21,7 +21,10 @@ PARTIAL_IMPORT_SWAGGER = {
             description=(
                 "`content`: the file's nodes and edges in the `GET /graphs/{id}/` shape, NOT written "
                 "to the flow (the client adds them and the flow save persists them). "
-                "`summary`: dependencies keyed by entity type."
+                "`summary`: dependencies keyed by entity type. "
+                "`skipped`: the file's entries left out, each `{entity_type, entity_id, name, "
+                "reason}`; `reason` is `unsupported` (a CrewAI-era entity or node) or "
+                "`disabled` (its feature is switched off)."
             )
         ),
         400: OpenApiResponse(

@@ -1,32 +1,12 @@
 export const HIDDEN_ENTITY_TYPES = new Set(['LLMModelTag']);
 
-export const ENTITY_TYPE_ORDER = [
-    'PythonCodeTool',
-    'MCPTool',
-    'Flow',
-    'Project',
-    'Agent',
-    'LLMModel',
-    'LLMConfig',
-    'SourceCollection',
-];
+export const ENTITY_TYPE_ORDER = ['PythonCodeTool', 'MCPTool', 'Flow', 'LLMModel', 'LLMConfig', 'SourceCollection'];
 
 export const ENTITY_DISPLAY_FIELDS: Record<string, { field: string; label: string }[]> = {
     Flow: [
         { field: 'description', label: 'Description' },
         { field: 'time_to_live', label: 'TTL (s)' },
         { field: 'persistent_variables', label: 'Persistent Vars' },
-    ],
-    Project: [
-        { field: 'description', label: 'Description' },
-        { field: 'process', label: 'Process' },
-        { field: 'memory', label: 'Memory' },
-        { field: 'max_rpm', label: 'Max RPM' },
-        { field: 'planning', label: 'Planning' },
-    ],
-    Agent: [
-        { field: 'goal', label: 'Goal' },
-        { field: 'backstory', label: 'Backstory' },
     ],
     LLMModel: [
         { field: 'provider_name', label: 'Provider' },
