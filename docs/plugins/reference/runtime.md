@@ -247,10 +247,11 @@ Two rules follow:
 
 The node caps the memory of all processes of the plugin's user together, and runs them at the CPU
 priority the plugin's limits give. Above the cap it stops every process of the plugin and restarts
-it. The cap counts the resident memory of those processes, and a plugin cannot keep memory outside
-that count: `memfd_create` and `memfd_secret` answer `ENOSYS`, and it cannot create files on the
-container's tmpfs mounts (`/tmp`, `/dev/shm`, `/run`). [Limits](limits.md) gives the details,
-including by how much the memory cap can be overshot.
+it. The cap counts the resident memory of those processes. A plugin cannot keep files in memory
+outside that count: `memfd_create` and `memfd_secret` answer `ENOSYS`, and it cannot create files
+on the container's tmpfs mounts (`/tmp`, `/dev/shm`, `/run`). Data a process wrote to a UNIX
+socket, a pipe or a network connection and that nothing has read yet is not counted.
+[Limits](limits.md) gives the details, including by how much the memory cap can be overshot.
 
 ## A development backend
 
