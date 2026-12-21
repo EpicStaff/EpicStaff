@@ -112,7 +112,7 @@
                             <div class="fallback-llm-field">
                                 <app-tooltip
                                     label="Fallback LLM (all prompts)"
-                                    tooltipText="Used when an LLM prompt's model call fails (rate limit, timeout, provider or auth error). Not used by System One entries, or by prompts whose own LLM is this one."
+                                    tooltipText="Used when an LLM prompt's model call fails (rate limit, timeout, provider or auth error). Not used by decision model entries, or by prompts whose own LLM is this one."
                                     [labelId]="fallbackLlmLabelId"
                                 />
                                 <app-llm-model-selector
@@ -468,8 +468,8 @@
                                     <app-button
                                         mod="small"
                                         leftIcon="plus"
-                                        (click)="addSystemOnePrompt()"
-                                        >System One</app-button
+                                        (click)="addDecisionModelPrompt()"
+                                        >Decision model</app-button
                                     >
                                 </div>
                             </div>
@@ -515,9 +515,9 @@
                                                         icon="play"
                                                         size="8px"
                                                     ></app-svg-icon>
-                                                    @if (prompt.kind === 'system_one') {
+                                                    @if (prompt.kind === 'decision') {
                                                         <app-status-badge
-                                                            label="S1"
+                                                            label="Decision"
                                                             tone="success"
                                                         />
                                                     }
@@ -580,8 +580,8 @@
                                                         </div>
                                                     </ng-template>
 
-                                                    @if (prompt.kind === 'system_one') {
-                                                        <app-cdt-system-one-entry
+                                                    @if (prompt.kind === 'decision') {
+                                                        <app-cdt-decision-model-entry
                                                             [prompt]="prompt"
                                                             [readOnly]="isReadOnly()"
                                                             (promptChange)="updatePromptFields(prompt.id, $event)"
@@ -592,7 +592,7 @@
                                                             >
                                                                 <ng-container *ngTemplateOutlet="promptName" />
                                                             </div>
-                                                        </app-cdt-system-one-entry>
+                                                        </app-cdt-decision-model-entry>
                                                     } @else {
                                                         <ng-container *ngTemplateOutlet="promptName" />
                                                         <div class="prompt-field">
@@ -766,9 +766,9 @@
                                             <span class="visually-hidden">Restore removes this prompt: </span>
                                             <div class="prompt-card-header">
                                                 <div class="prompt-card-title">
-                                                    @if (removed.isSystemOne) {
+                                                    @if (removed.isDecisionModel) {
                                                         <app-status-badge
-                                                            label="S1"
+                                                            label="Decision"
                                                             tone="success"
                                                         />
                                                     }

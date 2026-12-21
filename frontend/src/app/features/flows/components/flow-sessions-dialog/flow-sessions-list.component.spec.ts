@@ -100,7 +100,7 @@ describe('FlowSessionsListComponent', () => {
     }
 
     function clickDialogButton(selector: '.confirm-button' | '.cancel-button'): void {
-        confirmationDialog()!.querySelector<HTMLButtonElement>(selector)!.click();
+        confirmationDialog()!.querySelector<HTMLButtonElement>(`${selector} button`)!.click();
         fixture.detectChanges();
     }
 
@@ -112,7 +112,9 @@ describe('FlowSessionsListComponent', () => {
         http.expectNone((request) => request.url === '/api/sessions/bulk_delete/');
 
         clickDeleteSelected();
-        expect(confirmationDialog()!.querySelector('.dialog-title')!.textContent!.trim()).toContain('2 sessions');
+        expect(
+            confirmationDialog()!.querySelector('h1, h2, h3, h4, h5, h6, [role="heading"]')!.textContent!.trim()
+        ).toContain('2 sessions');
         http.expectNone((request) => request.url === '/api/sessions/bulk_delete/');
         clickDialogButton('.confirm-button');
 

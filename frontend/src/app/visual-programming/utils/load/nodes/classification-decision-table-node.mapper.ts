@@ -1,4 +1,4 @@
-import { NodeType, SystemOneQuestion, toSecretIds, toSecretNames } from '@shared/models';
+import { DecisionQuestion, NodeType, toSecretIds, toSecretNames } from '@shared/models';
 import { generateUuid } from '@shared/utils';
 
 import { storageGrantsFromDto } from '../../../core/helpers/storage-grants.util';
@@ -11,11 +11,11 @@ import { readCdtExplanations } from '../../cdt-explanations';
 import { mapNodeDtoMetadataToFlowNodeMetadata } from '../node-dto-metadata-to-flow-metadata.mapper';
 
 /** The server stores questions as jsonb, which loses key order. Sorting by name keeps the editor stable. */
-function sortQuestions(questions: Record<string, SystemOneQuestion>): Record<string, SystemOneQuestion> {
+function sortQuestions(questions: Record<string, DecisionQuestion>): Record<string, DecisionQuestion> {
     return Object.fromEntries(
         Object.entries(questions)
             .sort(([a], [b]) => a.localeCompare(b))
-            .map(([name, question]): [string, SystemOneQuestion] => [
+            .map(([name, question]): [string, DecisionQuestion] => [
                 name,
                 question.type === 'choice'
                     ? {
@@ -48,7 +48,7 @@ export function mapClassificationDecisionTableNodeToModel(
             variable_mappings: p.variable_mappings ?? {},
             output_schema_invalid: false,
             kind: p.kind ?? 'llm',
-            system_one_config: p.system_one_config ?? null,
+            decision_config: p.decision_config ?? null,
             questions: sortQuestions(p.questions ?? {}),
             input_map: p.input_map ?? {},
         };

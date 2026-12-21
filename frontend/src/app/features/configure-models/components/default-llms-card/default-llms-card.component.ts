@@ -16,7 +16,7 @@ import {
     LlmModelSelectorComponent,
     ModelConfigDialogComponent,
     ModelConfigDialogData,
-    ModelConfigKind,
+    ModelSelectorKind,
 } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, LlmConfigSelection, ModelTypes, ResourceCode } from '@shared/models';
@@ -25,7 +25,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { DefaultLlmsCard, DefaultLlmsCardConfigType } from '../../interfaces/default-llms-card.interface';
 
 /** The kind of config each card type picks from and creates; the model selector and the config dialog share it. */
-const MODEL_CONFIG_KINDS: Record<DefaultLlmsCardConfigType, ModelConfigKind> = {
+const MODEL_CONFIG_KINDS: Record<DefaultLlmsCardConfigType, ModelSelectorKind> = {
     [ModelTypes.LLM]: 'llm',
     [ModelTypes.EMBEDDING]: 'embedding',
 };
@@ -46,7 +46,7 @@ export class DefaultLlmsCardComponent {
 
     /** Names the card's select: the card title is its label. */
     protected readonly titleId = computed(() => `default-llms-card-title-${this.card().id}`);
-    protected readonly modelKind = computed<ModelConfigKind>(() => MODEL_CONFIG_KINDS[this.card().configType]);
+    protected readonly modelKind = computed<ModelSelectorKind>(() => MODEL_CONFIG_KINDS[this.card().configType]);
 
     protected readonly permissionService = inject(PermissionsService);
     private readonly dialog = inject(Dialog);

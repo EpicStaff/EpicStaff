@@ -25,6 +25,8 @@ export * from './copy-field';
 export * from './date-picker/date-picker.component';
 export * from './date-range-picker/date-range-picker.component';
 export * from './delete-button/delete-button.component';
+export * from './dialog-shell/dialog-shell.component';
+export * from './dialog-shell/dialog-shell.config';
 export * from './drag-drop-area/drag-drop-area.component';
 export * from './dual-slider/dual-slider.component';
 export * from './duplicate-button/duplicate-button.component';

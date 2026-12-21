@@ -87,7 +87,7 @@ def test_lists_the_placeholders_that_break_in_live_flows_of_every_org(acme, beta
     ClassificationDecisionTablePrompt.objects.create(
         cdt_node=classifier,
         prompt_key="fast",
-        kind=ClassificationDecisionTablePrompt.Kind.SYSTEM_ONE,
+        kind=ClassificationDecisionTablePrompt.Kind.DECISION,
         prompt_text="{x!r}",
     )
     deleted_classifier = ClassificationDecisionTableNode.objects.create(

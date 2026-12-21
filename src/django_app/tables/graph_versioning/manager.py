@@ -973,10 +973,10 @@ class GraphVersioningManager:
                 )
         return warnings
 
-    def _clean_system_one_config_refs(
+    def _clean_decision_config_refs(
         self, snapshot_nodes: list[dict], allowed_config_ids: set
     ) -> list[dict]:
-        """Null any CDT prompt's System One config that isn't in ``allowed_config_ids``
+        """Null any CDT prompt's decision model config that isn't in ``allowed_config_ids``
         (deleted or of another organization). The entry keeps its kind and questions; like
         an entry whose config was deleted, a run fails on it until a config is chosen."""
         warnings: list[dict] = []
@@ -985,18 +985,18 @@ class GraphVersioningManager:
             if node.get("node_type") != NodeType.CLASSIFICATION_DECISION_TABLE_NODE:
                 continue
             for prompt in node.get("prompt_configs") or []:
-                config_id = prompt.get("system_one_config")
+                config_id = prompt.get("decision_config")
                 if config_id is None or config_id in allowed_config_ids:
                     continue
-                prompt["system_one_config"] = None
+                prompt["decision_config"] = None
                 warnings.append(
                     {
-                        "type": "system_one_config_ref_cleared",
+                        "type": "decision_config_ref_cleared",
                         "node_name": node.get("node_name") or node.get("node_type"),
                         "node_id": node.get("id"),
                         "prompt_key": prompt.get("prompt_key"),
                         "missing_id": config_id,
-                        "reason": "System One config not found or not in org",
+                        "reason": "Decision model config not found or not in org",
                     }
                 )
 
@@ -1198,7 +1198,7 @@ class GraphVersioningManager:
             missing: Recorded dependency ids that no longer resolve, keyed by
                 ``EntityType.value``.
             available: Recorded dependency ids that still resolve for this
-                organization, keyed the same way. Venv and System One config references
+                organization, keyed the same way. Venv and decision model config references
                 are checked against this rather than against ``missing``, because a
                 snapshot can name one that its recorded dependencies never listed; such a
                 reference is cleared unless ``resolve_venv_availability`` (venvs only)
@@ -1229,9 +1229,9 @@ class GraphVersioningManager:
         )
 
         warnings.extend(
-            self._clean_system_one_config_refs(
+            self._clean_decision_config_refs(
                 filtered_snapshot["nodes"],
-                set(available.get(EntityType.SYSTEM_ONE_CONFIG.value, [])),
+                set(available.get(EntityType.DECISION_CONFIG.value, [])),
             )
         )
 

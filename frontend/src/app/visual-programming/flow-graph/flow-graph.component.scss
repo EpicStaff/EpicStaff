@@ -529,6 +529,18 @@
     right: calc(var(--node-panel-width) + 2rem);
 }
 
+.issues-panel-slot {
+    position: absolute;
+    top: calc(1.5rem + 38px);
+    right: 1rem;
+    max-height: calc(100% - 2.5rem - 38px);
+    z-index: 11;
+}
+
+.editor-wrapper.panel-open .issues-panel-slot {
+    right: calc(var(--node-panel-width) + 2rem);
+}
+
 .unused-nodes-bar-slot {
     position: absolute;
     bottom: 1rem;
@@ -687,6 +699,15 @@ app-nodes-search {
 
     &:is(:hover, :focus-visible) {
         color: var(--fog-200);
+    }
+}
+
+.issues-btn {
+    color: var(--success-color);
+    font-size: 1.25rem;
+
+    &.has-issues {
+        color: var(--color-error);
     }
 }
 

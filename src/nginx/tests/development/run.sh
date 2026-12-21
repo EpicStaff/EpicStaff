@@ -22,8 +22,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 compose_file=../../../docker-compose.yaml
+# The stack names its registry by THIRD_PARTY_IMAGE_REGISTRY; the lab pulls the same image from
+# Docker Hub.
 DEVELOPMENT_LAB_NGINX_IMAGE=$(awk '/^  epicstaff-nginx:$/ { in_service = 1; next }
-                                   in_service && /^    image:/ { print $2; exit }' "$compose_file")
+                                   in_service && /^    image:/ { sub(/^\$\{THIRD_PARTY_IMAGE_REGISTRY:\?\}\/library\//, "", $2); print $2; exit }' \
+                              "$compose_file")
 if [ -z "$DEVELOPMENT_LAB_NGINX_IMAGE" ]; then
   echo "ERROR: no image found for the epicstaff-nginx service in $compose_file" >&2
   exit 2

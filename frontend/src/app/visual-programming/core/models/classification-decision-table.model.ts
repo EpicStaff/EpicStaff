@@ -1,4 +1,4 @@
-import { SystemOnePromptKind, SystemOneQuestion } from '@shared/models';
+import { CdtPromptKind, DecisionQuestion } from '@shared/models';
 
 import { CdtSection } from './cdt-section.model';
 import { ConditionGroup } from './decision-table.model';
@@ -37,7 +37,7 @@ export interface ClassificationDecisionTableData {
      * when a session starts) instead of `default_llm_config`. Absent means off.
      */
     use_default_llm_config?: boolean;
-    /** The LLM config an LLM prompt retries on, once, when its model call fails with a provider error. System One entries never use it. */
+    /** The LLM config an LLM prompt retries on, once, when its model call fails with a provider error. Decision model entries never use it. */
     fallback_llm_config?: number | null;
     expression_errors_as_false?: boolean;
     prompts?: Record<string, PromptConfig>;
@@ -72,9 +72,9 @@ export interface PromptConfig {
     variable_mappings: Record<string, string>;
     output_schema_invalid?: boolean;
     /** Absent means `'llm'`. */
-    kind?: SystemOnePromptKind;
-    system_one_config?: number | null;
-    questions?: Record<string, SystemOneQuestion>;
+    kind?: CdtPromptKind;
+    decision_config?: number | null;
+    questions?: Record<string, DecisionQuestion>;
     input_map?: Record<string, string>;
 }
 

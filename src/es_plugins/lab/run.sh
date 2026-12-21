@@ -24,10 +24,12 @@ export ES_PLUGINS_LAB_RUN=$run_id ES_PLUGINS_LAB_NODE=$node ES_PLUGINS_LAB_DATAB
 
 python3 "$repository/scripts/envtool.py" --dev --env-file "$work/lab.env" > /dev/null
 # The shell's values win over the env file's: the node talks to the lab's control service.
-# A small disk cap, so the lab can write past it quickly.
+# A small disk cap, so the lab can write past it quickly, and a short transaction limit, so a
+# transaction the lab leaves open is ended within a couple of watchdog passes.
 export IMAGE_TAG=lab ES_PLUGINS_CPUS=2 ES_PLUGINS_MEMORY=2g PLUGINS_NODE_NAME=lab-node \
   PLUGINS_NODE_UID_RANGE=20000-20999 PLUGINS_INTERNAL_API_URL=http://control:8000/api/ \
-  ES_PLUGINS_DISK_MB_PER_PLUGIN=64 ES_PLUGINS_FILES_PER_PLUGIN=5000 PLUGINS_MAX_DB_CONNECTIONS=20
+  ES_PLUGINS_DISK_MB_PER_PLUGIN=64 ES_PLUGINS_FILES_PER_PLUGIN=5000 PLUGINS_MAX_DB_CONNECTIONS=20 \
+  ES_PLUGINS_DB_TRANSACTION_SECONDS=60
 PLUGINS_NODE_KEY="lab-$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
 random_password() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 PLUGINS_DB_SUPERUSER_PASSWORD=$(random_password)
@@ -384,7 +386,7 @@ sleep 15
 echo "# connection limits: each plugin UID's open connections and new ones a second"
 
 check "the entrypoint set the limits before the launcher started" \
-  sh -c "docker logs $node 2>&1 | grep -q 'plugins.node.connection_limits uids=20000-20999 database=20 proxy=64 tcp=512 new_per_second=200 bind=refused'"
+  sh -c "docker logs $node 2>&1 | grep -q 'plugins.node.connection_limits uids=20000-20999 database=20 proxy=64 tcp=512 new_per_second=200 plugin_ports=refused bind=refused'"
 # The agent's UID, from the node's own interpreter: opens `count` connections and holds them.
 as_agent_connect() { # host, port, count, then hold or churn
   docker exec --user 10000:10000 "$node" python -c "
@@ -537,8 +539,10 @@ echo "# reports and logs"
 
 reported=$(report | jq -r '[.agent_version, (.placements | length)] | map(tostring) | join(" ")')
 check "the node reports its agent version and all three placements ($reported)" test "$reported" = "0.1.0 3"
-check "plugin output reaches the node's log, prefixed with the plugin" \
-  sh -c "docker logs $node 2>&1 | grep -q '^\[probe-a\] '"
+check "plugin output reaches its own log file" \
+  docker exec --user 10000:10000 "$node" grep -q . /var/lib/es_plugins/logs/probe-a/current.log
+check "plugin output stays out of the node's log" \
+  sh -c "! docker logs $node 2>&1 | grep -q '^\[probe-a\] '"
 # Searched for with -F -f, so no secret is on a command line of its own.
 printf '%s\n' "$PLUGINS_NODE_KEY" "$PLUGINS_DB_ADMIN_PASSWORD" "$PLUGINS_DB_BACKUP_PASSWORD" > "$work/node-secrets"
 { cat "$work/node-secrets"; echo secret-token; } > "$work/all-secrets"

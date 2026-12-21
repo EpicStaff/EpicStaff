@@ -4,14 +4,18 @@
 The archive `epicstaff-<tag>.tar.gz` mirrors the repository layout under `epicstaff-<tag>/`, so
 `scripts/envtool.py` and the compose file run from it unchanged. It holds the given (stripped,
 digest-pinned) compose file, every file that compose file bind-mounts, the files envtool needs,
-and INSTALL.md. Only git-tracked files are packed, so nothing local (certificates, a generated
-`.env`) can leak into a release.
+INSTALL.md with the guides next to it, and `images.txt`, every image the compose file pulls (for
+copying them to a registry of the operator's own). Only git-tracked files are packed, so nothing
+local (certificates, a generated `.env`) can leak into a release.
 
 Usage: build_release_bundle.py <repo_root> <compose_file> <tag> <output_dir>
 """
 
 from __future__ import annotations
 
+import io
+import posixpath
+import re
 import subprocess
 import sys
 import tarfile
@@ -28,6 +32,14 @@ ENVTOOL_KIT = (
     "src/shared/envtools.py",
 )
 INSTALL_DOC = ".github/release-bundle/INSTALL.md"
+# Every tracked file here ships at the top of the bundle: INSTALL.md and the guides it links to.
+BUNDLE_DOCS_DIRECTORY = ".github/release-bundle"
+IMAGE_LIST = "images.txt"
+# The target of a Markdown link to a file: not a URL, not an anchor on the same page.
+RELATIVE_LINK_RE = re.compile(r"\]\((?![a-z][a-z0-9+.-]*:|#)([^)\s#]+)(?:#[^)\s]*)?\)")
+# The variables every image of the compose file starts with, so an operator can pull each one
+# from a registry of their own (INSTALL-NO-INTERNET.md); src/env.yaml holds their defaults.
+IMAGE_REGISTRY_VARIABLES = ("IMAGE_REGISTRY", "THIRD_PARTY_IMAGE_REGISTRY")
 # Compose resolves bind sources against the compose file's directory, which is src/ in the repo.
 COMPOSE_DIRECTORY = "src"
 
@@ -80,6 +92,68 @@ def collect_bind_sources(compose: dict) -> list[str]:
     return sorted(sources)
 
 
+def with_release_tag(path: str, tag: str) -> str:
+    """The image path with the release tag in front of its digest when it is pinned by digest
+    alone (the EpicStaff images), so a copy in an operator's registry can be tagged."""
+    name, separator, digest = path.partition("@")
+    if not separator or ":" in name.rpartition("/")[2]:
+        return path
+    return f"{name}:{tag}@{digest}"
+
+
+def image_list(compose: dict, tag: str) -> str:
+    """One line per image: its registry variable, its path under that registry (see
+    with_release_tag) and the services that run it, comma-separated.
+
+    Raises BundleError for an image without a registry variable in front: an operator could not
+    pull it from a registry of their own. Digests are not checked here: pin_image_digests.py
+    pins the EpicStaff images and check_image_pins.py the others.
+    """
+    services_by_image: dict[tuple[str, str], list[str]] = {}
+    for service_name, service in sorted((compose.get("services") or {}).items()):
+        image = (service or {}).get("image")
+        if image is None:
+            continue
+        for variable in IMAGE_REGISTRY_VARIABLES:
+            prefix = f"${{{variable}:?}}/"
+            if isinstance(image, str) and image.startswith(prefix):
+                path = image.removeprefix(prefix)
+                break
+        else:
+            expected = " or ".join(f"${{{variable}:?}}/" for variable in IMAGE_REGISTRY_VARIABLES)
+            raise BundleError(
+                f"{service_name}: image {image!r} does not start with {expected}, so it cannot be"
+                " pulled from an operator's own registry"
+            )
+        services_by_image.setdefault((variable, with_release_tag(path, tag)), []).append(
+            service_name
+        )
+    return "".join(
+        f"{variable} {path} {','.join(services)}\n"
+        for (variable, path), services in sorted(services_by_image.items())
+    )
+
+
+def check_bundle_doc_links(repo_root: Path, bundle_docs: list[str]) -> None:
+    """Raise BundleError when a shipped guide links to a file the bundle does not ship.
+
+    The guides ship only when git-tracked, so a guide that was never added would otherwise leave
+    a dead link in INSTALL.md and no error anywhere.
+    """
+    shipped = {PurePosixPath(path) for path in bundle_docs}
+    for path in bundle_docs:
+        if not path.endswith(".md"):
+            continue
+        text = (repo_root / path).read_text(encoding="utf-8")
+        for target in RELATIVE_LINK_RE.findall(text):
+            linked = PurePosixPath(posixpath.normpath(f"{PurePosixPath(path).parent}/{target}"))
+            if linked not in shipped:
+                raise BundleError(
+                    f"{path} links to {target}, which is not a git-tracked file in"
+                    f" {BUNDLE_DOCS_DIRECTORY}/ and would be missing from the bundle"
+                )
+
+
 def normalize_member(member: tarfile.TarInfo) -> tarfile.TarInfo:
     """Root ownership and fixed modes: a root `tar -x` keeps archive owners, so the CI runner's
     uid must not end up owning the files nginx and postgres run as root."""
@@ -103,6 +177,7 @@ def build_bundle(repo_root: Path, compose_file: Path, tag: str, output_dir: Path
     if not tag or "/" in tag or "\\" in tag or tag in (".", ".."):
         raise BundleError(f"invalid tag {tag!r}")
     compose = YAML(typ="safe").load(compose_file.read_text(encoding="utf-8"))
+    images = image_list(compose, tag).encode("utf-8")
 
     repository_paths = list(ENVTOOL_KIT)
     for source in collect_bind_sources(compose):
@@ -116,11 +191,20 @@ def build_bundle(repo_root: Path, compose_file: Path, tag: str, output_dir: Path
         if not tracked_files(repo_root, path):
             raise BundleError(f"{path} is not git-tracked")
 
+    bundle_docs = tracked_files(repo_root, BUNDLE_DOCS_DIRECTORY)
+    check_bundle_doc_links(repo_root, bundle_docs)
+
     top = f"epicstaff-{tag}"
     compose_path = f"{COMPOSE_DIRECTORY}/docker-compose.yaml"
     archive_path = output_dir / f"{top}.tar.gz"
     with tarfile.open(archive_path, "w:gz") as archive:
-        archive.add(repo_root / INSTALL_DOC, arcname=f"{top}/INSTALL.md", filter=normalize_member)
+        for path in bundle_docs:
+            name = PurePosixPath(path).relative_to(BUNDLE_DOCS_DIRECTORY)
+            archive.add(repo_root / path, arcname=f"{top}/{name}", filter=normalize_member)
+        image_list_member = normalize_member(tarfile.TarInfo(f"{top}/{IMAGE_LIST}"))
+        image_list_member.size = len(images)
+        image_list_member.mtime = int(compose_file.stat().st_mtime)
+        archive.addfile(image_list_member, io.BytesIO(images))
         archive.add(compose_file, arcname=f"{top}/{compose_path}", filter=normalize_member)
         for path in sorted(set(repository_paths) - {compose_path}):
             archive.add(

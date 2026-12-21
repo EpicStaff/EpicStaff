@@ -18,6 +18,7 @@ from ai_models.serializers.model_policy_serializers import (
     OrganizationModelPolicyResponseSerializer,
     OrganizationModelPolicyUpdateRequestSerializer,
 )
+from ai_models.services.model_access import LIST_FIELD
 from ai_models.services.model_policy_service import OrganizationModelPolicyService
 
 _DENIED_403_RESPONSE = OpenApiResponse(
@@ -52,9 +53,10 @@ class OrganizationModelPolicyAdminViewSet(CrossOrgAdminViewSet):
     @extend_schema(
         summary="Get an organization's allowed models (ORGANIZATIONS.READ or superadmin)",
         description=(
-            "The enabled list of each kind and the custom-models switch. A null list allows "
-            "every catalog model of its kind, an empty one allows none. An organization that "
-            "never changed its policy returns nulls, `true` and null `updated_at` / "
+            "The enabled list of each kind, the custom-models switch and the switch for System "
+            "One configs that link an LLM config. A null list allows every catalog model of "
+            "its kind, an empty one allows none. An organization that never changed its policy "
+            "returns null lists, both switches `true` and null `updated_at` / "
             "`updated_by`. `catalog_counts` is how many models the catalog holds per kind, "
             "deprecated ones included, as `models/` lists them."
         ),
@@ -125,9 +127,7 @@ class OrganizationModelPolicyAdminViewSet(CrossOrgAdminViewSet):
             "provider with no model is left out."
         ),
         parameters=[
-            OpenApiParameter(
-                "kind", str, enum=[str(ModelKind.LLM), str(ModelKind.EMBEDDING)], required=True
-            ),
+            OpenApiParameter("kind", str, enum=[str(kind) for kind in LIST_FIELD], required=True),
         ],
         responses={
             200: ModelPolicyProviderModelsSerializer(many=True),

@@ -162,7 +162,7 @@ export interface GraphVersionUpdateRequest {
  * - `secret_in_recycle_bin`: `field` (as above); the secret is linked, but it is in the recycle bin.
  * - `venv_ref_cleared`: `field` (`python_code`, `pre_python_code` or `post_python_code`) and `missing_id` (the
  *   venv); the venv is not available in this organization, so a restore leaves that code without one.
- * - `system_one_config_ref_cleared`: `prompt_key` (the System One entry of the Classification Decision Table) and
+ * - `decision_config_ref_cleared`: `prompt_key` (the decision model entry of the Classification Decision Table) and
  *   `missing_id` (the config); the config is not available in this organization, so a restore leaves that entry
  *   without one.
  * - `storage_grant_capped`: `field` (`python_code`, `pre_python_code` or `post_python_code`), `dropped_grants` (the
@@ -180,7 +180,7 @@ export interface RestoreWarning {
         | 'secret_in_recycle_bin'
         | 'key_value_table_unbound'
         | 'venv_ref_cleared'
-        | 'system_one_config_ref_cleared'
+        | 'decision_config_ref_cleared'
         | 'storage_grant_capped'
         | string;
     node_name?: string;
@@ -196,9 +196,9 @@ export interface RestoreWarning {
      * (`python_code`, `telegram_bot_api_key_secret`; `secret_declaration_dropped`, `secret_in_recycle_bin`).
      */
     field?: string;
-    /** The key of the Classification Decision Table prompt the warning is about (`system_one_config_ref_cleared`). */
+    /** The key of the Classification Decision Table prompt the warning is about (`decision_config_ref_cleared`). */
     prompt_key?: string;
-    /** Id of the missing entity (agent, trigger, subflow, surface, tool, venv, System One config). */
+    /** Id of the missing entity (agent, trigger, subflow, surface, tool, venv, decision model config). */
     missing_id?: number;
     /** Id of the missing node a decision-table route pointed at (`decision_table_ref_cleared`). */
     missing_node_id?: number;

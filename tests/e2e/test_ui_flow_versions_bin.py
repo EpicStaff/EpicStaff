@@ -130,7 +130,7 @@ def test_version_of_binned_flow_comes_back_as_new_flow(editor_page: Page, user_c
     version_row = open_recycle_bin_row(page, FLOW_VERSIONS_BIN_PATH, restored_name)
     version_row.get_by_test_id("recycle-bin-restore-button").locator("button").click()
     # Its flow is in the bin: the restore asks first, as it makes a new flow.
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(recycle_bin_row(page, restored_name)).to_have_count(0)
     [created_flow] = live_flows_named(user_client, f"{flow_name} from ")
     assert created_flow["name"] == new_flow_name(flow_name, restored_name)
@@ -165,7 +165,7 @@ def test_versions_of_one_binned_flow_restored_together_share_one_new_flow(
         tick_row(page, version_name)
     page.get_by_test_id("recycle-bin-restore-selected-button").locator("button").click()
     # One warning for the whole selection; a second one would leave a row behind.
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(recycle_bin_row(page, older_name)).to_have_count(0)
     expect(recycle_bin_row(page, newer_name)).to_have_count(0)
     expect(page.get_by_test_id("confirm-dialog")).to_have_count(0)

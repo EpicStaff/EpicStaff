@@ -12,9 +12,10 @@ code -- is confined.
 
 Invoked by file path, not as a module: the launch step spawns
 `python <this file> <status-fd> <plan-json> <venv-python> <code-path>`, which puts
-this file's directory first on ``sys.path`` so its ``landlock``/``seccomp`` siblings
-import without the package being reachable. That keeps the sandbox source off the
-child's import path entirely.
+this file's directory first on ``sys.path`` so its ``seccomp`` sibling imports without
+the package being reachable. The Landlock binding is shared with the manager's source
+builds and lives in ``common/``, so the sandbox's root is added after it. Neither
+reaches the job's code: ``execv`` starts a fresh interpreter with its own path.
 
 argv: [launcher.py, <status-fd>, <plan-json>, <venv-python>, <code-path>]
 
@@ -58,9 +59,14 @@ It rides on the jail's ruleset, so it has no effect when `jail` is null.
 import json
 import os
 import sys
+from pathlib import Path
 
-import landlock
+# The sandbox's root, which holds common/: run by path, only this file's own
+# directory is on sys.path.
+sys.path.insert(1, str(Path(__file__).resolve().parents[3]))
+
 import seccomp
+from common import landlock
 
 
 def main() -> None:

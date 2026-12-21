@@ -1,6 +1,8 @@
 import asyncio
-import io
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 from src.shared.models.plugin_nodes import MAX_LOG_LINE_LENGTH, MAX_LOG_TAIL_LINES
 
@@ -26,12 +28,9 @@ class StoppedClock:
 
 
 def collector_in(tmp_path, clock=None, **log_file_options):
-    echo = io.StringIO()
     options = {"clock": clock} if clock else {}
-    collector = LogCollector(
-        "weather", RotatingLogFile(tmp_path / "logs", **log_file_options), echo, **options
-    )
-    return collector, echo
+    log_file = RotatingLogFile(tmp_path / "logs", **log_file_options)
+    return LogCollector(log_file, **options)
 
 
 async def feed(collector: LogCollector, data: bytes) -> None:
@@ -47,8 +46,8 @@ async def feed(collector: LogCollector, data: bytes) -> None:
     await writing
 
 
-async def test_each_line_goes_to_the_file_the_agents_stdout_and_the_tail(tmp_path):
-    collector, echo = collector_in(tmp_path)
+async def test_each_line_goes_to_the_plugins_log_file_and_the_tail(tmp_path):
+    collector = collector_in(tmp_path)
 
     await feed(collector, b"INFO: started\r\nGET /api/ping 200\nno newline at the end")
     collector.close()
@@ -56,16 +55,11 @@ async def test_each_line_goes_to_the_file_the_agents_stdout_and_the_tail(tmp_pat
     assert (tmp_path / "logs" / "current.log").read_bytes() == (
         b"INFO: started\nGET /api/ping 200\nno newline at the end\n"
     )
-    assert echo.getvalue().splitlines() == [
-        "[weather] INFO: started",
-        "[weather] GET /api/ping 200",
-        "[weather] no newline at the end",
-    ]
     assert collector.tail == ["INFO: started", "GET /api/ping 200", "no newline at the end"]
 
 
 async def test_the_tail_keeps_the_last_200_lines_of_at_most_1000_characters(tmp_path):
-    collector, _ = collector_in(tmp_path)
+    collector = collector_in(tmp_path)
     lines = [f"line {number}" for number in range(MAX_LOG_TAIL_LINES + 50)]
 
     await feed(collector, ("\n".join(lines) + "\n" + "x" * 5000 + "\n").encode())
@@ -76,7 +70,7 @@ async def test_the_tail_keeps_the_last_200_lines_of_at_most_1000_characters(tmp_
 
 
 async def test_the_tail_drops_nul_which_the_report_cannot_store(tmp_path):
-    collector, _ = collector_in(tmp_path)
+    collector = collector_in(tmp_path)
 
     await feed(collector, b"a\x00b\n")
     collector.close()
@@ -86,7 +80,7 @@ async def test_the_tail_drops_nul_which_the_report_cannot_store(tmp_path):
 
 
 async def test_the_tail_survives_a_restart_of_the_process(tmp_path):
-    collector, _ = collector_in(tmp_path)
+    collector = collector_in(tmp_path)
 
     await feed(collector, b"first run crashed\n")
     await feed(collector, b"second run\n")
@@ -95,7 +89,7 @@ async def test_the_tail_survives_a_restart_of_the_process(tmp_path):
 
 
 async def test_an_endless_line_is_cut_into_pieces(tmp_path):
-    collector, _ = collector_in(tmp_path)
+    collector = collector_in(tmp_path)
 
     await feed(collector, b"y" * (MAX_LINE_BYTES * 2 + 10))
 
@@ -119,7 +113,7 @@ async def test_lines_over_the_rate_budget_are_dropped_and_counted_in_the_next_ac
     tmp_path,
 ):
     clock = StoppedClock()
-    collector, echo = collector_in(tmp_path, clock=clock)
+    collector = collector_in(tmp_path, clock=clock)
     flood = [f"flood {number}" for number in range(MAX_LINES_PER_SECOND + 300)]
 
     await feed(collector, ("\n".join(flood) + "\n").encode())
@@ -133,10 +127,6 @@ async def test_lines_over_the_rate_budget_are_dropped_and_counted_in_the_next_ac
         "[es_plugins] dropped 300 line(s) over the log rate limit",
         "after the second",
     ]
-    assert echo.getvalue().splitlines()[-2:] == [
-        "[weather] [es_plugins] dropped 300 line(s) over the log rate limit",
-        "[weather] after the second",
-    ]
     assert collector.tail[-2:] == [
         "[es_plugins] dropped 300 line(s) over the log rate limit",
         "after the second",
@@ -147,7 +137,7 @@ async def test_the_byte_budget_drops_output_even_in_few_lines_and_the_count_is_w
     tmp_path,
 ):
     clock = StoppedClock()
-    collector, _ = collector_in(tmp_path, clock=clock)
+    collector = collector_in(tmp_path, clock=clock)
     piece = b"z" * MAX_LINE_BYTES
     pieces_per_second = MAX_BYTES_PER_SECOND // MAX_LINE_BYTES
 
@@ -164,7 +154,7 @@ async def test_the_byte_budget_drops_output_even_in_few_lines_and_the_count_is_w
 
 async def test_a_flood_of_empty_lines_is_counted_in_bulk_once_the_budget_is_spent(tmp_path):
     clock = StoppedClock()
-    collector, _ = collector_in(tmp_path, clock=clock)
+    collector = collector_in(tmp_path, clock=clock)
     newlines = 40 * MAX_LINE_BYTES
 
     await feed(collector, b"\n" * newlines)
@@ -180,7 +170,7 @@ async def test_a_flood_of_empty_lines_is_counted_in_bulk_once_the_budget_is_spen
 
 async def test_once_a_line_is_over_the_budget_the_rest_of_the_second_is_dropped(tmp_path):
     clock = StoppedClock()
-    collector, _ = collector_in(tmp_path, clock=clock)
+    collector = collector_in(tmp_path, clock=clock)
     piece = b"z" * MAX_LINE_BYTES
     pieces_per_second = MAX_BYTES_PER_SECOND // MAX_LINE_BYTES
 
@@ -195,3 +185,54 @@ async def test_once_a_line_is_over_the_budget_the_rest_of_the_second_is_dropped(
         b"next second",
         b"",
     ]
+
+
+# The node process, cut down to what matters here: it logs a warning, then one plugin writes at
+# the full rate budget for a minute (the clock is stopped, so the minute takes no real time).
+NODE_WITH_A_LOUD_PLUGIN = """
+import asyncio, sys
+from pathlib import Path
+from loguru import logger
+from es_plugins.logging_setup import configure_logging
+from es_plugins.logs.log_collector import (
+    MAX_BYTES_PER_SECOND, MAX_LINES_PER_SECOND, LogCollector, RotatingLogFile,
+)
+from tests.test_log_collector import StoppedClock, feed
+
+async def main():
+    configure_logging("agent")
+    logger.warning("watchdog stopped plugin 'other': over its memory limit")
+    clock = StoppedClock()
+    collector = LogCollector(RotatingLogFile(Path(sys.argv[1])), clock=clock)
+    line_bytes = MAX_BYTES_PER_SECOND // MAX_LINES_PER_SECOND - 1
+    for second in range(60):
+        lines = [
+            f"second {second:02d} line {number:03d} ".encode().ljust(line_bytes, b".")
+            for number in range(MAX_LINES_PER_SECOND)
+        ]
+        await feed(collector, b"\\n".join(lines) + b"\\n")
+        clock.now += 1.0
+    collector.close()
+
+asyncio.run(main())
+"""
+
+
+def test_a_plugin_at_full_rate_for_a_minute_leaves_the_node_warning_in_its_log(tmp_path):
+    # The node's own log is its stdout, which Docker keeps in a size-bounded ring: every plugin
+    # byte written there pushes older node lines out. So no plugin byte may reach it. A child
+    # process, because its stdout is a real pipe; pytest replaces this process's stdout.
+    node = subprocess.run(
+        [sys.executable, "-c", NODE_WITH_A_LOUD_PLUGIN, str(tmp_path / "logs")],
+        cwd=Path(__file__).resolve().parent.parent,
+        capture_output=True,
+        check=True,
+        timeout=300,
+    )
+
+    node_log = node.stdout.splitlines()
+    assert len(node_log) == 1
+    assert b"| WARNING  | agent | watchdog stopped plugin 'other'" in node_log[0]
+    plugin_log = (tmp_path / "logs" / "current.log").read_bytes().splitlines()
+    assert plugin_log[-1].startswith(b"second 59 line 499 ")
+    assert all(b"dropped" not in line for line in plugin_log)

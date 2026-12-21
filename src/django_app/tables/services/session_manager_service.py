@@ -1,8 +1,10 @@
 from collections.abc import Callable
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from agents.models import AgentDefinition
 from agents.services.node_surface_service import NodeSurfaceService
+from ai_models.services.decision_config_review import DecisionConfigReviewService
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from django.db import transaction
 from django.db.models import Prefetch
@@ -10,6 +12,8 @@ from django.utils import timezone
 from rbac.access.principals import is_pinned_org_principal
 from rbac.governance.organization_retention import effective_retention_days_for_org
 from rbac.identity.api_keys.principals import SystemServicePrincipal
+from rest_framework import status
+from rest_framework.exceptions import APIException
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.models import (
     AgentNodeData,
@@ -29,6 +33,7 @@ from tables.exceptions import (
     SubflowEntryPointException,
     SubGraphValidationError,
 )
+from tables.import_export.utils import flatten_error_detail
 from tables.models import (
     AudioTranscriptionNode,
     Edge,
@@ -69,6 +74,7 @@ from tables.services.outdated_knowledge_warning_service import (
 from tables.services.persistent_variables_service import PersistentVariablesService
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import (
+    RunAdmission,
     RunAdmissionRefusedError,
     RunKind,
     RunSubject,
@@ -100,6 +106,11 @@ from utils.graph_utils import (
 )
 from utils.logger import logger
 from utils.singleton_meta import SingletonMeta
+
+if TYPE_CHECKING:
+    from storage_credentials.services.session_credential_service import (
+        SessionStorageCredentials,
+    )
 
 
 class SessionManagerService(metaclass=SingletonMeta):
@@ -280,6 +291,31 @@ class SessionManagerService(metaclass=SingletonMeta):
             token_budget=token_budget,
         )
 
+    def run_refusal(self, graph: Graph) -> str | None:
+        """What a manual run of `graph` would be refused with now; None when it would start.
+
+        Goes through the checks of `run_session` without creating or publishing a session.
+        """
+        try:
+            assert_run_admitted(RunSubject(RunKind.FLOW, graph.pk, graph.org_id))
+            violations = secret_declaration_validator.violations(graph_id=graph.pk)
+            if violations:
+                raise UndeclaredSecretError(
+                    " ".join(violation.describe() for violation in violations)
+                )
+            self.subgraph_validator.validate(graph)
+            self._build_graph_data(
+                graph,
+                {},
+                start_node=StartNode.objects.filter(graph_id=graph.pk).first(),
+                default_model_resolver=self._default_model_resolver(graph.org_id),
+            )
+        except APIException as error:
+            if status.is_server_error(error.status_code):
+                raise
+            return flatten_error_detail(error.detail)
+        return None
+
     def _stop_refused_session(self, session: Session, refusal: RunAdmissionRefusedError) -> None:
         """End a session that run admission refused after it was created.
 
@@ -333,7 +369,10 @@ class SessionManagerService(metaclass=SingletonMeta):
         principal_fields: dict | None = None,
         on_session_created: Callable[[Session], None] | None = None,
     ) -> int:
-        """Create a session and publish it to crew.
+        """Create a session and publish it to crew once the current transaction commits.
+
+        Inside a transaction, crew hears of the session only after it commits, and never
+        if it rolls back; outside one, the publish runs before this returns.
 
         `callback_url` / `callback_secret`: delivered on the terminal status by the
         callback sender; validated by the caller.
@@ -351,8 +390,10 @@ class SessionManagerService(metaclass=SingletonMeta):
 
         Raises:
             RunAdmissionRefusedError: The run is refused. Before the session is created,
-                nothing is written; refused again just before the publish, the session
-                is stopped and nothing is published.
+                nothing is written; refused again once it is built, the session is
+                stopped and nothing is published. Refused at the publish after the
+                caller's transaction committed, the session is stopped and nothing is
+                raised.
         """
         variables = self._get_actual_variables(variables)
         # Keys only: values hold user input and base64-encoded uploads, and the log
@@ -420,18 +461,72 @@ class SessionManagerService(metaclass=SingletonMeta):
                 org=graph.org,
             )
 
-            # Again just before crew hears of the session: a suspension that committed
-            # while it was being built must not reach crew.
+            # Checked here, in the caller's flow, so a refusal still reaches the caller
+            # as an exception; checked again by the publish itself.
             assert_still_admitted(admission)
+        except RunAdmissionRefusedError as refusal:
+            self._stop_refused_session(session=session, refusal=refusal)
+            raise
+        except Exception as e:
+            msg = f"Error occured running a session: {e}"
+            logger.exception(msg)
+            self._mark_session_error(session=session, reason=msg)
+            raise
+
+        # Crew looks the session row up as soon as it hears of it, so it must not hear
+        # before the caller's transaction (the schedule trigger's) commits, nor ever if it
+        # rolls back. Outside a transaction this runs at once. Raising from it reaches
+        # only a caller that is not in a transaction (an API view): inside one, the
+        # caller has already committed, so Django logs the error and runs the other
+        # commit hooks instead.
+        transaction.on_commit(
+            lambda: self._publish_session(
+                session=session,
+                admission=admission,
+                session_data=session_data,
+                storage_accounts=storage_accounts,
+                graph=graph,
+                run_warnings=run_vars.warnings,
+            ),
+            robust=transaction.get_connection().in_atomic_block,
+        )
+        return session.pk
+
+    def _publish_session(
+        self,
+        *,
+        session: Session,
+        admission: RunAdmission,
+        session_data: SessionData,
+        storage_accounts: "SessionStorageCredentials",
+        graph: Graph,
+        run_warnings: list,
+    ) -> None:
+        """Hand a committed session to crew, then save its warnings.
+
+        A refusal here is not raised: the transaction that created the session has
+        committed, so the session is stopped and nothing is published.
+
+        Raises:
+            Exception: Publishing failed; the session is marked ERROR first.
+        """
+        # Again just before crew hears of the session: a suspension that committed
+        # while it was being built (or while the caller's transaction was open) must
+        # not reach crew.
+        try:
+            assert_still_admitted(admission)
+        except RunAdmissionRefusedError as refusal:
+            logger.warning("Session {} refused before its publish: {}", session.pk, refusal)
+            self._stop_refused_session(session=session, refusal=refusal)
+            return
+
+        try:
             received_n = self.redis_service.publish_session_data(
                 session_data=session_data,
                 org_id=graph.org_id,
                 storage_credentials=storage_accounts.default,
                 storage_credentials_by_grant=storage_accounts.by_grant,
             )
-        except RunAdmissionRefusedError as refusal:
-            self._stop_refused_session(session=session, refusal=refusal)
-            raise
         except Exception as e:
             msg = f"Error occured running a session: {e}"
             logger.exception(msg)
@@ -450,30 +545,28 @@ class SessionManagerService(metaclass=SingletonMeta):
             self._mark_session_error(
                 session=session, reason="No crew instance received the session."
             )
-        logger.info("Session data published in Redis for session ID: {}.", session.pk)
-
-        if session.status == Session.SessionStatus.ERROR:
-            # Publish was not received; the status handler will never see this session end.
+            # The status handler will never see this session end.
             try:
                 SessionCallbackService().enqueue(
                     session_id=session.pk, status=Session.SessionStatus.ERROR, token_usage={}
                 )
             except Exception as exc:  # a callback failure must never mask the session error
                 logger.error("Session {} callback enqueue failed: {}", session.pk, exc)
+        logger.info("Session data published in Redis for session ID: {}.", session.pk)
 
         self._save_warnings(
             session=session,
             graph=graph,
             subflow_ids=[subflow.id for subflow in session_data.unique_subgraph_list],
-            run_warnings=run_vars.warnings,
+            run_warnings=run_warnings,
         )
-        return session.pk
 
     def _save_warnings(
         self, *, session: Session, graph: Graph, subflow_ids: list[int], run_warnings: list
     ) -> None:
         # Best effort: the session is already published, so a failure here must not reach
-        # the caller, and each step is isolated so a failing one drops only its own warnings.
+        # the caller (or fail the commit hook this runs in), and each step is isolated so a
+        # failing one drops only its own warnings.
         # The run's own warnings come as they are; each knowledge warning is a dict with a
         # `type` and the human-readable `reason` the UI shows.
         warnings: list[str | KnowledgeSearchConfigWarning | KnowledgeRagWarning] = list(
@@ -520,8 +613,8 @@ class SessionManagerService(metaclass=SingletonMeta):
     def _run_warning_step[T](session: Session, step: str, run: Callable[[], T]) -> T | None:
         """Run one step of saving a session's warnings; on failure log it and return None.
 
-        The savepoint keeps a failed query from aborting a transaction run_session runs
-        inside (the schedule trigger's), which would roll back the live session's row.
+        Each step runs in its own atomic block, so a failed query cannot abort a
+        transaction this runs inside or break the steps after it.
         """
         try:
             with transaction.atomic():
@@ -584,6 +677,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         visiting_graph_ids: set[int] | None = None,
         subflow_node: SubGraphNode | None = None,
         default_model_resolver: OrgDefaultModelResolver,
+        decision_config_review: DecisionConfigReviewService | None = None,
     ) -> GraphData:
         """Recursively build GraphData for a graph to handle subgraphs
 
@@ -601,7 +695,11 @@ class SessionManagerService(metaclass=SingletonMeta):
                 defaults. Agents and Classification Decision Tables that use the
                 organization default resolve their LLM from it; it reads the defaults only
                 when one of them does.
+            decision_config_review: The session's check of decision model configs, handed to the
+                subflows so that each organization's limit is read once; None for the
+                flow that was run, which creates it.
         """
+        decision_config_review = decision_config_review or DecisionConfigReviewService()
         if visiting_graph_ids is None:
             visiting_graph_ids = set()
 
@@ -668,7 +766,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                     "prompt_configs",
                     queryset=ClassificationDecisionTablePrompt.objects.select_related(
                         "llm_config__model__llm_provider",
-                        "system_one_config__llm_config__model__llm_provider",
+                        "decision_config__api_key_secret",
+                        "decision_config__llm_config__model__llm_provider",
                     ),
                 ),
                 secret_names_prefetch("pre_python_code__secrets"),
@@ -957,6 +1056,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                         if subgraph.org_id == graph.org_id
                         else self._default_model_resolver(subgraph.org_id)
                     ),
+                    decision_config_review=decision_config_review,
                 )
                 # Not None here: _build_graph_data raises GraphEntryPointException without one.
                 variables = self._get_actual_variables(subgraph_start_node.variables or {})
@@ -983,6 +1083,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                     org_id=org_id,
                     attached_storage_paths=attached_storage_paths,
                     default_model_resolver=default_model_resolver,
+                    decision_config_review=decision_config_review,
                 )
             )
 

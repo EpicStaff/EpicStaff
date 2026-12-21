@@ -180,12 +180,12 @@ describe(
                 await clickContinue(ROW.approve);
                 expect(dialog()).not.toBeNull();
                 expect(continueBox(ROW.approve).checked).toBe(false);
-                await pressInDialog('.cancel-button');
+                await pressInDialog('.cancel-button button');
                 expect(dialog()).toBeNull();
                 expect(enableRequests).toEqual([]);
 
                 await clickContinue(ROW.approve);
-                await pressInDialog('.confirm-button');
+                await pressInDialog('.confirm-button button');
 
                 expect(enableRequests).toHaveLength(1);
                 const [request] = enableRequests;
@@ -208,7 +208,7 @@ describe(
                 await render();
 
                 await clickContinue(ROW.approve);
-                await pressInDialog('.close-button');
+                await pressInDialog('[data-test="dialog-shell-close-button"] button');
 
                 expect(dialog()).toBeNull();
                 expect(continueBox(ROW.approve).checked).toBe(false);
@@ -221,7 +221,7 @@ describe(
                 await clickContinue(ROW.approve);
                 fixture.componentRef.setInput('conditionGroups', rows());
                 await settle();
-                await pressInDialog('.confirm-button');
+                await pressInDialog('.confirm-button button');
 
                 expect(enableRequests).toEqual([]);
             });

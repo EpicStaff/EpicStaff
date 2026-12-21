@@ -107,7 +107,7 @@ import { formatLlmFallback } from '../../helper_functions/llm-fallback';
                                 class="message-toggle"
                                 [attr.aria-expanded]="isMessageExpanded"
                             >
-                                {{ isSystemOne() ? 'System One' : 'LLM Classification' }}
+                                {{ isDecisionModel() ? 'Decision model' : 'LLM Classification' }}
                             </button>
                         </h3>
                         <span class="badge prompt-badge">{{ getPromptData()?.prompt_id }}</span>
@@ -139,7 +139,7 @@ import { formatLlmFallback } from '../../helper_functions/llm-fallback';
                                     [icon]="isPromptExpanded ? 'caret-down-filled' : 'caret-right-filled'"
                                     size="1.1rem"
                                 />
-                                {{ isSystemOne() ? 'State sent' : 'Prompt' }}
+                                {{ isDecisionModel() ? 'State sent' : 'Prompt' }}
                             </button>
                             <div
                                 class="collapsible-content grid-collapsible"
@@ -553,7 +553,7 @@ export class ClassificationDtMessageComponent {
         return null;
     }
 
-    isSystemOne(): boolean {
+    isDecisionModel(): boolean {
         return !!this.getPromptData()?.provider;
     }
 

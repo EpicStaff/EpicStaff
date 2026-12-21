@@ -122,21 +122,9 @@ python main.py --debug
 ---
 
 ### 🔹 4. Sandbox
-```powershell
-cd src/sandbox
-uv sync --frozen --all-groups
-.venv\Scripts\activate
-```
-
-Fix dependency path in `src/sandbox/dynamic_venv_executor_chain.py`:
-```python
-predefined_libraries = {"../../shared/dotdict"}
-```
-
-Run:
-```powershell
-python main.py --debug
-```
+The sandbox (`sandbox_new` and `sandbox_worker`, from `src/sandbox_new`) runs only in Docker:
+the worker confines user code with Linux kernel features (Landlock, seccomp), which a Windows
+host does not have. Keep both containers running from section 5, Start Infrastructure (Docker).
 
 ---
 

@@ -55,7 +55,7 @@ def test_custom_tool_is_created_and_deleted(editor_page: Page, superadmin_client
 
     tool_card(page, tool_name).get_by_test_id("tool-card-menu-button").click()
     page.get_by_test_id("tool-card-menu-delete").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(tool_card(page, tool_name)).to_have_count(0)
     superadmin_client.get(f"/api/python-code-tool/{tool['id']}/", expect=404)
 
@@ -127,6 +127,6 @@ def test_custom_tool_code_is_typed_and_edited(editor_page: Page, superadmin_clie
     expect(dialog).to_have_count(0)
     tool_card(page, tool_name).get_by_test_id("tool-card-menu-button").click()
     page.get_by_test_id("tool-card-menu-delete").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(tool_card(page, tool_name)).to_have_count(0)
     superadmin_client.get(f"/api/python-code-tool/{tool['id']}/", expect=404)

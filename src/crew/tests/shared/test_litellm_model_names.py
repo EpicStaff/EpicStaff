@@ -154,7 +154,7 @@ def test_model_capability(monkeypatch, model, expected):
 def test_refuses_sampling_follows_litellm_whatever_its_global_drop_params(
     monkeypatch, model, expected, global_drop_params
 ):
-    # The agent service and System One set litellm.drop_params process-wide.
+    # The agent service and decision models set litellm.drop_params process-wide.
     monkeypatch.setattr(litellm, "drop_params", global_drop_params)
     litellm_refuses_sampling.cache_clear()
 

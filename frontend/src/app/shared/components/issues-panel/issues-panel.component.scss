@@ -53,6 +53,12 @@
         display: block;
     }
 
+    &__empty {
+        padding: 20px 16px;
+        color: var(--color-text-secondary);
+        font-size: var(--text-body-size);
+    }
+
     // The whole card is the click target when the issue has a path; otherwise it is a plain row.
     &__card {
         display: grid;

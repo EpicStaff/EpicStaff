@@ -53,7 +53,6 @@ export class DashboardSessionsTabComponent {
         params: () => ({
             filters: this.filters(),
             runType: this.runType(),
-            refresh: this.filtersService.refreshCount(),
         }),
         stream: ({ params: { filters, runType } }) => this.api.getStats<DashboardStats>(filters, filters.unit, runType),
     });

@@ -64,7 +64,7 @@ class ConnectionFieldSpec:
     `endpoint` field decides where the config's requests, and the secrets they carry,
     go: a host, a region or deployment that picks one, or a project or compartment that
     picks whose account is called. Changing it on a config that carries a secret needs
-    secrets:USE.
+    secrets:USE. `required` applies to every kind, `required_for` to the kinds it names.
     """
 
     name: str
@@ -75,6 +75,10 @@ class ConnectionFieldSpec:
     secret: bool
     endpoint: bool
     litellm_argument: str
+    required_for: tuple[ModelKind, ...] = ()
+
+    def is_required(self, kind: ModelKind) -> bool:
+        return self.required or kind in self.required_for
 
 
 # What the config form calls the main secret of a provider whose registry entry names none.
@@ -93,7 +97,8 @@ class ProviderSpec:
     `aliases` are other names a database `Provider` row stores this provider under
     (e.g. `google_ai` for `gemini`). `main_secret_argument` is the LiteLLM argument the
     config's API-key secret is sent as; `main_secret_label` and `main_secret_help_text`
-    are what the config form calls that secret.
+    are what the config form calls that secret. `main_secret_required_for` are the kinds
+    that cannot run without it.
     """
 
     name: str
@@ -107,6 +112,14 @@ class ProviderSpec:
     main_secret_argument: str = "api_key"
     main_secret_label: str = DEFAULT_MAIN_SECRET_LABEL
     main_secret_help_text: str = DEFAULT_MAIN_SECRET_HELP_TEXT
+    main_secret_required_for: tuple[ModelKind, ...] = ()
+
+    def takes_custom_models(self, kind: ModelKind) -> bool:
+        """Return whether a `kind` config may name a model the catalog does not know.
+
+        Never for `DECISION`: an unknown decision model cannot run.
+        """
+        return self.custom_models and kind is not ModelKind.DECISION
 
 
 @dataclass(frozen=True, slots=True)

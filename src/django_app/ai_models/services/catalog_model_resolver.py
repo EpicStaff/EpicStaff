@@ -86,7 +86,7 @@ class CatalogModelResolver:
         if matching:
             return min(matching, key=lambda row: (row.org_id is not None, row.pk))
 
-        if provider_spec is None or not provider_spec.custom_models:
+        if provider_spec is None or not provider_spec.takes_custom_models(kind):
             raise UnknownCatalogModelError(
                 "model_name", f"Unknown model '{model_name}' for provider '{provider}'."
             )
@@ -112,7 +112,7 @@ class CatalogModelResolver:
         once the catalog model is past its deprecation date.
         """
         provider_spec = self._repository.provider(provider)
-        if provider_spec is None or not provider_spec.custom_models:
+        if provider_spec is None or not provider_spec.takes_custom_models(kind):
             return []
         model_class = _MODEL_CLASSES[kind]
         names = (

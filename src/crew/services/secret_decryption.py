@@ -10,9 +10,9 @@ import re
 
 from foundation.cryptographer import AbstractCryptographer, CryptographerError
 from src.shared.models.ai_providers import LLMData
-from src.shared.models.system_one import SystemOneConfigData
+from src.shared.models.decision_models import DecisionConfigData
 
-__all__ = ["SecretDecryptionError", "decrypt_llm_data", "decrypt_system_one_config"]
+__all__ = ["SecretDecryptionError", "decrypt_decision_config", "decrypt_llm_data"]
 
 # Byte-identical to the producer's, in django_app utils/secret_marker.py.
 _SECRET_MARKER_RE = re.compile(
@@ -50,9 +50,9 @@ def decrypt_llm_data(llm: LLMData, cryptographer: AbstractCryptographer) -> LLMD
     return llm.model_copy(update={"config": decrypted_config})
 
 
-def decrypt_system_one_config(
-    config: SystemOneConfigData, cryptographer: AbstractCryptographer
-) -> SystemOneConfigData:
+def decrypt_decision_config(
+    config: DecisionConfigData, cryptographer: AbstractCryptographer
+) -> DecisionConfigData:
     """Return a copy of `config` with its own `api_key` and its LLM config decrypted.
 
     Raises:

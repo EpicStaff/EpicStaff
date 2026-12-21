@@ -1,5 +1,4 @@
 import asyncio
-import io
 import os
 import signal
 import time
@@ -101,7 +100,7 @@ def make_supervisor(tmp_path, launcher, health_checker, listen_fd, policy=None):
         UID,
         launcher,
         health_checker,
-        LogCollector("weather", RotatingLogFile(tmp_path / "logs"), io.StringIO()),
+        LogCollector(RotatingLogFile(tmp_path / "logs")),
         lambda: None,
         listen_fd=listen_fd,
         policy=policy or RestartPolicy(initial_delay=0.05),
@@ -444,7 +443,7 @@ async def test_every_kill_is_followed_by_on_killed_before_anything_starts_again(
         UID,
         launcher,
         health_checker,
-        LogCollector("weather", RotatingLogFile(tmp_path / "logs"), io.StringIO()),
+        LogCollector(RotatingLogFile(tmp_path / "logs")),
         lambda: None,
         listen_fd=listen_fd,
         policy=RestartPolicy(initial_delay=0.05),
@@ -505,7 +504,7 @@ async def test_a_stop_through_the_whole_grace_period_and_a_slow_on_killed_ends_c
         UID,
         launcher,
         health_checker,
-        LogCollector("weather", RotatingLogFile(tmp_path / "logs"), io.StringIO()),
+        LogCollector(RotatingLogFile(tmp_path / "logs")),
         lambda: None,
         listen_fd=listen_fd,
         on_killed=slow_on_killed,

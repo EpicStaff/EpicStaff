@@ -49,7 +49,9 @@ const RECYCLE_BIN_SOURCE_BY_TYPE = new Map<string, RecycleBinSourceKey>([
 const LLM_LIBRARY_CONFIG_TYPES = new Map([
     ['LLM config', 'llm'],
     ['embedding config', 'embedding'],
-    ['System One config', 'system-one'],
+    ['decision model config', 'decision'],
+    // The label of events recorded before the rename to decision models.
+    ['System One config', 'decision'],
 ]);
 // The voice ones: the LLM library shows them only while voice is on.
 const LLM_LIBRARY_VOICE_CONFIG_TYPES = new Map([

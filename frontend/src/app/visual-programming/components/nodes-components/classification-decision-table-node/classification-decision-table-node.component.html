@@ -1,7 +1,7 @@
 <div
     class="decision-table"
     [style.--cdt-color]="nodeColors[node.type]"
-    [class.is-blocked-llm]="hasMissingLlmConfig || hasMissingSystemOneConfig || hasEmptyConditionName"
+    [class.is-blocked-llm]="errorMessages.length > 0"
     appClickOrDrag
     (actualClick)="onEditClick()"
 >
