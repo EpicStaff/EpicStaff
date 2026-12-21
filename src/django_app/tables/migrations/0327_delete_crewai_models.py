@@ -110,7 +110,7 @@ class Migration(migrations.Migration):
     """
 
     dependencies = [
-        ('tables', '0325_merge_20261217_1043'),
+        ('tables', '0326_merge_20261218_0833'),
         ('contenttypes', '0002_remove_content_type_name'),
         ('rbac', '0005_release_authorship_of_non_members'),
         ('plugins', '0004_service_accounts_hooks_ownership_activity'),

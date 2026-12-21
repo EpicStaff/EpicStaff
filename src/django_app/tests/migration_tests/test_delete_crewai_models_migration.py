@@ -1,10 +1,10 @@
-"""tables 0326 deletes the CrewAI-era models and what depended on them.
+"""tables 0327 deletes the CrewAI-era models and what depended on them.
 
 Flows lose their crew nodes and every edge (binned ones included) that starts or ends at
 one, while their other nodes and edges stay. The tables of the deleted models go, and so do
 the last-edit rows that named them by content type.
 
-Rows are created through the historical models of the state just before 0326, so the
+Rows are created through the historical models of the state just before 0327, so the
 deleted models are still there to seed.
 """
 
@@ -13,8 +13,8 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-BEFORE = [("tables", "0325_merge_20261217_1043")]
-AFTER = [("tables", "0326_delete_crewai_models")]
+BEFORE = [("tables", "0326_merge_20261218_0833")]
+AFTER = [("tables", "0327_delete_crewai_models")]
 
 DELETED_MODEL_NAMES = (
     "Agent",
