@@ -95,14 +95,21 @@ process running under the plugin's Unix user**: the server process and anything 
 including processes it detached. It counts each process's anonymous and shared pages
 (`RssAnon + RssShmem`), not the interpreter and libraries each process maps from disk, so a
 forked worker is not charged again for the code it shares with its parent. Copy-on-write pages
-a worker has written to count in that worker. Files that live only in memory are not available,
-so no memory escapes this count: `memfd_create` and `memfd_secret` answer `ENOSYS`, as on a kernel
+a worker has written to count in that worker. Files that live only in memory are not available:
+`memfd_create` and `memfd_secret` answer `ENOSYS`, as on a kernel
 without them, and a library then falls back to a file, which counts against the disk cap; and
 `/dev/shm` is read-only, so plugins have no POSIX shared memory, which
 `multiprocessing.shared_memory` and `multiprocessing`'s locks, queues and pools need. When the
 sum is above the effective `memory_mb`,
 the node kills every process of that user and starts the plugin again, waiting longer after each
 restart (1 s, up to 5 minutes).
+
+One kind of memory is outside this count: data that a process wrote to a UNIX socket or a pipe
+and that nothing has read yet, and data waiting in a network connection. The kernel holds that
+data, so no process shows it as its own, but it counts against the memory limit of the plugin
+node as a whole. A backend that reads what it writes holds little of it. How much a plugin can
+hold this way, and what that means for the node, is in
+[Soft limits](../explanation/accepted-risks.md#soft-limits).
 
 This is a soft cap. Between two measurements a process can allocate freely, so it can overshoot
 the cap by about its allocation rate × 2 s before it is stopped. Size `memory_mb` for your normal
