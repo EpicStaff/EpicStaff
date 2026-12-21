@@ -1,6 +1,16 @@
 @use '../plugin-dialog' as plugin-dialog;
 
-@include plugin-dialog.plugin-dialog(600px);
+// The title icon: red for a dangerous action, as in the confirmation dialog.
+app-dialog-shell {
+    --dialog-shell-icon-color: var(--color-error);
+}
+
+// A preview that failed to load, with its Retry button.
+.dialog__load-error {
+    @include plugin-dialog.plugin-load-error;
+}
+
+@include plugin-dialog.plugin-refusal(dialog__error);
 
 .uninstall__summary,
 .uninstall__kept {

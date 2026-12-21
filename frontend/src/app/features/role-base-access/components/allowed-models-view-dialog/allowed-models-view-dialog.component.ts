@@ -1,8 +1,12 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, LoadingSpinnerComponent, TabButtonComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    DialogShellComponent,
+    LoadingSpinnerComponent,
+    TabButtonComponent,
+} from '@shared/components';
 import { getProviderHeadingIcon, getProviderIconPath } from '@shared/utils';
 
 import {
@@ -12,8 +16,6 @@ import {
     OrganizationModelPolicy,
 } from '../../models/model-policy.model';
 import { AdminOrganizationsService } from '../../services/admin/organizations.service';
-
-export const ALLOWED_MODELS_VIEW_DIALOG_TITLE_ID = 'allowed-models-view-dialog-title';
 
 export interface AllowedModelsViewDialogData {
     organizationId: number;
@@ -67,7 +69,7 @@ function usableModels(enabled: ModelPolicyEntry[], providers: ModelPolicyProvide
 /** Read-only list of the models an organization may use, for members who cannot edit the organization. */
 @Component({
     selector: 'app-allowed-models-view-dialog',
-    imports: [AppSvgIconComponent, LoadingSpinnerComponent, MatTooltipModule, TabButtonComponent],
+    imports: [AppSvgIconComponent, DialogShellComponent, LoadingSpinnerComponent, TabButtonComponent],
     templateUrl: './allowed-models-view-dialog.component.html',
     styleUrls: ['./allowed-models-view-dialog.component.scss'],
 })
@@ -109,10 +111,10 @@ export class AllowedModelsViewDialogComponent implements OnInit {
     });
 
     protected readonly tabs = TABS;
-    protected readonly titleId = ALLOWED_MODELS_VIEW_DIALOG_TITLE_ID;
     protected readonly data = inject<AllowedModelsViewDialogData>(DIALOG_DATA);
+    // Below `data`, which it reads.
+    protected readonly title = `Allowed models — ${this.data.organizationName}`;
 
-    private readonly dialogRef = inject(DialogRef<void>);
     private readonly organizationsApi = inject(AdminOrganizationsService);
     private readonly destroyRef = inject(DestroyRef);
 
@@ -141,10 +143,6 @@ export class AllowedModelsViewDialogComponent implements OnInit {
             if (!next.delete(key)) next.add(key);
             return next;
         });
-    }
-
-    protected close(): void {
-        this.dialogRef.close();
     }
 
     /** Requests the kind's providers unless they are loaded, on their way, or not needed; a failed load retries. */

@@ -2,7 +2,7 @@ import { Dialog } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ConfirmationDialogService } from '@shared/components';
+import { ConfirmationDialogService, dialogShellConfig } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { extractHttpErrorMessage } from '@shared/utils';
 import { catchError, EMPTY, filter, finalize, repeat, Subscription, switchMap, tap, timer } from 'rxjs';
@@ -108,7 +108,7 @@ export class CustomLibrariesListPageComponent {
     openCreateDialog(): void {
         this.dialog
             // disableClose: a stray backdrop click must not throw away a half-filled wheel list.
-            .open<CustomLibraryDialogResult>(CustomLibraryDialogComponent, { disableClose: true })
+            .open<CustomLibraryDialogResult>(CustomLibraryDialogComponent, dialogShellConfig({ disableClose: true }))
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (!result) return;
@@ -227,10 +227,10 @@ export class CustomLibrariesListPageComponent {
 
     onOpen(library: CustomLibrary): void {
         this.dialog
-            .open<CustomLibraryDialogResult, CustomLibraryDialogData>(CustomLibraryDialogComponent, {
-                disableClose: true,
-                data: { library },
-            })
+            .open<CustomLibraryDialogResult, CustomLibraryDialogData>(
+                CustomLibraryDialogComponent,
+                dialogShellConfig({ disableClose: true, data: { library } })
+            )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 // Only versions can change here, and the row shows none of them; the list is

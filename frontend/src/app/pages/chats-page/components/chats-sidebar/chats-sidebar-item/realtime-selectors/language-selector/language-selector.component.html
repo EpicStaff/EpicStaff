@@ -1,19 +1,18 @@
-<div
-    class="language-selector"
-    appClickOutside
-    (appClickOutside)="isOpen = false"
->
+<div class="language-selector">
     <!-- <label *ngIf="label">{{ label }}</label> -->
     <button
+        #trigger
+        #triggerOrigin="cdkOverlayOrigin"
         type="button"
         class="selector"
         aria-haspopup="listbox"
+        cdkOverlayOrigin
         [class.disabled]="disabled"
         [disabled]="disabled"
         [attr.aria-expanded]="isOpen"
         [attr.aria-label]="label + ': ' + getSelectedLanguageName()"
         [matTooltip]="label + ': ' + getSelectedLanguageName()"
-        (click)="toggleDropdown()"
+        (click)="toggleDropdown(trigger)"
     >
         <span class="selected-language">{{ getSelectedLanguageName() }}</span>
         <span
@@ -38,15 +37,24 @@
         </span>
     </button>
 
-    @if (isOpen) {
-        <!-- Takes the focus when it opens and hands it back to the trigger when it closes; Escape closes only it. -->
+    <!-- An overlay, so a scrolling dialog body does not clip the list. Escape closes only the list, not the dialog. -->
+    <ng-template
+        cdkConnectedOverlay
+        [cdkConnectedOverlayOrigin]="triggerOrigin"
+        [cdkConnectedOverlayOpen]="isOpen"
+        [cdkConnectedOverlayPositions]="dropdownPositions"
+        [cdkConnectedOverlayWidth]="dropdownWidth"
+        [cdkConnectedOverlayDisableClose]="true"
+        (overlayOutsideClick)="isOpen = false"
+        (overlayKeydown)="onListKeydown($event)"
+    >
+        <!-- Takes the focus when it opens and hands it back to the trigger when it closes. -->
         <div
             class="dropdown-menu"
             role="listbox"
             [attr.aria-label]="label"
             cdkTrapFocus
             [cdkTrapFocusAutoCapture]="true"
-            (keydown.escape)="closeOnEscape($event)"
         >
             @for (lang of languages; track lang) {
                 <button
@@ -62,5 +70,5 @@
                 </button>
             }
         </div>
-    }
+    </ng-template>
 </div>

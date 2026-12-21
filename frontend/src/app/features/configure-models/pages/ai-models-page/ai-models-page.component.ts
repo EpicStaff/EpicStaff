@@ -27,6 +27,7 @@ import {
     AuthorshipDetailsSource,
     ButtonComponent,
     CheckboxComponent,
+    dialogShellConfig,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
     ModelConfigDialogComponent,
@@ -180,9 +181,6 @@ const SYSTEM_ONE_BULK_DELETE_LABEL: BulkDeleteLabel = {
 
 /** A collapsible section of the page: one of the config sections, or Default Models. */
 type PageSectionKey = LibrarySectionKey | 'defaults';
-
-/** The Voice dialog has a fixed height, the others' maximum; the model config and System One dialogs size themselves. */
-const VOICE_DIALOG_SIZE = { height: '800px', maxHeight: '90vh', width: '560px' };
 
 /**
  * Settings ▸ AI Models: the organization's LLM, Embeddings, Voice and System One configs, each a collapsible
@@ -731,15 +729,15 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     private openModelConfig(data: ModelConfigDialogData): void {
-        this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
+        this.dialog.open(ModelConfigDialogComponent, dialogShellConfig({ autoFocus: false, data }));
     }
 
     private openRealtimeDialog(data: RealtimeConfigDialogData): void {
-        this.dialog.open(RealtimeConfigDialogComponent, { ...VOICE_DIALOG_SIZE, disableClose: true, data });
+        this.dialog.open(RealtimeConfigDialogComponent, dialogShellConfig({ disableClose: true, data }));
     }
 
     private openSystemOneDialog(data: SystemOneConfigDialogData): void {
-        this.dialog.open(SystemOneConfigDialogComponent, { disableClose: true, data });
+        this.dialog.open(SystemOneConfigDialogComponent, dialogShellConfig({ disableClose: true, data }));
     }
 
     /**

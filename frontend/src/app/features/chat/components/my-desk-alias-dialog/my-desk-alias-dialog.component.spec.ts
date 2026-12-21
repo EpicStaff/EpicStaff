@@ -124,7 +124,7 @@ describe('MyDeskAliasDialogComponent', () => {
         const form = host().querySelector('form')!;
         form.dispatchEvent(new Event('submit'));
         fixture.detectChanges();
-        host().querySelectorAll<HTMLButtonElement>('.alias-dialog__actions button')[1].click();
+        host().querySelectorAll<HTMLButtonElement>('footer button')[1].click();
         form.dispatchEvent(new Event('submit'));
         expect(chatApi.setMyAlias).toHaveBeenCalledTimes(1);
     });

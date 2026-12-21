@@ -4,11 +4,10 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
     CustomInputComponent,
+    DialogShellComponent,
     HelpTooltipComponent,
     SelectComponent,
     SelectItem,
@@ -34,15 +33,14 @@ export interface CopyRoleDialogData {
     styleUrls: ['./copy-role-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        AppSvgIconComponent,
         ButtonComponent,
         CustomInputComponent,
+        DialogShellComponent,
         EnterSubmitDirective,
         HelpTooltipComponent,
         ReactiveFormsModule,
         SelectComponent,
         ValidationErrorsComponent,
-        MatTooltip,
     ],
 })
 export class CopyRoleDialogComponent {

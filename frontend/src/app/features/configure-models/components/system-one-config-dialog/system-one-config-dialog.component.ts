@@ -10,7 +10,7 @@ import {
     viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ButtonComponent, ErrorBannerComponent, IconButtonComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent, ErrorBannerComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { SystemOneConfig } from '@shared/models';
 import { SystemOneConfigStorageService } from '@shared/services';
@@ -23,11 +23,10 @@ export type SystemOneConfigDialogData = { config: SystemOneConfig | null } | { c
 @Component({
     selector: 'app-system-one-config-dialog',
     templateUrl: './system-one-config-dialog.component.html',
-    styleUrls: ['./system-one-config-dialog.component.scss'],
     imports: [
         ButtonComponent,
+        DialogShellComponent,
         ErrorBannerComponent,
-        IconButtonComponent,
         EnterSubmitDirective,
         SystemOneConfigFormComponent,
     ],

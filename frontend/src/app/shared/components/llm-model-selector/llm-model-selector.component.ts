@@ -38,6 +38,7 @@ import { catchError, EMPTY, finalize, Observable } from 'rxjs';
 
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons/button/button.component';
+import { dialogShellConfig } from '../dialog-shell/dialog-shell.config';
 import { ModelConfigDialogComponent, ModelConfigDialogData } from '../llm-dialogs';
 import {
     getConfigReviewText,
@@ -861,7 +862,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     onCreateLlm(): void {
         const kind = this.kind();
         const data: ModelConfigDialogData = { kind };
-        this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
+        this.dialog.open(ModelConfigDialogComponent, dialogShellConfig({ autoFocus: false, data }));
     }
 
     // ControlValueAccessor implementation

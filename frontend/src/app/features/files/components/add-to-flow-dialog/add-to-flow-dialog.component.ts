@@ -1,5 +1,7 @@
 import { CdkTrapFocus } from '@angular/cdk/a11y';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { hasModifierKey } from '@angular/cdk/keycodes';
+import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
 import {
     afterNextRender,
     ChangeDetectionStrategy,
@@ -16,7 +18,12 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ConfirmationDialogService } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    ButtonComponent,
+    ConfirmationDialogService,
+    DialogShellComponent,
+} from '@shared/components';
 import { EnterSubmitDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { forkJoin } from 'rxjs';
 
@@ -33,6 +40,11 @@ export interface AddToFlowDialogResult {
     removeGraphIds: number[];
 }
 
+/** The flow list opens under the selector, 4px below it. */
+const DROPDOWN_POSITIONS: ConnectedPosition[] = [
+    { originX: 'start', originY: 'bottom', overlayX: 'start', overlayY: 'top', offsetY: 4 },
+];
+
 interface FlowOption {
     id: number;
     name: string;
@@ -44,7 +56,10 @@ interface FlowOption {
     imports: [
         FormsModule,
         CdkTrapFocus,
+        OverlayModule,
         AppSvgIconComponent,
+        ButtonComponent,
+        DialogShellComponent,
         MatTooltipModule,
         EnterSubmitDirective,
         TooltipOnOverflowDirective,
@@ -70,6 +85,9 @@ export class AddToFlowDialogComponent {
     readonly isLoading = signal(true);
     readonly dropdownOpen = signal(false);
     readonly dropdownMaxHeight = signal(400);
+    /** The list is as wide as the selector it opens from. */
+    readonly dropdownWidth = signal(0);
+    readonly dropdownPositions = DROPDOWN_POSITIONS;
     private initialCheckedIds = new Set<number>();
 
     readonly visibleFlows = computed(() => {
@@ -128,6 +146,7 @@ export class AddToFlowDialogComponent {
         if (opening && selector) {
             const rect = selector.getBoundingClientRect();
             this.dropdownMaxHeight.set(Math.max(120, window.innerHeight - rect.bottom - 12));
+            this.dropdownWidth.set(rect.width);
         }
         this.dropdownOpen.update((v) => !v);
         if (opening) {
@@ -135,11 +154,13 @@ export class AddToFlowDialogComponent {
         }
     }
 
-    /** Closes only the flow list: the dialog's own Escape handling never sees the key. */
-    onFlowListEscape(event: Event): void {
-        if (!this.dropdownOpen()) return;
+    /**
+     * Escape closes only the flow list: while the list is open its overlay is the topmost one, so the dialog's own
+     * Escape handling never sees the key.
+     */
+    onFlowListKeydown(event: KeyboardEvent): void {
+        if (event.key !== 'Escape' || hasModifierKey(event)) return;
         event.preventDefault();
-        event.stopPropagation();
         this.dropdownOpen.set(false);
         this.selectorElRef()?.nativeElement.focus();
     }

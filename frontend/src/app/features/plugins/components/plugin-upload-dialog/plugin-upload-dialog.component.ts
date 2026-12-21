@@ -1,8 +1,7 @@
 import { DialogRef } from '@angular/cdk/dialog';
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent, FileUploaderComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent, FileUploaderComponent } from '@shared/components';
 import { formatFileSize } from '@shared/utils';
 import { finalize, Subscription } from 'rxjs';
 
@@ -14,16 +13,14 @@ import { toPluginErrorView } from '../../utils/plugin-error-message.util';
 /** The file extension of a plugin package. */
 export const PLUGIN_PACKAGE_EXTENSION = '.esplugin';
 
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const PLUGIN_UPLOAD_DIALOG_TITLE_ID = 'plugin-upload-dialog-title';
-
 /**
  * Uploads one `.esplugin` package and closes with its review (the caller shows it). Closing while the upload runs
- * cancels it.
+ * cancels it: Cancel stops it itself, and the close button closes the dialog, whose upload ends with it
+ * (`takeUntilDestroyed`).
  */
 @Component({
     selector: 'app-plugin-upload-dialog',
-    imports: [MatTooltip, AppSvgIconComponent, ButtonComponent, FileUploaderComponent],
+    imports: [ButtonComponent, FileUploaderComponent, DialogShellComponent],
     templateUrl: './plugin-upload-dialog.component.html',
     styleUrl: './plugin-upload-dialog.component.scss',
 })
@@ -37,7 +34,6 @@ export class PluginUploadDialogComponent {
     protected readonly canUpload = computed(() => this.file() !== null && !this.isUploading());
 
     protected readonly acceptedExtension = PLUGIN_PACKAGE_EXTENSION;
-    protected readonly titleId = PLUGIN_UPLOAD_DIALOG_TITLE_ID;
 
     private readonly dialogRef = inject<DialogRef<PackageReview>>(DialogRef);
     private readonly storage = inject(PluginsAdminStorageService);

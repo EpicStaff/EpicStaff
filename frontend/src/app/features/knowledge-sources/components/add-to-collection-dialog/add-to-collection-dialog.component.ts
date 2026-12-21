@@ -1,8 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent, SelectComponent, SelectItem } from '@shared/components';
+import { ButtonComponent, DialogShellComponent, SelectComponent, SelectItem } from '@shared/components';
 import { finalize } from 'rxjs/operators';
 
 import { isLikelyUnsupportedDocument } from '../../helpers/storage-import.util';
@@ -11,9 +10,6 @@ import { CollectionsStorageService } from '../../services/collections-storage.se
 import { DocumentsStorageService } from '../../services/documents-storage.service';
 import { UploadLimitsStorageService } from '../../services/upload-limits-storage.service';
 
-/** Pass as the dialog's `ariaLabelledBy` so screen readers announce the title. */
-export const ADD_TO_COLLECTION_DIALOG_TITLE_ID = 'add-to-collection-dialog-title';
-
 export interface AddToCollectionDialogData {
     /** Storage items to import; each must carry its storage file id. */
     items: StorageImportCandidate[];
@@ -21,7 +17,7 @@ export interface AddToCollectionDialogData {
 
 @Component({
     selector: 'app-add-to-collection-dialog',
-    imports: [MatTooltip, AppSvgIconComponent, ButtonComponent, SelectComponent],
+    imports: [ButtonComponent, DialogShellComponent, SelectComponent],
     templateUrl: './add-to-collection-dialog.component.html',
     styleUrls: ['./add-to-collection-dialog.component.scss'],
 })
@@ -50,8 +46,6 @@ export class AddToCollectionDialogComponent implements OnInit {
     );
     protected readonly canSubmit = computed(() => this.selectedCollectionId() != null && !this.isSubmitting());
 
-    protected readonly titleId = ADD_TO_COLLECTION_DIALOG_TITLE_ID;
-
     private readonly data: AddToCollectionDialogData = inject(DIALOG_DATA);
     private readonly dialogRef = inject<DialogRef<ImportFromStorageResponse>>(DialogRef);
     private readonly collectionsStorage = inject(CollectionsStorageService);
@@ -74,12 +68,13 @@ export class AddToCollectionDialogComponent implements OnInit {
         const collectionId = this.selectedCollectionId();
         if (collectionId == null || this.isSubmitting()) return;
 
-        this.setSubmitting(true);
+        // The shell's `closeDisabled` is bound to this, so ✕, Esc and the backdrop are blocked while the request runs.
+        this.isSubmitting.set(true);
         // The service owns the request; this subscription only reacts to its outcome.
         this.documentsStorage
             .importFromStorage(collectionId, this.data.items)
             .pipe(
-                finalize(() => this.setSubmitting(false)),
+                finalize(() => this.isSubmitting.set(false)),
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe((response) => {
@@ -91,11 +86,5 @@ export class AddToCollectionDialogComponent implements OnInit {
     protected onClose(): void {
         if (this.isSubmitting()) return;
         this.dialogRef.close();
-    }
-
-    /** Blocks Escape/backdrop close while a request is in flight, so the outcome stays visible. */
-    private setSubmitting(isSubmitting: boolean): void {
-        this.isSubmitting.set(isSubmitting);
-        this.dialogRef.disableClose = isSubmitting;
     }
 }

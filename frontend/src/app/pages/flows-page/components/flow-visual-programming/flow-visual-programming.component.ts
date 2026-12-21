@@ -23,6 +23,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import {
     AppSvgIconComponent,
     ConfirmationDialogService,
+    dialogShellConfig,
     SpinnerComponent,
     UnsavedChangesDialogService,
 } from '@shared/components';
@@ -628,10 +629,10 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 takeUntilDestroyed(this.destroyRef),
                 // Step 2: Open the Create Flow dialog so the user names the new subflow.
                 switchMap(() => {
-                    const dialogRef = this.dialog.open<GraphDto | undefined>(CreateFlowDialogComponent, {
-                        width: '500px',
-                        providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
-                    });
+                    const dialogRef = this.dialog.open<GraphDto | undefined>(
+                        CreateFlowDialogComponent,
+                        dialogShellConfig({ providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }] })
+                    );
                     return dialogRef.closed;
                 }),
                 // If the user cancelled the dialog, stop.
@@ -2222,10 +2223,10 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     }
 
     public onShowRestoreWarnings(): void {
-        const dialogRef = this.dialog.open<number | undefined>(RestoreWarningsDialogComponent, {
-            width: '560px',
-            data: { warnings: this.activeRestoreWarnings() },
-        });
+        const dialogRef = this.dialog.open<number | undefined>(
+            RestoreWarningsDialogComponent,
+            dialogShellConfig({ data: { warnings: this.activeRestoreWarnings() } })
+        );
 
         dialogRef.closed
             .pipe(
@@ -2244,10 +2245,10 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         if (!this.graph.id) return;
 
         const openVersionDialog = () => {
-            const dialogRef = this.dialog.open<SaveVersionDialogResult>(SaveVersionDialogComponent, {
-                width: '560px',
-                data: {},
-            });
+            const dialogRef = this.dialog.open<SaveVersionDialogResult>(
+                SaveVersionDialogComponent,
+                dialogShellConfig({ data: {} })
+            );
 
             dialogRef.closed
                 .pipe(

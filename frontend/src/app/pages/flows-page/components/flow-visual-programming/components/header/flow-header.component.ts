@@ -15,7 +15,7 @@ import { MatTooltip, MatTooltipModule } from '@angular/material/tooltip';
 import { Router, RouterModule } from '@angular/router';
 // import { RunGraphService } from '../../../../../../features/flows/services/run-graph-session.service';
 // import { ToastService } from '../../../../../../services/notifications';
-import { AppSvgIconComponent, Spinner2Component, StatusBadgeComponent } from '@shared/components';
+import { AppSvgIconComponent, dialogShellConfig, Spinner2Component, StatusBadgeComponent } from '@shared/components';
 import { CollapseOnOverflowDirective, HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 import { LABELS_STORE } from '@shared/services';
@@ -143,20 +143,22 @@ export class FlowHeaderComponent {
 
     openRenameDialog(): void {
         if (!this.graph) return;
-        const dialogRef = this.dialog.open<GraphDto>(FlowRenameDialogComponent, {
-            data: {
-                flowName: this.graph.name,
-                flow: {
-                    id: this.graph.id,
-                    name: this.graph.name,
-                    description: this.graph.description || '',
-                    label_ids: this.graph.label_ids || [],
-                    save_version: this.graph.save_version,
+        const dialogRef = this.dialog.open<GraphDto>(
+            FlowRenameDialogComponent,
+            dialogShellConfig({
+                data: {
+                    flowName: this.graph.name,
+                    flow: {
+                        id: this.graph.id,
+                        name: this.graph.name,
+                        description: this.graph.description || '',
+                        label_ids: this.graph.label_ids || [],
+                        save_version: this.graph.save_version,
+                    },
                 },
-            },
-            width: '500px',
-            providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
-        });
+                providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
+            })
+        );
 
         dialogRef.closed.subscribe((result) => {
             if (result && typeof result === 'object' && 'id' in result) {

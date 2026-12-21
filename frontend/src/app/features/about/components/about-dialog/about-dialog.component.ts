@@ -1,11 +1,10 @@
-import { DialogRef } from '@angular/cdk/dialog';
 import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject } from '@angular/core';
 import {
     ButtonComponent,
+    DialogShellComponent,
     formatAuthorshipTimestamp,
     HintMessageComponent,
-    IconButtonComponent,
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 
@@ -27,9 +26,6 @@ interface FeatureRow {
     label: string;
     enabled: boolean;
 }
-
-/** The id of the dialog's heading, which names the dialog (`ariaLabelledBy`). Only one About dialog is open at a time. */
-export const ABOUT_DIALOG_TITLE_ID = 'about-dialog-title';
 
 /** The badge colour of each kind of build: a release green, a branch build purple, a local build grey. */
 const KIND_BADGE_MODIFIER: Record<BuildKind, string> = {
@@ -67,7 +63,7 @@ function commitView(sha: string | null, date: string | null, zone: string): Comm
 /** The running build: version, commits of both halves, the import/export format and the feature switches. */
 @Component({
     selector: 'app-about-dialog',
-    imports: [ButtonComponent, IconButtonComponent, HintMessageComponent, NgTemplateOutlet, EnterSubmitDirective],
+    imports: [ButtonComponent, DialogShellComponent, HintMessageComponent, NgTemplateOutlet, EnterSubmitDirective],
     templateUrl: './about-dialog.component.html',
     styleUrl: './about-dialog.component.scss',
 })
@@ -103,18 +99,12 @@ export class AboutDialogComponent {
         return info ? featureRows(info.features) : [];
     });
 
-    protected readonly titleId = ABOUT_DIALOG_TITLE_ID;
     protected readonly unknown = UNKNOWN;
 
     private readonly systemInfoService = inject(SystemInfoService);
     private readonly displayZone = inject(UserPreferencesService).displayZone;
-    private readonly dialogRef = inject<DialogRef<void>>(DialogRef);
     private readonly toast = inject(ToastService);
     private readonly document = inject(DOCUMENT);
-
-    protected close(): void {
-        this.dialogRef.close();
-    }
 
     protected async copy(): Promise<void> {
         const info = this.systemInfoService.systemInfo();
