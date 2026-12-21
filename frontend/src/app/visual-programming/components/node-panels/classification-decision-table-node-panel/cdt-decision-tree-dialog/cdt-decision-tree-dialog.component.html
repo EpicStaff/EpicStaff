@@ -374,7 +374,11 @@
                 }
 
                 @if (!option.hasApiKey) {
-                    <span class="cdt-tree-explain-menu__note">{{ copy.explainNoKey }}</span>
+                    <app-status-badge
+                        class="cdt-tree-explain-menu__note"
+                        tone="error"
+                        [label]="copy.explainNoKey"
+                    />
                 } @else if (option.id === explainLlmConfig()) {
                     <app-svg-icon
                         class="cdt-tree-explain-menu__check"

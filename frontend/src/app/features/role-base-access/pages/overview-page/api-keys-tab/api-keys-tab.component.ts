@@ -24,6 +24,7 @@ import {
     LoadingSpinnerComponent,
     SearchComponent,
     SelectItem,
+    StatusBadgeComponent,
     StopButtonComponent,
     TableColumnPickerComponent,
     TableRow,
@@ -38,10 +39,10 @@ import { catchError, finalize } from 'rxjs/operators';
 import { ActiveOrgService } from '../../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../services/notifications';
-import { StatusBadgeComponent } from '../../../components/status-badge/status-badge.component';
 import { AdminApiKeysService } from '../../../services/admin/api-keys.service';
 import { OrganizationsStorageService } from '../../../services/admin/organizations-storage.service';
 import {
+    accessStatusTone,
     API_KEY_STATUS_ORDER,
     apiKeyExpiresLabel,
     apiKeyExpiryUrgency,
@@ -431,4 +432,5 @@ export class ApiKeysTabComponent {
     protected readonly ApiKeyStatus = ApiKeyStatus;
     protected readonly statusLabel = apiKeyStatusLabel;
     protected readonly statusIcon = apiKeyStatusIcon;
+    protected readonly statusTone = accessStatusTone;
 }

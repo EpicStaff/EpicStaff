@@ -42,26 +42,22 @@
             @if (collection().rag_configurations.length) {
                 <div class="rag-configs">
                     @for (config of collection().rag_configurations; track config.rag_type) {
-                        <div
-                            class="rag-badge"
-                            [style.color]="ragStatusConfig[config.status].color"
-                        >
-                            <app-svg-icon
-                                [icon]="ragStatusConfig[config.status].icon"
-                                size="12px"
-                            />
-                            <span class="rag-badge__name">{{ ragTypeConfig[config.rag_type].name }}</span>
-                        </div>
+                        <app-status-badge
+                            [label]="ragTypeConfig[config.rag_type].name"
+                            [tone]="ragStatusConfig[config.status].tone"
+                            [icon]="ragStatusConfig[config.status].icon"
+                            [truncate]="true"
+                        />
                     }
                 </div>
             } @else {
-                <div class="no-rag">
-                    <app-svg-icon
-                        icon="not-allowed"
-                        size="12px"
-                    />
-                    <span>{{ collection().document_count ? 'No RAG initialized' : 'Empty' }}</span>
-                </div>
+                <app-status-badge
+                    variant="text"
+                    tone="neutral"
+                    icon="not-allowed"
+                    [label]="collection().document_count ? 'No RAG initialized' : 'Empty'"
+                    [truncate]="true"
+                />
             }
 
             @if (!selectMode()) {

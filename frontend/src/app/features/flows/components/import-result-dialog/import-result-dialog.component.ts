@@ -1,5 +1,4 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { CommonModule } from '@angular/common';
 import {
     AfterViewInit,
     ChangeDetectionStrategy,
@@ -17,7 +16,7 @@ import {
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { Router } from '@angular/router';
-import { AppIconComponent } from '@shared/components';
+import { AppIconComponent, StatusBadgeComponent } from '@shared/components';
 import { DEFAULT_ENTITY_ICON, ENTITY_ICONS, ENTITY_TYPE_LABELS } from '@shared/constants';
 
 import {
@@ -31,7 +30,7 @@ import {
 
 @Component({
     selector: 'app-import-result-dialog',
-    imports: [CommonModule, AppIconComponent, MatTooltipModule],
+    imports: [AppIconComponent, MatTooltipModule, StatusBadgeComponent],
     templateUrl: './import-result-dialog.component.html',
     styleUrls: ['./import-result-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.Eager,
@@ -183,13 +182,6 @@ export class ImportResultDialogComponent implements AfterViewInit {
      */
     public getEntityTypeResult(entityType: string): EntityTypeResult | undefined {
         return importEntityResult(this.importResult, entityType);
-    }
-
-    /**
-     * Get status badge style class
-     */
-    public getStatusClass(status: 'created' | 'reused'): string {
-        return status === 'created' ? 'status-created' : 'status-reused';
     }
 
     /**

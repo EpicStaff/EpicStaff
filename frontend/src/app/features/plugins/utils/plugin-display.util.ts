@@ -1,3 +1,4 @@
+import { StatusBadgeTone } from '@shared/components';
 import { daysUntil, formatInZone } from '@shared/utils';
 
 import {
@@ -37,9 +38,6 @@ import {
     PluginPreviewSessionStatus,
     PluginPreviewTriggerKind,
 } from '../models/plugin-suspend-preview.model';
-
-/** How a badge reads at a glance. */
-export type PluginBadgeTone = 'success' | 'warning' | 'danger' | 'neutral';
 
 export const PLUGIN_ACTION_LABELS: Readonly<Record<PluginAction, string>> = {
     read: 'View',
@@ -134,13 +132,13 @@ export function pluginBackupTitle(backup: Pick<PluginBackup, 'reason' | 'upgrade
  */
 export function pluginUpgradeBadge(
     plugin: Pick<PluginSummary, 'state' | 'upgrade'>
-): { label: string; tone: PluginBadgeTone } | null {
+): { label: string; tone: StatusBadgeTone } | null {
     const upgrade = plugin.upgrade;
     if (!upgrade) return null;
-    if (upgrade.failed) return { label: 'Upgrade failed', tone: 'danger' };
-    if (upgrade.stage === 'preparing') return { label: `Preparing ${upgrade.to_version}`, tone: 'neutral' };
+    if (upgrade.failed) return { label: 'Upgrade failed', tone: 'error' };
+    if (upgrade.stage === 'preparing') return { label: `Preparing ${upgrade.to_version}`, tone: 'info' };
     if (plugin.state === 'maintenance') return null;
-    return { label: `Upgrading to ${upgrade.to_version}`, tone: 'neutral' };
+    return { label: `Upgrading to ${upgrade.to_version}`, tone: 'info' };
 }
 
 /**
@@ -150,13 +148,13 @@ export function pluginUpgradeBadge(
  * that the automatic update failed. While the offer is a beta or a pre-release, which no automatic update installs, it
  * says first what happens to the stable release a sync installs instead, then that the other is available.
  */
-export function pluginMarketUpdateBadge(update: PluginMarketUpdate): { label: string; tone: PluginBadgeTone } {
+export function pluginMarketUpdateBadge(update: PluginMarketUpdate): { label: string; tone: StatusBadgeTone } {
     const stable = update.automatic_stable;
     if (stable) return automaticStableBadge(update, stable);
     const available = `${update.channel === 'beta' ? 'Beta update' : 'Update'} available · ${update.version}`;
     const outcome = update.automatic?.outcome;
     if (outcome === 'held') return { label: `${available} — needs review`, tone: 'warning' };
-    if (outcome === 'failed') return { label: `Automatic update to ${update.version} failed`, tone: 'danger' };
+    if (outcome === 'failed') return { label: `Automatic update to ${update.version} failed`, tone: 'error' };
     if (update.will_install_automatically) {
         return { label: `${available} — installs automatically on a coming sync`, tone: 'success' };
     }
@@ -171,12 +169,12 @@ export function pluginMarketPreReleaseLabel(update: PluginMarketUpdate): string 
 function automaticStableBadge(
     update: PluginMarketUpdate,
     stable: PluginMarketStableUpdate
-): { label: string; tone: PluginBadgeTone } {
+): { label: string; tone: StatusBadgeTone } {
     const alongside = `${pluginMarketPreReleaseLabel(update)} ${update.version} available`;
     const outcome = stable.automatic?.outcome;
     if (outcome === 'held') return { label: `Update ${stable.version} needs review · ${alongside}`, tone: 'warning' };
     if (outcome === 'failed') {
-        return { label: `Automatic update to ${stable.version} failed · ${alongside}`, tone: 'danger' };
+        return { label: `Automatic update to ${stable.version} failed · ${alongside}`, tone: 'error' };
     }
     if (stable.will_install_automatically) {
         return { label: `Update ${stable.version} installs automatically · ${alongside}`, tone: 'success' };
@@ -258,15 +256,15 @@ export const PLUGIN_DATA_REMOVAL_STATE_LABELS: Readonly<Record<PluginHookJobStat
     skipped: 'Skipped',
 };
 
-const PLUGIN_DATA_REMOVAL_STATE_TONES: Readonly<Record<PluginHookJobState, PluginBadgeTone>> = {
+const PLUGIN_DATA_REMOVAL_STATE_TONES: Readonly<Record<PluginHookJobState, StatusBadgeTone>> = {
     pending: 'neutral',
-    running: 'neutral',
-    succeeded: 'success',
-    failed: 'danger',
+    running: 'info',
+    succeeded: 'accent',
+    failed: 'error',
     skipped: 'warning',
 };
 
-export function pluginDataRemovalStateTone(state: PluginHookJobState): PluginBadgeTone {
+export function pluginDataRemovalStateTone(state: PluginHookJobState): StatusBadgeTone {
     return PLUGIN_DATA_REMOVAL_STATE_TONES[state];
 }
 
@@ -380,36 +378,36 @@ export const PLUGIN_SIGNATURE_LABELS: Readonly<Record<PluginSignatureStatus, str
     unknown_key: 'Signed by a key this deployment does not trust',
 };
 
-const PLUGIN_STATE_TONES: Readonly<Record<PluginState, PluginBadgeTone>> = {
+const PLUGIN_STATE_TONES: Readonly<Record<PluginState, StatusBadgeTone>> = {
     uploaded: 'warning',
-    provisioning: 'neutral',
+    provisioning: 'info',
     running: 'success',
-    failed: 'danger',
+    failed: 'error',
     maintenance: 'warning',
     uninstalling: 'warning',
-    purging: 'danger',
+    purging: 'error',
 };
 
-const PLUGIN_GRANT_STATE_TONES: Readonly<Record<PluginGrantState, PluginBadgeTone>> = {
-    granting: 'neutral',
+const PLUGIN_GRANT_STATE_TONES: Readonly<Record<PluginGrantState, StatusBadgeTone>> = {
+    granting: 'info',
     active: 'success',
-    install_failed: 'danger',
-    upgrading: 'neutral',
-    upgrade_failed: 'danger',
+    install_failed: 'error',
+    upgrading: 'info',
+    upgrade_failed: 'error',
     suspended: 'warning',
-    purging: 'danger',
+    purging: 'error',
 };
 
-export function pluginStateTone(state: PluginState): PluginBadgeTone {
+export function pluginStateTone(state: PluginState): StatusBadgeTone {
     return PLUGIN_STATE_TONES[state];
 }
 
-export function pluginGrantStateTone(state: PluginGrantState): PluginBadgeTone {
+export function pluginGrantStateTone(state: PluginGrantState): StatusBadgeTone {
     return PLUGIN_GRANT_STATE_TONES[state];
 }
 
-export function pluginTrustTone(trust: PluginTrust): PluginBadgeTone {
-    return trust === 'trusted' ? 'success' : 'danger';
+export function pluginTrustTone(trust: PluginTrust): StatusBadgeTone {
+    return trust === 'trusted' ? 'success' : 'error';
 }
 
 /** A plugin's trust as its badge names it; "No package" for a plugin that has none left. */
@@ -417,7 +415,7 @@ export function pluginTrustLabel(trust: PluginTrust | null): string {
     return trust ? PLUGIN_TRUST_LABELS[trust] : 'No package';
 }
 
-export function pluginTrustBadgeTone(trust: PluginTrust | null): PluginBadgeTone {
+export function pluginTrustBadgeTone(trust: PluginTrust | null): StatusBadgeTone {
     return trust ? pluginTrustTone(trust) : 'neutral';
 }
 
@@ -436,14 +434,14 @@ export const PLUGIN_OBSERVED_STATE_LABELS: Readonly<Record<PluginObservedState, 
     failed: 'Failed',
 };
 
-const PLUGIN_OBSERVED_STATE_TONES: Readonly<Record<PluginObservedState, PluginBadgeTone>> = {
+const PLUGIN_OBSERVED_STATE_TONES: Readonly<Record<PluginObservedState, StatusBadgeTone>> = {
     unknown: 'neutral',
-    downloading: 'neutral',
-    building: 'neutral',
-    starting: 'neutral',
+    downloading: 'info',
+    building: 'info',
+    starting: 'info',
     running: 'success',
     stopped: 'warning',
-    failed: 'danger',
+    failed: 'error',
 };
 
 export const PLUGIN_DESIRED_STATE_LABELS: Readonly<Record<PluginDesiredState, string>> = {
@@ -457,9 +455,9 @@ export const PLUGIN_HEALTH_LABELS: Readonly<Record<PluginHealth, string>> = {
     unknown: 'Unknown',
 };
 
-const PLUGIN_HEALTH_TONES: Readonly<Record<PluginHealth, PluginBadgeTone>> = {
+const PLUGIN_HEALTH_TONES: Readonly<Record<PluginHealth, StatusBadgeTone>> = {
     ok: 'success',
-    failing: 'danger',
+    failing: 'error',
     unknown: 'neutral',
 };
 
@@ -506,22 +504,22 @@ export const PLUGIN_DATABASE_STATE_LABELS: Readonly<Record<PluginDatabaseState, 
     failed: 'Failed',
 };
 
-const PLUGIN_DATABASE_STATE_TONES: Readonly<Record<PluginDatabaseState, PluginBadgeTone>> = {
+const PLUGIN_DATABASE_STATE_TONES: Readonly<Record<PluginDatabaseState, StatusBadgeTone>> = {
     pending: 'neutral',
-    provisioning: 'neutral',
-    ready: 'success',
-    failed: 'danger',
+    provisioning: 'info',
+    ready: 'accent',
+    failed: 'error',
 };
 
-export function pluginDatabaseStateTone(state: PluginDatabaseState): PluginBadgeTone {
+export function pluginDatabaseStateTone(state: PluginDatabaseState): StatusBadgeTone {
     return PLUGIN_DATABASE_STATE_TONES[state];
 }
 
-export function pluginObservedStateTone(state: PluginObservedState): PluginBadgeTone {
+export function pluginObservedStateTone(state: PluginObservedState): StatusBadgeTone {
     return PLUGIN_OBSERVED_STATE_TONES[state];
 }
 
-export function pluginHealthTone(health: PluginHealth): PluginBadgeTone {
+export function pluginHealthTone(health: PluginHealth): StatusBadgeTone {
     return PLUGIN_HEALTH_TONES[health];
 }
 

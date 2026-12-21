@@ -24,6 +24,7 @@ import {
     LoadingSpinnerComponent,
     SearchComponent,
     SelectItem,
+    StatusBadgeComponent,
     StopButtonComponent,
     TableColumnPickerComponent,
     TableRow,
@@ -47,10 +48,10 @@ import {
 } from '../../../components/allowed-models-view-dialog/allowed-models-view-dialog.component';
 import { CreateOrganizationDialogComponent } from '../../../components/create-organization-dialog/create-organization-dialog.component';
 import { OrgAvatarComponent } from '../../../components/org-avatar/org-avatar.component';
-import { StatusBadgeComponent } from '../../../components/status-badge/status-badge.component';
 import { OrganizationsStorageService } from '../../../services/admin/organizations-storage.service';
 import { HardDeleteFlowService } from '../../../services/hard-delete-flow.service';
 import {
+    accessStatusTone,
     buildOrganizationDeleteContent,
     formatRetentionDays,
     instanceDefaultTimezoneLabel,
@@ -112,6 +113,8 @@ export class OrganizationsTabComponent {
 
     /** Superadmin-only: create/deactivate/reactivate are platform actions per catalog. */
     readonly isSuperadmin = this.permissionsService.isSuperadmin;
+
+    protected readonly statusTone = accessStatusTone;
 
     readonly columns: AppTableColumnDef[] = [
         { key: 'organization', label: 'Organization', width: '200px', pinned: 'start' },

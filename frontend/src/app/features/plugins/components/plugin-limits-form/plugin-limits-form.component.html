@@ -42,7 +42,7 @@
                             <span class="limits__name">
                                 {{ row.label }}
                                 @if (row.badge) {
-                                    <app-plugin-badge [label]="row.badge" />
+                                    <app-status-badge [label]="row.badge" />
                                 }
                             </span>
                             @if (row.hint) {
@@ -88,7 +88,7 @@
                             <span class="limits__name">
                                 {{ cpuLabel }}
                                 @if (cpuRow.badge) {
-                                    <app-plugin-badge [label]="cpuRow.badge" />
+                                    <app-status-badge [label]="cpuRow.badge" />
                                 }
                             </span>
                         </th>

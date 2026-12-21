@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, StatusBadgeComponent } from '@shared/components';
 import { formatDurationMs } from '@shared/utils';
 
 import {
@@ -49,7 +49,7 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
 
 @Component({
     selector: 'app-node-stream-message',
-    imports: [AppSvgIconComponent, RuntimeNodeLabelPipe, StopReasonBadgeComponent],
+    imports: [AppSvgIconComponent, RuntimeNodeLabelPipe, StatusBadgeComponent, StopReasonBadgeComponent],
     changeDetection: ChangeDetectionStrategy.OnPush,
     template: `
         <div
@@ -86,7 +86,11 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
                         {{ message().name | runtimeNodeLabel }}
                     </button>
                     @if (!isDone()) {
-                        <span class="status-badge">working...</span>
+                        <app-status-badge
+                            label="working..."
+                            tone="info"
+                            variant="text"
+                        />
                     }
                     @if (hasContent()) {
                         <span class="step-count">
@@ -317,12 +321,6 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
             font-size: var(--text-body-medium-size);
             font-weight: var(--text-body-medium-weight);
             line-height: var(--text-body-medium-line-height);
-        }
-
-        .status-badge {
-            color: #fbbf24;
-            font-size: 0.8rem;
-            font-weight: 500;
         }
 
         .step-count {

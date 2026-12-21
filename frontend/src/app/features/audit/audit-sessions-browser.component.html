@@ -165,7 +165,10 @@
                                         </span>
                                     </td>
                                     <td class="audit-table__kind">
-                                        <span class="audit-kind">{{ row.event.kind | titlecase }}</span>
+                                        <app-status-badge
+                                            [label]="row.event.kind | titlecase"
+                                            variant="text"
+                                        />
                                     </td>
                                     <td>{{ row.event.kind === 'session' ? row.event.session_id : '' }}</td>
                                     <td>
@@ -199,18 +202,13 @@
                                     </td>
                                     <td>
                                         @if (row.sessionStatus ?? row.event.status; as status) {
-                                            <span
-                                                class="audit-status"
-                                                [class]="'audit-status--' + status"
-                                            >
-                                                @if (status !== 'running') {
-                                                    <app-svg-icon
-                                                        [icon]="status === 'completed' ? 'check' : 'x'"
-                                                        size="14px"
-                                                    />
-                                                }
-                                                {{ status | titlecase }}
-                                            </span>
+                                            @let badge = statusBadge(status);
+                                            <app-status-badge
+                                                variant="text"
+                                                [label]="status | titlecase"
+                                                [tone]="badge.tone"
+                                                [icon]="badge.icon"
+                                            />
                                         }
                                     </td>
                                     <td class="audit-table__date">

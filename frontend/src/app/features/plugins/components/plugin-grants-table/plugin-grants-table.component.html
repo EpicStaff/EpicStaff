@@ -81,7 +81,7 @@
                     }
                     @case ('upgrade_failed') {
                         <div class="grants__stacked">
-                            <app-plugin-badge
+                            <app-status-badge
                                 aria-live="polite"
                                 [label]="stateLabel(grant)"
                                 [tone]="stateTone(grant)"
@@ -98,7 +98,7 @@
                     }
                     @case ('install_failed') {
                         <div class="grants__stacked">
-                            <app-plugin-badge
+                            <app-status-badge
                                 aria-live="polite"
                                 [label]="stateLabel(grant)"
                                 [tone]="stateTone(grant)"
@@ -115,7 +115,7 @@
                     }
                     @case ('suspended') {
                         <div class="grants__stacked">
-                            <app-plugin-badge
+                            <app-status-badge
                                 aria-live="polite"
                                 [label]="stateLabel(grant)"
                                 [tone]="stateTone(grant)"
@@ -189,7 +189,7 @@
                         </div>
                     }
                     @default {
-                        <app-plugin-badge
+                        <app-status-badge
                             aria-live="polite"
                             [label]="stateLabel(grant)"
                             [tone]="stateTone(grant)"

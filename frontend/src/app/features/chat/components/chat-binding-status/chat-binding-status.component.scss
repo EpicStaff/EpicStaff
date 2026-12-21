@@ -1,19 +1,11 @@
-@use '../../../../../styles/status-chip';
+:host {
+    display: inline-flex;
+}
 
-// The flow sessions' status chip: live is green, paused neutral, broken red.
+// Focusable only while it has a reason to show.
 .binding-status {
-    @include status-chip.chip;
-    @include status-chip.completed;
+    border-radius: var(--radius-sm);
 
-    &--paused {
-        @include status-chip.pending;
-    }
-
-    &--broken {
-        @include status-chip.error;
-    }
-
-    // Focusable only while it has a reason to show.
     &:focus-visible {
         outline: 2px solid var(--accent-color);
         outline-offset: 2px;

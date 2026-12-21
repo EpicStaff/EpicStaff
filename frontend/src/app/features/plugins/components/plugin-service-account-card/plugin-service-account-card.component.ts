@@ -1,12 +1,12 @@
 import { Component, computed, input } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
+import { StatusBadgeComponent } from '@shared/components';
 import { UserDatePipe } from '@shared/pipes';
 import { getRelativeTime } from '@shared/utils';
 
 import { OrganizationServiceAccount } from '../../models/plugin-activity.model';
 import { PLUGIN_GRANT_STATE_LABELS, pluginGrantStateTone } from '../../utils/plugin-display.util';
 import { PluginAccessTableComponent } from '../plugin-access-table/plugin-access-table.component';
-import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
 import { PluginIconComponent } from '../plugin-icon/plugin-icon.component';
 
 /**
@@ -15,7 +15,7 @@ import { PluginIconComponent } from '../plugin-icon/plugin-icon.component';
  */
 @Component({
     selector: 'app-plugin-service-account-card',
-    imports: [UserDatePipe, MatTooltip, PluginAccessTableComponent, PluginBadgeComponent, PluginIconComponent],
+    imports: [UserDatePipe, MatTooltip, PluginAccessTableComponent, StatusBadgeComponent, PluginIconComponent],
     templateUrl: './plugin-service-account-card.component.html',
     styleUrl: './plugin-service-account-card.component.scss',
 })

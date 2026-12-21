@@ -1,3 +1,5 @@
+import { StatusBadgeTone } from '@shared/components';
+
 // Mirrors VENV_NAME_PATTERN in the sandbox service's Venv model; keep in sync. The service
 // rejects anything else, so the form says so before the request leaves the browser.
 export const VENV_NAME_PATTERN = /^[A-Za-z0-9 _-]+$/;
@@ -20,34 +22,33 @@ export type VenvStatus = 'declared' | 'processing' | 'completed' | 'failed';
 export interface VenvStatusView {
     label: string;
     icon: string;
-    cssClass: string;
-    /** Foreground color, bound inline so the badge and the picker's label cannot drift apart.
-     *  The badge's stylesheet keeps the matching background. */
-    color: string;
+    /** The badge's status colour; the picker's label takes the same colour through STATUS_BADGE_TONE_COLORS. */
+    tone: StatusBadgeTone;
 }
 
 /** How each status is shown, wherever it is shown: the card's badge and the picker's label
- *  read the same wording and the same color. `completed` has nothing to say, so it has no view. */
-export const VENV_STATUS_VIEWS: Record<VenvStatus, VenvStatusView | null> = {
+ *  read the same wording and the same color. */
+export const VENV_STATUS_VIEWS: Record<VenvStatus, VenvStatusView> = {
     processing: {
         label: 'Building',
         icon: 'loader',
-        cssClass: 'venv-status--processing',
-        color: 'var(--color-status-info)',
+        tone: 'info',
     },
     failed: {
         label: 'Failed',
         icon: 'alert-triangle',
-        cssClass: 'venv-status--failed',
-        color: 'var(--color-status-error)',
+        tone: 'error',
     },
     declared: {
         label: 'Queued',
         icon: 'edit-pencil',
-        cssClass: 'venv-status--declared',
-        color: 'var(--color-ks-transparent-text-60)',
+        tone: 'neutral',
     },
-    completed: null,
+    completed: {
+        label: 'Ready',
+        icon: 'check',
+        tone: 'accent',
+    },
 };
 
 /** The statuses a venv is in while its build is still ahead of it or under way. Code that

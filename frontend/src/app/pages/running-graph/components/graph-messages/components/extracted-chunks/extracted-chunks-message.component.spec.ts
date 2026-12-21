@@ -62,7 +62,7 @@ describe('ExtractedChunksMessageComponent', () => {
 
         expect(texts(element, '.stat .value')).toEqual(['Global', '2000']);
         expect(texts(element, '.chunk-order')).toEqual(['Answer']);
-        expect(texts(element, '.chip')).toEqual(['Graph RAG']);
+        expect(texts(element, '.meta .status-badge__label')).toEqual(['Graph RAG']);
         expect(texts(element, '.chunk-text')).toEqual(['Old answer']);
     });
 });

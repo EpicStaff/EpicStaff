@@ -7,6 +7,7 @@ import { PermissionRequirement, PermissionsService } from '../../../../../../ser
 import { ProfileService } from '../../../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../../../services/config';
 import { FlowHeaderComponent } from './flow-header.component';
+import { FlowSaveStatus } from './flow-save-status.model';
 
 describe('FlowHeaderComponent', () => {
     beforeEach(() => {
@@ -25,7 +26,7 @@ describe('FlowHeaderComponent', () => {
         vi.unstubAllGlobals();
     });
 
-    function render(granted: ActionCode[]): HTMLElement {
+    function render(granted: ActionCode[], saveStatus: FlowSaveStatus | null = null): HTMLElement {
         const can = (resource: ResourceCode, action: ActionCode): boolean =>
             resource === ResourceCode.Flows && granted.includes(action);
         TestBed.configureTestingModule({
@@ -53,6 +54,7 @@ describe('FlowHeaderComponent', () => {
             ],
         });
         const fixture = TestBed.createComponent(FlowHeaderComponent);
+        fixture.componentRef.setInput('saveStatus', saveStatus);
         fixture.detectChanges();
         return fixture.nativeElement as HTMLElement;
     }
@@ -70,4 +72,18 @@ describe('FlowHeaderComponent', () => {
             expect(host.querySelector('.save-split-btn') !== null).toBe(canSave);
         }
     );
+
+    it.each<[FlowSaveStatus, string, string, boolean]>([
+        ['saved', 'Saved', 'accent', false],
+        ['saving', 'Saving…', 'info', true],
+        ['unsaved', 'Unsaved changes', 'neutral', false],
+        ['reconnecting', 'Reconnecting…', 'neutral', false],
+        ['connection-lost', 'Connection lost', 'orange', false],
+    ])('shows the %s save status as "%s" in the %s tone, spinning: %s', (saveStatus, label, tone, spins) => {
+        const badge = render([ActionCode.Read], saveStatus).querySelector('.save-status .status-badge')!;
+
+        expect(badge.querySelector('.status-badge__label')?.textContent?.trim()).toBe(label);
+        expect(badge.classList).toContain(`status-badge--${tone}`);
+        expect(badge.querySelector('.save-status__spinner') !== null).toBe(spins);
+    });
 });

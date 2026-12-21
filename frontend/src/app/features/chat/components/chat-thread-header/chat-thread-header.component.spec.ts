@@ -1,4 +1,4 @@
-import { signal } from '@angular/core';
+import { signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { PhoneLayoutService } from '../../../../core/services/phone-layout.service';
@@ -99,5 +99,33 @@ describe('ChatThreadHeaderComponent', () => {
         await vi.advanceTimersByTimeAsync(0);
 
         expect(writeText).toHaveBeenCalledWith(copied);
+    });
+
+    it.each([
+        { case: 'the bot', overrides: {}, label: 'Bot', tone: 'neutral' },
+        {
+            case: 'a visitor awaiting a person',
+            overrides: { mode: 'awaiting_human' },
+            label: 'Awaiting human',
+            tone: 'orange',
+        },
+        { case: 'an operator', overrides: { mode: 'human' }, label: 'Human', tone: 'info' },
+        // Closed replaces the mode: nobody is on it any more, whoever was.
+        {
+            case: 'a closed conversation',
+            overrides: { mode: 'human', status: 'closed' },
+            label: 'Closed',
+            tone: 'neutral',
+        },
+    ] as const)('shows the mode of $case on phones', ({ overrides, label, tone }) => {
+        (TestBed.inject(PhoneLayoutService).isPhone as WritableSignal<boolean>).set(true);
+        fixture = TestBed.createComponent(ChatThreadHeaderComponent);
+        fixture.componentRef.setInput('binding', SUPPORT_DESK);
+        fixture.componentRef.setInput('conversation', conversation(overrides));
+        fixture.detectChanges();
+
+        const badge = (fixture.nativeElement as HTMLElement).querySelector('.mode-badge .status-badge')!;
+        expect(badge.querySelector('.status-badge__label')?.textContent?.trim()).toBe(label);
+        expect(badge.classList).toContain(`status-badge--${tone}`);
     });
 });

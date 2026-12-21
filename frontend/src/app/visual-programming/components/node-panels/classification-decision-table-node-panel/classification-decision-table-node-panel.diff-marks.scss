@@ -35,10 +35,15 @@
             cursor: default;
         }
 
-        .prompt-id,
-        .result-badge {
+        .prompt-id {
             color: var(--color-diff-deleted);
             text-decoration: line-through;
+        }
+
+        // The badge colours its own label (its error tone); the line through it is set to the removed rows' red,
+        // --color-diff-deleted, so it matches the struck prompt id whatever the badge's tone.
+        .prompt-card__removed-result {
+            text-decoration: line-through var(--color-diff-deleted);
         }
     }
 }

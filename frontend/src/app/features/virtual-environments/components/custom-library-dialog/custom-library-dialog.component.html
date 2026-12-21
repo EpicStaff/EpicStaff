@@ -42,13 +42,12 @@
                 <div class="custom-library-dialog__name">
                     @if (detectedName(); as name) {
                         <span class="custom-library-dialog__name-value">{{ name }}</span>
-                        <span class="custom-library-dialog__detected text-body-small">
-                            <app-svg-icon
-                                icon="check"
-                                size="14px"
-                            />
-                            Auto-detected
-                        </span>
+                        <app-status-badge
+                            class="custom-library-dialog__detected"
+                            label="Auto-detected"
+                            tone="accent"
+                            icon="check"
+                        />
                     } @else {
                         <span class="custom-library-dialog__name-placeholder">Detected from your first file</span>
                     }
@@ -110,21 +109,14 @@
                             >
 
                             @if (issue) {
-                                <span
+                                <app-status-badge
                                     class="custom-library-dialog__badge"
-                                    [class.custom-library-dialog__badge--other]="row.staged?.issue === 'other-library'"
-                                    [class.custom-library-dialog__badge--failed]="row.staged?.issue !== 'other-library'"
+                                    [label]="issue.label"
+                                    [tone]="issue.tone"
+                                    [icon]="issue.icon"
                                     [matTooltip]="issue.reason"
                                     matTooltipPosition="above"
-                                >
-                                    <app-svg-icon
-                                        [icon]="
-                                            row.staged?.issue === 'other-library' ? 'route-alt-left' : 'alert-triangle'
-                                        "
-                                        size="14px"
-                                    />
-                                    {{ issue.label }}
-                                </span>
+                                />
                             } @else if (row.wheel && row.wheel.status !== 'completed') {
                                 <app-venv-status-badge
                                     [status]="row.wheel.status"

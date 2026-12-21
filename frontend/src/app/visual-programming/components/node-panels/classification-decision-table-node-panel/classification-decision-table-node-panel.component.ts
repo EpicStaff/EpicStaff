@@ -38,6 +38,7 @@ import {
     LlmModelSelectorComponent,
     SelectComponent,
     SelectItem,
+    StatusBadgeComponent,
     TooltipComponent,
 } from '@shared/components';
 import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
@@ -178,6 +179,7 @@ type TabType = 'table' | 'precomputation' | 'postcomputation' | 'prompts';
         HintMessageComponent,
         StorageGrantsFieldComponent,
         NodeSaveErrorsComponent,
+        StatusBadgeComponent,
         TooltipComponent,
     ],
     templateUrl: './classification-decision-table-node-panel.component.html',

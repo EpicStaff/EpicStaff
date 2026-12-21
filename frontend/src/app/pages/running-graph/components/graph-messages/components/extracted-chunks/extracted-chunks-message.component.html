@@ -37,21 +37,29 @@
                 }
             </div>
             <div class="meta">
-                @if (ragTypeLabel) {
-                    <span class="chip chip--rag-type">{{ ragTypeLabel }}</span>
+                @if (ragTypeLabel; as ragType) {
+                    <app-status-badge
+                        [label]="ragType"
+                        tone="accent"
+                    />
                 }
                 @if (data.error) {
-                    <span class="chip chip--failed">Search failed</span>
+                    <app-status-badge
+                        label="Search failed"
+                        tone="error"
+                    />
                 } @else if (ragKind !== 'graph') {
-                    <span class="chip">{{ chunkCountLabel }}</span>
+                    <app-status-badge
+                        [label]="chunkCountLabel"
+                        tone="neutral"
+                    />
                 }
                 @if (durationLabel(); as duration) {
-                    <span
-                        class="chip"
+                    <app-status-badge
+                        [label]="duration"
+                        tone="neutral"
                         matTooltip="Search time"
-                    >
-                        {{ duration }}
-                    </span>
+                    />
                 }
             </div>
         </div>

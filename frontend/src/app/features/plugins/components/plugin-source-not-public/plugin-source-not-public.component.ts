@@ -1,7 +1,7 @@
 import { Component, computed, input } from '@angular/core';
+import { StatusBadgeComponent } from '@shared/components';
 
 import { PluginSourceVisibility } from '../../models/plugin-admin.model';
-import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
 
 /**
  * Under where a release was built from: a "Source not public" badge and what it means, for a release built from a
@@ -9,7 +9,7 @@ import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
  */
 @Component({
     selector: 'app-plugin-source-not-public',
-    imports: [PluginBadgeComponent],
+    imports: [StatusBadgeComponent],
     templateUrl: './plugin-source-not-public.component.html',
     styleUrl: './plugin-source-not-public.component.scss',
 })

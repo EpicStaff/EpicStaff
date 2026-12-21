@@ -153,9 +153,6 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
 
 .surface-card__badge {
     flex-shrink: 0;
-    padding: 0.125rem 0.375rem;
-    color: color-mix(in srgb, var(--color-text-primary) 60%, transparent);
-    font-size: 0.75rem;
 }
 
 .surface-card__actions {
@@ -612,12 +609,6 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
 .res-row__needs-rag {
     flex-shrink: 0;
     margin-left: 0.5rem;
-    padding: 0.125rem 0.5rem;
-    border-radius: 4px;
-    font-size: 0.75rem;
-    color: var(--accent-color);
-    background-color: var(--color-ghost-btn-hover);
-    white-space: nowrap;
 }
 
 .res-row--needs-rag {

@@ -154,7 +154,10 @@
                                 (triggered)="onStopSession(session.id)"
                             />
                         }
-                        <span class="preview-session-id-badge">#{{ session.id }}</span>
+                        <app-status-badge
+                            tone="accent"
+                            [label]="'#' + session.id"
+                        />
                         <button
                             type="button"
                             class="preview-open-btn"

@@ -176,24 +176,20 @@
                     </div>
                 }
                 @if (headerWarning; as warning) {
-                    <div
+                    <!-- The text variant: a 28px chip does not fit the 60px node's header row. -->
+                    <app-status-badge
                         class="node-badge"
                         [class.node-badge--until-hover]="isHeaderWarningDeferred"
-                        [class.blocked-badge]="warning.kind === 'blocked'"
-                        [class.llm-warning-badge]="warning.kind === 'warning'"
                         tabindex="0"
+                        [truncate]="true"
+                        variant="text"
+                        tone="error"
+                        [label]="warning.label"
+                        [icon]="warning.kind === 'blocked' ? null : 'alert-triangle'"
                         [matTooltip]="warning.tooltip"
                         [matTooltipClass]="warning.tooltipClass"
                         matTooltipPosition="above"
-                    >
-                        @if (warning.kind !== 'blocked') {
-                            <app-svg-icon
-                                icon="alert-triangle"
-                                size="0.875rem"
-                            ></app-svg-icon>
-                        }
-                        <span>{{ warning.label }}</span>
-                    </div>
+                    />
                 }
             </div>
             <!-- Action bar above the node box, hover/selected-only: a Key-Value node's summary tab at left, unpack and delete chips at right -->

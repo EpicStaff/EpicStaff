@@ -1,10 +1,11 @@
+import { StatusBadgeTone } from '@shared/components';
+
 import {
     PluginStoreInstallBlocker,
     PluginStoreInstallBlockerCode,
     PluginStoreInstalled,
     PluginStoreOrganizationStatus,
 } from '../models/plugin-store.model';
-import { PluginBadgeTone } from './plugin-display.util';
 
 /** The Store's address query (`q`, `source`, `category`, `installed`, `in_my_org`, `page`), every value a string. */
 export type PluginStoreAddressQuery = Record<string, string>;
@@ -46,12 +47,12 @@ export function pluginStoreInstalledLabel(
 }
 
 const ORGANIZATION_STATUS_BADGES: Readonly<
-    Record<Exclude<PluginStoreOrganizationStatus, 'unavailable'>, { label: string; tone: PluginBadgeTone }>
+    Record<Exclude<PluginStoreOrganizationStatus, 'unavailable'>, { label: string; tone: StatusBadgeTone }>
 > = {
     available: { label: 'Available', tone: 'neutral' },
     added: { label: 'Added', tone: 'success' },
     update_pending: { label: 'Update pending', tone: 'warning' },
-    revoked: { label: 'Revoked by market', tone: 'danger' },
+    revoked: { label: 'Revoked by market', tone: 'error' },
     suspended: { label: 'Suspended', tone: 'warning' },
 };
 
@@ -63,7 +64,7 @@ export function pluginStoreOrganizationStatusLabel(status: PluginStoreOrganizati
     return status === null || status === 'unavailable' ? null : ORGANIZATION_STATUS_BADGES[status].label;
 }
 
-export function pluginStoreOrganizationStatusTone(status: PluginStoreOrganizationStatus | null): PluginBadgeTone {
+export function pluginStoreOrganizationStatusTone(status: PluginStoreOrganizationStatus | null): StatusBadgeTone {
     return status === null || status === 'unavailable' ? 'neutral' : ORGANIZATION_STATUS_BADGES[status].tone;
 }
 

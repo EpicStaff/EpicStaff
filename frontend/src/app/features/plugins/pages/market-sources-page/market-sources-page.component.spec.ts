@@ -127,7 +127,7 @@ describe('MarketSourcesPageComponent', () => {
     }
 
     function badges(name: string): string[] {
-        return Array.from(row(name)!.querySelectorAll('app-plugin-badge')).map((badge) => text(badge));
+        return Array.from(row(name)!.querySelectorAll('app-status-badge')).map((badge) => text(badge));
     }
 
     function clickInRow(name: string, label: string): void {
@@ -184,11 +184,11 @@ describe('MarketSourcesPageComponent', () => {
         render([NEVER_SYNCED, SYNCED, FAILING]);
 
         expect(text(row('Acme market')!.querySelector('.sources__url'))).toBe('https://market.acme.example/');
-        expect(text(row('Acme market')!.querySelector('app-plugin-badge'))).toBe('Never synced');
+        expect(text(row('Acme market')!.querySelector('app-status-badge'))).toBe('Never synced');
         expect(text(row('Acme market')!.querySelector('.sources__failure'))).toBe('');
-        expect(text(row('Beacon market')!.querySelector('app-plugin-badge'))).toBe('OK');
+        expect(text(row('Beacon market')!.querySelector('app-status-badge'))).toBe('OK');
         expect(text(row('Beacon market')!.querySelector('.sources__listings'))).toBe('7');
-        expect(text(row('Comet market')!.querySelector('app-plugin-badge'))).toBe('Failing');
+        expect(text(row('Comet market')!.querySelector('app-status-badge'))).toBe('Failing');
         expect(text(row('Comet market')!.querySelector('.sources__failure'))).toBe(
             'index.json is signed with key 0F1E2D3C4B5A6978, which is not trusted.'
         );
@@ -329,7 +329,7 @@ describe('MarketSourcesPageComponent', () => {
         fixture.detectChanges();
 
         expect(rowNames()).toEqual(expected);
-        expect(text(row(name)!.querySelector('app-plugin-badge'))).toBe('Never synced');
+        expect(text(row(name)!.querySelector('app-status-badge'))).toBe('Never synced');
     });
 
     describe('skipped index entries', () => {
@@ -611,7 +611,7 @@ describe('MarketSourcesPageComponent', () => {
             render([acme('running'), beacon('idle')]);
 
             expect(badges('Acme market')).toEqual(['Never synced', 'Syncing…']);
-            expect(row('Acme market')!.querySelector('[aria-live="polite"] app-plugin-badge')).not.toBeNull();
+            expect(row('Acme market')!.querySelector('[aria-live="polite"] app-status-badge')).not.toBeNull();
 
             answerNextRead([acme('idle', OK_AT_TEN), beacon('idle')]);
 
@@ -835,7 +835,7 @@ describe('MarketSourcesPageComponent', () => {
 
             expect(badges('Acme market')).toEqual(['OK', 'Stale']);
             expect(
-                row('Acme market')!.querySelectorAll('app-plugin-badge')[1].querySelector('.plugin-badge--warning')
+                row('Acme market')!.querySelectorAll('app-status-badge')[1].querySelector('.status-badge--warning')
             ).not.toBeNull();
             // The time of day is the browser's time zone's.
             expect(text(row('Acme market')!.querySelector('.sources__stale'))).toMatch(
@@ -1151,7 +1151,7 @@ describe('MarketSourcesPageComponent', () => {
             render([PRIVATE_WITH_TOKEN]);
 
             const cell = accessCell('Acme market');
-            expect(Array.from(cell.querySelectorAll('app-plugin-badge')).map((badge) => text(badge))).toEqual([
+            expect(Array.from(cell.querySelectorAll('app-status-badge')).map((badge) => text(badge))).toEqual([
                 'Private',
             ]);
             expect(text(cell.querySelector('.sources__token'))).toBe('Read token set · ends with …x9Qa · Nov 18, 2026');
@@ -1331,12 +1331,12 @@ describe('MarketSourcesPageComponent', () => {
             expect(text(beaconKey.querySelector('.sources__key-fingerprint'))).toBe(
                 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU'
             );
-            expect(beaconKey.querySelector('app-plugin-badge')).toBeNull();
+            expect(beaconKey.querySelector('app-status-badge')).toBeNull();
             const acmeKey = row('Acme market')!.querySelector('.sources__key')!;
             expect(text(acmeKey.querySelector('.sources__key-fingerprint'))).toBe(
                 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU'
             );
-            expect(text(acmeKey.querySelector('app-plugin-badge'))).toBe('Retiring');
+            expect(text(acmeKey.querySelector('app-status-badge'))).toBe('Retiring');
         });
 
         it('shows a notice per proposed key: the market, the key in full, who endorsed it and when to confirm it', () => {

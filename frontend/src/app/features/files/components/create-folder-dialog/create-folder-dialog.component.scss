@@ -690,23 +690,6 @@
 
     &__file-badge {
         flex-shrink: 0;
-        display: inline-flex;
-        align-items: center;
-        padding: 4px 8px;
-        border-radius: 4px;
-        font-size: var(--text-caption-size);
-        font-weight: var(--text-caption-weight);
-        line-height: 1;
-
-        &--unpack {
-            color: var(--success-color);
-            background-color: var(--transparent-green-8);
-        }
-
-        &--blocked {
-            color: var(--color-error);
-            background-color: var(--red-alpha-8);
-        }
     }
 
     &__file-size {

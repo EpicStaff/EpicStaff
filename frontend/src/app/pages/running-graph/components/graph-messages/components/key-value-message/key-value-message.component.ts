@@ -1,6 +1,11 @@
 import { Component, computed, input, signal } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, CopyButtonComponent, JsonViewerComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    CopyButtonComponent,
+    JsonViewerComponent,
+    StatusBadgeComponent,
+} from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { KEY_VALUE_MODE_COLORS } from '@shared/models';
 
@@ -60,6 +65,7 @@ const JSON_TOKEN =
         CopyButtonComponent,
         JsonViewerComponent,
         MatTooltipModule,
+        StatusBadgeComponent,
         TooltipOnOverflowDirective,
     ],
     templateUrl: './key-value-message.component.html',

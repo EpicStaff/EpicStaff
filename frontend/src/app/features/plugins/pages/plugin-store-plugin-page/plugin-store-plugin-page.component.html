@@ -54,13 +54,13 @@
                         </p>
                         <div class="store-plugin__badges">
                             @if (isBetaRelease()) {
-                                <app-plugin-badge
+                                <app-status-badge
                                     label="Beta"
                                     tone="warning"
                                 />
                             }
                             @if (installedLabel(); as label) {
-                                <app-plugin-badge [label]="label" />
+                                <app-status-badge [label]="label" />
                             }
                         </div>
                     </div>
@@ -300,19 +300,19 @@
                                             entry.released_at | date: 'mediumDate'
                                         }}</span>
                                         @if (entry.channel === 'beta') {
-                                            <app-plugin-badge
+                                            <app-status-badge
                                                 label="Beta"
                                                 tone="warning"
                                             />
                                         }
                                         @if (entry.revoked) {
-                                            <app-plugin-badge
+                                            <app-status-badge
                                                 label="Revoked"
-                                                tone="danger"
+                                                tone="error"
                                             />
                                         }
                                         @if (entry.deprecated) {
-                                            <app-plugin-badge
+                                            <app-status-badge
                                                 label="Deprecated"
                                                 tone="warning"
                                             />

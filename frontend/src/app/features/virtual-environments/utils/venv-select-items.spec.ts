@@ -21,4 +21,12 @@ describe('toVenvSelectItems', () => {
             { value: 3, group: 'Others', disabled: false },
         ]);
     });
+
+    it('names a venv status in the picker only when it is not ready', () => {
+        const tips = toVenvSelectItems([venv(1, 'a', false, 'processing'), venv(2, 'b', false, 'completed')]).map(
+            (item) => item.tip
+        );
+
+        expect(tips).toEqual(['Building', undefined]);
+    });
 });

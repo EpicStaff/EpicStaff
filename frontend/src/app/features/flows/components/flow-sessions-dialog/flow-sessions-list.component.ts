@@ -26,6 +26,7 @@ import {
     InputNumberComponent,
     PaginationControlsComponent,
     SearchComponent,
+    StatusBadgeComponent,
     StopButtonComponent,
 } from '@shared/components';
 import {
@@ -83,6 +84,7 @@ import { SessionRef } from './trigger-display.constants';
         InputNumberComponent,
         HasPermissionDirective,
         StopButtonComponent,
+        StatusBadgeComponent,
         GraphMessagesComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
