@@ -1,7 +1,7 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, inject, ViewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, CopyFieldComponent } from '@shared/components';
+import { AppSvgIconComponent, CopyFieldComponent, dialogShellConfig } from '@shared/components';
 
 import { ReviewPythonCode } from '../../../../../../core/models/review-item.model';
 import { CodeEditorComponent } from '../../../../../../user-settings-page/tools/custom-tool-editor/code-editor/code-editor.component';
@@ -35,12 +35,15 @@ export class ReviewNavigatorComponent {
     }
 
     public openFileDetails(entry: CodeReviewableEntry): void {
-        this.dialog.open<void, CodeFileDetailsDialogData>(CodeFileDetailsDialogComponent, {
-            data: {
-                entrypoint: entry.code.entrypoint,
-                libraries: this.librariesList(entry.code),
-            },
-        });
+        this.dialog.open<void, CodeFileDetailsDialogData>(
+            CodeFileDetailsDialogComponent,
+            dialogShellConfig({
+                data: {
+                    entrypoint: entry.code.entrypoint,
+                    libraries: this.librariesList(entry.code),
+                },
+            })
+        );
     }
 
     public copyCurrentCode(): void {

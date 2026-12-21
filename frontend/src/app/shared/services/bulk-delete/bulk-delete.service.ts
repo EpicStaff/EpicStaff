@@ -17,10 +17,8 @@ import { ToastService } from '../../../services/notifications';
 // Relative import, not the `@shared/components` barrel: `shared/services` importing the
 // `@shared/components` barrel would create a `@shared/services` <-> `@shared/components` barrel
 // cycle (19 shared components already import `@shared/services`).
-import {
-    BULK_DELETE_DIALOG_TITLE_ID,
-    BulkDeleteDialogComponent,
-} from '../../components/bulk-delete-dialog/bulk-delete-dialog.component';
+import { BulkDeleteDialogComponent } from '../../components/bulk-delete-dialog/bulk-delete-dialog.component';
+import { dialogShellConfig } from '../../components/dialog-shell/dialog-shell.config';
 
 /** A group paired with the dry-run response for its ids. */
 interface GroupPreview {
@@ -71,11 +69,10 @@ export class BulkDeleteService {
         );
         const totalDeletable = previewGroups.reduce((sum, previewGroup) => sum + previewGroup.deletable.length, 0);
 
-        const dialogRef = this.dialog.open<boolean>(BulkDeleteDialogComponent, {
-            width: '485px',
-            data: { groups: previewGroups },
-            ariaLabelledBy: BULK_DELETE_DIALOG_TITLE_ID,
-        });
+        const dialogRef = this.dialog.open<boolean>(
+            BulkDeleteDialogComponent,
+            dialogShellConfig({ data: { groups: previewGroups } })
+        );
 
         return dialogRef.closed.pipe(
             switchMap((result) => {

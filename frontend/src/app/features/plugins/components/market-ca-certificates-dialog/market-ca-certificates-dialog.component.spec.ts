@@ -111,12 +111,12 @@ describe('MarketCaCertificatesDialogComponent', () => {
         render(source);
 
         expect(text(element.querySelector('h2'))).toBe(title);
-        expect(text(element.querySelector('.dialog__body'))).toContain(
+        expect(text(element.querySelector('.dialog-shell__body'))).toContain(
             'EpicStaff trusts these certificates, on top of the public ones, only when it reads ' +
                 'https://market.acme.example/.'
         );
-        if (replaceNote) expect(text(element.querySelector('.dialog__body'))).toContain(replaceNote);
-        else expect(text(element.querySelector('.dialog__body'))).not.toContain('replace the');
+        if (replaceNote) expect(text(element.querySelector('.dialog-shell__body'))).toContain(replaceNote);
+        else expect(text(element.querySelector('.dialog-shell__body'))).not.toContain('replace the');
         expect(button(action)!.disabled).toBe(true);
     });
 

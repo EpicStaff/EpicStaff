@@ -63,7 +63,7 @@ describe('AboutDialogComponent', () => {
     });
 
     function footerButton(label: string): HTMLButtonElement {
-        const found = Array.from(element.querySelectorAll<HTMLButtonElement>('.dialog__actions button')).find(
+        const found = Array.from(element.querySelectorAll<HTMLButtonElement>('footer button')).find(
             (button) => button.textContent!.trim() === label
         );
         if (!found) {

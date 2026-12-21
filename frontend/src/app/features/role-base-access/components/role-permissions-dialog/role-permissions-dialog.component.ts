@@ -1,8 +1,13 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, LoadingSpinnerComponent, UserAvatarComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    DialogShellComponent,
+    LoadingSpinnerComponent,
+    UserAvatarComponent,
+} from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { CatalogAction, MyOrgPermissionsResponse, Organization } from '@shared/models';
 import { forkJoin, Observable, of } from 'rxjs';
@@ -20,9 +25,6 @@ export interface RolePermissionsDialogData {
     isSuperadmin: boolean;
 }
 
-/** Pass as `ariaLabelledBy` when opening the dialog; only one instance is open at a time. */
-export const ROLE_PERMISSIONS_DIALOG_TITLE_ID = 'role-permissions-dialog-title';
-
 type RolePermissionsStatus = 'loading' | 'failed' | 'not-found' | 'ready';
 
 /** Read-only list of the permissions the current user's role grants in one organization. */
@@ -32,6 +34,7 @@ type RolePermissionsStatus = 'loading' | 'failed' | 'not-found' | 'ready';
     styleUrls: ['./role-permissions-dialog.component.scss'],
     imports: [
         AppSvgIconComponent,
+        DialogShellComponent,
         LoadingSpinnerComponent,
         UserAvatarComponent,
         MatTooltipModule,
@@ -70,9 +73,7 @@ export class RolePermissionsDialogComponent implements OnInit {
     });
 
     protected readonly data = inject<RolePermissionsDialogData>(DIALOG_DATA);
-    protected readonly titleId = ROLE_PERMISSIONS_DIALOG_TITLE_ID;
 
-    private readonly dialogRef = inject(DialogRef);
     private readonly destroyRef = inject(DestroyRef);
     private readonly permissionsService = inject(PermissionsService);
 
@@ -111,10 +112,6 @@ export class RolePermissionsDialogComponent implements OnInit {
 
     protected permissionCountLabel(count: number): string {
         return `${count} ${count === 1 ? 'permission' : 'permissions'}`;
-    }
-
-    protected onClose(): void {
-        this.dialogRef.close();
     }
 
     /** Memberships change without `/me/orgs/` being reloaded, so the cached copy may be stale.

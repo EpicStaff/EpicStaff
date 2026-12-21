@@ -24,6 +24,7 @@ import {
     AppSvgIconComponent,
     BulkSelectDropdownComponent,
     ButtonComponent,
+    dialogShellConfig,
     LabelSidebarComponent,
     SearchComponent,
     TabButtonComponent,
@@ -462,10 +463,10 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     }
 
     public openCreateFlowDialog(): void {
-        const dialogRef = this.dialog.open<GraphDto | undefined>(CreateFlowDialogComponent, {
-            width: '500px',
-            providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
-        });
+        const dialogRef = this.dialog.open<GraphDto | undefined>(
+            CreateFlowDialogComponent,
+            dialogShellConfig({ providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }] })
+        );
 
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result: GraphDto | undefined) => {
             if (result) {

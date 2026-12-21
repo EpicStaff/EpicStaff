@@ -1,7 +1,8 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { CdkConnectedOverlay, CdkOverlayOrigin, Overlay } from '@angular/cdk/overlay';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { AppSvgIconComponent } from '@shared/components';
+import { LinkOverlayToModalDialogDirective } from '@shared/directives';
 
 import {
     LINKED_TO_LABEL_BY_TYPE,
@@ -37,7 +38,13 @@ interface OpenInRow {
     templateUrl: './graph-rag-open-in-picker.component.html',
     styleUrls: ['./graph-rag-open-in-picker.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [AppSvgIconComponent, CdkConnectedOverlay, CdkOverlayOrigin, CdkTrapFocus],
+    imports: [
+        AppSvgIconComponent,
+        CdkConnectedOverlay,
+        CdkOverlayOrigin,
+        CdkTrapFocus,
+        LinkOverlayToModalDialogDirective,
+    ],
 })
 export class GraphRagOpenInPickerComponent {
     // 1. Inputs / Outputs
@@ -62,6 +69,7 @@ export class GraphRagOpenInPickerComponent {
 
     // 5. Public template-bound
     protected readonly overlayPositions = OVERLAY_POSITIONS;
+    protected readonly popoverId = inject(_IdGenerator).getId('graph-rag-open-in-');
 
     // 6. Private fields
     private readonly overlay = inject(Overlay);

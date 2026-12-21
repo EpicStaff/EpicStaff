@@ -24,6 +24,7 @@ import {
     AuthorshipDetailsDialogService,
     AuthorshipDetailsSource,
     ConfirmationDialogService,
+    dialogShellConfig,
     FetchErrorStateComponent,
     IncludeExcludeTab,
     LoadingSpinnerComponent,
@@ -406,12 +407,13 @@ export class ToolsListComponent implements OnInit {
                 selectedItemIds: current.includedToolIds,
                 selectedLabelIds: current.includedLabelIds,
             };
-            const ref = this.dialog.open<AppIncludeExcludeDialogResult | undefined>(AppIncludeExcludeDialogComponent, {
-                data,
-                panelClass: 'tools-filter-dialog-panel',
-                hasBackdrop: true,
-                providers: [{ provide: LABELS_STORE, useExisting: ToolsLabelsStorageService }],
-            });
+            const ref = this.dialog.open<AppIncludeExcludeDialogResult | undefined>(
+                AppIncludeExcludeDialogComponent,
+                dialogShellConfig({
+                    data,
+                    providers: [{ provide: LABELS_STORE, useExisting: ToolsLabelsStorageService }],
+                })
+            );
             ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
                 if (!result) return;
                 this.viewState.patchFilter({

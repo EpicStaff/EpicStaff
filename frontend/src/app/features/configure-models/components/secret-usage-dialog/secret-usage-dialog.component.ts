@@ -18,6 +18,7 @@ import {
     AppIconComponent,
     AppSvgIconComponent,
     ButtonComponent,
+    dialogShellConfig,
     FlowNodeListComponent,
     HelpTooltipComponent,
     LoadingSpinnerComponent,
@@ -211,10 +212,17 @@ export class SecretUsageDialogComponent implements OnInit {
                     this.notFound(item.name);
                     return;
                 }
-                this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
-                    disableClose: true,
-                    data: { channel: match, action: 'update', voiceUrlError: match.twilio?.voice_url_error ?? null },
-                });
+                this.dialog.open<boolean, AddEditChannelDialogData>(
+                    AddEditChannelDialogComponent,
+                    dialogShellConfig({
+                        disableClose: true,
+                        data: {
+                            channel: match,
+                            action: 'update',
+                            voiceUrlError: match.twilio?.voice_url_error ?? null,
+                        } satisfies AddEditChannelDialogData,
+                    })
+                );
             });
     }
 
@@ -265,9 +273,8 @@ export class SecretUsageDialogComponent implements OnInit {
         }
     }
 
-    /** The shared LLM, embedding and decision model dialog sizes itself. */
     private openModelConfig(data: ModelConfigDialogData): void {
-        this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
+        this.dialog.open(ModelConfigDialogComponent, dialogShellConfig({ autoFocus: false, data }));
     }
 
     private navigateToTool(item: SecretUsageResourceItem): void {
@@ -281,12 +288,7 @@ export class SecretUsageDialogComponent implements OnInit {
                         this.notFound(item.name);
                         return;
                     }
-                    this.dialog.open(McpToolDialogComponent, {
-                        data: { selectedTool: match },
-                        maxWidth: '95vw',
-                        maxHeight: '90vh',
-                        autoFocus: true,
-                    });
+                    this.dialog.open(McpToolDialogComponent, dialogShellConfig({ data: { selectedTool: match } }));
                 });
             return;
         }

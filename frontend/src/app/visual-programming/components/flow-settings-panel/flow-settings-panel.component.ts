@@ -1,12 +1,9 @@
-import { DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, effect, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
 import {
-    AppIconComponent,
-    AppSvgIconComponent,
     ButtonComponent,
+    DialogShellComponent,
     TimezoneSelectorComponent,
     ToggleSwitchComponent,
 } from '@shared/components';
@@ -22,19 +19,16 @@ import { FlowSettingsService } from '../../services/flow-settings.service';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         ReactiveFormsModule,
+        DialogShellComponent,
         ToggleSwitchComponent,
         TimezoneSelectorComponent,
-        AppIconComponent,
-        AppSvgIconComponent,
         ButtonComponent,
-        MatTooltip,
     ],
     templateUrl: './flow-settings-panel.component.html',
     styleUrl: './flow-settings-panel.component.scss',
 })
 export class FlowSettingsPanelComponent {
     protected readonly flowSettings = inject(FlowSettingsService);
-    protected readonly dialogRef = inject(DialogRef);
 
     /** The flow's own zone for new schedule triggers; `null` follows the browser's zone. */
     protected readonly scheduleZoneControl = new FormControl<string | null>(this.flowSettings.flowScheduleZone());

@@ -43,6 +43,13 @@ const UNRESTRICTED: OrganizationModelPolicy = {
     enabled_embedding_models: null,
 };
 
+// jsdom has no ResizeObserver; the overflow tooltip on the dialog title only needs it to exist.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
 describe('AllowedModelsViewDialogComponent', () => {
     let fixture: ComponentFixture<AllowedModelsViewDialogComponent>;
     let element: HTMLElement;
@@ -75,8 +82,11 @@ describe('AllowedModelsViewDialogComponent', () => {
         settle();
     }
 
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+
     afterEach(() => {
         http.verify();
+        vi.unstubAllGlobals();
     });
 
     function settle(): void {

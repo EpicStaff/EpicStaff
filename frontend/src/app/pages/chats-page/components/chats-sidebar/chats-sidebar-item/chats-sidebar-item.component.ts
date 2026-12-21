@@ -1,6 +1,7 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, EventEmitter, inject, Input, Output } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { dialogShellConfig } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 
 import { RealtimeAgentDefinition } from '../../../../../features/agent-definitions/models/realtime-agent-definition.model';
@@ -47,13 +48,10 @@ export class ChatsSidebarItemComponent {
             definitionName: agent.name,
             realtime,
         };
-        const dialogRef = this.dialog.open<RealtimeAgentDefinition>(AgentDefinitionRealtimeSettingsDialogComponent, {
-            data,
-            width: '100%',
-            maxWidth: '550px',
-            height: '100%',
-            maxHeight: '90vh',
-        });
+        const dialogRef = this.dialog.open<RealtimeAgentDefinition>(
+            AgentDefinitionRealtimeSettingsDialogComponent,
+            dialogShellConfig({ data })
+        );
 
         dialogRef.closed.subscribe((updated) => {
             if (!updated) return;

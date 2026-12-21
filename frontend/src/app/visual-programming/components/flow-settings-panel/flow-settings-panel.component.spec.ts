@@ -80,7 +80,7 @@ describe('FlowSettingsPanelComponent', () => {
     function resetButton(): HTMLButtonElement | null {
         return (
             fixture.debugElement
-                .queryAll(By.css('.dialog-footer button'))
+                .queryAll(By.css('footer button'))
                 .find((button) => button.nativeElement.textContent.includes('Reset to my defaults'))?.nativeElement ??
             null
         );

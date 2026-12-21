@@ -10,6 +10,7 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     DeleteButtonComponent,
+    dialogShellConfig,
     StopButtonComponent,
     TableRow,
 } from '@shared/components';
@@ -130,9 +131,7 @@ export class ProfileApiKeysTabComponent implements OnInit {
     }
 
     onCreateKey(): void {
-        const dialogRef = this.dialog.open(CreateApiKeyDialogComponent, {
-            width: '560px',
-        });
+        const dialogRef = this.dialog.open(CreateApiKeyDialogComponent, dialogShellConfig());
 
         dialogRef.closed
             .pipe(

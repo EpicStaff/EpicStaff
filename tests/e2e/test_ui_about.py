@@ -53,5 +53,5 @@ def test_about_dialog_shows_the_backend_build(editor_page: Page, user_client: Ap
         row = features.filter(has_text=label)
         expect(row.get_by_test_id("about-dialog-feature-state")).to_have_text("On" if info["features"][key] else "Off")
 
-    dialog.get_by_test_id("about-dialog-close-button").locator("button").click()
+    dialog.get_by_test_id("dialog-shell-close-button").click()
     expect(dialog).to_have_count(0)

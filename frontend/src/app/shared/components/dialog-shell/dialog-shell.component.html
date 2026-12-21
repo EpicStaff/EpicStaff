@@ -8,10 +8,13 @@
     }
     <h2
         class="dialog-shell__title"
+        appTooltipOnOverflow
+        [matTooltip]="dialogTitle()"
         [attr.id]="titleId"
     >
         {{ dialogTitle() }}
     </h2>
+    <ng-content select="[dialogHeaderActions]" />
     <app-icon-button
         class="dialog-shell__close"
         data-test="dialog-shell-close-button"
@@ -22,10 +25,19 @@
     />
 </header>
 
-<div class="dialog-shell__body">
+<div class="dialog-shell__body-header">
+    <ng-content select="[dialogBodyHeader]" />
+</div>
+
+<!-- cdkScrollable: overlays opened from the body (picker lists) follow it when it scrolls. -->
+<div
+    class="dialog-shell__body"
+    cdkScrollable
+>
     <ng-content />
 </div>
 
 <footer class="dialog-shell__footer">
+    <ng-content select="[dialogFooterStart]" />
     <ng-content select="[dialogFooter]" />
 </footer>
