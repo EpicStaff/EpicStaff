@@ -5,30 +5,24 @@ from .collection_models import (
     SourceCollection,
 )
 from .graphrag_models import (
-    AgentGraphRag,
     GraphRag,
-    GraphRagBasicSearchConfig,
     GraphRagChunkStrategyType,
     GraphRagDocument,
-    GraphRagDriftSearchConfig,
-    GraphRagGlobalSearchConfig,
     GraphRagIndexConfig,
     GraphRagInputFileType,
-    GraphRagLocalSearchConfig,
+    GraphRagSearchMethod,
     KnowledgeNodeGraphRagBasicSearchConfig,
     KnowledgeNodeGraphRagDriftSearchConfig,
     KnowledgeNodeGraphRagGlobalSearchConfig,
     KnowledgeNodeGraphRagLocalSearchConfig,
 )
 from .naive_rag_models import (
-    AgentNaiveRag,
     KnowledgeNodeNaiveRagSearchConfig,
     NaiveRag,
     NaiveRagChunk,
     NaiveRagDocumentConfig,
     NaiveRagEmbedding,
     NaiveRagPreviewChunk,
-    NaiveRagSearchConfig,
 )
 
 KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS = {
@@ -41,21 +35,16 @@ KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS = {
 
 __all__ = [
     "KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS",
-    "AgentGraphRag",
-    "AgentNaiveRag",
     "BaseRagType",
     "DocumentContent",
     "DocumentMetadata",
     # Graph RAG models
     "GraphRag",
-    "GraphRagBasicSearchConfig",
     "GraphRagChunkStrategyType",
     "GraphRagDocument",
-    "GraphRagDriftSearchConfig",
-    "GraphRagGlobalSearchConfig",
     "GraphRagIndexConfig",
     "GraphRagInputFileType",
-    "GraphRagLocalSearchConfig",
+    "GraphRagSearchMethod",
     "KnowledgeNodeGraphRagBasicSearchConfig",
     "KnowledgeNodeGraphRagDriftSearchConfig",
     "KnowledgeNodeGraphRagGlobalSearchConfig",
@@ -67,7 +56,6 @@ __all__ = [
     "NaiveRagDocumentConfig",
     "NaiveRagEmbedding",
     "NaiveRagPreviewChunk",
-    "NaiveRagSearchConfig",
     # Collection models
     "SourceCollection",
 ]

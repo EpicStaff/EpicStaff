@@ -38,26 +38,39 @@ describe('buildPreviewImportResult', () => {
     });
 
     it.each([
-        { voice: 'off', isRealtimeEnabled: false, listed: ['Agent', 'LLMConfig'] },
+        { voice: 'off', isRealtimeEnabled: false, listed: ['AgentDefinition', 'LLMConfig'] },
         {
             voice: 'on',
             isRealtimeEnabled: true,
-            listed: ['Agent', 'ElevenLabsRealtimeConfig', 'GeminiRealtimeConfig', 'LLMConfig', 'OpenAIRealtimeConfig'],
+            listed: [
+                'AgentDefinition',
+                'ElevenLabsRealtimeConfig',
+                'GeminiRealtimeConfig',
+                'LLMConfig',
+                'OpenAIRealtimeConfig',
+            ],
         },
-    ])('lists the voice configs of the file only with voice $voice', ({ isRealtimeEnabled, listed }) => {
-        const preview = buildPreviewImportResult(
-            {
-                Agent: [{ id: 1, role: 'Writer' }],
-                LLMConfig: [{ id: 2, custom_name: 'GPT writer' }],
-                OpenAIRealtimeConfig: [{ id: 3, custom_name: 'OpenAI voice' }],
-                ElevenLabsRealtimeConfig: [{ id: 4, custom_name: 'ElevenLabs voice' }],
-                GeminiRealtimeConfig: [{ id: 5, custom_name: 'Gemini voice' }],
-            },
-            { isRealtimeEnabled }
-        );
+    ])(
+        'lists the voice configs of the file only with voice $voice, and never the legacy CrewAI entities',
+        ({ isRealtimeEnabled, listed }) => {
+            const preview = buildPreviewImportResult(
+                {
+                    AgentDefinition: [{ id: 1, name: 'Writer' }],
+                    Agent: [{ id: 10, role: 'Legacy writer' }],
+                    Project: [{ id: 11, name: 'Legacy crew' }],
+                    AgentTag: [{ id: 12, name: 'Legacy agent tag' }],
+                    CrewTag: [{ id: 13, name: 'Legacy crew tag' }],
+                    LLMConfig: [{ id: 2, custom_name: 'GPT writer' }],
+                    OpenAIRealtimeConfig: [{ id: 3, custom_name: 'OpenAI voice' }],
+                    ElevenLabsRealtimeConfig: [{ id: 4, custom_name: 'ElevenLabs voice' }],
+                    GeminiRealtimeConfig: [{ id: 5, custom_name: 'Gemini voice' }],
+                },
+                { isRealtimeEnabled }
+            );
 
-        expect(Object.keys(preview).sort()).toEqual(listed);
-    });
+            expect(Object.keys(preview).sort()).toEqual(listed);
+        }
+    );
 });
 
 describe('enrichImportResult', () => {
@@ -65,6 +78,7 @@ describe('enrichImportResult', () => {
         entity_type: 'OpenAIRealtimeConfig',
         entity_id: 4,
         name: 'Voice assistant',
+        reason: 'disabled',
     };
 
     it.each([

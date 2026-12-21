@@ -765,7 +765,9 @@ class GraphViewSet(
     @extend_schema(
         request={"multipart/form-data": ImportRequestSerializer},
         responses={
-            200: OpenApiResponse(description="Import summary with created/skipped entity counts"),
+            200: OpenApiResponse(
+                description="Import summary by entity type, plus `skipped`: the file's entries left out"
+            ),
             403: FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
         },
     )
@@ -819,6 +821,7 @@ class GraphViewSet(
             {
                 "content": result.content,
                 "summary": result.id_mapper.get_detailed_summary(entity_registry),
+                "skipped": result.id_mapper.skipped,
             },
             status=status.HTTP_200_OK,
         )

@@ -19,9 +19,8 @@ class EmbeddingConfigDeleteService(BaseDeleteService):
     NaiveRag on the same embedder is one collection; BucketCollector folds the
     two rows.
 
-    Deliberately not counted: the `DefaultModels.embedding_config` default
-    and the global `DefaultCrewConfig.embedding_config` singleton field -- they have no
-    ViewSet or resource type to check the caller's visibility against. Unlike the
+    Deliberately not counted: the `DefaultModels.embedding_config` default,
+    which has no ViewSet or resource type to check the caller's visibility against. Unlike the
     LLM defaults, nothing runs on the embedding default: a collection copies it into
     its own RAG config when created, so emptying the default takes no collection's
     embedder and there is nothing to list behind it.

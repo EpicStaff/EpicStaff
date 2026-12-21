@@ -2,8 +2,6 @@ import { DEFAULT_ENTITY_ICON, ENTITY_ICONS, ENTITY_TYPE_LABELS } from '@shared/c
 
 const ENTITY_SPRITE_ICONS: Record<string, string> = {
     Flow: 'flow',
-    Project: 'project',
-    Agent: 'agent',
     PythonCodeTool: 'python',
     MCPTool: 'mcp-tool',
     WebhookTrigger: 'cloud',
@@ -24,7 +22,7 @@ export function getSpriteIcon(entityType: string): string | null {
 export function getIconColorForEntityType(entityType: string): string {
     const lightTypes = ['PythonCodeTool', 'MCPTool'];
     if (lightTypes.includes(entityType)) return 'var(--color-text-primary)';
-    const grayTypes = ['Flow', 'Project'];
+    const grayTypes = ['Flow'];
 
     return grayTypes.includes(entityType) ? 'var(--gray-400)' : 'var(--accent-color)';
 }

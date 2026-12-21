@@ -13,10 +13,6 @@ from src.shared.enums.knowledge_new import RAGStrategy
 from tables.clients.errors import ClientNotAvailableError, ClientResourceNotFoundError
 from tables.exceptions import NotInRecycleBinError
 from tables.models import (
-    Agent,
-    AgentPythonCodeToolConfigs,
-    Crew,
-    CrewNode,
     DocumentContent,
     DocumentMetadata,
     Graph,
@@ -339,10 +335,6 @@ def _bin_on_its_own(model, row, days_ago):
     )
 
 
-def _tool_config(org, tool, name):
-    return PythonCodeToolConfig.objects.create(org=org, tool=tool, name=name)
-
-
 @pytest.mark.django_db
 class TestSweepStaysInEachRowsOrg:
     """The sweep of leftover expired rows deletes rows of many organizations at once.
@@ -354,42 +346,6 @@ class TestSweepStaysInEachRowsOrg:
     @pytest.fixture(autouse=True)
     def retention_seven_days(self, settings, storage_manager):
         settings.RECYCLE_BIN_RETENTION_DAYS = 7
-
-    def test_a_row_whose_delete_reaches_another_org_is_kept_and_the_rest_swept(
-        self, acme, beta, python_code_tool
-    ):
-        reaching = _tool_config(acme, python_code_tool, "Reaches beta")
-        own = _tool_config(acme, python_code_tool, "Acme only")
-        other_org = _tool_config(beta, python_code_tool, "Beta only")
-        beta_agent = Agent.objects.create(org=beta, role="beta", goal="goal")
-        foreign_link = AgentPythonCodeToolConfigs.objects.create(
-            agent=beta_agent, pythoncodetoolconfig=reaching
-        )
-        for config in (reaching, own, other_org):
-            _bin_on_its_own(PythonCodeToolConfig, config, days_ago=8)
-
-        result = PurgeService.purge_expired()
-
-        assert result["tables.PythonCodeToolConfig"] == 2
-        assert list(PythonCodeToolConfig.all_objects.values_list("pk", flat=True)) == [reaching.pk]
-        assert PythonCodeToolConfig.deleted_objects.filter(pk=reaching.pk).exists()
-        assert AgentPythonCodeToolConfigs.objects.filter(pk=foreign_link.pk).exists()
-
-    def test_a_row_owned_by_two_orgs_is_kept_and_the_rest_swept(self, acme, beta):
-        acme_flow = Graph.objects.create(org=acme, name="Acme")
-        two_orgs = CrewNode.objects.create(
-            graph=acme_flow, node_name="foreign crew", crew=Crew.objects.create(org=beta, name="Beta")
-        )
-        own = CrewNode.objects.create(
-            graph=acme_flow, node_name="own crew", crew=Crew.objects.create(org=acme, name="Acme")
-        )
-        for node in (two_orgs, own):
-            _bin_on_its_own(CrewNode, node, days_ago=8)
-
-        PurgeService.purge_expired()
-
-        assert CrewNode.deleted_objects.filter(pk=two_orgs.pk).exists()
-        assert not CrewNode.all_objects.filter(pk=own.pk).exists()
 
     def test_a_root_whose_purge_reaches_another_org_is_kept(self, acme, beta):
         reaching, own = (

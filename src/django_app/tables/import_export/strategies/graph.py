@@ -363,7 +363,7 @@ class GraphStrategy(EntityImportExportStrategy):
         )
         self.wipe_graph_children(graph)
         # The imported nodes are numbered in source order right above the numbers the
-        # wipe left behind (legacy CrewNodes), so 1..K when nothing survives.
+        # wipe left behind (soft-deleted nodes), so 1..K when nothing survives.
         NodeNumberService().rewind_to_surviving_nodes(graph.id)
         return replaced_telegram_keys
 
