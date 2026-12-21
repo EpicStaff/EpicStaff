@@ -140,8 +140,8 @@ class UnclassifiedThinkingModelRule(BaseCatalogCheckRule):
 
     LiteLLM does not say whether such a model thinks when no thinking setting is sent,
     nor how to turn that off, so without an entry "none" may silently leave it thinking.
-    Asks LiteLLM through `source`. Only models of registry providers are checked: no
-    config can use the others.
+    Asks LiteLLM through `source`. Only models of registry providers that run LLMs are
+    checked: no config can use the others.
     """
 
     def __init__(self, source: _AdaptiveThinkingSource) -> None:
@@ -154,8 +154,9 @@ class UnclassifiedThinkingModelRule(BaseCatalogCheckRule):
                 f"{model.name}: LiteLLM says it thinks adaptively, but no default_thinking "
                 "entry in parameter_registry.yaml classifies it; add one."
             )
-            for provider in fresh.providers
-            for model in llm_models.get(provider, {}).values()
+            for name, provider in fresh.providers.items()
+            if ModelKind.LLM in provider.kinds
+            for model in llm_models.get(name, {}).values()
             if registry.thinking_base_name(model.name) is None
             and self._source.supports_adaptive_thinking(model)
         ]

@@ -41,7 +41,7 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "tables.WebhookTrigger": "webhook_triggers",
     "ai_models.LLMModel": "llm_models",
     "ai_models.LLMConfig": "llm_configs",
-    "tables.SystemOneConfig": "llm_configs",
+    "ai_models.DecisionConfig": "llm_configs",
     "ai_models.EmbeddingModel": "embedding_models",
     "ai_models.EmbeddingConfig": "embedding_configs",
     "tables.PythonCodeTool": "tools",

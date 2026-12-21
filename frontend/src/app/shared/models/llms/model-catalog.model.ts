@@ -1,7 +1,10 @@
 import { JsonSchema, SchemaFieldError } from '../json-schema.model';
 
-/** What a model is used for; selects which providers, models and settings the catalog offers. */
-export type ModelKind = 'llm' | 'embedding' | 'transcription';
+/**
+ * What a model is used for; selects which providers, models and settings the catalog offers. `decision` is the
+ * catalog's name for decision models.
+ */
+export type ModelKind = 'llm' | 'embedding' | 'transcription' | 'decision';
 
 /** `GET ai-models/providers/?kind=`: one provider a config of that kind can use, recommended first. */
 export interface CatalogProvider {
@@ -16,6 +19,8 @@ export interface CatalogProvider {
     main_secret_label: string;
     /** What the main secret field's secret must hold. */
     main_secret_help_text: string;
+    /** The LLM option of decision models: its config links an LLM config instead of naming a model. */
+    links_llm_config: boolean;
 }
 
 /** `GET ai-models/models/?kind=&provider=&search=`: one model; models past their deprecation date are left out. */

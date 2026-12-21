@@ -7,23 +7,26 @@
 #   minimum, maximum, step, options, limit_from (a model limit that replaces maximum),
 #   overrides (<provider>: replacements of the fields above).
 # providers.<name>:  label and kinds are required. kinds are what EpicStaff can run for
-#   that provider. Optional: recommended (false), custom_models (false),
-#   connection_fields, common_parameters (settings offered for a model the catalog
-#   does not know, per kind), aliases (other names a database Provider row stores the
-#   provider under; each resolves to this provider in every catalog lookup),
+#   that provider. Optional: recommended (false), custom_models (false; never applies to
+#   the decision kind, whose unknown models cannot run), connection_fields,
+#   common_parameters (settings offered for a model the catalog does not know, per kind),
+#   aliases (other names a database Provider row stores the provider under; each
+#   resolves to this provider in every catalog lookup),
 #   main_secret_argument (api_key; the LiteLLM argument the config's api_key_secret is
 #   sent as; never a connection field's argument or one EpicStaff fills itself),
 #   main_secret_label (Provider key) and main_secret_help_text (the generic
-#   provider-key text; what the config form calls and explains that secret). The main
+#   provider-key text; what the config form calls and explains that secret) and
+#   main_secret_required_for (the kinds that cannot run without that secret). The main
 #   secret is the config's api_key_secret and is not listed; any further secret field
 #   holds an epicstaff_secret(<name>) marker.
 # connection_fields.<name>:  label and litellm_argument are required. Optional:
-#   value_type (text), control (text), required (false), secret (false), endpoint
-#   (false). endpoint marks a field that decides where requests, and the secrets they
-#   carry, go: a host, a region or deployment that picks one, or a project that picks
-#   whose account is called. Changing one on a config that carries a secret needs
-#   secrets:USE, and a plugin credential may not set one. When unsure, mark it: a
-#   false positive only asks for a permission.
+#   value_type (text), control (text), required (false), required_for (the kinds that
+#   require it, when not every kind does), secret (false), endpoint (false).
+#   endpoint marks a field that decides where requests, and the secrets they carry, go:
+#   a host, a region or deployment that picks one, or a project that picks whose account
+#   is called. Changing one on a config that carries a secret needs secrets:USE, and a
+#   plugin credential may not set one. When unsure, mark it: a false positive only asks
+#   for a permission.
 # default_thinking.<base model name>:  whether the model thinks when no thinking setting
 #   is sent, which LiteLLM does not say. thinks_by_default is required. When true,
 #   default_effort (the effort it then thinks at) and thinking_type_to_turn_off are
@@ -434,7 +437,8 @@ providers:
       embedding: []
   azure_ai:
     label: Azure AI
-    kinds: [llm, embedding]
+    kinds: [llm, embedding, decision]
+    main_secret_required_for: [decision]
     connection_fields:
       base_url: *required_base_url
       api_version:
@@ -482,6 +486,11 @@ providers:
     common_parameters:
       llm: [max_tokens]
       embedding: []
+  bespoke:
+    label: Bespoke
+    kinds: [decision]
+    connection_fields:
+      base_url: *required_base_url
   clarifai:
     label: Clarifai
     kinds: [llm]
@@ -493,10 +502,17 @@ providers:
       llm: [temperature, top_p, max_tokens, presence_penalty, frequency_penalty]
   cloudflare:
     label: Cloudflare Workers AI
-    kinds: [llm]
+    kinds: [llm, decision]
+    main_secret_required_for: [decision]
     aliases: [cloudflare_workers_ai]
     connection_fields:
-      base_url: *base_url
+      base_url:
+        label: Base URL
+        litellm_argument: api_base
+        # A decision call has no default host: LiteLLM would build it from an account id
+        # in the service environment.
+        required_for: [decision]
+        endpoint: true
     common_parameters:
       llm: *openai_compatible_parameters
   cohere:
@@ -525,7 +541,8 @@ providers:
       llm: *openai_compatible_parameters
   databricks:
     label: Databricks
-    kinds: [llm, embedding]
+    kinds: [llm, embedding, decision]
+    main_secret_required_for: [decision]
     connection_fields:
       base_url: *required_base_url
     common_parameters:
@@ -567,7 +584,8 @@ providers:
   fireworks_ai:
     label: Fireworks AI
     recommended: true
-    kinds: [llm, embedding]
+    kinds: [llm, embedding, decision]
+    main_secret_required_for: [decision]
     connection_fields:
       base_url: *base_url
     common_parameters:
@@ -592,7 +610,8 @@ providers:
   gemini:
     label: Gemini
     recommended: true
-    kinds: [llm, embedding]
+    kinds: [llm, embedding, decision]
+    main_secret_required_for: [decision]
     aliases: [google_ai]
     connection_fields:
       base_url: *base_url
@@ -656,6 +675,11 @@ providers:
       base_url: *base_url
     common_parameters:
       llm: *openai_compatible_parameters
+  laya:
+    label: Laya
+    kinds: [decision]
+    connection_fields:
+      base_url: *required_base_url
   meta_llama:
     label: Meta Llama
     kinds: [llm]
@@ -752,7 +776,8 @@ providers:
   openai:
     label: OpenAI
     recommended: true
-    kinds: [llm, embedding, transcription]
+    kinds: [llm, embedding, transcription, decision]
+    main_secret_required_for: [decision]
     custom_models: true
     connection_fields:
       base_url: *base_url
@@ -772,7 +797,8 @@ providers:
       embedding: [dimensions]
   perplexity:
     label: Perplexity
-    kinds: [llm, embedding]
+    kinds: [llm, embedding, decision]
+    main_secret_required_for: [decision]
     connection_fields:
       base_url: *base_url
     common_parameters:
@@ -817,6 +843,11 @@ providers:
       base_url: *base_url
     common_parameters:
       llm: [temperature, top_p, stop, max_tokens]
+  strands_decider:
+    label: Strands Decider
+    kinds: [decision]
+    connection_fields:
+      base_url: *required_base_url
   together_ai:
     label: Together AI
     kinds: [llm, embedding]
@@ -826,6 +857,12 @@ providers:
     common_parameters:
       llm: *openai_compatible_parameters
       embedding: []
+  typesafe:
+    label: TypeSafe
+    kinds: [decision]
+    main_secret_required_for: [decision]
+    connection_fields:
+      base_url: *base_url
   v0:
     label: v0
     kinds: [llm]
@@ -833,6 +870,12 @@ providers:
       base_url: *base_url
     common_parameters:
       llm: []
+  vercel_ai_gateway:
+    label: Vercel AI Gateway
+    kinds: [decision]
+    main_secret_required_for: [decision]
+    connection_fields:
+      base_url: *base_url
   vertex_ai:
     label: Vertex AI
     kinds: [llm]

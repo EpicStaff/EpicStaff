@@ -74787,12 +74787,16 @@
       "custom_models": false,
       "kinds": [
         "llm",
-        "embedding"
+        "embedding",
+        "decision"
       ],
       "label": "Azure AI",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": false
     },
     "bedrock": {
@@ -74866,6 +74870,31 @@
       "main_secret_label": "Provider key",
       "recommended": false
     },
+    "bespoke": {
+      "aliases": [],
+      "common_parameters": {},
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": true,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": false,
+      "kinds": [
+        "decision"
+      ],
+      "label": "Bespoke",
+      "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
+      "recommended": false
+    },
     "clarifai": {
       "aliases": [],
       "common_parameters": {
@@ -74925,18 +74954,25 @@
           "litellm_argument": "api_base",
           "name": "base_url",
           "required": false,
+          "required_for": [
+            "decision"
+          ],
           "secret": false,
           "value_type": "text"
         }
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "decision"
       ],
       "label": "Cloudflare Workers AI",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": false
     },
     "cohere": {
@@ -75081,12 +75117,16 @@
       "custom_models": false,
       "kinds": [
         "llm",
-        "embedding"
+        "embedding",
+        "decision"
       ],
       "label": "Databricks",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": false
     },
     "deepinfra": {
@@ -75232,12 +75272,16 @@
       "custom_models": false,
       "kinds": [
         "llm",
-        "embedding"
+        "embedding",
+        "decision"
       ],
       "label": "Fireworks AI",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": true
     },
     "friendliai": {
@@ -75350,12 +75394,16 @@
       "custom_models": false,
       "kinds": [
         "llm",
-        "embedding"
+        "embedding",
+        "decision"
       ],
       "label": "Gemini",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": true
     },
     "github": {
@@ -75623,6 +75671,31 @@
         "llm"
       ],
       "label": "Lambda AI",
+      "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
+      "recommended": false
+    },
+    "laya": {
+      "aliases": [],
+      "common_parameters": {},
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": true,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": false,
+      "kinds": [
+        "decision"
+      ],
+      "label": "Laya",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
@@ -75973,12 +76046,16 @@
       "kinds": [
         "llm",
         "embedding",
-        "transcription"
+        "transcription",
+        "decision"
       ],
       "label": "OpenAI",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": true
     },
     "openrouter": {
@@ -76052,12 +76129,16 @@
       "custom_models": false,
       "kinds": [
         "llm",
-        "embedding"
+        "embedding",
+        "decision"
       ],
       "label": "Perplexity",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": false
     },
     "petals": {
@@ -76232,6 +76313,31 @@
       "main_secret_label": "Provider key",
       "recommended": false
     },
+    "strands_decider": {
+      "aliases": [],
+      "common_parameters": {},
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": true,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": false,
+      "kinds": [
+        "decision"
+      ],
+      "label": "Strands Decider",
+      "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
+      "recommended": false
+    },
     "together_ai": {
       "aliases": [
         "together-ai"
@@ -76274,6 +76380,34 @@
       "main_secret_label": "Provider key",
       "recommended": false
     },
+    "typesafe": {
+      "aliases": [],
+      "common_parameters": {},
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": false,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": false,
+      "kinds": [
+        "decision"
+      ],
+      "label": "TypeSafe",
+      "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
+      "recommended": false
+    },
     "v0": {
       "aliases": [],
       "common_parameters": {
@@ -76299,6 +76433,34 @@
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "recommended": false
+    },
+    "vercel_ai_gateway": {
+      "aliases": [],
+      "common_parameters": {},
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": false,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": false,
+      "kinds": [
+        "decision"
+      ],
+      "label": "Vercel AI Gateway",
+      "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": false
     },
     "vertex_ai": {

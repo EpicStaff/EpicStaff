@@ -1317,7 +1317,7 @@ def test_get_node_trigger_never_exposes_test_payload(org_a, mock_telegram_servic
 
 @pytest.mark.django_db
 def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_a):
-    from tables.models import SystemOneConfig
+    from ai_models.models import DecisionConfig
     from tables.models.graph_models import (
         ClassificationDecisionTableNode,
         ClassificationDecisionTablePrompt,
@@ -1325,7 +1325,7 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
     from tables.services.flow_assistant import get_node
 
     node = ClassificationDecisionTableNode.objects.create(graph=graph, node_name="router")
-    config = SystemOneConfig.objects.create(
+    config = DecisionConfig.objects.create(
         org=org_a, custom_name="jev", provider="typesafe", model_name="jev-1.14.0"
     )
     llm_config = LLMConfig.objects.create(custom_name="llm", org=org_a)
@@ -1333,8 +1333,8 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
     ClassificationDecisionTablePrompt.objects.create(
         cdt_node=node,
         prompt_key="company_check",
-        kind="system_one",
-        system_one_config=config,
+        kind="decision",
+        decision_config=config,
         questions=questions,
         input_map={"company": "variables.company"},
         result_variable="company_check",
@@ -1358,9 +1358,9 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
         },
         {
             "prompt_key": "company_check",
-            "kind": "system_one",
+            "kind": "decision",
             "result_variable": "company_check",
-            "system_one_config": {
+            "decision_config": {
                 "name": "jev",
                 "provider": "typesafe",
                 "model_version": "jev-1.14.0",
@@ -1373,7 +1373,7 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
 
 @pytest.mark.django_db
 def test_get_node_prompt_entry_whose_config_was_deleted_has_no_config(graph, org_a):
-    from tables.models import SystemOneConfig
+    from ai_models.models import DecisionConfig
     from tables.models.graph_models import (
         ClassificationDecisionTableNode,
         ClassificationDecisionTablePrompt,
@@ -1381,17 +1381,17 @@ def test_get_node_prompt_entry_whose_config_was_deleted_has_no_config(graph, org
     from tables.services.flow_assistant import get_node
 
     node = ClassificationDecisionTableNode.objects.create(graph=graph, node_name="router")
-    config = SystemOneConfig.objects.create(
+    config = DecisionConfig.objects.create(
         org=org_a, custom_name="jev", provider="typesafe", model_name="jev-1.14.0"
     )
     ClassificationDecisionTablePrompt.objects.create(
-        cdt_node=node, prompt_key="company_check", kind="system_one", system_one_config=config
+        cdt_node=node, prompt_key="company_check", kind="decision", decision_config=config
     )
     config.delete()
 
     [entry] = get_node(graph.pk, str(node.pk))["prompt_entries"]
 
-    assert entry["system_one_config"] is None
+    assert entry["decision_config"] is None
 
 
 @pytest.mark.django_db

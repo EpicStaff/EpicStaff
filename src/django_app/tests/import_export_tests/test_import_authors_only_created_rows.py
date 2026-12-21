@@ -37,7 +37,6 @@ from tables.import_export.strategies.nodes.node_maps import NODE_TYPE_TO_ENTITY_
 from tables.models import (
     Graph,
     StartNode,
-    SystemOneConfig,
     WebhookTrigger,
 )
 from ai_models.models import (
@@ -45,6 +44,7 @@ from ai_models.models import (
     EmbeddingModel,
     LLMConfig,
     LLMModel,
+    DecisionConfig,
 )
 from tables.models.audit_filter_preset_models import AuditFilterPreset
 from tables.models.label_models import Label
@@ -124,9 +124,9 @@ def _gemini_realtime_config(org, author, provider):
     )
 
 
-def _system_one_config(org, author, provider):
-    return SystemOneConfig.objects.create(
-        custom_name="imported-system-one",
+def _decision_config(org, author, provider):
+    return DecisionConfig.objects.create(
+        custom_name="imported-decision-model",
         provider="typesafe",
         model_name="jev-1.14.0",
         org=org,
@@ -207,7 +207,7 @@ SOURCE_FACTORIES: dict[EntityType, SourceFactory] = {
     EntityType.OPENAI_REALTIME_CONFIG: _openai_realtime_config,
     EntityType.ELEVENLABS_REALTIME_CONFIG: _elevenlabs_realtime_config,
     EntityType.GEMINI_REALTIME_CONFIG: _gemini_realtime_config,
-    EntityType.SYSTEM_ONE_CONFIG: _system_one_config,
+    EntityType.DECISION_CONFIG: _decision_config,
     EntityType.PYTHON_CODE_TOOL: _python_code_tool,
     EntityType.MCP_TOOL: _mcp_tool,
     EntityType.WEBHOOK_TRIGGER: _webhook_trigger,

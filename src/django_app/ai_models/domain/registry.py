@@ -47,6 +47,7 @@ _PROVIDER_OPTIONAL = {
     "main_secret_argument": "api_key",
     "main_secret_label": DEFAULT_MAIN_SECRET_LABEL,
     "main_secret_help_text": DEFAULT_MAIN_SECRET_HELP_TEXT,
+    "main_secret_required_for": [],
 }
 
 # LiteLLM call arguments EpicStaff fills itself; the main secret may not be sent as one.
@@ -59,6 +60,7 @@ _CONNECTION_FIELD_OPTIONAL = {
     "value_type": "text",
     "control": "text",
     "required": False,
+    "required_for": [],
     "secret": False,
     "endpoint": False,
 }
@@ -210,6 +212,10 @@ def _kind(value: str, where: str) -> ModelKind:
         raise ValueError(f"{where}: unknown kind: {value}") from None
 
 
+def _kinds(values: Iterable[str], where: str) -> tuple[ModelKind, ...]:
+    return tuple(_kind(value, where) for value in values)
+
+
 def _check_type_and_control(fields: Mapping, where: str) -> None:
     if "value_type" in fields:
         try:
@@ -253,6 +259,7 @@ def _provider(name: str, value: object, parameters: Mapping[str, ParameterSpec])
             field_value, _CONNECTION_FIELD_REQUIRED, _CONNECTION_FIELD_OPTIONAL, field_where
         )
         _check_type_and_control(field, field_where)
+        field["required_for"] = _kinds(field["required_for"], f"{field_where}.required_for")
         connection_fields.append(ConnectionFieldSpec(name=field_name, **field))
     # The secret is written after the connection fields, so a shared name would replace
     # a field or put the secret into an endpoint.
@@ -271,7 +278,7 @@ def _provider(name: str, value: object, parameters: Mapping[str, ParameterSpec])
         name=name,
         label=fields["label"],
         recommended=fields["recommended"],
-        kinds=tuple(_kind(kind, f"{where}.kinds") for kind in fields["kinds"]),
+        kinds=_kinds(fields["kinds"], f"{where}.kinds"),
         custom_models=fields["custom_models"],
         connection_fields=tuple(connection_fields),
         common_parameters=common_parameters,
@@ -279,6 +286,9 @@ def _provider(name: str, value: object, parameters: Mapping[str, ParameterSpec])
         main_secret_argument=fields["main_secret_argument"],
         main_secret_label=fields["main_secret_label"],
         main_secret_help_text=fields["main_secret_help_text"],
+        main_secret_required_for=_kinds(
+            fields["main_secret_required_for"], f"{where}.main_secret_required_for"
+        ),
     )
 
 

@@ -1,7 +1,7 @@
 """The generated model catalog and its JSON file format."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import date
 
@@ -35,9 +35,7 @@ class Catalog:
             "parameters": {
                 name: _without(asdict(spec), "name") for name, spec in self.parameters.items()
             },
-            "providers": {
-                name: _without(asdict(spec), "name") for name, spec in self.providers.items()
-            },
+            "providers": {name: _provider_to_dict(spec) for name, spec in self.providers.items()},
             "models": {
                 kind: {
                     provider: {
@@ -80,6 +78,19 @@ def _without(fields: dict, *names: str) -> dict:
     return {key: value for key, value in fields.items() if key not in names}
 
 
+def _provider_to_dict(provider: ProviderSpec) -> dict:
+    fields = _without(asdict(provider), "name")
+    # Written only where set, like a model's default_thinking: few providers require
+    # something for one kind only.
+    if not provider.main_secret_required_for:
+        del fields["main_secret_required_for"]
+    fields["connection_fields"] = [
+        field if field["required_for"] else _without(field, "required_for")
+        for field in fields["connection_fields"]
+    ]
+    return fields
+
+
 def _model_to_dict(model: ModelSpec) -> dict:
     # Name, provider and kind are the keys the model is stored under.
     fields = _without(asdict(model), "name", "provider", "kind")
@@ -109,15 +120,20 @@ def _parameter_from_dict(name: str, fields: dict) -> ParameterSpec:
     )
 
 
+def _kinds(values: Iterable[str]) -> tuple[ModelKind, ...]:
+    return tuple(ModelKind(value) for value in values)
+
+
 def _provider_from_dict(name: str, fields: dict) -> ProviderSpec:
     return ProviderSpec(
         name=name,
         label=fields["label"],
         recommended=fields["recommended"],
-        kinds=tuple(ModelKind(kind) for kind in fields["kinds"]),
+        kinds=_kinds(fields["kinds"]),
         custom_models=fields["custom_models"],
         connection_fields=tuple(
-            ConnectionFieldSpec(**field) for field in fields["connection_fields"]
+            ConnectionFieldSpec(**{**field, "required_for": _kinds(field.get("required_for", ()))})
+            for field in fields["connection_fields"]
         ),
         common_parameters={
             ModelKind(kind): tuple(names) for kind, names in fields["common_parameters"].items()
@@ -126,6 +142,7 @@ def _provider_from_dict(name: str, fields: dict) -> ProviderSpec:
         main_secret_argument=fields["main_secret_argument"],
         main_secret_label=fields["main_secret_label"],
         main_secret_help_text=fields["main_secret_help_text"],
+        main_secret_required_for=_kinds(fields.get("main_secret_required_for", ())),
     )
 
 

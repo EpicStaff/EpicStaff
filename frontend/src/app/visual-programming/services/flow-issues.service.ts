@@ -3,10 +3,10 @@ import { Issue } from '@shared/components';
 import { executionTimeoutMinimumRule } from '@shared/form-validators';
 import { NodeType } from '@shared/models';
 import {
+    DecisionConfigStorageService,
     DefaultModelsStorageService,
     ExecutionTimeoutLimitsStorageService,
     LlmConfigStorageService,
-    SystemOneConfigStorageService,
 } from '@shared/services';
 import { formatNodeLabel } from '@shared/utils';
 
@@ -47,7 +47,7 @@ export class FlowIssuesService {
     private readonly isReadOnly = inject(FlowReadOnlyService).isReadOnly;
     private readonly agentDefinitionsApi = inject(AgentDefinitionsApiService);
     private readonly llmConfigStorage = inject(LlmConfigStorageService);
-    private readonly systemOneConfigStorage = inject(SystemOneConfigStorageService);
+    private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
     private readonly defaultModelsStorage = inject(DefaultModelsStorageService);
     private readonly executionTimeoutLimits = inject(ExecutionTimeoutLimitsStorageService);
     private readonly nodeSaveErrors = inject(NodeSaveErrorsStore);
@@ -136,15 +136,15 @@ export class FlowIssuesService {
 
     /**
      * An LLM prompt would run without a model (none of its own and no Default LLM, also when the table follows an
-     * organization without a default), or the table names a deleted LLM config; a System One entry has no config or
+     * organization without a default), or the table names a deleted LLM config; a decision model entry has no config or
      * names a deleted one; a condition group has no name.
      */
     public cdtErrors(node: ClassificationDecisionTableNodeModel): string[] {
         const table = node.data.table;
-        const systemOneConfigIds = Object.values(table?.prompts ?? {})
-            .filter((prompt) => prompt.kind === 'system_one')
-            .map((prompt) => prompt.system_one_config);
-        const availableSystemOneIds = new Set(this.systemOneConfigStorage.configs().map((config) => config.id));
+        const decisionConfigIds = Object.values(table?.prompts ?? {})
+            .filter((prompt) => prompt.kind === 'decision')
+            .map((prompt) => prompt.decision_config);
+        const availableDecisionIds = new Set(this.decisionConfigStorage.configs().map((config) => config.id));
         return presentMessages([
             !!table &&
                 hasMissingCdtLlmConfig(table, {
@@ -154,10 +154,10 @@ export class FlowIssuesService {
                     orgDefaultConfigId: loadedOrgDefaultConfigId(this.defaultModelsStorage, 'cdt_llm_config'),
                 }) &&
                 'Model configuration is missing or was deleted',
-            (systemOneConfigIds.some((id) => id == null) ||
-                (this.systemOneConfigStorage.isConfigsLoaded() &&
-                    systemOneConfigIds.some((id) => !availableSystemOneIds.has(id!)))) &&
-                'A System One entry needs a config',
+            (decisionConfigIds.some((id) => id == null) ||
+                (this.decisionConfigStorage.isConfigsLoaded() &&
+                    decisionConfigIds.some((id) => !availableDecisionIds.has(id!)))) &&
+                'A decision model entry needs a config',
             (table?.condition_groups ?? []).some((group) => !group.group_name?.trim()) &&
                 'One or more condition groups have an empty Condition Name',
         ]);

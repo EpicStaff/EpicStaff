@@ -222,8 +222,8 @@ def _referenced_llm_config_ids(export_data: dict) -> set:
     references = []
     for agent in _dict_items(export_data.get(EntityType.AGENT_DEFINITION)):
         references += [agent.get("llm_config"), agent.get("fallback_llm_config")]
-    for system_one_config in _dict_items(export_data.get(EntityType.SYSTEM_ONE_CONFIG)):
-        references.append(system_one_config.get("llm_config"))
+    for decision_config in _dict_items(export_data.get(EntityType.DECISION_CONFIG)):
+        references.append(decision_config.get("llm_config"))
     for collection in _dict_items(export_data.get(EntityType.SOURCE_COLLECTION)):
         references += [
             graph_rag.get("llm") for graph_rag in _dict_items(collection.get("graph_rags"))

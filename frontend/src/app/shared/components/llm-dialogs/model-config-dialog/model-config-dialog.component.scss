@@ -78,6 +78,11 @@
         }
     }
 
+    &__field-error {
+        margin: 8px 0 0;
+        color: var(--color-status-error);
+    }
+
     &__section-header {
         display: flex;
         align-items: center;
