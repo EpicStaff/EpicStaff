@@ -47,7 +47,7 @@ def _recorded(events):
 @pytest.mark.parametrize(
     ("provider_name", "provider_config_types"),
     [
-        ("openai", ["OpenAI voice config", "System One config"]),
+        ("openai", ["OpenAI voice config", "decision model config"]),
         ("gemini", ["Gemini voice config"]),
     ],
 )
@@ -94,7 +94,7 @@ def test_quickstart_records_the_models_it_had_to_create(
             ("LLM config", "quickstart_openai"),
             ("LLM model", QUICKSTART_MODELS["openai"]["llm_model"]),
             ("OpenAI voice config", "quickstart_openai"),
-            ("System One config", "quickstart_openai"),
+            ("decision model config", "quickstart_openai"),
             ("embedding config", "quickstart_openai"),
             ("embedding model", QUICKSTART_MODELS["openai"]["embedding_model"]),
             ("secret", "quickstart-openai-api-key"),
@@ -119,7 +119,7 @@ def test_quickstart_with_a_reused_secret_records_no_secret(
     assert sorted(event.target_type for event in sent_events) == [
         "LLM config",
         "OpenAI voice config",
-        "System One config",
+        "decision model config",
         "embedding config",
     ]
 

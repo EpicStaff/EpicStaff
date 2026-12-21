@@ -9,7 +9,7 @@ class EntityType(StrEnum):
     OPENAI_REALTIME_CONFIG = "OpenAIRealtimeConfig"
     ELEVENLABS_REALTIME_CONFIG = "ElevenLabsRealtimeConfig"
     GEMINI_REALTIME_CONFIG = "GeminiRealtimeConfig"
-    SYSTEM_ONE_CONFIG = "SystemOneConfig"
+    DECISION_CONFIG = "DecisionConfig"
     CUSTOM_LIBRARY = "CustomLibrary"
     VENV = "Venv"
     PYTHON_CODE_TOOL = "PythonCodeTool"

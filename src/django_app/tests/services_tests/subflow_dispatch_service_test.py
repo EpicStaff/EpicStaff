@@ -128,9 +128,12 @@ def parent(parent_flow, admin_acme):
 
 @pytest.mark.django_db
 def test_dispatch_creates_root_session_with_dispatched_trigger(
-    parent, dispatch_node, received_by_crew
+    parent, dispatch_node, received_by_crew, django_capture_on_commit_callbacks
 ):
-    result = SubflowDispatchService().dispatch(parent.id, dispatch_node.id, {"client": {"name": "Ann"}})
+    with django_capture_on_commit_callbacks(execute=True):
+        result = SubflowDispatchService().dispatch(
+            parent.id, dispatch_node.id, {"client": {"name": "Ann"}}
+        )
 
     child = Session.objects.get(pk=result.session_id)
     assert result.started is True and result.error is None
@@ -460,7 +463,9 @@ def _publish_fails(**kwargs) -> int:
     raise RuntimeError("redis at 10.0.0.7 refused the connection")
 
 
-@pytest.mark.django_db
+# Outside a transaction, as a dispatch from crew runs: there the publish happens before
+# run_session returns, so the dispatch result can tell whether crew got the child.
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("publish", [_no_crew_receives, _publish_fails])
 def test_child_that_crew_never_gets_is_not_started(monkeypatch, parent, dispatch_node, publish):
     monkeypatch.setattr(SessionManagerService().redis_service, "publish_session_data", publish)

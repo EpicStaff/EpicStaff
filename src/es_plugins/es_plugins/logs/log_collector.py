@@ -1,9 +1,11 @@
-"""A plugin's output: its log file, the agent's stdout, and the tail sent when it fails.
+"""A plugin's output: its log file and the tail sent when it fails.
 
 The plugin's stdout and stderr are a pipe the agent created and handed to the launcher, so
 reading and storing them happens here, unprivileged. Accepted lines go to
-`logs/<id>/current.log` (rotated at 10 MB, three files kept) and to the agent's stdout as
-`[<id>] <line>`, which is where `docker logs es_plugins` shows it.
+`logs/<id>/current.log` (rotated at 10 MB, three files kept) and to the in-memory tail, never
+to the agent's stdout. The container log behind the agent's stdout is size-bounded, and the
+node's own warnings (watchdogs, stopped plugins, installs) live only there: a plugin writing
+at its full rate would push them out within a minute.
 
 A plugin cannot flood the node: a per-plugin rate budget (lines and bytes per second) drops
 output over the limit and records how much, and the file writes happen off the event loop, so
@@ -12,12 +14,10 @@ one noisy plugin cannot block the agent or fill the disk faster than the budget 
 
 import asyncio
 import os
-import sys
 import time
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
-from typing import TextIO
 
 from src.shared.models.plugin_nodes import MAX_LOG_LINE_LENGTH, MAX_LOG_TAIL_LINES
 
@@ -119,15 +119,11 @@ class LogCollector:
 
     def __init__(
         self,
-        identifier: str,
         log_file: RotatingLogFile,
-        echo: TextIO = sys.stdout,
         *,
         clock: Callable[[], float] = time.monotonic,
     ):
-        self._identifier = identifier
         self._log_file = log_file
-        self._echo = echo
         self._tail: deque[str] = deque(maxlen=MAX_LOG_TAIL_LINES)
         self._budget = _RateBudget(MAX_LINES_PER_SECOND, MAX_BYTES_PER_SECOND, clock=clock)
         self._dropped = 0
@@ -197,11 +193,6 @@ class LogCollector:
 
     def _write(self, lines: list[bytes]) -> None:
         self._log_file.write_lines(lines)
-        prefix = f"[{self._identifier}] "
-        self._echo.write(
-            "".join(prefix + line.decode("utf-8", errors="replace") + "\n" for line in lines)
-        )
-        self._echo.flush()
 
     def close(self) -> None:
         self._log_file.close()

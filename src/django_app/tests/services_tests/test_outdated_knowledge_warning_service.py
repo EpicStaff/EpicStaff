@@ -595,7 +595,7 @@ def _session_manager_reaching_subflows(mocker, org, subflow_ids) -> SessionManag
 
 @pytest.mark.django_db
 def test_run_session_stores_the_outdated_knowledge_warning_of_a_subflow(
-    mocker, acme, graph, collection
+    mocker, acme, graph, collection, django_capture_on_commit_callbacks
 ):
     subflow = Graph.objects.create(name="Lookup subflow", org=acme)
     rag = _naive_rag(collection, rag_status=OUTDATED, outdated_reasons=DELETED_DOCUMENT_REASON)
@@ -608,9 +608,10 @@ def test_run_session_stores_the_outdated_knowledge_warning_of_a_subflow(
     )
     session_manager = _session_manager_reaching_subflows(mocker, acme, [subflow.pk])
 
-    session_id = session_manager.run_session(
-        graph_id=graph.pk, variables={}, user=None, trigger=TriggerSpec.manual()
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        session_id = session_manager.run_session(
+            graph_id=graph.pk, variables={}, user=None, trigger=TriggerSpec.manual()
+        )
 
     assert _without_reason(SessionWarningMessage.objects.get(session_id=session_id).messages) == [
         _outdated_warning(
@@ -631,16 +632,26 @@ def test_run_session_stores_the_outdated_knowledge_warning_of_a_subflow(
     [(False, NOT_SEARCHED_WARNING), (True, PREVIOUS_INDEX_WARNING)],
 )
 def test_run_session_stores_the_rag_status_warning_of_a_surface_collection(
-    mocker, acme, graph, task_node, surface, collection, embedding_config, indexed, expected_type
+    mocker,
+    acme,
+    graph,
+    task_node,
+    surface,
+    collection,
+    embedding_config,
+    django_capture_on_commit_callbacks,
+    indexed,
+    expected_type,
 ):
     rag = _naive_rag(collection, rag_status=FAILED, embedder=embedding_config, indexed=indexed)
     _attach_naive_search(surface, collection)
     task_node.surface_list.set([surface])
     session_manager = _session_manager_reaching_subflows(mocker, acme, [])
 
-    session_id = session_manager.run_session(
-        graph_id=graph.pk, variables={}, user=None, trigger=TriggerSpec.manual()
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        session_id = session_manager.run_session(
+            graph_id=graph.pk, variables={}, user=None, trigger=TriggerSpec.manual()
+        )
 
     assert _without_reason(SessionWarningMessage.objects.get(session_id=session_id).messages) == [
         _rag_status_warning(

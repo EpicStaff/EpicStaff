@@ -106,11 +106,11 @@ describe('buildVersionWarningReferences', () => {
         );
     });
 
-    it('turns a cleared System One config into a missing reference on the config of the prompt it names, by id', () => {
+    it('turns a cleared decision model config into a missing reference on the config of the prompt it names, by id', () => {
         const references = buildVersionWarningReferences(
             [
-                warning('system_one_config_ref_cleared', { node_id: 13, prompt_key: 'Company check', missing_id: 9 }),
-                warning('system_one_config_ref_cleared', { node_id: 13, prompt_key: 'Tone', missing_id: 10 }),
+                warning('decision_config_ref_cleared', { node_id: 13, prompt_key: 'Company check', missing_id: 9 }),
+                warning('decision_config_ref_cleared', { node_id: 13, prompt_key: 'Tone', missing_id: 10 }),
             ],
             snapshotIdToCanvasId
         );
@@ -121,14 +121,14 @@ describe('buildVersionWarningReferences', () => {
                     'node-c-canvas-id',
                     [
                         {
-                            path: 'prompts[key=Company check].system_one_config',
-                            field: 'prompts[].system_one_config',
+                            path: 'prompts[key=Company check].decision_config',
+                            field: 'prompts[].decision_config',
                             missing: 9,
                             source: 'warning',
                         },
                         {
-                            path: 'prompts[key=Tone].system_one_config',
-                            field: 'prompts[].system_one_config',
+                            path: 'prompts[key=Tone].decision_config',
+                            field: 'prompts[].decision_config',
                             missing: 10,
                             source: 'warning',
                         },

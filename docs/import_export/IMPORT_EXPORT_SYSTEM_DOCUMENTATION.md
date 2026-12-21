@@ -123,7 +123,7 @@ module, `import_export/default_model_choices.py`:
 - *Pruning.* After resolving, every `LLMConfig` entry a key named is removed when no field of the
   resolved file references it (`_referenced_llm_config_ids`: `AgentDefinition` `llm_config` /
   `fallback_llm_config`, any node's `default_llm_config` / `fallback_llm_config` /
-  `prompt_configs[].llm_config`, `SystemOneConfig` `llm_config`, `SourceCollection`
+  `prompt_configs[].llm_config`, `DecisionConfig` `llm_config`, `SourceCollection`
   `graph_rags[].llm`). So are the `LLMModel`, `LLMConfigTag` and `LLMModelTag` entries that only
   a removed config (or its removed model) pulled in. An `LLMConfig` entry no key names is never
   removed. A new field an import strategy maps through `EntityType.LLM_CONFIG` must be added to

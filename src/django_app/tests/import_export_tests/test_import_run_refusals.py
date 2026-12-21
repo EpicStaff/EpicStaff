@@ -203,14 +203,14 @@ def test_an_import_with_data_paths_crew_runs_creates_the_flow(acme_client, sourc
 
 
 @pytest.mark.django_db
-def test_an_import_with_a_system_one_prompt_text_crew_never_renders_creates_the_flow(
+def test_an_import_with_a_decision_model_prompt_text_crew_never_renders_creates_the_flow(
     acme_client, source
 ):
     classifier = ClassificationDecisionTableNode.objects.create(graph=source, node_name="Classifier")
     ClassificationDecisionTablePrompt.objects.create(
         cdt_node=classifier,
         prompt_key="fast",
-        kind=ClassificationDecisionTablePrompt.Kind.SYSTEM_ONE,
+        kind=ClassificationDecisionTablePrompt.Kind.DECISION,
         prompt_text="{x!r}",
     )
     file = _export_file(source)
@@ -219,7 +219,7 @@ def test_an_import_with_a_system_one_prompt_text_crew_never_renders_creates_the_
 
     assert response.status_code == status.HTTP_200_OK, response.content
     imported = ClassificationDecisionTablePrompt.objects.exclude(cdt_node__graph=source).get()
-    assert (imported.kind, imported.prompt_text) == ("system_one", "{x!r}")
+    assert (imported.kind, imported.prompt_text) == ("decision", "{x!r}")
 
 
 @pytest.mark.django_db

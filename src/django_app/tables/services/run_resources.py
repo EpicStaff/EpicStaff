@@ -157,7 +157,7 @@ TABLES_RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowField("tables.ClassificationDecisionTableNode", "post_python_code"),
     FollowChildren("tables.ClassificationDecisionTablePrompt", "cdt_node"),
     FollowField("tables.ClassificationDecisionTablePrompt", "llm_config"),
-    FollowField("tables.ClassificationDecisionTablePrompt", "system_one_config"),
+    FollowField("tables.ClassificationDecisionTablePrompt", "decision_config"),
     FollowChildren("tables.ClassificationConditionGroup", "classification_decision_table_node"),
     FollowChildren(
         "tables.ClassificationConditionGroupSection", "classification_decision_table_node"
@@ -235,8 +235,8 @@ TABLES_RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     # Model configs.
     FollowField("ai_models.LLMConfig", "model"),
     FollowField("ai_models.LLMConfig", "api_key_secret"),
-    FollowField("tables.SystemOneConfig", "api_key_secret"),
-    FollowField("tables.SystemOneConfig", "llm_config"),
+    FollowField("ai_models.DecisionConfig", "api_key_secret"),
+    FollowField("ai_models.DecisionConfig", "llm_config"),
     FollowField("ai_models.EmbeddingConfig", "model"),
     FollowField("ai_models.EmbeddingConfig", "api_key_secret"),
     # Webhooks.
@@ -251,6 +251,7 @@ RUN_SECRET_MARKERS: tuple[FollowSecretMarkers, ...] = (
     FollowSecretMarkers("ai_models.LLMConfig", "connection"),
     FollowSecretMarkers("ai_models.EmbeddingConfig", "extra_headers"),
     FollowSecretMarkers("ai_models.EmbeddingConfig", "connection"),
+    FollowSecretMarkers("ai_models.DecisionConfig", "connection"),
 )
 
 # Every model the walk reaches that can run on its organization's default model.

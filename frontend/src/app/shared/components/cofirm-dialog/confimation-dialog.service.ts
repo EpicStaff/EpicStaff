@@ -4,21 +4,14 @@ import { map, Observable } from 'rxjs';
 
 import { escapeHtml } from '../../utils/escape-html.util';
 import { recycleBinNotice } from '../../utils/recycle-bin-notice.util';
+import { dialogShellConfig } from '../dialog-shell/dialog-shell.config';
 import { ConfirmationDialogComponent, ConfirmationDialogData, DialogResult } from './confirmation-dialog.component';
 
 export type ConfirmationResult = boolean | 'close';
 
-/** Every open confirmation dialog gets its own title id, so a dialog stacked on another is labelled by its own title. */
-let nextTitleId = 0;
-
 export interface ConfirmationResultWithOptions {
     confirmed: boolean;
     checked: boolean;
-}
-
-interface ConfirmationDialogConfig {
-    width?: string;
-    panelClass?: string;
 }
 
 @Injectable({
@@ -27,24 +20,21 @@ interface ConfirmationDialogConfig {
 export class ConfirmationDialogService {
     private readonly dialog = inject(Dialog);
 
-    confirm(options: ConfirmationDialogData, config?: ConfirmationDialogConfig): Observable<ConfirmationResult> {
-        return this.openDialog(options, config).pipe(
+    /** `true` for the main button, `false` for Cancel, `'close'` for the X, Esc or a click on the backdrop. */
+    confirm(options: ConfirmationDialogData): Observable<ConfirmationResult> {
+        return this.openDialog(options).pipe(
             map((result) => {
                 if (!result) return 'close';
-                if (result.action === 'confirm') return true;
-                if (result.action === 'cancel') return false;
-                return 'close';
+                return result.action === 'confirm';
             })
         );
     }
 
-    confirmWithOptions(
-        options: ConfirmationDialogData,
-        config?: ConfirmationDialogConfig
-    ): Observable<ConfirmationResultWithOptions | 'close'> {
-        return this.openDialog(options, config).pipe(
+    /** As `confirm`, with the checkbox state; `'close'` for the X, Esc or a click on the backdrop. */
+    confirmWithOptions(options: ConfirmationDialogData): Observable<ConfirmationResultWithOptions | 'close'> {
+        return this.openDialog(options).pipe(
             map((result) => {
-                if (!result || result.action === 'close') return 'close';
+                if (!result) return 'close';
                 return {
                     confirmed: result.action === 'confirm',
                     checked: result.checked ?? false,
@@ -53,18 +43,12 @@ export class ConfirmationDialogService {
         );
     }
 
-    private openDialog(
-        options: ConfirmationDialogData,
-        config?: ConfirmationDialogConfig
-    ): Observable<DialogResult | undefined> {
-        const dialogRef = this.dialog.open<DialogResult>(ConfirmationDialogComponent, {
-            width: config?.width ?? '400px',
-            panelClass: config?.panelClass,
-            data: options,
-            ariaModal: true,
-            // The component gives its title this id (it reads it back from the dialog config).
-            ariaLabelledBy: `confirmation-dialog-title-${nextTitleId++}`,
-        });
+    // Every confirmation opens with the shared size and surface; callers pass no open config of their own.
+    private openDialog(options: ConfirmationDialogData): Observable<DialogResult | undefined> {
+        const dialogRef = this.dialog.open<DialogResult>(
+            ConfirmationDialogComponent,
+            dialogShellConfig({ data: options })
+        );
         return dialogRef.closed;
     }
 

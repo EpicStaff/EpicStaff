@@ -3,8 +3,9 @@
 The ABI cannot change while the process runs, so it is probed once and cached.
 """
 
+from common import landlock
+
 from worker.application.ports.isolation_probe import AbstractIsolationProbe
-from worker.infrastructure.isolation import landlock
 
 __all__ = ["LandlockIsolationProbe"]
 

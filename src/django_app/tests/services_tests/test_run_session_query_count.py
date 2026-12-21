@@ -5,6 +5,7 @@ has its own start node.
 
 import pytest
 from django.db import connection
+from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from agents.models import AgentDefinition
@@ -92,9 +93,11 @@ def published(monkeypatch):
 
 
 def _run(graph: Graph) -> int:
-    return SessionManagerService().run_session(
-        graph_id=graph.pk, variables={}, trigger=TriggerSpec.manual()
-    )
+    """Run the whole session start, the publish deferred to the commit included."""
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        return SessionManagerService().run_session(
+            graph_id=graph.pk, variables={}, trigger=TriggerSpec.manual()
+        )
 
 
 @pytest.mark.django_db

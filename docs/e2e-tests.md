@@ -349,16 +349,15 @@ Each pytest invocation runs the bootstrap again, so reset the stack between invo
 
 ## Known issues
 
-- **The sandbox has a parallel venv creation race.** It builds one venv per library set with
-  no lock per venv path (`src/sandbox/dynamic_venv_executor_chain.py`). When parallel runs need
-  a venv that does not exist yet, they all build it in the same directory at once and corrupt
-  each other's pip install; while that happens the API can also stop answering for more than
-  30 s. In a full run the concurrency batch runs last on an already-built venv, so it does not hit the race
-  and does **not** exercise it. To reproduce it, run the batch alone on a fresh stack
-  (`$DC down -v --remove-orphans`, `$DC up -d`, `wait_for_stack.py`), then
-  `uv run --project tests/e2e pytest tests/e2e/test_concurrency.py -v`:
-  `test_every_parallel_run_ends` fails and the sandbox log shows ten
-  `Creating virtual environment at <same path>` lines within a second.
+- **The old sandbox service had a parallel venv creation race; not yet re-checked on
+  `sandbox_new`.** The old service built one venv per library set with no lock per venv path.
+  When parallel runs needed a venv that did not exist yet, they all built it in the same
+  directory at once and corrupted each other's pip install; while that happened the API could
+  also stop answering for more than 30 s. `sandbox_new` builds each venv once, in a staging
+  directory, and holds the jobs that need it until the build finishes. In a full run the
+  concurrency batch runs last on an already-built venv, so it does **not** exercise this. To
+  check it, run the batch alone on a fresh stack (`$DC down -v --remove-orphans`, `$DC up -d`,
+  `wait_for_stack.py`), then `uv run --project tests/e2e pytest tests/e2e/test_concurrency.py -v`.
 - **The live SSE check may start up to three runs.** Subscribing needs the session id that
   the run-session POST returns, so the run's earliest asserted event (the knowledge node's
   `finish`) can precede the subscription: with the mock LLM the knowledge node can finish

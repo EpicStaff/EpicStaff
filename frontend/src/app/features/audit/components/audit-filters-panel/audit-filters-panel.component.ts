@@ -75,7 +75,7 @@ import { AuditFilterGroupComponent } from '../audit-filter-group/audit-filter-gr
 import { AuditFlowFilterComponent } from '../audit-flow-filter/audit-flow-filter.component';
 import { AuditIdFilterComponent } from '../audit-id-filter/audit-id-filter.component';
 import { AuditMatchScopeComponent } from '../audit-match-scope/audit-match-scope.component';
-import { AuditPresetsComponent, DIALOG_CONFIG } from '../audit-presets/audit-presets.component';
+import { AuditPresetsComponent } from '../audit-presets/audit-presets.component';
 import { AuditTokensFilterComponent } from '../audit-tokens-filter/audit-tokens-filter.component';
 
 export type AuditFilterTab = 'builder' | 'query' | AuditPresetScope;
@@ -416,17 +416,14 @@ export class AuditFiltersPanelComponent implements OnInit {
     // Closing the dialog with the X leaves the panel exactly as it was.
     private confirmClearComplexQuery(): void {
         this.confirmationDialog
-            .confirm(
-                {
-                    title: 'This query is too complex for Builder',
-                    message:
-                        'Some query settings are not supported in Builder. You can continue editing in Query Code or clear the current query to start fresh in Builder.',
-                    confirmText: 'Clear and start in Builder',
-                    cancelText: 'Keep editing in Query Code',
-                    type: 'warning',
-                },
-                DIALOG_CONFIG
-            )
+            .confirm({
+                title: 'This query is too complex for Builder',
+                message:
+                    'Some query settings are not supported in Builder. You can continue editing in Query Code or clear the current query to start fresh in Builder.',
+                confirmText: 'Clear and start in Builder',
+                cancelText: 'Keep editing in Query Code',
+                type: 'warning',
+            })
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (result === true) {

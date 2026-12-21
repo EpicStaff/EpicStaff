@@ -965,23 +965,31 @@ class ConfigProviderMissingError(CustomAPIExeption):
 
 
 class ConfigNeedsReviewError(CustomAPIExeption):
-    """Raised when a run would send a config's stored settings that its model does not accept.
+    """Raised when a run would use a config that needs review before it can work.
 
-    A catalog update can lower a model's limit, drop a choice or drop a setting under a
-    config that stored it. The run refuses instead of sending something other than what
-    the user set. One class for both kinds: only the label in the message differs.
+    A catalog update can lower a model's limit, drop a choice or drop a setting under an
+    LLM or embedding config that stored it. The run refuses instead of sending something
+    other than what the user set. A decision model config that lacks something it needs (a
+    model, a key, a base URL) refuses too, with its own `summary`.
     """
 
     status_code = 400
     default_detail = "The config's settings need review before it can run."
     default_code = "config_needs_review"
 
-    def __init__(self, config_kind: str, config_name: str, problems: list[str]):
+    def __init__(
+        self,
+        config_kind: str,
+        config_name: str,
+        problems: list[str],
+        *,
+        summary: str = "has settings its model does not accept",
+    ):
         self.config_kind = config_kind
         self.config_name = config_name
         self.problems = problems
         super().__init__(
-            f"{config_kind} config '{config_name}' has settings its model does not accept: "
+            f"{config_kind} config '{config_name}' {summary}: "
             # A problem line may end with its own period.
             f"{'; '.join(problem.rstrip('.') for problem in problems)}. "
             "Edit the config in Settings → AI Models and try again.",
@@ -992,8 +1000,9 @@ class ConfigNeedsReviewError(CustomAPIExeption):
 class ModelNotAllowedError(CustomAPIExeption):
     """Raised when a run would use a config whose model the organization's policy does not allow.
 
-    One class for both kinds: only the label in the message differs. `reason` is the
-    policy's own text (the model is not on the lists, or custom models are off).
+    One class for every kind: only the label in the message differs. `reason` is the
+    policy's own text (the model is not on the lists, custom models are off, or decision models
+    may not use an LLM config).
     """
 
     status_code = 400

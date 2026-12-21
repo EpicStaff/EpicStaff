@@ -88,7 +88,7 @@ def test_agent_is_duplicated_and_deleted(editor_page: Page, user_client: ApiClie
 
     agent_tree_row(page, agent_name).get_by_test_id("agents-tree-agent-menu-button").click()
     page.get_by_test_id("agents-explorer-menu-item-delete").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(agent_tree_row(page, agent_name)).to_have_count(0)
     user_client.get(f"/api/agent-definitions/{agent_id}/", expect=404)
 
@@ -194,7 +194,7 @@ def test_agent_is_grouped_and_ungrouped(editor_page: Page, user_client: ApiClien
     group_header.hover()
     group_header.get_by_test_id("agents-group-menu-button").click()
     page.get_by_test_id("agents-explorer-menu-item-delete-group").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(group_header).to_have_count(0)
     poll(
         lambda: (stored_group(first_name), stored_group(second_name)),

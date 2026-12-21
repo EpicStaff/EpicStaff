@@ -126,7 +126,7 @@ class TablesConfig(AppConfig):
         entity_registry.register(llm_models.EmbeddingModelStrategy())
         entity_registry.register(configs.LLMConfigStrategy())
         entity_registry.register(configs.EmbeddingConfigStrategy())
-        entity_registry.register(configs.SystemOneConfigStrategy())
+        entity_registry.register(configs.DecisionConfigStrategy())
         entity_registry.register(custom_library.CustomLibraryStrategy())
         entity_registry.register(venv.VenvStrategy())
         entity_registry.register(python_tools.PythonCodeToolStrategy())

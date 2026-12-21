@@ -19,12 +19,14 @@ export type ImportFileData = Record<string, ImportFileEntity[]>;
  * entity under the name the import result will. Names composed from several fields are not mirrored.
  */
 const ENTITY_NAME_KEY: Record<string, string> = {
+    DecisionConfig: 'custom_name',
     ElevenLabsRealtimeConfig: 'custom_name',
     EmbeddingConfig: 'custom_name',
     GeminiRealtimeConfig: 'custom_name',
     LLMConfig: 'custom_name',
     OpenAIRealtimeConfig: 'custom_name',
     SourceCollection: 'collection_name',
+    // The name older export files give decision model configs.
     SystemOneConfig: 'custom_name',
     WebhookTrigger: 'path',
 };
