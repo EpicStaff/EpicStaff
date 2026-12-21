@@ -10,11 +10,10 @@ import {
     ValidationErrors,
     Validators,
 } from '@angular/forms';
-import { MatTooltipModule } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
     CustomInputComponent,
+    DialogShellComponent,
     TextareaComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
@@ -51,8 +50,7 @@ export interface AddSecretDialogData {
         TextareaComponent,
         ButtonComponent,
         ValidationErrorsComponent,
-        AppSvgIconComponent,
-        MatTooltipModule,
+        DialogShellComponent,
         EnterSubmitDirective,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -94,8 +92,7 @@ export class AddSecretDialogComponent {
             return;
         }
 
-        const disableCloseBeforeSubmit = this.dialogRef.disableClose;
-        this.dialogRef.disableClose = true;
+        // The shell's `closeDisabled` is bound to this, so ✕, Esc and the backdrop are blocked while the request runs.
         this.isSubmitting.set(true);
         this.errorMessage.set(null);
 
@@ -112,7 +109,6 @@ export class AddSecretDialogComponent {
                 this.dialogRef.close(secret);
             },
             error: (err: HttpErrorResponse) => {
-                this.dialogRef.disableClose = disableCloseBeforeSubmit;
                 this.isSubmitting.set(false);
                 // The value is the only field the server can refuse, so its reason is shown without the field name.
                 const valueReasons = extractFieldErrorMessages(err, 'value');

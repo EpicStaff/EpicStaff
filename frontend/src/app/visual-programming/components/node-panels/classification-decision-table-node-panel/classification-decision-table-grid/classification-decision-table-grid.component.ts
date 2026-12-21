@@ -98,7 +98,6 @@ import {
 import { ConditionGroupRowTooltipsDirective } from '../../shared/condition-group-row-marks/condition-group-row-tooltips.directive';
 import {
     CDT_COLUMN_KIND,
-    CDT_ENABLE_CONTINUE_DIALOG_WIDTH,
     CDT_EXPR_PARAMS_GROUP_ID,
     CDT_FIELD_PREFIX,
     CDT_FREEZE_COPY,
@@ -2786,15 +2785,11 @@ export class ClassificationDecisionTableGridComponent implements OnDestroy {
         if (!row || !portId) return;
 
         this.confirmDialog
-            .confirm(
-                {
-                    ...CDT_ROUTE_CONTINUE_COPY.enableContinueDialog,
-                    type: 'warning',
-                    isShownBorder: true,
-                    appearance: 'raised',
-                },
-                { width: CDT_ENABLE_CONTINUE_DIALOG_WIDTH }
-            )
+            .confirm({
+                ...CDT_ROUTE_CONTINUE_COPY.enableContinueDialog,
+                type: 'warning',
+                appearance: 'raised',
+            })
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 // Cancel and close leave the row as it was: the tick was never committed.
@@ -3223,7 +3218,6 @@ export class ClassificationDecisionTableGridComponent implements OnDestroy {
                 confirmText: 'Ungroup',
                 cancelText: 'Cancel',
                 type: 'warning',
-                isShownBorder: true,
             })
             .subscribe((result) => {
                 if (result === true) {
@@ -3376,7 +3370,6 @@ export class ClassificationDecisionTableGridComponent implements OnDestroy {
                     confirmText: 'Move row',
                     cancelText: 'Cancel',
                     type: 'warning',
-                    isShownBorder: true,
                 })
                 .subscribe((result) => {
                     if (result === true) commit();

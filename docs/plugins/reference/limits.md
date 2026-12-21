@@ -64,7 +64,7 @@ override applies at once. People's requests and API keys are never counted again
 
 ## How the database limits are enforced
 
-Both apply only to a plugin with a database ([Plugin database](database.md)), to the role its
+They apply only to a plugin with a database ([Plugin database](database.md)), to the role its
 backend connects as.
 
 - **`db_connections` is a hard limit.** It is the role's connection limit: the database server
@@ -80,6 +80,13 @@ backend connects as.
   SET`. A change to the role's own setting, by the plugin or anyone else, is put back by the
   plugin node within about a minute; the Runtime tab then shows when, and the plugin's activity
   records it at most once an hour.
+- **A transaction may stay open only so long.** All plugin databases share one server, and an
+  open transaction keeps VACUUM in every other plugin's database from removing dead rows. So the
+  plugin node ends the session of a transaction open longer than the node's limit (600 s by
+  default, set by the operator), checking once a minute. It does so also when your backend changed
+  its own `idle_in_transaction_session_timeout` or `transaction_timeout`. Keep transactions short,
+  never leave one open while you wait for something else, and when a query fails with SQLSTATE
+  `57P01` (`admin_shutdown`), open a new connection and retry the work.
 
 ## How memory is enforced
 
@@ -141,6 +148,7 @@ node limits each backend, by its Unix user:
 | Connections open to the egress proxy | 64 | Refused at once |
 | Network sockets held, TCP and UDP together (TCP connections it accepted on its own port do not count) | 1,280 | The plugin is stopped, within a second, until a SuperAdmin restarts it |
 | A TCP socket in LISTEN on any port | Not allowed: `bind()` is refused, and a `listen()` without it is caught | The plugin is stopped, within a second, until a SuperAdmin restarts it |
+| A TCP connection to a port of the node's range (20001–20999), its own included | Not allowed | Refused at once (a TCP reset) |
 | A TCP connection on another port of the node's range | Not allowed: accepted from a copy of another plugin's listening socket | The plugin is stopped, within a second, until a SuperAdmin restarts it |
 
 Closed connections stop counting at once. Reuse connections (an HTTP client with a connection

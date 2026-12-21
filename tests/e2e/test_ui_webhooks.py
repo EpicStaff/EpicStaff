@@ -150,7 +150,7 @@ def test_webhook_trigger_is_created_edited_taken_offline_and_deleted_from_settin
 
     # Going offline asks first.
     renamed_card.get_by_test_id("webhook-trigger-card-online-switch").locator("input").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     poll(
         lambda: superadmin_client.get(f"/api/webhook-triggers/{trigger['id']}/").json()["is_enabled"],
         lambda is_enabled: is_enabled is False,
@@ -160,7 +160,7 @@ def test_webhook_trigger_is_created_edited_taken_offline_and_deleted_from_settin
 
     renamed_card.hover()
     renamed_card.get_by_test_id("webhook-trigger-card-delete-button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(renamed_card).to_have_count(0)
     poll(
         lambda: triggers_with_path(superadmin_client, new_path),

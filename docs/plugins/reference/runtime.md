@@ -222,23 +222,26 @@ Several plugins share a node. Each runs as a different user, so a plugin **canno
 
 - read another plugin's environment, runtime file, code, virtual environment or files;
 - send signals to or trace another plugin's processes;
-- reach the node's own supervisor.
+- reach the node's own supervisor;
+- connect to another plugin's port, or its own: a TCP connection from the plugin's user to a port
+  of the node's range (20001–20999) is refused at once ([connection limits](limits.md#connections)).
+  Only the node and the gateway reach those ports.
 
 But every plugin on the node **can**:
 
 - list every process, with its user number, memory use and **full command line**;
-- see which ports are listening, and which plugins are installed;
-- connect to every other plugin's port, within its own [connection limits](limits.md#connections).
+- see which ports are listening, and which plugins are installed.
 
-Hence two rules:
+Two rules follow:
 
 - **Never put a secret in a command line**, your own or a child process's: every plugin on the
   node can read it. That includes `DATABASE_URL` and the proxy URL (`psql "$DATABASE_URL"` puts
   the password on one). Pass secrets in environment variables of the child or in files under
   `HOME`.
-- **Trust a request only through its gateway context or hook assertion.** Another plugin can
-  call your port directly, but it can forge neither: `epicstaff_plugin.serve` refuses every
-  request without a valid one, which is why it cannot be turned off.
+- **Trust a request only through its gateway context or hook assertion.** The gateway context is
+  how your backend learns which organization and user a request is for, and a hook assertion
+  proves EpicStaff made the call: `epicstaff_plugin.serve` refuses every request without a valid
+  one, which is why it cannot be turned off.
 
 ## Limits
 

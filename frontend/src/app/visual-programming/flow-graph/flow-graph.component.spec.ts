@@ -30,6 +30,7 @@ import { GetGraphLightRequest, GraphDto } from '../../features/flows/models/grap
 import { PermissionRequirement, PermissionsService } from '../../services/auth/permissions.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { ToastService } from '../../services/notifications';
+import { provideLoadedExecutionTimeoutLimits } from '../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { NodePanelShellComponent } from '../components/node-panels/node-panel-shell/node-panel-shell.component';
 import { ScheduleTriggerNodePanelComponent } from '../components/node-panels/schedule-trigger-node-panel/schedule-trigger-node-panel.component';
 import { MouseTrackerDirective } from '../core/directives/mouse-tracker.directive';
@@ -158,6 +159,7 @@ function mount(
         providers: [
             provideHttpClient(),
             provideHttpClientTesting(),
+            provideLoadedExecutionTimeoutLimits(),
             { provide: FLOW_EDITOR_PREVIEW, useValue: isPreview },
             {
                 provide: PermissionsService,
@@ -713,6 +715,7 @@ describe('FlowGraphComponent', () => {
                 providers: [
                     provideHttpClient(),
                     provideHttpClientTesting(),
+                    provideLoadedExecutionTimeoutLimits(),
                     { provide: Dialog, useValue: { open: vi.fn(), openDialogs: [] } },
                     NodeAuthorshipStore,
                 ],

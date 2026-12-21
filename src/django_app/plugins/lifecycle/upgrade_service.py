@@ -636,8 +636,8 @@ class PluginUpgradeService:
         Raises:
             PluginNotFoundError: No such plugin.
             UpgradeNotCancellableError: No open upgrade, it adds a backend, a restore runs or
-                failed after changing the database, or the database holds a change of the new
-                version.
+                failed after changing the database with no successful restore since, or the
+                database holds a change of the new version.
         """
         with transaction.atomic():
             plugin = lock_existing_plugin(identifier)
@@ -689,7 +689,7 @@ class PluginUpgradeService:
         Raises:
             PluginNotFoundError: No such plugin.
             UpgradeNotRetryableError: No open upgrade has failed, or a restore runs or failed
-                after changing the database.
+                after changing the database with no successful restore since.
         """
         with transaction.atomic():
             plugin = lock_existing_plugin(identifier)

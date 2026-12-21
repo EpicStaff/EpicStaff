@@ -36,6 +36,7 @@ def environment(monkeypatch):
             "PLUGINS_NODE_UID_RANGE": "20000-20999",
             "ES_PLUGINS_DISK_MB_PER_PLUGIN": "2048",
             "ES_PLUGINS_FILES_PER_PLUGIN": "100000",
+            "ES_PLUGINS_DB_TRANSACTION_SECONDS": "300",
             "PLUGINS_DB_ADMIN_PASSWORD": DATABASE_ADMIN_PASSWORD,
             "PLUGINS_DB_BACKUP_PASSWORD": DATABASE_BACKUP_PASSWORD,
             **overrides,
@@ -53,6 +54,7 @@ def test_the_settings_come_from_the_node_variables(environment):
     assert settings.api_url == "http://epicstaff-api:8081/api/"
     assert settings.uid_range == UidRange(20000, 20999)
     assert (settings.disk_megabytes_per_plugin, settings.files_per_plugin) == (2048, 100000)
+    assert settings.database_transaction_seconds == 300
     assert settings.database_admin_password == DATABASE_ADMIN_PASSWORD
     assert settings.database_backup_password == DATABASE_BACKUP_PASSWORD
 
@@ -79,6 +81,16 @@ def test_a_node_without_a_database_password_refuses_to_start(environment, monkey
     monkeypatch.delenv(variable)
 
     with pytest.raises(AgentSettingsError, match=variable):
+        AgentSettings.from_environment(Env())
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "ten", None])
+def test_a_node_without_a_usable_transaction_limit_refuses_to_start(environment, monkeypatch, value):
+    environment(ES_PLUGINS_DB_TRANSACTION_SECONDS=value or "")
+    if value is None:
+        monkeypatch.delenv("ES_PLUGINS_DB_TRANSACTION_SECONDS")
+
+    with pytest.raises(AgentSettingsError, match="ES_PLUGINS_DB_TRANSACTION_SECONDS"):
         AgentSettings.from_environment(Env())
 
 

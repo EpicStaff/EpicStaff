@@ -81,14 +81,8 @@ export class StorageUploadService {
                 const skippedNames = new Set(canReplaceFiles ? [] : preview.fileConflicts);
                 const filesToUpload = files.filter((file) => !skippedNames.has(file.name));
                 const hasFilesToUpload = filesToUpload.length > 0;
-                const listed = preview.fileConflicts.length + preview.folderConflicts.length;
                 return this.confirmationDialogService
-                    .confirm(
-                        this.buildOverwriteDialogData({ preview, targetPath, canReplaceFiles, hasFilesToUpload }),
-                        {
-                            width: listed > 3 ? '480px' : '400px',
-                        }
-                    )
+                    .confirm(this.buildOverwriteDialogData({ preview, targetPath, canReplaceFiles, hasFilesToUpload }))
                     .pipe(map((result) => (result === true && hasFilesToUpload ? filesToUpload : null)));
             })
         );

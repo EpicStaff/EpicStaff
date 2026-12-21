@@ -6,6 +6,10 @@ tool that writes `src/.env`. No clone of the source is needed.
 
 Run every command below from this folder (`epicstaff-<tag>/`) unless it says otherwise.
 
+**The host has no internet access** (it cannot reach `ghcr.io` or Docker Hub)? Follow
+[INSTALL-NO-INTERNET.md](INSTALL-NO-INTERNET.md) alongside this page: it copies every image to a
+registry of your own first.
+
 ## Requirements
 
 - Docker with the Compose plugin.
@@ -71,8 +75,11 @@ cd src
 docker compose up -d
 ```
 
-Docker pulls each `ghcr.io/epicstaff/*` image by the digest pinned in `docker-compose.yaml`;
-nothing is built. Open the public URL you gave the setup tool.
+Docker pulls each image by the digest pinned in `docker-compose.yaml`: the EpicStaff images from
+`ghcr.io/epicstaff`, the others from Docker Hub, unless `IMAGE_REGISTRY` and
+`THIRD_PARTY_IMAGE_REGISTRY` in `src/.env` name a registry of your own
+([INSTALL-NO-INTERNET.md](INSTALL-NO-INTERNET.md)). Nothing is built. Open the public URL you
+gave the setup tool.
 
 ## Upgrading to a newer release
 
@@ -81,7 +88,9 @@ credentials only when it finds your existing `src/.env`.
 
 1. Back up `src/.env` and your volumes. Migrations change the database on start, and there is no
    downgrade path.
-2. Download and verify the new bundle, then unpack it next to the old one.
+2. Download the new bundle, verify it as described in
+   [How to verify a release](https://github.com/EpicStaff/EpicStaff/wiki/How-to-Verify-a-Release),
+   then unpack it next to the old one.
 3. Copy your configuration into the new folder:
 
    ```bash
