@@ -16,6 +16,7 @@
             cdkOverlayOrigin
             cdkFocusInitial
             [attr.aria-expanded]="dropdownOpen()"
+            [attr.aria-controls]="dropdownOpen() ? listId : null"
             [attr.aria-label]="'Flow: ' + (selectedFlows().length > 0 ? selectorLabel : 'Select flows')"
             (click)="toggleDropdown($event)"
         >
@@ -33,6 +34,7 @@
         <!-- An overlay, so the dialog body does not clip the list. Escape closes only the list, not the dialog. -->
         <ng-template
             cdkConnectedOverlay
+            appLinkToModalDialog
             [cdkConnectedOverlayOrigin]="selectorOrigin"
             [cdkConnectedOverlayOpen]="dropdownOpen()"
             [cdkConnectedOverlayPositions]="dropdownPositions"
@@ -44,6 +46,7 @@
             <div
                 class="add-to-flow-dialog__dropdown"
                 cdkTrapFocus
+                [attr.id]="listId"
                 [style.max-height.px]="dropdownMaxHeight()"
                 (click)="stopPropagation($event)"
             >

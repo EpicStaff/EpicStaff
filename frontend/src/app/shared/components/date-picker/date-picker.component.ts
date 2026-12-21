@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { Overlay, OverlayModule, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import { DatePipe } from '@angular/common';
@@ -18,6 +18,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
+import { linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipComponent } from '../tooltip/tooltip.component';
@@ -107,6 +108,7 @@ export class DatePickerComponent implements ControlValueAccessor {
     inputError = signal<string>('');
     dropdownWidth = signal<number>(0);
     isOpen = signal<boolean>(false);
+    protected readonly calendarId = inject(_IdGenerator).getId('date-picker-calendar-');
     isDisabled = signal<boolean>(false);
 
     readonly weekdays = WEEKDAY_LABELS;
@@ -366,6 +368,7 @@ export class DatePickerComponent implements ControlValueAccessor {
             hasBackdrop: true,
             backdropClass: 'transparent-backdrop',
         });
+        linkOverlayToModalDialog(this.overlayRef, this.triggerEl.nativeElement);
 
         this.overlayRef
             .backdropClick()

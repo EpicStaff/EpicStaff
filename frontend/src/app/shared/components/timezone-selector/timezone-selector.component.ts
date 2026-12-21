@@ -18,6 +18,7 @@ import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/f
 import { MatTooltip } from '@angular/material/tooltip';
 
 import { nextListIndex } from '../../utils/list-navigation.util';
+import { linkOverlayToModalDialog } from '../../utils/modal-dialog-owns-overlay.util';
 import { browserTimeZone, IANA_ALIASES, normalizeIana } from '../../utils/timezone.util';
 
 interface TimezoneOption {
@@ -189,6 +190,7 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
                 panelClass: this.panelClass() || undefined,
                 width: this.triggerBtn.nativeElement.offsetWidth,
             });
+            linkOverlayToModalDialog(this.overlayRef, this.triggerBtn.nativeElement);
 
             this.overlayRef
                 .backdropClick()

@@ -29,7 +29,11 @@
     <ng-content select="[dialogBodyHeader]" />
 </div>
 
-<div class="dialog-shell__body">
+<!-- cdkScrollable: overlays opened from the body (picker lists) follow it when it scrolls. -->
+<div
+    class="dialog-shell__body"
+    cdkScrollable
+>
     <ng-content />
 </div>
 

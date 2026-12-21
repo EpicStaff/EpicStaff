@@ -10,6 +10,7 @@
         [class.disabled]="disabled"
         [disabled]="disabled"
         [attr.aria-expanded]="isOpen"
+        [attr.aria-controls]="isOpen ? listId : null"
         [attr.aria-label]="label + ': ' + getSelectedLanguageName()"
         [matTooltip]="label + ': ' + getSelectedLanguageName()"
         (click)="toggleDropdown(trigger)"
@@ -40,21 +41,29 @@
     <!-- An overlay, so a scrolling dialog body does not clip the list. Escape closes only the list, not the dialog. -->
     <ng-template
         cdkConnectedOverlay
+        appLinkToModalDialog
         [cdkConnectedOverlayOrigin]="triggerOrigin"
         [cdkConnectedOverlayOpen]="isOpen"
         [cdkConnectedOverlayPositions]="dropdownPositions"
         [cdkConnectedOverlayWidth]="dropdownWidth"
         [cdkConnectedOverlayDisableClose]="true"
-        (overlayOutsideClick)="isOpen = false"
+        [cdkConnectedOverlayHasBackdrop]="true"
+        cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+        (backdropClick)="onBackdropClick()"
         (overlayKeydown)="onListKeydown($event)"
+        (attach)="focusPickedLanguage()"
     >
-        <!-- Takes the focus when it opens and hands it back to the trigger when it closes. -->
+        <!--
+            Takes the focus when it opens, on the picked language; Tab cycles inside. A pick, Escape or a click on the
+            backdrop around it closes it and hands the focus back to the trigger.
+        -->
         <div
             class="dropdown-menu"
             role="listbox"
-            [attr.aria-label]="label"
+            #popupList
             cdkTrapFocus
-            [cdkTrapFocusAutoCapture]="true"
+            [attr.id]="listId"
+            [attr.aria-label]="label"
         >
             @for (lang of languages; track lang) {
                 <button

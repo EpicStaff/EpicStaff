@@ -49,6 +49,13 @@ function option(name: string): HTMLButtonElement {
     return options().find((button) => button.querySelector('.dropdown-item__name')!.textContent!.trim() === name)!;
 }
 
+/** A click outside the open list lands on its transparent backdrop; pressing it takes the focus off the list first. */
+function clickBackdrop(): void {
+    (document.activeElement as HTMLElement | null)?.blur();
+    TestBed.inject(OverlayContainer).getContainerElement().querySelector<HTMLElement>('.cdk-overlay-backdrop')!.click();
+    TestBed.inject(ApplicationRef).tick();
+}
+
 /** A real click focuses the button first; the list hands the focus back to whatever had it. */
 function openList(): void {
     trigger().focus();
@@ -93,10 +100,12 @@ describe('VoiceSelectorComponent', () => {
         expect(document.activeElement).toBe(option('Cedar'));
     });
 
-    it('emits the picked voice id, shows it on the trigger and closes the list', () => {
+    it('emits the picked voice id, shows it on the trigger, closes the list and gives the focus back to the trigger', () => {
         const host = render();
         openList();
 
+        // A real click focuses the option first.
+        option('Alloy').focus();
         option('Alloy').click();
         TestBed.inject(ApplicationRef).tick();
 
@@ -104,18 +113,40 @@ describe('VoiceSelectorComponent', () => {
         expect(host.selected).toBe('alloy');
         expect(trigger().textContent).toContain('Alloy');
         expectClosed();
+        expect(document.activeElement).toBe(trigger());
     });
 
-    it.each([
-        { where: 'outside the list', click: (): void => document.body.click() },
-        // The trigger toggles: its click must not close the list and reopen it at once.
-        { where: 'on the trigger', click: (): void => trigger().click() },
-    ])('closes the open list on a click $where', ({ click }) => {
+    it('closes the list on a click outside it and gives the focus back to the trigger', async () => {
+        render();
+        openList();
+        await fixture.whenStable();
+
+        clickBackdrop();
+
+        expectClosed();
+        expect(document.activeElement).toBe(trigger());
+    });
+
+    it('points the trigger at the list it controls only while the list is open', () => {
+        render();
+        expect(trigger().hasAttribute('aria-controls')).toBe(false);
+
+        openList();
+        const list = TestBed.inject(OverlayContainer).getContainerElement().querySelector('.dropdown-menu')!;
+        expect(list.id).not.toBe('');
+        expect(trigger().getAttribute('aria-controls')).toBe(list.id);
+
+        clickBackdrop();
+        expect(trigger().hasAttribute('aria-controls')).toBe(false);
+    });
+
+    // The trigger toggles: its click must not close the list and reopen it at once.
+    it('closes the open list on a click on the trigger', () => {
         render();
         openList();
         expect(options()).toHaveLength(4);
 
-        click();
+        trigger().click();
         TestBed.inject(ApplicationRef).tick();
 
         expectClosed();

@@ -49,6 +49,13 @@ function option(name: string): HTMLButtonElement {
     return options().find((button) => button.textContent!.trim() === name)!;
 }
 
+/** A click outside the open list lands on its transparent backdrop; pressing it takes the focus off the list first. */
+function clickBackdrop(): void {
+    (document.activeElement as HTMLElement | null)?.blur();
+    TestBed.inject(OverlayContainer).getContainerElement().querySelector<HTMLElement>('.cdk-overlay-backdrop')!.click();
+    TestBed.inject(ApplicationRef).tick();
+}
+
 /** A real click focuses the button first; the list hands the focus back to whatever had it. */
 function openList(): void {
     trigger().focus();
@@ -97,28 +104,42 @@ describe('LanguageSelectorComponent', () => {
     it.each([
         { name: 'Ukrainian', emitted: 'uk' },
         { name: 'Auto', emitted: null },
-    ])('emits $emitted for $name, shows it on the trigger and closes the list', ({ name, emitted }) => {
-        const host = render();
+    ])(
+        'emits $emitted for $name, shows it on the trigger, closes the list and gives the focus back to the trigger',
+        ({ name, emitted }) => {
+            const host = render();
+            openList();
+
+            // A real click focuses the option first.
+            option(name).focus();
+            option(name).click();
+            TestBed.inject(ApplicationRef).tick();
+
+            expect(host.picked).toEqual([emitted]);
+            expect(trigger().textContent).toContain(name);
+            expectClosed();
+            expect(document.activeElement).toBe(trigger());
+        }
+    );
+
+    it('closes the list on a click outside it and gives the focus back to the trigger', async () => {
+        render();
         openList();
+        await fixture.whenStable();
 
-        option(name).click();
-        TestBed.inject(ApplicationRef).tick();
+        clickBackdrop();
 
-        expect(host.picked).toEqual([emitted]);
-        expect(trigger().textContent).toContain(name);
         expectClosed();
+        expect(document.activeElement).toBe(trigger());
     });
 
-    it.each([
-        { where: 'outside the list', click: (): void => document.body.click() },
-        // The trigger toggles: its click must not close the list and reopen it at once.
-        { where: 'on the trigger', click: (): void => trigger().click() },
-    ])('closes the open list on a click $where', ({ click }) => {
+    // The trigger toggles: its click must not close the list and reopen it at once.
+    it('closes the open list on a click on the trigger', () => {
         render();
         openList();
         expect(options()).toHaveLength(3);
 
-        click();
+        trigger().click();
         TestBed.inject(ApplicationRef).tick();
 
         expectClosed();

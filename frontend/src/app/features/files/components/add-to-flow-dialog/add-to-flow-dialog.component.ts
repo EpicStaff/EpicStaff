@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { hasModifierKey } from '@angular/cdk/keycodes';
 import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
@@ -24,7 +24,11 @@ import {
     ConfirmationDialogService,
     DialogShellComponent,
 } from '@shared/components';
-import { EnterSubmitDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import {
+    EnterSubmitDirective,
+    LinkOverlayToModalDialogDirective,
+    TooltipOnOverflowDirective,
+} from '@shared/directives';
 import { forkJoin } from 'rxjs';
 
 import { FlowsApiService } from '../../../flows/services/flows-api.service';
@@ -62,6 +66,7 @@ interface FlowOption {
         DialogShellComponent,
         MatTooltipModule,
         EnterSubmitDirective,
+        LinkOverlayToModalDialogDirective,
         TooltipOnOverflowDirective,
     ],
     templateUrl: './add-to-flow-dialog.component.html',
@@ -88,6 +93,7 @@ export class AddToFlowDialogComponent {
     /** The list is as wide as the selector it opens from. */
     readonly dropdownWidth = signal(0);
     readonly dropdownPositions = DROPDOWN_POSITIONS;
+    protected readonly listId = inject(_IdGenerator).getId('add-to-flow-list-');
     private initialCheckedIds = new Set<number>();
 
     readonly visibleFlows = computed(() => {

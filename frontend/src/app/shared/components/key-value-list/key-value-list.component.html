@@ -39,6 +39,7 @@
                     [matTooltip]="rowLabel() + ' value'"
                     [attr.aria-invalid]="hasValueError(i)"
                     [attr.aria-describedby]="hasValueError(i) ? errorId(i) : null"
+                    [attr.aria-controls]="isSuggestingFor(i) ? suggestionsId : null"
                     [ngModel]="displayValue(item.value)"
                     [ngModelOptions]="{ standalone: true }"
                     (ngModelChange)="updateValue(i, $event)"
@@ -97,6 +98,7 @@
 <ng-template #suggestionsTemplate>
     <div
         class="kv-list__suggestions"
+        [attr.id]="suggestionsId"
         (mousedown)="$event.preventDefault()"
     >
         @for (item of activeSuggestions(); track item.value) {

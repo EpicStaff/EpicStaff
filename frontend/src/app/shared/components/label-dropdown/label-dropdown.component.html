@@ -7,6 +7,7 @@
             data-test="label-dropdown-trigger"
             [class.open]="isOpen()"
             [attr.aria-expanded]="isOpen()"
+            [attr.aria-controls]="isOpen() ? panelId : null"
             appTooltipOnOverflow=".trigger-text"
             [matTooltip]="triggerLabel"
             (click)="$event.stopPropagation(); toggle()"
@@ -36,6 +37,7 @@
     <div
         class="dropdown-panel"
         cdkTrapFocus
+        [attr.id]="panelId"
         [cdkTrapFocusAutoCapture]="!isSingle()"
         (click)="$event.stopPropagation()"
     >

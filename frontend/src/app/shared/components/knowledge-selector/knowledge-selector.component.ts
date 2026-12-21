@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { Overlay, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import {
@@ -18,6 +18,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { RAG_TYPE_LABELS } from '@shared/constants';
+import { linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
@@ -60,6 +61,7 @@ export class KnowledgeSelectorComponent implements ControlValueAccessor {
 
     readonly value = signal<number | null>(null);
     readonly open = signal(false);
+    protected readonly dropdownId = inject(_IdGenerator).getId('knowledge-selector-dropdown-');
     readonly disabled = signal(false);
 
     readonly selectedCollection = computed<KnowledgeSelectorCollection | null>(() => {
@@ -121,6 +123,7 @@ export class KnowledgeSelectorComponent implements ControlValueAccessor {
                 backdropClass: 'transparent-backdrop',
                 width: this.triggerBtn.nativeElement.offsetWidth,
             });
+            linkOverlayToModalDialog(this.overlayRef, this.triggerBtn.nativeElement);
 
             this.overlayRef
                 .backdropClick()

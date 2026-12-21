@@ -1,4 +1,5 @@
 import { DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { Component, effect, inject, input } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 
@@ -17,7 +18,7 @@ import { IconButtonComponent } from '../buttons/icon-button/icon-button.componen
  */
 @Component({
     selector: 'app-dialog-shell',
-    imports: [AppSvgIconComponent, IconButtonComponent, MatTooltip, TooltipOnOverflowDirective],
+    imports: [AppSvgIconComponent, CdkScrollable, IconButtonComponent, MatTooltip, TooltipOnOverflowDirective],
     templateUrl: './dialog-shell.component.html',
     styleUrls: ['./dialog-shell.component.scss'],
 })

@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { hasModifierKey } from '@angular/cdk/keycodes';
 import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
@@ -19,7 +19,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent, DialogShellComponent } from '@shared/components';
-import { EnterSubmitDirective } from '@shared/directives';
+import { EnterSubmitDirective, LinkOverlayToModalDialogDirective } from '@shared/directives';
 
 import { StorageItem } from '../../models/storage.models';
 import { StorageApiService } from '../../services/storage-api.service';
@@ -49,6 +49,7 @@ const DROPDOWN_POSITIONS: ConnectedPosition[] = [
         DialogShellComponent,
         MatTooltipModule,
         EnterSubmitDirective,
+        LinkOverlayToModalDialogDirective,
     ],
     templateUrl: './copy-to-dialog.component.html',
     styleUrls: ['./copy-to-dialog.component.scss'],
@@ -73,6 +74,7 @@ export class CopyToDialogComponent {
     /** The list is as wide as the selector it opens from. */
     readonly dropdownWidth = signal(0);
     readonly dropdownPositions = DROPDOWN_POSITIONS;
+    protected readonly listId = inject(_IdGenerator).getId('copy-to-folder-list-');
 
     private readonly allNodes = signal<StorageFolderNode[]>([]);
 

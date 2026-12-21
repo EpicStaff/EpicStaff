@@ -1,4 +1,5 @@
 import { DialogRef } from '@angular/cdk/dialog';
+import { ScrollDispatcher } from '@angular/cdk/scrolling';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, signal } from '@angular/core';
@@ -168,6 +169,18 @@ describe('DialogShellComponent', () => {
         const tooltip = fixture.debugElement.query(By.css('h2')).injector.get(MatTooltip);
 
         expect(tooltip.message).toBe('Create secret');
+    });
+
+    // A picker list opened from the body is an overlay; it follows the body's scroll only through this registration.
+    it('registers its body as the scroll container of what it holds', () => {
+        const fixture = render(null);
+        const shell = fixture.nativeElement as HTMLElement;
+
+        const containers = TestBed.inject(ScrollDispatcher).getAncestorScrollContainers(shell.querySelector('p')!);
+
+        expect(containers.map((container) => container.getElementRef().nativeElement)).toEqual([
+            shell.querySelector('.dialog-shell__body'),
+        ]);
     });
 
     describe('accessible name', () => {
