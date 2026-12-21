@@ -19,10 +19,10 @@ export interface VoiceProvider {
 }
 
 /** What the AI Models page loads on its own, and so can fail to load and retry on its own. */
-export type LibraryLoadKey = 'llm' | 'embedding' | 'system_one' | RealtimeProvider;
+export type LibraryLoadKey = 'llm' | 'embedding' | 'decision' | RealtimeProvider;
 
 /** The collapsible sections of the page, in their order. */
-export const LIBRARY_SECTION_KEYS = ['llm', 'embedding', 'voice', 'system_one'] as const;
+export const LIBRARY_SECTION_KEYS = ['llm', 'embedding', 'voice', 'decision'] as const;
 export type LibrarySectionKey = (typeof LIBRARY_SECTION_KEYS)[number];
 
 export function isLibrarySectionKey(value: unknown): value is LibrarySectionKey {
@@ -40,7 +40,7 @@ export interface LibraryCard {
     viewDetails(trigger: HTMLElement): void;
 }
 
-/** A provider's cards under its heading; System One has one group with no heading (`name` null). */
+/** A provider's cards under its heading; decision models have one group with no heading (`name` null). */
 export interface LibraryProviderGroup {
     id: string;
     name: string | null;

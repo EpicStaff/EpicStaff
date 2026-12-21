@@ -45,6 +45,7 @@ type KindView =
 const TABS: { kind: ModelPolicyKind; label: string; emptyText: string }[] = [
     { kind: 'llm', label: 'LLM', emptyText: 'No LLM models are allowed' },
     { kind: 'embedding', label: 'Embedding', emptyText: 'No embedding models are allowed' },
+    { kind: 'decision', label: 'Decision models', emptyText: 'No decision models are allowed' },
 ];
 
 /**

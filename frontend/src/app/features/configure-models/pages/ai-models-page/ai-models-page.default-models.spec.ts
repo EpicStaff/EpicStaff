@@ -13,7 +13,7 @@ import {
     LlmLibraryProviderGroup,
     ModelTypes,
 } from '@shared/models';
-import { LLMLibraryService, SystemOneConfigStorageService } from '@shared/services';
+import { DecisionConfigStorageService, LLMLibraryService } from '@shared/services';
 import { of } from 'rxjs';
 
 import { AI_MODELS_DEFAULTS_FRAGMENT } from '../../../../core/guards/settings.guard';
@@ -178,7 +178,7 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
                 { provide: OpenAIRealtimeConfigStorageService, useValue: emptyConfigStorage() },
                 { provide: ElevenLabsRealtimeConfigStorageService, useValue: emptyConfigStorage() },
                 { provide: GeminiRealtimeConfigStorageService, useValue: emptyConfigStorage() },
-                { provide: SystemOneConfigStorageService, useValue: emptyConfigStorage() },
+                { provide: DecisionConfigStorageService, useValue: emptyConfigStorage() },
                 { provide: PermissionsService, useValue: { can: () => true } },
                 { provide: ToastService, useValue: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } },
                 {

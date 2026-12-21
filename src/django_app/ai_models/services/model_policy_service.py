@@ -21,7 +21,8 @@ from ai_models.models import OrganizationModelPolicy
 from ai_models.repository import CatalogRepository
 from ai_models.services.model_access import LIST_FIELD
 
-_POLICY_FIELDS = (*LIST_FIELD.values(), "custom_models_allowed")
+_SWITCH_FIELDS = ("custom_models_allowed", "decision_llm_allowed")
+_POLICY_FIELDS = (*LIST_FIELD.values(), *_SWITCH_FIELDS)
 
 
 class OrganizationModelPolicyService(CrossOrgResourceService, BaseRBACValidator):
@@ -30,7 +31,7 @@ class OrganizationModelPolicyService(CrossOrgResourceService, BaseRBACValidator)
     Authorized like `OrganizationRetentionService`: the ORGANIZATIONS bits in the target
     organization; an organization the actor cannot see raises OrganizationNotFoundError
     (404), a visible one without the bit raises PermissionDenied (403). A missing policy
-    row reads as unrestricted with custom models allowed and is created on the first write.
+    row reads as unrestricted with both switches on and is created on the first write.
     A refused PATCH raises one FormValidationError naming each rejected field once; a
     submitted entry is never echoed back.
     """
@@ -158,12 +159,12 @@ class OrganizationModelPolicyService(CrossOrgResourceService, BaseRBACValidator)
     def _validated_values(self, sent: dict[str, Any]) -> dict[str, Any]:
         errors: list[FieldError] = []
         values: dict[str, Any] = {}
-        if "custom_models_allowed" in sent:
-            value = sent["custom_models_allowed"]
-            if isinstance(value, bool):
-                values["custom_models_allowed"] = value
-            else:
-                errors.append(FieldError("custom_models_allowed", "Must be true or false."))
+        for field in _SWITCH_FIELDS:
+            if field in sent:
+                if isinstance(sent[field], bool):
+                    values[field] = sent[field]
+                else:
+                    errors.append(FieldError(field, "Must be true or false."))
         for kind, field in LIST_FIELD.items():
             if field in sent:
                 values[field], field_errors = self._canonical_entries(kind, field, sent[field])

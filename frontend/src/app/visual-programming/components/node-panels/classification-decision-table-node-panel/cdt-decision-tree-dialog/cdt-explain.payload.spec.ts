@@ -258,7 +258,7 @@ describe('chunkExplainBlocks', () => {
 
 describe('resolveExplainLlmConfig', () => {
     const prompted = prompt({ llm_config: 9 });
-    const systemOne = prompt({ kind: 'system_one', llm_config: 9, system_one_config: 7 });
+    const decision = prompt({ kind: 'decision', llm_config: 9, decision_config: 7 });
     const workspaceConfig = { id: 1, label: 'gpt', modelName: 'gpt-4o', providerIcon: 'openai', hasApiKey: true };
 
     it.each<[string, Partial<CdtDecisionTreeInput>, number | null]>([
@@ -269,7 +269,7 @@ describe('resolveExplainLlmConfig', () => {
             { prompts: { none: prompt({ llm_config: null }), set: prompt({ llm_config: 9 }) } },
             9,
         ],
-        ['nothing for a System One entry, which never runs on an LLM', { prompts: { p: systemOne } }, null],
+        ['nothing for a decision model entry, which never runs on an LLM', { prompts: { p: decision } }, null],
         ['nothing when no prompt names a model', { prompts: { p: prompt({ llm_config: null }) } }, null],
         ['nothing from a workspace config the table never chose', { llmConfigOptions: [workspaceConfig] }, null],
     ])('picks %s', (_label, overrides, expected) => {

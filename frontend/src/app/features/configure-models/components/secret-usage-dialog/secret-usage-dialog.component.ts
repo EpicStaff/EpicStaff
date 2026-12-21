@@ -27,11 +27,11 @@ import {
 } from '@shared/components';
 import { NodeType, SecretUsageResourceType } from '@shared/models';
 import {
+    DecisionConfigStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     RealtimeChannelService,
     SecretsApiService,
-    SystemOneConfigStorageService,
 } from '@shared/services';
 import { extractHttpErrorMessage } from '@shared/utils';
 import { Observable } from 'rxjs';
@@ -51,7 +51,6 @@ import {
     SecretUsageSummary,
     toSecretUsageSummary,
 } from '../../models/secret-usage.model';
-import { SystemOneConfigDialogComponent } from '../system-one-config-dialog/system-one-config-dialog.component';
 import {
     AddEditChannelDialogComponent,
     AddEditChannelDialogData,
@@ -72,7 +71,7 @@ const NODE_TYPE_LABELS: Partial<Record<NodeType, string>> = {
 const CONFIG_TYPE_LABELS = new Map<SecretUsageResourceType, string>([
     ['llm_config', 'LLM'],
     ['embedding_config', 'Embedding'],
-    ['system_one_config', 'System One'],
+    ['decision_config', 'Decision Model'],
     ['twilio_channel', 'Twilio Channel'],
     ['webhook_trigger_auth', 'Webhook Auth'],
 ]);
@@ -105,7 +104,7 @@ export class SecretUsageDialogComponent implements OnInit {
     private readonly toastService = inject(ToastService);
     private readonly llmConfigStorageService = inject(LlmConfigStorageService);
     private readonly embeddingConfigStorageService = inject(EmbeddingConfigStorageService);
-    private readonly systemOneConfigStorageService = inject(SystemOneConfigStorageService);
+    private readonly decisionConfigStorageService = inject(DecisionConfigStorageService);
     private readonly mcpToolsService = inject(McpToolsService);
     private readonly customToolsService = inject(CustomToolsService);
     private readonly realtimeChannelService = inject(RealtimeChannelService);
@@ -264,10 +263,10 @@ export class SecretUsageDialogComponent implements OnInit {
                     configs: () => this.embeddingConfigStorageService.getAllConfigs(),
                     open: (configId) => this.openModelConfig({ kind: 'embedding', configId }),
                 };
-            case 'system_one_config':
+            case 'decision_config':
                 return {
-                    configs: () => this.systemOneConfigStorageService.getAllConfigs(),
-                    open: (configId) => this.openSystemOneConfig(configId),
+                    configs: () => this.decisionConfigStorageService.getAllConfigs(),
+                    open: (configId) => this.openModelConfig({ kind: 'decision', configId }),
                 };
             default:
                 return null;
@@ -276,10 +275,6 @@ export class SecretUsageDialogComponent implements OnInit {
 
     private openModelConfig(data: ModelConfigDialogData): void {
         this.dialog.open(ModelConfigDialogComponent, dialogShellConfig({ autoFocus: false, data }));
-    }
-
-    private openSystemOneConfig(configId: number): void {
-        this.dialog.open(SystemOneConfigDialogComponent, dialogShellConfig({ autoFocus: false, data: { configId } }));
     }
 
     private navigateToTool(item: SecretUsageResourceItem): void {

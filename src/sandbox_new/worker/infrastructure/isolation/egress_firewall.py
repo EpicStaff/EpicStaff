@@ -1,7 +1,7 @@
 """Per-uid egress firewall that keeps user code off private networks, and off the internet
 when SANDBOX_BLOCK_NETWORK is on.
 
-Ported from the legacy sandbox (src/sandbox/egress_firewall.py). sandbox-worker-network is an
+Ported from the legacy sandbox service, since removed. sandbox-worker-network is an
 ordinary Docker bridge, so without this an execution can reach the Docker host (on
 Docker Desktop even services bound to the host's 127.0.0.1, via host.docker.internal),
 the LAN, cloud metadata (169.254.169.254) and every container on sandbox-worker-network. One

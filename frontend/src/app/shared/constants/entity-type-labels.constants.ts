@@ -8,6 +8,7 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
     AgentTag: 'Agent Tag',
     CrewTag: 'Project Tag',
     CustomLibrary: 'Custom Library',
+    DecisionConfig: 'Decision Model Configuration',
     ElevenLabsRealtimeConfig: 'ElevenLabs Realtime Model Configuration',
     EmbeddingConfig: 'Embedding Model Configuration',
     EmbeddingModel: 'Embedding Model',
@@ -26,6 +27,7 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
     PythonCodeTool: 'Python Code Tool',
     SourceCollection: 'Knowledge Collection',
     Surface: 'Surface',
+    // The name older export files give decision model configs.
     SystemOneConfig: 'System One Configuration',
     Venv: 'Virtual Environment',
     WebhookTrigger: 'Webhook Trigger',

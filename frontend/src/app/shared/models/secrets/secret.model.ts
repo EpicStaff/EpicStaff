@@ -54,7 +54,7 @@ export interface SecretUsageFlowItemDto {
 export type SecretUsageResourceType =
     | 'llm_config'
     | 'embedding_config'
-    | 'system_one_config'
+    | 'decision_config'
     | 'mcp_tool'
     | 'python_code_tool'
     | 'twilio_channel'

@@ -89,7 +89,7 @@ class PythonTest(unittest.TestCase):
     def test_reads_that_are_not_boolean_parsing_pass(self):
         for line in [
             'DEBUG = env.bool("DJANGO_DEBUG")',
-            'path = os.getenv("SANDBOX_OUTPUT_PATH", ".")',
+            'path = os.getenv("SANDBOX_VENVS_DIR", ".")',
             'IS_PROD = os.getenv("ENVIRONMENT") == "production"',
             'LEVEL = os.getenv("LOG_LEVEL", "info").lower()',
             'if env.str("MODE").lower() in ("dev", "prod"):',
@@ -117,7 +117,7 @@ class PythonTest(unittest.TestCase):
         line = 'value = os.environ.get("X") == "1"'
         for path in [
             "src/shared/envtools.py",
-            "src/sandbox/tests/chain_tests/test_env.py",
+            "src/sandbox_new/tests/worker/test_env.py",
             "src/crew/conftest.py",
             ".github/scripts/test_check_env_conventions.py",
         ]:

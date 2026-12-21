@@ -42,7 +42,7 @@ def test_choice_offers_only_the_models_options_and_defaults_to_not_set(factory):
 
 
 def test_connection_schema_marks_secret_fields_and_requires_required_ones(factory):
-    schema = factory.connection_schema("bedrock")
+    schema = factory.connection_schema(ModelKind.LLM, "bedrock")
 
     assert schema["required"] == ["aws_region_name"]
     secret = schema["properties"]["aws_access_key_id"]
@@ -67,7 +67,7 @@ def test_connection_schema_marks_secret_fields_and_requires_required_ones(factor
 def test_secret_field_accepts_exactly_one_marker(factory, access_key_id, accepted):
     connection = {"aws_access_key_id": access_key_id, "aws_region_name": "eu-west-1"}
 
-    assert _valid(factory.connection_schema("bedrock"), connection) is accepted
+    assert _valid(factory.connection_schema(ModelKind.LLM, "bedrock"), connection) is accepted
 
 
 @pytest.mark.parametrize(
@@ -80,7 +80,7 @@ def test_secret_field_accepts_exactly_one_marker(factory, access_key_id, accepte
     ids=["name-then-spaces", "spaces-only", "words-between-long-spaces"],
 )
 def test_secret_field_rejects_a_long_unclosed_marker_quickly(factory, access_key_id):
-    schema = factory.connection_schema("bedrock")
+    schema = factory.connection_schema(ModelKind.LLM, "bedrock")
     connection = {"aws_access_key_id": access_key_id, "aws_region_name": "eu-west-1"}
 
     started = time.perf_counter()

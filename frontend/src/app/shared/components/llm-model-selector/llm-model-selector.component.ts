@@ -32,7 +32,12 @@ import {
     USE_DEFAULT_CONFIG_LABEL,
     useDefaultConfigLabel,
 } from '@shared/models';
-import { DropdownManagerService, FullEmbeddingConfigService, FullLLMConfigService } from '@shared/services';
+import {
+    DropdownManagerService,
+    FullDecisionConfigService,
+    FullEmbeddingConfigService,
+    FullLLMConfigService,
+} from '@shared/services';
 import { getProviderIconPath, providerDisplayName } from '@shared/utils';
 import { catchError, EMPTY, finalize, Observable } from 'rxjs';
 
@@ -46,7 +51,7 @@ import {
     ModelSelectorConfig,
 } from './llm-model-item/llm-model-item.component';
 
-export type ModelSelectorKind = 'llm' | 'embedding';
+export type ModelSelectorKind = 'llm' | 'embedding' | 'decision';
 
 /** Search row + "Create LLM Model" need more room than a narrow trigger (e.g. side-by-side fallbacks). */
 const PANEL_MIN_WIDTH_PX = 280;
@@ -54,6 +59,7 @@ const PANEL_MIN_WIDTH_PX = 280;
 const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
     llm: 'Create AI model',
     embedding: 'Create embedding model',
+    decision: 'Create decision model',
 };
 
 @Component({
@@ -635,6 +641,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     private readonly fullLLMConfigService = inject(FullLLMConfigService);
     private readonly fullEmbeddingConfigService = inject(FullEmbeddingConfigService);
+    private readonly fullDecisionConfigService = inject(FullDecisionConfigService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly dropdownManager = inject(DropdownManagerService);
     private readonly dialog = inject(Dialog);
@@ -661,6 +668,8 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         switch (this.kind()) {
             case 'embedding':
                 return this.fullEmbeddingConfigService.fullEmbeddingConfigs();
+            case 'decision':
+                return this.fullDecisionConfigService.fullDecisionConfigs();
             default:
                 return this.fullLLMConfigService.fullLLMConfigs();
         }
@@ -886,6 +895,8 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         switch (this.kind()) {
             case 'embedding':
                 return this.fullEmbeddingConfigService.getFullEmbeddingConfigs();
+            case 'decision':
+                return this.fullDecisionConfigService.getFullDecisionConfigs();
             default:
                 return this.fullLLMConfigService.getFullLLMConfigs();
         }

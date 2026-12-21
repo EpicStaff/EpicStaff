@@ -2,7 +2,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from ai_models.models import EmbeddingConfig, LLMConfig
+from ai_models.models import DecisionConfig, EmbeddingConfig, LLMConfig
 from django.db.models import (
     BooleanField,
     Exists,
@@ -18,7 +18,6 @@ from rbac.scoping.fields import org_visible_queryset
 from tables.models import (
     McpTool,
     Secret,
-    SystemOneConfig,
 )
 from tables.models.graph_models import (
     TelegramTriggerNode,
@@ -53,7 +52,7 @@ CATEGORY_ORDER = (
 NODE_TYPE_TELEGRAM_TRIGGER = "telegram-trigger"
 
 RESOURCE_TYPE_LLM_CONFIG = "llm_config"
-RESOURCE_TYPE_SYSTEM_ONE_CONFIG = "system_one_config"
+RESOURCE_TYPE_DECISION_CONFIG = "decision_config"
 RESOURCE_TYPE_EMBEDDING_CONFIG = "embedding_config"
 RESOURCE_TYPE_MCP_TOOL = "mcp_tool"
 RESOURCE_TYPE_PYTHON_CODE_TOOL = "python_code_tool"
@@ -506,13 +505,13 @@ TABLES_USAGE_SOURCES: tuple[UsageSource, ...] = (
         resource_type=RESOURCE_TYPE_LLM_CONFIG,
     ),
     UsageSource(
-        model=SystemOneConfig,
+        model=DecisionConfig,
         secret_path="api_key_secret_id",
         category=CATEGORY_LLM_CONFIGS,
         org_path="org_id",
         name_field="custom_name",
         rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
-        resource_type=RESOURCE_TYPE_SYSTEM_ONE_CONFIG,
+        resource_type=RESOURCE_TYPE_DECISION_CONFIG,
     ),
     UsageSource(
         model=EmbeddingConfig,

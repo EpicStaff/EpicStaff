@@ -44,7 +44,13 @@ import {
     FZoomDirective,
     ICurrentSelection,
 } from '@foblex/flow';
-import { AppSvgIconComponent, AuthorshipDetailsSource, dialogShellConfig } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    AuthorshipDetailsSource,
+    dialogShellConfig,
+    Issue,
+    IssuesPanelComponent,
+} from '@shared/components';
 import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { fromEvent, Subject } from 'rxjs';
@@ -106,6 +112,7 @@ import { OrthogonalPathBuilder } from '../core/routing/orthogonal.path-builder';
 import { ClipboardData, ClipboardService, PasteResult } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
 import { FlowDiffStateService } from '../services/flow-diff-state.service';
+import { FlowIssuesService } from '../services/flow-issues.service';
 import {
     FILE_NODES_NEED_FILES_READ_MESSAGE,
     FlowReadOnlyService,
@@ -198,6 +205,7 @@ const IMPORT_GAP_PX = 200;
         FlowFilesButtonComponent,
         MatTooltipModule,
         NoteRegionHighlightComponent,
+        IssuesPanelComponent,
     ],
 })
 export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
@@ -425,6 +433,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     protected readonly sidePanelService = inject(SidePanelService);
     protected readonly flowReadOnly = inject(FlowReadOnlyService);
     protected readonly flowDiffState = inject(FlowDiffStateService);
+    protected readonly flowIssues = inject(FlowIssuesService);
     private readonly undoRedoService = inject(UndoRedoService);
     private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly clipboardService = inject(ClipboardService);
@@ -2000,6 +2009,13 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
      */
     private startVariablesDiff(startNodeId: string): CodeChange | null {
         return jsonChangeFor(this.flowDiffState.nodeDiff(startNodeId), 'variables');
+    }
+
+    protected onIssueClick({ path }: Issue): void {
+        const node = this.flowService.nodes().find((candidate) => candidate.id === path);
+        if (!node) return;
+        this.onZoomInNode(node);
+        if (node.type !== NodeType.START) void this.sidePanelService.trySelectNode(node);
     }
 
     public openNodePanel(nodeId: string): void {

@@ -55,9 +55,12 @@ class ConfigSchemaFactory:
         """Return the schema of the settings a config of this model may hold, with UI hints."""
         return self._parameters_schema(kind, provider, model_name)
 
-    def connection_schema(self, provider: str) -> dict:
-        """Return the schema of `provider`'s connection fields; secret fields take only a marker."""
-        return self._connection_schema(provider)
+    def connection_schema(self, kind: ModelKind, provider: str) -> dict:
+        """Return the schema of the connection fields of a `kind` config of `provider`.
+
+        A kind changes only which fields are required; secret fields take only a marker.
+        """
+        return self._connection_schema(kind, provider)
 
     def _build_parameters_schema(self, kind: ModelKind, provider: str, model_name: str) -> dict:
         model = self._repository.model(kind, provider, model_name)
@@ -73,12 +76,12 @@ class ConfigSchemaFactory:
             )
         return _object_schema(properties, required=[])
 
-    def _build_connection_schema(self, provider: str) -> dict:
+    def _build_connection_schema(self, kind: ModelKind, provider: str) -> dict:
         provider_spec = self._repository.provider(provider)
         fields = provider_spec.connection_fields if provider_spec else ()
         return _object_schema(
-            {field.name: _connection_fragment(field) for field in fields},
-            required=[field.name for field in fields if field.required],
+            {field.name: _connection_fragment(field, field.is_required(kind)) for field in fields},
+            required=[field.name for field in fields if field.is_required(kind)],
         )
 
 
@@ -94,11 +97,11 @@ def _object_schema(properties: dict, required: list[str]) -> dict:
     return schema
 
 
-def _connection_fragment(field: ConnectionFieldSpec) -> dict:
+def _connection_fragment(field: ConnectionFieldSpec, required: bool) -> dict:
     # Connection values are strings on the wire: they become LiteLLM keyword arguments.
     fragment = {"type": "string", "title": field.label, "x-widget": field.control}
     if field.secret:
         fragment.update({"x-widget": "secret", "pattern": _SECRET_MARKER_PATTERN})
-    elif field.required:
+    elif required:
         fragment["minLength"] = 1
     return fragment

@@ -5,9 +5,11 @@ Run from the repo root: ``python3 .github/scripts/check_image_pins.py`` (CI: the
 ``<name>:<tag>@sha256:<64 lowercase hex digits>`` with a tag other than ``latest``, or is
 ``scratch``, an earlier stage of the same Dockerfile (by name; by index only for ``--from``
 and mount ``from=``), a first-party ``ghcr.io/epicstaff/`` image (the release pins those,
-``pin_image_digests.py``) or, as a YAML ``image:`` value, an entry of ``LOCALLY_BUILT_IMAGES``.
-Any other reference containing ``$`` fails: variables are not resolved, so write the pinned
-reference literally.
+``pin_image_digests.py``) or, as a YAML ``image:`` value, an entry of ``LOCALLY_BUILT_IMAGES``
+or a first-party image under the registry variable ``${IMAGE_REGISTRY:?}/``. A YAML ``image:``
+value under ``${THIRD_PARTY_IMAGE_REGISTRY:?}/`` is checked without that prefix: the rest must be
+pinned. Any other reference containing ``$`` fails: variables are not resolved, so write the
+pinned reference literally.
 
 Scanned: tracked files outside the top-level ``docs/`` and ``libraries/``. Dockerfiles
 (``Dockerfile``, ``Containerfile``, either plus ``.<suffix>``, ``*.Dockerfile``,
@@ -45,6 +47,10 @@ from pathlib import Path, PurePosixPath
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 FIRST_PARTY_PREFIX = "ghcr.io/epicstaff/"
+# The registries src/docker-compose.yaml pulls from, as it writes them: an operator points them at
+# a registry of their own (src/env.yaml). Only the prefix is a variable, so the pin stays checkable.
+FIRST_PARTY_REGISTRY_PREFIX = "${IMAGE_REGISTRY:?}/"
+THIRD_PARTY_REGISTRY_PREFIX = "${THIRD_PARTY_IMAGE_REGISTRY:?}/"
 
 # Exact YAML `image:` values that name either an image a lab builds itself or one a lab copies
 # from a file this check already covers. Matched as written; not applied to Dockerfiles.
@@ -333,8 +339,12 @@ def check_yaml_line(
         if value is None:
             reason = f"the {key} value is not a plain one-line scalar: write it on the {key} line"
             return unverifiable(path, number, line, reason)
-        if key == "image" and value in LOCALLY_BUILT_IMAGES:
+        if key == "image" and (
+            value in LOCALLY_BUILT_IMAGES or value.startswith(FIRST_PARTY_REGISTRY_PREFIX)
+        ):
             return []
+        if key == "image":
+            value = value.removeprefix(THIRD_PARTY_REGISTRY_PREFIX)
         if value:
             return check_reference(path, number, value.removeprefix(DOCKER_SCHEME))
         # A workflow container mapping: its image key is on a later line and checked there.

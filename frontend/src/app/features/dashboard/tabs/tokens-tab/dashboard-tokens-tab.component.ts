@@ -53,7 +53,7 @@ export class DashboardTokensTabComponent {
     protected readonly filters = this.filtersService.filters;
 
     protected readonly usage = rxResource({
-        params: () => ({ range: this.filters(), refresh: this.filtersService.refreshCount() }),
+        params: () => ({ range: this.filters() }),
         stream: ({ params: { range } }) =>
             forkJoin({
                 flows: this.api.getFlows({ range, runType: DashboardRunType.All, graphIds: [], ...PREVIEW_PAGE }),

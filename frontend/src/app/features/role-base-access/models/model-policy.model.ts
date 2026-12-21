@@ -6,7 +6,8 @@ export interface ModelPolicyEntry {
     model: string;
 }
 
-export type ModelPolicyKind = 'llm' | 'embedding';
+/** `decision` is the catalog's name for decision models. */
+export type ModelPolicyKind = 'llm' | 'embedding' | 'decision';
 
 /**
  * GET / PATCH /api/admin/organizations/{id}/model-policy/.
@@ -15,7 +16,10 @@ export type ModelPolicyKind = 'llm' | 'embedding';
 export interface OrganizationModelPolicy {
     enabled_llm_models: ModelPolicyEntry[] | null;
     enabled_embedding_models: ModelPolicyEntry[] | null;
+    enabled_decision_models: ModelPolicyEntry[] | null;
     custom_models_allowed: boolean;
+    /** Whether a decision model configuration may answer with an LLM configuration. */
+    decision_llm_allowed: boolean;
     /** How many catalog models of each kind exist. */
     catalog_counts: Record<ModelPolicyKind, number>;
     /** Null while the organization has never changed its policy. */

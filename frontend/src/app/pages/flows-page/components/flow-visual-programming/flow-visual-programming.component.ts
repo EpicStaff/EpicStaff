@@ -17,7 +17,7 @@ import {
     ViewChild,
     viewChild,
 } from '@angular/core';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router } from '@angular/router';
 import {
@@ -58,6 +58,7 @@ import {
     debounceTime,
     defaultIfEmpty,
     defer,
+    distinctUntilChanged,
     EMPTY,
     filter,
     finalize,
@@ -113,7 +114,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { EasterEggTriggerService } from '../../../../services/easter-egg-trigger.service';
-import { ToastService } from '../../../../services/notifications';
+import { ToastAction, ToastService } from '../../../../services/notifications';
 import { getNodeTitle } from '../../../../visual-programming/core/enums/node-title.util';
 import { hasMissingCdtLlmConfig } from '../../../../visual-programming/core/helpers/cdt-default-llm.util';
 import { invalidKeyValueNodeMessages } from '../../../../visual-programming/core/helpers/key-value-node.helpers';
@@ -121,25 +122,20 @@ import { renumberUnsavedNodesHolding } from '../../../../visual-programming/core
 import { loadedOrgDefaultConfigId } from '../../../../visual-programming/core/helpers/org-default-models.util';
 import { isTriggerNodeType } from '../../../../visual-programming/core/helpers/trigger-node-type.util';
 import { EditorActionId } from '../../../../visual-programming/core/keymap/editor-actions';
-import {
-    CdtExplanations,
-    PromptConfig,
-} from '../../../../visual-programming/core/models/classification-decision-table.model';
+import { CdtExplanations } from '../../../../visual-programming/core/models/classification-decision-table.model';
 import { FlowModel } from '../../../../visual-programming/core/models/flow.model';
 import { FlowViewport } from '../../../../visual-programming/core/models/flow-viewport.model';
 import {
-    AgentNodeModel,
-    ClassificationDecisionTableNodeModel,
     NodeModel,
     ScheduleTriggerNodeModel,
     SubGraphNodeModel,
-    TaskNodeModel,
 } from '../../../../visual-programming/core/models/node.model';
 import { SnakeGameOverlayComponent } from '../../../../visual-programming/easter-egg/snake-game/snake-game-overlay.component';
 import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/flow-graph.component';
 import { FlowVersionPreviewComponent } from '../../../../visual-programming/flow-version-preview/flow-version-preview.component';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
 import { FlowService } from '../../../../visual-programming/services/flow.service';
+import { FlowIssuesService } from '../../../../visual-programming/services/flow-issues.service';
 import {
     FILE_NODES_NEED_FILES_READ_MESSAGE,
     FlowReadOnlyService,
@@ -184,7 +180,7 @@ import {
 import { withGraphScheduleTriggerRuntimeState } from '../../../../visual-programming/utils/save/schedule-trigger-runtime-state';
 import { unpackSubflow } from '../../../../visual-programming/utils/unpack/unpack-subflow';
 import { invalidExecutionTimeoutMessages } from '../../../../visual-programming/utils/validation/execution-timeout.validator';
-import { isValidOutputSchema } from '../../../../visual-programming/utils/validation/output-schema.validator';
+import { missingNodeFields } from '../../../../visual-programming/utils/validation/missing-node-fields';
 import { buildCurlCommand } from './build-curl-command';
 import { FlowHeaderComponent } from './components/header/flow-header.component';
 import { PREVIEW_BLOCKED_MESSAGES } from './components/header/flow-header.constants';
@@ -221,6 +217,11 @@ interface ButtonShortcut {
 const CDT_EXPLANATIONS_SAVE_DEBOUNCE_MS = 1500;
 /** localStorage prefix of a decision table's grid layout, keyed `<graphId>_<node number, else backend id>`. */
 const CDT_GRID_STATE_PREFIX = 'cdt-grid-state-';
+const UNTITLED_NODE_NAMES: Partial<Record<NodeType, string>> = {
+    [NodeType.TASK]: 'Untitled task',
+    [NodeType.AGENT]: 'Untitled agent',
+    [NodeType.CLASSIFICATION_TABLE]: 'Untitled decision table',
+};
 
 /** The id each decision table's grid layout is stored under (its number, else its backend id), by node id. */
 function cdtGridStorageIds(flow: FlowModel): Map<string, number> {
@@ -315,6 +316,12 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     private readonly flowViewOverride = inject(FlowViewOverrideService);
     private readonly legacyFlowSettingsImport = inject(LegacyFlowSettingsImportService);
     private readonly viewportMemory = inject(FlowViewportMemoryService);
+    private readonly flowIssues = inject(FlowIssuesService);
+    private readonly showIssuesAction: ToastAction = {
+        label: 'View details',
+        icon: 'arrow-up-right',
+        run: () => this.flowIssues.isPanelOpen.set(true),
+    };
 
     public readonly flowAssistantService = inject(FlowAssistantService);
     public initialNodeId: string | null = null;
@@ -574,6 +581,19 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             const remoteSave = this.remoteSave()!;
             untracked(() => this.remoteSaveReloads.next(remoteSave));
         });
+
+        toObservable(this.graphState)
+            .pipe(
+                distinctUntilChanged(
+                    (previous, current) =>
+                        previous?.id === current?.id && previous?.save_version === current?.save_version
+                ),
+                switchMap((graph) =>
+                    graph ? this.flowApiService.getRunRefusal(graph.id).pipe(catchError(() => of(null))) : of(null)
+                ),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe((runRefusal) => this.flowIssues.runRefusal.set(runRefusal));
 
         this.remoteSaveReloads
             .pipe(
@@ -977,9 +997,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         let issues: string[] = [];
         try {
             issues = [
-                ...this.getInvalidTaskNodeMessages(flowState),
-                ...this.getInvalidAgentNodeMessages(flowState),
-                ...this.getInvalidClassificationTableMessages(flowState),
+                ...this.getMissingFieldMessages(flowState),
                 // The key-value panel puts invalid entries into the flow so the canvas follows it; they stop here.
                 ...invalidKeyValueNodeMessages(flowState.nodes),
                 // As for key-value nodes: a panel commits an invalid timeout to the flow for the save to stop it here.
@@ -994,127 +1012,23 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
         if (issues.length > 0) {
             // Each issue is a sentence without its final period.
-            this.toastService.error(`Couldn't save the flow. ${issues.map((issue) => `${issue}.`).join(' ')}`);
+            this.toastService.error(
+                `Couldn't save the flow. ${issues.map((issue) => `${issue}.`).join(' ')}`,
+                undefined,
+                undefined,
+                { action: this.showIssuesAction }
+            );
         }
         return issues;
     }
 
-    private getInvalidTaskNodeMessages(flowState: FlowModel): string[] {
-        const messages: string[] = [];
-
-        flowState.nodes.forEach((node, index) => {
-            if (node.type !== NodeType.TASK) return;
-            const taskNode = node as TaskNodeModel;
-
-            const missingFields: string[] = [];
-            if (!taskNode.node_name?.trim()) missingFields.push('node name');
-            if (taskNode.data?.agent_definition == null) missingFields.push('agent');
-            if (!taskNode.data?.instructions?.trim()) missingFields.push('instructions');
-            if (taskNode.data?.output_schema_invalid || !isValidOutputSchema(taskNode.data?.output_schema)) {
-                missingFields.push('a valid output schema');
-            }
-
-            if (missingFields.length === 0) return;
-
-            const label = this.validationMessageLabel(taskNode, 'Untitled task', index);
-            messages.push(`"${label}" is missing ${missingFields.join(', ')}`);
+    private getMissingFieldMessages(flowState: FlowModel): string[] {
+        return flowState.nodes.flatMap((node, index) => {
+            const fields = missingNodeFields(node);
+            if (fields.length === 0) return [];
+            const label = this.validationMessageLabel(node, UNTITLED_NODE_NAMES[node.type]!, index);
+            return [`"${label}" is missing ${fields.join(', ')}`];
         });
-
-        return messages;
-    }
-
-    private getInvalidAgentNodeMessages(flowState: FlowModel): string[] {
-        const messages: string[] = [];
-
-        flowState.nodes.forEach((node, index) => {
-            if (node.type !== NodeType.AGENT) return;
-            const agentNode = node as AgentNodeModel;
-
-            const missingFields: string[] = [];
-            if (!agentNode.node_name?.trim()) missingFields.push('node name');
-            if (agentNode.data?.agent_definition == null) missingFields.push('agent');
-
-            const tasks = agentNode.data?.tasks ?? [];
-            if (tasks.length === 0) {
-                missingFields.push('at least one task');
-            } else {
-                const seenNames = new Set<string>();
-                let hasBlankName = false;
-                let hasDuplicateName = false;
-                let hasBlankInstructions = false;
-                let hasInvalidSchema = false;
-
-                for (const task of tasks) {
-                    const trimmedName = (task.name ?? '').trim();
-                    if (!trimmedName) {
-                        hasBlankName = true;
-                    } else if (seenNames.has(trimmedName)) {
-                        hasDuplicateName = true;
-                    } else {
-                        seenNames.add(trimmedName);
-                    }
-
-                    if (!(task.instructions ?? '').trim()) {
-                        hasBlankInstructions = true;
-                    }
-
-                    if (task.output_schema_invalid || !isValidOutputSchema(task.output_schema)) {
-                        hasInvalidSchema = true;
-                    }
-                }
-
-                if (hasBlankName) missingFields.push('a task name');
-                if (hasDuplicateName) missingFields.push('unique task names');
-                if (hasBlankInstructions) missingFields.push('a task description');
-                if (hasInvalidSchema) missingFields.push('a valid task output schema');
-            }
-
-            if (missingFields.length === 0) return;
-
-            const label = this.validationMessageLabel(agentNode, 'Untitled agent', index);
-            messages.push(`"${label}" is missing ${missingFields.join(', ')}`);
-        });
-
-        return messages;
-    }
-
-    /** CDT prompt schemas may legitimately be stored as a JSON string (legacy rows,
-     *  CSV/JSON import, crew runtime `json.loads`) — parse before applying the object rule. */
-    private isValidCdtPromptSchema(schema: PromptConfig['output_schema']): boolean {
-        if (schema == null) return true;
-        if (typeof schema === 'string') {
-            const trimmed = schema.trim();
-            if (trimmed === '') return true;
-            try {
-                return isValidOutputSchema(JSON.parse(trimmed));
-            } catch {
-                return false;
-            }
-        }
-        return isValidOutputSchema(schema);
-    }
-
-    private getInvalidClassificationTableMessages(flowState: FlowModel): string[] {
-        const messages: string[] = [];
-
-        flowState.nodes.forEach((node, index) => {
-            if (node.type !== NodeType.CLASSIFICATION_TABLE) return;
-            const cdtNode = node as ClassificationDecisionTableNodeModel;
-            const prompts = cdtNode.data?.table?.prompts ?? {};
-
-            const invalidKeys = Object.entries(prompts)
-                .filter(([, cfg]) => cfg.output_schema_invalid || !this.isValidCdtPromptSchema(cfg.output_schema))
-                .map(([key]) => key);
-
-            if (invalidKeys.length === 0) return;
-
-            const label = this.validationMessageLabel(cdtNode, 'Untitled decision table', index);
-            const detail =
-                invalidKeys.length <= 3 ? ` (${invalidKeys.join(', ')})` : ` (${invalidKeys.length} prompts)`;
-            messages.push(`"${label}" is missing a valid prompt output schema${detail}`);
-        });
-
-        return messages;
     }
 
     /**
@@ -1312,7 +1226,12 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     // The backend checks every node of the save before refusing it, so these replace all earlier ones.
                     const refused = mapBulkSaveErrors(payload, extractApiErrors(err), this.flowService.nodes());
                     this.nodeSaveErrors.setAll(refused.byNodeId);
-                    this.toastService.error(this.saveRefusedMessage("Couldn't save the flow", refused, err));
+                    this.toastService.error(
+                        this.saveRefusedMessage("Couldn't save the flow", refused, err),
+                        undefined,
+                        undefined,
+                        { action: this.showIssuesAction }
+                    );
                 } else {
                     this.toastService.error(`Couldn't save the flow. ${httpFailureReason(err)}`);
                 }
@@ -1535,7 +1454,12 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                     // Only this node was sent; the errors of the others stand.
                     const refused = mapBulkSaveErrors(payload, extractApiErrors(err), this.flowService.nodes());
                     this.nodeSaveErrors.setForNode(nodeId, refused.byNodeId.get(nodeId) ?? []);
-                    this.toastService.error(this.saveRefusedMessage("Couldn't save the node", refused, err));
+                    this.toastService.error(
+                        this.saveRefusedMessage("Couldn't save the node", refused, err),
+                        undefined,
+                        undefined,
+                        { action: this.showIssuesAction }
+                    );
                 } else {
                     this.toastService.error(`Couldn't save the node. ${httpFailureReason(err)}`);
                 }
@@ -1647,10 +1571,13 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     public handleRunFlow(): void {
         this.runAfterSave(
             () => this.runGraphService.runGraph(this.graph.id, this.graph.start_node_list[0].variables),
-            (error) =>
+            (error) => {
+                this.flowIssues.runRefusal.set(httpFailureReason(error));
                 this.toastService.error(`Couldn't run the flow. ${httpFailureReason(error)}`, undefined, undefined, {
                     fullText: isSpendLimitRefusal(error),
-                })
+                    action: this.showIssuesAction,
+                });
+            }
         );
     }
 

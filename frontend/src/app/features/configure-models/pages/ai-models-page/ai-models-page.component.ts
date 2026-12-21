@@ -41,19 +41,20 @@ import {
     BulkDeleteGroup,
     BulkDeleteLabel,
     BulkDeleteOutcome,
+    DecisionConfig,
     LlmLibraryModel,
     LlmLibraryProviderGroup,
     ModelTypes,
     ResourceCode,
-    SystemOneConfig,
 } from '@shared/models';
 import {
     BulkDeleteService,
+    DecisionConfigStorageService,
     DefaultModelsStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     LLMLibraryService,
-    SystemOneConfigStorageService,
+    NO_MODEL,
 } from '@shared/services';
 import { getProviderHeadingIcon, getProviderIconPath, providerDisplayName, takeQueryParams } from '@shared/utils';
 import { forkJoin, Observable, of } from 'rxjs';
@@ -75,13 +76,8 @@ import {
     RealtimeConfigDialogData,
 } from '../../components/realtime-config-dialog/realtime-config-dialog.component';
 import { RealtimeConfig, RealtimeProvider } from '../../components/realtime-config-form/realtime-config-form.component';
-import {
-    SystemOneConfigDialogComponent,
-    SystemOneConfigDialogData,
-} from '../../components/system-one-config-dialog/system-one-config-dialog.component';
 import { DEFAULT_LLMS_CARDS } from '../../constants/default-llms-cards.constant';
-import { AI_MODELS_SECTION_TITLES, SYSTEM_ONE_LABEL } from '../../constants/llm-library-capabilities.constant';
-import { SYSTEM_ONE_PROVIDERS } from '../../constants/system-one-providers.constant';
+import { AI_MODELS_SECTION_TITLES } from '../../constants/llm-library-capabilities.constant';
 import {
     LibraryCard,
     LibraryLoadKey,
@@ -124,17 +120,17 @@ function toVoiceCardModel(config: RealtimeConfig): LlmLibraryModel {
 }
 
 /** `llmConfigName` is the LLM config an LLM-provider config answers with; the card does not show `configType`. */
-function toSystemOneCardModel(config: SystemOneConfig, llmConfigName: string | undefined): LlmLibraryModel {
+function toDecisionCardModel(config: DecisionConfig, llmConfigName: string | undefined): LlmLibraryModel {
     return {
         id: config.id,
         customName: config.custom_name,
-        modelName: config.provider === 'llm' ? `LLM: ${llmConfigName ?? 'not set'}` : (config.model_name ?? ''),
+        modelName: config.provider === 'llm' ? `LLM: ${llmConfigName ?? 'not set'}` : (config.model_name ?? NO_MODEL),
         tags: [],
         temperature: null,
         usedByCount: null,
         configType: ModelTypes.LLM,
-        needsReview: false,
-        reviewReasons: [],
+        needsReview: config.needs_review,
+        reviewReasons: config.review_reasons,
     };
 }
 
@@ -146,7 +142,7 @@ function noLoadErrors(): Record<LibraryLoadKey, boolean> {
         openai: false,
         elevenlabs: false,
         gemini: false,
-        system_one: false,
+        decision: false,
     };
 }
 
@@ -174,16 +170,16 @@ const EMBEDDING_BULK_DELETE_LABEL: BulkDeleteLabel = {
     singular: 'embedding configuration',
     plural: 'embedding configurations',
 };
-const SYSTEM_ONE_BULK_DELETE_LABEL: BulkDeleteLabel = {
-    singular: 'System One configuration',
-    plural: 'System One configurations',
+const DECISION_BULK_DELETE_LABEL: BulkDeleteLabel = {
+    singular: 'decision model configuration',
+    plural: 'decision model configurations',
 };
 
 /** A collapsible section of the page: one of the config sections, or Default Models. */
 type PageSectionKey = LibrarySectionKey | 'defaults';
 
 /**
- * Settings ▸ AI Models: the organization's LLM, Embeddings, Voice and System One configs, each a collapsible
+ * Settings ▸ AI Models: the organization's LLM, Embeddings, Voice and decision model configs, each a collapsible
  * section of cards grouped by provider, and the Default Models section of per-role defaults.
  */
 @Component({
@@ -222,7 +218,7 @@ export class AiModelsPageComponent implements OnInit {
     private readonly openaiRealtimeStorage = inject(OpenAIRealtimeConfigStorageService);
     private readonly elevenLabsRealtimeStorage = inject(ElevenLabsRealtimeConfigStorageService);
     private readonly geminiRealtimeStorage = inject(GeminiRealtimeConfigStorageService);
-    private readonly systemOneStorage = inject(SystemOneConfigStorageService);
+    private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
     private readonly authorshipDetailsDialog = inject(AuthorshipDetailsDialogService);
     private readonly defaultModelsStorageService = inject(DefaultModelsStorageService);
     private readonly bulkDeleteService = inject(BulkDeleteService);
@@ -372,10 +368,10 @@ export class AiModelsPageComponent implements OnInit {
             openai: this.voiceProviderSource('openai'),
             elevenlabs: this.voiceProviderSource('elevenlabs'),
             gemini: this.voiceProviderSource('gemini'),
-            system_one: {
-                label: SYSTEM_ONE_BULK_DELETE_LABEL,
-                target: this.systemOneStorage,
-                configs: this.systemOneStorage.configs(),
+            decision: {
+                label: DECISION_BULK_DELETE_LABEL,
+                target: this.decisionConfigStorage,
+                configs: this.decisionConfigStorage.configs(),
             },
         };
         return sources;
@@ -438,8 +434,9 @@ export class AiModelsPageComponent implements OnInit {
                 return this.llmLibraryService.loadLlmData();
             case 'embedding':
                 return this.llmLibraryService.loadEmbeddingData();
-            case 'system_one':
-                return this.systemOneStorage.getAllConfigs();
+            case 'decision':
+                // Never from the cache: the review reasons also change with keys, LLM configs and the organization limit.
+                return this.decisionConfigStorage.getAllConfigs(true);
             default:
                 return this.voiceProviders.find((p) => p.key === key)!.storage.getAllConfigs();
         }
@@ -449,7 +446,7 @@ export class AiModelsPageComponent implements OnInit {
         this.status.set(LoadingState.LOADING);
 
         const voiceKeys = this.isRealtimeEnabled ? this.voiceProviders.map((p) => p.key) : [];
-        const keys: LibraryLoadKey[] = ['llm', 'embedding', ...voiceKeys, 'system_one'];
+        const keys: LibraryLoadKey[] = ['llm', 'embedding', ...voiceKeys, 'decision'];
         const errors = noLoadErrors();
 
         const tracked = keys.map((key) =>
@@ -496,9 +493,9 @@ export class AiModelsPageComponent implements OnInit {
                 ? { name: config.custom_name, open: () => this.onEditConfig(provider, config) }
                 : null;
         }
-        if (configType === 'system-one') {
-            const config = this.systemOneStorage.configs().find((candidate) => candidate.id === id);
-            return config ? { name: config.custom_name, open: () => this.onEditSystemOne(config) } : null;
+        if (configType === 'decision') {
+            const config = this.decisionConfigStorage.configs().find((candidate) => candidate.id === id);
+            return config ? { name: config.custom_name, open: () => this.onEditDecisionConfig(config) } : null;
         }
         const modelType = MODEL_CONFIG_TYPES.get(configType);
         if (!modelType) return null;
@@ -534,18 +531,18 @@ export class AiModelsPageComponent implements OnInit {
             .subscribe();
     }
 
-    onEditSystemOne(config: SystemOneConfig): void {
-        this.openSystemOneDialog({ config });
+    onEditDecisionConfig(config: DecisionConfig): void {
+        this.openModelConfig({ kind: 'decision', configId: config.id });
     }
 
-    onViewSystemOneDetails(config: SystemOneConfig, trigger: HTMLElement): void {
+    onViewDecisionConfigDetails(config: DecisionConfig, trigger: HTMLElement): void {
         this.authorshipDetailsDialog.open('Configuration Details', config, trigger);
     }
 
-    onDeleteSystemOne(config: SystemOneConfig): void {
+    onDeleteDecisionConfig(config: DecisionConfig): void {
         const group: BulkDeleteGroup = {
-            target: this.systemOneStorage,
-            label: SYSTEM_ONE_BULK_DELETE_LABEL,
+            target: this.decisionConfigStorage,
+            label: DECISION_BULK_DELETE_LABEL,
             items: [{ id: config.id, name: config.custom_name }],
         };
         this.bulkDeleteService.run([group]).pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
@@ -595,7 +592,7 @@ export class AiModelsPageComponent implements OnInit {
         this.selectedSectionFilter.set(value);
     }
 
-    /** Opens the create dialog of a section's kind: the catalog dialog for LLM and Embeddings, today's for the rest. */
+    /** Opens the create dialog of a section's kind: the catalog dialog, or the Voice one. */
     protected onAdd(key: LibrarySectionKey): void {
         switch (key) {
             case 'llm':
@@ -605,8 +602,8 @@ export class AiModelsPageComponent implements OnInit {
             case 'voice':
                 this.openRealtimeDialog({ config: null, provider: 'openai' });
                 break;
-            case 'system_one':
-                this.openSystemOneDialog({ config: null });
+            case 'decision':
+                this.openModelConfig({ kind: 'decision' });
                 break;
         }
     }
@@ -729,20 +726,27 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     private openModelConfig(data: ModelConfigDialogData): void {
-        this.dialog.open(ModelConfigDialogComponent, dialogShellConfig({ autoFocus: false, data }));
+        const dialogRef = this.dialog.open<boolean>(
+            ModelConfigDialogComponent,
+            dialogShellConfig({ autoFocus: false, data })
+        );
+        const isLinkedLlmConfig =
+            data.kind === 'llm' &&
+            this.decisionConfigStorage.configs().some((config) => config.llm_config === data.configId);
+        if (!isLinkedLlmConfig) return;
+        // What needs review in an LLM config is also a reason of each decision model config linked to it.
+        dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((saved) => {
+            if (saved) this.reloadDecisionConfigs();
+        });
     }
 
     private openRealtimeDialog(data: RealtimeConfigDialogData): void {
         this.dialog.open(RealtimeConfigDialogComponent, dialogShellConfig({ disableClose: true, data }));
     }
 
-    private openSystemOneDialog(data: SystemOneConfigDialogData): void {
-        this.dialog.open(SystemOneConfigDialogComponent, dialogShellConfig({ disableClose: true, data }));
-    }
-
     /**
-     * LLM, Embeddings, Voice and System One. `query` (lower case, empty for all) narrows the cards by name, model or
-     * provider; while it does, a section left with no card and no error is left out.
+     * LLM, Embeddings, Voice and Decision models. `query` (lower case, empty for all) narrows the cards by name,
+     * model or provider; while it does, a section left with no card and no error is left out.
      */
     private buildSections(query: string): LibrarySection[] {
         const errors = this.sectionErrors();
@@ -785,13 +789,13 @@ export class AiModelsPageComponent implements OnInit {
             );
         }
 
-        const systemOneHasError = errors.system_one;
+        const decisionHasError = errors.decision;
         sections.push(
             this.buildSection(
-                'system_one',
-                SYSTEM_ONE_LABEL,
-                systemOneHasError ? [{ key: 'system_one', title: 'Failed to load System One configurations' }] : [],
-                systemOneHasError ? [] : this.toSystemOneGroups(this.searchedSystemOneCards(query)),
+                'decision',
+                AI_MODELS_SECTION_TITLES.decision,
+                decisionHasError ? [{ key: 'decision', title: 'Failed to load decision model configurations' }] : [],
+                decisionHasError ? [] : this.toDecisionGroups(this.searchedDecisionCards(query)),
                 cardsPerRow
             )
         );
@@ -832,24 +836,25 @@ export class AiModelsPageComponent implements OnInit {
         }));
     }
 
-    private searchedSystemOneCards(query: string): { config: SystemOneConfig; model: LlmLibraryModel }[] {
+    private searchedDecisionCards(query: string): { config: DecisionConfig; model: LlmLibraryModel }[] {
         const llmConfigNames = new Map(
             this.llmConfigStorageService.configs().map((config) => [config.id, config.custom_name])
         );
-        return this.systemOneStorage
+        return this.decisionConfigStorage
             .configs()
             .map((config) => ({
                 config,
-                model: toSystemOneCardModel(
+                model: toDecisionCardModel(
                     config,
                     config.llm_config === null ? undefined : llmConfigNames.get(config.llm_config)
                 ),
             }))
             .filter(
-                ({ model }) =>
+                ({ config, model }) =>
                     !query ||
                     model.customName.toLowerCase().includes(query) ||
-                    SYSTEM_ONE_LABEL.toLowerCase().includes(query)
+                    providerDisplayName(config.provider).toLowerCase().includes(query) ||
+                    AI_MODELS_SECTION_TITLES.decision.toLowerCase().includes(query)
             );
     }
 
@@ -929,30 +934,29 @@ export class AiModelsPageComponent implements OnInit {
         };
     }
 
-    /** One group per System One provider that has cards (TypeSafe, OpenAI, LLM), in the order they were added. */
-    private toSystemOneGroups(cards: { config: SystemOneConfig; model: LlmLibraryModel }[]): LibraryProviderGroup[] {
-        return SYSTEM_ONE_PROVIDERS.map((provider) => ({
-            provider,
-            providerCards: cards.filter(({ config }) => config.provider === provider.key),
-        }))
-            .filter(({ providerCards }) => providerCards.length > 0)
-            .map(({ provider, providerCards }) => ({
-                id: `system_one-${provider.key}`,
-                name: provider.label,
-                ...getProviderHeadingIcon(provider.key, getProviderIconPath(provider.key)),
+    /** One group per provider the cards' configs name, also one the catalog no longer has. */
+    private toDecisionGroups(cards: { config: DecisionConfig; model: LlmLibraryModel }[]): LibraryProviderGroup[] {
+        const providers = [...new Set(cards.map(({ config }) => config.provider))];
+        return providers.map((provider) => {
+            const providerCards = cards.filter(({ config }) => config.provider === provider);
+            return {
+                id: `decision-${provider}`,
+                name: provider ? providerDisplayName(provider) : 'No provider',
+                ...getProviderHeadingIcon(provider, getProviderIconPath(provider)),
                 order: providerCreationOrder(
                     providerCards.map(({ config }) => ({ id: config.id, createdAt: config.created_at }))
                 ),
                 cards: providerCards.map(({ config, model }) => ({
-                    selectionKey: llmLibrarySelectionKey('system_one', config.id),
-                    kind: 'system_one',
+                    selectionKey: llmLibrarySelectionKey('decision', config.id),
+                    kind: 'decision',
                     id: config.id,
                     model,
-                    edit: () => this.onEditSystemOne(config),
-                    remove: () => this.onDeleteSystemOne(config),
-                    viewDetails: (trigger: HTMLElement) => this.onViewSystemOneDetails(config, trigger),
+                    edit: () => this.onEditDecisionConfig(config),
+                    remove: () => this.onDeleteDecisionConfig(config),
+                    viewDetails: (trigger: HTMLElement) => this.onViewDecisionConfigDetails(config, trigger),
                 })),
-            }));
+            };
+        });
     }
 
     private kindForModel(model: LlmLibraryModel): LlmLibrarySelectionKind {
@@ -1002,18 +1006,20 @@ export class AiModelsPageComponent implements OnInit {
                         this.toast.error('Failed to reload default models; the defaults shown may be out of date.'),
                 });
         }
-        // The server clears the LLM link of a System One config whose LLM config was deleted.
+        // The server clears the LLM link of a decision model config whose LLM config was deleted.
         const deletedLlmConfig = outcomes.some(
             (outcome) =>
                 outcome.group.target === this.llmConfigStorageService && (outcome.response?.deleted_count ?? 0) > 0
         );
-        if (deletedLlmConfig) {
-            this.systemOneStorage
-                .getAllConfigs(true)
-                .pipe(takeUntilDestroyed(this.destroyRef))
-                .subscribe({
-                    error: () => {},
-                });
-        }
+        if (deletedLlmConfig) this.reloadDecisionConfigs();
+    }
+
+    private reloadDecisionConfigs(): void {
+        this.decisionConfigStorage
+            .getAllConfigs(true)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+                error: () => {},
+            });
     }
 }

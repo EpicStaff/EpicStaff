@@ -578,7 +578,9 @@ listener carries `PLUGINS_GATEWAY_SECRET`, which nginx adds and no caller can se
 accepts a plugin's key or the node's key only with it: a key copied out of the node is of no use
 from anywhere else. A memory limit is checked every 2 s against the memory every
 process of the plugin's user id holds, so a plugin can overshoot it briefly; the container's
-`ES_PLUGINS_MEMORY` is the hard limit for all of them. `/dev/shm` is read-only, so plugin
+`ES_PLUGINS_MEMORY` is the hard limit for all of them. Data a plugin wrote to a UNIX socket, a
+pipe or a network connection and that nothing has read is not in that check and counts only against `ES_PLUGINS_MEMORY` (see
+[Soft limits](../explanation/accepted-risks.md#soft-limits)). `/dev/shm` is read-only, so plugin
 backends have no POSIX shared memory (see [Limits](../reference/limits.md)). Disk is capped per
 plugin too; see [Disk](#disk).
 
