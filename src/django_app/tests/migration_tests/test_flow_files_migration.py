@@ -5,7 +5,9 @@ Trigger, decision table pre code and post code) has Read / Write / Delete boxes 
 to every attachment of its flow; File Extractor and Audio nodes read every attachment; an
 agent or task node reaches the rows of its surfaces that lie inside the attachments, and a
 Python tool of such a node (every one uses storage) every action on them. After the upgrade each attachment
-is a row of the flow's Flow files holding at least the actions those machines used, every
+is a row of the flow's Flow files holding at least the actions those machines used (a row
+decides its item alone, so a row inside another holds at least what the outer one holds,
+and a folder a machine viewed also lists, as View on a folder listed it), every
 slot with a box and every File Extractor and Audio node picks every row of its flow, and
 stored flow versions hold the same, their rows widened by what the version's own boxes had
 (a restore never gives less than the version had); a slot without a box picks nothing.
@@ -410,6 +412,35 @@ def mixed_flow(apps):
     }
 
 
+def nested_attachments(apps):
+    """`a/` and `a/x.txt` both attached; an agent's surface gives View and Edit on `a/`.
+
+    The same for a stored version: its flow attaches `b/` and `b/y.txt`, only the version
+    holds the agent node.
+    """
+    world = DeveloperWorld(apps)
+    flow = world.flow("a/", "a/x.txt")
+    world.agent_node("AgentNode", flow, [world.surface({"a/": allow("can_view", "can_edit")})])
+    version_flow = world.flow("b/", "b/y.txt")
+    surface = world.surface({"b/": allow("can_view", "can_edit")})
+    snapshot = {
+        "nodes": [
+            {
+                "id": 1,
+                "node_type": "AgentNode",
+                "node_name": "Stored agent",
+                "surface_list": [surface.pk],
+            }
+        ],
+        "edges": [],
+    }
+    return {
+        "flow": flow,
+        "version": world.version(version_flow, snapshot),
+        "inner_file": world.file("b/y.txt").pk,
+    }
+
+
 CASES = (
     read_and_write_slots,
     viewing_nodes,
@@ -418,6 +449,7 @@ CASES = (
     unused_attachment,
     stored_versions,
     mixed_flow,
+    nested_attachments,
 )
 
 
@@ -605,6 +637,25 @@ def test_a_stored_version_keeps_the_actions_its_own_boxes_had(upgrade):
     ] == [(case["file"], ["list", "read", "update"])]
     (node,) = snapshot["nodes"]
     assert (node["id"], node[PICKS]) == (case["node"], [case["file"]])
+
+
+def test_an_inner_attachment_keeps_what_the_attachment_around_it_gives(upgrade):
+    case = upgrade.cases[nested_attachments]
+
+    rows = upgrade.upgraded.rows(case["flow"])
+    snapshot = upgrade.upgraded.snapshot(case["version"])
+
+    # The nearest row decides: `a/x.txt` is decided by its own row alone.
+    assert {"read", "update"} <= rows["a/x.txt"]
+    stored_actions = {row["storage_file"]: set(row["actions"]) for row in snapshot[FLOW_FILES_KEY]}
+    assert {"read", "update"} <= stored_actions[case["inner_file"]]
+
+
+def test_a_folder_an_agent_could_view_can_also_be_listed(upgrade):
+    case = upgrade.cases[nested_attachments]
+
+    # View on a folder listed it; it no longer does, so the agent needs List from the flow.
+    assert {"list", "read", "update"} <= upgrade.upgraded.rows(case["flow"])["a/"]
 
 
 def test_no_machine_loses_an_action(upgrade):

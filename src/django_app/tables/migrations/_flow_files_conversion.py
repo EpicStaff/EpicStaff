@@ -12,9 +12,12 @@ attachments, and a storage python tool of such a node ran with every action on t
 - Each attachment becomes a row of its flow's Flow files. Its actions are the union of:
   List + View when the flow has a File Extractor or Audio node or a slot with Read; Edit
   when a slot has Write; Delete when a slot has Delete; per action, what the combined
-  surfaces of each agent or task node of the flow allow on that path or inside it; every
-  action when such a node runs a storage tool on rows inside it. An attachment nothing
-  used gets List + View.
+  surfaces of each agent or task node of the flow allow on that path or inside it, with
+  List wherever they allow View on a folder (View on a folder listed it, List lists it
+  now); every action when such a node runs a storage tool on rows inside it. An
+  attachment nothing used gets List + View. A row's own actions alone decide its item, so
+  each row also gets the actions of every row covering it: an attached file inside an
+  attached folder keeps what the folder gave it.
 - Every slot with a box, and every File Extractor and Audio node, picks every row of its
   flow; a slot without a box picks nothing. A slot that had only some boxes gets every
   action of the rows it picks (over-grant, logged).
@@ -28,7 +31,8 @@ attachments, and a storage python tool of such a node ran with every action on t
   rows. Those files go, every flag allowed, into one new surface owned by the agent and
   made its default for voice chats only, so they reach that chat and nothing else.
 - A stored flow version gets at its top level the flow's rows, each widened by what the
-  version's own nodes needed of it, so restoring it never gives a node less than it had.
+  version's own nodes needed of it and then by the rows covering it, so restoring it
+  never gives a node less than it had.
   Each node picks as above from its stored boxes (a slot without a box holds an empty
   pick field), loses its boxes, and a task or agent node gets its storage tool's rows in
   its stored local surface. A snapshot that cannot be read is left as it is (logged), and
@@ -51,7 +55,9 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
+from functools import reduce
 from itertools import islice
+from operator import or_
 
 from loguru import logger
 
@@ -334,15 +340,43 @@ def _give_slots_their_picks(
     return slots_with_boxes
 
 
+def _raised_by_covering_rows(permissions: Mapping[_Attachment, int]) -> dict[_Attachment, int]:
+    """Each attachment's actions joined with those of every attachment covering it.
+
+    A row alone decides its item, so a row inside an attached folder keeps what the folder
+    gave it.
+    """
+    # NOTE: quadratic in a flow's attachments, which the storage policy size keeps to a few dozen.
+    return {
+        inner: reduce(
+            or_,
+            (
+                outer_permissions
+                for outer, outer_permissions in permissions.items()
+                if _covers(outer.path_key, inner.path_key)
+            ),
+        )
+        for inner in permissions
+    }
+
+
 def _write_rows(apps, flows: _Flows, needs: _Needs, report: _Report) -> None:
-    """Give each row the actions its machines needed, or List + View when none did; never lower."""
+    """Give each row the actions its machines needed, or List + View when none did; never lower.
+
+    A row is then raised by every row covering it.
+    """
     targets: dict[int, int] = {}
     for graph_id, attachments in flows.live_attachments.items():
         needed = needs.by_flow.get(graph_id, {})
+        own: dict[_Attachment, int] = {}
         for attachment in attachments:
             if not needed.get(attachment.file_id):
                 report.add(_UNUSED_ATTACHMENT, attachment.row_id)
-            targets[attachment.row_id] = needed.get(attachment.file_id) or _VIEW
+            own[attachment] = flows.stored_permissions[attachment.row_id] | (
+                needed.get(attachment.file_id) or _VIEW
+            )
+        for attachment, permissions in _raised_by_covering_rows(own).items():
+            targets[attachment.row_id] = permissions
     for row_id in flows.binned_row_ids:
         report.add(_BINNED_ATTACHMENT, row_id)
     row_model = apps.get_model("tables", "GraphStorageFilePermission")
@@ -491,8 +525,12 @@ def _combined(rows: Iterable[_Row]) -> dict[int, _Row]:
     return combined
 
 
-def _allowed_permissions(flags: Mapping[str, str]) -> int:
-    return sum(bit for flag, bit in _BIT_OF_FLAG.items() if flags.get(flag) == ALLOW)
+def _allowed_permissions(flags: Mapping[str, str], path_key: str) -> int:
+    """The actions a surface row allows; View on a folder also needs List, as View listed it."""
+    allowed = sum(bit for flag, bit in _BIT_OF_FLAG.items() if flags.get(flag) == ALLOW)
+    if path_key.endswith("/") and allowed & READ:
+        allowed |= LIST
+    return allowed
 
 
 @dataclass
@@ -528,10 +566,10 @@ def _agent_node_reach(
     reached: list[tuple[_Row, list[int]]] = []
     for row in combined:
         file_id, path, item_type, _, flags = row
-        allowed = _allowed_permissions(flags)
+        path_key = _path_key(path, item_type)
+        allowed = _allowed_permissions(flags, path_key)
         if not allowed:
             continue
-        path_key = _path_key(path, item_type)
         holders = [
             attachment.file_id
             for attachment in attachments
@@ -1132,12 +1170,17 @@ def _converted_snapshot(version, flows: _Flows, lookups: _SnapshotLookups) -> di
         for file_id, permissions in reach.needs.items():
             needed[file_id] |= permissions
     permissions_now = flows.permissions_of(version.graph_id)
+    raised = {
+        attachment.file_id: permissions
+        for attachment, permissions in _raised_by_covering_rows(
+            {
+                attachment: permissions_now[attachment.file_id] | needed[attachment.file_id]
+                for attachment in attachments
+            }
+        ).items()
+    }
     snapshot[_FLOW_FILES_KEY] = [
-        {
-            _FILE_KEY: file_id,
-            "actions": _action_codes(permissions_now[file_id] | needed[file_id]),
-        }
-        for file_id in every_file_id
+        {_FILE_KEY: file_id, "actions": _action_codes(raised[file_id])} for file_id in every_file_id
     ]
     return snapshot
 
