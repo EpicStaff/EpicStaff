@@ -189,28 +189,30 @@ app-role-access-row:focus-visible {
 }
 
 // The related-permission warnings: in the toolbar line (the count), in place of a row's description (what it needs).
+// The space above a hint message is for a form field; these sit in a line.
 .related-pending,
 .related-warning {
-    display: inline-flex;
+    margin-top: 0;
+}
+
+// Only as wide as its text, so a short warning does not stretch across the name column.
+.related-warning {
+    align-self: flex-start;
+    max-width: 100%;
+}
+
+.related-pending-content,
+.related-warning-content {
+    display: flex;
     align-items: center;
     gap: 8px;
     white-space: nowrap;
-    color: var(--color-warning);
-}
-
-.related-pending {
-    font-size: 0.75rem;
 }
 
 // One line in the row's 40px: the text is cut, never the buttons.
-.related-warning {
+.related-warning-content {
     gap: 6px;
     min-width: 0;
-    font-size: 0.625rem;
-
-    .icon {
-        flex-shrink: 0;
-    }
 }
 
 .related-warning-text {

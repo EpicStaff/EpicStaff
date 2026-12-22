@@ -6,20 +6,22 @@
             <span class="count">({{ totalSelected() }})</span>
         </span>
         @if (!readonly() && globalPendingCount() > 0) {
-            <span class="related-pending">
-                <app-svg-icon
-                    icon="alert-circle"
-                    size="12px"
-                />
-                Related permissions needed — {{ globalPendingCount() }} pending
-                <app-button
-                    type="secondary"
-                    mod="small"
-                    rightIcon="arrow-right"
-                    (click)="onShowNextPending()"
-                    >Show Next</app-button
-                >
-            </span>
+            <app-hint-message
+                class="related-pending"
+                tone="warning"
+                size="sm"
+            >
+                <span class="related-pending-content">
+                    Related permissions needed — {{ globalPendingCount() }} pending
+                    <app-button
+                        type="secondary"
+                        mod="small"
+                        rightIcon="arrow-right"
+                        (click)="onShowNextPending()"
+                        >Show Next</app-button
+                    >
+                </span>
+            </app-hint-message>
         }
     </div>
     <div class="perm-actions">
@@ -199,36 +201,37 @@
                                         @if (recommendationFor(resource.code); as recommendation) {
                                             @let warning = relatedWarningText(recommendation.missingKeys);
                                             @let warningId = relatedWarningId(resource.code);
-                                            <span class="related-warning">
-                                                <app-svg-icon
-                                                    icon="alert-circle"
-                                                    size="12px"
-                                                    class="icon"
-                                                />
-                                                <span
-                                                    class="related-warning-text"
-                                                    appTooltipOnOverflow
-                                                    [id]="warningId"
-                                                    [matTooltip]="warning"
-                                                    >{{ warning }}</span
-                                                >
-                                                <button
-                                                    type="button"
-                                                    class="text-button"
-                                                    [attr.aria-describedby]="warningId"
-                                                    (click)="onEnableResourceRecommended(resource.code)"
-                                                >
-                                                    Enable
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    class="text-button"
-                                                    [attr.aria-describedby]="warningId"
-                                                    (click)="onDismissResourceRecommended(resource.code)"
-                                                >
-                                                    Dismiss
-                                                </button>
-                                            </span>
+                                            <app-hint-message
+                                                class="related-warning"
+                                                tone="warning"
+                                                size="xs"
+                                            >
+                                                <span class="related-warning-content">
+                                                    <span
+                                                        class="related-warning-text"
+                                                        appTooltipOnOverflow
+                                                        [id]="warningId"
+                                                        [matTooltip]="warning"
+                                                        >{{ warning }}</span
+                                                    >
+                                                    <button
+                                                        type="button"
+                                                        class="text-button"
+                                                        [attr.aria-describedby]="warningId"
+                                                        (click)="onEnableResourceRecommended(resource.code)"
+                                                    >
+                                                        Enable
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        class="text-button"
+                                                        [attr.aria-describedby]="warningId"
+                                                        (click)="onDismissResourceRecommended(resource.code)"
+                                                    >
+                                                        Dismiss
+                                                    </button>
+                                                </span>
+                                            </app-hint-message>
                                         } @else if (resource.description) {
                                             <span class="resource-desc">{{ resource.description }}</span>
                                         }

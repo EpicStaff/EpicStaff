@@ -2,8 +2,9 @@ import { Component, input } from '@angular/core';
 
 /** `hint` (the default): an accent callout for a tip. `warning`: what the user should know before going on. */
 export type HintMessageTone = 'hint' | 'warning';
-/** `md` (the default): a callout under a form field. `sm`: one 28px line of small text, for a status in tight space. */
-export type HintMessageSize = 'md' | 'sm';
+/** `md` (the default): a callout under a form field. `sm`: one 28px line of small text, for a status in tight space.
+ *  `xs`: small text with no minimum height, for a notice inside a fixed-height table row. */
+export type HintMessageSize = 'md' | 'sm' | 'xs';
 
 /** Small colored callout for a short inline hint under a form field. Content is projected
  *  so callers can still bold part of the message (e.g. `<strong>Secrets tab</strong>`). */
@@ -14,6 +15,7 @@ export type HintMessageSize = 'md' | 'sm';
             class="hint-message"
             [class.hint-message--warning]="tone() === 'warning'"
             [class.hint-message--sm]="size() === 'sm'"
+            [class.hint-message--xs]="size() === 'xs'"
         >
             <ng-content />
         </div>
@@ -55,6 +57,14 @@ export type HintMessageSize = 'md' | 'sm';
                 min-height: 28px;
                 padding: 4px 12px;
                 box-sizing: border-box;
+                font-weight: var(--text-body-small-weight);
+                font-size: var(--text-body-small-size);
+                line-height: var(--text-body-small-line-height);
+            }
+
+            // Small text with a thin padding, so the callout fits under a name in a fixed-height row.
+            .hint-message--xs {
+                padding: 2px 8px;
                 font-weight: var(--text-body-small-weight);
                 font-size: var(--text-body-small-size);
                 line-height: var(--text-body-small-line-height);

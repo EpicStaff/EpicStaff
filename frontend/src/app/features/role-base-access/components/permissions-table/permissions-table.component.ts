@@ -17,6 +17,7 @@ import {
     ButtonComponent,
     CheckboxComponent,
     HelpTooltipComponent,
+    HintMessageComponent,
     SearchComponent,
     ToggleSwitchComponent,
 } from '@shared/components';
@@ -67,6 +68,7 @@ const CELL_STATES: Record<TopState, RoleAccessCellState> = { all: 'on', some: 's
         MatTooltipModule,
         NgTemplateOutlet,
         HelpTooltipComponent,
+        HintMessageComponent,
         RoleAccessRowComponent,
         RoleEntityPermissionsListComponent,
         RoleFileEntityPermissionsTreeComponent,
