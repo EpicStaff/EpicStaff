@@ -33,8 +33,8 @@ missing one.
 A flow uses files through its **Flow files**: the one list of files and folders the flow may
 use, each with List, View, Edit and Delete ticked or not. It is saved with the flow
 (`storage_file_permissions` in `POST /api/graphs/{id}/save/`, Edit on the flow). Code, File
-Extractor and Audio nodes pick its rows; agent and task nodes get what their surfaces give,
-capped by it. What the caller may do with each row, and which nodes use it, is given by
+Extractor and Audio nodes pick its rows; agent and task nodes get what their surfaces give
+where it allows too. Only a ticked action is given. What the caller may do with each row, and which nodes use it, is given by
 `GET /api/graphs/{id}/storage-access-summary/` (View on the flow). The rules are in
 `rbac/per_entity_permissions.md` (section 9).
 

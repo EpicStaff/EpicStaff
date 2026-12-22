@@ -161,7 +161,7 @@ A flow's **Flow files** are the one list of storage files and folders its nodes 
 | Field | Type | Description |
 |---|---|---|
 | `storage_file` | integer | The id of a file or folder of the flow's organization. A file is in the list once. |
-| `actions` | string[] | Any of `list`, `read`, `update`, `delete` (shown as List, View, Edit, Delete). A folder row covers everything inside it. |
+| `actions` | string[] | Any of `list`, `read`, `update`, `delete` (shown as List, View, Edit, Delete). Only a listed action is given; an empty list closes the item. A folder row covers everything inside it; an item's own row decides it, else the nearest folder row above it. |
 
 - **Absent = unchanged; present = the whole list.** The rows the list does not name are removed, and the nodes' picks of them with them.
 - A row whose file the caller cannot view is never changed by the save, whatever the list says. The flow's `GET` shows such a row as `{"storage_file": null, "actions": [...], "reference_names": {"storage_file": "<name>"}}`; sending it back with `storage_file: null` is ignored. Its id, sent as a number, is answered like an id that does not exist.
@@ -183,9 +183,9 @@ Five node types pick rows of their flow's Flow files. A pick is the storage file
 
 | List key | Pick field(s) | What the node gets from a picked row |
 |---|---|---|
-| `python_node_list` | `graph_storage_file_permissions` | the row's actions |
-| `webhook_trigger_node_list` | `graph_storage_file_permissions` | the row's actions |
-| `classification_decision_table_node_list` | `pre_graph_storage_file_permissions`, `post_graph_storage_file_permissions` (the code before and after, each on its own) | the row's actions |
+| `python_node_list` | `graph_storage_file_permissions` | what the flow's rows give at and under the row |
+| `webhook_trigger_node_list` | `graph_storage_file_permissions` | what the flow's rows give at and under the row |
+| `classification_decision_table_node_list` | `pre_graph_storage_file_permissions`, `post_graph_storage_file_permissions` (the code before and after, each on its own) | what the flow's rows give at and under the row |
 | `file_extractor_node_list` | `graph_storage_file_permissions` | View only |
 | `audio_transcription_node_list` | `graph_storage_file_permissions` | View only |
 
@@ -204,10 +204,10 @@ These checks run on the caller in Pass 2 (the delegation ceiling, `rbac/adr/0008
 
 | What the save does | The caller needs | Example `detail` |
 |---|---|---|
-| Ticks or unticks an action of a row, or removes a row (every action ticked on it) | List, View: View; Edit: Edit, and Create on a folder; Delete: Delete — on the file, or on the folder and everything inside it. The error's `attr` is `storage_file_permissions`. | `You can't give this flow Edit on the folder "reports/": your role lacks Edit on something inside it.` |
-| A node adds a pick | every action the node gets from the row, as for ticking it | `You can't use "reports/" in this node: your role lacks Edit on it or on something inside it.` |
-| An agent or task node attaches or removes a surface, or changes its inline surface's file rows or storage tools | every action the node gets in this flow after the save (its surfaces capped by the Flow files) | `You can't give this node Edit on the folder "reports/" through its surfaces: your role lacks Edit on something inside it.` |
-| A node the caller does not fully hold (its picked rows, or what an agent or task node gets in the flow) changes in anything but its `metadata`, its connections (edges, and the routing fields of a Classification Decision Table) or deletion | all of that node's file access | `You can't change this node: it uses files your role doesn't have full access to.`, then one sentence per action the caller lacks on a file they can view |
+| Gives an action the rows did not give: ticks it, or removes a row that kept an item closed under a folder row giving more (unticking needs nothing) | List, View: View; Edit: Edit, and Create on a folder; Delete: Delete — on the file, or on the folder and everything inside it. The error's `attr` is `storage_file_permissions`. | `You can't give this flow Edit on the folder "reports/": your role lacks Edit on something inside it.` |
+| A node adds a pick | every action the node newly gets through it, as for ticking it | `You can't use "reports/" in this node: your role lacks Edit on it or on something inside it.` |
+| An agent or task node attaches or removes a surface, or changes its inline surface's file rows or python tools | every action the node newly gets in this flow (where its surfaces and the Flow files both allow it), and the actions held back by every deny a surface of the node gives up | `You can't give this node Edit on the folder "reports/" through its surfaces: your role lacks Edit on something inside it.` |
+| A node the caller does not fully hold (what it gets through its picks, or what an agent or task node gets in the flow) changes in anything but its `metadata`, its connections (edges, and the routing fields of a Classification Decision Table) or deletion | all of that node's file access | `You can't change this node: it uses files your role doesn't have full access to.`, then one sentence per action the caller lacks on a file they can view |
 
 ---
 

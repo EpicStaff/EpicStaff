@@ -81,7 +81,7 @@ class NodeFileAccessSlot:
     Attributes:
         pick_field: The node's many-to-many field to `GraphStorageFilePermission`.
         code_fields: Nested PythonCode fields of the node that hold the code.
-        view_only: The machine only ever reads: it gets View of a picked row and nothing else.
+        view_only: The machine only ever reads: of what its picks give, it keeps View alone.
     """
 
     pick_field: str

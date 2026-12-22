@@ -22,10 +22,11 @@ class StorageAction(StrEnum):
 class StorageAccessEntry(BaseModel):
     """What code may do to one file or folder outside its run's own folders.
 
-    Compiled from the file access of the machine running the code: the Flow files rows a
-    code slot picks, or an agent's surfaces (in a flow, capped by its Flow files). A folder entry
-    covers everything inside it. A denied action is refused even where another entry
-    allows it, such as an entry for a folder the file lies in.
+    Built from the resolved file access of the machine running the code: its flow's Flow
+    files at and under the rows a code slot picks, or an agent's surfaces (in a flow, only
+    where its Flow files allow too). A folder entry covers everything inside it. A denied
+    action is refused even where another entry allows it, such as an entry for a folder the
+    file lies in.
     """
 
     path: str

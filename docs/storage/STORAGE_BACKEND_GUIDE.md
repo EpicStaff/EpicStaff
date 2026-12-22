@@ -309,9 +309,11 @@ Memory: the command loads all S3 keys per org into a `set` (~20 MB at 200k keys)
   (`storage_file_permissions` in `POST /api/graphs/{id}/save/`).
 - Node picks — a code node slot (Python, Webhook Trigger, decision table pre / post code), a
   File Extractor or an Audio node picks rows of its flow (`graph_storage_file_permissions`,
-  `pre_…` / `post_…`) and gets their actions (File Extractor and Audio: View only). An agent
-  or task node gets what its surfaces give, capped by the Flow files. Storage credentials are
-  built from Flow files, picks and surfaces only.
+  `pre_…` / `post_…`) and gets the flow's resolved Flow files at and under them (File
+  Extractor and Audio: View only). Only a ticked action is given, and an item's own row
+  decides it, else the nearest folder row above it. An agent or task node gets what its
+  surfaces give where the Flow files allow it too. Storage credentials are built from Flow
+  files, picks and surfaces only.
 - `SessionStorageFile` — tracks files created during flow execution sessions
 
 Moving a file to the recycle bin deletes its Flow files rows in every flow, and the picks with
@@ -320,7 +322,9 @@ them (`db_sync.storage_file_link_models`); restoring the file does not bring the
 `GET /api/graphs/{id}/storage-access-summary/` (View on the flow) gives the flow editor, for
 the caller, each row of Flow files with the actions they hold on it and the nodes using it, and
 each node with file access with its lock state and, for agent and task nodes, what their
-surfaces ask and what the flow gives.
+surfaces ask and what the flow gives, and the access notes: where storage gives less than the
+rows say. `POST /api/graphs/{id}/storage-access-preview/` tells what an unsaved Flow files list
+would change for each node, and writes nothing.
 
 ---
 
@@ -395,24 +399,29 @@ receive already-minted credentials, carried on the execution payload
 has access to anything capable of minting or revoking storage credentials.
 
 There are three entry points, one per execution context, all funneling
-through the same `_mint_and_persist()`:
+through the same `_mint_accounts()`:
 
-1. **Session** — `issue_for_session()`, called once from `run_session()` when
-   the session graph contains at least one storage-enabled node. One account
-   is minted and reused by every storage node in that session.
+1. **Session** — `issue_session_accounts()`, called once from `run_session()` when
+   code of the session uses storage. One account is minted per distinct file
+   access of the session's machines, reused by every machine with that access.
 2. **Test run** — `issue_for_test_run()`, called from the django "Test run"
    endpoint. One account per execution.
 3. **Realtime chat** — `issue_for_realtime_chat()`, called once per chat from
    `converter_service.py` when the agent's tools require storage. One account
    is reused for the whole chat, not re-minted per tool call.
 
-Minting itself (`_mint_and_persist()`):
+Minting itself (`_mint_accounts()`):
 
 - Builds an IAM policy (`build_temporary_policy`, `policies.py`) from the
-  file access of the run's machines (`MachineFileAccessCompiler`: a code slot's picked
-  rows; an agent's surfaces capped by the flow's Flow files): each
-  entry gets exactly the actions its rows allow, a denied action becomes an
-  explicit Deny, and the run's own folders get every action. Every path is
+  resolved file access of the run's machines, as entries (`to_entries` in
+  `tables/services/machine_file_access/file_access_resolution.py`; a code slot
+  gets its flow's Flow files at and under the rows it picks, an agent its
+  surfaces, in a flow only where the Flow files allow too). Each entry gets
+  exactly its actions: List → `s3:ListBucket` on a folder only, View →
+  `s3:GetObject` (opens files by name, lists nothing), Edit → `s3:PutObject`,
+  Delete → `s3:DeleteObject`. An item closed inside an allowed folder becomes
+  an explicit Deny, which storage applies over every Allow, so an item allowed
+  inside it stays closed. The run's own folders get every action. Every path is
   placed under `org_<id>/` there, and one that does not resolve to a key under
   it, or lies in the org's recycle bin, is refused. This is what stops a run
   from ever being handed a credential wider than its machines' file access.
@@ -432,14 +441,14 @@ Minting itself (`_mint_and_persist()`):
   `session` / `python_code_result` / `realtime_agent_chat` via a
   `CheckConstraint`. `secret_key` is never persisted — it only ever travels
   in the in-memory/Redis payload for that one execution.
-- A failure (scope validation, the Admin API call, or the DB write) raises and
-  leaves no account behind; nothing falls back to a wider credential. For a
-  node or code slot with its own storage grant it stops the session or the
-  Test run. Python tool code has no grant, and whether it touches files is
-  unknown, so there the failure is logged and the tools run without storage
-  (session, realtime chat, and bare tool Test run): a storage call in them
-  raises `StoragePermissionError`. A session also records a warning with the
-  reason.
+- A failure (scope validation, a policy over 4096 bytes, the Admin API call,
+  or the DB write) raises and leaves no account behind; nothing falls back to a
+  wider credential. For a code node slot, whose picks give it file access, it
+  stops the session or the Test run. Whether an agent's Python tools touch
+  files at all is unknown, so there the failure is logged and the tools run without
+  storage (session, realtime chat, and bare tool Test run): a storage call in
+  them raises `StoragePermissionError`. A session also records a warning with
+  the reason.
 
 ### Revocation
 

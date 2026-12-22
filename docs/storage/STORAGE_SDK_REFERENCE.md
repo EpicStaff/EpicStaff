@@ -32,7 +32,7 @@ Source: `src/shared/epicstaff_storage/storage.py`
 
 ## Availability
 
-Python, Webhook trigger and Classification decision table nodes always get an `EpicStaffStorage` instance as the variable `storage` in their execution context. What it may do to the organization's files is set by the rows of the flow's **Flow files** the node picks: a file or folder with List, View, Edit and Delete each given or not (a folder row covers everything inside it). The code gets exactly the actions of the rows it picks; the code before and after a Classification decision table pick their rows each on its own. With no pick the code reaches only its own `sessions/<id>/` folder.
+Python, Webhook trigger and Classification decision table nodes always get an `EpicStaffStorage` instance as the variable `storage` in their execution context. What it may do to the organization's files is set by the rows of the flow's **Flow files** the node picks: a file or folder with List, View, Edit and Delete each given or not (a folder row covers everything inside it). Only a ticked action is given, and an item's own row decides it, else the nearest folder row above it. The code gets what the flow's Flow files give at and under the rows it picks, so a pick never opens what the flow closes; the code before and after a Classification decision table pick their rows each on its own. View opens files by name; listing a folder needs List on it. With no pick the code reaches only its own `sessions/<id>/` folder.
 
 ```python
 # Inside a Python node
@@ -163,7 +163,7 @@ Write raw bytes to a file. Creates or overwrites. Records a `write` mutation.
 def list(self, path: str) -> list[dict]
 ```
 
-List the contents of a folder (one level deep, non-recursive). `.keep` marker files are excluded from results.
+List the contents of a folder (one level deep, non-recursive). `.keep` marker files are excluded from results. Needs List on the folder; View alone does not list.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -191,6 +191,8 @@ def exists(self, path: str) -> bool
 Check whether a file or folder exists.
 
 For folders, falls back to a prefix listing if the direct HEAD request returns 404. Returns `True` if any objects exist under the prefix.
+
+Telling that a file does not exist needs List on its folder: storage answers a missing file it may not list as refused. Without List, `exists` raises `StoragePermissionError` ("checking whether a file exists needs List on its folder") rather than returning `False`.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|

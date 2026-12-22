@@ -17,9 +17,9 @@ class ToolMode(models.TextChoices):
 
 
 class StorageAccess(models.TextChoices):
-    ALLOW = "allow"  # explicitly allowed (was True)
-    UNSET = "unset"  # default — neither granted nor forbidden (was False)
-    DENY = "deny"  # explicitly forbidden — hard deny, overrides any grant
+    ALLOW = "allow"  # gives the action
+    UNSET = "unset"  # default — gives nothing, closes nothing in another surface
+    DENY = "deny"  # closes the action, also where another surface of the agent allows it
 
 
 # What a surface's detail renders besides its own row: its python and MCP tools, file

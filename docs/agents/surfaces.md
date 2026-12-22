@@ -88,17 +88,18 @@ class ToolMode(models.TextChoices):
 
 
 class StorageAccess(models.TextChoices):
-    ALLOW = "allow"  # explicitly allowed
-    UNSET = "unset"  # default — neither granted nor forbidden
-    DENY = "deny"  # explicitly forbidden — hard deny, overrides any grant
+    ALLOW = "allow"  # gives the action
+    UNSET = "unset"  # default — gives nothing, closes nothing in another surface
+    DENY = "deny"  # closes the action, also where another surface of the agent allows it
 ```
 
 - **`ToolMode`** is effectively tri-state through row *presence*: a tool with no
   `SurfacePythonTool`/`SurfaceMcpTool` row for a given surface is simply "not
   mentioned" by that surface — neither allowed nor denied by it.
-- **`StorageAccess`** is a true tri-state per flag. `UNSET` is the default and
-  means "this surface doesn't grant or forbid it". `DENY` is a hard deny that
-  wins over any `ALLOW` when surfaces are combined (see [Combine precedence](#combine-precedence)).
+- **`StorageAccess`** is a true tri-state per flag. Only `ALLOW` gives the
+  action. `UNSET` is the default: the surface gives nothing there, and closes
+  nothing another surface gives. `DENY` closes the action for the agent, also
+  where another of its surfaces allows it (see [File access rows](#file-access-rows)).
 
 ## Child content models
 
@@ -171,11 +172,12 @@ unless you explicitly say otherwise; shared surfaces are opt-in only."*
   `node.inline_surface` — `InlineSurface` for `TaskNode`, `AgentInlineSurface`
   for `AgentNode`.
 
-Both are combined at runtime, and their file rows are capped by the flow's
-Flow files (see [Runtime resolution](#runtime-resolution)). Attaching a surface
-to a node, removing one, or changing the file rows or storage tools of the
-node's inline surface is judged on what the node gets in its flow after the
-save: the saver must hold every action of it (the delegation ceiling,
+Both are combined at runtime, and in a flow the node gets their file access
+only where the flow's Flow files allow it too (see [Runtime resolution](#runtime-resolution)).
+Attaching a surface to a node, removing one, or changing the file rows or python
+tools of the node's inline surface is judged on what the node newly gets in its
+flow with the save, and on every deny a surface of the node gives up: the saver
+must hold each such action (the delegation ceiling,
 [ADR-0008](../rbac/adr/0008-flow-files-surfaces-and-the-delegation-ceiling.md)).
 
 ## REST API
@@ -191,8 +193,14 @@ save: the saver must hold every action of it (the delegation ceiling,
 | `/api/surfaces/{id}/` | `PATCH` | partial update via `SurfacePatchWriteSerializer`, atomic, returns `SurfaceReadSerializer` |
 | `/api/surfaces/{id}/` | `DELETE` | standard `ModelViewSet` delete |
 
-`PUT` is not allowed (`http_method_names` omits it) and returns 405; use `PATCH`.
 | `/api/surfaces/combine/` | `POST` | merges N surfaces (by id) into one combined payload |
+
+`PUT` is not allowed (`http_method_names` omits it) and returns 405; use `PATCH`.
+
+A task or agent node's combined surface is read with
+`GET /api/tasknodes/{id}/combine/` and `GET /api/agentnodes/{id}/combine/`
+(View on the flow and Surfaces View). See [Combine precedence](#combine-precedence)
+for both payloads.
 
 Organization comes from the caller's active organization: `OrgScopedViewSetMixin`
 (`rbac/scoping/mixins.py`) filters the queryset to `get_active_org_id()` and stamps
@@ -300,14 +308,61 @@ them into one combined dict:
 - **`mcp_tools`** — merged per tool id; `DENY` beats `ALLOW` wherever the same
   tool id appears on multiple surfaces
   (`_TOOL_MODE_PRECEDENCE = {DENY: 2, ALLOW: 1}`).
-- **`storage_items`** — merged per `storage_file` id, independently *per flag*
-  (`can_list`, `can_view`, `can_edit`, `can_delete`); precedence
-  `DENY(3) > ALLOW(2) > UNSET(1)` — a hard deny on any surface wins for that
-  flag regardless of what other surfaces say.
+- **`storage_items_by_surface`** — each surface's file rows, kept apart: a
+  surface is resolved alone before the surfaces merge (see
+  [File access rows](#file-access-rows)). The run reads them this way
+  (`CombinedSurfaceData.storage_items_by_surface`).
 - **`knowledge`** — deduplicated by `collection` id. If the same collection
   appears on two surfaces with **different** RAG search configs, combining
   raises `SurfaceValidationError` — conflicting configs for the same collection
   are not resolvable automatically and must be fixed at the source.
+
+The combined views (`SurfaceCombineService.combine_shown_to`) answer
+`POST /api/surfaces/combine/` and the node views `GET /api/tasknodes/{id}/combine/`
+and `GET /api/agentnodes/{id}/combine/`. In place of the per-surface rows they
+return **`storage_items`**: per file or folder a row of the shown surfaces names,
+what the surfaces give together there, resolved as the run resolves it, in the
+shape of a surface's rows (`storage_file` and `can_list` / `can_view` /
+`can_edit` / `can_delete`, each `allow`, `deny` or `unset`), plus
+`affected_by_hidden`:
+
+- `/api/surfaces/combine/` combines the surfaces the caller names.
+- The node views compute over **all** the node's surfaces, also those of agents
+  the reader cannot view. A surface the reader may not see adds no item and is
+  never named or counted, but its rows count in the values: its deny closes
+  what a shown surface allows.
+- `affected_by_hidden` is true when surfaces the reader may not see, or rows of
+  files they cannot view, change a value on the item or, on a folder, on
+  anything inside it. The editor then says "Affected by access you can't see."
+- A file the reader cannot view reads as a null `storage_file`.
+
+## File access rows
+
+Each `*StorageItem` row is one file or folder with four flags. Only `allow`
+gives an action; `unset` and `deny` both leave it closed. The rows resolve as
+[ADR-0008](../rbac/adr/0008-flow-files-surfaces-and-the-delegation-ceiling.md#how-rows-give-access)
+sets out, in one resolver
+(`src/django_app/tables/services/machine_file_access/file_access_resolution.py`):
+
+1. **One surface** (`resolve_list`): for an item and an action, the item's own
+   row decides; without one, the nearest folder row above it; without one,
+   nothing. A closer row beats a farther one, a deny included. Example:
+   `finance/` with View `allow` and `finance/q1.csv` with View `unset` give View
+   on every file in `finance/` but `q1.csv`.
+2. **The agent's surfaces** (`resolve_surfaces`): each surface is resolved
+   alone, then per item and action `DENY > ALLOW > UNSET`: a deny in any surface
+   closes, else an allow in any surface gives, else nothing. An `unset` closes
+   nothing another surface gives.
+3. **In a flow** (`intersect`): an action is allowed only where step 2 allows it
+   and the flow's Flow files, resolved as in step 1 (a ticked action is
+   `allow`), allow it too.
+
+On a folder, List lists everything inside it, at any depth, and View opens files
+by name without listing; List on a file gives nothing. Rows of files in the
+recycle bin give nothing. Two shapes storage cannot express (an item allowed
+inside a closed folder inside an allowed folder stays closed; a full listing of a
+listed folder shows the names inside a folder closed for listing) are in
+ADR-0008, R7.
 
 ## Runtime resolution
 
@@ -333,30 +388,29 @@ each with the matching read serializer, and combines them, returning a plain
 (`src/django_app/tables/services/base_node_payload_service.py`), which derives
 the concrete runtime resource pools.
 
-**The flow cap.** `_build_surface_resources` compiles the combined
-`storage_items` into one file access (`MachineFileAccessCompiler`, deny wins)
-and, for a node in a flow, caps it by the flow's **Flow files** (the flow's
-`GraphStorageFilePermission` rows, read once per run through `FlowFilesOfRun`)
-with `capped_by_flow_files`
-(`src/django_app/tables/services/machine_file_access/flow_cap.py`). Per file and
-action the node gets only what both its surfaces and the Flow files give: where
-a surface entry and a row meet (one path covers the other), the narrower path
-gets the actions both allow; a surface entry that meets no row gives nothing;
-a surface deny stays in force on its path. Example: the surface Finance allows
-View and Edit on `finance/` and denies View on `finance/hr/`; the flow's Flow
-files have `finance/2026/` with View; the node gets View on `finance/2026/`,
-and the deny on `finance/hr/` stays. The capped access is what the node's
-storage Python tools run with, and what the file pool lists. Nothing is stored:
-a surface edited on the agent page reaches every flow at once, narrowed by
-each flow's rows. A run outside a flow is not capped.
+**File access at run start.** `_build_surface_resources` resolves each
+surface's rows alone and merges them (`resolve_surfaces`), and, for a node in a
+flow, intersects the result with the flow's resolved **Flow files** (`intersect`;
+the flow's `GraphStorageFilePermission` rows, read once per run through
+`FlowFilesOfRun`), as [File access rows](#file-access-rows) describes. Only rows
+of live files of the node's organization count. It all runs in memory: the files
+of the surfaces' rows and of the flow's rows are read in one query, and starting
+the run adds no check and no warning. Example: the surface Finance allows View
+and Edit on `finance/` and denies View on `finance/hr/`; the flow's Flow files
+have `finance/` with View; the node may View the files in `finance/` except
+those in `finance/hr/`, and may Edit none. The result, turned into the entries
+storage enforces (`to_entries`), is what the node's python tools run with, and
+what the file pool lists. Nothing is stored: a surface edited on the agent page
+reaches every flow at once, narrowed by each flow's rows. A run outside a flow
+gets what its surfaces give.
 
 - `_build_tool_pool` — only `python_tools`/`mcp_tools` entries with
-  `mode == "allow"` are hydrated into `BaseToolData`. A python tool that uses
-  storage runs with the capped file access.
-- `_build_s3_pool` — lists each file and folder the capped access names,
-  deny-only entries included, as `S3FileSpec`; the per-flag values ride along
+  `mode == "allow"` are hydrated into `BaseToolData`. Every python tool runs
+  with the node's file access, as one storage account.
+- `_build_s3_pool` — describes each file and folder the node's credential
+  names, closed ones included, as `S3FileSpec`; the per-flag values ride along
   in `metadata.flags`, so the agent is never told of an action its credential
-  refuses. A surface folder the flow narrowed to a row inside it is listed as
+  refuses. A surface folder the flow narrows to a row inside it is described as
   that row's file or folder.
 - `_build_collection_pool` — each `knowledge` entry is resolved against the
   latest completed `NaiveRag`/`GraphRag` for its collection and turned into a
@@ -371,7 +425,8 @@ each flow's rows. A run outside a flow is not capped.
 `AgentDefaultSurface` rows filtered to `place ∈ {ALL, REALTIME}`, plus the same
 implicit-owned-surfaces fallback as
 `AgentDefinitionSurfaceService.get_default_surfaces`, then combines them. A
-voice chat has no flow, so its file rows are not capped by any Flow files.
+voice chat has no flow: it gets what its surfaces give, each resolved alone and
+then merged.
 MCP tools are logged and skipped (`_warn_on_mcp_tools`) — there is no realtime
 MCP tool executor. Only the first knowledge collection is used if more than one
 is present (a warning is logged).

@@ -31,7 +31,7 @@ EpicStaff Storage is an org-scoped file management system backed by S3-compatibl
 
 Storage also integrates with the agent system (`AgentDefinition`) via Surfaces: a `Surface`/`InlineSurface`/`AgentInlineSurface` can grant an agent per-file access (`can_list` / `can_view` / `can_edit` / `can_delete`) to specific `StorageFile` records, independent of the Python-node SDK path. See [agent-definitions.md](../agents/agent-definitions.md).
 
-All file operations are namespaced per organization. The REST API layer (`StorageAPIView`) checks storage permissions: the caller's FILES permission in the active organization. `StorageManager` checks no permissions. Flow code that uses the storage SDK is limited to the paths in `STORAGE_ALLOWED_PATHS`, and Surface storage grants, capped in a flow by its Flow files, decide which files an agent is given (see [Architecture](#2-architecture)).
+All file operations are namespaced per organization. The REST API layer (`StorageAPIView`) checks storage permissions: the caller's FILES permission in the active organization. `StorageManager` checks no permissions. Flow code that uses the storage SDK is limited to the paths in `STORAGE_ALLOWED_PATHS`, and Surface file access rows, in a flow only where its Flow files allow too, decide which files an agent is given (see [Architecture](#2-architecture)).
 
 ---
 
@@ -57,8 +57,8 @@ Storage SDK (EpicStaffStorage)
   └─ Used by Python nodes during flow execution
   └─ Direct S3 access with path allowlist
 
-Surface storage grants (SurfaceStorageItem / InlineSurfaceStorageItem / AgentInlineSurfaceStorageItem)
-  └─ Per-file ACLs (can_list/can_view/can_edit/can_delete) attached to an agent's Surface
+Surface file access rows (SurfaceStorageItem / InlineSurfaceStorageItem / AgentInlineSurfaceStorageItem)
+  └─ Per-file and per-folder flags (can_list/can_view/can_edit/can_delete) on an agent's Surface
   └─ Resolved to s3_refs on AgentSpec, dispatched to the agent microservice
 ```
 
@@ -70,7 +70,7 @@ Surface storage grants (SurfaceStorageItem / InlineSurfaceStorageItem / AgentInl
 
 **EpicStaffStorage SDK** is used inside flow execution (Python nodes). It operates with direct S3 access and is constrained by an allowlist of permitted paths (`STORAGE_ALLOWED_PATHS`).
 
-**Surface storage grants** are a separate, file-level access mechanism for the agent system: `SurfaceStorageItem`, `InlineSurfaceStorageItem`, and `AgentInlineSurfaceStorageItem` each attach per-file permissions (`can_list`/`can_view`/`can_edit`/`can_delete`, each `allow`/`unset`/`deny`) to a `Surface`. In a flow, what the surfaces give is capped by the flow's Flow files (see [GraphStorageFilePermission](#graphstoragefilepermission-flow-files-and-node-picks)). At dispatch time, `AgentTaskService._build_agent_spec` resolves these into `s3_refs` on the `AgentSpec` sent to the `agent` microservice — this does not go through the `EpicStaffStorage` SDK/path-allowlist path at all.
+**Surface file access rows** are a separate, file-level access mechanism for the agent system: `SurfaceStorageItem`, `InlineSurfaceStorageItem`, and `AgentInlineSurfaceStorageItem` each attach to a `Surface` a file or folder with four flags (`can_list`/`can_view`/`can_edit`/`can_delete`, each `allow`/`unset`/`deny`). Only `allow` gives an action. In one surface an item's own row decides it, else the nearest folder row above it; across an agent's surfaces a deny closes what another surface allows (see [surfaces.md](../agents/surfaces.md#file-access-rows)). In a flow, the agent gets what its surfaces give only where the flow's Flow files allow it too (see [GraphStorageFilePermission](#graphstoragefilepermission-flow-files-and-node-picks)). At dispatch time, `AgentTaskService._build_agent_spec` resolves these into `s3_refs` on the `AgentSpec` sent to the `agent` microservice — this does not go through the `EpicStaffStorage` SDK/path-allowlist path at all.
 
 ---
 
@@ -108,7 +108,8 @@ Represents a single file or folder record within an organization's storage space
 
 - Unique constraint: `(graph, storage_file)` — a file is in a flow once
 - Soft-delete fields: a binned flow keeps its rows
-- A folder row covers everything inside it, also files added later
+- Only a ticked action is given: a row with nothing ticked closes its file or folder
+- A folder row covers everything inside it, also files added later; an item's own row decides it, else the nearest folder row above it
 - On the wire the actions are the role action codes: `{"storage_file": 12, "actions": ["list", "read", "update", "delete"]}`
 
 A code node slot (`PythonNode`, `WebhookTriggerNode`, the pre and post code of
@@ -116,13 +117,14 @@ A code node slot (`PythonNode`, `WebhookTriggerNode`, the pre and post code of
 **picks** rows of its flow through a many-to-many field: `graph_storage_file_permissions`, or
 `pre_graph_storage_file_permissions` / `post_graph_storage_file_permissions` on the decision
 table. On the wire a pick is the storage file id of the row (`[12, 15]`). A code slot gets
-exactly the actions of the rows it picks; a File Extractor or Audio node gets View of them. A
-pick is deleted with its row.
+the flow's resolved Flow files at and under the rows it picks, so a pick never opens what the
+flow closes; a File Extractor or Audio node keeps View of that alone. A pick is deleted with
+its row.
 
 An agent or task node gets what its surfaces give (see [surfaces.md](../agents/surfaces.md)),
-capped by its flow's Flow files: per file and action, only what both give. Storage credentials
-are built at run start from the Flow files, the picks and the surfaces only
-(`tables/services/machine_file_access/`). The rules of who may change them are in
+where its flow's Flow files allow it too: per file and action, only what both give. Storage
+credentials are built at run start, in memory, from the Flow files, the picks and the surfaces
+only (`tables/services/machine_file_access/`). The rules of who may change them are in
 [per_entity_permissions.md](../rbac/per_entity_permissions.md#9-flow-files) and
 [ADR-0008](../rbac/adr/0008-flow-files-surfaces-and-the-delegation-ceiling.md).
 
@@ -268,7 +270,7 @@ Authorization (superadmin) is enforced at the API layer; the `StorageManager` pe
 | `tables/serializers/storage_serializers.py` | Request validation and response serialization |
 | `tables/swagger_schemas/storage_schema.py` | OpenAPI/Swagger schema definitions |
 | `tables/models/graph_models.py` | `StorageFile`, `GraphStorageFilePermission`, `SessionStorageFile` models; the node pick fields |
-| `tables/services/machine_file_access/` | Flow files, picks, the agent cap by Flow files, the delegation ceiling, credential compiling |
+| `tables/services/machine_file_access/` | Flow files, picks, resolving rows (surfaces, Flow files and both together), the delegation ceiling, credential entries |
 | `tables/services/storage_service/manager.py` | `StorageManager` (org-aware wrapper) |
 | `tables/services/storage_service/base.py` | `AbstractStorageBackend` interface |
 | `tables/services/storage_service/s3_backend.py` | S3 backend |

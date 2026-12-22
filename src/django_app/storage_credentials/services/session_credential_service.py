@@ -14,9 +14,9 @@ talks to the storage backend to delete a service account and drop its row.
 Deleting an owner instead cascades its rows away; `storage_credentials.signals` then
 revokes each of those accounts after commit through `revoke_access_key`.
 
-Credentials come from the compiled file access of the machines and nothing else (the
-Flow files rows a code slot picks; an agent's surfaces, in a flow capped by its Flow files):
-nothing here reads who started the run.
+Credentials come from the resolved file access of the machines and nothing else (a code
+slot's flow's Flow files at and under the rows it picks; an agent's surfaces, in a flow only
+where its Flow files allow too): nothing here reads who started the run.
 
 Python code writes to storage without telling django, so each account records the
 folders its policy grants, and a revocation that ends a run first reconciles them into
