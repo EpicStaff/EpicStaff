@@ -83,9 +83,13 @@ describe('CustomLibraryDialogComponent', () => {
     }
 
     function footerButton(caption: string): HTMLButtonElement {
-        return Array.from(host.querySelectorAll<HTMLButtonElement>('.custom-library-dialog__footer button')).find(
-            (button) => button.textContent!.includes(caption)
+        return Array.from(host.querySelectorAll<HTMLButtonElement>('footer button')).find((button) =>
+            button.textContent!.includes(caption)
         )!;
+    }
+
+    function closeButton(): HTMLButtonElement {
+        return host.querySelector<HTMLButtonElement>('[data-test="dialog-shell-close-button"] button')!;
     }
 
     function submit(caption = 'Create library'): void {
@@ -186,15 +190,32 @@ describe('CustomLibraryDialogComponent', () => {
         expect(close).toHaveBeenCalledWith('changed');
     });
 
-    it('deletes nothing when the dialog is cancelled after a version was removed', () => {
+    it.each([
+        ['Cancel', (): HTMLButtonElement => footerButton('Cancel')],
+        ['the close button', (): HTMLButtonElement => closeButton()],
+    ])('deletes nothing and reports no change when %s is pressed after a version was removed', (_how, button) => {
         open({ library: library() });
         answerWheels([wheel(1, 'completed', '1.0')]);
 
         removeRow(0);
-        footerButton('Cancel').click();
+        button().click();
         fixture.detectChanges();
 
         expect(http.match(() => true)).toHaveLength(0);
-        expect(close).toHaveBeenCalledWith(null);
+        expect(close).toHaveBeenCalledExactlyOnceWith(null);
+    });
+
+    it('tells the list behind about a library it created when the close button is pressed after a refused file', () => {
+        open(null);
+        choose(chosenFile('acme_utils-1.0-py3-none-any.whl'), chosenFile('setup.exe'));
+        submit();
+        http.expectOne({ method: 'POST', url: LIBRARIES_URL }).flush(library());
+        fixture.detectChanges();
+        answerWheels([wheel(1, 'completed', '1.0')]);
+        expect(close).not.toHaveBeenCalled();
+
+        closeButton().click();
+
+        expect(close).toHaveBeenCalledExactlyOnceWith('changed');
     });
 });

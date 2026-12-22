@@ -4,6 +4,19 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
+class RepointCrewToolLink(migrations.AlterField):
+    """Repoint a crew link at a tools model, unless `0327_delete_crewai_models` deleted it first.
+
+    The two 0327 migrations are siblings and neither may depend on the other: each is already
+    applied without the other on some databases. Skipping keeps this migration valid in either
+    order; it is state only, so no database operation is skipped.
+    """
+
+    def state_forwards(self, app_label, state):
+        if (app_label, self.model_name_lower) in state.models:
+            super().state_forwards(app_label, state)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -37,12 +50,12 @@ class Migration(migrations.Migration):
                     model_name='mcptoolfavorite',
                     name='tool',
                 ),
-                migrations.AlterField(
+                RepointCrewToolLink(
                     model_name='agentmcptools',
                     name='mcptool',
                     field=models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='tools.mcptool'),
                 ),
-                migrations.AlterField(
+                RepointCrewToolLink(
                     model_name='taskmcptools',
                     name='tool',
                     field=models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='tools.mcptool'),
@@ -67,7 +80,7 @@ class Migration(migrations.Migration):
                     model_name='pythoncodetool',
                     name='python_code',
                 ),
-                migrations.AlterField(
+                RepointCrewToolLink(
                     model_name='agentpythoncodetools',
                     name='pythoncodetool',
                     field=models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='tools.pythoncodetool'),
@@ -80,7 +93,7 @@ class Migration(migrations.Migration):
                     model_name='pythoncodetoolfavorite',
                     name='tool',
                 ),
-                migrations.AlterField(
+                RepointCrewToolLink(
                     model_name='taskpythoncodetools',
                     name='tool',
                     field=models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='tools.pythoncodetool'),
@@ -97,12 +110,12 @@ class Migration(migrations.Migration):
                     model_name='pythoncodetoolconfig',
                     name='org',
                 ),
-                migrations.AlterField(
+                RepointCrewToolLink(
                     model_name='taskpythoncodetoolconfigs',
                     name='tool',
                     field=models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='tools.pythoncodetoolconfig'),
                 ),
-                migrations.AlterField(
+                RepointCrewToolLink(
                     model_name='agentpythoncodetoolconfigs',
                     name='pythoncodetoolconfig',
                     field=models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='tools.pythoncodetoolconfig'),

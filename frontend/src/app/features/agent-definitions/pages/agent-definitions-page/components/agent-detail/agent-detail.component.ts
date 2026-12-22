@@ -20,7 +20,12 @@ import {
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    dialogShellConfig,
+    HelpTooltipComponent,
+    LlmModelSelectorComponent,
+} from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective, HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import {
     ActionCode,
@@ -632,7 +637,10 @@ export class AgentDetailComponent implements OnInit {
             schema_max_retries: a.schema_max_retries,
         };
         this.dialog
-            .open<AgentAdditionalSettingsResult | undefined>(AgentAdditionalSettingsDialogComponent, { data })
+            .open<AgentAdditionalSettingsResult | undefined>(
+                AgentAdditionalSettingsDialogComponent,
+                dialogShellConfig({ data })
+            )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (!result) return;

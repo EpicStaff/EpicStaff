@@ -56,7 +56,7 @@ from tables.models import (
     TaskNode,
     WebhookTriggerNode,
 )
-from tables.models import Agent, AgentNode, AgentNodeTask, Edge, SubGraphNode
+from tables.models import AgentNode, AgentNodeTask, Edge, SubGraphNode
 from tables.models.knowledge_models.graphrag_models import (
     KnowledgeNodeGraphRagBasicSearchConfig,
     KnowledgeNodeGraphRagDriftSearchConfig,
@@ -64,9 +64,7 @@ from tables.models.knowledge_models.graphrag_models import (
     KnowledgeNodeGraphRagLocalSearchConfig,
 )
 from tables.models.knowledge_models.naive_rag_models import (
-    AgentNaiveRag,
     KnowledgeNodeNaiveRagSearchConfig,
-    NaiveRag,
 )
 from tables.models.label_models import Label
 from tables.import_export.enums import EntityType
@@ -83,7 +81,6 @@ from tables.models.knowledge_models.graphrag_models import (
 from tables.services.soft_delete import DeleteService, _DeleteContext
 from agents.models import AgentDefinition
 from tables.exceptions import CrossOrgCascadeError
-from tables.models import Crew, CrewNode
 from tables.services import cascade_org_guard
 from tests.rbac_cross_org_fixtures import acme, beta  # noqa: F401  -- fixtures
 from tests.knowledge_content import stored_document_content
@@ -693,20 +690,6 @@ class TestOwnerVersusReferenceLinks:
         assert InlineSurfacePythonTool.all_objects.get(pk=tool_link.pk).soft_delete_batch == batch
         assert InlineSurfaceKnowledge.all_objects.get(pk=knowledge_link.pk).soft_delete_batch == batch
 
-    def test_collection_delete_drops_the_agent_rag_link(self, default_org):
-        agent = Agent.objects.create(role="tester", goal="goal", org=default_org)
-        collection = SourceCollection.objects.create(org=default_org, collection_name="KB")
-        base_rag_type = BaseRagType.objects.create(
-            rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
-        )
-        naive_rag = NaiveRag.objects.create(base_rag_type=base_rag_type)
-        link = AgentNaiveRag.objects.create(agent=agent, naive_rag=naive_rag)
-
-        collection.delete()
-
-        assert not AgentNaiveRag.all_objects.filter(pk=link.pk).exists()
-        assert NaiveRag.all_objects.get(pk=naive_rag.pk).active is False
-
     def test_every_reference_field_is_a_cascade_foreign_key(self):
         # The reference check runs before the PROTECT/RESTRICT/SET_* rules, so a
         # marked non-CASCADE field would silently bypass them.
@@ -865,16 +848,25 @@ class TestCascadeStaysInTheRootsOrg:
         assert list(beta_flow.labels.all()) == [label]
 
     def test_root_owned_by_two_orgs_raises(self, acme, beta):
-        node = CrewNode.objects.create(
-            graph=Graph.objects.create(org=acme, name="Acme"),
-            node_name="crew",
-            crew=Crew.objects.create(org=beta, name="Beta crew"),
+        acme_rag_type = BaseRagType.objects.create(
+            source_collection=SourceCollection.objects.create(org=acme, collection_name="Acme KB"),
+            rag_type=BaseRagType.RagType.GRAPH,
+        )
+        beta_document = DocumentMetadata.objects.create(
+            source_collection=SourceCollection.objects.create(org=beta, collection_name="Beta KB"),
+            document_content=stored_document_content(b"payload"),
+            file_name="report.txt",
+            file_type=DocumentMetadata.DocumentFileType.TXT,
+            file_size=7,
+        )
+        link = GraphRagDocument.objects.create(
+            graph_rag=GraphRag.objects.create(base_rag_type=acme_rag_type), document=beta_document
         )
 
         with pytest.raises(CrossOrgCascadeError):
-            DeleteService.delete(node)
+            DeleteService.delete(link)
 
-        assert CrewNode.objects.filter(pk=node.pk).exists()
+        assert GraphRagDocument.objects.filter(pk=link.pk).exists()
 
     def test_same_org_and_orgless_rows_still_cascade(self, acme, python_code_tool):
         agent = _agent_definition(acme)

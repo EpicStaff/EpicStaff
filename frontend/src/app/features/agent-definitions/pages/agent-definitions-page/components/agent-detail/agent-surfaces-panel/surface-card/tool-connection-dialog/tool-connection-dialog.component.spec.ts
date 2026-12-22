@@ -45,7 +45,7 @@ function render(readOnly: boolean): {
             { provide: DialogRef, useValue: { close, keydownEvents: EMPTY } },
         ],
     });
-    // The footer buttons and icons stay plain custom elements: a click on one still reaches the dialog.
+    // The shell, the footer buttons and icons stay plain custom elements: a click on one still reaches the dialog.
     TestBed.overrideComponent(ToolConnectionDialogComponent, {
         set: { imports: [EnterSubmitDirective, ToolConnectionEditorStubComponent], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
     });
@@ -64,9 +64,7 @@ function edit(fixture: ComponentFixture<ToolConnectionDialogComponent>, connecti
 }
 
 function footerButtons(fixture: ComponentFixture<ToolConnectionDialogComponent>): HTMLElement[] {
-    return Array.from(
-        (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.dialog-footer app-button')
-    );
+    return Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('app-button[dialogFooter]'));
 }
 
 function click(fixture: ComponentFixture<ToolConnectionDialogComponent>, label: string): void {

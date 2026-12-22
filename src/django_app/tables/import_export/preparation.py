@@ -14,9 +14,10 @@ from tables.import_export.constants import (
     MAX_BORROWED_SURFACE_COPIES,
     MAX_BORROWED_SURFACE_COPY_BYTES,
     MAX_IMPORTED_LABELS,
+    UNSUPPORTED_ENTITY_TYPES,
 )
 from tables.import_export.default_model_choices import SOURCE_DEFAULT_LLM_CONFIG_KEY
-from tables.import_export.enums import EntityType
+from tables.import_export.enums import EntityType, ImportSkipReason
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.serializers.agent_definition import AgentDefinitionImportSerializer
 from tables.import_export.serializers.mcp_tools import McpToolImportSerializer
@@ -92,42 +93,87 @@ def prepare_import_data(export_data: dict) -> dict:
     return nest_owned_surface_entries(_copy_borrowed_owned_surfaces(export_data))
 
 
-def leave_out_disabled_entities(
+def leave_out_skipped_entities(
     export_data: dict, registry: EntityRegistry
 ) -> tuple[dict, list[dict]]:
-    """Split off the entries of the entity types whose feature is switched off.
+    """Split off the entries no import creates: unsupported types and switched-off ones.
 
     Run by both import services on the prepared bundle, so no import path creates
     them, and by the import review (`InspectService`), so it lists none of them; the
-    rest of the file imports as usual. Nothing in an export refers to a
-    type that can be switched off (the voice configs), so leaving one out breaks no
-    other entry. The input is not modified.
+    rest of the file imports as usual. Two kinds are left out:
+
+    - the CrewAI-era types (`UNSUPPORTED_ENTITY_TYPES`), as top-level entries and as a
+      flow's nodes. A flow's other fields stay; the edges of a left-out node are
+      dropped later, with the nodes that were imported, as their endpoint has no
+      mapping;
+    - the types whose feature is switched off (the voice configs, see
+      `EntityRegistry.is_enabled`).
+
+    Nothing in an export refers to either kind except the flow's own edges, so leaving
+    one out breaks no other entry. The input is not modified.
 
     Returns:
-        The bundle without those types, and one `{"entity_type", "entity_id", "name"}`
-        per entry left out, in file order; `name` is the entry's `custom_name`, else
-        its `name`, else None.
+        The bundle without those entries, and one
+        `{"entity_type", "entity_id", "name", "reason"}` per entry left out, in file
+        order. `name` is the entry's `custom_name`, else its `name`, else its `role` (an
+        Agent), else its `node_name`, else None; `reason` is an `ImportSkipReason`.
     """
     kept = {}
     skipped = []
     for entity_type, entries in export_data.items():
-        if registry.is_enabled(entity_type):
-            kept[entity_type] = entries
+        if entity_type in UNSUPPORTED_ENTITY_TYPES:
+            skipped.extend(_skipped_entries(entity_type, entries, ImportSkipReason.UNSUPPORTED))
             continue
-        skipped.extend(
-            {
-                "entity_type": entity_type,
-                "entity_id": entry.get("id"),
-                "name": _skipped_entry_name(entry),
-            }
-            for entry in entries
-        )
+        if not registry.is_enabled(entity_type):
+            skipped.extend(_skipped_entries(entity_type, entries, ImportSkipReason.DISABLED))
+            continue
+        if entity_type == EntityType.GRAPH:
+            entries, skipped_nodes = _without_unsupported_nodes(entries)
+            skipped.extend(skipped_nodes)
+        kept[entity_type] = entries
     return kept, skipped
+
+
+def _without_unsupported_nodes(graph_entries: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Return the flows without their unsupported nodes, and those nodes as skipped entries.
+
+    A flow with no such node is returned as is, not copied.
+    """
+    kept_graphs = []
+    skipped = []
+    for graph_entry in graph_entries:
+        nodes = graph_entry.get("nodes", [])
+        kept_nodes = []
+        for node in nodes:
+            node_type = node.get("node_type")
+            # The file is untrusted: a node_type that isn't text cannot be an unsupported one.
+            if isinstance(node_type, str) and node_type in UNSUPPORTED_ENTITY_TYPES:
+                skipped.extend(_skipped_entries(node_type, [node], ImportSkipReason.UNSUPPORTED))
+            else:
+                kept_nodes.append(node)
+        if len(kept_nodes) == len(nodes):
+            kept_graphs.append(graph_entry)
+        else:
+            kept_graphs.append({**graph_entry, "nodes": kept_nodes})
+    return kept_graphs, skipped
+
+
+def _skipped_entries(entity_type: str, entries: list[dict], reason: ImportSkipReason) -> list[dict]:
+    return [
+        {
+            "entity_type": entity_type,
+            "entity_id": entry.get("id"),
+            "name": _skipped_entry_name(entry),
+            "reason": reason,
+        }
+        for entry in entries
+    ]
 
 
 def _skipped_entry_name(entry: dict) -> str | None:
     # The file is untrusted: a name that isn't text is reported as text.
-    name = entry.get("custom_name") or entry.get("name")
+    name = entry.get("custom_name") or entry.get("name") or entry.get("role")
+    name = name or entry.get("node_name")
     return None if name is None else str(name)
 
 

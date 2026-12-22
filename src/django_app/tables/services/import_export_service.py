@@ -86,6 +86,12 @@ class ViewSetImportExportService:
         carries (custom library wheels). `strategy_kwargs` reach every strategy's
         `import_entity` as keyword arguments.
 
+        Returns:
+            The import summary (see `IDMapper.get_detailed_summary`) plus `skipped`: one
+            `{"entity_type", "entity_id", "name", "reason"}` per entry of the file left
+            out as unsupported or switched off (see `leave_out_skipped_entities`), empty
+            when none. `skipped` is not an entity type.
+
         Raises:
             UseImportJobError: The `.zip` is an export of this entity carrying
                 knowledge collections.
@@ -105,7 +111,7 @@ class ViewSetImportExportService:
                 archive=archive,
                 **strategy_kwargs,
             )
-        return id_mapper.get_detailed_summary(registry)
+        return {**id_mapper.get_detailed_summary(registry), "skipped": id_mapper.skipped}
 
     def import_archive(
         self,
@@ -120,8 +126,9 @@ class ViewSetImportExportService:
         """Import the export archive at `path`; returns the import summary.
 
         Used by the import job, which owns the file and deletes it afterwards. Besides
-        the summary's per-type keys, `skipped` lists the file's entries left out because
-        their feature is switched off (see `leave_out_disabled_entities`), empty when none.
+        the summary's per-type keys, `skipped` lists the file's entries left out as
+        unsupported or because their feature is switched off (see
+        `leave_out_skipped_entities`), empty when none.
         `actor` is who the import's user-action records name (see `ImportService.import_data`).
 
         Raises:

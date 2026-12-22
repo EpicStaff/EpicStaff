@@ -48,8 +48,6 @@ OWNER_ACCESS = [
 # Every concrete organization-owned model that is not an ownable root, and why.
 NOT_OWNABLE_MODELS = {
     "plugins.PluginGrant": "the plugin platform's own row, created by a SuperAdmin",
-    "tables.Agent": "legacy crew model: no endpoint creates one any more",
-    "tables.Crew": "legacy crew model: no endpoint creates one any more",
     "tables.AuditFilterPreset": "a person's own saved filter; refused to plugin credentials",
     "tables.FlowFilterPreset": "a person's own saved filter; refused to plugin credentials",
     "plugins.PluginRequest": "a person's request that the admins add a plugin; the Store accepts only a person's session",

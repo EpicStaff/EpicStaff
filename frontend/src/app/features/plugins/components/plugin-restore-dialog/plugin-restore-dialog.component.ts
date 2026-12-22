@@ -2,8 +2,7 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { Component, computed, DestroyRef, inject, LOCALE_ID, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { formatInZone } from '@shared/utils';
 import { filter, finalize } from 'rxjs';
 
@@ -24,9 +23,6 @@ export interface PluginRestoreDialogData {
     verificationPhrase: string;
 }
 
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const PLUGIN_RESTORE_DIALOG_TITLE_ID = 'plugin-restore-dialog-title';
-
 /**
  * Restores a backup of a plugin's database during an upgrade that failed: says what it replaces and that a backup of
  * the current database comes first, and asks for the phrase the server sent. Restore is enabled only when the phrase is
@@ -36,7 +32,7 @@ export const PLUGIN_RESTORE_DIALOG_TITLE_ID = 'plugin-restore-dialog-title';
  */
 @Component({
     selector: 'app-plugin-restore-dialog',
-    imports: [MatTooltip, AppSvgIconComponent, ButtonComponent, ReactiveFormsModule],
+    imports: [ButtonComponent, ReactiveFormsModule, DialogShellComponent],
     templateUrl: './plugin-restore-dialog.component.html',
     styleUrl: './plugin-restore-dialog.component.scss',
 })
@@ -48,8 +44,7 @@ export class PluginRestoreDialogComponent {
     );
 
     protected readonly data = inject<PluginRestoreDialogData>(DIALOG_DATA);
-    protected readonly titleId = PLUGIN_RESTORE_DIALOG_TITLE_ID;
-    protected readonly backupTitle = pluginBackupTitle(this.data.backup);
+    protected readonly title = `Restore the backup "${pluginBackupTitle(this.data.backup)}"`;
     protected readonly phraseControl = new FormControl('', { nonNullable: true });
     protected readonly question: string;
 

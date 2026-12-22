@@ -1,9 +1,7 @@
 import hashlib
 import json
-import time
 from abc import abstractmethod
 from collections.abc import Mapping
-from enum import Enum
 from typing import TYPE_CHECKING, ClassVar, Self
 from uuid import UUID, uuid4
 
@@ -71,79 +69,12 @@ class AbstractDefaultFillableModel(models.Model):
         return self
 
 
-class Process(models.TextChoices):
-    """
-    Process TextChoices for Crew model
-    """
-
-    SEQUENTIAL = "sequential"
-    HIERARCHICAL = "hierarchical"
-
-
-class DefaultBaseModel(models.Model):
-    """Singleton base model for models intended to be platform-wide defaults."""
-
-    _load_cache: dict = {}
-    _CACHE_TTL_SECONDS = 60
-    # A SET_NULL FK into this singleton (e.g. an org's LLMConfig being hard-
-    # deleted) updates the DB with a raw UPDATE that save()'s cache-pop never
-    # sees. Other processes bound their staleness to this TTL instead of
-    # serving a dangling FK forever -- the same 60s tolerance this codebase
-    # already accepts for the voice service's channel-lookup cache.
-
-    class Meta:
-        abstract = True
-
-    def save(self, *args, **kwargs):
-        self.pk = 1
-        # Invalidate cache on save
-        DefaultBaseModel._load_cache.pop(self.__class__, None)
-        super().save(*args, **kwargs)
-
-    @classmethod
-    def load(cls):
-        cached = DefaultBaseModel._load_cache.get(cls)
-        if cached is not None:
-            obj, cached_at = cached
-            if time.monotonic() - cached_at < cls._CACHE_TTL_SECONDS:
-                return obj
-        obj, _ = cls.objects.get_or_create(pk=1)
-        DefaultBaseModel._load_cache[cls] = (obj, time.monotonic())
-        return obj
-
-
-class MessageType(Enum):
-    AGENT = "agent"
-    TASK = "task"
-    USER = "user"
-
-
 class EmbedderTask(models.TextChoices):
     """
     Task type for EmbeddingConfig model
     """
 
     RETRIEVAL_DOC = "retrieval_document"
-
-
-class BaseSessionMessage(models.Model):
-    session = models.ForeignKey("Session", on_delete=models.CASCADE)
-    created_at = models.DateTimeField(auto_now_add=True)
-    node_name = models.CharField(default="")
-    execution_order = models.IntegerField(default=0)
-
-    class Meta:
-        abstract = True
-        indexes = [
-            models.Index(fields=["session", "created_at"]),
-        ]
-
-
-class CrewSessionMessage(BaseSessionMessage):
-    crew = models.ForeignKey("Crew", on_delete=models.SET_NULL, null=True, default=None)
-
-    class Meta:
-        abstract = True
 
 
 def without_internal_rows(queryset):

@@ -435,7 +435,7 @@ def test_partial_import_creating_only_dependencies_records_them_but_not_the_grap
     )
     export_data = {
         EntityType.MCP_TOOL: exported_tool,
-        EntityType.CREW_NODE: [{"id": 5, "node_name": "retired crew node"}],
+        EntityType.NOTE_NODE: [{"id": 5, "content": "needs no dependency", "metadata": {}}],
     }
     import_started_at = timezone.now()
 

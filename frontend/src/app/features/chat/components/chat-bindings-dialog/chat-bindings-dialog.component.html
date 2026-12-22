@@ -1,61 +1,41 @@
-<div
+<app-dialog-shell
     class="bindings-dialog"
-    [class.bindings-dialog--editing]="!revealedSecret()"
+    [dialogTitle]="formTitle()"
+    [closeResult]="saved() ?? undefined"
 >
-    <header class="bindings-dialog__header">
-        <span class="bindings-dialog__title">{{ formTitle() }}</span>
-        <button
-            type="button"
-            class="bindings-dialog__icon-btn"
-            aria-label="Close dialog"
-            matTooltip="Close dialog"
-            (click)="close()"
+    @if (!revealedSecret() && tabs().length > 1) {
+        <div
+            dialogBodyHeader
+            class="bindings-dialog__tabs"
         >
-            <app-svg-icon
-                icon="close"
-                size="16px"
-            />
-        </button>
-    </header>
+            @for (tab of tabs(); track tab.id) {
+                <app-tab-button
+                    mod="sm"
+                    [active]="tab.id === activeTab()"
+                    (action)="activeTab.set(tab.id)"
+                >
+                    {{ tab.label }}
+                </app-tab-button>
+                @if (!$last) {
+                    <div
+                        class="bindings-dialog__tab-divider"
+                        aria-hidden="true"
+                    >
+                        /
+                    </div>
+                }
+            }
+        </div>
+    }
 
     @if (revealedSecret(); as secret) {
-        <div class="bindings-dialog__secret">
-            <app-copy-field
-                label="Identity secret (shown once)"
-                [value]="secret"
-                [hidden]="true"
-                info="Store it now; it is never shown again. Editing identity back to signed issues a new one."
-            />
-        </div>
-        <div class="bindings-dialog__actions">
-            <app-button
-                type="primary-white"
-                (click)="close()"
-                >Done</app-button
-            >
-        </div>
+        <app-copy-field
+            label="Identity secret (shown once)"
+            [value]="secret"
+            [hidden]="true"
+            info="Store it now; it is never shown again. Editing identity back to signed issues a new one."
+        />
     } @else {
-        @if (tabs().length > 1) {
-            <div class="bindings-dialog__tabs">
-                @for (tab of tabs(); track tab.id) {
-                    <app-tab-button
-                        mod="sm"
-                        [active]="tab.id === activeTab()"
-                        (action)="activeTab.set(tab.id)"
-                    >
-                        {{ tab.label }}
-                    </app-tab-button>
-                    @if (!$last) {
-                        <div
-                            class="bindings-dialog__tab-divider"
-                            aria-hidden="true"
-                        >
-                            /
-                        </div>
-                    }
-                }
-            </div>
-        }
         <form
             class="bindings-dialog__form"
             [formGroup]="form"
@@ -134,10 +114,10 @@
                     />
                 }
                 <!--
-                    Native radios sharing a name, so the pair is one group: one Tab stop, the arrow keys move between
-                    them. The forms API does not set the DOM name, hence `name`. The whole card is the click target; each
-                    radio is named by its title only and described by its line, so the line is read once.
-                -->
+                Native radios sharing a name, so the pair is one group: one Tab stop, the arrow keys move between
+                them. The forms API does not set the DOM name, hence `name`. The whole card is the click target; each
+                radio is named by its title only and described by its line, so the line is read once.
+            -->
                 <fieldset class="bindings-dialog__style">
                     <legend class="bindings-dialog__style-legend">Style</legend>
                     @for (option of styleOptions; track option.value) {
@@ -387,9 +367,9 @@
                 }
             </div>
             <!--
-                What a save does to the desk's existing conversations, on the tab where the change was made. Only one
-                copy has the id (ids are unique), which Save's description points at.
-            -->
+            What a save does to the desk's existing conversations, on the tab where the change was made. Only one
+            copy has the id (ids are unique), which Save's description points at.
+        -->
             <ng-template
                 #backlogWarning
                 let-id="id"
@@ -410,31 +390,42 @@
                 </app-hint-message>
             </ng-template>
         </form>
-
-        <div class="bindings-dialog__actions">
-            @if (!isCreating() && canUpdate()) {
-                <app-button
-                    class="bindings-dialog__rotate"
-                    type="ghost"
-                    leftIcon="refresh"
-                    (click)="rotateKey()"
-                    >Rotate key</app-button
-                >
-            }
-            <app-button
-                type="outline-primary"
-                (click)="close()"
-                >Cancel</app-button
-            >
-            <!-- Read on focus: a save that closes or hands back existing conversations cannot be undone. -->
-            <app-button
-                type="primary-white"
-                [disabled]="isSubmitting()"
-                [ariaDescribedby]="backlogEffects().length ? backlogWarningId() : null"
-                (click)="submit()"
-            >
-                {{ isSubmitting() ? 'Saving...' : 'Save' }}
-            </app-button>
-        </div>
     }
-</div>
+
+    @if (!revealedSecret() && !isCreating() && canUpdate()) {
+        <app-button
+            dialogFooterStart
+            type="ghost"
+            leftIcon="refresh"
+            (click)="rotateKey()"
+            >Rotate key</app-button
+        >
+    }
+    @if (revealedSecret()) {
+        <app-button
+            dialogFooter
+            type="primary"
+            (click)="close()"
+            >Done</app-button
+        >
+    } @else {
+        <app-button
+            dialogFooter="cancel"
+            type="outline-primary"
+            (click)="close()"
+            >Cancel</app-button
+        >
+    }
+    @if (!revealedSecret()) {
+        <!-- Read on focus: a save that closes or hands back existing conversations cannot be undone. -->
+        <app-button
+            dialogFooter
+            type="primary"
+            [disabled]="isSubmitting()"
+            [ariaDescribedby]="backlogEffects().length ? backlogWarningId() : null"
+            (click)="submit()"
+        >
+            {{ isSubmitting() ? 'Saving...' : 'Save' }}
+        </app-button>
+    }
+</app-dialog-shell>

@@ -11,7 +11,7 @@ from tables.import_export.services.partial_export_service import (
     NodeRef,
 )
 from tables.import_export.services.partial_import_service import PartialImportService
-from tables.models import AgentNode, Crew, CrewNode, Graph, PythonCode, PythonNode, StartNode
+from tables.models import AgentNode, Graph, PythonCode, PythonNode, StartNode
 from tables.services.node_number_service import NodeNumberService
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -157,28 +157,6 @@ class TestFullImportRenumbersInSourceOrder:
         assert _numbers_by_name(holder) == {"Early": 1, "Late": 2}
         assert holder.node_number_seq == 2
 
-    def test_replace_existing_numbers_above_a_legacy_crew_node_the_wipe_keeps(
-        self, client_as, admin_acme, acme
-    ):
-        holder = _flow(acme, "Holder")
-        crew_node = CrewNode.objects.create(
-            graph=holder,
-            node_name="legacy crew",
-            crew=Crew.objects.create(org=acme, name="legacy"),
-            node_number=4,
-        )
-        _python_node(holder, "Python", 1)
-        _agent_node(holder, "Agent", 2)
-        export_data = _export(holder)
-
-        response = _import(
-            client_as(admin_acme), acme, export_data, preserve_uuids=True, replace_existing=True
-        )
-
-        assert response.status_code == 200, response.content
-        assert _numbers_by_name(holder) == {"Python": 5, "Agent": 6}
-        assert holder.node_number_seq == 6
-        assert CrewNode.objects.get(pk=crew_node.pk).node_number == 4
 
 
 @pytest.mark.django_db

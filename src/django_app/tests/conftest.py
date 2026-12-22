@@ -110,15 +110,6 @@ def pin_throttle_clock(monkeypatch):
     monkeypatch.setattr(FixedWindowRateThrottle, "timer", staticmethod(lambda: THROTTLE_CLOCK))
 
 
-@pytest.fixture(autouse=True)
-def clear_default_models_cache():
-    from tables.models.base_models import DefaultBaseModel
-
-    DefaultBaseModel._load_cache.clear()
-    yield
-    DefaultBaseModel._load_cache.clear()
-
-
 @pytest.fixture
 def resources_path():
     return Path("./tests/resources/").resolve()

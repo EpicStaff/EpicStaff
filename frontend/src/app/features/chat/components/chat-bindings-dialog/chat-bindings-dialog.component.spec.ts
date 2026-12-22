@@ -165,7 +165,7 @@ describe('ChatBindingsDialogComponent', () => {
 
     function clickButton(label: string): void {
         const host: HTMLElement = fixture.nativeElement;
-        const button = Array.from(host.querySelectorAll<HTMLButtonElement>('.bindings-dialog__actions button')).find(
+        const button = Array.from(host.querySelectorAll<HTMLButtonElement>('footer button')).find(
             (candidate) => candidate.textContent?.trim() === label
         );
         if (!button) throw new Error(`No ${label} button`);
@@ -355,6 +355,22 @@ describe('ChatBindingsDialogComponent', () => {
 
         clickButton('Cancel');
         expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(expect.objectContaining({ public_key: 'pk-2' }));
+    });
+
+    it('hands the opener what was saved from the close button too, and nothing when nothing was saved', () => {
+        const close = vi.mocked(TestBed.inject(DialogRef).close);
+        const closeButton = (): HTMLButtonElement =>
+            (fixture.nativeElement as HTMLElement).querySelector('[data-test="dialog-shell-close-button"] button')!;
+        open(binding({}));
+        closeButton().click();
+        expect(close).toHaveBeenLastCalledWith(undefined);
+
+        vi.mocked(TestBed.inject(ConfirmationDialogService).confirm).mockReturnValue(of(true));
+        chatApi.rotateKey.mockReturnValue(of(binding({ public_key: 'pk-2' })));
+        open(binding({}));
+        clickButton('Rotate key');
+        closeButton().click();
+        expect(close).toHaveBeenLastCalledWith(expect.objectContaining({ public_key: 'pk-2' }));
     });
 
     it("sends the General fields edited in the settings, the bot name not following the desk's name", () => {

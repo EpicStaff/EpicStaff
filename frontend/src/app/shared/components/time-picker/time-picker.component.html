@@ -40,6 +40,7 @@
                 aria-label="Choose time"
                 matTooltip="Choose time"
                 [attr.aria-expanded]="isOpen()"
+                [attr.aria-controls]="isOpen() ? dropdownId : null"
                 [disabled]="isDisabled()"
                 (click)="$event.stopPropagation(); toggleDropdown()"
             >
@@ -71,6 +72,7 @@
     <div
         class="time-picker__dropdown"
         cdkTrapFocus
+        [attr.id]="dropdownId"
         [cdkTrapFocusAutoCapture]="true"
         [style.--active-color]="activeColor()"
     >

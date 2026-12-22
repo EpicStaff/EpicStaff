@@ -113,7 +113,6 @@ router.register(r"llm-configs", LLMConfigReadWriteViewSet)
 router.register(r"decision-configs", DecisionConfigReadWriteViewSet)
 router.register(r"embedding-models", EmbeddingModelReadWriteViewSet)
 router.register(r"embedding-configs", EmbeddingConfigReadWriteViewSet)
-# DEPRECATED: agents/crews/tasks routes are deprecated. Use agentnodes/tasknodes instead.
 router.register(r"python-code-result", PythonCodeResultReadViewSet, basename="python-code-result")
 router.register(r"source-collections", SourceCollectionViewSet, basename="sourcecollection")
 
@@ -122,7 +121,6 @@ collection_documents_viewset = CollectionDocumentsViewSet.as_view({"get": "list"
 
 # Graphs
 router.register(r"graphs", GraphViewSet, basename="graphs")
-# DEPRECATED: crewnodes route is deprecated. Use agentnodes/tasknodes instead.
 router.register(r"pythonnodes", PythonNodeViewSet)
 router.register(r"file-extractor-nodes", FileExtractorNodeViewSet)
 router.register(r"knowledge-nodes", KnowledgeNodeViewSet)

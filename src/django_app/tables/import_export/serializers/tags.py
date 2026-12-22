@@ -1,7 +1,7 @@
 from ai_models.models import EmbeddingModelTag, LLMConfigTag, LLMModelTag
 from rest_framework import serializers
 
-from tables.models import AgentTag, CrewTag, GraphTag
+from tables.models import GraphTag
 
 
 class BaseTagImportSerializer(serializers.ModelSerializer):
@@ -9,16 +9,6 @@ class BaseTagImportSerializer(serializers.ModelSerializer):
         abstract = True
         model = None
         fields = "__all__"
-
-
-class CrewTagImportSerializer(BaseTagImportSerializer):
-    class Meta(BaseTagImportSerializer.Meta):
-        model = CrewTag
-
-
-class AgentTagImportSerializer(BaseTagImportSerializer):
-    class Meta(BaseTagImportSerializer.Meta):
-        model = AgentTag
 
 
 class GraphTagImportSerializer(BaseTagImportSerializer):

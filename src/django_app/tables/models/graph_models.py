@@ -28,7 +28,7 @@ from tables.models.base_models import (
     soft_delete_consistency_constraint,
 )
 from tables.models.knowledge_models.collection_models import BaseRagType
-from tables.models.knowledge_models.graphrag_models import AgentGraphRag
+from tables.models.knowledge_models.graphrag_models import GraphRagSearchMethod
 from tables.models.label_models import Label
 
 
@@ -169,22 +169,6 @@ class BaseNode(BaseGraphEntity, BaseGlobalNode, NumberedNode):
         super().save(*args, **kwargs)
 
 
-class CrewNode(BaseNode, SoftDeleteFields):
-    """
-    DEPRECATED: CrewNode is deprecated. Use AgentNode or TaskNode instead.
-    New flows must not create CrewNodes; this model exists only for backward
-    compatibility with existing graphs.
-    """
-
-    graph = models.ForeignKey("Graph", on_delete=models.CASCADE, related_name="crew_node_list")
-    crew = models.ForeignKey("Crew", on_delete=models.CASCADE)
-
-    class Meta:
-        default_manager_name = "objects"
-        base_manager_name = "all_objects"
-        constraints = [soft_delete_consistency_constraint()]
-
-
 class PythonNode(
     GraphAuthorModel, StorageGrantFields, BaseNode, NodeIdentityMixin, SoftDeleteFields
 ):
@@ -249,7 +233,7 @@ class KnowledgeNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFie
     query = models.TextField(blank=True, default="")
     search_method = models.CharField(
         max_length=10,
-        choices=AgentGraphRag.SearchMethod.choices,
+        choices=GraphRagSearchMethod.choices,
         null=True,
         blank=True,
         default=None,

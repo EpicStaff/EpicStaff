@@ -48,7 +48,22 @@ OWNED_SURFACE_ENTRIES_KEY = "owned_surface_entries"
 
 NODE_ENTITY_TYPES = frozenset(EntityType(node_type) for node_type in NodeType)
 
-# Entities will be imported from top to bottom based on this list
+# The CrewAI-era types: their models and strategies are gone, but an old file can still
+# carry them, as top-level entries or (CREW_NODE) as a flow's nodes. An import leaves them
+# out and reports each as skipped with the reason "unsupported"
+# (`preparation.leave_out_skipped_entities`). The one list of what counts as unsupported.
+UNSUPPORTED_ENTITY_TYPES = frozenset(
+    {
+        EntityType.AGENT,
+        EntityType.AGENT_TAG,
+        EntityType.CREW,
+        EntityType.CREW_TAG,
+        EntityType.CREW_NODE,
+    }
+)
+
+# Entities will be imported from top to bottom based on this list.
+# The unsupported types stay listed so the order of the file's other types is unchanged.
 DEPENDENCY_ORDER = (
     # First: a venv installs custom libraries by name, so they must exist before it.
     EntityType.CUSTOM_LIBRARY,

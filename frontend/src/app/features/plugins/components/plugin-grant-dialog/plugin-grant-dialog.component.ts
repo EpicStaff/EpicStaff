@@ -1,8 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent, SelectComponent, SelectItem } from '@shared/components';
+import { ButtonComponent, DialogShellComponent, SelectComponent, SelectItem } from '@shared/components';
 import { GetOrganizationResponse } from '@shared/models';
 import { finalize } from 'rxjs';
 
@@ -18,13 +17,10 @@ export interface PluginGrantDialogData {
     name: string;
 }
 
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const PLUGIN_GRANT_DIALOG_TITLE_ID = 'plugin-grant-dialog-title';
-
 /** Grants a plugin to one active organization, picked from the SuperAdmin's organization list. */
 @Component({
     selector: 'app-plugin-grant-dialog',
-    imports: [MatTooltip, AppSvgIconComponent, ButtonComponent, SelectComponent],
+    imports: [ButtonComponent, SelectComponent, DialogShellComponent],
     templateUrl: './plugin-grant-dialog.component.html',
     styleUrl: './plugin-grant-dialog.component.scss',
 })
@@ -40,7 +36,7 @@ export class PluginGrantDialogComponent implements OnInit {
     protected readonly canGrant = computed(() => this.organizationId() !== null && !this.isGranting());
 
     protected readonly data = inject<PluginGrantDialogData>(DIALOG_DATA);
-    protected readonly titleId = PLUGIN_GRANT_DIALOG_TITLE_ID;
+    protected readonly title = `Grant ${this.data.name}`;
 
     private readonly dialogRef = inject<DialogRef<PluginGrant>>(DialogRef);
     private readonly organizationsApi = inject(AdminOrganizationsService);

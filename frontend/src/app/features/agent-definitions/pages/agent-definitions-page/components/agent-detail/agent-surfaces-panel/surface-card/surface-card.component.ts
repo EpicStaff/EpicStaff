@@ -25,6 +25,7 @@ import {
     AuthorshipDetailsDialogService,
     CheckboxComponent,
     ConfirmationDialogService,
+    dialogShellConfig,
     SelectDropdownComponent,
     SelectDropdownHeaderAction,
     SelectDropdownListItem,
@@ -944,10 +945,10 @@ export class SurfaceCardComponent {
         const connection = this.connectionsOf(tool.id)[index];
         if (!connection) return;
         this.dialog
-            .open<SurfacePythonTool, ToolConnectionDialogData>(ToolConnectionDialogComponent, {
-                data: { tool, connection, readOnly: this.readOnly() },
-                autoFocus: false,
-            })
+            .open<SurfacePythonTool, ToolConnectionDialogData>(
+                ToolConnectionDialogComponent,
+                dialogShellConfig({ data: { tool, connection, readOnly: this.readOnly() }, autoFocus: false })
+            )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((edited) => {
                 if (edited) this.updateConnection(tool.id, index, edited);

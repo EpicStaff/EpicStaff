@@ -528,30 +528,6 @@ def test_storage_purge_does_not_short_circuit_on_a_folder_marker(
 
 
 @pytest.mark.django_db
-def test_org_delete_clears_the_platform_default_config_cache(
-    actor, populated_org, _surviving_org, django_capture_on_commit_callbacks
-):
-    """Platform defaults pointing at the org's configs are nulled, and the process cache stops serving the dead row."""
-    from tables.models.crew_models import DefaultAgentConfig
-    from ai_models.models import LLMConfig
-
-    config = LLMConfig.objects.create(custom_name="doomed-llm", org=populated_org)
-    defaults = DefaultAgentConfig.load()
-    defaults.llm_config = config
-    defaults.save()
-    assert DefaultAgentConfig.load().llm_config_id == config.pk
-
-    with django_capture_on_commit_callbacks(execute=True):
-        OrganizationManagementService().delete_organization(
-            actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-        )
-
-    assert not LLMConfig.objects.filter(pk=config.pk).exists()
-    assert DefaultAgentConfig.objects.get(pk=1).llm_config_id is None
-    assert DefaultAgentConfig.load().llm_config_id is None
-
-
-@pytest.mark.django_db
 def test_org_delete_cascades_the_orgs_default_models_row(
     actor, populated_org, _surviving_org, django_capture_on_commit_callbacks
 ):

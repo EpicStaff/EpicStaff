@@ -759,23 +759,16 @@ class GraphRagDocumentNotFoundException(RagException):
             super().__init__(f"Document {document_id} is not linked to GraphRag {graph_rag_id}")
 
 
-class AgentMissingCollectionException(RagException):
-    """Raised when attempting to assign RAG to agent without knowledge_collection."""
-
-    def __init__(self):
-        super().__init__("Agent must have a knowledge_collection to assign RAG")
-
-
 class RagCollectionMismatchException(RagException):
-    """Raised when RAG doesn't belong to agent's knowledge_collection."""
+    """Raised when a RAG does not belong to the knowledge collection it is used with."""
 
     def __init__(self, rag_type, rag_id, collection_id):
         self.rag_type = rag_type
         self.rag_id = rag_id
         self.collection_id = collection_id
         super().__init__(
-            f"{rag_type.capitalize()}Rag {rag_id} does not belong to agent's "
-            f"knowledge_collection (collection_id={collection_id})"
+            f"{rag_type.capitalize()}Rag {rag_id} does not belong to "
+            f"knowledge collection {collection_id}"
         )
 
 

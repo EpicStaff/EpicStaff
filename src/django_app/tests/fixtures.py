@@ -9,9 +9,6 @@ import pytest
 from django.core.management import call_command
 from django.core.cache import cache
 from realtime.models import OpenAIRealtimeConfig
-from tables.models.crew_models import (
-    DefaultAgentConfig,
-)
 from tables.clients import SandboxExecutionClient
 from tables.services import run_python_code_service
 from tables.services.redis_service import RedisService
@@ -20,7 +17,7 @@ from tables.services.trigger_spec import TriggerSpec
 from rbac.models import Organization
 from storage_credentials.services.org_credential_store import org_credential_store
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import Agent, Session, Graph, StartNode, PythonCode, Secret
+from tables.models import Session, Graph, StartNode, PythonCode, Secret
 from ai_models.models import LLMConfig, EmbeddingConfig, EmbeddingModel, LLMModel, Provider
 from tables.services.secrets import secret_encryption
 from tools.models import PythonCodeTool, PythonCodeToolConfig
@@ -76,15 +73,6 @@ def llm_config(gpt_4o_llm, default_org) -> LLMConfig:
 
 
 @pytest.fixture
-def default_agent_config(llm_config) -> DefaultAgentConfig:
-    default_agent_config = DefaultAgentConfig(
-        allow_delegation=False, memory=False, max_iter=25, llm_config=llm_config
-    )
-    default_agent_config.save()
-    return default_agent_config
-
-
-@pytest.fixture
 def new_llm_config(gpt_4o_llm, default_org):
     llm_config = LLMConfig(
         model=gpt_4o_llm,
@@ -94,28 +82,6 @@ def new_llm_config(gpt_4o_llm, default_org):
     )
     llm_config.save()
     return llm_config
-
-
-@pytest.fixture
-def wikipedia_agent(
-    gpt_4o_llm: LLMModel,
-    llm_config: LLMConfig,
-    default_org: Organization,
-) -> Agent:
-    agent = Agent(
-        role="Wikipedia searcher",
-        goal="Search in wikipedia and give short summary on what you found",
-        backstory="You are an experienced wikipedia user",
-        allow_delegation=True,
-        memory=True,
-        max_iter=25,
-        llm_config=llm_config,
-        fcm_llm_config=llm_config,
-        org=default_org,
-    )
-    agent.save()
-
-    return agent
 
 
 @pytest.fixture
@@ -355,64 +321,6 @@ def llm_config_data(embedding_model, gpt_4o_llm):
         "api_version": None,
         "timeout": None,
     }
-
-
-@pytest.fixture
-def agent():
-    return Agent.objects.create(role="tester", goal="goal1")
-
-
-@pytest.fixture
-def agents_map(agent):
-    return {123: agent}
-
-
-@pytest.fixture
-def agents_data():
-    return [
-        {
-            "id": 679,
-            "tools": {"python_tools": [], "configured_tools": []},
-            "llm_config": None,
-            "fcm_llm_config": None,
-            "entity_type": "Agent",
-            "role": "Test",
-            "goal": "Test",
-            "backstory": "Test",
-            "max_iter": 10,
-            "max_rpm": 10,
-            "max_execution_time": 60,
-            "memory": True,
-            "allow_delegation": True,
-            "cache": True,
-            "allow_code_execution": True,
-            "max_retry_limit": 3,
-            "respect_context_window": True,
-            "default_temperature": 0.0,
-            "tags": [],
-        },
-        {
-            "id": 694,
-            "tools": {"python_tools": [1], "configured_tools": []},
-            "llm_config": 386,
-            "fcm_llm_config": 386,
-            "entity_type": "Agent",
-            "role": "Death Star operator",
-            "goal": "Perform Death Star attacks on selected planets",
-            "backstory": "Enjoying his work",
-            "max_iter": 20,
-            "max_rpm": 0,
-            "max_execution_time": 0,
-            "memory": True,
-            "allow_delegation": False,
-            "cache": False,
-            "allow_code_execution": False,
-            "max_retry_limit": 0,
-            "respect_context_window": False,
-            "default_temperature": 0.0,
-            "tags": [],
-        },
-    ]
 
 
 @pytest.fixture
