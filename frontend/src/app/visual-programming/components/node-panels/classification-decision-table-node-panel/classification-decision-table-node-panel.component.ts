@@ -1236,8 +1236,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
                 // The panel's injector, not the root one: inside a version preview the
                 // dialog has to reach that editor's FlowService and explanation store.
                 injector: this.injector,
-                // ESC and the backdrop are handled by the dialog itself so the search
-                // panel, the detail window and the dialog close in the right order.
+                // The one dialog that handles Esc and the backdrop itself: an Esc closes the innermost layer first.
                 disableClose: true,
             })
         );

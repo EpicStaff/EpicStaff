@@ -56,6 +56,8 @@ export function largeDialogShellConfig<T extends LargeDialogShellConfigOverrides
             maxWidth: LARGE_DIALOG_SHELL_WIDTH,
             maxHeight: LARGE_DIALOG_SHELL_HEIGHT,
         }),
+        // Again after the defaults: a caller's maxHeight that got past the types must not win.
+        maxHeight: LARGE_DIALOG_SHELL_HEIGHT,
         height: LARGE_DIALOG_SHELL_HEIGHT,
     };
 }

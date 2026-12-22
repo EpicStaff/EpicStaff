@@ -75,6 +75,8 @@ A Cancel or Close button calls the shell's `close()`, so it goes the same way:
 
 Bind `closeResult` only when the opener reads the result.
 
+`isAskingBeforeClose` is a read-only signal: true while `beforeClose` is answering. Read it through the shell's reference when the dialog would otherwise close itself meanwhile; the create-folder dialog defers its own auto-close until the answer comes.
+
 ### Asking about unsaved changes
 
 ```ts
@@ -90,7 +92,7 @@ map((answer) => (answer === 'save' ? { result: true } : answer === 'dont-save'))
 
 ### The one exception: `disableClose`
 
-A dialog opened with `disableClose: true` closes itself. The shell then leaves Esc and the backdrop entirely to the dialog, and only its ✕ goes through the steps above. This is for dialogs with their own Esc logic, like the decision tree, where Esc first closes the search and the detail window. Don't use it just to block a stray click: that's what `closeOnBackdrop` is for.
+A dialog opened with `disableClose: true` closes itself. The shell then leaves Esc and the backdrop entirely to the dialog, and only its ✕ goes through the steps above. It's only for a dialog with its own Esc logic: the decision tree, where Esc first closes the search and the detail window, is the one dialog on the shell that uses it now. Don't use it to block a stray click (that's `closeOnBackdrop`) or to wait for a request (that's `closeDisabled`).
 
 ## Pickers inside a dialog
 

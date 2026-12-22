@@ -1,6 +1,6 @@
 // Width comes from the overlay pane (dialogShellConfig). The height limit is repeated here because the dialog
 // component's host sits between the pane and the shell, so the pane's limit wouldn't reach the scrolling body.
-// A large shell repeats the pane height for the same reason.
+// For the same reason a large shell repeats the pane height of largeDialogShellConfig() instead of a 100% height.
 :host {
     display: flex;
     flex-direction: column;
@@ -52,6 +52,7 @@
     color: var(--dialog-shell-icon-color, var(--color-text-primary));
 }
 
+// Takes the free space, so header actions and ✕ stay on the right.
 .dialog-shell__heading {
     display: flex;
     flex: 1 1 auto;
@@ -110,6 +111,7 @@
     white-space: nowrap;
 }
 
+// Header actions and title-start items (a Back arrow) keep their size.
 .dialog-shell__header > ::ng-deep :is([dialogHeaderActions], [dialogTitleStart]) {
     flex-shrink: 0;
 }

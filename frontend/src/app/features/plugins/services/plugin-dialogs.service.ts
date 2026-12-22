@@ -65,19 +65,13 @@ export class PluginDialogsService {
     private readonly dialog = inject(Dialog);
 
     openUpload(): Observable<PackageReview | undefined> {
-        return this.dialog.open<PackageReview>(
-            PluginUploadDialogComponent,
-            dialogShellConfig({
-                disableClose: true,
-            })
-        ).closed;
+        return this.dialog.open<PackageReview>(PluginUploadDialogComponent, dialogShellConfig()).closed;
     }
 
     openReview(data: PluginReviewDialogData): Observable<PluginReviewDialogResult | undefined> {
         return this.dialog.open<PluginReviewDialogResult, PluginReviewDialogData>(
             PluginReviewDialogComponent,
             dialogShellConfig({
-                disableClose: true,
                 data,
             })
         ).closed;

@@ -1,4 +1,8 @@
-<app-dialog-shell [dialogTitle]="title">
+<app-dialog-shell
+    #shell
+    [dialogTitle]="title"
+    [closeOnBackdrop]="false"
+>
     <div class="field-group">
         <label
             class="field-label"
@@ -52,7 +56,7 @@
     <app-button
         dialogFooter="cancel"
         type="outline-primary"
-        (click)="cancel()"
+        (click)="shell.close()"
     >
         Cancel
     </app-button>
