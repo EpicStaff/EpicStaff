@@ -60,7 +60,10 @@
         </div>
 
         <div class="org-list-scroll">
-            <app-list [items]="sortedOrganizations()">
+            <app-list
+                [scrollbarGutterStable]="false"
+                [items]="sortedOrganizations()"
+            >
                 <ng-template
                     let-item
                     let-i="index"

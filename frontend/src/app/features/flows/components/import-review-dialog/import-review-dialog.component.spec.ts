@@ -158,15 +158,15 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    /** The preview of a file with one flow and one agent: two cards, so the Import Summary row shows its cards. */
-    function previewOfFlowAndAgent(): ImportResult {
+    /** The preview of a file with one flow and one Python tool: two cards, so the Import Summary row shows its cards. */
+    function previewOfFlowAndTool(): ImportResult {
         return {
             Flow: {
                 total: 1,
                 created: { count: 1, items: [{ id: 1, name: 'Billing' }] },
                 reused: { count: 0, items: [] },
             },
-            Agent: {
+            PythonCodeTool: {
                 total: 1,
                 created: { count: 1, items: [{ id: 2, name: 'Clerk' }] },
                 reused: { count: 0, items: [] },
@@ -322,7 +322,7 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         const { host } = render(
             [toolItem(['LIVE_KEY'])],
             { secretOutcomes: { LIVE_KEY: outcome }, createsMissingSecrets: true },
-            previewOfFlowAndAgent()
+            previewOfFlowAndTool()
         );
 
         expect(secretRows(host)).toEqual([{ name: 'LIVE_KEY', outcome: pill }]);
@@ -353,7 +353,7 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
             return render(
                 [toolItem([BINNED_NAME])],
                 { secretOutcomes: outcomes, createsMissingSecrets: true },
-                previewOfFlowAndAgent(),
+                previewOfFlowAndTool(),
                 beforeCreate
             );
         }
@@ -436,7 +436,7 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         const { host } = render(
             [toolItem(['ZETA_KEY', 'REUSED_KEY']), flowNodeItem(['ALPHA_KEY'])],
             { secretOutcomes: { ZETA_KEY: 'bound', ALPHA_KEY: 'created' }, createsMissingSecrets: true },
-            previewOfFlowAndAgent()
+            previewOfFlowAndTool()
         );
 
         expect(secretRows(host)).toEqual([
@@ -453,7 +453,7 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
         const { host } = render(
             [toolItem(['ZETA_KEY', 'ALPHA_KEY']), toolItem(['ZETA_KEY']), decisionTableItem(), modelConfigItem()],
             { secretOutcomes: null, createsMissingSecrets: true },
-            previewOfFlowAndAgent()
+            previewOfFlowAndTool()
         );
 
         // OPENAI_KEY is named by the model config only: no code the import binds.
@@ -477,7 +477,7 @@ describe('ImportReviewDialogComponent secrets the code names', () => {
             const { host } = render(
                 reviewItems,
                 { secretOutcomes: outcomes, createsMissingSecrets: true },
-                previewOfFlowAndAgent()
+                previewOfFlowAndTool()
             );
 
             // The row of cards is shown, so a missing Secret card means there is none.

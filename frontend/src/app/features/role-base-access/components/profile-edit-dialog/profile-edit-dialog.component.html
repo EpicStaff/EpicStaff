@@ -1,26 +1,10 @@
-<div
-    class="dialog"
+<app-dialog-shell
+    dialogTitle="Edit Profile"
     (appEnterSubmit)="onSave()"
     [appEnterSubmitDisabled]="loading()"
 >
-    <div class="header">
-        <span class="title">Edit Profile</span>
-        <button
-            class="close"
-            type="button"
-            aria-label="Close"
-            matTooltip="Close"
-            (click)="onCancel()"
-        >
-            <app-svg-icon
-                icon="x"
-                size="18px"
-            />
-        </button>
-    </div>
-
     <form
-        class="body"
+        class="form"
         [formGroup]="form"
     >
         <div class="control">
@@ -64,18 +48,18 @@
         </div>
     </form>
 
-    <div class="footer">
-        <app-button
-            type="outline-primary"
-            (click)="onCancel()"
-            >Cancel</app-button
-        >
-        <app-button
-            type="primary"
-            data-test="profile-edit-save-button"
-            [ariaDisabled]="loading()"
-            (click)="onSave()"
-            >Save changes</app-button
-        >
-    </div>
-</div>
+    <app-button
+        dialogFooter="cancel"
+        type="outline-primary"
+        (click)="onCancel()"
+        >Cancel</app-button
+    >
+    <app-button
+        dialogFooter
+        type="primary"
+        data-test="profile-edit-save-button"
+        [ariaDisabled]="loading()"
+        (click)="onSave()"
+        >Save changes</app-button
+    >
+</app-dialog-shell>

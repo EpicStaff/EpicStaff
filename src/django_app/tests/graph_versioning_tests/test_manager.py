@@ -356,11 +356,6 @@ def test_graph_relation_names_covers_all_node_edge_note_relations(graph):
     relations instead of hardcoding them, so a newly added node type
     that is forgotten in GRAPH_CHILD_RELATIONS fails this test.
     """
-    # crew_node_list is deliberately excluded from GRAPH_CHILD_RELATIONS: the
-    # CrewNode model is kept only so pre-CrewAI-removal rows still load, and it
-    # is neither snapshotted nor recreated on restore.
-    DEPRECATED_RELATION_NAMES = {"crew_node_list"}
-
     reverse_accessor_names = {
         field.get_accessor_name()
         for field in Graph._meta.get_fields()
@@ -375,7 +370,7 @@ def test_graph_relation_names_covers_all_node_edge_note_relations(graph):
     }
 
     missing_from_wipe_list = (
-        expected_relation_names - set(GRAPH_CHILD_RELATIONS) - DEPRECATED_RELATION_NAMES
+        expected_relation_names - set(GRAPH_CHILD_RELATIONS)
     )
 
     assert missing_from_wipe_list == set()

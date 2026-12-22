@@ -766,7 +766,8 @@ class GraphViewSet(
         responses={
             200: OpenApiResponse(
                 description=(
-                    "Import summary with created/skipped entity counts. Its `Secret` entry "
+                    "Import summary by entity type, plus `skipped`: the file's entries left "
+                    "out. Its `Secret` entry "
                     "(`total`, `created`, `reused`, items `{id, name}`) lists the placeholder "
                     "secrets created for secret names the organization lacked and the "
                     "existing secrets the imported code was bound to; it is absent when "
@@ -830,6 +831,7 @@ class GraphViewSet(
             {
                 "content": result.content,
                 "summary": result.summary(),
+                "skipped": result.id_mapper.skipped,
                 "missing_secrets": result.missing_secrets(),
             },
             status=status.HTTP_200_OK,

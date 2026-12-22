@@ -27,6 +27,7 @@ import {
     ImportResult,
     ImportResultDialogData,
     ImportResultItem,
+    SkippedImportReason,
 } from '../../../../core/models/import-result.model';
 import { importEntityTypeLabel } from '../../../../core/models/import-secrets-report.util';
 
@@ -64,8 +65,6 @@ export class ImportResultDialogComponent implements AfterViewInit {
 
     private readonly ENTITY_TYPE_ORDER = [
         'Flow',
-        'Project',
-        'Agent',
         'MCPTool',
         'PythonCodeTool',
         'LLMModel',
@@ -120,19 +119,16 @@ export class ImportResultDialogComponent implements AfterViewInit {
     });
 
     /**
-     * What the server left out of the import because voice is off on it, as "<count> <entity type>" per type in
-     * file order; null when it left nothing out.
+     * What the server left out of the import because the feature is off on it (voice is off), as
+     * "<count> <entity type>" per type in file order; null when it left nothing out for that reason.
      */
-    public skippedSummary = computed<string | null>(() => {
-        const countByType = new Map<string, number>();
-        for (const entry of this.importResult.skipped ?? []) {
-            countByType.set(entry.entity_type, (countByType.get(entry.entity_type) ?? 0) + 1);
-        }
-        if (countByType.size === 0) return null;
-        return [...countByType]
-            .map(([entityType, count]) => `${count} ${this.getEntityTypeLabel(entityType)}`)
-            .join(', ');
-    });
+    public skippedSummary = computed<string | null>(() => this.summarizeSkipped('disabled'));
+
+    /**
+     * What the server left out because it no longer imports that kind of entry (legacy CrewAI-era entities), in the
+     * same format as {@link skippedSummary}; null when it left nothing out for that reason.
+     */
+    public unsupportedSummary = computed<string | null>(() => this.summarizeSkipped('unsupported'));
 
     constructor(
         public dialogRef: DialogRef<void>,
@@ -153,7 +149,7 @@ export class ImportResultDialogComponent implements AfterViewInit {
      */
     public getIconColorForEntityType(entityType: string): string {
         if (entityType === 'PythonCodeTool') return '#FFCF3F';
-        const grayTypes = ['Flow', 'Project'];
+        const grayTypes = ['Flow'];
 
         return grayTypes.includes(entityType) ? 'var(--gray-400)' : 'var(--accent-color)';
     }
@@ -324,17 +320,6 @@ export class ImportResultDialogComponent implements AfterViewInit {
             { field: 'time_to_live', label: 'TTL (s)' },
             { field: 'persistent_variables', label: 'Persistent Vars' },
         ],
-        Project: [
-            { field: 'description', label: 'Description' },
-            { field: 'process', label: 'Process' },
-            { field: 'memory', label: 'Memory' },
-            { field: 'max_rpm', label: 'Max RPM' },
-            { field: 'planning', label: 'Planning' },
-        ],
-        Agent: [
-            { field: 'goal', label: 'Goal' },
-            { field: 'backstory', label: 'Backstory' },
-        ],
         LLMModel: [
             { field: 'provider_name', label: 'Provider' },
             { field: 'predefined', label: 'Predefined' },
@@ -370,5 +355,17 @@ export class ImportResultDialogComponent implements AfterViewInit {
      */
     public closeDialog(): void {
         this.dialogRef.close();
+    }
+
+    private summarizeSkipped(reason: SkippedImportReason): string | null {
+        const countByType = new Map<string, number>();
+        for (const entry of this.importResult.skipped ?? []) {
+            if (entry.reason !== reason) continue;
+            countByType.set(entry.entity_type, (countByType.get(entry.entity_type) ?? 0) + 1);
+        }
+        if (countByType.size === 0) return null;
+        return [...countByType]
+            .map(([entityType, count]) => `${count} ${this.getEntityTypeLabel(entityType)}`)
+            .join(', ');
     }
 }

@@ -69,9 +69,8 @@ import {
 } from '../../../utils';
 
 const STATUS_ITEMS: SelectItem[] = [
-    { name: 'Online', value: 'online' },
-    { name: 'Invited', value: 'invited' },
-    { name: 'Offline', value: 'offline' },
+    { name: 'Active', value: 'active' },
+    { name: 'Deactivated', value: 'deactivated' },
 ];
 
 @Component({
@@ -262,7 +261,7 @@ export class UsersTabComponent {
     }
 
     statusLabel(status: string): string {
-        const labels: Record<string, string> = { online: 'Online', invited: 'Invited', offline: 'Offline' };
+        const labels: Record<string, string> = { active: 'Active', deactivated: 'Deactivated' };
         return labels[status] ?? status;
     }
 
@@ -504,8 +503,8 @@ export class UsersTabComponent {
             roles,
             organization: orgs?.map((o) => o.id),
             organizationDetails: orgs,
-            lastActive: null,
-            status: user.isActive ? 'online' : 'offline',
+            lastActive: user.lastLogin ? new Date(user.lastLogin) : null,
+            status: user.isActive ? 'active' : 'deactivated',
         };
     }
 

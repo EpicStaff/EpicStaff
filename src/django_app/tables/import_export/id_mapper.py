@@ -27,8 +27,8 @@ class IDMapper:
     """Where each entity of an import file landed, plus what the import reports beside it.
 
     Attributes:
-        skipped: The file's entries the import left out because their feature is
-            switched off (`preparation.leave_out_disabled_entities`), in file order.
+        skipped: The file's entries the import left out, as unsupported or switched
+            off, with their reason (`preparation.leave_out_skipped_entities`), in file order.
         secret_binder: Binds each saved code object to the secrets its `secret_names`
             name and collects what it created and left unbound. Every caller that runs
             strategies saving PythonCode must choose one: the import services set a

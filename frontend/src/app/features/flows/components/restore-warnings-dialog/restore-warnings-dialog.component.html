@@ -1,29 +1,8 @@
-<div class="dialog-container">
-    <div class="dialog-header">
-        <div class="dialog-title-row">
-            <app-svg-icon
-                icon="alert-circle"
-                size="20px"
-                class="warning-icon"
-            />
-            <h2 class="dialog-title">{{ title }}</h2>
-        </div>
-        <button
-            type="button"
-            class="close-button"
-            aria-label="Close"
-            matTooltip="Close"
-            (click)="dialogRef.close()"
-        >
-            <app-svg-icon
-                icon="x"
-                size="20px"
-            />
-        </button>
-    </div>
-
-    <div class="dialog-divider"></div>
-
+<app-dialog-shell
+    class="restore-warnings-dialog"
+    icon="alert-circle"
+    [dialogTitle]="title"
+>
     <p class="dialog-message">{{ message }}</p>
 
     <div class="warnings-list">
@@ -78,18 +57,10 @@
         </span>
     </ng-template>
 
-    <div class="dialog-divider"></div>
-
-    <div class="dialog-footer">
-        <app-button
-            type="outline-primary"
-            (click)="dialogRef.close()"
-            >Close</app-button
-        >
-        <app-button
-            type="primary"
-            (click)="dialogRef.close()"
-            >Got it</app-button
-        >
-    </div>
-</div>
+    <app-button
+        dialogFooter
+        type="primary"
+        (click)="dialogRef.close()"
+        >Got it</app-button
+    >
+</app-dialog-shell>

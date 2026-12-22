@@ -9,23 +9,6 @@ export interface FlowImportResultItem extends ImportResultItem {
     persistent_variables?: boolean | null;
 }
 
-export interface ProjectImportResultItem extends ImportResultItem {
-    description?: string | null;
-    process?: string | null;
-    memory?: boolean | null;
-    max_rpm?: number | null;
-    planning?: boolean | null;
-}
-
-export interface AgentImportResultItem extends ImportResultItem {
-    goal?: string | null;
-    backstory?: string | null;
-    max_iter?: number | null;
-    memory?: boolean | null;
-    allow_delegation?: boolean | null;
-    allow_code_execution?: boolean | null;
-}
-
 export interface LLMModelImportResultItem extends ImportResultItem {
     provider_name?: string | null;
     predefined?: boolean | null;
@@ -61,12 +44,19 @@ export interface EntityTypeResult<T extends ImportResultItem = ImportResultItem>
     };
 }
 
-/** A file entry the import left out, because its feature is off on this server (voice configs without voice). */
+/** Why the import left a file entry out. */
+export type SkippedImportReason = 'disabled' | 'unsupported';
+
+/**
+ * A file entry the import left out: `disabled` when its feature is off on this server (voice configs without voice),
+ * `unsupported` when the server no longer imports that kind of entry (legacy CrewAI-era entities).
+ */
 export interface SkippedImportEntry {
     entity_type: string;
     /** The entry's id in the file; the file is untrusted, so it may be missing. */
     entity_id: number | string | null;
     name: string | null;
+    reason: SkippedImportReason;
 }
 
 /** Why the import could not bind a secret name the imported code reads. */
@@ -84,8 +74,6 @@ export interface MissingImportSecret {
 
 export interface ImportResult {
     Flow?: EntityTypeResult<FlowImportResultItem>;
-    Project?: EntityTypeResult<ProjectImportResultItem>;
-    Agent?: EntityTypeResult<AgentImportResultItem>;
     LLMModel?: EntityTypeResult<LLMModelImportResultItem>;
     LLMConfig?: EntityTypeResult<LLMConfigImportResultItem>;
     PythonCodeTool?: EntityTypeResult<PythonCodeToolImportResultItem>;

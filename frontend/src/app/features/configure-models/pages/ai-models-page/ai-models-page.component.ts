@@ -27,6 +27,7 @@ import {
     AuthorshipDetailsSource,
     ButtonComponent,
     CheckboxComponent,
+    dialogShellConfig,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
     ModelConfigDialogComponent,
@@ -176,9 +177,6 @@ const DECISION_BULK_DELETE_LABEL: BulkDeleteLabel = {
 
 /** A collapsible section of the page: one of the config sections, or Default Models. */
 type PageSectionKey = LibrarySectionKey | 'defaults';
-
-/** The Voice dialog has a fixed height, the others' maximum; the model config dialog sizes itself. */
-const VOICE_DIALOG_SIZE = { height: '800px', maxHeight: '90vh', width: '560px' };
 
 /**
  * Settings ▸ AI Models: the organization's LLM, Embeddings, Voice and decision model configs, each a collapsible
@@ -728,7 +726,10 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     private openModelConfig(data: ModelConfigDialogData): void {
-        const dialogRef = this.dialog.open<boolean>(ModelConfigDialogComponent, { autoFocus: false, data });
+        const dialogRef = this.dialog.open<boolean>(
+            ModelConfigDialogComponent,
+            dialogShellConfig({ autoFocus: false, data })
+        );
         const isLinkedLlmConfig =
             data.kind === 'llm' &&
             this.decisionConfigStorage.configs().some((config) => config.llm_config === data.configId);
@@ -740,7 +741,7 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     private openRealtimeDialog(data: RealtimeConfigDialogData): void {
-        this.dialog.open(RealtimeConfigDialogComponent, { ...VOICE_DIALOG_SIZE, disableClose: true, data });
+        this.dialog.open(RealtimeConfigDialogComponent, dialogShellConfig({ disableClose: true, data }));
     }
 
     /**

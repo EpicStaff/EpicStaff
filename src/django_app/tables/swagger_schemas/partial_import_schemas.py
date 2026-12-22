@@ -27,6 +27,9 @@ PARTIAL_IMPORT_SWAGGER = {
                 "(`total`, `created`, `reused`, items `{id, name}`) when the code's secret "
                 "names created a placeholder secret or were bound to an existing one; a "
                 "placeholder secret stays even if the content is discarded. "
+                "`skipped`: the file's entries left out, each `{entity_type, entity_id, name, "
+                "reason}`; `reason` is `unsupported` (a CrewAI-era entity or node) or "
+                "`disabled` (its feature is switched off). "
                 "`missing_secrets`, beside `summary`: the names left unbound, as in the flow "
                 "import response."
             )

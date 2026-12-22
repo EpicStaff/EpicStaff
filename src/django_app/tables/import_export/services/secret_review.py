@@ -16,7 +16,7 @@ from rest_framework.exceptions import ValidationError
 from tables.import_export.constants import MAIN_ENTITY_KEY
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
-from tables.import_export.preparation import leave_out_disabled_entities
+from tables.import_export.preparation import leave_out_skipped_entities
 from tables.import_export.registry import entity_registry
 from tables.import_export.secret_names import declared_secret_names, export_entries
 from tables.services.secrets.declaration_binder import SecretDeclarationBinder
@@ -38,8 +38,8 @@ def review_declared_secrets(
     written, names resolve only in `org_id`, and without those rights nothing is queried.
 
     Args:
-        data: The shape-checked file at the current version. Entries of a switched-off
-            entity type are left out, as the import leaves them out.
+        data: The shape-checked file at the current version. Unsupported entries and
+            those of a switched-off entity type are left out, as the import leaves them out.
     """
     binder = SecretDeclarationBinder.for_import(
         org_id=org_id, user=user, effective_permissions=effective_permissions
@@ -48,7 +48,7 @@ def review_declared_secrets(
     may_read = effective_permissions.can(ResourceType.SECRETS, Permission.READ)
     secret_outcomes = None
     if may_use and may_read:
-        imported_data, _ = leave_out_disabled_entities(data, entity_registry)
+        imported_data, _ = leave_out_skipped_entities(data, entity_registry)
         secret_outcomes = binder.preview(sorted(_names_the_import_binds(imported_data, org_id)))
     return {
         "creates_missing_secrets": may_use and binder.creates_missing_secrets,

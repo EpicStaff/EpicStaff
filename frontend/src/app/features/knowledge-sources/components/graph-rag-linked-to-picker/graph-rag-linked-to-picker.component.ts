@@ -1,10 +1,11 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { CdkConnectedOverlay, CdkOverlayOrigin, Overlay } from '@angular/cdk/overlay';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, LoadingSpinnerComponent, SearchComponent } from '@shared/components';
+import { LinkOverlayToModalDialogDirective } from '@shared/directives';
 import { EMPTY, Subject } from 'rxjs';
 import { catchError, debounceTime, groupBy, mergeMap, switchMap, tap } from 'rxjs/operators';
 
@@ -80,6 +81,7 @@ const EMPTY_STATE: TabState = {
         CdkConnectedOverlay,
         CdkOverlayOrigin,
         CdkTrapFocus,
+        LinkOverlayToModalDialogDirective,
         LoadingSpinnerComponent,
         SearchComponent,
         MatTooltip,
@@ -112,6 +114,7 @@ export class GraphRagLinkedToPickerComponent {
 
     // 5. Public template-bound
     protected readonly overlayPositions = OVERLAY_POSITIONS;
+    protected readonly popoverId = inject(_IdGenerator).getId('graph-rag-linked-to-');
 
     // 6. Private fields
     private readonly overlay = inject(Overlay);

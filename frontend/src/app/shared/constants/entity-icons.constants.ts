@@ -5,8 +5,6 @@
 export const ENTITY_ICONS: Record<string, string> = {
     // Core entities - file paths
     Flow: 'ui/top-flow-icon',
-    Project: 'ui/project',
-    Agent: 'ui/agent',
 
     // Tool entities - file paths
     MCPTool: 'ui/tools',

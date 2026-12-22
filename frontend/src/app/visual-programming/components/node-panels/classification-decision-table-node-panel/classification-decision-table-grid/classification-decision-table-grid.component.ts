@@ -31,6 +31,7 @@ import {
     AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
+    dialogShellConfig,
     HelpTooltipComponent,
     MultiSelectComponent,
     SelectItem,
@@ -3081,12 +3082,14 @@ export class ClassificationDecisionTableGridComponent implements OnDestroy {
         if (!this.areSelectedRowsContiguous(nodes)) return;
         const namesToGroup = new Set(nodes.map((n: IRowNode) => (n.data as ConditionGroup).group_name));
 
-        const dialogRef = this.dialog.open<CdtGroupDialogResult, CdtGroupDialogData>(CdtGroupDialogComponent, {
-            data: { mode: 'create' },
-            panelClass: 'custom-dialog-panel',
-            disableClose: true,
-            backdropClass: 'cdt-group-dialog-backdrop',
-        });
+        const dialogRef = this.dialog.open<CdtGroupDialogResult, CdtGroupDialogData>(
+            CdtGroupDialogComponent,
+            dialogShellConfig({
+                data: { mode: 'create' } satisfies CdtGroupDialogData,
+                disableClose: true,
+                backdropClass: 'cdt-group-dialog-backdrop',
+            })
+        );
 
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (!result) return;
@@ -3121,12 +3124,18 @@ export class ClassificationDecisionTableGridComponent implements OnDestroy {
         event.stopPropagation();
         const section = findCdtSection(this.sectionsState(), sectionId);
 
-        const dialogRef = this.dialog.open<CdtGroupDialogResult, CdtGroupDialogData>(CdtGroupDialogComponent, {
-            data: { mode: 'edit', name: section?.name ?? '', color: getCdtSectionColor(section) },
-            panelClass: 'custom-dialog-panel',
-            disableClose: true,
-            backdropClass: 'cdt-group-dialog-backdrop',
-        });
+        const dialogRef = this.dialog.open<CdtGroupDialogResult, CdtGroupDialogData>(
+            CdtGroupDialogComponent,
+            dialogShellConfig({
+                data: {
+                    mode: 'edit',
+                    name: section?.name ?? '',
+                    color: getCdtSectionColor(section),
+                } satisfies CdtGroupDialogData,
+                disableClose: true,
+                backdropClass: 'cdt-group-dialog-backdrop',
+            })
+        );
 
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (!result) return;

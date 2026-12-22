@@ -126,4 +126,21 @@ describe('FlowRenameDialogComponent', () => {
         expect(fieldError()).toBeUndefined();
         expect(close).not.toHaveBeenCalled();
     });
+
+    it('cannot be closed from its close button while the rename is being saved', () => {
+        const closeButton = (): HTMLButtonElement =>
+            root().querySelector<HTMLButtonElement>('[data-test="dialog-shell-close-button"] button')!;
+        typeName('Invoices 2026');
+        save();
+
+        closeButton().click();
+        expect(close).not.toHaveBeenCalled();
+
+        httpMock
+            .expectOne({ method: 'PATCH', url: FLOW_URL })
+            .flush({ type: 'server_error', errors: [] }, { status: 500, statusText: 'Internal Server Error' });
+        fixture.detectChanges();
+        closeButton().click();
+        expect(close).toHaveBeenCalledTimes(1);
+    });
 });

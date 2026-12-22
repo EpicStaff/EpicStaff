@@ -182,7 +182,7 @@ describe('ImportWithReviewService', () => {
             { result: 'an empty missing list', value: { missing_secrets: [] } },
             // A reused secret already holds its value: nothing to warn about, nothing to reload.
             { result: 'only reused secrets', value: SECRET_REUSED },
-            { result: 'no secret lists', value: { Agent: { total: 1 } } },
+            { result: 'no secret lists', value: { PythonCodeTool: { total: 1 } } },
             { result: 'a result that is not an object', value: 'import job' },
         ])('show no warning for $result, and the result is emitted at once', async ({ value }) => {
             const emitted = await importedBy(jsonExport(), config({ archive: false, importFile: () => of(value) }));

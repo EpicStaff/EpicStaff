@@ -21,6 +21,7 @@ const VOICE_CONFIG_LEFT_OUT: SkippedImportEntry = {
     entity_type: 'OpenAIRealtimeConfig',
     entity_id: 4,
     name: 'Voice assistant',
+    reason: 'disabled',
 };
 
 function render(importResult: ImportResult): HTMLElement {
@@ -47,6 +48,7 @@ const ELEVENLABS_CONFIG_LEFT_OUT: SkippedImportEntry = {
     entity_type: 'ElevenLabsRealtimeConfig',
     entity_id: 9,
     name: 'Phone line',
+    reason: 'disabled',
 };
 
 /** An import result carrying only the server's report on the secrets the import's code names. */
@@ -77,14 +79,14 @@ const SECRETS_CREATED_AND_REUSED: ImportResult = {
     },
 };
 
-function importedFlowsAndAgents(): ImportResult {
+function importedFlowsAndTools(): ImportResult {
     return {
         Flow: {
             total: 2,
             created: { count: 1, items: [{ id: 1, name: 'Billing' }] },
             reused: { count: 1, items: [{ id: 2, name: 'Support' }] },
         },
-        Agent: {
+        PythonCodeTool: {
             total: 3,
             created: {
                 count: 3,
@@ -101,6 +103,10 @@ function importedFlowsAndAgents(): ImportResult {
 
 function normalizedText(element: Element | null): string {
     return (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function legacyEntry(entityType: string, entityId: number): SkippedImportEntry {
+    return { entity_type: entityType, entity_id: entityId, name: null, reason: 'unsupported' };
 }
 
 describe('ImportResultDialogComponent', () => {
@@ -133,7 +139,7 @@ describe('ImportResultDialogComponent', () => {
     ])(
         'counts and lists only the imported entities when the server reports $skippedEntries skipped',
         ({ skipped, skippedCounts, secrets }) => {
-            const host = render({ ...importedFlowsAndAgents(), skipped, ...secrets });
+            const host = render({ ...importedFlowsAndTools(), skipped, ...secrets });
 
             expect(text(host, '.summary-title .summary-count')).toBe('5');
             expect(text(host, '.created-count')).toBe('4');
@@ -171,7 +177,7 @@ describe('ImportResultDialogComponent', () => {
     }
 
     it('shows the secrets as a card counted in the totals, listing the created and the reused ones', () => {
-        const host = render({ ...importedFlowsAndAgents(), ...SECRETS_CREATED_AND_REUSED });
+        const host = render({ ...importedFlowsAndTools(), ...SECRETS_CREATED_AND_REUSED });
 
         expect(text(host, '.summary-title .summary-count')).toBe('8');
         expect(text(host, '.created-count')).toBe('5');
@@ -193,8 +199,37 @@ describe('ImportResultDialogComponent', () => {
         },
         { report: 'names left unbound', secrets: SECRETS_LEFT_UNBOUND },
     ])('shows no name left unbound anywhere when the server reports $report: the toast tells them', ({ secrets }) => {
-        const host = render({ ...importedFlowsAndAgents(), ...secrets });
+        const host = render({ ...importedFlowsAndTools(), ...secrets });
 
         expect(host.textContent).not.toContain('SLACK_TOKEN');
     });
+
+    it.each([
+        {
+            skippedEntries: 'none',
+            skipped: [],
+            disabledLine: undefined,
+            unsupportedLine: undefined,
+        },
+        {
+            skippedEntries: 'legacy entries only',
+            skipped: [legacyEntry('Agent', 1), legacyEntry('Project', 2), legacyEntry('Agent', 3)],
+            disabledLine: undefined,
+            unsupportedLine: 'Not imported (no longer supported): 2 Agent (legacy), 1 Project (legacy)',
+        },
+        {
+            skippedEntries: 'legacy entries and a voice config',
+            skipped: [VOICE_CONFIG_LEFT_OUT, legacyEntry('CrewNode', 5), legacyEntry('CrewTag', 6)],
+            disabledLine: 'Not imported (voice is off on this server): 1 OpenAI Realtime Model Configuration',
+            unsupportedLine: 'Not imported (no longer supported): 1 Crew Node (legacy), 1 Project Tag (legacy)',
+        },
+    ])(
+        'groups what the server left out by reason when it reports $skippedEntries',
+        ({ skipped, disabledLine, unsupportedLine }) => {
+            const host = render({ skipped });
+
+            expect(text(host, '[data-test="import-result-skipped"]')).toBe(disabledLine);
+            expect(text(host, '[data-test="import-result-unsupported"]')).toBe(unsupportedLine);
+        }
+    );
 });

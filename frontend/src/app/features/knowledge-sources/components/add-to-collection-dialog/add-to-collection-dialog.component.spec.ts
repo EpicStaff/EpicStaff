@@ -43,7 +43,8 @@ describe('AddToCollectionDialogComponent', () => {
                 disconnect(): void {}
             }
         );
-        dialogRef = { close: vi.fn(), disableClose: undefined };
+        // As opened from the files page: Esc and the backdrop close the dialog.
+        dialogRef = { close: vi.fn(), disableClose: false };
         pendingImport = new Subject();
         documentsStorage = { importFromStorage: vi.fn(() => pendingImport) };
 
@@ -83,4 +84,45 @@ describe('AddToCollectionDialogComponent', () => {
         expect(documentsStorage.importFromStorage).toHaveBeenCalledWith(3, data.items);
         expect(dialogRef.close).toHaveBeenCalledWith(response);
     });
+
+    // A dialog closed mid-import would drop the outcome, so ✕, Esc and the backdrop wait for it.
+    it('cannot be closed by its close button, Esc or the backdrop while importing, then closes with the response', () => {
+        const response: ImportFromStorageResponse = { message: 'ok', documents: [], skipped: [] };
+        startImport();
+
+        closeButton().click();
+        expect(dialogRef.close).not.toHaveBeenCalled();
+        expect(dialogRef.disableClose).toBe(true);
+
+        pendingImport.next(response);
+        pendingImport.complete();
+        expect(dialogRef.close.mock.calls).toEqual([[response]]);
+    });
+
+    // On failure the storage service has already shown the error; the user may retry or leave.
+    it('stays open after a failed import, and its close button, Esc and the backdrop close it again', () => {
+        startImport();
+
+        pendingImport.next(null);
+        pendingImport.complete();
+        fixture.detectChanges();
+
+        expect(dialogRef.close).not.toHaveBeenCalled();
+        expect(dialogRef.disableClose).toBe(false);
+        closeButton().click();
+        expect(dialogRef.close).toHaveBeenCalledTimes(1);
+    });
+
+    function startImport(): void {
+        component.selectCollection(3);
+        component.onSubmit();
+        fixture.detectChanges();
+    }
+
+    /** The native button inside the shell's close icon button; a click on the host does not reach it. */
+    function closeButton(): HTMLButtonElement {
+        return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+            '[data-test="dialog-shell-close-button"] button'
+        )!;
+    }
 });

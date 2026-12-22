@@ -8,6 +8,7 @@
         aria-label="Show options"
         matTooltip="Show options"
         [attr.aria-expanded]="isOpen()"
+        [attr.aria-controls]="isOpen() ? panelId : null"
         (click)="toggle()"
     >
         <app-svg-icon
@@ -21,6 +22,7 @@
     <div
         class="select-dropdown__panel"
         cdkTrapFocus
+        [attr.id]="panelId"
         [cdkTrapFocusAutoCapture]="true"
         [style.max-height]="panelMaxHeight()"
         [style.min-height.px]="panelMinHeight()"

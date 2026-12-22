@@ -2,8 +2,7 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { afterNextRender, Component, computed, DestroyRef, inject, Injector, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { filter, finalize } from 'rxjs';
 
@@ -17,9 +16,6 @@ export interface MarketCaCertificatesDialogData {
     /** A source on the internal network: only such a source may have CA certificates. */
     source: MarketSource;
 }
-
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const MARKET_CA_CERTIFICATES_DIALOG_TITLE_ID = 'market-ca-certificates-dialog-title';
 
 /** The certificates field; pass `#<id>` as `autoFocus` when opening the dialog, so pasting can start at once. */
 export const MARKET_CA_CERTIFICATES_INPUT_ID = 'market-ca-certificates-value';
@@ -36,13 +32,7 @@ export const MARKET_CA_CERTIFICATES_INPUT_ID = 'market-ca-certificates-value';
  */
 @Component({
     selector: 'app-market-ca-certificates-dialog',
-    imports: [
-        MatTooltip,
-        AppSvgIconComponent,
-        ButtonComponent,
-        EnterSubmitDirective,
-        MarketCaCertificatesFieldComponent,
-    ],
+    imports: [ButtonComponent, EnterSubmitDirective, MarketCaCertificatesFieldComponent, DialogShellComponent],
     templateUrl: './market-ca-certificates-dialog.component.html',
     styleUrl: './market-ca-certificates-dialog.component.scss',
 })
@@ -56,7 +46,6 @@ export class MarketCaCertificatesDialogComponent {
 
     protected readonly data = inject<MarketCaCertificatesDialogData>(DIALOG_DATA);
     protected readonly currentCount = this.data.source.internal_ca_certificates.length;
-    protected readonly titleId = MARKET_CA_CERTIFICATES_DIALOG_TITLE_ID;
     protected readonly inputId = MARKET_CA_CERTIFICATES_INPUT_ID;
     protected readonly title =
         this.currentCount > 0
@@ -83,6 +72,8 @@ export class MarketCaCertificatesDialogComponent {
             )
             .subscribe(() => this.close());
         this.certificatesControl.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.problem.set(null));
+        // The close button closes the dialog without going through `close()`: the PEM goes with the dialog all the same.
+        this.destroyRef.onDestroy(() => this.certificatesControl.reset());
     }
 
     protected save(): void {

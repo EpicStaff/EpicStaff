@@ -22,7 +22,6 @@ from tables.models import (
     KeyValueTable,
     KeyValueTableEntry,
     DocumentMetadata,
-    CrewNode,
     Graph,
     PythonCode,
     PythonCodeTool,
@@ -599,7 +598,7 @@ def test_every_named_flow_node_model_has_a_node_type():
         and _has_node_name_column(model)
     }
 
-    assert named_node_models - {CrewNode} == set(FLOW_BIN_NODE_TYPES)
+    assert named_node_models == set(FLOW_BIN_NODE_TYPES)
 
 
 @pytest.mark.django_db

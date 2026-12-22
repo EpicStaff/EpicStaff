@@ -85,6 +85,12 @@ class ViewSetImportExportService:
         report how the code's secret names were bound (see
         `SecretDeclarationBinder.outcome`).
 
+        Returns:
+            The import summary (see `IDMapper.get_import_summary`) plus `skipped`: one
+            `{"entity_type", "entity_id", "name", "reason"}` per entry of the file left
+            out as unsupported or switched off (see `leave_out_skipped_entities`), empty
+            when none. `skipped` is not an entity type.
+
         Raises:
             UseImportJobError: The `.zip` is an export of this entity carrying
                 knowledge collections.
@@ -106,6 +112,7 @@ class ViewSetImportExportService:
             )
         return {
             **id_mapper.get_import_summary(registry),
+            "skipped": id_mapper.skipped,
             "missing_secrets": id_mapper.secret_binder.missing_secrets(),
         }
 
@@ -122,11 +129,11 @@ class ViewSetImportExportService:
         """Import the export archive at `path`; returns the import summary.
 
         Used by the import job, which owns the file and deletes it afterwards. Besides
-        the summary's per-type keys, `skipped` lists the file's entries left out because
-        their feature is switched off (see `leave_out_disabled_entities`), empty when none,
-        and a `Secret` entry (when the import created or bound a secret) and
-        `missing_secrets` report how the code's secret names were bound (see
-        `SecretDeclarationBinder.outcome`).
+        the summary's per-type keys, `skipped` lists the file's entries left out as
+        unsupported or because their feature is switched off (see
+        `leave_out_skipped_entities`), empty when none, and a `Secret` entry (when the
+        import created or bound a secret) and `missing_secrets` report how the code's
+        secret names were bound (see `SecretDeclarationBinder.outcome`).
         `actor` is who the import's user-action records name (see `ImportService.import_data`).
 
         Raises:

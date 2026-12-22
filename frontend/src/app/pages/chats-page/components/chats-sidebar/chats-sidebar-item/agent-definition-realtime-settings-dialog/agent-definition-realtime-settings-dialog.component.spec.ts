@@ -1,4 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -153,7 +154,9 @@ describe('AgentDefinitionRealtimeSettingsDialogComponent voice picker', () => {
     function voiceOptions(host: HTMLElement): HTMLButtonElement[] {
         host.querySelector<HTMLButtonElement>('app-voice-selector button[aria-expanded]')!.click();
         fixture.detectChanges();
-        return Array.from(host.querySelectorAll<HTMLButtonElement>('app-voice-selector button[aria-pressed]'));
+        // The list opens in a CDK overlay, outside the dialog host.
+        const overlay = TestBed.inject(OverlayContainer).getContainerElement();
+        return Array.from(overlay.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
     }
 
     it.each([

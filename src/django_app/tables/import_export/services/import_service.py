@@ -18,7 +18,7 @@ from tables.import_export.default_model_choices import resolve_default_model_cho
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
-from tables.import_export.preparation import leave_out_disabled_entities, prepare_import_data
+from tables.import_export.preparation import leave_out_skipped_entities, prepare_import_data
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.secret_names import any_declares_secrets, export_entries
@@ -55,8 +55,8 @@ class ImportService:
         for code naming secrets) are skipped, and no placeholder secret is created.
         `strategy_kwargs` reach every strategy's `import_entity` as keyword arguments.
 
-        Entries of a switched-off entity type are not created; the returned
-        IDMapper's `skipped` lists them.
+        Entries of an unsupported or switched-off entity type are not created; the
+        returned IDMapper's `skipped` lists them.
 
         Each code's `secret_names` are bound to the organization's secrets of those names
         by the returned IDMapper's `secret_binder`, which also lists the placeholder
@@ -81,7 +81,7 @@ class ImportService:
         denied_resources = set()
         assert_no_top_level_node_lists(export_data)
         export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
-        export_data, id_mapper.skipped = leave_out_disabled_entities(export_data, self.registry)
+        export_data, id_mapper.skipped = leave_out_skipped_entities(export_data, self.registry)
         # A trigger node in the file is live once created, so the whole import needs
         # flows:USE; refused here, before the transaction opens, so nothing is written.
         if effective_permissions is not None and TriggerNodeInspector.has_any_in_export(

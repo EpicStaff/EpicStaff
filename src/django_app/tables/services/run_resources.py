@@ -266,8 +266,6 @@ RUN_REFERENCE_EXEMPTIONS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("agents.Surface", "owner_agent"): (
             "The owner agent is not used by a node that uses the surface."
         ),
-        ("tables.GraphRag", "agents"): "Legacy crew agents, which never run in a flow.",
-        ("tables.NaiveRag", "agents"): "Legacy crew agents, which never run in a flow.",
         ("tables.ClassificationConditionGroup", "prompt"): (
             "Names a prompt of the same decision table by its key; a run reads the prompts "
             "as children of the table."
@@ -282,7 +280,6 @@ RUN_REFERENCE_EXEMPTIONS: Mapping[tuple[str, str], str] = MappingProxyType(
 # Child rows of a model the walk reaches that it does not follow: (child model, fk).
 RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
     {
-        ("tables.CrewNode", "graph"): "Crew nodes are never part of a run.",
         ("tables.GraphNote", "graph"): "Canvas notes.",
         ("tables.GraphVersion", "graph"): "Saved history; a run uses the current flow.",
         ("tables.GraphOrganization", "graph"): "Persistent-variable values.",
@@ -294,15 +291,9 @@ RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("tables.DocumentMetadata", "source_collection"): "The collection's indexed documents.",
         ("tables.NaiveRagDocumentConfig", "naive_rag"): "Index data of the RAG.",
         ("tables.GraphRagDocument", "graph_rag"): "Index data of the RAG.",
-        ("tables.AgentNaiveRag", "naive_rag"): "A legacy crew-agent link.",
-        ("tables.AgentGraphRag", "graph_rag"): "A legacy crew-agent link.",
         ("tables.PythonCodeToolConfig", "tool"): (
             "Tool settings used only by legacy crew agents, which never run in a flow."
         ),
-        ("tables.AgentPythonCodeTools", "pythoncodetool"): "A legacy crew-agent link.",
-        ("tables.TaskPythonCodeTools", "tool"): "A legacy crew-task link.",
-        ("tables.AgentMcpTools", "mcptool"): "A legacy crew-agent link.",
-        ("tables.TaskMcpTools", "tool"): "A legacy crew-task link.",
         ("tables.PythonCodeToolFavorite", "tool"): "A person's favourites.",
         ("tables.McpToolFavorite", "tool"): "A person's favourites.",
         ("ai_models.LLMModelFavorite", "llm_model"): "A person's favourites.",

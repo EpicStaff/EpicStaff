@@ -1,8 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent, LoadingSpinnerComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent, LoadingSpinnerComponent } from '@shared/components';
 import { UserDatePipe } from '@shared/pipes';
 import { filter, finalize, Observable } from 'rxjs';
 
@@ -68,9 +67,6 @@ const WORDINGS: Readonly<Record<PluginSuspendDialogKind, SuspendDialogWording>> 
     },
 };
 
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const PLUGIN_SUSPEND_DIALOG_TITLE_ID = 'plugin-suspend-dialog-title';
-
 /** Under the default-model settings that point at the plugin's configs; the AI Models page can change every one. */
 export const PLUGIN_DEFAULT_MODELS_HINT =
     'New agents and features outside runs, such as the flow assistant, keep using these settings. ' +
@@ -114,12 +110,11 @@ interface SuspendPreviewView {
 @Component({
     selector: 'app-plugin-suspend-dialog',
     imports: [
-        MatTooltip,
-        AppSvgIconComponent,
         ButtonComponent,
         UserDatePipe,
         LoadingSpinnerComponent,
         PluginPreviewSectionComponent,
+        DialogShellComponent,
     ],
     templateUrl: './plugin-suspend-dialog.component.html',
     styleUrl: './plugin-suspend-dialog.component.scss',
@@ -148,7 +143,6 @@ export class PluginSuspendDialogComponent implements OnInit {
     protected readonly organizationFlowsEmptyText = `None. No flow of ${this.organizationName} uses anything ${this.data.pluginName} owns.`;
     protected readonly pluginFlowsHeading = `${this.data.pluginName}'s own flows`;
     protected readonly defaultModelsHeading = `Default-model settings that use ${this.data.pluginName}'s model configurations`;
-    protected readonly titleId = PLUGIN_SUSPEND_DIALOG_TITLE_ID;
     protected readonly hiddenTexts = HIDDEN_TEXTS;
 
     private readonly dialogRef = inject<DialogRef<unknown>>(DialogRef);

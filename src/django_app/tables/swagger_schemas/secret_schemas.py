@@ -19,8 +19,10 @@ SECRET_USAGE_GET = {
         "display-only badge number, which may be null. `node_type` "
         "values are the frontend node-type identifiers. Items in the other "
         "categories carry a `type` naming which model they are, because a category "
-        "can hold several — `llm_configs` folds four and `tools` folds two, and two "
-        "of them may share a name. "
+        "can hold several models whose rows may share a name, and an integer `id`: "
+        "the resource's own id, or for `webhook_trigger_auth` the webhook trigger's "
+        "and for `twilio_channel` the realtime channel's. An item is one (`type`, "
+        "`id`), so two same-named resources are two items and two usages. "
         "Only resources the requesting user has READ permission on are listed; "
         "`readable_total` counts those, and `hidden_total` counts the referencing "
         "resources withheld, so a secret that is referenced only by resources the "
@@ -92,11 +94,11 @@ SECRET_USAGE_GET = {
                             },
                             {
                                 "key": "tools",
-                                "items": [{"name": "Stripe refund", "type": "mcp_tool"}],
+                                "items": [{"id": 7, "name": "Stripe refund", "type": "mcp_tool"}],
                             },
                             {
                                 "key": "llm_configs",
-                                "items": [{"name": "gpt-4o prod", "type": "llm_config"}],
+                                "items": [{"id": 3, "name": "gpt-4o prod", "type": "llm_config"}],
                             },
                         ],
                     },
