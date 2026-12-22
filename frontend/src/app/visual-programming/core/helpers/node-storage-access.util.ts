@@ -113,7 +113,7 @@ export function storageFilePicksOf(node: NodeModel): (number | null)[] {
  * The first action the reader lacks to let a node pick `row`, or null when they may: picking is a grant, so they must
  * hold every action the node gets from the row (`viewOnly`: View; else every action the row gives, List on a folder
  * judged as View). Without the summary (`isLoaded` false) nothing is known, so nothing may be picked. A row the summary
- * lacks was added in this session: the Flow files dialog let the reader tick only what they hold.
+ * lacks was added since the last save: the server judges it at save.
  */
 export function missingPickAction(
     row: VisibleFlowFilePermission,

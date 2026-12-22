@@ -2,6 +2,7 @@ import { NodeType } from '@shared/models';
 
 import { FlowFileAction } from '../models/flow-files.model';
 import {
+    FlowStorageAccessNote,
     FlowStorageAccessSummary,
     FlowStorageAccessSummaryNode,
     FlowStorageAccessSummaryNodeReference,
@@ -22,6 +23,7 @@ const SUMMARY_NODE_TYPE: Readonly<Partial<Record<NodeType, string>>> = {
 
 const NO_NODES: readonly FlowStorageAccessSummaryNodeReference[] = [];
 const NO_REQUESTS: readonly SurfaceFileRequest[] = [];
+const NO_NOTES: readonly FlowStorageAccessNote[] = [];
 
 /**
  * The reader's file access in one saved flow, as the server's summary of it gives it
@@ -58,6 +60,11 @@ export class FlowFileAccess {
     /** Every node with file access the summary lists; empty without a summary. */
     public nodes(): readonly FlowStorageAccessSummaryNode[] {
         return this.summary?.nodes ?? [];
+    }
+
+    /** The storage limits the summary tells of, on paths the reader may view; empty without a summary. */
+    public accessNotes(): readonly FlowStorageAccessNote[] {
+        return this.summary?.access_notes ?? NO_NOTES;
     }
 
     /**

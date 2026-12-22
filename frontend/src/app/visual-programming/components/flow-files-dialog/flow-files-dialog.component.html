@@ -26,14 +26,44 @@
     </div>
 
     <div class="flow-files-dialog__body">
+        @if (accessNotes().length > 0) {
+            <details class="access-notes">
+                <summary class="access-notes__summary text-body-small">
+                    <app-svg-icon
+                        class="access-notes__icon"
+                        icon="alert-triangle"
+                        size="14px"
+                    />
+                    {{ accessNotesLabel() }}
+                </summary>
+                <ul class="access-notes__list">
+                    @for (note of accessNotes(); track $index) {
+                        <li class="access-notes__item text-body-small">
+                            <span class="access-notes__node">{{ note.nodeName }}</span>
+                            <span class="access-notes__path">{{ note.path }}</span>
+                            <span class="access-notes__text">{{ note.text }}</span>
+                            @if (note.agentDefinitionId !== null) {
+                                <a
+                                    class="access-notes__link"
+                                    routerLink="/agents"
+                                    target="_blank"
+                                    rel="noopener"
+                                    [queryParams]="{ agentId: note.agentDefinitionId }"
+                                    >Open agent</a
+                                >
+                            }
+                        </li>
+                    }
+                </ul>
+            </details>
+        }
+
         <app-machine-file-access-list
             states="allow-only"
             emptyText="No files yet. Nodes of this flow can't use any files."
             [rows]="matrixRows()"
             [fileTree]="fileTree()"
             [readonly]="readonly()"
-            [frozenCellReason]="frozenCellReason"
-            [cellHint]="cellHint"
             [rowDetail]="usage"
             [refusal]="refusal()"
             (rowsChange)="onRowsChange($event)"
@@ -51,6 +81,9 @@
                         <li class="not-given__item text-body-small">
                             <span class="not-given__path">{{ request.path }}</span>
                             <span class="not-given__nodes">{{ request.nodeNames.join(', ') }}</span>
+                            @if (request.affectedByHidden) {
+                                <span class="not-given__hidden">{{ hiddenChangesText }}</span>
+                            }
                         </li>
                     }
                 </ul>

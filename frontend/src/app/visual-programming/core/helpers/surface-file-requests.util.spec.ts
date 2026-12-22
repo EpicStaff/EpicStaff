@@ -34,10 +34,11 @@ interface RuleCase {
     expected: SurfaceFileRequestNoteEntry[];
 }
 
-// The rule the server applies to a saved node: an entry only where a row allows something; asked = allowed on the
-// path or a folder holding it, minus a deny on the path or a folder holding it; an entry inside a broader one asking
-// at least as much is dropped; given = asked actions a flow row has where the paths overlap, unless a deny of that
-// action covers the narrower path.
+// The rule the server applies to a saved node: an entry only where a row allows something; asked = what the surfaces
+// allow on the path, each item decided by its own row or else the nearest folder row above it (unset allows nothing),
+// a deny of any surface taking the action away; an entry inside a broader one asking at least as much is dropped;
+// given = asked actions the node gets on the path or inside it, where the flow's rows, resolved the same way, allow
+// them too.
 const RULE_CASES: RuleCase[] = [
     {
         case: 'a deny inside the asked folder; the flow gives a sibling folder inside it',
@@ -58,6 +59,24 @@ const RULE_CASES: RuleCase[] = [
         surfaceRows: [row(14, { can_view: 'allow' }), row(16, { can_view: 'allow' })],
         flowFiles: [{ path: 'finance/b.txt', actions: ['read'] }],
         expected: [{ path: 'finance/', surfaceName: 'Finance', requestedActions: ['read'], givenActions: ['read'] }],
+    },
+    {
+        case: "an unset cell on a file's own row inside an asked folder does not ask that action",
+        surfaceRows: [row(14, { can_view: 'allow' }), row(16, { can_edit: 'allow' })],
+        flowFiles: [],
+        expected: [
+            { path: 'finance/', surfaceName: 'Finance', requestedActions: ['read'], givenActions: [] },
+            { path: 'finance/a.txt', surfaceName: 'Finance', requestedActions: ['update'], givenActions: [] },
+        ],
+    },
+    {
+        case: 'the flow gives the folder but its row on the asked file closes it',
+        surfaceRows: [row(16, { can_view: 'allow' })],
+        flowFiles: [
+            { path: 'finance/', actions: ['read'] },
+            { path: 'finance/a.txt', actions: [] },
+        ],
+        expected: [{ path: 'finance/a.txt', surfaceName: 'Finance', requestedActions: ['read'], givenActions: [] }],
     },
 ];
 

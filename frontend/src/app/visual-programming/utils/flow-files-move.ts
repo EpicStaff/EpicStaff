@@ -1,7 +1,7 @@
 import { NodeType } from '@shared/models';
 
 import { FlowFileAccess } from '../core/helpers/flow-file-access.util';
-import { givenByFlowFiles } from '../core/helpers/flow-file-cover.util';
+import { coversPath, decidingRow, decisionPointsOf } from '../core/helpers/flow-file-cover.util';
 import {
     holdsHiddenFileAccess,
     missingPickAction,
@@ -33,7 +33,8 @@ interface FlowFileUse {
 /**
  * The target flow's Flow files after `movedNodes` move into it from the source flow, or null when the move must be
  * refused as a whole. The rows the moved nodes use travel with them, file by file: a file the target lacks gets the
- * source row with its actions; a file the target has keeps the target's row. Refused when a moved node is locked for
+ * source row with its actions; a file the target has keeps the target's row. A folder row that travels takes the source
+ * rows inside it along (rows that close a file included), as they decide the folder's items. Refused when a moved node is locked for
  * the reader or holds file access they can't see, when the target's row of a used file has fewer actions than the
  * source row (the move would cut access), or when the reader may not make the grant: they lack an action of a row that
  * would be added, or may not pick the target's row a moved node picks (`missingPickAction`). Without the reader's
@@ -46,22 +47,26 @@ export function flowFilesAfterMove(
     target: FlowFilesOfFlow
 ): FlowFilePermission[] | null {
     if (!source.access.isLoaded() && moveNeedsFlowFileAccess(movedNodes)) return null;
+    const sourceRows = visibleRows(source.rows);
     const targetRowByFile = new Map(visibleRows(target.rows).map((row) => [row.storage_file, row]));
     const addedRowByFile = new Map<number, FlowFilePermission>();
+    /** Whether `row` may travel (or the target's row of its file may serve); false refuses the move. */
+    const carries = (row: VisibleFlowFilePermission, pickedViewOnly: boolean | null): boolean => {
+        const targetRow = targetRowByFile.get(row.storage_file);
+        if (!targetRow) {
+            if (addedRowByFile.has(row.storage_file)) return true;
+            if (missingPickAction(row, false, source.access) !== null) return false;
+            addedRowByFile.set(row.storage_file, row);
+            return rowsInside(row, sourceRows).every((inner) => carries(inner, null));
+        }
+        if (row.actions.some((action) => !targetRow.actions.includes(action))) return false;
+        return pickedViewOnly === null || missingPickAction(targetRow, pickedViewOnly, target.access) === null;
+    };
     for (const node of movedNodes) {
         if (holdsHiddenFileAccess(node)) return null;
         if (node.backendId !== null && source.access.isNodeLocked(node.type, node.backendId)) return null;
-        for (const { row, pickedViewOnly } of flowFileUsesOf(node, source.rows, source.access)) {
-            const targetRow = targetRowByFile.get(row.storage_file);
-            if (!targetRow) {
-                if (missingPickAction(row, false, source.access) !== null) return null;
-                addedRowByFile.set(row.storage_file, row);
-                continue;
-            }
-            if (row.actions.some((action) => !targetRow.actions.includes(action))) return null;
-            if (pickedViewOnly !== null && missingPickAction(targetRow, pickedViewOnly, target.access) !== null) {
-                return null;
-            }
+        for (const { row, pickedViewOnly } of flowFileUsesOf(node, sourceRows, source.access)) {
+            if (!carries(row, pickedViewOnly)) return null;
         }
     }
     return [...target.rows, ...addedRowByFile.values()];
@@ -79,12 +84,15 @@ export function moveNeedsFlowFileAccess(nodes: readonly NodeModel[]): boolean {
     );
 }
 
+/**
+ * The source rows `node` uses: the rows it picks, and the rows that decide something its surfaces ask for (on the asked
+ * path or inside it) and give some of it.
+ */
 function flowFileUsesOf(
     node: NodeModel,
-    rows: readonly FlowFilePermission[],
+    sourceRows: readonly VisibleFlowFilePermission[],
     surfaceAccess: Pick<FlowFileAccess, 'surfaceFileRequests'>
 ): FlowFileUse[] {
-    const sourceRows = visibleRows(rows);
     const picks = new Set(storageFilePicksOf(node));
     const pickedViewOnly = picksForViewOnly(node.type);
     const picked = sourceRows
@@ -92,18 +100,39 @@ function flowFileUsesOf(
         .map((row): FlowFileUse => ({ row, pickedViewOnly }));
     // A node not saved yet has no access the server knows of.
     const requests = node.backendId === null ? [] : surfaceAccess.surfaceFileRequests(node.type, node.backendId);
-    const reached = sourceRows
-        .filter((row) =>
-            requests.some((request) => {
-                const path = row.reference_names?.storage_file;
-                const requested = { path: request.reference_names.storage_file, actions: request.requested_actions };
-                return path
-                    ? givenByFlowFiles(requested, [{ path, actions: row.actions }]).length > 0
-                    : request.storage_file === row.storage_file;
-            })
-        )
-        .map((row): FlowFileUse => ({ row, pickedViewOnly: null }));
-    return [...picked, ...reached];
+    const placedRows = sourceRows.flatMap((row) => {
+        const path = row.reference_names?.storage_file;
+        return path ? [{ path, row }] : [];
+    });
+    const reached = new Set<VisibleFlowFilePermission>();
+    for (const request of requests) {
+        const points = decisionPointsOf(
+            request.reference_names.storage_file,
+            placedRows.map((placed) => placed.path)
+        );
+        for (const point of points) {
+            const decider = decidingRow(point, placedRows)?.row;
+            if (decider?.actions.some((action) => request.requested_actions.includes(action))) reached.add(decider);
+        }
+        // A row without a path is known only by its file.
+        sourceRows
+            .filter((row) => !row.reference_names?.storage_file && row.storage_file === request.storage_file)
+            .forEach((row) => reached.add(row));
+    }
+    return [...picked, ...[...reached].map((row): FlowFileUse => ({ row, pickedViewOnly: null }))];
+}
+
+/** The rows strictly inside the folder of `folderRow`; none for a file or a row without a path. */
+function rowsInside(
+    folderRow: VisibleFlowFilePermission,
+    rows: readonly VisibleFlowFilePermission[]
+): VisibleFlowFilePermission[] {
+    const folderPath = folderRow.reference_names?.storage_file;
+    if (!folderPath?.endsWith('/')) return [];
+    return rows.filter((row) => {
+        const path = row.reference_names?.storage_file;
+        return !!path && path !== folderPath && coversPath(folderPath, path);
+    });
 }
 
 function visibleRows(rows: readonly FlowFilePermission[]): VisibleFlowFilePermission[] {

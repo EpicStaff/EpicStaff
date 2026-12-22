@@ -138,6 +138,7 @@
                             </div>
                             <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />
                             <app-panel-surface-file-requests-note
+                                [node]="node()"
                                 [surfaces]="surfaces()"
                                 [selectedSurfaceIds]="selectedSurfaceIds()"
                                 [inlineSurface]="inlineSurface()"
@@ -527,6 +528,7 @@
                         </div>
                         <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />
                         <app-panel-surface-file-requests-note
+                            [node]="node()"
                             [surfaces]="surfaces()"
                             [selectedSurfaceIds]="selectedSurfaceIds()"
                             [inlineSurface]="inlineSurface()"

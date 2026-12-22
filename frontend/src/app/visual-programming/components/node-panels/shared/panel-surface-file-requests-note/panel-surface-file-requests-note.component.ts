@@ -7,9 +7,11 @@ import {
     surfaceFileRequestNoteEntries,
     SurfaceWithFileRows,
 } from '../../../../core/helpers/surface-file-requests.util';
+import { NodeModel } from '../../../../core/models/node.model';
 import { InlineSurface } from '../../../../core/models/task-node.model';
 import { FLOW_EDITOR_PREVIEW } from '../../../../core/providers/flow-editor-preview.token';
 import { FlowService } from '../../../../services/flow.service';
+import { FlowFileAccessStore } from '../../../../services/flow-file-access.store';
 import { SurfaceFileRequestsNoteComponent } from '../surface-file-requests-note/surface-file-requests-note.component';
 
 /**
@@ -17,7 +19,8 @@ import { SurfaceFileRequestsNoteComponent } from '../surface-file-requests-note/
  * its local surface ask for (unsaved edits included), against the unsaved flow's rows. A surface row names its file
  * by id, so its path comes from the storage tree, as in the Flow files dialog; until the tree has answered (or when it
  * fails) nothing is shown, so a wrong "no access" never appears. A flow row the reader may view carries its path. A version preview holds
- * no Flow files, so it shows nothing there.
+ * no Flow files, so it shows nothing there. Where the summary of the saved flow says access the reader can't see changes
+ * what the saved node is given on a path, the note says so for that path, without naming it.
  */
 @Component({
     selector: 'app-panel-surface-file-requests-note',
@@ -27,11 +30,16 @@ import { SurfaceFileRequestsNoteComponent } from '../surface-file-requests-note/
     styles: ':host { display: contents; }',
     template: `
         @if (!isPreview) {
-            <app-surface-file-requests-note [surfaceFileRequests]="surfaceFileRequests()" />
+            <app-surface-file-requests-note
+                [surfaceFileRequests]="surfaceFileRequests()"
+                [pathsAffectedByHidden]="pathsAffectedByHidden()"
+            />
         }
     `,
 })
 export class PanelSurfaceFileRequestsNoteComponent {
+    /** The agent or task node of the panel. */
+    readonly node = input.required<NodeModel>();
     /** Every surface the panel loaded. */
     readonly surfaces = input.required<readonly Surface[]>();
     readonly selectedSurfaceIds = input.required<readonly number[]>();
@@ -68,8 +76,19 @@ export class PanelSurfaceFileRequestsNoteComponent {
         );
     });
 
+    /** The paths where, as of the last save, access the reader can't see changes what the node is given. */
+    protected readonly pathsAffectedByHidden = computed(() => {
+        const { type, backendId } = this.node();
+        if (backendId === null) return [];
+        return this.fileAccess
+            .surfaceFileRequests(type, backendId)
+            .filter((request) => request.affected_by_hidden === true)
+            .map((request) => request.reference_names.storage_file);
+    });
+
     protected readonly isPreview = inject(FLOW_EDITOR_PREVIEW);
     private readonly flowService = inject(FlowService);
+    private readonly fileAccess = inject(FlowFileAccessStore);
     private readonly catalogs = inject(SurfaceCatalogsStore);
     private readonly destroyRef = inject(DestroyRef);
 

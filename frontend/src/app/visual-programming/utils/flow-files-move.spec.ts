@@ -10,6 +10,12 @@ const REPORTS: FlowFilePermission = {
     actions: ['read', 'update'],
     reference_names: { storage_file: 'reports/' },
 };
+/** A row inside `reports/` that closes `reports/secret.txt`: it ticks nothing. */
+const SECRET_CLOSED: FlowFilePermission = {
+    storage_file: 13,
+    actions: [],
+    reference_names: { storage_file: 'reports/secret.txt' },
+};
 const NOTES: FlowFilePermission = {
     storage_file: 21,
     actions: ['list', 'read'],
@@ -105,6 +111,18 @@ describe('flowFilesAfterMove', () => {
             expected: null,
         },
         {
+            node: REPORT_BUILDER,
+            move: 'carries the row closing a file inside the folder it carries, so the file stays closed there',
+            readerHoldsInSource: HOLDS_ALL,
+            sourceRows: [REPORTS, SECRET_CLOSED, NOTES],
+            targetRows: [NOTES],
+            expected: [
+                { storage_file: 21, actions: ['list', 'read'] },
+                { storage_file: 12, actions: ['read', 'update'] },
+                { storage_file: 13, actions: [] },
+            ],
+        },
+        {
             node: agentNode(9),
             move: "is refused for a saved agent node while the source flow's summary is not loaded: its access is unknown",
             readerHoldsInSource: HOLDS_ALL,
@@ -122,8 +140,13 @@ describe('flowFilesAfterMove', () => {
         },
     ])(
         'moving $node.type node $node.id into another flow $move',
-        ({ node, readerHoldsInSource, sourceAccess, targetRows, expected }) => {
-            const loadedSource = flowFiles([REPORTS, NOTES], { 12: readerHoldsInSource, 21: HOLDS_ALL });
+        ({ node, readerHoldsInSource, sourceAccess, sourceRows, targetRows, expected }) => {
+            // The reader holds nothing on `reports/secret.txt`: carrying a row that closes it only narrows.
+            const loadedSource = flowFiles(sourceRows ?? [REPORTS, NOTES], {
+                12: readerHoldsInSource,
+                13: [],
+                21: HOLDS_ALL,
+            });
             const source = { ...loadedSource, access: sourceAccess ?? loadedSource.access };
             const target = flowFiles(targetRows, { 12: HOLDS_ALL, 21: HOLDS_ALL });
 

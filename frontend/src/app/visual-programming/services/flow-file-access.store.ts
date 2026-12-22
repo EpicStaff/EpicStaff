@@ -1,10 +1,11 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { NodeType } from '@shared/models';
-import { Subscription } from 'rxjs';
+import { Observable, Subscription, throwError } from 'rxjs';
 
 import { FlowFileAccess, isSummaryNodeOf } from '../core/helpers/flow-file-access.util';
-import { FlowFileAction } from '../core/models/flow-files.model';
+import { FlowFileAction, FlowFilePermission } from '../core/models/flow-files.model';
 import {
+    FlowStorageAccessPreview,
     FlowStorageAccessSummary,
     FlowStorageAccessSummaryNodeReference,
     SurfaceFileRequest,
@@ -38,6 +39,9 @@ export class FlowFileAccessStore {
     /** Every node with file access the summary lists; empty until it is loaded. */
     public readonly nodes = computed(() => this.access().nodes());
 
+    /** The storage limits the summary tells of; empty until it is loaded. */
+    public readonly accessNotes = computed(() => this.access().accessNotes());
+
     /** Loads the summary of flow `flowId`; a summary of another flow is dropped at once, one of the same flow on answer. */
     public load(flowId: number): void {
         this.loading?.unsubscribe();
@@ -63,6 +67,12 @@ export class FlowFileAccessStore {
      */
     public reloadIfMissing(): void {
         if (this.loadedFlowId !== null && !this.isLoaded() && !this.isLoading()) this.load(this.loadedFlowId);
+    }
+
+    /** What saving `rows` as the open flow's Flow files would change for its nodes; an error when no flow is open. */
+    public previewAccess(rows: readonly FlowFilePermission[]): Observable<FlowStorageAccessPreview> {
+        if (this.loadedFlowId === null) return throwError(() => new Error('No flow is open.'));
+        return this.api.previewAccess(this.loadedFlowId, rows);
     }
 
     /** The editor left the flow. */
