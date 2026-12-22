@@ -18,6 +18,7 @@ import {
     AppIconComponent,
     AppSvgIconComponent,
     ButtonComponent,
+    dialogShellConfig,
     FlowNodeListComponent,
     HelpTooltipComponent,
     HiddenItemLockComponent,
@@ -27,16 +28,17 @@ import {
 } from '@shared/components';
 import { NodeType, SecretUsageResourceType } from '@shared/models';
 import {
+    DecisionConfigStorageService,
     EmbeddingConfigStorageService,
     LlmConfigStorageService,
     RealtimeChannelService,
     SecretsApiService,
-    SystemOneConfigStorageService,
 } from '@shared/services';
 import { extractHttpErrorMessage } from '@shared/utils';
 import { Observable } from 'rxjs';
 
 import { LoadingState } from '../../../../core/enums/loading-state.enum';
+import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
 import { McpToolDialogComponent } from '../../../../features/tools/components/mcp-tool-dialog/mcp-tool-dialog.component';
 import { CustomToolsService } from '../../../../features/tools/services/custom-tools/custom-tools.service';
 import { McpToolsService } from '../../../../features/tools/services/mcp-tools/mcp-tools.service';
@@ -51,7 +53,13 @@ import {
     SecretUsageSummary,
     toSecretUsageSummary,
 } from '../../models/secret-usage.model';
-import { SystemOneConfigDialogComponent } from '../system-one-config-dialog/system-one-config-dialog.component';
+import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
+import { GeminiRealtimeConfigStorageService } from '../../services/llms/gemini-realtime-config-storage.service';
+import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';
+import {
+    RealtimeConfigDialogComponent,
+    RealtimeConfigDialogData,
+} from '../realtime-config-dialog/realtime-config-dialog.component';
 import {
     AddEditChannelDialogComponent,
     AddEditChannelDialogData,
@@ -72,9 +80,22 @@ const NODE_TYPE_LABELS: Partial<Record<NodeType, string>> = {
 const CONFIG_TYPE_LABELS = new Map<SecretUsageResourceType, string>([
     ['llm_config', 'LLM'],
     ['embedding_config', 'Embedding'],
-    ['system_one_config', 'System One'],
+    ['decision_config', 'Decision'],
     ['twilio_channel', 'Twilio Channel'],
     ['webhook_trigger_auth', 'Webhook Auth'],
+    ['openai_realtime_config', 'Voice'],
+    ['openai_realtime_transcription_config', 'Transcription'],
+    ['elevenlabs_realtime_config', 'Voice'],
+    ['gemini_realtime_config', 'Voice'],
+]);
+
+/** Rows that open from a voice setting, which the server has only while voice is on. */
+const VOICE_RESOURCE_TYPES = new Set<SecretUsageResourceType>([
+    'twilio_channel',
+    'openai_realtime_config',
+    'openai_realtime_transcription_config',
+    'elevenlabs_realtime_config',
+    'gemini_realtime_config',
 ]);
 
 @Component({
@@ -106,7 +127,10 @@ export class SecretUsageDialogComponent implements OnInit {
     private readonly toastService = inject(ToastService);
     private readonly llmConfigStorageService = inject(LlmConfigStorageService);
     private readonly embeddingConfigStorageService = inject(EmbeddingConfigStorageService);
-    private readonly systemOneConfigStorageService = inject(SystemOneConfigStorageService);
+    private readonly decisionConfigStorageService = inject(DecisionConfigStorageService);
+    private readonly openaiRealtimeConfigStorageService = inject(OpenAIRealtimeConfigStorageService);
+    private readonly elevenLabsRealtimeConfigStorageService = inject(ElevenLabsRealtimeConfigStorageService);
+    private readonly geminiRealtimeConfigStorageService = inject(GeminiRealtimeConfigStorageService);
     private readonly mcpToolsService = inject(McpToolsService);
     private readonly customToolsService = inject(CustomToolsService);
     private readonly realtimeChannelService = inject(RealtimeChannelService);
@@ -160,9 +184,9 @@ export class SecretUsageDialogComponent implements OnInit {
         return CONFIG_TYPE_LABELS.get(type) ?? '';
     }
 
-    /** A Twilio channel opens from the voice channels, which the server has only while voice is on. */
+    /** Twilio channels and voice configs open from voice settings, which the server has only while voice is on. */
     protected canOpen(item: SecretUsageResourceItem): boolean {
-        return item.type !== 'twilio_channel' || this.isRealtimeEnabled;
+        return !VOICE_RESOURCE_TYPES.has(item.type) || this.isRealtimeEnabled;
     }
 
     public scrollToCategory(key: string): void {
@@ -196,7 +220,7 @@ export class SecretUsageDialogComponent implements OnInit {
     }
 
     /**
-     * Twilio channels open the same Edit dialog the Voice Channels section uses, found by name.
+     * Twilio channels open the same Edit dialog the Voice Channels section uses, found by id.
      * Webhook-trigger auth is edited inside the Webhooks section rather than from a
      * channel of its own, so point the user there with a toast instead of failing silently.
      */
@@ -209,15 +233,22 @@ export class SecretUsageDialogComponent implements OnInit {
             .getChannels()
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((channels) => {
-                const match = channels.find((channel) => channel.name === item.name);
+                const match = channels.find((channel) => channel.id === item.id);
                 if (!match) {
                     this.notFound(item.name);
                     return;
                 }
-                this.dialog.open<boolean, AddEditChannelDialogData>(AddEditChannelDialogComponent, {
-                    disableClose: true,
-                    data: { channel: match, action: 'update', voiceUrlError: match.twilio?.voice_url_error ?? null },
-                });
+                this.dialog.open<boolean, AddEditChannelDialogData>(
+                    AddEditChannelDialogComponent,
+                    dialogShellConfig({
+                        disableClose: true,
+                        data: {
+                            channel: match,
+                            action: 'update',
+                            voiceUrlError: match.twilio?.voice_url_error ?? null,
+                        } satisfies AddEditChannelDialogData,
+                    })
+                );
             });
     }
 
@@ -225,84 +256,100 @@ export class SecretUsageDialogComponent implements OnInit {
         this.toastService.error(`Couldn't find "${name}" — it may have been renamed or deleted.`);
     }
 
+    /** Opens the config the row names, found by id: same-named configs are separate rows. */
     private navigateToLlmConfig(item: SecretUsageResourceItem): void {
-        const target = this.llmConfigTarget(item.type);
-        if (!target) {
-            this.notFound(item.name);
+        switch (item.type) {
+            case 'llm_config':
+                this.openListedConfig(item, this.llmConfigStorageService.getAllConfigs(), (config) =>
+                    this.openModelConfig({ kind: 'llm', configId: config.id })
+                );
+                return;
+            case 'embedding_config':
+                this.openListedConfig(item, this.embeddingConfigStorageService.getAllConfigs(), (config) =>
+                    this.openModelConfig({ kind: 'embedding', configId: config.id })
+                );
+                return;
+            case 'decision_config':
+                this.openListedConfig(item, this.decisionConfigStorageService.getAllConfigs(), (config) =>
+                    this.openModelConfig({ kind: 'decision', configId: config.id })
+                );
+                return;
+            // One OpenAI voice config holds both the voice and the transcription key.
+            case 'openai_realtime_config':
+            case 'openai_realtime_transcription_config':
+                this.openFetched(item, this.openaiRealtimeConfigStorageService.getConfig(item.id), (config) =>
+                    this.openVoiceConfig({ provider: 'openai', config })
+                );
+                return;
+            case 'elevenlabs_realtime_config':
+                this.openFetched(item, this.elevenLabsRealtimeConfigStorageService.getConfig(item.id), (config) =>
+                    this.openVoiceConfig({ provider: 'elevenlabs', config })
+                );
+                return;
+            case 'gemini_realtime_config':
+                this.openFetched(item, this.geminiRealtimeConfigStorageService.getConfig(item.id), (config) =>
+                    this.openVoiceConfig({ provider: 'gemini', config })
+                );
+                return;
+            default:
+                this.notFound(item.name);
+        }
+    }
+
+    private openListedConfig<T extends { id: number }>(
+        item: SecretUsageResourceItem,
+        configs: Observable<T[]>,
+        open: (config: T) => void
+    ): void {
+        configs.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((loaded) => {
+            const match = loaded.find((config) => config.id === item.id);
+            if (!match) {
+                this.notFound(item.name);
+                return;
+            }
+            open(match);
+        });
+    }
+
+    /** Opens a record fetched by id, so one created after its list was cached opens too. */
+    private openFetched<T>(item: SecretUsageResourceItem, record$: Observable<T>, open: (record: T) => void): void {
+        record$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+            next: open,
+            error: (error: HttpErrorResponse) => this.openFailed(item.name, error),
+        });
+    }
+
+    /** Only a 404 means the record is gone; a 403 the forbidden interceptor has already toasted. */
+    private openFailed(name: string, error: HttpErrorResponse): void {
+        if (error.status === 404) {
+            this.notFound(name);
             return;
         }
-        target
-            .configs()
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((configs) => {
-                const match = configs.find((config) => config.custom_name === item.name);
-                if (!match) {
-                    this.notFound(item.name);
-                    return;
-                }
-                target.open(match.id);
-            });
+        if (wasHandledByForbiddenInterceptor(error)) return;
+        this.toastService.error(extractHttpErrorMessage(error, `Couldn't open "${name}".`));
     }
 
-    private llmConfigTarget(
-        type: SecretUsageResourceType
-    ): { configs: () => Observable<{ id: number; custom_name: string }[]>; open: (configId: number) => void } | null {
-        switch (type) {
-            case 'llm_config':
-                return {
-                    configs: () => this.llmConfigStorageService.getAllConfigs(),
-                    open: (configId) => this.openModelConfig({ kind: 'llm', configId }),
-                };
-            case 'embedding_config':
-                return {
-                    configs: () => this.embeddingConfigStorageService.getAllConfigs(),
-                    open: (configId) => this.openModelConfig({ kind: 'embedding', configId }),
-                };
-            case 'system_one_config':
-                return {
-                    configs: () => this.systemOneConfigStorageService.getAllConfigs(),
-                    open: (configId) => this.openSystemOneConfig(configId),
-                };
-            default:
-                return null;
-        }
-    }
-
-    /** The shared LLM and embedding dialog sizes itself. */
     private openModelConfig(data: ModelConfigDialogData): void {
-        this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
+        this.dialog.open(ModelConfigDialogComponent, dialogShellConfig({ autoFocus: false, data }));
     }
 
-    /** The System One dialog sizes itself. */
-    private openSystemOneConfig(configId: number): void {
-        this.dialog.open(SystemOneConfigDialogComponent, { autoFocus: false, data: { configId } });
+    /** Opens the voice config in the dialog the AI Models page edits it in. */
+    private openVoiceConfig(data: RealtimeConfigDialogData): void {
+        this.dialog.open(RealtimeConfigDialogComponent, dialogShellConfig({ disableClose: true, data }));
     }
 
     private navigateToTool(item: SecretUsageResourceItem): void {
         if (item.type === 'mcp_tool') {
-            this.mcpToolsService
-                .getMcpTools({ name: item.name })
-                .pipe(takeUntilDestroyed(this.destroyRef))
-                .subscribe((mcpTools) => {
-                    const match = mcpTools.find((tool) => tool.name === item.name);
-                    if (!match) {
-                        this.notFound(item.name);
-                        return;
-                    }
-                    this.dialog.open(McpToolDialogComponent, {
-                        data: { selectedTool: match },
-                        maxWidth: '95vw',
-                        maxHeight: '90vh',
-                        autoFocus: true,
-                    });
-                });
+            this.openFetched(item, this.mcpToolsService.getMcpToolById(item.id), (mcpTool) =>
+                this.dialog.open(McpToolDialogComponent, dialogShellConfig({ data: { selectedTool: mcpTool } }))
+            );
             return;
         }
         this.customToolsService
             .getPythonCodeTools()
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((customTools) => {
-                const match = customTools.find((tool) => tool.name === item.name);
+                const match = customTools.find((tool) => tool.id === item.id);
                 if (!match) {
                     this.notFound(item.name);
                     return;

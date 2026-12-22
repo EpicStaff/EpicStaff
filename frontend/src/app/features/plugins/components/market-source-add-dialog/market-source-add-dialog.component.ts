@@ -12,8 +12,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent, CheckboxComponent } from '@shared/components';
+import { ButtonComponent, CheckboxComponent, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { filter, finalize } from 'rxjs';
 
@@ -30,9 +29,6 @@ import { watchReadTokenField } from '../../utils/market-read-token.util';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
 import { MarketCaCertificatesFieldComponent } from '../market-ca-certificates-field/market-ca-certificates-field.component';
 import { MarketReadTokenFieldComponent } from '../market-read-token-field/market-read-token-field.component';
-
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const MARKET_SOURCE_ADD_DIALOG_TITLE_ID = 'market-source-add-dialog-title';
 
 const NETWORK_HINT_ID = 'market-source-network-hint';
 const NETWORK_PROBLEM_ID = 'market-source-network-problem';
@@ -68,14 +64,13 @@ interface MarketKeyNotice {
 @Component({
     selector: 'app-market-source-add-dialog',
     imports: [
-        MatTooltip,
-        AppSvgIconComponent,
         ButtonComponent,
         CheckboxComponent,
         EnterSubmitDirective,
         MarketCaCertificatesFieldComponent,
         MarketReadTokenFieldComponent,
         ReactiveFormsModule,
+        DialogShellComponent,
     ],
     templateUrl: './market-source-add-dialog.component.html',
     styleUrl: './market-source-add-dialog.component.scss',
@@ -123,7 +118,6 @@ export class MarketSourceAddDialogComponent {
     /** Enter submits only the address step. */
     protected readonly isEnterDisabled = computed(() => this.preview() !== null || this.isBusy());
 
-    protected readonly titleId = MARKET_SOURCE_ADD_DIALOG_TITLE_ID;
     protected readonly networkHintId = NETWORK_HINT_ID;
     protected readonly networkProblemId = NETWORK_PROBLEM_ID;
     protected readonly tokenHint =
@@ -158,6 +152,9 @@ export class MarketSourceAddDialogComponent {
         this.certificatesControl.valueChanges
             .pipe(takeUntilDestroyed())
             .subscribe(() => this.certificatesProblem.set(null));
+        // The close button closes the dialog without going through `closeWith()`: the token and the certificates go with
+        // the dialog all the same.
+        this.destroyRef.onDestroy(() => this.dropSecrets());
     }
 
     protected checkMarket(): void {
@@ -266,9 +263,13 @@ export class MarketSourceAddDialogComponent {
 
     /** The token and the certificates are dropped before the dialog goes, whatever it closes with. */
     private closeWith(source: MarketSource | undefined): void {
+        this.dropSecrets();
+        this.dialogRef.close(source);
+    }
+
+    private dropSecrets(): void {
         this.tokenControl.reset();
         this.certificatesControl.reset();
-        this.dialogRef.close(source);
     }
 
     /** The trimmed token, or `undefined` while none is typed. */

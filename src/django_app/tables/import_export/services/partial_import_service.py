@@ -15,10 +15,10 @@ from tables.import_export.constants import DEPENDENCY_ORDER, NODE_ENTITY_TYPES, 
 from tables.import_export.default_model_choices import resolve_default_model_choices
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
-from tables.import_export.permissions import ENTITY_RESOURCE_MAP
+from tables.import_export.permissions import created_resource_type
 from tables.import_export.preparation import (
     convert_to_current_version,
-    leave_out_disabled_entities,
+    leave_out_skipped_entities,
     prepare_import_data,
 )
 from tables.import_export.registry import EntityRegistry
@@ -41,7 +41,9 @@ _NODE_ENTITY_TYPES = NODE_ENTITY_TYPES - {EntityType.START_NODE, EntityType.END_
 class PartialImportResult:
     """Outcome of a partial import.
 
-    `id_mapper` maps the file's dependency ids to the rows used in the active org.
+    `id_mapper` maps the file's dependency ids to the rows used in the active org; its
+    `skipped` lists the file's unsupported entries (legacy nodes among them) and
+    switched-off ones, which are not in `content`.
     `content` holds the file's nodes and the edges between them in the shape of
     `GET /graphs/{id}/` (every `GraphSerializer` node list plus `edge_list`). None of
     it exists in the database: the client adds it to the canvas, and the flow save
@@ -107,8 +109,7 @@ class PartialImportService:
         # Nodes are collected from the prepared bundle: preparation may repoint
         # their surface lists, and the default model choices may set their own config.
         export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
-        # Only an import job reports what is left out; this response lists the nodes.
-        export_data, _ = leave_out_disabled_entities(export_data, self.registry)
+        export_data, skipped = leave_out_skipped_entities(export_data, self.registry)
         nodes_data = self._collect_nodes(export_data)
         if not nodes_data:
             raise ValidationError({"detail": "No nodes found in the import file."})
@@ -116,6 +117,7 @@ class PartialImportService:
         # The file is mapped only onto items the importer may view; the pasted nodes are
         # checked again when the flow is saved, the persisted dependencies here.
         id_mapper = IDMapper._for_importer(_entity_permissions_of(effective_permissions, org_id))
+        id_mapper.skipped = skipped
         # A trigger node among the imported nodes is live once saved into `graph`, so
         # the import needs Run on it; refused here, before the transaction opens, so
         # nothing is written. Only the collected node entries are imported, so only
@@ -134,7 +136,7 @@ class PartialImportService:
         try:
             with id_mapper._writing():
                 lock_org_checked_saves(org_id)
-                # Step 1: import non-node dependencies (LLM configs, crews, etc.)
+                # Step 1: import non-node dependencies (LLM configs, tools, etc.)
                 # into the active org, enforcing per-resource CREATE permission.
                 created_dependencies = self._import_dependencies(
                     export_data,
@@ -252,7 +254,7 @@ class PartialImportService:
                         entity_type,
                         *strategy.nested_entity_types(entity_data),
                     ):
-                        resource = ENTITY_RESOURCE_MAP.get(created_type)
+                        resource = created_resource_type(created_type, entity_data)
                         if resource is not None and not effective_permissions.can(
                             resource, Permission.CREATE
                         ):

@@ -29,6 +29,7 @@ export interface SecretUsageFlowItem {
 }
 
 export interface SecretUsageResourceItem {
+    id: number;
     name: string;
     type: SecretUsageResourceType;
 }

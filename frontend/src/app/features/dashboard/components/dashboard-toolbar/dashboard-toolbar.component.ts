@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonComponent, DatePickerComponent, IconButtonComponent } from '@shared/components';
+import { ButtonComponent, DatePickerComponent } from '@shared/components';
 
 import { DashboardExportService } from '../../services/dashboard-export.service';
 import { DashboardFiltersService } from '../../services/dashboard-filters.service';
@@ -16,13 +16,13 @@ const CALENDAR_MIN_WIDTH = 260;
 
 @Component({
     selector: 'app-dashboard-toolbar',
-    imports: [ButtonComponent, IconButtonComponent, DatePickerComponent, FormsModule],
+    imports: [ButtonComponent, DatePickerComponent, FormsModule],
     templateUrl: './dashboard-toolbar.component.html',
     styleUrls: ['./dashboard-toolbar.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DashboardToolbarComponent {
-    protected readonly filtersService = inject(DashboardFiltersService);
+    private readonly filtersService = inject(DashboardFiltersService);
     protected readonly exportService = inject(DashboardExportService);
 
     protected readonly filters = this.filtersService.filters;

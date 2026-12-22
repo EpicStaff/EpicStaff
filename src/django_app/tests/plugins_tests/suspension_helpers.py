@@ -16,9 +16,7 @@ from tables.models import (
     Graph,
     KeyValueTable,
     GraphStorageFilePermission,
-    McpTool,
     PythonCode,
-    PythonCodeTool,
     Secret,
     SourceCollection,
     StorageFile,
@@ -41,6 +39,7 @@ from tables.models.graph_models import (
 )
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.services.secrets import secret_service
+from tools.models import McpTool, PythonCodeTool
 
 from tests.plugins_tests.service_account_helpers import runnable_graph
 

@@ -17,7 +17,18 @@ def org_scoped_label_ids(instance, request) -> list[int]:
     if request is None:
         return [label.id for label in labels]
     org_id = resolve_active_org_id(request)
-    return [label.id for label in labels if label.org_id == org_id]
+    return sorted(label.id for label in labels if label.org_id == org_id)
+
+
+def prefetched_labels(instance) -> list | None:
+    """``instance.labels`` already loaded by ``prefetch_related``, or None when it was not.
+
+    A list view prefetches the labels once for every row; filtering them again through
+    ``instance.labels.filter(...)`` would run one query per row.
+    """
+    if "labels" not in getattr(instance, "_prefetched_objects_cache", {}):
+        return None
+    return list(instance.labels.all())
 
 
 def set_org_scoped_labels(instance, labels, request) -> None:

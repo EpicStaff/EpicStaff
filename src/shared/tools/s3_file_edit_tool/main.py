@@ -11,7 +11,7 @@ def main(
         content = storage.read(file_path)
     except FileNotFoundError:
         return (
-            f"File not found: {file_path}. Use s3_file_create_tool to create it first."
+            f"File not found: {file_path}. Use File Create Tool to create it first."
         )
     except PermissionError as e:
         return str(e)

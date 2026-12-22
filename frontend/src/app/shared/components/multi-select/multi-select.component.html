@@ -8,6 +8,7 @@
         [class.multi-select__btn--disabled]="disabled()"
         [disabled]="disabled()"
         [attr.aria-expanded]="isOpen()"
+        [attr.aria-controls]="isOpen() ? dropdownId : null"
         (click)="toggle()"
     >
         {{ label() }}
@@ -35,6 +36,7 @@
         [class.multi-select__dropdown--outlined]="variant() === 'outlined'"
         cdkTrapFocus
         [cdkTrapFocusAutoCapture]="true"
+        [attr.id]="dropdownId"
         [style.--ms-width]="panelWidth()"
         [style.--ms-height]="panelHeight()"
     >

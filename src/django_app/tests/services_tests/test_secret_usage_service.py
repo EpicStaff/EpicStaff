@@ -9,12 +9,13 @@ tests below are what hold the two dedup rules together.
 
 import pytest
 
-from tables.models import (
-    McpTool,
-    PythonCode,
-    PythonCodeTool,
+from tables.models import PythonCode
+from realtime.models import (
+    ElevenLabsRealtimeConfig,
+    OpenAIRealtimeConfig,
+    RealtimeChannel,
+    TwilioChannel,
 )
-from realtime.models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
@@ -25,8 +26,14 @@ from tables.models.graph_models import (
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
 from rbac.access.effective import EffectivePermissions
+from tables.models.webhook_models import (
+    WebhookTrigger,
+    WebhookTriggerAuth,
+    WebhookTriggerAuthKind,
+)
 from tables.services.secrets import secret_service
 from tables.services.secrets.usage_service import secret_usage_service
+from tools.models import McpTool, PythonCodeTool
 
 DECLARING_CODE = 'def main(**kwargs):\n    return get_secret("USAGE_KEY")\n'
 
@@ -201,41 +208,93 @@ class TestSummary:
             }
         ]
 
-    def test_two_configs_of_one_type_sharing_a_name_dedupe(self, org, secret):
-        """GeminiRealtimeConfig has no per-org uniqueness on custom_name, so this is
-        genuinely reachable. Within one type an item is still identified by name
-        alone and the dialog tracks by (type, name), so these must collapse or
-        Angular raises NG0955.
-
-        Note the cost, unchanged: two distinct resources reported as one, so the
-        count under-reports. Telling them apart would need the item to carry an
-        id, which nothing downstream can use yet.
-        """
-        for _ in range(2):
-            GeminiRealtimeConfig.objects.create(
-                custom_name="same name",
-                org=org,
-                api_key_secret=secret,
-            )
+    @pytest.mark.parametrize(
+        "create_namesake",
+        [
+            pytest.param(
+                lambda org, secret: ElevenLabsRealtimeConfig.objects.create(
+                    custom_name="same name", org=org, api_key_secret=secret
+                ).pk,
+                id="voice-config",
+            ),
+            pytest.param(
+                lambda org, secret: TwilioChannel.objects.create(
+                    channel=RealtimeChannel.objects.create(name="same name", org=org),
+                    account_sid="ACnamesake",
+                    auth_token_secret=secret,
+                ).channel_id,
+                id="twilio-channel",
+            ),
+        ],
+    )
+    def test_two_namesakes_of_one_type_are_two_usages(self, org, secret, create_namesake):
+        """Voice configs and Twilio channels have no unique name, so two of them may
+        share one. Each is a resource the secret's deletion would break: each gets its
+        own item, told apart by its id, and each is counted."""
+        expected_ids = sorted(create_namesake(org, secret) for _ in range(2))
 
         summary = secret_usage_service.summary(secret=secret, effective=_all_readable())
 
-        assert summary["categories"][0]["items"] == [
-            {"name": "same name", "type": "gemini_realtime_config"}
-        ]
-        assert summary["readable_total"] == 1
+        assert summary["readable_total"] == 2
         assert (
             secret_usage_service.counts(org_id=org.id, effective=_all_readable())[
                 secret.pk
             ].readable
-            == 1
+            == 2
         )
+        assert secret_usage_service.totals(org_id=org.id, secret_ids={secret.pk}) == {
+            secret.pk: 2
+        }
+        items = [item for category in summary["categories"] for item in category["items"]]
+        assert sorted(item["id"] for item in items) == expected_ids
+        assert {item["name"] for item in items} == {"same name"}
+
+    def test_one_voice_config_using_the_secret_for_both_keys_is_two_usages(
+        self, org, secret
+    ):
+        """The realtime key and the transcription key are two settings of one config;
+        the dialog lists both, each pointing at the same config."""
+        config = OpenAIRealtimeConfig.objects.create(
+            custom_name="voice cfg",
+            org=org,
+            api_key_secret=secret,
+            transcription_api_key_secret=secret,
+        )
+
+        summary = secret_usage_service.summary(secret=secret, effective=_all_readable())
+
+        assert summary["categories"][0]["items"] == [
+            {"id": config.pk, "name": "voice cfg", "type": "openai_realtime_config"},
+            {
+                "id": config.pk,
+                "name": "voice cfg",
+                "type": "openai_realtime_transcription_config",
+            },
+        ]
+        assert summary["readable_total"] == 2
+        assert secret_usage_service.totals(org_id=org.id, secret_ids={secret.pk}) == {
+            secret.pk: 2
+        }
+
+    def test_webhook_trigger_auth_is_identified_by_its_trigger(self, org, secret):
+        """The client opens a webhook's auth through its trigger. The trigger's id is
+        set far from the auth row's own, so the two cannot match by accident."""
+        trigger = WebhookTrigger.objects.create(pk=987_654, path="hook", org=org)
+        WebhookTriggerAuth.objects.create(
+            trigger=trigger, kind=WebhookTriggerAuthKind.WEBHOOK, secret=secret
+        )
+
+        summary = secret_usage_service.summary(secret=secret, effective=_all_readable())
+
+        assert summary["categories"][0]["items"] == [
+            {"id": 987_654, "name": "hook", "type": "webhook_trigger_auth"}
+        ]
 
     def test_different_config_types_sharing_a_name_report_separately(self, org, secret):
         """Four models fold into the one llm_configs category and per-model
         uniqueness cannot prevent a collision across them, so the type is what
         keeps two genuinely different resources from reporting as one."""
-        LLMConfig.objects.create(
+        llm_config = LLMConfig.objects.create(
             custom_name="prod",
             model=LLMModel.objects.create(
                 name="gpt-4o-cross", llm_provider=None, org=org
@@ -243,7 +302,7 @@ class TestSummary:
             org=org,
             api_key_secret=secret,
         )
-        EmbeddingConfig.objects.create(
+        embedding_config = EmbeddingConfig.objects.create(
             custom_name="prod",
             model=EmbeddingModel.objects.create(name="embed-cross", org=org),
             org=org,
@@ -253,8 +312,8 @@ class TestSummary:
         summary = secret_usage_service.summary(secret=secret, effective=_all_readable())
 
         assert summary["categories"][0]["items"] == [
-            {"name": "prod", "type": "embedding_config"},
-            {"name": "prod", "type": "llm_config"},
+            {"id": embedding_config.pk, "name": "prod", "type": "embedding_config"},
+            {"id": llm_config.pk, "name": "prod", "type": "llm_config"},
         ]
         assert summary["readable_total"] == 2
         assert (
@@ -282,14 +341,16 @@ class TestSummaryIsDeterministic:
             PythonNode.objects.create(
                 graph=graph, node_name="n", python_code=python_code
             )
-        for name in ("z tool", "a tool"):
-            McpTool.objects.create(
+        tools = {
+            name: McpTool.objects.create(
                 name=name,
                 transport="https://example.com/sse",
                 tool_name="search",
                 org=org,
                 auth_secret=secret,
             )
+            for name in ("z tool", "a tool")
+        }
 
         summary = secret_usage_service.summary(secret=secret, effective=_all_readable())
         by_key = {
@@ -298,8 +359,8 @@ class TestSummaryIsDeterministic:
 
         assert [flow["name"] for flow in by_key["flows"]] == ["A flow", "B flow"]
         assert by_key["tools"] == [
-            {"name": "a tool", "type": "mcp_tool"},
-            {"name": "z tool", "type": "mcp_tool"},
+            {"id": tools["a tool"].pk, "name": "a tool", "type": "mcp_tool"},
+            {"id": tools["z tool"].pk, "name": "z tool", "type": "mcp_tool"},
         ]
 
     def test_nodes_within_a_flow_come_back_sorted(self, org, secret):

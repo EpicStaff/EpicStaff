@@ -29,7 +29,6 @@ import { MAIN_SIDENAV_WIDTH_KEY, MAIN_SIDENAV_WIDTH_OPTIONS } from './main-siden
 import { LeftSidebarComponent } from './sidenav/sidenav.component';
 
 const TABBED_ROUTES: Record<string, string[]> = {
-    '/tools': ['/tools/custom', '/tools/mcp'],
     '/flows': ['/flows/my', '/flows/templates'],
     '/storage': ['/storage/files', '/storage/knowledge-sources', '/storage/key-value-tables'],
 };

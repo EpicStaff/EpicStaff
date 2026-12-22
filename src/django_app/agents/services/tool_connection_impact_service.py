@@ -3,7 +3,7 @@ from __future__ import annotations
 from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
-from tables.models.python_models import normalize_tool_variables
+from tools.models.python_code_tool_models import normalize_tool_variables
 
 from agents.models.surface_models import (
     AgentInlineSurfacePythonTool,

@@ -1,3 +1,5 @@
+@use '../../../../detail-section';
+
 $action-size: 28px;
 $action-divider-gap: 9px;
 // Width of the widest icon group (three buttons and the dividers between them), reserved so
@@ -28,6 +30,7 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
 }
 
 .surface-card {
+    position: relative;
     display: flex;
     flex-direction: column;
     border: 1px solid transparent;
@@ -268,14 +271,6 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
         height: 1px;
         background-color: var(--graphite-750);
     }
-
-    &--no-divider::before {
-        display: none;
-    }
-
-    &--danger {
-        color: var(--color-error, #e5484d);
-    }
 }
 
 .surface-card__places {
@@ -319,13 +314,12 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
 .field {
     display: flex;
     flex-direction: column;
-    gap: 0.375rem;
+    gap: 8px;
     min-width: 0;
 }
 
 .field__label {
-    font-size: 0.75rem;
-    color: color-mix(in srgb, var(--color-text-primary) 60%, transparent);
+    @include detail-section.field-label;
 }
 
 .field__textarea {
@@ -661,8 +655,36 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
         color: var(--color-text-primary);
     }
 }
+// A light accent tint and an accent ring, flat cards included. The ring is an overlay: an inset shadow paints under the fields.
 .surface-card--drop-target {
     border-color: var(--accent-color);
+    background-color: var(--color-ghost-btn-hover);
+
+    &::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        border: 2px solid var(--accent-color);
+        border-radius: inherit;
+        pointer-events: none;
+    }
+}
+
+// "Drop to add", over the top of the card while a tool drag is over it.
+.surface-card__drop-hint {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    z-index: 2;
+    padding: 2px 10px;
+    border-radius: 12px;
+    background-color: var(--accent-color);
+    color: var(--color-text-primary);
+    font-size: var(--text-body-small-size);
+    white-space: nowrap;
+    pointer-events: none;
+    transform: translateX(-50%);
 }
 
 .perm-cell {
@@ -700,12 +722,6 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     }
 }
 
-.advanced-body {
-    margin: 0;
-    padding: 0.625rem 0.75rem;
-    color: var(--color-text-secondary);
-    font-size: 0.875rem;
-}
 .advanced-toggle {
     display: inline-flex;
     align-items: center;

@@ -1,9 +1,8 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltip } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { filter, finalize, Observable } from 'rxjs';
@@ -25,9 +24,6 @@ export interface PluginStoreAddDialogData {
     /** The release the deployment runs, which the organization gets; `null` when the server sent none. */
     release: PluginStoreInstalledRelease | null;
 }
-
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const PLUGIN_STORE_ADD_DIALOG_TITLE_ID = 'plugin-store-add-dialog-title';
 
 /** Where the Roles matrix sets what custom roles may do with a plugin. */
 export const ROLES_URL = '/workspace/roles';
@@ -65,14 +61,7 @@ const WORDINGS: Readonly<Record<PluginStoreAddDialogKind, AddDialogWording>> = {
  */
 @Component({
     selector: 'app-plugin-store-add-dialog',
-    imports: [
-        AppSvgIconComponent,
-        ButtonComponent,
-        EnterSubmitDirective,
-        MatTooltip,
-        PluginStoreAccessFactsComponent,
-        RouterLink,
-    ],
+    imports: [ButtonComponent, EnterSubmitDirective, PluginStoreAccessFactsComponent, RouterLink, DialogShellComponent],
     templateUrl: './plugin-store-add-dialog.component.html',
     styleUrl: './plugin-store-add-dialog.component.scss',
 })
@@ -83,7 +72,6 @@ export class PluginStoreAddDialogComponent implements OnInit {
     protected readonly data = inject<PluginStoreAddDialogData>(DIALOG_DATA);
     protected readonly wording = WORDINGS[this.data.kind];
     protected readonly title = this.wording.title(this.data.pluginName, this.data.organizationName);
-    protected readonly titleId = PLUGIN_STORE_ADD_DIALOG_TITLE_ID;
     protected readonly rolesUrl = ROLES_URL;
     /** Only someone who may edit roles is pointed at the Roles matrix. */
     protected readonly canEditRoles = inject(PermissionsService).can(ResourceCode.Roles, ActionCode.Update);

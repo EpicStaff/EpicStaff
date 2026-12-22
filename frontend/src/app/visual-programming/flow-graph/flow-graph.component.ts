@@ -44,7 +44,13 @@ import {
     FZoomDirective,
     ICurrentSelection,
 } from '@foblex/flow';
-import { AppSvgIconComponent, AuthorshipDetailsSource } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    AuthorshipDetailsSource,
+    dialogShellConfig,
+    Issue,
+    IssuesPanelComponent,
+} from '@shared/components';
 import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
@@ -110,6 +116,7 @@ import { FlowService } from '../services/flow.service';
 import { FlowDiffStateService } from '../services/flow-diff-state.service';
 import { FlowFileAccessStore } from '../services/flow-file-access.store';
 import { FlowFilesDialogService } from '../services/flow-files-dialog.service';
+import { FlowIssuesService } from '../services/flow-issues.service';
 import {
     FlowReadOnlyService,
     HIDDEN_REFERENCES_MESSAGE,
@@ -204,6 +211,7 @@ const IMPORT_GAP_PX = 200;
         FlowExportImportButtonComponent,
         MatTooltipModule,
         NoteRegionHighlightComponent,
+        IssuesPanelComponent,
     ],
 })
 export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
@@ -429,6 +437,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     private readonly flowFileAccess = inject(FlowFileAccessStore);
     private readonly nodePanelWriteGate = inject(NodePanelWriteGate);
     protected readonly flowDiffState = inject(FlowDiffStateService);
+    protected readonly flowIssues = inject(FlowIssuesService);
     private readonly undoRedoService = inject(UndoRedoService);
     private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly clipboardService = inject(ClipboardService);
@@ -1599,11 +1608,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     protected openSettings(): void {
-        this.dialog.open(FlowSettingsPanelComponent, {
-            width: '480px',
-            maxWidth: '90vw',
-            injector: this.injector,
-        });
+        this.dialog.open(FlowSettingsPanelComponent, dialogShellConfig({ injector: this.injector }));
     }
 
     public updateMouseTrackerPosition(event: IPoint): void {
@@ -2021,6 +2026,13 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     /** The flow's Flow files; read-only in a read-only flow. Its edits change the unsaved flow. */
     protected openFlowFiles(): void {
         this.flowFilesDialog.open();
+    }
+
+    protected onIssueClick({ path }: Issue): void {
+        const node = this.flowService.nodes().find((candidate) => candidate.id === path);
+        if (!node) return;
+        this.onZoomInNode(node);
+        if (node.type !== NodeType.START) void this.sidePanelService.trySelectNode(node);
     }
 
     public openNodePanel(nodeId: string): void {

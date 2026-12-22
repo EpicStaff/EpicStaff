@@ -84,6 +84,7 @@ import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/fl
 import { CdtExplanationStoreService } from '../../../../visual-programming/services/cdt-explanation-store.service';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
 import { FlowService } from '../../../../visual-programming/services/flow.service';
+import { FlowIssuesService } from '../../../../visual-programming/services/flow-issues.service';
 import {
     FlowReadOnlyService,
     HIDDEN_REFERENCES_MESSAGE,
@@ -319,6 +320,7 @@ describe('FlowVisualProgrammingComponent', () => {
             saveGraphVersion: vi.fn(),
             patchGraph: vi.fn(),
             getSubflowUsage: vi.fn(),
+            getRunRefusal: vi.fn().mockReturnValue(of(null)),
         };
         flowsStorage = {
             bulkDelete: vi.fn((ids: number[]) =>
@@ -952,6 +954,28 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(options?.fullText ?? false).toBe(shownInFull);
             }
         );
+
+        it('lists a refused run in the issues panel that the toast button opens', () => {
+            const flowIssues = TestBed.inject(FlowIssuesService);
+            runGraph['runGraph'].mockReturnValue(
+                throwError(
+                    () =>
+                        new HttpErrorResponse({
+                            status: 400,
+                            error: {
+                                type: 'client_error',
+                                errors: [{ code: 'invalid', detail: 'The flow has no start node.', attr: null }],
+                            },
+                        })
+                )
+            );
+
+            press(CTRL_ENTER);
+            toast['error'].mock.calls[0][3].action.run();
+
+            expect(flowIssues.runRefusal()).toBe('The flow has no start node.');
+            expect(flowIssues.isPanelOpen()).toBe(true);
+        });
     });
 
     describe('Stop session key', () => {
@@ -1348,7 +1372,8 @@ describe('FlowVisualProgrammingComponent', () => {
 
             component.onGraphSave(flowService.getFlowState());
 
-            expect(toast['error']).toHaveBeenCalledExactlyOnceWith(expected);
+            expect(toast['error']).toHaveBeenCalledOnce();
+            expect(toast['error'].mock.calls[0][0]).toBe(expected);
             expect(component.hasUnsavedChanges()).toBe(true);
         });
 

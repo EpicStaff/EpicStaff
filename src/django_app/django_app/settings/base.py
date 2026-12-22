@@ -23,6 +23,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rbac",
     "tables",
+    "tools",
     "dashboard",
     "ai_models",
     "agents",

@@ -2,12 +2,11 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from ai_models.models import EmbeddingConfig, LLMConfig
+from ai_models.models import DecisionConfig, EmbeddingConfig, LLMConfig
 from django.db.models import (
     BooleanField,
     Exists,
     ExpressionWrapper,
-    F,
     OuterRef,
     Q,
     TextField,
@@ -19,9 +18,7 @@ from rbac.access.entity_permissions.registry import PER_ENTITY_RESOURCE_TYPES, k
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.scoping.fields import org_visible_queryset
 from tables.models import (
-    McpTool,
     Secret,
-    SystemOneConfig,
 )
 from tables.models.graph_models import (
     TelegramTriggerNode,
@@ -36,6 +33,7 @@ from tables.services.secrets.python_code_sites import (
     PythonCodeSite,
 )
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
+from tools.models import McpTool
 from utils.secret_marker import SECRET_MARKER_PREFIX
 
 CATEGORY_FLOWS = "flows"
@@ -56,7 +54,7 @@ CATEGORY_ORDER = (
 NODE_TYPE_TELEGRAM_TRIGGER = "telegram-trigger"
 
 RESOURCE_TYPE_LLM_CONFIG = "llm_config"
-RESOURCE_TYPE_SYSTEM_ONE_CONFIG = "system_one_config"
+RESOURCE_TYPE_DECISION_CONFIG = "decision_config"
 RESOURCE_TYPE_EMBEDDING_CONFIG = "embedding_config"
 RESOURCE_TYPE_MCP_TOOL = "mcp_tool"
 RESOURCE_TYPE_PYTHON_CODE_TOOL = "python_code_tool"
@@ -135,7 +133,8 @@ class UsageHit:
     secret_id: int
     category: str
     resource_id: int | None = None
-    """The Graph, for flows. None for tools and configs, which are named only."""
+    """The Graph, for flows; the resource itself, for tools, configs and channels.
+    Names are not unique for every model, so this is what tells two namesakes apart."""
     resource_name: str = ""
     """Flow name, or the tool / config display name."""
     node_id: int | None = None
@@ -172,6 +171,10 @@ class UsageSource:
     """RBAC resource types that grant READ visibility of this resource unconditionally.
     A resource of a type that takes per-item rules (a flow, a tool) is always named:
     how much of it is shown is decided per item, by whoever renders it."""
+    id_field: str = "pk"
+    """ORM path to the id of the resource a named row reports: the row's own pk, unless
+    the name comes through a relation, in which case the related row's id. Unused for
+    flows, which are identified by graph."""
     node_type: str | None = None
     """A NODE_TYPE_* value for flow nodes; None for standalone resources."""
     code_field: str | None = None
@@ -179,8 +182,8 @@ class UsageSource:
     block. None for FK sites, which declare nothing in code."""
     resource_type: str | None = None
     """A RESOURCE_TYPE_* value identifying which model a named resource is, so two
-    models of one category cannot merge on a shared name. None for flows, which are
-    keyed by graph rather than by name."""
+    models of one category cannot merge on a shared id. None for flows, which are
+    keyed by graph."""
     extra_filter: dict | None = None
     """Additional `.filter(**extra_filter)` applied in `_scoped()`, alongside the
     org/secret filtering every source already gets. `None` (the default) is a
@@ -214,7 +217,11 @@ class UsageSource:
         return SHAPE_NODE if self.category == CATEGORY_FLOWS else SHAPE_NAMED
 
     def named_rows(self, *, org_id: int, secret_ids: set[int], readability):
-        """(secret_id, category, resource_type, name) for a standalone resource."""
+        """(secret_id, category, resource_type, resource_id, name) for a standalone resource.
+
+        `resource_id` must stay in the projection: the detail path combines sources with
+        a distinct UNION, and without it two same-named resources of one type collapse.
+        """
         return (
             self.readable_scoped(org_id=org_id, secret_ids=secret_ids, readability=readability)
             .annotate(
@@ -226,6 +233,7 @@ class UsageSource:
                 self.secret_path,
                 "usage_category",
                 "usage_resource_type",
+                self.id_field,
                 "usage_name",
             )
         )
@@ -321,7 +329,7 @@ class UsageSource:
             )
         return Concat(
             Value(f"{self.category}:{self.resource_type}:"),
-            F(self.name_field),
+            Cast(self.id_field, output_field=TextField()),
             output_field=TextField(),
         )
 
@@ -362,23 +370,27 @@ class MarkerUsageSource:
         """(secret_id, resource_key, is_readable), as `UsageSource.count_pairs` yields."""
         is_readable = readability == READABLE_ALWAYS
         return [
-            (secret_id, self._usage_key(name=name), is_readable)
-            for secret_id, name in self._hits(org_id=org_id, secret_ids_by_name=secret_ids_by_name)
+            (secret_id, self._usage_key(resource_id=resource_id), is_readable)
+            for secret_id, resource_id, _ in self._hits(
+                org_id=org_id, secret_ids_by_name=secret_ids_by_name
+            )
         ]
 
     def named_rows(
         self, *, org_id: int, secret_ids_by_name: Mapping[str, set[int]]
-    ) -> list[tuple[int, str, str, str]]:
-        """(secret_id, category, resource_type, name), as `UsageSource.named_rows` yields."""
+    ) -> list[tuple[int, str, str, int, str]]:
+        """(secret_id, category, resource_type, resource_id, name), as `UsageSource.named_rows` yields."""
         return [
-            (secret_id, self.category, self.resource_type, name)
-            for secret_id, name in self._hits(org_id=org_id, secret_ids_by_name=secret_ids_by_name)
+            (secret_id, self.category, self.resource_type, resource_id, name)
+            for secret_id, resource_id, name in self._hits(
+                org_id=org_id, secret_ids_by_name=secret_ids_by_name
+            )
         ]
 
     def _hits(
         self, *, org_id: int, secret_ids_by_name: Mapping[str, set[int]]
-    ) -> list[tuple[int, str]]:
-        """(secret_id, display name) for every in-org row with a marker naming one of the secrets.
+    ) -> list[tuple[int, int, str]]:
+        """(secret_id, row pk, display name) for every in-org row with a marker naming one of the secrets.
 
         One query. Only rows whose marker fields contain the marker's literal prefix are
         read; the parser then decides which names they hold.
@@ -395,18 +407,20 @@ class MarkerUsageSource:
             self.model.objects.filter(**{self.org_path: org_id})
             .annotate(**annotations)
             .filter(may_hold_marker)
-            .values_list(self.name_field, *self.marker_fields)
+            .values_list("pk", self.name_field, *self.marker_fields)
         )
         hits = []
-        for name, *marker_values in rows:
+        for resource_id, name, *marker_values in rows:
             marker_names = set().union(*map(extract_secret_marker_names, marker_values))
             for marker_name in marker_names & secret_ids_by_name.keys():
-                hits.extend((secret_id, name) for secret_id in secret_ids_by_name[marker_name])
+                hits.extend(
+                    (secret_id, resource_id, name) for secret_id in secret_ids_by_name[marker_name]
+                )
         return hits
 
-    def _usage_key(self, *, name: str) -> str:
+    def _usage_key(self, *, resource_id: int) -> str:
         """The key `UsageSource._key_expression` builds in SQL for a named resource."""
-        return f"{self.category}:{self.resource_type}:{name}"
+        return f"{self.category}:{self.resource_type}:{resource_id}"
 
 
 def secret_ids_by_marker_name(*, org_id: int, secret_ids: set[int]) -> dict[str, set[int]]:
@@ -436,15 +450,16 @@ def secret_ids_by_marker_name(*, org_id: int, secret_ids: set[int]) -> dict[str,
 
 
 def hits_from_named_rows(*, rows) -> list[UsageHit]:
-    """Standalone resources, reported by their own names."""
+    """Standalone resources, reported by their own ids and names."""
     return [
         UsageHit(
             secret_id=secret_id,
             category=category,
             resource_type=resource_type,
+            resource_id=resource_id,
             resource_name=name,
         )
-        for secret_id, category, resource_type, name in rows
+        for secret_id, category, resource_type, resource_id, name in rows
     ]
 
 
@@ -540,13 +555,13 @@ TABLES_USAGE_SOURCES: tuple[UsageSource, ...] = (
         resource_type=RESOURCE_TYPE_LLM_CONFIG,
     ),
     UsageSource(
-        model=SystemOneConfig,
+        model=DecisionConfig,
         secret_path="api_key_secret_id",
         category=CATEGORY_LLM_CONFIGS,
         org_path="org_id",
         name_field="custom_name",
         rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
-        resource_type=RESOURCE_TYPE_SYSTEM_ONE_CONFIG,
+        resource_type=RESOURCE_TYPE_DECISION_CONFIG,
     ),
     UsageSource(
         model=EmbeddingConfig,
@@ -581,6 +596,7 @@ TABLES_USAGE_SOURCES: tuple[UsageSource, ...] = (
         category=CATEGORY_CHANNELS,
         org_path="trigger__org_id",
         name_field="trigger__path",
+        id_field="trigger_id",
         rbac_resource_types=frozenset({RBAC_LLM_CONFIGS}),
         conditional_paths=_WEBHOOK_CONDITIONAL_PATHS,
         resource_type=RESOURCE_TYPE_WEBHOOK_TRIGGER_AUTH,

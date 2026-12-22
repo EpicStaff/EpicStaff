@@ -219,8 +219,6 @@ def bin_resources() -> dict[str, BinResource]:
         SourceCollection,
         WebhookTrigger,
     )
-    from tables.models.mcp_models import McpTool
-    from tables.models.python_models import PythonCodeTool
     from tables.services.machine_file_access.default_surfaces import (
         _assert_restore_may_give_back_file_access,
     )
@@ -230,6 +228,7 @@ def bin_resources() -> dict[str, BinResource]:
         register_telegram_bots,
     )
     from tables.services.trigger_nodes import trigger_node_access
+    from tools.models import McpTool, PythonCodeTool
 
     return {
         RecycleBinSource.FLOW: BinResource(

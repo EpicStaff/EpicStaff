@@ -13,9 +13,10 @@ from agents.services.surface_combine_service import SurfaceCombineService
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import Graph, TaskNode
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tests.entity_permission_fixtures import client_of, give_rule, make_role
 from tests.error_envelope import error_text
+from tools.models import PythonCodeTool
 
 
 def _tool(org, name):

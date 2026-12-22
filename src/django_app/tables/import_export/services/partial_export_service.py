@@ -191,6 +191,10 @@ class GraphPartialExportService:
                     exclude_graphs=exclude_graphs,
                 )
 
+        # Marked above so a cycle stops; moved after its dependencies here because
+        # the partial import goes in file order and maps a label's parent first.
+        collected[entity_type][entity_id] = collected[entity_type].pop(entity_id)
+
     # Dependencies reached from an org-owned node can be shared rows (built-in
     # tools) that carry other organisations' data, so strategies with an
     # org-scoped variant get the caller's org, as in DependencyCollector.

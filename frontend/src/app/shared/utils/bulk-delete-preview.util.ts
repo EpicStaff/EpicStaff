@@ -16,6 +16,8 @@ const UNNAMED_REFERENCE = 'Unnamed';
 const KNOWN_USAGE_LABELS: Record<string, BulkDeleteLabel> = {
     flows: { singular: 'flow', plural: 'flows' },
     agents: { singular: 'agent', plural: 'agents' },
+    // The configurations that depend on a deleted LLM configuration: decision model ones, linked to it.
+    llm_configs: { singular: 'decision model configuration', plural: 'decision model configurations' },
     knowledge_sources: { singular: 'knowledge collection', plural: 'knowledge collections' },
 };
 

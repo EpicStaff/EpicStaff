@@ -21,11 +21,11 @@ from rest_framework.test import APIClient
 from agents.models.surface_models import AgentInlineSurface, InlineSurface, Surface
 from tables.models.graph_models import AgentNode, Graph, StorageFile, TaskNode
 from tables.models.knowledge_models.collection_models import SourceCollection
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from agents.serializers.surface_serializers import SurfaceStorageItemWriteSerializer
+from tools.models import McpTool, PythonCodeTool
 
 pytestmark = pytest.mark.django_db
 

@@ -1,0 +1,25 @@
+@if (items().length > 0) {
+    <button
+        #trigger
+        type="button"
+        class="detail-menu__trigger"
+        aria-label="More actions"
+        aria-haspopup="menu"
+        matTooltip="More actions"
+        [attr.aria-expanded]="position() !== null"
+        [disabled]="disabled()"
+        (click)="open($event)"
+    >
+        <app-svg-icon
+            icon="dots-vertical"
+            size="1rem"
+        />
+    </button>
+    <app-explorer-context-menu
+        [open]="position() !== null"
+        [position]="position() ?? { x: 0, y: 0 }"
+        [items]="items()"
+        (action)="onAction($event)"
+        (close)="close()"
+    />
+}

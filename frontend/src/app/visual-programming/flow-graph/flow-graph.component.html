@@ -429,9 +429,35 @@
                 >
                     <i class="ti ti-settings"></i>
                 </button>
+                @if (!isPreview) {
+                    @let issueCount = flowIssues.issues().length;
+                    @let issuesLabel =
+                        issueCount ? issueCount + (issueCount === 1 ? ' issue' : ' issues') : 'No issues';
+                    <button
+                        type="button"
+                        class="arrange-btn issues-btn"
+                        [class.has-issues]="issueCount > 0"
+                        [attr.aria-label]="issuesLabel"
+                        [matTooltip]="issuesLabel"
+                        matTooltipPosition="below"
+                        [attr.aria-expanded]="flowIssues.isPanelOpen()"
+                        (click)="flowIssues.isPanelOpen.set(!flowIssues.isPanelOpen())"
+                    >
+                        <i [class]="issueCount ? 'ti ti-alert-circle' : 'ti ti-circle-check'"></i>
+                    </button>
+                }
             </div>
         </div>
     </div>
+
+    @if (!isPreview && flowIssues.isPanelOpen()) {
+        <app-issues-panel
+            class="issues-panel-slot"
+            [issues]="flowIssues.issues()"
+            (scrollTo)="onIssueClick($event)"
+            (closed)="flowIssues.isPanelOpen.set(false)"
+        />
+    }
 
     @if (!flowReadOnly.isReadOnly()) {
         <app-flow-action-panel (undoRedoPerformed)="onUndoRedoPerformed()"></app-flow-action-panel>

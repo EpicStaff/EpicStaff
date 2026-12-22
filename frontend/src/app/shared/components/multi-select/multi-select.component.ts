@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { ConnectedPosition, Overlay, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import {
@@ -19,6 +19,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
@@ -183,7 +184,10 @@ export class MultiSelectComponent implements OnInit {
     @ViewChild('triggerBtn') triggerBtn?: ElementRef<HTMLElement>;
     @ViewChild('dropdownTemplate') dropdownTemplate!: TemplateRef<unknown>;
 
+    protected readonly dropdownId = inject(_IdGenerator).getId('multi-select-dropdown-');
+
     private overlayRef!: OverlayRef;
+    private readonly hostElement = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
     private overlay = inject(Overlay);
     private overlayPositionBuilder = inject(OverlayPositionBuilder);
@@ -251,6 +255,11 @@ export class MultiSelectComponent implements OnInit {
             hasBackdrop: true,
             backdropClass: 'transparent-backdrop',
         });
+        // A point origin (a context menu) has no element; the host sits in the same dialog.
+        linkOverlayToModalDialog(
+            this.overlayRef,
+            originElement instanceof HTMLElement ? originElement : this.hostElement
+        );
 
         this.overlayRef
             .backdropClick()

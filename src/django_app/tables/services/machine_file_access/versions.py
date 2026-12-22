@@ -27,7 +27,7 @@ from tables.import_export.constants import NODE_MAPPING_KEY
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.strategies.nodes.node_maps import NODE_RELATIONS
-from tables.models import Graph, PythonCodeTool, StorageFile
+from tables.models import Graph, StorageFile
 from tables.services.machine_file_access.ceiling import DroppedFileAccess, _resolver_for_user
 from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
 from tables.services.machine_file_access.copying import NodePicksToCopy
@@ -44,6 +44,7 @@ from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _show_only_viewable_files,
 )
+from tools.models import PythonCodeTool
 
 _FILE_KEY = "storage_file"
 _INLINE_SURFACE_KEY = "inline_surface"
@@ -269,8 +270,7 @@ class VersionFileAccess:
             ]
         storage_tools = set(
             PythonCodeTool.objects.filter(
-                pk__in={pk for node in nodes.values() for pk in node.inline_tool_ids},
-                use_storage=True,
+                pk__in={pk for node in nodes.values() for pk in node.inline_tool_ids}
             ).values_list("pk", flat=True)
         )
         for node in nodes.values():

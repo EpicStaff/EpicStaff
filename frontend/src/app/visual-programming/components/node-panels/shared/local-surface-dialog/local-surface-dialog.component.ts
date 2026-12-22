@@ -4,6 +4,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 
+import { ExplorerBrowserComponent } from '../../../../../features/agent-definitions/components/explorer-browser/explorer-browser.component';
 import { Surface } from '../../../../../features/agent-definitions/models/surface.model';
 import { SurfaceCardComponent } from '../../../../../features/agent-definitions/pages/agent-definitions-page/components/agent-detail/agent-surfaces-panel/surface-card/surface-card.component';
 import { SurfaceCatalogsStore } from '../../../../../features/agent-definitions/services/surface-catalogs-store.service';
@@ -26,7 +27,7 @@ const EMPTY_INLINE_SURFACE: InlineSurface = {
 
 @Component({
     selector: 'app-local-surface-dialog',
-    imports: [MatTooltip, AppSvgIconComponent, EnterSubmitDirective, SurfaceCardComponent],
+    imports: [MatTooltip, AppSvgIconComponent, EnterSubmitDirective, ExplorerBrowserComponent, SurfaceCardComponent],
     templateUrl: './local-surface-dialog.component.html',
     styleUrls: ['./local-surface-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

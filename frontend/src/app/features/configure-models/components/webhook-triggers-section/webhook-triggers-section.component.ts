@@ -22,12 +22,12 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     CopyButtonComponent,
+    dialogShellConfig,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectComponent,
     SelectItem,
-    WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
     WebhookLegacyUrlComponent,
     WebhookTriggerDialogComponent,
     WebhookTriggerDialogData,
@@ -218,11 +218,10 @@ export class WebhookTriggersSectionComponent implements OnInit {
 
     private openDialog(trigger: WebhookTriggerModel | null): void {
         this.dialog
-            .open<WebhookTriggerModel | null, WebhookTriggerDialogData>(WebhookTriggerDialogComponent, {
-                disableClose: true,
-                ariaLabelledBy: WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
-                data: { trigger },
-            })
+            .open<WebhookTriggerModel | null, WebhookTriggerDialogData>(
+                WebhookTriggerDialogComponent,
+                dialogShellConfig({ disableClose: true, data: { trigger } })
+            )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((saved) => {
                 if (saved) this.refresh();

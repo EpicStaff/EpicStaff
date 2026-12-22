@@ -31,13 +31,10 @@ from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBindi
 from tables.models import (
     Graph,
     KeyValueTable,
-    McpTool,
     PythonCode,
-    PythonCodeTool,
     Session,
     SourceCollection,
     StorageFile,
-    SystemOneConfig,
     WebhookTrigger,
 )
 from ai_models.models import (
@@ -45,6 +42,7 @@ from ai_models.models import (
     EmbeddingConfig,
     EmbeddingModel,
     LLMModel,
+    DecisionConfig,
 )
 from realtime.models import (
     ElevenLabsRealtimeConfig,
@@ -55,6 +53,7 @@ from realtime.models import (
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.registry import bin_resources
 from tables.services.storage_service.manager import StorageManager
+from tools.models import McpTool, PythonCodeTool
 
 from tests.plugins_tests.suspension_helpers import agent, flow, llm_config, own, orphan, secret_row, surface_of
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
@@ -86,8 +85,8 @@ ROOTS = {
     "tables.Graph": lambda organization: flow(organization, _unique("Weather forecast")),
     "agents.AgentDefinition": lambda organization: agent(organization, _unique("forecaster")),
     "agents.Surface": lambda organization: surface_of(organization, _unique("Research")),
-    "tables.PythonCodeTool": _python_tool,
-    "tables.McpTool": lambda organization: McpTool.objects.create(
+    "tools.PythonCodeTool": _python_tool,
+    "tools.McpTool": lambda organization: McpTool.objects.create(
         org=organization, name=_unique("weather-mcp"), transport="http://mcp", tool_name="forecast"
     ),
     "tables.SourceCollection": lambda organization: SourceCollection.objects.create(
@@ -97,8 +96,8 @@ ROOTS = {
     "ai_models.EmbeddingConfig": lambda organization: EmbeddingConfig.objects.create(
         org=organization, custom_name=_unique("Weather embeddings")
     ),
-    "tables.SystemOneConfig": lambda organization: SystemOneConfig.objects.create(
-        org=organization, custom_name=_unique("Weather decisions"), provider=SystemOneConfig.Provider.LLM
+    "ai_models.DecisionConfig": lambda organization: DecisionConfig.objects.create(
+        org=organization, custom_name=_unique("Weather decisions"), provider="llm"
     ),
     "realtime.OpenAIRealtimeConfig": lambda organization: OpenAIRealtimeConfig.objects.create(
         org=organization, custom_name=_unique("OpenAI voice")

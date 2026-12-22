@@ -1,0 +1,39 @@
+@use '../../../../styles/sidebar-slide' as *;
+
+// Only the grid column animates: the sidebar inside keeps its width, so its rows don't re-wrap mid-slide.
+:host {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    // With the content's own flex-end: the sidebar's right edge stays on the moving edge, so it leaves as a whole.
+    justify-content: end;
+    flex-shrink: 0;
+    min-height: 0;
+    // Not hidden: a clip box can't be scrolled, so focusing the toggle as it slides in doesn't shift the sidebar.
+    overflow: clip;
+    transition:
+        grid-template-columns $sidebar-slide-timing,
+        visibility 0s;
+}
+
+// Visible until the slide ends; opening shows it at once (the rule above has no delay).
+:host(.sidebar-slide--closed) {
+    grid-template-columns: minmax(0, 0fr);
+    visibility: hidden;
+    transition:
+        grid-template-columns $sidebar-slide-timing,
+        visibility 0s linear $sidebar-slide-duration;
+}
+
+.sidebar-slide__content {
+    display: flex;
+    justify-content: flex-end;
+    min-width: 0;
+    min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :host,
+    :host(.sidebar-slide--closed) {
+        transition: none;
+    }
+}

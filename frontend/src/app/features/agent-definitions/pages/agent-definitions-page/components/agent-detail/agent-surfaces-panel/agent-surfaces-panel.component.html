@@ -213,6 +213,7 @@
                                 [isShared]="isShared(surface)"
                                 [readOnly]="readOnly() || isShared(surface) || !canEditSurfaces()"
                                 [agentReadOnly]="readOnly()"
+                                [acceptDrops]="isShared(surface) && canEditSurfaces()"
                                 [llmConfigId]="llmConfigId()"
                                 [currentPlace]="category.id"
                                 [surfacePlaces]="placesForSurface(surface.id)"

@@ -1,14 +1,14 @@
-<div
-    class="include-exclude-dialog"
+<app-dialog-shell
+    [dialogTitle]="title"
     (appEnterSubmit)="save()"
 >
-    <header class="dialog-header">
-        <h2 class="title">{{ title }}</h2>
-    </header>
-
-    <div class="tab-switch">
+    <div
+        dialogBodyHeader
+        class="tab-switch"
+    >
         <button
             type="button"
+            cdkFocusInitial
             class="tab-btn"
             [class.active]="activeTab() === 'primary'"
             (click)="setActiveTab('primary')"
@@ -34,123 +34,128 @@
     </div>
 
     @if (activeTab() === 'primary') {
-        <div class="selection-counter">
-            <span>Selected</span>
-            <span>
-                <span class="count-current">{{ selectedItemCount() }}</span>
-                <span class="count-total"> / {{ totalItemCount() }}</span>
-            </span>
-        </div>
+        <div class="tab-panel">
+            <div class="selection-counter">
+                <span>Selected</span>
+                <span>
+                    <span class="count-current">{{ selectedItemCount() }}</span>
+                    <span class="count-total"> / {{ totalItemCount() }}</span>
+                </span>
+            </div>
 
-        <input
-            type="text"
-            class="search-input"
-            [placeholder]="primaryTab.searchPlaceholder ?? 'Search...'"
-            [attr.aria-label]="primaryTab.searchPlaceholder ?? 'Search'"
-            [ngModel]="primarySearch()"
-            (ngModelChange)="primarySearch.set($event)"
-            [ngModelOptions]="{ standalone: true }"
-        />
+            <input
+                type="text"
+                class="search-input"
+                [placeholder]="primaryTab.searchPlaceholder ?? 'Search...'"
+                [attr.aria-label]="primaryTab.searchPlaceholder ?? 'Search'"
+                [ngModel]="primarySearch()"
+                (ngModelChange)="primarySearch.set($event)"
+                [ngModelOptions]="{ standalone: true }"
+            />
 
-        <div class="list">
-            @for (item of filteredItems(); track item.id) {
-                <label
-                    class="list-row"
-                    appTooltipOnOverflow=".row-label"
-                    [matTooltip]="item.name"
-                >
-                    <app-checkbox
-                        color="secondary"
-                        [checked]="isItemSelected(item.id)"
-                        (changed)="toggleItem(item.id)"
-                    />
-                    <span class="row-label">{{ item.name }}</span>
-                </label>
-            }
-            @if (filteredItems().length === 0) {
-                <div class="empty">{{ primaryTab.emptyText ?? 'No items match the search.' }}</div>
-            }
-        </div>
-    } @else {
-        <div class="selection-counter">
-            <span>Selected</span>
-            <span>
-                <span class="count-current">{{ selectedLabelCount() }}</span>
-                <span class="count-total"> / {{ totalLabelCount() }}</span>
-            </span>
-        </div>
-
-        <input
-            type="text"
-            class="search-input"
-            [placeholder]="labelsTab.searchPlaceholder ?? 'Search label...'"
-            [attr.aria-label]="labelsTab.searchPlaceholder ?? 'Search label'"
-            [ngModel]="labelSearch()"
-            (ngModelChange)="labelSearch.set($event)"
-            [ngModelOptions]="{ standalone: true }"
-        />
-
-        <div class="list">
-            @for (entry of flatLabelTree(); track entry.node.id) {
-                <div
-                    class="list-row label-row"
-                    [style.paddingLeft]="indentPadding(entry.depth)"
-                    appTooltipOnOverflow=".row-label"
-                    [matTooltip]="entry.node.name"
-                >
-                    @if (entry.node.children.length > 0) {
-                        <button
-                            type="button"
-                            class="expand-btn"
-                            [attr.aria-expanded]="isExpanded(entry.node.id)"
-                            [attr.aria-label]="(isExpanded(entry.node.id) ? 'Collapse ' : 'Expand ') + entry.node.name"
-                            [matTooltip]="isExpanded(entry.node.id) ? 'Collapse' : 'Expand'"
-                            (click)="toggleExpand(entry.node.id)"
-                        >
-                            <app-svg-icon
-                                icon="expand"
-                                size="0.6rem"
-                                class="expand-icon"
-                                [class.expanded]="isExpanded(entry.node.id)"
-                            />
-                        </button>
-                    }
-                    <label class="row-checkbox-wrap">
+            <div class="list">
+                @for (item of filteredItems(); track item.id) {
+                    <label
+                        class="list-row"
+                        appTooltipOnOverflow=".row-label"
+                        [matTooltip]="item.name"
+                    >
                         <app-checkbox
                             color="secondary"
-                            [checked]="isLabelSelected(entry.node.id)"
-                            (changed)="toggleLabel(entry.node.id)"
+                            [checked]="isItemSelected(item.id)"
+                            (changed)="toggleItem(item.id)"
                         />
-                        <span class="row-label">{{ entry.node.name }}</span>
+                        <span class="row-label">{{ item.name }}</span>
                     </label>
-                </div>
-            }
-            @if (flatLabelTree().length === 0) {
-                <div class="empty">{{ labelsTab.emptyText }}</div>
-            }
+                }
+                @if (filteredItems().length === 0) {
+                    <div class="empty">{{ primaryTab.emptyText ?? 'No items match the search.' }}</div>
+                }
+            </div>
+        </div>
+    } @else {
+        <div class="tab-panel">
+            <div class="selection-counter">
+                <span>Selected</span>
+                <span>
+                    <span class="count-current">{{ selectedLabelCount() }}</span>
+                    <span class="count-total"> / {{ totalLabelCount() }}</span>
+                </span>
+            </div>
+
+            <input
+                type="text"
+                class="search-input"
+                [placeholder]="labelsTab.searchPlaceholder ?? 'Search label...'"
+                [attr.aria-label]="labelsTab.searchPlaceholder ?? 'Search label'"
+                [ngModel]="labelSearch()"
+                (ngModelChange)="labelSearch.set($event)"
+                [ngModelOptions]="{ standalone: true }"
+            />
+
+            <div class="list">
+                @for (entry of flatLabelTree(); track entry.node.id) {
+                    <div
+                        class="list-row label-row"
+                        [style.paddingLeft]="indentPadding(entry.depth)"
+                        appTooltipOnOverflow=".row-label"
+                        [matTooltip]="entry.node.name"
+                    >
+                        @if (entry.node.children.length > 0) {
+                            <button
+                                type="button"
+                                class="expand-btn"
+                                [attr.aria-expanded]="isExpanded(entry.node.id)"
+                                [attr.aria-label]="
+                                    (isExpanded(entry.node.id) ? 'Collapse ' : 'Expand ') + entry.node.name
+                                "
+                                [matTooltip]="isExpanded(entry.node.id) ? 'Collapse' : 'Expand'"
+                                (click)="toggleExpand(entry.node.id)"
+                            >
+                                <app-svg-icon
+                                    icon="expand"
+                                    size="0.6rem"
+                                    class="expand-icon"
+                                    [class.expanded]="isExpanded(entry.node.id)"
+                                />
+                            </button>
+                        }
+                        <label class="row-checkbox-wrap">
+                            <app-checkbox
+                                color="secondary"
+                                [checked]="isLabelSelected(entry.node.id)"
+                                (changed)="toggleLabel(entry.node.id)"
+                            />
+                            <span class="row-label">{{ entry.node.name }}</span>
+                        </label>
+                    </div>
+                }
+                @if (flatLabelTree().length === 0) {
+                    <div class="empty">{{ labelsTab.emptyText }}</div>
+                }
+            </div>
         </div>
     }
 
-    <footer class="dialog-footer">
-        <app-button
-            type="outline-primary"
-            (click)="toggleSelectAll()"
-        >
-            {{ isAllSelected() ? 'Exclude all' : 'Select all' }}
-        </app-button>
-        <div class="footer-right">
-            <app-button
-                type="outline-primary"
-                (click)="cancel()"
-            >
-                Cancel
-            </app-button>
-            <app-button
-                type="primary"
-                (click)="save()"
-            >
-                Save changes
-            </app-button>
-        </div>
-    </footer>
-</div>
+    <app-button
+        dialogFooterStart
+        type="outline-primary"
+        (click)="toggleSelectAll()"
+    >
+        {{ isAllSelected() ? 'Exclude all' : 'Select all' }}
+    </app-button>
+    <app-button
+        dialogFooter="cancel"
+        type="outline-primary"
+        (click)="cancel()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogFooter
+        type="primary"
+        (click)="save()"
+    >
+        Save changes
+    </app-button>
+</app-dialog-shell>

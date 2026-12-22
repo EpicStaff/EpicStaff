@@ -25,7 +25,7 @@ from django.db.models import Count, F
 from django.utils.dateparse import parse_datetime
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
-from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND
+from src.shared.models.decision_models import DECISION_PROMPT_KIND
 from tables.models.base_models import BaseGlobalNode
 from tables.models.graph_models import (
     ClassificationConditionGroup,
@@ -37,10 +37,10 @@ from tables.models.graph_models import (
     GraphSessionMessage,
     SubGraphNode,
 )
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tables.models.session_models import Session
 from tables.services.llm_clients import ToolSpec
+from tools.models import McpTool, PythonCodeTool
 
 from .node_registry import (
     FLOW_ASSISTANT_NODE_TYPES,
@@ -252,16 +252,16 @@ def _serialize_classification_decision_table_prompts(
 ) -> list[dict]:
     """Return the prompt entries of a ClassificationDecisionTableNode, ordered by key.
 
-    Shape (a System One entry; ``system_one_config`` is null once its config is deleted):
-      {"prompt_key", "kind": "system_one", "result_variable",
-       "system_one_config": {"name", "provider", "model_version"},
+    Shape (a decision model entry; ``decision_config`` is null once its config is deleted):
+      {"prompt_key", "kind": "decision", "result_variable",
+       "decision_config": {"name", "provider", "model_version"},
        "input_map": {...}, "questions": {...}}
     An LLM entry is {"prompt_key", "kind": "llm", "result_variable", "llm_config_id"}.
     """
     entries: list[dict] = []
     prompts = (
         ClassificationDecisionTablePrompt.objects.filter(cdt_node=node)
-        .select_related("system_one_config")
+        .select_related("decision_config")
         .order_by("prompt_key")
     )
     for prompt in prompts:
@@ -270,9 +270,9 @@ def _serialize_classification_decision_table_prompts(
             "kind": prompt.kind,
             "result_variable": prompt.result_variable,
         }
-        if prompt.kind == SYSTEM_ONE_PROMPT_KIND:
-            config = prompt.system_one_config
-            entry["system_one_config"] = (
+        if prompt.kind == DECISION_PROMPT_KIND:
+            config = prompt.decision_config
+            entry["decision_config"] = (
                 {
                     "name": config.custom_name,
                     "provider": config.provider,
@@ -1191,13 +1191,7 @@ def _flow_assistant_node_type_labels() -> str:
     Derived from FLOW_ASSISTANT_NODE_TYPES so this description can't drift
     from the registry the way a hand-maintained literal list would.
     """
-    labels = []
-    for spec in FLOW_ASSISTANT_NODE_TYPES:
-        label = spec.label
-        if spec.deprecated:
-            label += " (deprecated, legacy graphs only)"
-        labels.append(label)
-    return ", ".join(labels)
+    return ", ".join(spec.label for spec in FLOW_ASSISTANT_NODE_TYPES)
 
 
 TOOL_SPECS: list[ToolSpec] = [

@@ -1,7 +1,6 @@
 <div
     class="create-custom-tool-dialog"
     data-test="custom-tool-dialog"
-    [attr.data-tour]="tourAnchors.dialog"
     (appEnterSubmit)="submit()"
     [appEnterSubmitDisabled]="isSaving()"
 >
@@ -66,7 +65,6 @@
                         type="button"
                         [disabled]="isSaving()"
                         [attr.aria-label]="isEditMode() ? 'Save changes' : 'Create tool'"
-                        [attr.data-tour]="tourAnchors.saveButton"
                         matTooltip="Save"
                         (click)="submit()"
                     >
@@ -103,7 +101,7 @@
                             <p class="readonly-field__value">{{ form.controls.name.value }}</p>
                         </div>
                     } @else {
-                        <div [attr.data-tour]="tourAnchors.nameField">
+                        <div>
                             <!-- A new tool's dialog opens with the focus here, its first field. -->
                             <app-custom-input
                                 [autofocus]="true"
@@ -122,10 +120,7 @@
                     }
                 </div>
 
-                <div
-                    class="form-section description-section"
-                    [attr.data-tour]="tourAnchors.descriptionToggle"
-                >
+                <div class="form-section description-section">
                     <div class="section-header">
                         <button
                             type="button"
@@ -278,10 +273,7 @@
                                 </span>
                             }
                         </div>
-                        <div
-                            class="parameters-mode-switch"
-                            [attr.data-tour]="tourAnchors.tableToggle"
-                        >
+                        <div class="parameters-mode-switch">
                             <span>Table mode</span>
                             <app-toggle-switch
                                 ariaLabel="Table mode"
@@ -294,17 +286,6 @@
                     @if (isSecretCodeLocked()) {
                         <app-hint-message>{{ secretCodeLockedMessage }}</app-hint-message>
                     }
-                    <div class="storage-mode-switch">
-                        <span>Enable Storage</span>
-                        <app-help-tooltip
-                            text="Allow this tool to read and write files in EpicStaff storage."
-                        ></app-help-tooltip>
-                        <app-toggle-switch
-                            data-test="custom-tool-storage-toggle"
-                            ariaLabel="Enable Storage"
-                            formControlName="useStorage"
-                        ></app-toggle-switch>
-                    </div>
 
                     @if (parametersTableMode()) {
                         <app-parameters-table-view
@@ -318,7 +299,6 @@
                         <div
                             class="editor-card"
                             [class.has-inline]="jsonSectionExpanded()"
-                            [attr.data-tour]="tourAnchors.jsonEditor"
                         >
                             <div class="editor-card-header">
                                 <div class="editor-card-title">
@@ -422,7 +402,6 @@
                 <section
                     class="editor-pane"
                     aria-label="Editor"
-                    [attr.data-tour]="activeEditor() === ActiveEditor.Python ? tourAnchors.pythonEditor : null"
                 >
                     <div class="editor-pane-header">
                         <span class="editor-pane-title">

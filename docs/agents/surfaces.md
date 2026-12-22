@@ -110,8 +110,8 @@ respectively, and unique constraints renamed accordingly (e.g.
 
 | Model | Parent FK (catalog) | Other fields | Unique constraint |
 |---|---|---|---|
-| `SurfacePythonTool` | `surface` | `python_tool` (FK → `tables.PythonCodeTool`), `mode` (`ToolMode`), `name`, `description`, `settings` (the connection the agent sees) | none — a surface can connect the same tool several times |
-| `SurfaceMcpTool` | `surface` | `mcp_tool` (FK → `tables.McpTool`), `mode` (`ToolMode`) | `(surface, mcp_tool)` — `uniq_surface_mcp_tool` |
+| `SurfacePythonTool` | `surface` | `python_tool` (FK → `tools.PythonCodeTool`), `mode` (`ToolMode`), `name`, `description`, `settings` (the connection the agent sees) | none — a surface can connect the same tool several times |
+| `SurfaceMcpTool` | `surface` | `mcp_tool` (FK → `tools.McpTool`), `mode` (`ToolMode`) | `(surface, mcp_tool)` — `uniq_surface_mcp_tool` |
 | `SurfaceStorageItem` | `surface` | `storage_file` (FK → `tables.StorageFile`), `can_list`, `can_view`, `can_edit`, `can_delete` (each `StorageAccess`, default `UNSET`) | `(surface, storage_file)` — `uniq_surface_storage_item` |
 | `SurfaceKnowledge` | `surface` | `collection` (FK → `tables.SourceCollection`) | `(surface, collection)` — `uniq_surface_knowledge` |
 

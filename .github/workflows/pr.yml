@@ -27,7 +27,6 @@ jobs:
       licenses: ${{ steps.filter.outputs.licenses }}
       code: ${{ steps.filter.outputs.code }}
       cla: ${{ steps.filter.outputs.cla }}
-      sandbox: ${{ steps.filter.outputs.be_sandbox }}
       sandbox_new: ${{ steps.filter.outputs.be_sandbox_new }}
       chat: ${{ steps.filter.outputs.be_chat }}
       plugins_db: ${{ steps.filter.outputs.plugins_db }}
@@ -114,11 +113,11 @@ jobs:
           filter plugin_node_lab '^(src/es_plugins/|src/plugin_sdk/|src/store_cli/|src/plugins_db/|src/shared/models/plugin_nodes\.py$|src/shared/envtools\.py$|src/docker-compose\.yaml$|src/env\.yaml$|scripts/envtool\.py$|\.github/scripts/describe_docker_host\.sh$|\.github/workflows/pr\.yml$)'
 
           # Backend suites are gated per service, so a pull request touching one
-          # service does not pay for the other three. Four inputs force every
+          # service does not pay for the others. Four inputs force every
           # suite to run whichever service directory changed:
-          #   src/shared/      -- imported by all four (django_app 49, crew 48 and
-          #                       sandbox 4 `src.shared` imports, agent 91 `shared`
-          #                       imports, plus crew's shared/dotdict path dependency)
+          #   src/shared/      -- imported by the services (django_app 49 and crew 48
+          #                       `src.shared` imports, agent 91 `shared` imports,
+          #                       plus crew's shared/dotdict path dependency)
           #   src/foundation/  -- a path dependency of django_app, crew, agent,
           #                       realtime and sandbox_new
           #   Makefile         -- defines the *-tests targets these jobs invoke
@@ -163,11 +162,6 @@ jobs:
           done
           echo "py_services=[$nodb]" >> "$GITHUB_OUTPUT"
           echo "py_services=[$nodb]"
-
-          # sandbox gets its own output: its job runs inside a container image
-          # instead of on the runner, so its steps cannot be a leg of the
-          # matrix above.
-          filter be_sandbox "^(src/sandbox/|$backend_wide)"
 
           # sandbox_new's layer boundaries, checked by its own job below.
           filter be_sandbox_new "^(src/sandbox_new/|$backend_wide)"
@@ -597,8 +591,7 @@ jobs:
   # webhook, knowledge_new and shared: no database, no service containers, a minute or two
   # each. One matrix job whose legs are decided at runtime,
   # so a pull request touching only src/agent/ runs one leg and a pull request
-  # touching none of them skips the job outright. sandbox was a leg until it
-  # needed a container of its own; it has a separate job below. es_plugins'
+  # touching none of them skips the job outright. es_plugins'
   # tests that need root (the launcher switching to plugin UIDs) skip in the
   # first run; the es_plugins leg then runs the suite again as root.
   #
@@ -664,87 +657,6 @@ jobs:
       - name: Unit tests as root (es_plugins launcher boundary)
         if: matrix.service == 'es_plugins'
         run: sudo -E env "PATH=$PATH" make es_plugins-tests
-
-  # Sandbox is the one suite that cares what the filesystem around it looks
-  # like. Its tests build a real Landlock jail, and jail.py's read_exec
-  # allowlist is the venv directory plus /usr, /lib, /lib64 and /bin -- the
-  # layout of the image the service ships in. actions/setup-python installs its
-  # interpreter under /opt/hostedtoolcache and the venv's bin/python is a
-  # symlink to it, so launcher.py's os.execv lands outside every allowed path
-  # and the kernel denies it: `PermissionError: [Errno 13] Permission denied`,
-  # fifteen failures across the two chain test files. Running the suite in an
-  # image whose interpreter sits in /usr/local reproduces the shipped layout, so
-  # no test has to be taught that it is in CI.
-  sandbox-tests:
-    needs: changes
-    if: needs.changes.outputs.sandbox == 'true'
-    runs-on: ubuntu-24.04
-    container:
-      # Same interpreter version and the same /usr/local prefix as
-      # Dockerfile.sandbox's python:3.12.10-slim base, but the full Debian
-      # variant: this job cannot install anything system-wide (see the uid
-      # below), and -slim ships neither make -- which every backend suite is
-      # invoked through -- nor git, without which actions/checkout quietly falls
-      # back to downloading a REST tarball. Pinned to its multi-arch index
-      # digest, like the service containers further down.
-      image: python:3.12.10@sha256:45d13f5cba9b0f9bdfaed658d3e4fcfb1694ce49a6d70ec07c9f3980a7dc8b26
-      # Container jobs run as root by default, and root is the one uid this
-      # suite cannot use: whenever the chain is root it drops the executing
-      # child to sandboxuser (uid 1000, which a stock image does not have),
-      # while pytest's tmp_path directories are 0700 and root-owned, so the
-      # dropped child cannot read the job files it was handed.
-      # DynamicVenvExecutorChain.run() chowns those directories, but these tests
-      # drive ExecuteCodeHandler directly and never reach that code. Measured in
-      # this image: root gives 15 failed / 106 passed, uid 1001 gives 121
-      # passed. 1001 is also the runner user's own uid, which is what keeps the
-      # mounted workspace and /github/home writable.
-      options: --user 1001:1001
-    env:
-      # Matches the service Dockerfiles, and here it also guarantees uv uses the
-      # image's interpreter rather than fetching one into a path the jail denies.
-      UV_PYTHON_DOWNLOADS: never
-      # A uid injected with --user has no /etc/passwd entry, so `~` is not a
-      # dependable prefix. Both directories are therefore named outright, under
-      # the workspace, which is the mount this uid is guaranteed to own.
-      UV_CACHE_DIR: ${{ github.workspace }}/.uv-cache
-      PYTHONUSERBASE: ${{ github.workspace }}/.py-user
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      # No actions/setup-python step, unlike the jobs above: the image's own
-      # interpreter is the entire point, and a second one from the tool cache
-      # would put back exactly the exec denial this job exists to avoid.
-      - name: Install uv
-        run: |
-          # --user because /usr/local is root-owned and this job is not root,
-          # and GITHUB_PATH because nothing else puts that prefix's bin
-          # directory on PATH, while the Makefile calls `uv` by name.
-          python -m pip install --no-cache-dir --user --require-hashes -r .github/requirements/uv.txt
-          echo "$PYTHONUSERBASE/bin" >> "$GITHUB_PATH"
-
-      - name: Cache uv downloads
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ${{ env.UV_CACHE_DIR }}
-          key: uv-${{ runner.os }}-sandbox-${{ hashFiles('src/sandbox/uv.lock') }}
-          restore-keys: uv-${{ runner.os }}-sandbox-
-
-      # Same reason as the matrix job: settings.py calls env.read_env() at
-      # import time and raises `ValueError: Not found file in .../src/.env` when
-      # the file is absent, so the suite cannot even be collected without this.
-      - name: Generate dev env from env.yaml
-        run: |
-          python -m pip install --quiet --user --require-hashes -r .github/requirements/pyyaml.txt
-          python scripts/envtool.py --dev
-
-      # --frozen, so a uv.lock that has drifted from pyproject.toml fails here
-      # rather than silently resolving to something the Docker build never saw.
-      - name: Install sandbox dependencies
-        run: make uv-sync svc=sandbox
-
-      - name: Unit tests
-        run: make sandbox-tests
 
   # sandbox_new is split into domain, application, infrastructure and
   # presentation layers, and nothing at runtime stops an adapter reaching past
@@ -1233,7 +1145,6 @@ jobs:
       - check-rbac-boundary
       - frontend-checks
       - backend-tests
-      - sandbox-tests
       - sandbox-new-import-contracts
       - chat-tests
       - retention-purge-tests

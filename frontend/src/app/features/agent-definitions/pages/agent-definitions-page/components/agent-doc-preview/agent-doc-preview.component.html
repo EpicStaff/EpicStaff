@@ -5,7 +5,6 @@
         (toggleSidebar)="toggleSidebar.emit()"
         (navAgent)="openAgent.emit($event)"
         (navAgentInstructions)="openAgentInstructions.emit($event)"
-        (groupChange)="groupChange.emit($event)"
     >
         <!-- An instruction is the agent's content: Edit on the agent. -->
         @if (canEdit()) {

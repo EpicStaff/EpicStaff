@@ -142,8 +142,9 @@ describe('BulkDeleteDialogComponent', () => {
 
         const listed = Array.from(element.querySelectorAll('section.breakdown .breakdown-list > .item .item-name'));
         expect(listed.map((name) => name.textContent?.trim())).toEqual(['Alpha', 'Beta']);
-        expect(element.querySelector('.confirm-button')).toBeNull();
-        element.querySelector<HTMLButtonElement>('.close-text-button')!.click();
+        const footerButtons = Array.from(element.querySelectorAll<HTMLButtonElement>('footer button'));
+        expect(footerButtons.map((button) => button.textContent?.trim())).toEqual(['Close']);
+        footerButtons[0].click();
         expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(false);
     });
 });

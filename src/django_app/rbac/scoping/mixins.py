@@ -80,7 +80,7 @@ class OrgScopedChildViewSetMixin(OrgScopedResolverMixin):
     """For child resources scoped transitively through a parent FK.
 
     Set `org_filter_path` to the ORM lookup that reaches the owning org,
-    e.g. "graph__org_id", "crew__org_id", "agent__org_id". Does not stamp
+    e.g. "graph__org_id". Does not stamp
     org on create (children have no org column; the parent FK carries it).
     """
 

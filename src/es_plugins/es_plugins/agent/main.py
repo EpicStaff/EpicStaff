@@ -297,7 +297,10 @@ async def run_agent(settings: AgentSettings, layout: NodeLayout) -> None:
             max_files=settings.files_per_plugin,
         ),
         DatabaseLimitsWatchdog(
-            database_connector, reconciler.watched_databases, on_change=reporter.request
+            database_connector,
+            reconciler.watched_databases,
+            on_change=reporter.request,
+            transaction_seconds=settings.database_transaction_seconds,
         ),
     ]
     agent = NodeAgent(settings, layout, django, reconciler, reporter, watchdogs)

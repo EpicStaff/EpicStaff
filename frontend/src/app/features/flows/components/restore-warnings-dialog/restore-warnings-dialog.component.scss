@@ -1,63 +1,9 @@
-.dialog-container {
-    background: var(--color-sidenav-background);
-    border-radius: 12px;
-    width: 520px;
-    max-width: 100%;
-    color: var(--color-text-primary);
-    overflow: hidden;
-}
-
-.dialog-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 1.25rem 1.5rem;
-
-    .dialog-title-row {
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-    }
-
-    .warning-icon {
-        color: var(--color-warning);
-    }
-
-    .dialog-title {
-        margin: 0;
-        font-size: var(--text-h3-size);
-        font-weight: var(--text-h3-weight);
-        line-height: var(--text-h3-line-height);
-        color: var(--color-text-primary);
-    }
-
-    .close-button {
-        background: none;
-        border: none;
-        color: var(--color-text-secondary);
-        cursor: pointer;
-        width: var(--control-height-sm);
-        height: var(--control-height-sm);
-        padding: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        border-radius: var(--radius-sm);
-
-        &:is(:hover, :focus-visible) {
-            background-color: var(--color-secondary-btn-background-hover);
-            color: var(--color-text-primary);
-        }
-    }
-}
-
-.dialog-divider {
-    height: 1px;
-    background: var(--color-divider-regular);
+// The colour of the warning icon the shell shows before the title.
+.restore-warnings-dialog {
+    --dialog-shell-icon-color: var(--color-ks-status-warning);
 }
 
 .dialog-message {
-    padding: 1rem 1.5rem 0.5rem;
     margin: 0;
     font-size: 0.875rem;
     color: var(--color-text-secondary);
@@ -65,12 +11,9 @@
 }
 
 .warnings-list {
-    padding: 0.75rem 1.5rem;
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
-    max-height: 300px;
-    overflow-y: auto;
 }
 
 .warning-item {
@@ -113,12 +56,4 @@
             }
         }
     }
-}
-
-.dialog-footer {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 1rem 1.5rem;
 }

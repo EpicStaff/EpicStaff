@@ -1,13 +1,13 @@
 import { DestroyRef, effect, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Observable, of } from 'rxjs';
-import { finalize, map, shareReplay, tap } from 'rxjs/operators';
+import { EMPTY, Observable, of } from 'rxjs';
+import { expand, finalize, map, reduce, shareReplay, tap } from 'rxjs/operators';
 
 import { StorageTreeNode } from '../../files/models/storage.models';
 import { StorageApiService } from '../../files/services/storage-api.service';
 import { CollectionsApiService } from '../../knowledge-sources/services/collections-api.service';
-import { CustomToolsService } from '../../tools/services/custom-tools/custom-tools.service';
-import { McpToolsService } from '../../tools/services/mcp-tools/mcp-tools.service';
+import { TOOL_LIST_MAX_LIMIT, ToolListQuery, ToolListRow } from '../../tools/models/tool-list.model';
+import { ToolListApiService } from '../../tools/services/tool-list-api.service';
 import { SurfaceCollectionOption, SurfaceToolOption, toolSettingVariables } from '../models/surface-card.model';
 
 export interface StorageFileMeta {
@@ -30,10 +30,12 @@ function indexStorageNodes(
     }
 }
 
+/** No filter, default sort: every tool for the surface cards' picker. */
+const ALL_TOOLS: ToolListQuery = { search: '', type: [], usage: [], labels: [], unlabeled: false, sort: 'default' };
+
 @Injectable()
 export class SurfaceCatalogsStore {
-    private readonly pythonToolService = inject(CustomToolsService);
-    private readonly mcpToolService = inject(McpToolsService);
+    private readonly toolList = inject(ToolListApiService);
     private readonly collectionsService = inject(CollectionsApiService);
     private readonly storageApi = inject(StorageApiService);
     private readonly destroyRef = inject(DestroyRef);
@@ -55,17 +57,18 @@ export class SurfaceCatalogsStore {
         return this.folderIdByPathSignal().get(path.replace(/\/+$/, '')) ?? null;
     }
 
-    private readonly pythonLoadedSignal = signal(false);
-    private readonly mcpLoadedSignal = signal(false);
+    /** Both tool catalogs come from the one tool list, so they are in together. */
+    private readonly toolsLoadedSignal = signal(false);
+    /** `toolsRequest$` was started by a reload: a reload meanwhile shares it instead of asking again. */
+    private toolsReloading = false;
     private readonly collectionsLoadedSignal = signal(false);
     /** Whether each list is in: until then an item missing from it is not known to be hidden from the user. */
-    readonly pythonToolsLoaded = this.pythonLoadedSignal.asReadonly();
-    readonly mcpToolsLoaded = this.mcpLoadedSignal.asReadonly();
+    readonly pythonToolsLoaded = this.toolsLoadedSignal.asReadonly();
+    readonly mcpToolsLoaded = this.toolsLoadedSignal.asReadonly();
     readonly collectionsLoaded = this.collectionsLoadedSignal.asReadonly();
     private storageTreeLoaded = false;
 
-    private pythonRequest$?: Observable<SurfaceToolOption[]>;
-    private mcpRequest$?: Observable<SurfaceToolOption[]>;
+    private toolsRequest$?: Observable<{ python: SurfaceToolOption[]; mcp: SurfaceToolOption[] }>;
     private collectionsRequest$?: Observable<SurfaceCollectionOption[]>;
     private storageTreeRequest$?: Observable<StorageTreeNode[]>;
 
@@ -83,44 +86,11 @@ export class SurfaceCatalogsStore {
     }
 
     loadPythonTools(): Observable<SurfaceToolOption[]> {
-        if (this.pythonLoadedSignal()) return of(this.pythonSignal());
-        if (this.pythonRequest$) return this.pythonRequest$;
-        this.pythonRequest$ = this.pythonToolService.getPythonCodeTools().pipe(
-            map((tools) =>
-                tools.map<SurfaceToolOption>((t) => ({
-                    id: t.id,
-                    name: t.name,
-                    description: t.description ?? '',
-                    kind: 'python',
-                    built_in: t.built_in,
-                    settingVariables: toolSettingVariables(t.variables),
-                }))
-            ),
-            tap((py) => {
-                this.pythonSignal.set(py);
-                this.pythonLoadedSignal.set(true);
-            }),
-            finalize(() => (this.pythonRequest$ = undefined)),
-            shareReplay(1)
-        );
-        return this.pythonRequest$;
+        return this.loadTools().pipe(map((tools) => tools.python));
     }
 
     loadMcpTools(): Observable<SurfaceToolOption[]> {
-        if (this.mcpLoadedSignal()) return of(this.mcpSignal());
-        if (this.mcpRequest$) return this.mcpRequest$;
-        this.mcpRequest$ = this.mcpToolService.getMcpTools().pipe(
-            map((tools) =>
-                tools.map<SurfaceToolOption>((t) => ({ id: t.id, name: t.name, description: '', kind: 'mcp' }))
-            ),
-            tap((mcp) => {
-                this.mcpSignal.set(mcp);
-                this.mcpLoadedSignal.set(true);
-            }),
-            finalize(() => (this.mcpRequest$ = undefined)),
-            shareReplay(1)
-        );
-        return this.mcpRequest$;
+        return this.loadTools().pipe(map((tools) => tools.mcp));
     }
 
     loadCollections(): Observable<SurfaceCollectionOption[]> {
@@ -162,15 +132,64 @@ export class SurfaceCatalogsStore {
         return this.storageTreeRequest$;
     }
 
+    /** Both tool catalogs from the slim tool list, every page of it. */
+    private loadTools(): Observable<{ python: SurfaceToolOption[]; mcp: SurfaceToolOption[] }> {
+        if (this.toolsLoadedSignal()) return of({ python: this.pythonSignal(), mcp: this.mcpSignal() });
+        if (this.toolsRequest$) return this.toolsRequest$;
+        this.toolsRequest$ = this.fetchAllToolRows().pipe(
+            map((rows) => ({
+                python: rows
+                    .filter((row) => row.kind === 'custom')
+                    .map<SurfaceToolOption>((row) => ({
+                        id: row.id,
+                        name: row.name,
+                        description: row.description,
+                        kind: 'python',
+                        built_in: row.built_in,
+                        settingVariables: toolSettingVariables(row.setting_variables),
+                    })),
+                mcp: rows
+                    .filter((row) => row.kind === 'mcp')
+                    .map<SurfaceToolOption>((row) => ({ id: row.id, name: row.name, description: '', kind: 'mcp' })),
+            })),
+            tap(({ python, mcp }) => {
+                this.pythonSignal.set(python);
+                this.mcpSignal.set(mcp);
+                this.toolsLoadedSignal.set(true);
+            }),
+            finalize(() => {
+                this.toolsRequest$ = undefined;
+                this.toolsReloading = false;
+            }),
+            shareReplay(1)
+        );
+        return this.toolsRequest$;
+    }
+
+    /** Every row of the tool list, a page at a time until the server has no next one. */
+    private fetchAllToolRows(): Observable<ToolListRow[]> {
+        const page$ = (offset: number) =>
+            this.toolList.getToolList({ ...ALL_TOOLS, limit: TOOL_LIST_MAX_LIMIT, offset });
+        return page$(0).pipe(
+            expand((page, index) =>
+                page.next === null || page.results.length === 0 ? EMPTY : page$((index + 1) * TOOL_LIST_MAX_LIMIT)
+            ),
+            reduce<{ results: ToolListRow[] }, ToolListRow[]>((rows, page) => [...rows, ...page.results], [])
+        );
+    }
+
+    /** Asks for both tool catalogs again; reloads made before that reply share one request. */
+    private reloadTools(): void {
+        if (this.toolsReloading) return;
+        this.toolsLoadedSignal.set(false);
+        this.toolsRequest$ = undefined;
+        this.toolsReloading = true;
+    }
+
     reloadStorageTree(): Observable<StorageTreeNode[]> {
         this.storageTreeLoaded = false;
         this.storageTreeRequest$ = undefined;
         return this.loadStorageTree();
-    }
-
-    addTool(tool: SurfaceToolOption): void {
-        const target = tool.kind === 'python' ? this.pythonSignal : this.mcpSignal;
-        target.update((cur) => [tool, ...cur.filter((t) => t.id !== tool.id)]);
     }
 
     /** Force a re-fetch of the collection catalog (e.g. after a new one is created). */
@@ -181,20 +200,17 @@ export class SurfaceCatalogsStore {
     }
 
     reloadPythonTools(): Observable<SurfaceToolOption[]> {
-        this.pythonLoadedSignal.set(false);
-        this.pythonRequest$ = undefined;
+        this.reloadTools();
         return this.loadPythonTools();
     }
 
     reloadMcpTools(): Observable<SurfaceToolOption[]> {
-        this.mcpLoadedSignal.set(false);
-        this.mcpRequest$ = undefined;
+        this.reloadTools();
         return this.loadMcpTools();
     }
 
     reloadLoadedCatalogs(): void {
-        if (this.pythonLoadedSignal()) this.reloadPythonTools().subscribe({ error: () => {} });
-        if (this.mcpLoadedSignal()) this.reloadMcpTools().subscribe({ error: () => {} });
+        if (this.toolsLoadedSignal()) this.reloadPythonTools().subscribe({ error: () => {} });
         if (this.collectionsLoadedSignal()) this.reloadCollections().subscribe({ error: () => {} });
         if (this.storageTreeLoaded) this.reloadStorageTree().subscribe({ error: () => {} });
     }

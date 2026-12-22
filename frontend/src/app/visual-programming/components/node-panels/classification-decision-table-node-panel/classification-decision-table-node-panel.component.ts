@@ -53,11 +53,11 @@ import {
     useDefaultConfigLabel,
 } from '@shared/models';
 import {
+    DecisionConfigStorageService,
     DefaultModelsStorageService,
     ExecutionTimeoutLimitsStorageService,
     FullLLMConfigService,
     SecretsStorageService,
-    SystemOneConfigStorageService,
 } from '@shared/services';
 import {
     codeSuggestionKeyLabel,
@@ -137,12 +137,12 @@ import {
     CDT_HEADER_EXPAND_AT,
     CDT_ROUTE_CONTINUE_COPY,
 } from './cdt.constants';
+import { CdtDecisionModelEntryComponent } from './cdt-decision-model-entry/cdt-decision-model-entry.component';
 import { routePortIdsWithTarget } from './cdt-decision-tree-dialog/cdt-decision-tree.builder';
 import { CdtDecisionTreeInput, CdtTreeLlmOption } from './cdt-decision-tree-dialog/cdt-decision-tree.model';
 import { CdtDecisionTreeDialogComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-dialog.component';
 import { explainKeyMovesForRuleEdit } from './cdt-decision-tree-dialog/cdt-explain.identity';
 import { cdtPromptCardChanges, CdtPromptCardMark, KEPT_PROMPT_CARD } from './cdt-prompt-card-changes';
-import { CdtSystemOneEntryComponent } from './cdt-system-one-entry/cdt-system-one-entry.component';
 import { cdtRowChanges } from './classification-decision-table-grid/cdt-row-changes';
 import {
     CdtEnableContinueRequest,
@@ -161,7 +161,7 @@ type TabType = 'table' | 'precomputation' | 'postcomputation' | 'prompts';
         NgTemplateOutlet,
         CustomInputComponent,
         ClassificationDecisionTableGridComponent,
-        CdtSystemOneEntryComponent,
+        CdtDecisionModelEntryComponent,
         LlmModelSelectorComponent,
         InputMapComponent,
         CodeEditorComponent,
@@ -307,7 +307,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     });
     private cdr = inject(ChangeDetectorRef);
     private fullLlmConfigService = inject(FullLLMConfigService);
-    private readonly systemOneConfigStorage = inject(SystemOneConfigStorageService);
+    private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
     private sanitizer = inject(DomSanitizer);
 
     public activeTab = signal<TabType>('table');
@@ -561,7 +561,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             .pipe(debounceTime(300), takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.sidePanelService.triggerAutosave());
         this.fullLlmConfigService.getFullLLMConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
-        this.systemOneConfigStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        this.decisionConfigStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         // A failed load leaves the defaults unknown: "Use Default" stays usable and shows no hint.
         this.defaultModelsStorage
             .loadDefaultModels()
@@ -950,10 +950,10 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         this.sidePanelService.triggerAutosave();
     }
 
-    public addSystemOnePrompt(): void {
+    public addDecisionModelPrompt(): void {
         const existing = this.prompts();
-        let newId = 'System One';
-        for (let nameNumber = 2; newId in existing; nameNumber++) newId = `System One ${nameNumber}`;
+        let newId = 'Decision model';
+        for (let nameNumber = 2; newId in existing; nameNumber++) newId = `Decision model ${nameNumber}`;
 
         // Conditions read `<result_variable>.answers…`, so this stays an identifier, unlike the name.
         const takenVariables = new Set([
@@ -961,17 +961,17 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             ...Object.values(existing).map((prompt) => prompt.result_variable),
         ]);
         let variableNumber = 1;
-        while (takenVariables.has(`system_one_${variableNumber}`)) variableNumber++;
+        while (takenVariables.has(`decision_${variableNumber}`)) variableNumber++;
 
         const newConfig: PromptConfig = {
-            kind: 'system_one',
-            system_one_config: null,
+            kind: 'decision',
+            decision_config: null,
             questions: {},
             input_map: {},
             prompt_text: '',
             llm_config: null,
             output_schema: null,
-            result_variable: `system_one_${variableNumber}`,
+            result_variable: `decision_${variableNumber}`,
             variable_mappings: {},
         };
         this.prompts.update((p) => ({ ...p, [newId]: newConfig }));
@@ -1095,10 +1095,10 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         this.toggleEditPrompt(promptId);
     }
 
-    /** An open side editor follows the expanded entry; a System One entry has no prompt text or schema to show, so it closes. */
+    /** An open side editor follows the expanded entry; a decision model entry has no prompt text or schema to show, so it closes. */
     private followSideEditorTo(promptId: string): void {
         if (this.sideEditorPromptId() === null) return;
-        this.sideEditorPromptId.set(this.prompts()[promptId]?.kind === 'system_one' ? null : promptId);
+        this.sideEditorPromptId.set(this.prompts()[promptId]?.kind === 'decision' ? null : promptId);
     }
 
     public openSideEditor(promptId: string, view: 'schema' | 'prompt'): void {
@@ -1290,7 +1290,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             // Resolved here: the explanation runs on this config, and the server does not resolve a table's default.
             defaultLlmConfig: this.effectiveDefaultLlmId(),
             llmConfigOptions: this.llmConfigOptions(),
-            systemOneConfigs: this.systemOneConfigStorage.configs(),
+            decisionConfigs: this.decisionConfigStorage.configs(),
             readOnly: this.isReadOnly(),
         };
     }

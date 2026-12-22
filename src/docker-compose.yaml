@@ -106,7 +106,7 @@ services:
     pids_limit: 64
     logging: *bounded-logs
     restart: "no"
-    image: ghcr.io/epicstaff/django_app:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/django_app:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}volume-permissions
     user: "0"
     read_only: true
@@ -132,7 +132,7 @@ services:
     <<: *hardened
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/django_app:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/django_app:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./django_app/Dockerfile.dj
@@ -193,7 +193,6 @@ services:
       DJANGO_PASSWORD_RESET_REQUEST_THROTTLE_RATE: ${DJANGO_PASSWORD_RESET_REQUEST_THROTTLE_RATE:?}
       DJANGO_PASSWORD_RESET_REQUEST_IP_THROTTLE_RATE: ${DJANGO_PASSWORD_RESET_REQUEST_IP_THROTTLE_RATE:?}
       DJANGO_PASSWORD_RESET_CONFIRM_THROTTLE_RATE: ${DJANGO_PASSWORD_RESET_CONFIRM_THROTTLE_RATE:?}
-      DJANGO_NOTIFY_EMAIL_THROTTLE_RATE: ${DJANGO_NOTIFY_EMAIL_THROTTLE_RATE:?}
       DJANGO_TRANSFER_JOB_CREATE_THROTTLE_RATE: ${DJANGO_TRANSFER_JOB_CREATE_THROTTLE_RATE:?}
       DJANGO_RUN_PYTHON_CODE_THROTTLE_RATE: ${DJANGO_RUN_PYTHON_CODE_THROTTLE_RATE:?}
       DJANGO_LOGIN_THROTTLE_RATE: ${DJANGO_LOGIN_THROTTLE_RATE:?}
@@ -324,7 +323,7 @@ services:
     <<: *hardened
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/django_app:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/django_app:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}django_jobs
     # The stream consumers are named after the hostname; a fixed one lets a recreated
     # container resume the entries its predecessor left unacknowledged at once.
@@ -360,7 +359,7 @@ services:
       - /tmp:size=64m
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/realtime:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/realtime:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}realtime
     profiles: ["realtime"]
     build:
@@ -376,7 +375,6 @@ services:
       MAX_VOICE_RECORDING_SIZE: ${MAX_VOICE_RECORDING_SIZE:?}
       DJANGO_HOST: ${DJANGO_HOST:?}
       DJANGO_PORT: ${DJANGO_PORT:?}
-      DJANGO_API_URL: ${DJANGO_API_URL:?}
       DJANGO_AUTH_URL: ${DJANGO_AUTH_URL:?}
       DJANGO_AUTH_TIMEOUT: ${DJANGO_AUTH_TIMEOUT:?}
       DJANGO_API_KEY: ${DJANGO_API_KEY:?}
@@ -413,7 +411,7 @@ services:
       - /tmp:size=64m
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/manager:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/manager:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./manager/Dockerfile.man
@@ -458,7 +456,7 @@ services:
     cpus: ${CREWDB_CPUS:?}
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/crewdb:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/crewdb:${IMAGE_TAG:?}
     build:
       context: ./crewdb
       dockerfile: Dockerfile.crewdb
@@ -509,7 +507,7 @@ services:
     mem_limit: ${REDIS_MEMORY:?}
     pids_limit: 1024
     cpus: ${REDIS_CPUS:?}
-    image: redis:8.10.3@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/library/redis:8.10.3@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
     container_name: ${INSTANCE_PREFIX?}redis
     logging: *bounded-logs
     restart: unless-stopped
@@ -567,7 +565,7 @@ services:
       - /tmp:size=64m
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/crew:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/crew:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./crew/Dockerfile.crew
@@ -613,73 +611,10 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-  # The old sandbox is replaced by sandbox_new and is not started any more.
-  # Kept, commented out, until it is deleted; the body below is developer's
-  # current one, so uncommenting it would not hit a removed env var.
-  # sandbox:
-  #   restart: unless-stopped
-  #   image: ghcr.io/epicstaff/sandbox:${IMAGE_TAG:?}
-  #   build:
-  #     context: .
-  #     dockerfile: ./sandbox/Dockerfile.sandbox
-  #   container_name: sandbox
-  #   init: true
-  #   environment:
-  #     # Deliberately no *storage-env here: sandbox must never hold the admin
-  #     # STORAGE_USER/STORAGE_PASSWORD credential. Only the non-secret
-  #     # endpoint/bucket connection details are passed explicitly below;
-  #     # per-execution credentials arrive inside the task payload, already
-  #     # minted and scoped by django_app.
-  #     <<: [*docker-env, *redis-env, *communication-env]
-  #     SANDBOX_BASE_VENV_PATH: ${SANDBOX_BASE_VENV_PATH:?}
-  #     SANDBOX_OUTPUT_PATH: ${SANDBOX_OUTPUT_PATH:?}
-  #     SANDBOX_MASK_SECRET: ${SANDBOX_MASK_SECRET:?}
-  #     SANDBOX_REQUIRE_ISOLATION: ${SANDBOX_REQUIRE_ISOLATION:?}
-  #     SANDBOX_REQUIRE_SIGNAL_ISOLATION: ${SANDBOX_REQUIRE_SIGNAL_ISOLATION:?}
-  #     SANDBOX_BLOCK_NETWORK: ${SANDBOX_BLOCK_NETWORK:?}
-  #     SANDBOX_BLOCK_PRIVATE_NETWORK: ${SANDBOX_BLOCK_PRIVATE_NETWORK:?}
-  #     SANDBOX_MAX_EXECUTION_TIMEOUT: ${SANDBOX_MAX_EXECUTION_TIMEOUT:?}
-  #     SANDBOX_DEFAULT_EXECUTION_TIMEOUT: ${SANDBOX_DEFAULT_EXECUTION_TIMEOUT:?}
-  #     SANDBOX_LOG_LEVEL: ${SANDBOX_LOG_LEVEL:?}
-  #     STORAGE_HOST: ${STORAGE_HOST:?}
-  #     STORAGE_PORT: ${STORAGE_PORT:?}
-  #     STORAGE_SSL: ${STORAGE_SSL:?}
-  #     STORAGE_BUCKET: ${STORAGE_BUCKET:?}
-  #   volumes:
-  #     - sandbox_venvs:${SANDBOX_BASE_VENV_PATH:?}
-  #   networks:
-  #     - sandbox-network
-  #   tty: true
-  #   stdin_open: true
-  #   mem_limit: "2g"
-  #   # Security hardening: drop all Linux capabilities except those the root
-  #   # parent process needs. pip/venv run as root (they install internal local
-  #   # packages from root-owned /app/src/shared/* source dirs where egg-info is
-  #   # written in-place, and sandboxuser cannot write there). Only the final
-  #   # code-execution subprocess is dropped to sandboxuser.
-  #   security_opt:
-  #     - no-new-privileges:true
-  #   cap_drop:
-  #     - ALL
-  #   cap_add:
-  #     - SETUID  # setuid/setgid before spawning the user-code child.
-  #     - SETGID
-  #     - CHOWN  # chown per-exec output and home dirs to sandboxuser.
-  #     - DAC_OVERRIDE  # read/write/cleanup across the root<->sandboxuser ownership boundary.
-  #     - FOWNER  # rmtree of sandboxuser-owned files during per-exec cleanup.
-  #     - KILL  # signal the dropped-privilege user-code child's process group on execution timeout.
-  #     - NET_ADMIN  # install the per-uid egress firewall at startup. User code drops to sandboxuser and never holds it; root pip does (same accepted risk as pip itself).
-  #   depends_on:
-  #     redis:
-  #       condition: service_healthy
-  #     # The egress firewall resolves the storage IP once at startup for its carve-out.
-  #     storage:
-  #       condition: service_started
-
   storage:
     mem_limit: 256m
     pids_limit: 512
-    image: rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
     container_name: ${INSTANCE_PREFIX?}storage
     environment:
       RUSTFS_ACCESS_KEY: ${STORAGE_USER:?}
@@ -703,7 +638,7 @@ services:
   storage-init:
     mem_limit: 64m
     pids_limit: 64
-    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
     container_name: ${INSTANCE_PREFIX?}storage-init
     networks:
       - backend-network
@@ -753,7 +688,7 @@ services:
       net.ipv4.ip_unprivileged_port_start: 0
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/frontend:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/frontend:${IMAGE_TAG:?}
     build:
       context: ../frontend
       dockerfile: Dockerfile.fe
@@ -781,7 +716,7 @@ services:
       - /tmp:size=64m
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/webhook:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/webhook:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}webhook
     build:
       context: .
@@ -820,7 +755,7 @@ services:
   epicstaff-nginx:
     mem_limit: 128m
     pids_limit: 256
-    image: nginx:1.31.9@sha256:08f354a3b44c422021a5c0f5efb3e27f8f90236b5447d3bac4053f5f50ab6760
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/library/nginx:1.31.9@sha256:08f354a3b44c422021a5c0f5efb3e27f8f90236b5447d3bac4053f5f50ab6760
     container_name: ${INSTANCE_PREFIX?}epicstaff-nginx
     # Long syntax: `docker compose config --no-interpolate` (src/nginx/tests/check_templates.sh)
     # still shows each container port, which it cannot read out of "${VAR}:80".
@@ -984,7 +919,7 @@ services:
     mem_limit: 128m
     pids_limit: 64
     container_name: ${INSTANCE_PREFIX?}mailpit
-    image: axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
     profiles: ["dev"]
     ports:
       - "1025:1025"   # SMTP
@@ -1000,7 +935,7 @@ services:
     <<: *hardened
     tmpfs:
       - /tmp:size=64m
-    image: ghcr.io/epicstaff/agent:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/agent:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}agent
     build:
       context: .
@@ -1051,7 +986,7 @@ services:
     cpus: ${OPENSEARCH_CPUS:?}
     logging: *bounded-logs
     restart: unless-stopped
-    image: opensearchproject/opensearch:2.19.1@sha256:72fe2fc84be8295906b8efca020b46c58ed45c8da60cd9b8b49e1991e38e89a4
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/opensearchproject/opensearch:2.19.1@sha256:72fe2fc84be8295906b8efca020b46c58ed45c8da60cd9b8b49e1991e38e89a4
     container_name: ${INSTANCE_PREFIX?}opensearch
     profiles: ["auditor"]
     entrypoint: ["/bin/bash", "/opensearch-entrypoint.sh"]
@@ -1101,7 +1036,7 @@ services:
       - /tmp:size=64m
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/auditor:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/auditor:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}auditor
     profiles: ["auditor"]
     build:
@@ -1154,7 +1089,7 @@ services:
     logging: *bounded-logs
     restart: unless-stopped
     container_name: ${INSTANCE_PREFIX?}knowledge_new
-    image: ghcr.io/epicstaff/knowledge_new:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/knowledge_new:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./knowledge_new/Dockerfile
@@ -1196,7 +1131,7 @@ services:
     <<: *hardened
     tmpfs:
       - /tmp:size=64m
-    image: ghcr.io/epicstaff/chat:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/chat:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./chat/Dockerfile
@@ -1269,7 +1204,7 @@ services:
     mem_limit: 512m
     pids_limit: 512
     # Same PostgreSQL major as crewdb (15); no extensions needed here.
-    image: postgres:15@sha256:c961aa287d8698297cb26cdfadfbe9fd2cbaf77e53cfffe9636e8d8a1e4d842c
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/library/postgres:15@sha256:c961aa287d8698297cb26cdfadfbe9fd2cbaf77e53cfffe9636e8d8a1e4d842c
     container_name: ${INSTANCE_PREFIX?}chatdb
     profiles: ["chat"]
     environment:
@@ -1293,7 +1228,7 @@ services:
   # It runs every plugin backend as its own Unix user: the launcher (PID 1) is root with only
   # SETUID, SETGID and CHOWN, the agent and the plugins have no capability at all.
   es_plugins:
-    image: ghcr.io/epicstaff/es_plugins:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/es_plugins:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./es_plugins/Dockerfile
@@ -1347,6 +1282,7 @@ services:
       PLUGINS_INTERNAL_API_URL: ${PLUGINS_INTERNAL_API_URL:?}
       ES_PLUGINS_DISK_MB_PER_PLUGIN: ${ES_PLUGINS_DISK_MB_PER_PLUGIN:?}
       ES_PLUGINS_FILES_PER_PLUGIN: ${ES_PLUGINS_FILES_PER_PLUGIN:?}
+      ES_PLUGINS_DB_TRANSACTION_SECONDS: ${ES_PLUGINS_DB_TRANSACTION_SECONDS:?}
       # Each plugin's cap on open connections to plugins_db, set by the entrypoint.
       PLUGINS_MAX_DB_CONNECTIONS: ${PLUGINS_MAX_DB_CONNECTIONS:?}
       # Provisions plugin databases on plugins_db; no process the agent starts gets it.
@@ -1389,7 +1325,7 @@ services:
     mem_limit: ${PLUGINS_DB_MEMORY:?}
     pids_limit: 512
     cpus: ${PLUGINS_DB_CPUS:?}
-    image: postgres:17.11@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/library/postgres:17.11@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3
     container_name: ${INSTANCE_PREFIX?}plugins_db
     hostname: plugins_db
     profiles: ["plugins"]
@@ -1431,7 +1367,7 @@ services:
   # writes its policy into plugin_egress_policy. The entrypoint installs a firewall against private
   # destinations in this container's network namespace before Squid starts (plugins_egress/).
   plugins_egress:
-    image: ghcr.io/epicstaff/plugins_egress:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/plugins_egress:${IMAGE_TAG:?}
     build:
       context: ./plugins_egress
       dockerfile: Dockerfile
@@ -1480,7 +1416,7 @@ services:
     mem_limit: ${SANDBOX_MEMORY:?}
     pids_limit: 1024
     cpus: ${SANDBOX_CPUS:?}
-    image: ghcr.io/epicstaff/sandbox_new:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/sandbox_new:${IMAGE_TAG:?}
     logging: *bounded-logs
     restart: unless-stopped
     container_name: ${INSTANCE_PREFIX?}sandbox_new
@@ -1545,16 +1481,26 @@ services:
       - type: volume
         source: sandbox_venvs
         target: ${SANDBOX_VENVS_DIR:?}
+    # A custom library's source archive is built here, and its build backend is user
+    # code: the manager runs it as sandboxbuild in a Landlock jail behind a per-uid
+    # egress firewall (manager/infrastructure/providers/build_isolation.py).
+    # The build user holds none of these. No DAC_OVERRIDE/FOWNER: the build user empties
+    # its own files.
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      - SETUID  # run the build, and the kill of its leftovers, as sandboxbuild.
+      - SETGID  # set sandboxbuild's group and drop the supplementary groups.
+      - CHOWN  # hand the build's workspace to sandboxbuild.
+      - NET_ADMIN  # install the build user's egress firewall at startup; dropped once that setup ends, failed or not; the manager does not start if it cannot be.
 
   sandbox_worker:
     mem_limit: ${SANDBOX_WORKER_MEMORY:?}
     pids_limit: ${SANDBOX_WORKER_PIDS:?}
     cpus: ${SANDBOX_WORKER_CPUS:?}
-    image: ghcr.io/epicstaff/sandbox_worker:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/sandbox_worker:${IMAGE_TAG:?}
     logging: *bounded-logs
     restart: unless-stopped
     container_name: ${INSTANCE_PREFIX?}sandbox_worker
@@ -1601,7 +1547,7 @@ services:
         source: sandbox_venvs
         target: ${SANDBOX_VENVS_DIR:?}
         read_only: true
-    # Same hardening as the old sandbox: the root parent needs just enough to
+    # The root parent needs just enough to
     # drop the user-code child to sandboxuser, chown per-exec dirs, and kill its
     # process group on timeout. Everything else is dropped.
     security_opt:

@@ -1,42 +1,66 @@
 from copy import deepcopy
 
 from ai_models.domain.specs import ModelKind
-from ai_models.models import EmbeddingConfig, LLMConfig
+from ai_models.models import DecisionConfig, EmbeddingConfig, LLMConfig
+from ai_models.repository import CatalogRepository
 from ai_models.services.config_validation import ConfigValidationService
+from ai_models.services.decision_config_review import DecisionConfigReviewService
 from django.db.models import Field, Q
 from rbac.authorship import resolve_author
 from rest_framework.exceptions import ValidationError
+from src.shared.decision_models.base import LLM_PROVIDER
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.configs import (
+    DecisionConfigImportSerializer,
     EmbeddingConfigImportSerializer,
     LLMConfigImportSerializer,
-    SystemOneConfigImportSerializer,
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import create_filters, ensure_unique_identifier
-from tables.models import SystemOneConfig
 from tables.services.secrets import SecretUseDeniedError
 from tables.services.secrets.exceptions import ModelEndpointNotSettableError
 from tables.services.secrets.secret_use_checks import (
     SecretUseCheck,
+    check_decision_config_write,
     check_embedding_config_write,
     check_llm_config_write,
 )
 from tables.services.secrets.secret_use_service import SecretActor
 
 
-class BaseConfigStrategy(EntityImportExportStrategy):
+class _SecretUseCheckedStrategy(EntityImportExportStrategy):
+    """A config strategy whose `create_entity` gates what it stores like an API write."""
+
+    # The API write path's Secret Use check of this config type, run on every config the
+    # import creates; None for a type whose import carries no secret and no endpoint.
+    secret_use_check: SecretUseCheck | None = None
+
+    def _check_secret_use(self, data: dict, actor: SecretActor | None) -> None:
+        if self.secret_use_check is None:
+            return
+        # Import has no request to read the actor from. Without a user there is no
+        # one to hold secrets:USE, so a config with markers is denied. Each config is a
+        # write of its own: the first config refused for lacking Use ends the import,
+        # naming its secrets only.
+        try:
+            # Import always creates the config, so every marker and endpoint in it is new.
+            self.secret_use_check(actor, None, data)
+        except (SecretUseDeniedError, ModelEndpointNotSettableError) as denial:
+            # Raised as a validation error, like every other rejection in this
+            # strategy, so a caller handling the strategy's errors sees one kind.
+            # It leaves the import's transaction, rolling it back.
+            raise ValidationError(denial.field_errors()) from denial
+
+
+class BaseConfigStrategy(_SecretUseCheckedStrategy):
     entity_type: EntityType
     model_entity_type: EntityType
     tag_entity: EntityType | None = None
 
     config_model = None
     serializer_class = None
-    # The API write path's Secret Use check of this config type, run on every config the
-    # import creates; None for a type whose import carries no secret.
-    secret_use_check: SecretUseCheck | None = None
 
     @property
     def model_class(self):
@@ -105,22 +129,6 @@ class BaseConfigStrategy(EntityImportExportStrategy):
             serializer.validated_data, id_mapper._secret_actor_of(kwargs.get("user"), org_id)
         )
         return serializer.save(created_by=resolve_author(kwargs.get("user")))
-
-    def _check_secret_use(self, data: dict, actor: SecretActor | None) -> None:
-        if self.secret_use_check is None:
-            return
-        # Import has no request to read the actor from. Without a user there is no
-        # one to hold secrets:USE, so a config with markers is denied. Each config is a
-        # write of its own: the first config refused for lacking Use ends the import,
-        # naming its secrets only.
-        try:
-            # Import always creates the config, so every marker and endpoint in it is new.
-            self.secret_use_check(actor, None, data)
-        except (SecretUseDeniedError, ModelEndpointNotSettableError) as denial:
-            # Raised as a validation error, like every other rejection in this
-            # strategy, so a caller handling the strategy's errors sees one kind.
-            # It leaves the import's transaction, rolling it back.
-            raise ValidationError(denial.field_errors()) from denial
 
     def export_entity(self, instance) -> dict:
         return self.serializer_class(instance).data
@@ -218,6 +226,7 @@ class BaseCatalogConfigStrategy(BaseConfigStrategy):
         provider, model_name = self._catalog_names(data, id_mapper)
         data = self._fitted(data, provider, model_name)
         ConfigValidationService().validate_import(
+            self.model_kind,
             provider,
             data["parameters"],
             data["connection"],
@@ -236,7 +245,9 @@ class BaseCatalogConfigStrategy(BaseConfigStrategy):
         if isinstance(parameters, dict):
             parameters = service.drop_unsupported(self.model_kind, provider, model_name, parameters)
         if isinstance(connection, dict):
-            connection = service.drop_undeclared_connection_fields(provider, connection)
+            connection = service.drop_undeclared_connection_fields(
+                self.model_kind, provider, connection
+            )
         return {**data, "parameters": parameters, "connection": connection}
 
     def _catalog_names(self, data: dict, id_mapper: IDMapper) -> tuple[str, str]:
@@ -281,7 +292,7 @@ class EmbeddingConfigStrategy(BaseCatalogConfigStrategy):
     secret_use_check = staticmethod(check_embedding_config_write)
 
 
-class BaseCustomNamedConfigStrategy(EntityImportExportStrategy):
+class BaseCustomNamedConfigStrategy(_SecretUseCheckedStrategy):
     """A config owned by one organization, named by `custom_name`, with no model row.
 
     Subclasses set `entity_type`, `config_model` and `serializer_class`. An import reuses
@@ -320,6 +331,9 @@ class BaseCustomNamedConfigStrategy(EntityImportExportStrategy):
         )
         serializer = self.serializer_class(data={**data, "org": org_id})
         serializer.is_valid(raise_exception=True)
+        self._check_secret_use(
+            serializer.validated_data, id_mapper._secret_actor_of(kwargs.get("user"), org_id)
+        )
         return serializer.save(created_by=resolve_author(kwargs.get("user")))
 
     def find_existing(self, data: dict, id_mapper: IDMapper, org_id: int | None = None):
@@ -334,11 +348,19 @@ class BaseCustomNamedConfigStrategy(EntityImportExportStrategy):
         return None
 
 
-class SystemOneConfigStrategy(BaseCustomNamedConfigStrategy):
-    # No Secret Use check: the entity's secret never travels in a file, and it has no markers.
-    entity_type = EntityType.SYSTEM_ONE_CONFIG
-    config_model = SystemOneConfig
-    serializer_class = SystemOneConfigImportSerializer
+class DecisionConfigStrategy(BaseCustomNamedConfigStrategy):
+    """A decision model config, fitted to the model catalog before it is stored.
+
+    A provider the catalog does not have for decision models is cleared with everything it
+    governs, an unknown model is cleared alone, and connection fields the provider does not
+    declare are dropped: the config is created and shows "needs review". The organization's
+    limit refuses no import either; a blocked config keeps its values.
+    """
+
+    entity_type = EntityType.DECISION_CONFIG
+    config_model = DecisionConfig
+    serializer_class = DecisionConfigImportSerializer
+    secret_use_check = staticmethod(check_decision_config_write)
 
     def extract_dependencies_from_instance(self, instance) -> dict:
         if instance.llm_config_id is None:
@@ -346,18 +368,89 @@ class SystemOneConfigStrategy(BaseCustomNamedConfigStrategy):
         return {EntityType.LLM_CONFIG: [instance.llm_config_id]}
 
     def create_entity(self, data: dict, id_mapper: IDMapper, **kwargs):
-        # The file is untrusted: only an id mapped into the active org may land.
-        data["llm_config"] = id_mapper.get_or_none(EntityType.LLM_CONFIG, data.get("llm_config"))
+        data = self._fitted(data, id_mapper)
+        ConfigValidationService().validate_import(
+            ModelKind.DECISION,
+            data["provider"],
+            {},
+            data["connection"],
+            kwargs.get("org_id"),
+            # A marker naming a secret out of the importer's sight is refused like one
+            # naming no secret.
+            actor=id_mapper._secret_actor_of(kwargs.get("user"), kwargs.get("org_id")),
+        )
         return super().create_entity(data, id_mapper, **kwargs)
 
     def find_existing(self, data: dict, id_mapper: IDMapper, org_id: int | None = None):
-        return (
-            self.config_model.objects.filter(
-                custom_name=data.get("custom_name"),
-                provider=data.get("provider"),
-                model_name=data.get("model_name"),
-                llm_config_id=id_mapper.get_or_none(EntityType.LLM_CONFIG, data.get("llm_config")),
+        fitted = self._fitted(data, id_mapper)
+        # As it is, the entry matches a config a catalog update made stale since the
+        # export; fitted, it matches the config an earlier import of the same file created.
+        wanted = [
+            self._identity(
+                _text(entry.get("provider")),
+                _text(entry.get("model_name")),
+                entry.get("connection", {}),
             )
-            .filter(self.get_org_scope_q(org_id))
-            .first()
+            for entry in (data, fitted)
+        ]
+        # Compared here, not in the query: a row may hold a name the catalog writes differently.
+        candidates = self.config_model.objects.filter(
+            custom_name=data.get("custom_name"), llm_config_id=fitted["llm_config"]
+        ).filter(self.get_org_scope_q(org_id))
+        return next(
+            (
+                config
+                for config in candidates
+                if self._identity(config.provider, config.model_name, config.connection) in wanted
+            ),
+            None,
         )
+
+    @staticmethod
+    def _identity(provider: str | None, model_name: str | None, connection: object) -> tuple:
+        return (*DecisionConfigReviewService().catalog_names(provider, model_name), connection)
+
+    @staticmethod
+    def _fitted(data: dict, id_mapper: IDMapper) -> dict:
+        """Return a copy of the file's entry as the import stores it, under catalog names."""
+        fitted = {
+            **data,
+            # The file is untrusted: only an id mapped into the active org may land.
+            "llm_config": id_mapper.get_or_none(EntityType.LLM_CONFIG, data.get("llm_config")),
+            # Files exported before connection fields existed have none.
+            "connection": data.get("connection", {}),
+        }
+        if data.get("provider") == LLM_PROVIDER:
+            return fitted
+        provider = DecisionConfigReviewService().provider(_text(data.get("provider")))
+        if provider is None:
+            return {
+                **fitted,
+                "provider": "",
+                "model_name": None,
+                "llm_config": None,
+                "connection": {},
+            }
+        model_name = _text(data.get("model_name"))
+        model = (
+            CatalogRepository.default().model(ModelKind.DECISION, provider.name, model_name)
+            if model_name
+            else None
+        )
+        connection = fitted["connection"]
+        # A connection that is no object is left for validate_import to refuse.
+        if isinstance(connection, dict):
+            connection = ConfigValidationService().drop_undeclared_connection_fields(
+                ModelKind.DECISION, provider.name, connection
+            )
+        return {
+            **fitted,
+            "provider": provider.name,
+            "model_name": model.name if model else None,
+            "connection": connection,
+        }
+
+
+def _text(value: object) -> str | None:
+    """Return a name of an untrusted file, None when it is no text: the catalog cannot know it."""
+    return value if isinstance(value, str) else None

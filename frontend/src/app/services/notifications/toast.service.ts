@@ -19,6 +19,8 @@ export interface ToastMessage {
 export interface ToastAction {
     label: string;
     run: () => void;
+    /** An app-svg-icon id shown after the label. */
+    icon?: string;
 }
 
 /** Opt-in display options of one toast. */

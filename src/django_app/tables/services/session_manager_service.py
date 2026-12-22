@@ -1,8 +1,10 @@
 from collections.abc import Callable
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from agents.models import AgentDefinition
 from agents.services.node_surface_service import NodeSurfaceService
+from ai_models.services.decision_config_review import DecisionConfigReviewService
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from django.db import transaction
 from django.db.models import Prefetch
@@ -10,6 +12,8 @@ from django.utils import timezone
 from rbac.access.principals import is_pinned_org_principal
 from rbac.governance.organization_retention import effective_retention_days_for_org
 from rbac.identity.api_keys.principals import SystemServicePrincipal
+from rest_framework import status
+from rest_framework.exceptions import APIException
 from src.shared.bench_log import BENCH_LEVEL
 from src.shared.models import (
     AgentNodeData,
@@ -22,14 +26,16 @@ from src.shared.models import (
     SubGraphNodeData,
     TaskNodeData,
 )
-from src.shared.models.storage_scope import StorageAccessEntry, StorageCredentials
+from src.shared.models.storage_scope import StorageAccessEntry
 from src.shared.retention import DataType
 from tables.constants.variables_constants import DOMAIN_VARIABLES_KEY
+from tables.enums import SessionWarningType
 from tables.exceptions import (
     GraphEntryPointException,
     SubflowEntryPointException,
     SubGraphValidationError,
 )
+from tables.import_export.utils import flatten_error_detail
 from tables.models import (
     AudioTranscriptionNode,
     Edge,
@@ -103,6 +109,11 @@ from utils.graph_utils import (
 )
 from utils.logger import logger
 from utils.singleton_meta import SingletonMeta
+
+if TYPE_CHECKING:
+    from storage_credentials.services.session_credential_service import (
+        SessionStorageCredentials,
+    )
 
 
 class SessionManagerService(metaclass=SingletonMeta):
@@ -286,6 +297,31 @@ class SessionManagerService(metaclass=SingletonMeta):
             token_budget=token_budget,
         )
 
+    def run_refusal(self, graph: Graph) -> str | None:
+        """What a manual run of `graph` would be refused with now; None when it would start.
+
+        Goes through the checks of `run_session` without creating or publishing a session.
+        """
+        try:
+            assert_run_admitted(RunSubject(RunKind.FLOW, graph.pk, graph.org_id))
+            violations = secret_declaration_validator.violations(graph_id=graph.pk)
+            if violations:
+                raise UndeclaredSecretError(
+                    " ".join(violation.describe() for violation in violations)
+                )
+            self.subgraph_validator.validate(graph)
+            self._build_graph_data(
+                graph,
+                {},
+                start_node=StartNode.objects.filter(graph_id=graph.pk).first(),
+                default_model_resolver=self._default_model_resolver(graph.org_id),
+            )
+        except APIException as error:
+            if status.is_server_error(error.status_code):
+                raise
+            return flatten_error_detail(error.detail)
+        return None
+
     def _stop_refused_session(self, session: Session, refusal: RunAdmissionRefusedError) -> None:
         """End a session that run admission refused after it was created.
 
@@ -425,7 +461,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 session_credential_service,
             )
 
-            storage_credentials_by_access_key = session_credential_service.issue_session_accounts(
+            storage_accounts = session_credential_service.issue_session_accounts(
                 session_data=session_data,
                 session_orm=session,
                 org=graph.org,
@@ -454,7 +490,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 session=session,
                 admission=admission,
                 session_data=session_data,
-                storage_credentials_by_access_key=storage_credentials_by_access_key,
+                storage_accounts=storage_accounts,
                 graph=graph,
                 run_warnings=run_vars.warnings,
             ),
@@ -468,7 +504,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         session: Session,
         admission: RunAdmission,
         session_data: SessionData,
-        storage_credentials_by_access_key: dict[str, StorageCredentials],
+        storage_accounts: "SessionStorageCredentials",
         graph: Graph,
         run_warnings: list,
     ) -> None:
@@ -494,7 +530,7 @@ class SessionManagerService(metaclass=SingletonMeta):
             received_n = self.redis_service.publish_session_data(
                 session_data=session_data,
                 org_id=graph.org_id,
-                storage_credentials_by_access_key=storage_credentials_by_access_key,
+                storage_credentials_by_access_key=storage_accounts.by_access_key,
             )
         except Exception as e:
             msg = f"Error occured running a session: {e}"
@@ -523,6 +559,12 @@ class SessionManagerService(metaclass=SingletonMeta):
                 logger.error("Session {} callback enqueue failed: {}", session.pk, exc)
         logger.info("Session data published in Redis for session ID: {}.", session.pk)
 
+        run_warnings = list(run_warnings)
+        if storage_accounts.agent_tools_failure:
+            run_warnings.append(
+                f"{SessionWarningType.AGENT_TOOLS_WITHOUT_STORAGE.value} "
+                f"{storage_accounts.agent_tools_failure}"
+            )
         self._save_warnings(
             session=session,
             graph=graph,
@@ -647,6 +689,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         subflow_node: SubGraphNode | None = None,
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
         default_model_resolver: OrgDefaultModelResolver,
+        decision_config_review: DecisionConfigReviewService | None = None,
     ) -> GraphData:
         """Recursively build GraphData for a graph to handle subgraphs
 
@@ -666,7 +709,11 @@ class SessionManagerService(metaclass=SingletonMeta):
                 defaults. Agents and Classification Decision Tables that use the
                 organization default resolve their LLM from it; it reads the defaults only
                 when one of them does.
+            decision_config_review: The session's check of decision model configs, handed to the
+                subflows so that each organization's limit is read once; None for the
+                flow that was run, which creates it.
         """
+        decision_config_review = decision_config_review or DecisionConfigReviewService()
         if visiting_graph_ids is None:
             visiting_graph_ids = set()
 
@@ -733,7 +780,8 @@ class SessionManagerService(metaclass=SingletonMeta):
                     "prompt_configs",
                     queryset=ClassificationDecisionTablePrompt.objects.select_related(
                         "llm_config__model__llm_provider",
-                        "system_one_config__llm_config__model__llm_provider",
+                        "decision_config__api_key_secret",
+                        "decision_config__llm_config__model__llm_provider",
                     ),
                 ),
                 secret_names_prefetch("pre_python_code__secrets"),
@@ -1027,6 +1075,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                         if subgraph.org_id == graph.org_id
                         else self._default_model_resolver(subgraph.org_id)
                     ),
+                    decision_config_review=decision_config_review,
                 )
                 # Not None here: _build_graph_data raises GraphEntryPointException without one.
                 variables = self._get_actual_variables(subgraph_start_node.variables or {})
@@ -1054,6 +1103,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                     storage_access_by_key=storage_access_by_key,
                     flow_files=flow_files,
                     default_model_resolver=default_model_resolver,
+                    decision_config_review=decision_config_review,
                 )
             )
 

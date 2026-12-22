@@ -10,8 +10,6 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework.filters import BaseFilterBackend, OrderingFilter
 
 from tables.models import GraphSessionMessage
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeTool
 from tables.models.session_models import Session, SessionTrigger
 from tables.models.webhook_models import WebhookTrigger
 
@@ -256,41 +254,6 @@ class SessionFilter(filters.FilterSet):
 #     class Meta:
 #         model = SourceCollection
 #         fields = ["collection_id"]
-
-
-class IsFavoriteFilterMixin(filters.FilterSet):
-    """Filters on the `is_favorite` annotation added by the viewset's
-    get_queryset() (Exists() against the per-user favorite table). Not a real
-    column, so it can't go through plain `filterset_fields` — it needs the
-    `method=` form, filtering the already-annotated queryset directly.
-
-    Must itself subclass FilterSet (not a plain mixin) — django_filters'
-    FilterSetMetaclass only inherits `declared_filters` from base classes
-    that went through the metaclass themselves, so a plain mixin's declared
-    Filter would be silently dropped when combined with FilterSet below.
-    """
-
-    is_favorite = filters.BooleanFilter(
-        method="filter_is_favorite",
-        help_text="Filter tools by whether the current user has favorited them.",
-    )
-
-    def filter_is_favorite(self, queryset, name, value):
-        return queryset.filter(is_favorite=value)
-
-
-class PythonCodeToolFilter(IsFavoriteFilterMixin, filters.FilterSet):
-    python_code = _item_id_filter("python_code_id")
-
-    class Meta:
-        model = PythonCodeTool
-        fields = ["name", "python_code"]
-
-
-class McpToolFilter(IsFavoriteFilterMixin, filters.FilterSet):
-    class Meta:
-        model = McpTool
-        fields = ["name", "tool_name"]
 
 
 class WebhookTriggerFilter(filters.FilterSet):

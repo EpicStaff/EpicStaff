@@ -1,7 +1,12 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, AuthorshipDetailsComponent, HiddenItemLockComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    AuthorshipDetailsComponent,
+    DialogShellComponent,
+    HiddenItemLockComponent,
+} from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode, UserSummary } from '@shared/models';
 import { knownZone } from '@shared/utils';
@@ -19,6 +24,7 @@ interface StorageDetailsDialogData extends StorageItemInfo {
     imports: [
         AppSvgIconComponent,
         AuthorshipDetailsComponent,
+        DialogShellComponent,
         MatTooltipModule,
         FileSizePipe,
         HasPermissionDirective,
@@ -29,7 +35,6 @@ interface StorageDetailsDialogData extends StorageItemInfo {
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class StorageDetailsDialogComponent {
-    readonly dialogRef = inject(DialogRef<void>);
     readonly data = inject<StorageDetailsDialogData>(DIALOG_DATA);
     private readonly displayZone = inject(UserPreferencesService).displayZone;
 
@@ -75,10 +80,6 @@ export class StorageDetailsDialogComponent {
         } catch {
             // no-op
         }
-    }
-
-    close(): void {
-        this.dialogRef.close();
     }
 
     private formatDate(value?: string): string {

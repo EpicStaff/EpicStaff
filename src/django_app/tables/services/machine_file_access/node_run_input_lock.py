@@ -7,7 +7,7 @@ source its surfaces give it, and an MCP tool's transport says where its calls go
 sends what it works on, file content included, to the LLM configs the definition runs
 on: its own config or the organization's default agent config, and its fallback. A
 Classification Decision Table node sends what its code read to the LLM configs its
-prompts run on: a prompt's own config or its System One config's, else the table's own
+prompts run on: a prompt's own config or its decision model config's, else the table's own
 or the organization's default decision table config, and the table's fallback. Each
 config calls its model by the model's name and provider.
 
@@ -83,10 +83,10 @@ LLM_MODEL_ROUTING_FIELDS = ("name", "llm_provider")
 # does a field added later.
 MCP_TOOL_FIELDS_FREE_OF_THE_LOCK = frozenset({"labels"})
 
-# What a save may change on a System One config a locked decision table's prompt runs on:
-# its name. Its provider, model, secret and LLM config reach the run, and so does a field
-# added later.
-SYSTEM_ONE_CONFIG_FIELDS_FREE_OF_THE_LOCK = frozenset({"custom_name"})
+# What a save may change on a decision model config a locked decision table's prompt runs
+# on: its name. Its provider, model, connection, secret and LLM config reach the run, and so
+# does a field added later.
+DECISION_CONFIG_FIELDS_FREE_OF_THE_LOCK = frozenset({"custom_name"})
 
 # The organization defaults a node runs on, while it uses the default.
 _DEFAULTS_NODES_RUN_ON = frozenset(
@@ -109,8 +109,8 @@ _MCP_TOOL_LOCKED = (
     "You can't change where this MCP tool sends content: a node that uses it has file "
     "access your role doesn't have."
 )
-_SYSTEM_ONE_CONFIG_LOCKED = (
-    "You can't change where this System One config sends content: a node that runs on "
+_DECISION_CONFIG_LOCKED = (
+    "You can't change where this decision model config sends content: a node that runs on "
     "it has file access your role doesn't have."
 )
 _LLM_CONFIG_LOCKED = (
@@ -237,23 +237,23 @@ class NodeRunInputLock:
             _MCP_TOOL_LOCKED,
         )
 
-    def assert_may_change_system_one_config(self, config: Model, data: Mapping) -> None:
-        """Refuse a save that changes where a System One config sends content, unless the saver holds the access of every decision table running on it.
+    def assert_may_change_decision_config(self, config: Model, data: Mapping) -> None:
+        """Refuse a save that changes where a decision model config sends content, unless the saver holds the access of every decision table running on it.
 
         A decision table runs on it through a prompt that uses it. A field of
-        `SYSTEM_ONE_CONFIG_FIELDS_FREE_OF_THE_LOCK`, and a value sent as stored, change
+        `DECISION_CONFIG_FIELDS_FREE_OF_THE_LOCK`, and a value sent as stored, change
         nothing.
 
         Raises:
             MachineFileAccessDeniedError: The save changes a locked field and a decision
                 table running on the config has a file action the saver may not hand out.
         """
-        if not _changes_a_locked_field(config, data, SYSTEM_ONE_CONFIG_FIELDS_FREE_OF_THE_LOCK):
+        if not _changes_a_locked_field(config, data, DECISION_CONFIG_FIELDS_FREE_OF_THE_LOCK):
             return
         self._assert_holds_access_of_nodes(
-            {ClassificationDecisionTableNode: Q(prompt_configs__system_one_config=config)},
+            {ClassificationDecisionTableNode: Q(prompt_configs__decision_config=config)},
             config.org_id,
-            _SYSTEM_ONE_CONFIG_LOCKED,
+            _DECISION_CONFIG_LOCKED,
         )
 
     def assert_may_change_llm_config(self, config: LLMConfig, data: Mapping) -> None:
@@ -405,7 +405,7 @@ def _nodes_running_on_configs(config_lookup: str, value: Model) -> dict[type[Mod
 
     An agent or task node through its agent's own or fallback config, or the default
     agent config while the agent uses the default; a decision table through a prompt's
-    config or its System One config's, its own or fallback config, or the default decision table config while it
+    config or its decision model config's, its own or fallback config, or the default decision table config while it
     uses the default. The default counts even where every prompt has its own config.
 
     Args:
@@ -426,7 +426,7 @@ def _nodes_running_on_configs(config_lookup: str, value: Model) -> dict[type[Mod
     return {
         **_nodes_of_agents(agents),
         ClassificationDecisionTableNode: runs_on("prompt_configs__llm_config")
-        | runs_on("prompt_configs__system_one_config__llm_config")
+        | runs_on("prompt_configs__decision_config__llm_config")
         | runs_on("default_llm_config")
         | runs_on("fallback_llm_config")
         | Q(

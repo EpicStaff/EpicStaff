@@ -5,10 +5,10 @@ import pytest
 from proxies.sandbox.models import SandboxVenvBinding
 from rbac.models.enums import Permission, ResourceType
 from tables.models import PythonCode
-from tables.models.python_models import PythonCodeTool
 from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.services_tests.test_python_code_tool_copy_venv import sandbox  # noqa: F401
+from tools.models import PythonCodeTool
 
 LIBRARIES = [{"name": "sqlparse", "specification": "==0.6.0"}]
 # Copying needs Export on the source tool.

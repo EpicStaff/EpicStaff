@@ -2,11 +2,10 @@ import csv
 
 import pytest
 
-from ai_models.models import DefaultModels, LLMConfig
+from ai_models.models import DefaultModels, LLMConfig, DecisionConfig
 from tables.import_export.export_tabular_projections.export_classification_decision_table_csv import (
     export_condition_groups_csv,
 )
-from tables.models import SystemOneConfig
 from tables.models.graph_models import ClassificationDecisionTablePrompt, Graph, PythonNode
 from tables.models.python_models import PythonCode
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
@@ -70,15 +69,15 @@ def test_routing_to_a_foreign_node_does_not_export_its_name(
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "with_config, expected_model_cell",
-    [(True, "System One: jev"), (False, "System One: (no config)")],
+    [(True, "Decision model: jev"), (False, "Decision model: (no config)")],
     ids=["with-config", "no-config"],
 )
-def test_system_one_rule_shows_its_config_and_question_names(
+def test_decision_model_rule_shows_its_config_and_question_names(
     default_org, cdt_condition_group_factory, with_config, expected_model_cell
 ):
     _, cdt_node, _, group = cdt_condition_group_factory(default_org)
     config = (
-        SystemOneConfig.objects.create(
+        DecisionConfig.objects.create(
             org=default_org, custom_name="jev", provider="typesafe", model_name="jev-1.14.0"
         )
         if with_config
@@ -87,8 +86,8 @@ def test_system_one_rule_shows_its_config_and_question_names(
     group.prompt = ClassificationDecisionTablePrompt.objects.create(
         cdt_node=cdt_node,
         prompt_key="company_check",
-        kind="system_one",
-        system_one_config=config,
+        kind="decision",
+        decision_config=config,
         questions={"is_engineering": {"type": "noul", "instructions": "Engineering?"}},
     )
     group.save()

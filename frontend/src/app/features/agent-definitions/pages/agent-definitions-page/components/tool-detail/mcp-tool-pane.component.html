@@ -1,0 +1,199 @@
+<app-detail-header
+    [showSidebar]="showSidebar()"
+    [crumbs]="crumbs()"
+    (toggleSidebar)="toggleSidebar.emit()"
+>
+    <app-tool-save-status
+        [status]="autosave.status()"
+        [error]="backendErrorMessage"
+    />
+    <ng-content />
+</app-detail-header>
+
+<div
+    class="tool-pane"
+    [formGroup]="form"
+>
+    <app-error-banner
+        class="save-error"
+        [message]="backendErrorMessage"
+    />
+
+    <section
+        class="section"
+        aria-label="Settings"
+    >
+        <div class="section__header-row">
+            <button
+                type="button"
+                class="section__header"
+                [attr.aria-expanded]="settingsExpanded()"
+                (click)="settingsExpanded.set(!settingsExpanded())"
+            >
+                <app-svg-icon
+                    class="section__chevron"
+                    [class.section__chevron--open]="settingsExpanded()"
+                    icon="chevron-down-filled"
+                    size="8px"
+                />
+                <span class="section__title">Settings</span>
+            </button>
+        </div>
+
+        @if (settingsExpanded()) {
+            <div class="section__body">
+                <div class="mcp-grid">
+                    <div class="field mcp-grid__name">
+                        <label
+                            class="label label--with-help"
+                            for="mcp-tool-name"
+                        >
+                            <span>Name<span class="required">*</span></span>
+                            <app-help-tooltip text="Unique identifier for this MCP tool configuration" />
+                        </label>
+                        <input
+                            #nameInput
+                            id="mcp-tool-name"
+                            type="text"
+                            class="text-input"
+                            formControlName="name"
+                            [readOnly]="isReadOnly()"
+                            placeholder="Enter unique name for MCP configuration"
+                            (blur)="onNameBlur()"
+                        />
+                        <app-validation-errors [control]="form.get('name')!" />
+                    </div>
+                    <div class="field mcp-grid__labels">
+                        <span class="label">Labels</span>
+                        <app-labels-field
+                            [scope]="labelScope"
+                            [itemKey]="labelKey()"
+                            [pendingLabelIds]="draftLabelIds"
+                            [editable]="canEditLabels()"
+                        />
+                    </div>
+
+                    <div class="field mcp-grid__tool-name">
+                        <label
+                            class="label label--with-help"
+                            for="mcp-tool-tool-name"
+                        >
+                            <span>Tool Name<span class="required">*</span></span>
+                            <app-help-tooltip text="The specific tool name as registered on the MCP server" />
+                        </label>
+                        <input
+                            id="mcp-tool-tool-name"
+                            type="text"
+                            class="text-input"
+                            formControlName="tool_name"
+                            [readOnly]="isReadOnly()"
+                            placeholder="Name of the MCP tool"
+                            (blur)="autosave.saveNow()"
+                        />
+                        <app-validation-errors [control]="form.get('tool_name')!" />
+                    </div>
+                    <div class="field mcp-grid__transport">
+                        <label
+                            class="label label--with-help"
+                            for="mcp-tool-transport"
+                        >
+                            <span>Transport<span class="required">*</span></span>
+                            <app-help-tooltip
+                                text="URL of the remote MCP server using Server-Sent Events (SSE) protocol"
+                            />
+                        </label>
+                        <input
+                            id="mcp-tool-transport"
+                            type="text"
+                            class="text-input"
+                            formControlName="transport"
+                            [readOnly]="isReadOnly()"
+                            placeholder="https://mcp-server.example.com/sse"
+                            (blur)="autosave.saveNow()"
+                        />
+                        <app-validation-errors [control]="form.get('transport')!" />
+                    </div>
+                    <div class="field mcp-grid__auth">
+                        <span
+                            id="mcp-tool-auth-label"
+                            class="label label--with-help"
+                        >
+                            Auth
+                            <app-help-tooltip
+                                text="The stored secret used to authenticate with the MCP server (optional)"
+                            />
+                        </span>
+                        <app-select
+                            formControlName="auth_secret_id"
+                            ariaLabelledby="mcp-tool-auth-label"
+                            variant="boxed"
+                            placeholder="Select a secret"
+                            [items]="secretItems()"
+                            [hiddenValue]="hiddenAuthSecret()"
+                            [showSearch]="true"
+                            searchPlaceholder="Search a secret..."
+                            [readonly]="isReadOnly()"
+                            readonlyEmptyPlaceholder="No secret"
+                        />
+                        <app-binned-secret-note
+                            [selected]="form.get('auth_secret_id')?.value"
+                            [readonly]="isReadOnly()"
+                        />
+                        @if (!isReadOnly() && !form.get('auth_secret_id')?.value && !hiddenAuthSecret()) {
+                            <app-hint-message>
+                                Choose an existing secret. To add a new one, go to the <strong>Secrets tab</strong>.
+                            </app-hint-message>
+                        }
+                        <app-validation-errors [control]="form.get('auth_secret_id')!" />
+                    </div>
+                    <div class="mcp-grid__timeouts">
+                        <div class="field">
+                            <label
+                                class="label label--with-help"
+                                for="mcp-tool-timeout"
+                            >
+                                <span>Timeout (seconds)</span>
+                                <app-help-tooltip
+                                    text="Maximum time in seconds to wait for a request response (1–1800)."
+                                />
+                            </label>
+                            <input
+                                id="mcp-tool-timeout"
+                                type="number"
+                                class="text-input"
+                                formControlName="timeout"
+                                [readOnly]="isReadOnly()"
+                                placeholder="30"
+                                min="1"
+                                max="1800"
+                            />
+                            <app-validation-errors [control]="form.get('timeout')!" />
+                        </div>
+                        <div class="field">
+                            <label
+                                class="label label--with-help"
+                                for="mcp-tool-init-timeout"
+                            >
+                                <span>Init Timeout (seconds)</span>
+                                <app-help-tooltip
+                                    text="Maximum time in seconds to wait for session initialization (1–120). Default is 10 seconds."
+                                />
+                            </label>
+                            <input
+                                id="mcp-tool-init-timeout"
+                                type="number"
+                                class="text-input"
+                                formControlName="init_timeout"
+                                [readOnly]="isReadOnly()"
+                                placeholder="10"
+                                min="1"
+                                max="120"
+                            />
+                            <app-validation-errors [control]="form.get('init_timeout')!" />
+                        </div>
+                    </div>
+                </div>
+            </div>
+        }
+    </section>
+</div>

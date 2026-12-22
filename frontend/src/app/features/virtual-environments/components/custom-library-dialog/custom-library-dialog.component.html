@@ -1,5 +1,5 @@
-<!-- The drop area is the dialog itself, so its overlay covers the whole of it and a file can be
-     dropped wherever the pointer happens to be. -->
+<!-- The drop area holds the whole dialog, so its overlay covers all of it and a file can be dropped wherever the
+     pointer happens to be. -->
 <app-drag-drop-area
     class="custom-library-dialog"
     [allowedTypes]="allowedTypes"
@@ -9,30 +9,11 @@
     (appEnterSubmit)="submit()"
     [appEnterSubmitDisabled]="isSaving()"
 >
-    <header class="custom-library-dialog__header">
-        <h2
-            class="custom-library-dialog__title text-h3"
-            appTooltipOnOverflow
-            matTooltipPosition="above"
-            [matTooltip]="title()"
-        >
-            {{ title() }}
-        </h2>
-        <button
-            type="button"
-            class="custom-library-dialog__icon-btn custom-library-dialog__close"
-            aria-label="Close"
-            [disabled]="isSaving()"
-            (click)="cancel()"
-        >
-            <app-svg-icon
-                icon="close"
-                size="20px"
-            />
-        </button>
-    </header>
-
-    <div class="custom-library-dialog__body">
+    <app-dialog-shell
+        [dialogTitle]="title()"
+        [closeDisabled]="isSaving()"
+        [closeResult]="dismissResult()"
+    >
         @if (!isManaging()) {
             <section class="custom-library-dialog__section">
                 <div class="custom-library-dialog__label text-body">
@@ -153,10 +134,9 @@
                 </ul>
             }
         </section>
-    </div>
 
-    <footer class="custom-library-dialog__footer">
         <app-button
+            dialogFooter="cancel"
             type="outline-primary"
             [disabled]="isSaving()"
             (click)="cancel()"
@@ -164,13 +144,14 @@
             Cancel
         </app-button>
         <app-button
+            dialogFooter
             type="primary"
             [disabled]="!canSubmit() || isSaving()"
             (click)="submit()"
         >
             {{ submitLabel() }}
         </app-button>
-    </footer>
+    </app-dialog-shell>
 
     <input
         #moreFiles

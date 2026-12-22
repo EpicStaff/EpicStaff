@@ -30,15 +30,13 @@ from agents.models import AgentDefinition, Surface
 from agents.services.agent_definition_copy_service import AgentDefinitionCopyService
 from tables.graph_versioning.services import GraphVersioningService
 from tables.models import Graph
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization
 from tables.services.copy_services.graph_copy_service import GraphCopyService
-from tables.services.copy_services.mcp_tool_copy_service import McpToolCopyService
-from tables.services.copy_services.python_code_tool_copy_service import (
-    PythonCodeToolCopyService,
-)
 from tests.helpers import run_concurrently
+from tools.models import McpTool, PythonCodeTool
+from tools.services.copy_services.mcp_tool_copy_service import McpToolCopyService
+from tools.services.copy_services.python_code_tool_copy_service import PythonCodeToolCopyService
 
 
 def _make_python_code_tool(org, name) -> PythonCodeTool:

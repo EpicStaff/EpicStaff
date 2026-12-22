@@ -431,7 +431,10 @@ describe('buildFlowDiff', () => {
 
         it.each([
             { version: 'the stored rows', storedKindFields: true },
-            { version: 'a version saved before System One (no kind or System One fields)', storedKindFields: false },
+            {
+                version: 'a version saved before decision models (no kind or decision model fields)',
+                storedKindFields: false,
+            },
         ])('Classification table prompts as the editor created them match $version', ({ storedKindFields }) => {
             const liveFlow = updateNode(loadLive(), NodeType.CLASSIFICATION_TABLE, (node) => ({
                 ...node,
@@ -440,7 +443,7 @@ describe('buildFlowDiff', () => {
                     table: {
                         ...node.data.table,
                         prompts: {
-                            // As `addPrompt` creates it: no kind, no System One fields, no schema.
+                            // As `addPrompt` creates it: no kind, no decision model fields, no schema.
                             triage: {
                                 prompt_text: 'Which team?',
                                 llm_config: 3,
@@ -450,8 +453,8 @@ describe('buildFlowDiff', () => {
                             },
                             ...(storedKindFields && {
                                 check: {
-                                    kind: 'system_one' as const,
-                                    system_one_config: 4,
+                                    kind: 'decision' as const,
+                                    decision_config: 4,
                                     questions: {
                                         correct: {
                                             type: 'noul' as const,
@@ -483,12 +486,12 @@ describe('buildFlowDiff', () => {
             const version = withSnapshotNode(snapshot, ID.classificationTable, {
                 prompt_configs: storedKindFields
                     ? [
-                          { ...storedTriage, kind: 'llm', system_one_config: null, questions: {}, input_map: {} },
+                          { ...storedTriage, kind: 'llm', decision_config: null, questions: {}, input_map: {} },
                           {
                               id: 71,
                               prompt_key: 'check',
-                              kind: 'system_one',
-                              system_one_config: 4,
+                              kind: 'decision',
+                              decision_config: 4,
                               questions: {
                                   correct: { type: 'noul', instructions: 'Is it correct?', criteria: { true: 'Yes' } },
                               },
@@ -1083,7 +1086,7 @@ describe('buildFlowDiff', () => {
             404,
         ],
         [
-            'system_one_config_ref_cleared',
+            'decision_config_ref_cleared',
             ID.classificationTable,
             UUID.classificationTable,
             {
@@ -1091,8 +1094,8 @@ describe('buildFlowDiff', () => {
                     {
                         id: 71,
                         prompt_key: 'Company check',
-                        kind: 'system_one',
-                        system_one_config: null,
+                        kind: 'decision',
+                        decision_config: null,
                         questions: {},
                         input_map: {},
                         prompt_text: '',
@@ -1104,8 +1107,8 @@ describe('buildFlowDiff', () => {
                 ],
             },
             { prompt_key: 'Company check', missing_id: 9 },
-            'prompts[key=Company check].system_one_config',
-            'prompts[].system_one_config',
+            'prompts[key=Company check].decision_config',
+            'prompts[].decision_config',
             9,
         ],
     ])(

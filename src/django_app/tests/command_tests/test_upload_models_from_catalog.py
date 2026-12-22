@@ -12,6 +12,7 @@ from ai_models.models import (
 )
 from ai_models.repository import CatalogRepository
 from ai_models.services.model_access import ModelAccessService
+from django.core.management import call_command
 from rbac.models import Organization
 
 from tests.ai_models_tests.factories import make_runtime_catalog
@@ -225,6 +226,19 @@ def test_upload_prunes_entries_that_left_the_catalog(catalog, org):
         "enabled_llm_models": [GPT_4O],
         "enabled_embedding_models": [EMBEDDING_SMALL],
     }
+
+
+@pytest.mark.django_db
+def test_upload_prunes_decision_model_entries_that_left_the_catalog(org):
+    jev = {"provider": "typesafe", "model": "typesafe/jev-1.14.0"}
+    retired = {"provider": "typesafe", "model": "typesafe/jev-0.1.0"}
+    OrganizationModelPolicy.objects.create(org=org, enabled_decision_models=[retired, jev])
+
+    call_command("upload_models")
+
+    policy = OrganizationModelPolicy.objects.get(org=org)
+    assert policy.enabled_decision_models == [jev]
+    assert policy.enabled_llm_models is None
 
 
 @pytest.mark.django_db

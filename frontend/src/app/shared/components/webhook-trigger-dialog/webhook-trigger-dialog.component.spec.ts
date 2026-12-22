@@ -82,7 +82,7 @@ function render(data: WebhookTriggerDialogData, interceptors: HttpInterceptorFn[
 }
 
 function clickButton(host: HTMLElement, label: string): void {
-    const button = Array.from(host.querySelectorAll<HTMLElement>('.dialog__footer app-button')).find(
+    const button = Array.from(host.querySelectorAll<HTMLElement>('footer app-button')).find(
         (element) => (element.textContent ?? '').trim() === label
     );
     button!.querySelector('button')!.click();

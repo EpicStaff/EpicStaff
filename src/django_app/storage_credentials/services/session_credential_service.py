@@ -25,10 +25,11 @@ the file index (`_reconcile_granted_folders`).
 
 import asyncio
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import F
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -47,6 +48,7 @@ from storage_credentials.clients.minio_admin_client import StorageAdminGateway
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
     OrgStorageCredentialMissingError,
+    StorageCredentialError,
     TemporaryCredentialIssueError,
 )
 from storage_credentials.models import TemporaryStorageAccount
@@ -54,6 +56,22 @@ from storage_credentials.policies import build_temporary_policy
 from storage_credentials.resource_names import org_storage_prefix
 from storage_credentials.services.org_credential_store import org_credential_store
 from storage_credentials.services.storage_demand_collector import collect_storage_demand
+
+
+@dataclass(frozen=True)
+class SessionStorageCredentials:
+    """The temporary storage accounts minted for one graph session.
+
+    Attributes:
+        by_access_key: The account of each `storage_access_key` its code runs with.
+            Machines with identical file access share one key and so one account.
+        agent_tools_failure: Why the accounts that only agent and task node tools use
+            could not be issued, in words for the user; that code then runs without
+            storage. None when they were issued or not needed.
+    """
+
+    by_access_key: dict[str, StorageCredentials] = field(default_factory=dict)
+    agent_tools_failure: str | None = None
 
 
 @dataclass(frozen=True)
@@ -70,7 +88,7 @@ class SessionCredentialService:
 
     def issue_session_accounts(
         self, session_data: SessionData, session_orm: Session, org: Organization
-    ) -> dict[str, StorageCredentials]:
+    ) -> SessionStorageCredentials:
         """Mint and persist the temporary storage accounts a graph session needs.
 
         Mints one account per `storage_access_key` that storage-using code of the
@@ -78,38 +96,73 @@ class SessionCredentialService:
         carries for that key (`SessionData.storage_access_by_key`), and every action in
         the session's own folder (`sessions/<id>/`). Machines with identical file
         access share one key and so one account. Each account is persisted in
-        TemporaryStorageAccount; the accounts are minted concurrently, and only after
-        every policy has been built, so a run is refused before any account exists.
-        Nothing here reads who started the run.
+        TemporaryStorageAccount; the accounts of one mint are minted concurrently, and
+        only after every policy of it has been built, so a run is refused before any
+        account exists. Nothing here reads who started the run.
+
+        The accounts of node code must be issued, or the session does not start. Those
+        only python tools of agent and task nodes use are best-effort and minted after
+        the others: whether a tool touches files at all is unknown here, so when they
+        can't be issued that code runs without storage (its storage fields in
+        `session_data` are cleared) and `agent_tools_failure` says why.
 
         Returns:
             The accounts by access key; empty when no code uses storage.
 
         Raises:
-            MachineFileAccessTooLargeError: One account's policy is over the storage
-                backend's limit; the message names the nodes that use it.
+            MachineFileAccessTooLargeError: One account of node code has a policy over the
+                storage backend's limit; the message names the nodes that use it.
             CredentialScopeValidationError: A key has no entries in the session, or a
                 path escapes the org's prefix.
-            OrgStorageCredentialMissingError: If the org has no stored storage credential.
-            TemporaryCredentialIssueError: If minting or DB persistence fails.
+            OrgStorageCredentialMissingError: Node code needs an account and the org has
+                no stored storage credential.
+            TemporaryCredentialIssueError: If minting or DB persistence of an account of
+                node code fails.
         """
-        node_names_by_key = collect_storage_demand(session_data)
-        if not node_names_by_key:
+        demand = collect_storage_demand(session_data)
+        if not demand.node_names_by_key:
             logger.info("Session {} does not require storage access", session_orm.id)
-            return {}
+            return SessionStorageCredentials()
 
-        keys = sorted(node_names_by_key)
-        logger.info("Session {} requires {} storage account(s)", session_orm.id, len(keys))
-        credentials = self._mint_accounts(
-            accesses=[_access_of(session_data, key) for key in keys],
-            org_id=org.id,
-            fk_field="session",
-            fk_value=session_orm,
-            owner_label=f"session {session_orm.id}",
-            own_paths=[f"sessions/{session_orm.id}/"],
-            node_names=[node_names_by_key[key] for key in keys],
+        def mint(keys: list[str]) -> dict[str, StorageCredentials]:
+            credentials = self._mint_accounts(
+                accesses=[_access_of(session_data, key) for key in keys],
+                org_id=org.id,
+                fk_field="session",
+                fk_value=session_orm,
+                owner_label=f"session {session_orm.id}",
+                own_paths=[f"sessions/{session_orm.id}/"],
+                node_names=[demand.node_names_by_key[key] for key in keys],
+            )
+            return dict(zip(keys, credentials, strict=True))
+
+        node_code_keys = sorted(demand.node_names_by_key.keys() - demand.tool_code_by_key.keys())
+        tool_keys = sorted(demand.tool_code_by_key)
+        logger.info(
+            "Session {} requires {} storage account(s)",
+            session_orm.id,
+            len(node_code_keys) + len(tool_keys),
         )
-        return dict(zip(keys, credentials, strict=True))
+        by_access_key = mint(node_code_keys) if node_code_keys else {}
+        agent_tools_failure = None
+        if tool_keys:
+            # A mint of its own, after the others: one failed mint undoes every account of
+            # its call, and the accounts of node code must outlive this one's failure.
+            try:
+                by_access_key.update(mint(tool_keys))
+            except StorageCredentialError as error:
+                logger.warning(
+                    "Session {} starts with its agents' tools without storage: {}",
+                    session_orm.id,
+                    error,
+                )
+                agent_tools_failure = str(error)
+                for key in tool_keys:
+                    for code in demand.tool_code_by_key[key]:
+                        code.drop_storage()
+        return SessionStorageCredentials(
+            by_access_key=by_access_key, agent_tools_failure=agent_tools_failure
+        )
 
     def issue_for_test_run(
         self,
@@ -187,14 +240,14 @@ class SessionCredentialService:
         anything is minted, so a policy that does not fit refuses the whole call.
 
         Not best-effort: any failure here -- minting or persisting -- raises
-        `TemporaryCredentialIssueError`, and the caller's own execution does not
-        proceed. A service account that did mint before a DB-write failure has no row,
-        so it is revoked at once (`_revoke_unpersisted`); if that revoke fails too, the
-        backend still ends it after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`. When one of
-        several concurrent mints fails, the ones that succeeded are revoked at once. A
-        persisted account is revoked when its run ends (`revoke_for_*`) or when its owner
-        is deleted (`revoke_access_key`, from the `pre_delete` receiver in
-        `storage_credentials.signals`).
+        `TemporaryCredentialIssueError` and leaves no account of this call; whether the
+        execution goes on without storage is the caller's decision. A service account that
+        did mint before a DB-write failure has no row, so it is revoked at once
+        (`_revoke_unpersisted`); if that revoke fails too, the backend still ends it after
+        `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`. When one of several concurrent mints fails,
+        the ones that succeeded are revoked at once. A persisted account is revoked when its
+        run ends (`revoke_for_*`) or when its owner is deleted (`revoke_access_key`, from the
+        `pre_delete` receiver in `storage_credentials.signals`).
 
         Paths are placed under the prefix of the org named by `org_id` -- the org whose
         credentials do the minting -- never under a prefix declared by the graph data
@@ -281,8 +334,10 @@ class SessionCredentialService:
                     )
                 )
             # One INSERT: it either persists every row or none, so a failure leaves every
-            # minted account for `_revoke_unpersisted`.
-            TemporaryStorageAccount.objects.bulk_create(rows)
+            # minted account for `_revoke_unpersisted`. The savepoint keeps a failure from
+            # aborting a transaction the caller runs in and goes on with.
+            with transaction.atomic():
+                TemporaryStorageAccount.objects.bulk_create(rows)
             persisted_keys.update(row.access_key for row in rows)
             logger.info(
                 "Persisted {} temporary storage account(s) for {}", len(credentials), owner_label

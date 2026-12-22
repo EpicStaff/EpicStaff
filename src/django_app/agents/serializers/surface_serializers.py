@@ -576,7 +576,7 @@ class SurfaceReadSerializer(
             "name",
             "instructions",
             "owner_agent",
-            "group",
+            "labels",
             "python_tools",
             "mcp_tools",
             "storage_items",
@@ -607,11 +607,11 @@ class SurfaceWriteSerializer(AuthorStampingSerializerMixin, serializers.Serializ
             allow_null=True,
             default=None,
         )
-        # No default: a PATCH that omits `group` must leave it untouched.
-        self.fields["group"] = OrgScopedPrimaryKeyRelatedField(
-            queryset=Label.objects.filter(scope=Label.Scope.AGENT),
+        # No default: a write that omits `labels` must leave them untouched.
+        self.fields["labels"] = OrgScopedPrimaryKeyRelatedField(
+            many=True,
+            queryset=Label.objects.filter(scope=Label.Scope.SURFACE),
             required=False,
-            allow_null=True,
         )
 
     def validate(self, attrs):

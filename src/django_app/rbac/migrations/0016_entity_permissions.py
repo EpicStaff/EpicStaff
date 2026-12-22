@@ -10,6 +10,7 @@ class Migration(migrations.Migration):
         ("agents", "0019_llm_config_foreign_keys_to_ai_models"),
         ("rbac", "0015_alter_rolepermission_resource_type"),
         ("tables", "0301_deactivate_unschedulable_schedule_triggers"),
+        ("tools", "0001_initial"),
     ]
 
     operations = [
@@ -201,7 +202,7 @@ class Migration(migrations.Migration):
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="role_entity_permissions",
-                        to="tables.mcptool",
+                        to="tools.mcptool",
                     ),
                 ),
                 (
@@ -241,7 +242,7 @@ class Migration(migrations.Migration):
                     models.ForeignKey(
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="role_entity_permissions",
-                        to="tables.pythoncodetool",
+                        to="tools.pythoncodetool",
                     ),
                 ),
                 (

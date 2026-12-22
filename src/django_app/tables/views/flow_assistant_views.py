@@ -280,12 +280,7 @@ class FlowAssistantStreamView(SSEMixin):
         Returns a JSON error response on denial, else None.
         """
         try:
-            self.conversation = await sync_to_async(get_streamable_conversation)(
-                self.user,
-                self.kwargs["graph_id"],
-                self.kwargs["conversation_id"],
-                api_key_org_id=self.api_key_org_id,
-            )
+            self.conversation = await self._get_streamable_conversation()
             # Asked again here, not only when the message was sent: this is where the model is
             # called, and the plugin may have been suspended since.
             await sync_to_async(FlowAssistantService().assert_reply_admitted)(
@@ -294,6 +289,28 @@ class FlowAssistantStreamView(SSEMixin):
         except APIException as exc:
             return self.refuse(exc)
         return None
+
+    async def recheck_access(self, request, *args, **kwargs):
+        """Refuse a user who no longer owns the conversation or holds FLOWS READ in its org.
+
+        Repeats only the access part of `authorize()`. Admission is checked once, when
+        the reply starts: a reply in progress is not cut because a spend limit, the
+        organization or the plugin changed meanwhile. ``self.conversation`` of that
+        reply is left as it is.
+        """
+        try:
+            await self._get_streamable_conversation()
+        except APIException as exc:
+            return self.refuse(exc)
+        return None
+
+    async def _get_streamable_conversation(self):
+        return await sync_to_async(get_streamable_conversation)(
+            self.user,
+            self.kwargs["graph_id"],
+            self.kwargs["conversation_id"],
+            api_key_org_id=self.api_key_org_id,
+        )
 
     async def get_initial_data(self):
         # No initial data — the stream starts with the LLM reply

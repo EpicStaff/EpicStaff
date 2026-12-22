@@ -38,16 +38,18 @@
 /src/django_app/tests/import_export_tests/test_legacy_entity_tolerance.py  @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
 
 # Sandbox isolation boundary for user code
-/src/sandbox/jail.py                                          @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
-/src/sandbox/landlock.py                                      @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
-/src/sandbox/launcher.py                                      @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
-/src/sandbox/seccomp.py                                       @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
-/src/sandbox/network_policy.py                                @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
-/src/sandbox/settings.py                                      @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
-/src/sandbox/egress_firewall.py                               @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
-/src/sandbox/secret_scrubber.py                               @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
-/src/sandbox/utils/environment.py                             @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
-/src/sandbox/services/storage_credential_manager.py           @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/sandbox_new/worker/infrastructure/isolation/             @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/sandbox_new/worker/domain/services/isolation.py          @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/sandbox_new/worker/application/steps/isolation_plan.py   @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/sandbox_new/worker/application/steps/configure_storage.py  @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/sandbox_new/worker/application/orchestrator.py           @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/sandbox_new/worker/infrastructure/execution/steps/launch.py  @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/sandbox_new/worker/infrastructure/execution/privileges.py  @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/sandbox_new/worker/infrastructure/execution/environment.py  @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/sandbox_new/worker/infrastructure/execution/control_files.py  @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/sandbox_new/worker/settings.py                           @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/sandbox_new/common/settings.py                           @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/shared/secret_scrubber.py                                @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
 
 # Public edge, images and pipelines
 /src/webhook/app/controllers/webhook_routes.py                @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS

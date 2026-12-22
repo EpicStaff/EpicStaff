@@ -356,7 +356,7 @@ function toCdtComparable(node: ClassificationDecisionTableNodeModel, allNodes: N
                 result_variable: cfg.result_variable ?? '',
                 variable_mappings: cfg.variable_mappings ?? {},
                 kind: cfg.kind ?? 'llm',
-                system_one_config: cfg.system_one_config ?? null,
+                decision_config: cfg.decision_config ?? null,
                 questions: cfg.questions ?? {},
                 input_map: cfg.input_map ?? {},
             })),

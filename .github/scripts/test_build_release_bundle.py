@@ -7,7 +7,10 @@ No pytest dependency — run directly (needs ruamel.yaml, and PyYAML for the env
 
 from __future__ import annotations
 
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -193,6 +196,55 @@ class BuildBundleTest(unittest.TestCase):
         member = self.build(outside).extractfile("epicstaff-v9.9.9/src/docker-compose.yaml")
         self.assertEqual(member.read(), outside.read_bytes())
 
+    def test_image_list_names_each_image_once_with_its_registry_variable_and_services(self):
+        compose_text = (
+            COMPOSE_TEXT
+            + f"""\
+  django_app:
+    image: ${{IMAGE_REGISTRY:?}}/django_app@sha256:{"a" * 64}
+  django_jobs:
+    image: ${{IMAGE_REGISTRY:?}}/django_app@sha256:{"a" * 64}
+  cache:
+    image: ${{THIRD_PARTY_IMAGE_REGISTRY:?}}/library/redis:8.10.3@sha256:{"b" * 64}
+"""
+        )
+        compose_file = Path(self.temporary_directory.name) / "pinned-compose.yaml"
+        compose_file.write_text(compose_text, encoding="utf-8")
+
+        image_list = self.build(compose_file).extractfile("epicstaff-v9.9.9/images.txt").read()
+
+        self.assertEqual(
+            image_list.decode("utf-8"),
+            f"IMAGE_REGISTRY django_app:v9.9.9@sha256:{'a' * 64} django_app,django_jobs\n"
+            f"THIRD_PARTY_IMAGE_REGISTRY library/redis:8.10.3@sha256:{'b' * 64} cache\n",
+        )
+
+    def test_an_image_without_a_registry_variable_fails(self):
+        for image in [
+            f"ghcr.io/epicstaff/django_app@sha256:{'a' * 64}",
+            f"redis:8.10.3@sha256:{'b' * 64}",
+            f"${{IMAGE_REGISTRY:-ghcr.io/epicstaff}}/django_app@sha256:{'a' * 64}",
+        ]:
+            with self.subTest(image=image):
+                self.compose_file.write_text(
+                    COMPOSE_TEXT + f"  django_app:\n    image: {image}\n", encoding="utf-8"
+                )
+                with self.assertRaises(BundleError) as caught:
+                    self.build()
+                self.assertIn("django_app", str(caught.exception))
+
+    def test_every_tracked_guide_next_to_install_doc_ships_at_the_top(self):
+        guides = self.repository / ".github/release-bundle"
+        (guides / "INSTALL-NO-INTERNET.md").write_text("# No internet\n", encoding="utf-8")
+        run_git(self.repository, "add", ".")
+        run_git(self.repository, "commit", "-q", "-m", "guide")
+        (guides / "DRAFT.md").write_text("# Untracked\n", encoding="utf-8")
+
+        names = set(self.build().getnames())
+
+        self.assertIn("epicstaff-v9.9.9/INSTALL-NO-INTERNET.md", names)
+        self.assertNotIn("epicstaff-v9.9.9/DRAFT.md", names)
+
     def test_tag_with_path_separator_fails(self):
         with self.assertRaises(BundleError):
             build_bundle(self.repository, self.compose_file, "v1/../x", self.output)
@@ -240,6 +292,135 @@ class RealRepositoryTest(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue((bundle / "src/.env").is_file())
+
+
+REGISTRY_VARIABLE_IMAGE_RE = re.compile(
+    r"^\$\{(?:IMAGE_REGISTRY|THIRD_PARTY_IMAGE_REGISTRY):\?\}/[^$\s]+@sha256:[0-9a-f]{64}$"
+)
+FIRST_PARTY_PREFIX_IN_SOURCE = "${IMAGE_REGISTRY:?}/"
+
+
+class ReleasePipelineTest(unittest.TestCase):
+    """The real compose file through the release steps (strip build blocks, pin digests, build the
+    bundle), as publish_release.yml runs them: the bundle an operator gets pulls every image from
+    a registry variable they can point at their own registry, and every image stays digest-pinned."""
+
+    @classmethod
+    def setUpClass(cls):
+        from ruamel.yaml import YAML
+
+        cls.temporary_directory = tempfile.TemporaryDirectory()
+        base = Path(cls.temporary_directory.name)
+        source_compose = REPOSITORY_ROOT / "src/docker-compose.yaml"
+        source = YAML(typ="safe").load(source_compose.read_text(encoding="utf-8"))
+        # The digest map the build-and-push workflow produces: one entry per first-party image.
+        digest_map = {}
+        for service in source["services"].values():
+            image = (service or {}).get("image", "")
+            if image.startswith(FIRST_PARTY_PREFIX_IN_SOURCE):
+                name = re.split(r"[:@]", image.removeprefix(FIRST_PARTY_PREFIX_IN_SOURCE))[0]
+                digest_map[name] = "sha256:" + "e" * 64
+        (base / "digest-map.json").write_text(json.dumps(digest_map), encoding="utf-8")
+        release_compose = base / "docker-compose.yaml"
+        for step in (
+            ["strip_build_blocks.py", str(source_compose), str(release_compose)],
+            [
+                "pin_image_digests.py",
+                str(base / "digest-map.json"),
+                str(release_compose),
+                str(release_compose),
+            ],
+        ):
+            subprocess.run(
+                [sys.executable, str(SCRIPT_DIRECTORY / step[0]), *step[1:]],
+                check=True,
+                capture_output=True,
+            )
+        output = base / "output"
+        output.mkdir()
+        archive_path = build_bundle(REPOSITORY_ROOT, release_compose, "v9.9.9", output)
+        with tarfile.open(archive_path, "r:gz") as archive:
+            archive.extractall(output, filter="data")
+        cls.bundle = output / "epicstaff-v9.9.9"
+        cls.compose = YAML(typ="safe").load(
+            (cls.bundle / "src/docker-compose.yaml").read_text(encoding="utf-8")
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temporary_directory.cleanup()
+
+    def test_every_bundle_image_is_under_a_registry_variable_and_pinned_by_digest(self):
+        images = {
+            name: service["image"]
+            for name, service in self.compose["services"].items()
+            if "image" in (service or {})
+        }
+        self.assertTrue(images)
+        for name, image in images.items():
+            with self.subTest(service=name):
+                self.assertRegex(image, REGISTRY_VARIABLE_IMAGE_RE)
+
+    @unittest.skipUnless(shutil.which("docker"), "needs the docker CLI with the compose plugin")
+    def test_compose_pulls_from_the_registries_the_variables_name(self):
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("COMPOSE_")
+            and key not in ("IMAGE_REGISTRY", "THIRD_PARTY_IMAGE_REGISTRY", "IMAGE_TAG")
+        }
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        subprocess.run(
+            [sys.executable, "scripts/envtool.py", "--dev"],
+            cwd=self.bundle,
+            check=True,
+            capture_output=True,
+            env=environment,
+        )
+
+        def resolved_images(**overrides: str) -> list[str]:
+            result = subprocess.run(
+                [
+                    "docker",
+                    "compose",
+                    "--project-name",
+                    "release-bundle-test",
+                    "--profile",
+                    "*",
+                    "config",
+                    "--images",
+                ],
+                cwd=self.bundle / "src",
+                capture_output=True,
+                text=True,
+                check=False,
+                env={**environment, **overrides},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return sorted(result.stdout.split())
+
+        defaults = resolved_images()
+        first_party = re.compile(r"^ghcr\.io/epicstaff/[a-z0-9_-]+@sha256:[0-9a-f]{64}$")
+        third_party = re.compile(r"^docker\.io/[a-z0-9_/-]+:[\w.-]+@sha256:[0-9a-f]{64}$")
+        self.assertTrue(any(first_party.match(image) for image in defaults), defaults)
+        self.assertTrue(any(third_party.match(image) for image in defaults), defaults)
+        for image in defaults:
+            with self.subTest(image=image):
+                self.assertTrue(first_party.match(image) or third_party.match(image), image)
+
+        own_registry = resolved_images(
+            IMAGE_REGISTRY="registry.internal:5000/epicstaff",
+            THIRD_PARTY_IMAGE_REGISTRY="registry.internal:5000/dockerhub",
+        )
+        self.assertEqual(
+            own_registry,
+            sorted(
+                image.replace("ghcr.io/epicstaff/", "registry.internal:5000/epicstaff/", 1).replace(
+                    "docker.io/", "registry.internal:5000/dockerhub/", 1
+                )
+                for image in defaults
+            ),
+        )
 
 
 if __name__ == "__main__":

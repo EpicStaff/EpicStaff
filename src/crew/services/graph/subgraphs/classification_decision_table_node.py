@@ -23,13 +23,16 @@ from src.crew.services.graph.events import StopEvent
 from src.crew.services.graph.session_audit_provider import emit_session_audit_event
 from src.crew.services.secret_decryption import (
     SecretDecryptionError,
+    decrypt_decision_config,
     decrypt_llm_data,
-    decrypt_system_one_config,
 )
+from src.shared.decision_models.adapter import DecisionModelError, evaluate
+from src.shared.decision_models.json_llm import run_json_llm
 from src.shared.flow_templates import RefusedPlaceholderError, render_template
 from src.shared.llm_fallback_triggers import FALLBACK_TRIGGERS
 from src.shared.models import PythonCodeData
 from src.shared.models.ai_providers import LLMData
+from src.shared.models.decision_models import DECISION_PROMPT_KIND, DECISION_QUESTIONS_ADAPTER
 from src.shared.models.graph_nodes import (
     ClassificationConditionGroupData,
     ClassificationDecisionTableNodeData,
@@ -37,13 +40,10 @@ from src.shared.models.graph_nodes import (
 )
 from src.shared.models.sessions import TokenUsage
 from src.shared.models.storage_scope import StorageCredentials
-from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SYSTEM_ONE_QUESTIONS_ADAPTER
 from src.shared.sandbox_answers import sandbox_failure
 from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
 from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from src.shared.state_path import split_state_path_segments
-from src.shared.system_one.adapter import SystemOneError, evaluate
-from src.shared.system_one.json_llm import run_json_llm
 from utils.map_variables import MISSING, split_default, to_plain_data, walk_state_path
 from utils.set_output_variables import set_output_variables
 from utils.state_path import split_dynamic_key_path, split_state_path
@@ -256,7 +256,7 @@ class ClassificationDecisionTableNodeSubgraph:
             entry = f"{label} input map entry '{name}'"
             path, has_default, default = split_default(mapped_path)
             # An unfilled editor row arrives as ''. With no segment the walk would return
-            # every root, so the whole state would go to the sandbox or System One provider.
+            # every root, so the whole state would go to the sandbox or decision model provider.
             if not split_state_path_segments(path):
                 raise ClassificationDecisionTableNodeError(f"{entry} has no variable path.")
             try:
@@ -548,27 +548,27 @@ def main(**kwargs) -> dict:
                     logger.debug("Mapped result.{} -> variables.{}", result_field, state_var)
         return result_var
 
-    async def _execute_system_one_prompt(
+    async def _execute_decision_model_prompt(
         self, prompt_id: str, prompt_config: PromptConfigData, state: State
     ) -> dict:
-        """Run a System One entry and store its answers under the result variable.
+        """Run a decision model entry and store its answers under the result variable.
 
         Every failure is raised as ClassificationDecisionTableNodeError with our own
         wording, so provider and validation text never reaches the session messages.
         A spend-ledger refusal (TokenBudgetReached, SpendLimitReached) propagates unwrapped
         and stops the session, as on the LLM prompt path.
         """
-        config = prompt_config.system_one_config
+        config = prompt_config.decision_config
         if config is None:
             raise ClassificationDecisionTableNodeError(
-                f'Prompt "{prompt_id}" has no System One config.'
+                f'Prompt "{prompt_id}" has no decision model config.'
             )
 
         try:
-            questions = SYSTEM_ONE_QUESTIONS_ADAPTER.validate_python(prompt_config.questions)
+            questions = DECISION_QUESTIONS_ADAPTER.validate_python(prompt_config.questions)
         except ValidationError:
             raise ClassificationDecisionTableNodeError(
-                f'Prompt "{prompt_id}" has no valid System One questions.'
+                f'Prompt "{prompt_id}" has no valid decision model questions.'
             ) from None
 
         state_sent = self._resolve_input_map(
@@ -578,7 +578,7 @@ def main(**kwargs) -> dict:
             raise ClassificationDecisionTableNodeError(f'Prompt "{prompt_id}" has no input values.')
 
         try:
-            decrypted_config = decrypt_system_one_config(config, self.secrets_cryptographer)
+            decrypted_config = decrypt_decision_config(config, self.secrets_cryptographer)
         except SecretDecryptionError as error:
             raise ClassificationDecisionTableNodeError(f'Prompt "{prompt_id}": {error}') from None
 
@@ -586,9 +586,9 @@ def main(**kwargs) -> dict:
             result, usage = await evaluate(
                 decrypted_config, state_sent, questions, **self._spend_scope()
             )
-        except SystemOneError as error:
+        except DecisionModelError as error:
             logger.opt(exception=error).error(
-                "System One call failed for prompt '{}' in node '{}'", prompt_id, self.node_name
+                "Decision model call failed for prompt '{}' in node '{}'", prompt_id, self.node_name
             )
             raise ClassificationDecisionTableNodeError(f'Prompt "{prompt_id}": {error}') from error
 
@@ -613,8 +613,8 @@ def main(**kwargs) -> dict:
             logger.warning(f"Prompt ID '{prompt_id}' not found in prompt library, skipping.")
             return {}
 
-        if prompt_config.kind == SYSTEM_ONE_PROMPT_KIND:
-            return await self._execute_system_one_prompt(prompt_id, prompt_config, state)
+        if prompt_config.kind == DECISION_PROMPT_KIND:
+            return await self._execute_decision_model_prompt(prompt_id, prompt_config, state)
 
         llm_data = prompt_config.llm_data
         if llm_data is None:
@@ -975,7 +975,7 @@ def main(**kwargs) -> dict:
                         if prompt_result:
                             fallback_warning = None
                             prompt_kind = self.node_data.prompts[group.prompt_id].kind
-                            if prompt_kind != SYSTEM_ONE_PROMPT_KIND:
+                            if prompt_kind != DECISION_PROMPT_KIND:
                                 fallback_warning = pending_fallback_warning
                                 pending_fallback_warning = None
                             msg = self.custom_session_message_writer.add_classification_prompt_message(

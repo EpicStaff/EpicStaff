@@ -124,6 +124,11 @@
                     ></textarea>
                 </div>
 
+                <div class="field">
+                    <span class="label">Labels</span>
+                    <ng-content select="app-labels-field" />
+                </div>
+
                 <div
                     class="field"
                     [attr.data-tour]="tourAnchors.instructions"
@@ -214,7 +219,6 @@
                     [llmConfigId]="liveLlmConfigId()"
                     [defaultSurfaces]="agent()?.default_surfaces ?? []"
                     [sharedSurfaceIds]="sharedSurfaceIds()"
-                    [groups]="groups()"
                     [saving]="saving()"
                     [saveError]="surfaceSaveError()"
                     [surfaceCreateErrorTick]="surfaceCreateErrorTick()"

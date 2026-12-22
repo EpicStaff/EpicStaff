@@ -123,7 +123,7 @@ HOOK_RECORDED_ROUTES = frozenset(
         "POST api/graphs/bulk-delete/",
         "POST api/llm-configs/bulk-delete/",
         "POST api/openai-realtime-configs/bulk-delete/",
-        "POST api/system-one-configs/bulk-delete/",
+        "POST api/decision-configs/bulk-delete/",
         # move_to_recycle_bin (DeleteService) records each binned row.
         "POST api/mcp-tools/bulk-delete/",
         "POST api/python-code-tool/bulk-delete/",
@@ -145,6 +145,7 @@ HOOK_RECORDED_ROUTES = frozenset(
         "POST api/graphs/import/",
         "POST api/mcp-tools/import/",
         "POST api/python-code-tool/import/",
+        "POST api/tools/import/",
         "POST api/custom-libraries/import/",
         "POST api/venvs/import/",
         # TransferJobService.remove_jobs records each export or import job it deletes.

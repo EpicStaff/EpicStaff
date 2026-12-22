@@ -10,12 +10,9 @@ from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
 from tables.models import (
-    Agent,
     AgentNode,
-    AgentTag,
     Graph,
     GraphTag,
-    McpTool,
     Secret,
     WebhookTrigger,
 )
@@ -50,6 +47,7 @@ from tables.import_export.strategies.llm_models import LLMModelStrategy
 from tables.import_export.utils import nest_owned_surface_entries
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import McpTool
 
 
 @pytest.fixture
@@ -1024,13 +1022,6 @@ BETA_PRIVATE_TEXT = "beta private text"
 BETA_PRIVATE_URL = "https://beta-private.example/v1"
 
 
-def _agent_tagged_in(org, provider):
-    tag = AgentTag.objects.create(name=SHARED_TAG_NAME)
-    agent = Agent.objects.create(role=BETA_PRIVATE_TEXT, goal="goal", backstory="backstory", org=org)
-    agent.tags.add(tag)
-    return tag, "agent__role__startswith", "beta private", "acme guess"
-
-
 def _graph_tagged_in(org, provider):
     tag = GraphTag.objects.create(name=SHARED_TAG_NAME)
     graph = Graph.objects.create(name=BETA_PRIVATE_TEXT, org=org)
@@ -1074,7 +1065,6 @@ def _llm_config_tagged_in(org, provider):
 # Each tag type, with a row of another organization carrying the tag and the
 # lookup path from the tag into that row.
 TAG_CASES = {
-    "agent-tag": (EntityType.AGENT_TAG, _agent_tagged_in),
     "graph-tag": (EntityType.GRAPH_TAG, _graph_tagged_in),
     "llm-model-tag": (EntityType.LLM_MODEL_TAG, _llm_model_tagged_in),
     "embedding-model-tag": (EntityType.EMBEDDING_MODEL_TAG, _embedding_model_tagged_in),

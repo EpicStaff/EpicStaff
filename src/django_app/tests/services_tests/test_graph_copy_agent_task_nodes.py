@@ -30,14 +30,14 @@ from tables.models import (
     AgentNodeTask,
     Edge,
     Graph,
-    McpTool,
     SourceCollection,
     StorageFile,
     TaskNode,
 )
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization
 from tables.services.copy_services.graph_copy_service import GraphCopyService
+from tools.models import McpTool, PythonCodeTool
 
 
 @pytest.fixture

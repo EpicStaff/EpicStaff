@@ -69,7 +69,7 @@ class SurfaceViewSet(
     queryset = Surface.objects.select_related(
         "org",
         "owner_agent",
-    ).prefetch_related(*authorship_prefetches(), *SURFACE_CONTENT_PREFETCHES)
+    ).prefetch_related(*authorship_prefetches(), "labels", *SURFACE_CONTENT_PREFETCHES)
 
     def get_queryset(self):
         queryset = super().get_queryset()

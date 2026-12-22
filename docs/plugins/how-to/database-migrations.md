@@ -161,7 +161,8 @@ $$;
 ```
 
 New connections get them. The role's statement timeout still takes precedence over a database
-default.
+default. Whatever timeouts you set, the plugin node ends a session whose transaction stays open
+longer than its own limit (see [Limits](../reference/limits.md#how-the-database-limits-are-enforced)).
 
 ## 8. Extensions
 

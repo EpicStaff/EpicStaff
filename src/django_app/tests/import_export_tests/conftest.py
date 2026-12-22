@@ -12,17 +12,10 @@ from tests.import_export_tests.venv_fakes import (
 )
 
 from tables.models import (
-    Agent,
     AgentNode,
-    Crew,
-    Task,
-    TaskContext,
     Graph,
     StartNode,
-    CrewNode,
     PythonCode,
-    PythonCodeTool,
-    AgentPythonCodeTools,
 )
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
@@ -38,6 +31,7 @@ from agents.models import (
 from tables.import_export.services.export_service import ExportService
 from tables.import_export.services.import_service import ImportService
 from tables.import_export.registry import entity_registry
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture
@@ -62,7 +56,7 @@ def export_service():
 @pytest.fixture
 def import_service(default_org):
     # Default org_id to the test default_org so import tests that don't pass it
-    # explicitly land created Graph/Agent/Crew rows in a real org (NOT NULL).
+    # explicitly land created Graph rows in a real org (NOT NULL).
     service = ImportService(entity_registry)
     _original = service.import_data
 
@@ -122,7 +116,7 @@ def rich_seeded_db(
     default_org,
 ):
     """
-    Tools, agents, LLM/embedding configs and a graph structure — everything
+    Tools, LLM/embedding configs and a graph structure — everything
     needed for import/export testing.
     """
     # --- Tools ---
@@ -137,53 +131,6 @@ def rich_seeded_db(
         org=default_org,
     )
 
-    # --- Agents ---
-    agent1 = Agent.objects.create(
-        role="agent1",
-        goal="goal1",
-        backstory="backstory1",
-        llm_config=llm_config,
-        org=default_org,
-    )
-    agent2 = Agent.objects.create(
-        role="agent2",
-        goal="goal2",
-        backstory="backstory2",
-        org=default_org,
-    )
-
-    agents = [agent1, agent2]
-
-    # Tool assignments
-    AgentPythonCodeTools.objects.create(agent=agent1, pythoncodetool=custom_tool)
-
-    # --- Crew with tasks ---
-    crew1 = Crew.objects.create(
-        name="crew1",
-        embedding_config=embedding_config,
-        manager_llm_config=llm_config,
-        org=default_org,
-    )
-    crew1.agents.set([agent1, agent2])
-
-    task1 = Task.objects.create(
-        name="task1",
-        crew=crew1,
-        agent=agent1,
-        instructions="do step 1",
-        expected_output="result 1",
-        order=1,
-    )
-    task2 = Task.objects.create(
-        name="task2",
-        crew=crew1,
-        agent=agent2,
-        instructions="do step 2",
-        expected_output="result 2",
-        order=2,
-    )
-    TaskContext.objects.create(task=task2, context=task1)
-
     # --- Graph ---
     graph = Graph.objects.create(
         name="graph1",
@@ -192,27 +139,14 @@ def rich_seeded_db(
     )
 
     start_node = StartNode.objects.create(graph=graph, variables={})
-    # A leftover CrewNode from a pre-CrewAI-removal graph: it has no
-    # import_export strategy anymore, so export/import must skip it rather
-    # than raise. Deliberately NOT wired to an edge — an edge referencing a
-    # skipped node is a separate, still-open gap in the node-skip tolerance.
-    crew_node = CrewNode.objects.create(
-        crew=crew1,
-        graph=graph,
-        node_name="crew_node_1",
-    )
 
     return {
-        "agents": agents,
-        "crews": [crew1],
         "graph": graph,
-        "tasks": [task1, task2],
         "llm_config": llm_config,
         "embedding_config": embedding_config,
         "python_code_tool": custom_tool,
         "python_code": code,
         "start_node": start_node,
-        "crew_node": crew_node,
     }
 
 

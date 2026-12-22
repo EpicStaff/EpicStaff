@@ -183,13 +183,14 @@ class TransferJobRunner:
         # Checked again here: the creator's rights may have changed since the job was queued.
         # Read once for every check before the archive is stored, and once again after.
         effective = assert_org_permission(user, org_id, resource_type, definition.permission)
-        entity_ids = job.request["ids"]
+        item_count = definition.item_count(job.request)
         selected = definition.selected_items(user=user, org_id=org_id, request=job.request)
-        if not entity_ids or selected.count() != len(set(entity_ids)):
+        if not item_count or selected.count() != item_count:
             raise not_found
         # And on every item, by the creator's own rules.
         definition._assert_may_export(
             selected,
+            request=job.request,
             entity_permissions=EntityPermissionResolver(effective, org_id),
             not_found=not_found,
         )
@@ -216,6 +217,7 @@ class TransferJobRunner:
             effective = assert_org_permission(user, org_id, resource_type, definition.permission)
             definition._assert_may_export(
                 selected,
+                request=job.request,
                 entity_permissions=EntityPermissionResolver(effective, org_id),
                 not_found=not_found,
             )

@@ -40,7 +40,7 @@ from tables.exceptions import GraphNotFoundError
 from tables.import_export.export_tabular_projections.session import (
     SessionTabularProjection,
 )
-from tables.models import McpTool, StorageFile
+from tables.models import StorageFile
 from ai_models.models import LLMConfig, LLMModel, LLMModelFavorite, Provider
 from tables.models.graph_models import Graph, GraphSessionMessage
 from tables.models.session_models import Session, SessionPrincipal
@@ -55,7 +55,7 @@ from tables.services.session_manager_service import SessionManagerService
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.trigger_spec import TriggerSpec
 from tables.signals import rows_bulk_created
-from tables.throttles import NotifyEmailThrottle
+from tables.throttles import TransferJobCreateThrottle
 from tables.views.storage_bin_purge_access import StorageBinPurgeAccess
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -313,8 +313,6 @@ def test_deny_personal_and_system_api_keys_passes_a_plugin_credential(
     [
         ("get", "/api/audit-filter-presets/"),
         ("post", "/api/audit-filter-presets/"),
-        ("post", "/api/python-code-tool/1/favorite/"),
-        ("delete", "/api/mcp-tools/1/favorite/"),
         ("post", "/api/ai-models/favorite/?provider=openai&model=gpt-4o"),
         ("delete", "/api/ai-models/favorite/?provider=openai&model=gpt-4o"),
         ("get", "/api/flow-assistants/1/"),
@@ -324,7 +322,6 @@ def test_deny_personal_and_system_api_keys_passes_a_plugin_credential(
         ("post", "/api/flow-assistants/1/conversations/1/cancel/"),
         ("get", "/api/flow-assistants/audit/conversations/"),
         ("post", "/api/init-realtime/"),
-        ("post", "/api/notify/email/"),
     ],
 )
 def test_person_only_surfaces_refuse_a_plugin_credential(plugin_client, principal, method, path):
@@ -455,21 +452,6 @@ def test_user_api_key_is_still_refused_on_secrets(member_only, acme, issue_api_k
 
 
 # ---- Tables code a pinned principal reaches ----
-
-
-def test_tool_lists_show_no_favorites_to_a_pinned_principal(plugin_client, principal, acme):
-    McpTool.objects.create(
-        org=acme, name="fake-mcp", transport="https://example.com/mcp", tool_name="t"
-    )
-    client = plugin_client(principal)
-
-    mcp_tools = client.get("/api/mcp-tools/?ordering=favorite")
-    python_tools = client.get("/api/python-code-tool/?ordering=favorite")
-
-    assert mcp_tools.status_code == 200, mcp_tools.content
-    assert [tool["is_favorite"] for tool in mcp_tools.json()["results"]] == [False]
-    assert python_tools.status_code == 200, python_tools.content
-    assert all(tool["is_favorite"] is False for tool in python_tools.json()["results"])
 
 
 def test_the_model_catalog_shows_no_favorites_to_a_pinned_principal(
@@ -620,12 +602,12 @@ def test_graph_saved_by_a_pinned_principal_broadcasts_its_name(plugin_client, pr
     }
 
 
-def test_notify_email_throttle_keys_on_the_rate_limit_key(principal):
+def test_transfer_job_create_throttle_keys_on_the_rate_limit_key(principal):
     request = SimpleNamespace(user=principal, META={})
 
-    cache_key = NotifyEmailThrottle().get_cache_key(request, view=None)
+    cache_key = TransferJobCreateThrottle().get_cache_key(request, view=None)
 
-    assert cache_key == f"throttle_notify_email_{principal.rate_limit_key}"
+    assert cache_key == f"throttle_transfer_job_create_{principal.rate_limit_key}"
 
 
 def test_plugin_credential_never_purges_the_storage_bin(principal, acme):

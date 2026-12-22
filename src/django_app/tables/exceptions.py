@@ -306,6 +306,20 @@ class BuiltInToolModificationError(CustomAPIExeption):
         super().__init__(detail=detail, code=code, status_code=400)
 
 
+class UnknownToolLabelError(CustomAPIExeption):
+    """A tool list filter names a label that is not a tool label of the active org or a built-in one.
+
+    Another organization's label gets this same 400, so the answer does not reveal that it exists.
+    """
+
+    status_code = 400
+    default_code = "unknown_tool_label"
+
+    def __init__(self):
+        # Keyed by the query parameter, so the error item's `attr` names it.
+        super().__init__(detail={"labels": ["Unknown tool label."]})
+
+
 class NotInRecycleBinError(CustomAPIExeption):
     """The row isn't in the recycle bin (it's live, or was binned before batches existed)."""
 
@@ -765,23 +779,16 @@ class GraphRagDocumentNotFoundException(RagException):
             super().__init__(f"Document {document_id} is not linked to GraphRag {graph_rag_id}")
 
 
-class AgentMissingCollectionException(RagException):
-    """Raised when attempting to assign RAG to agent without knowledge_collection."""
-
-    def __init__(self):
-        super().__init__("Agent must have a knowledge_collection to assign RAG")
-
-
 class RagCollectionMismatchException(RagException):
-    """Raised when RAG doesn't belong to agent's knowledge_collection."""
+    """Raised when a RAG does not belong to the knowledge collection it is used with."""
 
     def __init__(self, rag_type, rag_id, collection_id):
         self.rag_type = rag_type
         self.rag_id = rag_id
         self.collection_id = collection_id
         super().__init__(
-            f"{rag_type.capitalize()}Rag {rag_id} does not belong to agent's "
-            f"knowledge_collection (collection_id={collection_id})"
+            f"{rag_type.capitalize()}Rag {rag_id} does not belong to "
+            f"knowledge collection {collection_id}"
         )
 
 
@@ -942,14 +949,6 @@ class QuickstartNotFoundError(CustomAPIExeption):
     default_code = "quickstart_not_found"
 
 
-class NotificationEmailNotSentError(CustomAPIExeption):
-    """The mail transport failed to send a notification email; the cause is in the log."""
-
-    status_code = 502
-    default_detail = "The notification email could not be sent."
-    default_code = "notification_email_not_sent"
-
-
 class LLMConfigMissingError(CustomAPIExeption):
     """Raised when the Flow Assistant has no LLM config and its org has no Flow Assistant default."""
 
@@ -992,23 +991,31 @@ class ConfigProviderMissingError(CustomAPIExeption):
 
 
 class ConfigNeedsReviewError(CustomAPIExeption):
-    """Raised when a run would send a config's stored settings that its model does not accept.
+    """Raised when a run would use a config that needs review before it can work.
 
-    A catalog update can lower a model's limit, drop a choice or drop a setting under a
-    config that stored it. The run refuses instead of sending something other than what
-    the user set. One class for both kinds: only the label in the message differs.
+    A catalog update can lower a model's limit, drop a choice or drop a setting under an
+    LLM or embedding config that stored it. The run refuses instead of sending something
+    other than what the user set. A decision model config that lacks something it needs (a
+    model, a key, a base URL) refuses too, with its own `summary`.
     """
 
     status_code = 400
     default_detail = "The config's settings need review before it can run."
     default_code = "config_needs_review"
 
-    def __init__(self, config_kind: str, config_name: str, problems: list[str]):
+    def __init__(
+        self,
+        config_kind: str,
+        config_name: str,
+        problems: list[str],
+        *,
+        summary: str = "has settings its model does not accept",
+    ):
         self.config_kind = config_kind
         self.config_name = config_name
         self.problems = problems
         super().__init__(
-            f"{config_kind} config '{config_name}' has settings its model does not accept: "
+            f"{config_kind} config '{config_name}' {summary}: "
             # A problem line may end with its own period.
             f"{'; '.join(problem.rstrip('.') for problem in problems)}. "
             "Edit the config in Settings → AI Models and try again.",
@@ -1019,8 +1026,9 @@ class ConfigNeedsReviewError(CustomAPIExeption):
 class ModelNotAllowedError(CustomAPIExeption):
     """Raised when a run would use a config whose model the organization's policy does not allow.
 
-    One class for both kinds: only the label in the message differs. `reason` is the
-    policy's own text (the model is not on the lists, or custom models are off).
+    One class for every kind: only the label in the message differs. `reason` is the
+    policy's own text (the model is not on the lists, custom models are off, or decision models
+    may not use an LLM config).
     """
 
     status_code = 400

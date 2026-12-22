@@ -340,6 +340,7 @@
                 cdkOverlayOrigin
                 matTooltip="View all supported file formats"
                 [attr.aria-expanded]="viewAllOpen()"
+                [attr.aria-controls]="viewAllOpen() ? formatsPopoverId : null"
                 (click)="toggleViewAll()"
             >
                 View all
@@ -355,6 +356,7 @@
 
         <ng-template
             cdkConnectedOverlay
+            appLinkToModalDialog
             [cdkConnectedOverlayOrigin]="viewAllTrigger"
             [cdkConnectedOverlayOpen]="viewAllOpen()"
             [cdkConnectedOverlayHasBackdrop]="true"
@@ -376,6 +378,7 @@
             <div
                 class="create-folder-dialog__formats-popover"
                 cdkTrapFocus
+                [attr.id]="formatsPopoverId"
                 [cdkTrapFocusAutoCapture]="true"
                 (click)="$event.stopPropagation()"
             >

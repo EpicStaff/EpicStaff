@@ -43,8 +43,9 @@ _INLINE_TOOL_CONNECTIONS: dict[type[Model], type[Model]] = {
     AgentNode: AgentInlineSurfacePythonTool,
 }
 
-# A connection that hands a tool's code the rows of its machine: allowed, to a tool using storage.
-_RUNS_WITH_FILES = {"mode": ToolMode.ALLOW, "python_tool__use_storage": True}
+# A connection that hands a tool's code the rows of its machine: every allowed one, since a
+# tool runs with the files its machine reaches.
+_RUNS_WITH_FILES = {"mode": ToolMode.ALLOW}
 
 
 def _rows_of(items: QuerySet) -> list[FileAccessRow]:
@@ -224,7 +225,7 @@ def _surface_rows(
 def _storage_tools_by_surface(
     surface_ids: Iterable[int], *, include_binned: bool = False
 ) -> dict[int, set[int]]:
-    """The tools using storage each of these live surfaces allows, by surface id, in one query; no ids, no query.
+    """The python tools each of these live surfaces allows, by surface id, in one query; no ids, no query.
 
     Args:
         include_binned: Also the connections of surfaces in the recycle bin, which a
@@ -245,7 +246,7 @@ def _storage_tools_by_surface(
 def _storage_tools_by_node(
     model: type[Model], node_ids: Iterable[int], *, include_binned: bool = False
 ) -> dict[int, set[int]]:
-    """The tools using storage the own surface of each of these task or agent nodes allows, by node id, in one query.
+    """The python tools the own surface of each of these task or agent nodes allows, by node id, in one query.
 
     Args:
         include_binned: Also the connections of nodes in the recycle bin.
@@ -262,12 +263,8 @@ def _storage_tools_by_node(
 
 
 def _storage_tools_of_data(python_tools: Iterable[Mapping]) -> set[int]:
-    """The tools using storage that validated python tool connections allow."""
-    return {
-        item["python_tool"].pk
-        for item in python_tools
-        if item["mode"] == ToolMode.ALLOW and item["python_tool"].use_storage
-    }
+    """The tools that validated python tool connections allow; each runs with its machine's files."""
+    return {item["python_tool"].pk for item in python_tools if item["mode"] == ToolMode.ALLOW}
 
 
 def _tools_in(tools_by_key: Mapping, keys: Iterable) -> set[int]:

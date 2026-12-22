@@ -18,7 +18,7 @@ import {
     viewChildren,
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, SidebarToggleButtonComponent } from '@shared/components';
 import { HasEntityActionDirective, HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { canOnEntity, isFocusLost, selectionDenialReason } from '@shared/utils';
@@ -35,6 +35,7 @@ import { getFileExtension } from '../../../../../../utils/storage-file.utils';
         NgTemplateOutlet,
         CdkTrapFocus,
         AppSvgIconComponent,
+        SidebarToggleButtonComponent,
         MatTooltipModule,
         HasPermissionDirective,
         HasEntityActionDirective,
@@ -51,7 +52,8 @@ export class StorageTreeComponent {
     private readonly document = inject(DOCUMENT);
 
     items = input<StorageItem[]>([]);
-    showHeader = input<boolean>(true);
+    /** Whether the sidebar holding the tree is open: the header's toggle says so, and takes the focus back on reopening. */
+    sidebarOpen = input<boolean>(true);
     /** Offers "Add to collection…"; only the Files → Storage page turns this on. */
     enableKnowledgeImport = input<boolean>(false);
     /**
@@ -161,7 +163,12 @@ export class StorageTreeComponent {
         return Array.isArray(nodes) ? nodes : [];
     }
 
+    /**
+     * Selects the row. A plain click on a folder opens it too; a click on the open folder that is the only one
+     * selected closes it. With Ctrl, Cmd or Shift it only selects.
+     */
     onItemClick(event: MouseEvent, item: StorageItem): void {
+        const wasOnlySelected = this.selectedPaths().size === 1 && this.isItemSelected(item);
         this.updateSelection(event, item);
         this.selectedItem.set(item);
         const hasModifier = event.ctrlKey || event.metaKey || event.shiftKey;
@@ -171,6 +178,10 @@ export class StorageTreeComponent {
         if (item.type === 'file') {
             this.fileSelected.emit(item);
         } else {
+            // Before the selection: the page clears its preview when a folder is toggled.
+            if (!item.is_empty && (wasOnlySelected || !item.isExpanded)) {
+                this.toggleFolder(item);
+            }
             this.folderSelected.emit(item);
         }
     }
@@ -178,6 +189,10 @@ export class StorageTreeComponent {
     onFolderChevronClick(event: MouseEvent, item: StorageItem): void {
         event.preventDefault();
         event.stopPropagation();
+        this.toggleFolder(item);
+    }
+
+    private toggleFolder(item: StorageItem): void {
         item.isExpanded = !item.isExpanded;
         this.folderToggled.emit(item);
     }

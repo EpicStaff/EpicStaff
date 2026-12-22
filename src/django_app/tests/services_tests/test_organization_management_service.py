@@ -176,10 +176,9 @@ def test_org_report_names_filter_presets_venvs_and_custom_libraries(
     actor, populated_org, _surviving_org
 ):
     from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
-    from tables.models import FlowFilterPreset, ToolFilterPreset
+    from tables.models import FlowFilterPreset
 
     FlowFilterPreset.objects.create(org=populated_org, created_by=actor, name="Mine")
-    ToolFilterPreset.objects.create(org=populated_org, created_by=actor, name="Mine")
     SandboxVenvBinding.objects.create(org=populated_org, resource_id="1")
     SandboxCustomLibraryBinding.objects.create(org=populated_org, resource_id="2")
 
@@ -189,7 +188,7 @@ def test_org_report_names_filter_presets_venvs_and_custom_libraries(
         actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
     )
 
-    named = ("flow_filter_presets", "tool_filter_presets", "venvs", "custom_libraries")
+    named = ("flow_filter_presets", "venvs", "custom_libraries")
     assert {name: preview.affected_resources.get(name) for name in named} == dict.fromkeys(named, 1)
     assert report.affected_resources == preview.affected_resources
 
@@ -526,30 +525,6 @@ def test_storage_purge_does_not_short_circuit_on_a_folder_marker(
         for entry in call.kwargs["Delete"]["Objects"]
     }
     assert deleted_keys == {prefix, f"{prefix}a.txt"}
-
-
-@pytest.mark.django_db
-def test_org_delete_clears_the_platform_default_config_cache(
-    actor, populated_org, _surviving_org, django_capture_on_commit_callbacks
-):
-    """Platform defaults pointing at the org's configs are nulled, and the process cache stops serving the dead row."""
-    from tables.models.crew_models import DefaultAgentConfig
-    from ai_models.models import LLMConfig
-
-    config = LLMConfig.objects.create(custom_name="doomed-llm", org=populated_org)
-    defaults = DefaultAgentConfig.load()
-    defaults.llm_config = config
-    defaults.save()
-    assert DefaultAgentConfig.load().llm_config_id == config.pk
-
-    with django_capture_on_commit_callbacks(execute=True):
-        OrganizationManagementService().delete_organization(
-            actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-        )
-
-    assert not LLMConfig.objects.filter(pk=config.pk).exists()
-    assert DefaultAgentConfig.objects.get(pk=1).llm_config_id is None
-    assert DefaultAgentConfig.load().llm_config_id is None
 
 
 @pytest.mark.django_db

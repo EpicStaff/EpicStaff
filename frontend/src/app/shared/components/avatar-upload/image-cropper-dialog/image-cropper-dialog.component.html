@@ -1,26 +1,9 @@
-<div
-    class="dialog"
+<app-dialog-shell
+    dialogTitle="Crop New Profile Photo"
     (appEnterSubmit)="onConfirm()"
     [appEnterSubmitDisabled]="!croppedBlob()"
 >
-    <div class="header">
-        <span class="title">Crop New Profile Photo</span>
-        <button
-            class="close"
-            type="button"
-            (click)="onCancel()"
-            aria-label="Close"
-            matTooltip="Close"
-            matTooltipPosition="above"
-        >
-            <app-svg-icon
-                icon="x"
-                size="18px"
-            />
-        </button>
-    </div>
-
-    <div class="body">
+    <div class="cropper-area">
         <image-cropper
             [imageFile]="data.file"
             [aspectRatio]="1"
@@ -31,18 +14,18 @@
         />
     </div>
 
-    <div class="footer">
-        <app-button
-            type="outline-primary"
-            (click)="onCancel()"
-            >Cancel</app-button
-        >
-        <app-button
-            type="primary"
-            [disabled]="!croppedBlob()"
-            (click)="onConfirm()"
-        >
-            Update profile photo
-        </app-button>
-    </div>
-</div>
+    <app-button
+        dialogFooter="cancel"
+        type="outline-primary"
+        (click)="onCancel()"
+        >Cancel</app-button
+    >
+    <app-button
+        dialogFooter
+        type="primary"
+        [disabled]="!croppedBlob()"
+        (click)="onConfirm()"
+    >
+        Update profile photo
+    </app-button>
+</app-dialog-shell>

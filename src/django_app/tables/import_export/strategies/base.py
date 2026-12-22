@@ -59,6 +59,13 @@ class EntityImportExportStrategy(ABC):
         (a version restore writes the version's node again); else it gets a new one.
         """
 
+    def skipped_by(self, settings: ImportSettings | None) -> bool:
+        """Whether `settings` leave this type's entries out of the import entirely.
+
+        A skipped entry creates nothing, so the importer needs no permission for it.
+        """
+        return False
+
     def import_entity(
         self,
         data: dict,

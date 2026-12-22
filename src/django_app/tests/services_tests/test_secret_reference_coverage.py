@@ -37,7 +37,7 @@ SECRET_USE_CHECK_BY_SERIALIZER: dict[str, str] = {
     "OpenAIRealtimeConfigSerializer": "check_openai_realtime_config_write",
     "ElevenLabsRealtimeConfigSerializer": "check_elevenlabs_realtime_config_write",
     "GeminiRealtimeConfigSerializer": "check_gemini_realtime_config_write",
-    "SystemOneConfigSerializer": "check_system_one_config_write",
+    "DecisionConfigSerializer": "check_decision_config_write",
     "TwilioChannelSerializer": "check_twilio_channel_write",
     "McpToolSerializer": "check_mcp_tool_write",
     "WebhookTriggerNestedSerializer": "check_webhook_trigger_write",

@@ -1,56 +1,45 @@
 <div class="storage-tree">
-    @if (showHeader()) {
-        <div class="storage-tree__header">
-            <span class="storage-tree__header-label">Folder Branches</span>
-            <button
-                type="button"
-                class="storage-tree__header-close"
-                aria-label="Close panel"
-                matTooltip="Close panel"
-                matTooltipPosition="below"
-                (click)="closeSidebar.emit()"
-            >
-                <app-svg-icon
-                    icon="x"
-                    size="1.25rem"
-                ></app-svg-icon>
-            </button>
-        </div>
+    <div class="storage-tree__header">
+        <span class="storage-tree__header-label">Folder Branches</span>
+        <app-sidebar-toggle-button
+            [expanded]="sidebarOpen()"
+            (toggled)="closeSidebar.emit()"
+        />
+    </div>
 
-        <div class="storage-tree__toolbar">
-            <span class="storage-tree__toolbar-label">Folders</span>
-            <button
-                *appHasPermission="[ResourceCode.Files, ActionCode.Create]"
-                #toolbarButton
-                type="button"
-                class="storage-tree__toolbar-btn"
-                aria-label="Create folder"
-                matTooltip="Create folder"
-                (click)="onAddFolderClick()"
-            >
-                <app-svg-icon
-                    icon="plus"
-                    size="1rem"
-                ></app-svg-icon>
-            </button>
-            <button
-                *appHasPermission="[ResourceCode.Files, [ActionCode.Export, ActionCode.Delete]]"
-                #toolbarButton
-                type="button"
-                class="storage-tree__toolbar-btn"
-                aria-label="More options"
-                aria-haspopup="menu"
-                [attr.aria-expanded]="moreMenuOpen()"
-                matTooltip="More options"
-                (click)="onMoreOptionsClick($event)"
-            >
-                <app-svg-icon
-                    icon="dots-vertical"
-                    size="1rem"
-                ></app-svg-icon>
-            </button>
-        </div>
-    }
+    <div class="storage-tree__toolbar">
+        <span class="storage-tree__toolbar-label">Folders</span>
+        <button
+            *appHasPermission="[ResourceCode.Files, ActionCode.Create]"
+            #toolbarButton
+            type="button"
+            class="storage-tree__toolbar-btn"
+            aria-label="Create folder"
+            matTooltip="Create folder"
+            (click)="onAddFolderClick()"
+        >
+            <app-svg-icon
+                icon="plus"
+                size="1rem"
+            ></app-svg-icon>
+        </button>
+        <button
+            *appHasPermission="[ResourceCode.Files, [ActionCode.Export, ActionCode.Delete]]"
+            #toolbarButton
+            type="button"
+            class="storage-tree__toolbar-btn"
+            aria-label="More options"
+            aria-haspopup="menu"
+            [attr.aria-expanded]="moreMenuOpen()"
+            matTooltip="More options"
+            (click)="onMoreOptionsClick($event)"
+        >
+            <app-svg-icon
+                icon="dots-vertical"
+                size="1rem"
+            ></app-svg-icon>
+        </button>
+    </div>
 
     <div
         #listEl

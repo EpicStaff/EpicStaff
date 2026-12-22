@@ -40,7 +40,15 @@ function membership(
 ): AdminMembershipRow {
     return {
         id,
-        user: { id: userId, email, display_name: null, avatar_url: null, is_superadmin: false, is_active: true },
+        user: {
+            id: userId,
+            email,
+            display_name: null,
+            avatar_url: null,
+            is_superadmin: false,
+            is_active: true,
+            last_login: null,
+        },
         role: { id: 3, name: 'Member' },
         org,
         joined_at: '2026-01-01T00:00:00Z',
@@ -55,6 +63,7 @@ function user(id: number): AdminCreateUserResponse {
         display_name: `User ${id}`,
         is_superadmin: false,
         is_active: true,
+        last_login: null,
         memberships: [],
         created_at: '2026-01-01T00:00:00Z',
         updated_at: '2026-01-01T00:00:00Z',

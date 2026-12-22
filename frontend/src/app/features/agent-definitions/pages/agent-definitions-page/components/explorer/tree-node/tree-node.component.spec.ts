@@ -4,12 +4,14 @@ import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
-import { StorageDragService } from '../../../../../../files/services/storage-drag.service';
 import { AgentDefinition } from '../../../../../models/agent-definition.model';
 import { Surface } from '../../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../../services/agents-page-store.service';
+import { ExplorerToolActionsService } from '../../../../../services/explorer-tool-actions.service';
+import { ExplorerToolsStore } from '../../../../../services/explorer-tools-store.service';
 import { SurfaceDragService } from '../../../../../services/surface-drag.service';
+import { ExplorerMultiSelection } from '../../../../../utils/explorer-multi-selection';
 import { ExplorerTreeMenuOpenEvent, TreeNodeComponent } from './tree-node.component';
 
 const AGENT_NODE: BranchTreeNode = { kind: 'agent', agentId: 3, label: 'CV Processor', children: [] };
@@ -20,13 +22,17 @@ describe('TreeNodeComponent row menu', () => {
         TestBed.configureTestingModule({
             providers: [
                 { provide: PermissionsService, useValue: { can: readOnly } },
-                { provide: StorageDragService, useValue: { isDragging: signal(false) } },
                 { provide: SurfaceDragService, useValue: { isDragging: signal(false) } },
+                // Agent rows only: the Tools section's store and actions are never reached.
+                { provide: ExplorerToolsStore, useValue: {} },
+                { provide: ExplorerToolActionsService, useValue: {} },
                 {
                     provide: AgentsPageStore,
                     useValue: {
                         surfaces: signal<Surface[]>([]),
                         agents: signal<AgentDefinition[]>([]),
+                        agentMultiSelection: new ExplorerMultiSelection(() => []),
+                        surfaceMultiSelection: new ExplorerMultiSelection(() => []),
                         agentExportMode: signal(false),
                         selectedAgentIds: signal(new Set<number>()),
                         toggleAgentSelection: () => undefined,
@@ -54,13 +60,17 @@ describe('TreeNodeComponent agent export selection', () => {
         TestBed.configureTestingModule({
             providers: [
                 { provide: PermissionsService, useValue: { can: () => true } },
-                { provide: StorageDragService, useValue: { isDragging: signal(false) } },
                 { provide: SurfaceDragService, useValue: { isDragging: signal(false) } },
+                // Agent rows only: the Tools section's store and actions are never reached.
+                { provide: ExplorerToolsStore, useValue: {} },
+                { provide: ExplorerToolActionsService, useValue: {} },
                 {
                     provide: AgentsPageStore,
                     useValue: {
                         surfaces: signal<Surface[]>([]),
                         agents: signal<AgentDefinition[]>([]),
+                        agentMultiSelection: new ExplorerMultiSelection(() => []),
+                        surfaceMultiSelection: new ExplorerMultiSelection(() => []),
                         agentExportMode: signal(true),
                         selectedAgentIds,
                         // Toggles like the real store.

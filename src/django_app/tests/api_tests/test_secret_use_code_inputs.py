@@ -15,12 +15,13 @@ from proxies.sandbox.models import SandboxVenvBinding
 from rest_framework import status
 
 from rbac.models.enums import Permission, ResourceType
-from tables.models import PythonCode, PythonCodeTool, PythonCodeToolConfig
+from tables.models import PythonCode
 from tables.services.secrets import secret_service
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.entity_permission_fixtures import assert_use_denied
 from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 CLIENT_PATH = "proxies.sandbox.services.VenvService.client_class"
 OWNED_CUSTOM_LIBRARY_NAMES_PATH = "proxies.sandbox.services.VenvService._owned_custom_library_names"

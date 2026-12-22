@@ -1,12 +1,11 @@
 """What changing what python code executes requires (spec 8.2): a tool's code, a venv's libraries
 and a custom library's versions.
 
-A python tool that uses storage runs with the file rows of every machine it is allowed
+A python tool runs with the file rows of every machine it is allowed
 in: an agent or task node, through the catalog surfaces it lists and its own surface, and
 an agent's realtime chat, through its default and owned surfaces. Changing what the tool
 executes therefore needs every file action those rows allow, and so does changing what
-the model is told about the tool (its name, description and arguments), with or without
-storage. Code in a virtual environment runs with its libraries, so they are locked by
+the model is told about the tool (its name, description and arguments). Code in a virtual environment runs with its libraries, so they are locked by
 the rows of every code that runs there: code node slots, with the rows of Flow files they
 pick, and python tools. A venv still to be built installs whatever versions of a custom
 library it allows, so those versions are locked by the same rows.
@@ -19,8 +18,6 @@ from agents.models.agent_models import AgentDefaultSurface, AgentDefinition
 from agents.models.surface_models import Surface, SurfacePythonTool, ToolMode
 from django.db.models import Model, Q, QuerySet
 from src.shared.models import variables_to_args_schema
-from tables.models import PythonCodeTool
-from tables.models.python_models import normalize_tool_variables, tool_user_input_defaults
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.default_surfaces import _reaching
@@ -40,12 +37,14 @@ from tables.services.machine_file_access.rows import (
 )
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.secret_use_checks import installed_libraries
+from tools.models import PythonCodeTool
+from tools.models.python_code_tool_models import normalize_tool_variables, tool_user_input_defaults
 
 # What a nested PythonCode changes about the run: its source, its entrypoint, the arguments
 # it is called with and the environment it runs in (which is where its libraries come from).
 PYTHON_CODE_STEERING_FIELDS: tuple[str, ...] = ("code", "entrypoint", "global_kwargs", "venv")
 
-# What the model is told about a tool, whether or not it uses storage: its name, its
+# What the model is told about a tool: its name, its
 # description, and its variables, whose agent inputs are the arguments it is called with.
 # The model decides from them how to call the tool with what it read.
 TOOL_FIELDS_THE_MODEL_IS_TOLD: tuple[str, ...] = ("name", "description", "variables")
@@ -115,7 +114,7 @@ class PythonToolCodeLock:
         A tool reaches a machine through a connection in allow mode on one of its
         surfaces; a connection in deny mode reaches nothing, and a tool connected several
         times reaches each machine once. A machine's rows are all of its surfaces' rows,
-        as the run combines them. Whether the tool uses storage is not asked. A fixed
+        as the run combines them. A fixed
         number of queries, whatever the number of tools and machines; a tool reaching no
         row has no entry.
         """
@@ -185,7 +184,7 @@ class PythonToolCodeLock:
 
         The code node slots set to it (`GRAPH_PYTHON_CODE_SITES`) bring the rows of their
         flow's Flow files they pick, as the slot gets them; the python tools whose code
-        runs in it and that use storage bring the rows they reach
+        runs in it bring the rows they reach
         (`rows_reached_by_tool`). A fixed number of queries, whatever the number of venvs;
         a venv reaching no row has no entry.
         """
@@ -205,7 +204,7 @@ class PythonToolCodeLock:
 
         Returns:
             The rows the code node slots set to each venv pick, by binding id; the tools
-            using storage whose code runs in each, by binding id; and the machines those
+            whose code runs in each, by binding id; and the machines those
             tools are allowed in.
         """
         if not binding_ids:
@@ -223,9 +222,9 @@ class PythonToolCodeLock:
             for venv_id, *columns in picks:
                 picked_rows_by_venv.setdefault(venv_id, []).append(slot.access_row(*columns))
         tools_by_venv = _grouped(
-            PythonCodeTool.all_objects.filter(
-                python_code__venv__in=binding_ids, use_storage=True
-            ).values_list("python_code__venv", "pk")
+            PythonCodeTool.all_objects.filter(python_code__venv__in=binding_ids).values_list(
+                "python_code__venv", "pk"
+            )
         )
         reach = self._machines_reached_by_tools(set().union(*tools_by_venv.values()), org_id)
         return picked_rows_by_venv, tools_by_venv, reach
@@ -234,7 +233,7 @@ class PythonToolCodeLock:
         """Require the saver to hold every file action the tool runs with, when the save changes what it runs or what the model is told about it.
 
         What it runs: `_save_changes_what_tool_runs`. What the model is told:
-        `TOOL_FIELDS_THE_MODEL_IS_TOLD`, for a tool with or without storage, judged on the
+        `TOOL_FIELDS_THE_MODEL_IS_TOLD`, judged on the
         same machines and rows. A save changing neither, new labels for one, or sending
         the stored values, needs nothing and reads nothing. Runs before anything is
         written.
@@ -267,15 +266,11 @@ class PythonToolCodeLock:
         """Return why the saver may not change the tool's code or what the model is told about it.
 
         One read of the tool's reach, judged on the same rows as the save
-        (`assert_may_change_tool_code`); the text names the tool only. The code reason is
-        None for a tool that does not use storage: its code runs with no file. Turning
-        storage on is still checked on save.
+        (`assert_may_change_tool_code`); the text names the tool only.
         """
         rows = self.rows_reached_by_tool([tool.pk], tool.org_id).get(tool.pk, [])
         reason = _tool_locked(tool) if self._ceiling.keys_refused({tool.pk: rows}) else None
-        return ToolLockReasons(
-            code=reason if tool.use_storage else None, model_facing_fields=reason
-        )
+        return ToolLockReasons(code=reason, model_facing_fields=reason)
 
     def _refusal_of_changing(self, tool: PythonCodeTool) -> MachineFileAccessDeniedError | None:
         """The refusal of every row the tool runs with, or None when the saver holds them all."""
@@ -457,15 +452,10 @@ def node_machines(
 def _save_changes_what_tool_runs(tool: PythonCodeTool, validated_data: dict) -> bool:
     """Whether a save of `tool` changes what it executes with files (spec 8.2).
 
-    Its code, entrypoint, arguments or venv while it uses storage after the save, and
-    turning storage on, which hands its code the rows of its machines. Name, description,
-    labels and variables change nothing it executes; name, description and variables
-    are what the model is told about it (`_save_changes_what_the_model_is_told`).
+    Its code, entrypoint, arguments or venv: a tool runs with the rows of its machines.
+    Name, description, labels and variables change nothing it executes; name, description
+    and variables are what the model is told about it (`_save_changes_what_the_model_is_told`).
     """
-    if not validated_data.get("use_storage", tool.use_storage):
-        return False
-    if not tool.use_storage:
-        return True
     return "python_code" in validated_data and _python_code_changed(
         tool.python_code, validated_data["python_code"]
     )

@@ -44,12 +44,14 @@ export const superAdminGuard: CanActivateFn = () => {
 };
 
 /**
- * Generic permission guard. Reads [ResourceCode, ActionCode] from route.data['permission'].
- * Redirects to the first accessible route on failure.
+ * Generic permission guard. Reads [ResourceCode, ActionCode] from route.data['permission'], or a list of such pairs
+ * from route.data['anyPermission'] when any one of them opens the page. Redirects to the first accessible route on failure.
  */
 export const permissionGuard: CanActivateFn = (route) => {
     const permissionsService = inject(PermissionsService);
     const router = inject(Router);
-    const [resource, action] = route.data['permission'] as [ResourceCode, ActionCode];
-    return permissionsService.can(resource, action) ? true : router.parseUrl(permissionsService.resolveDefaultRoute());
+    const permissions = (route.data['anyPermission'] ?? [route.data['permission']]) as [ResourceCode, ActionCode][];
+    return permissions.some(([resource, action]) => permissionsService.can(resource, action))
+        ? true
+        : router.parseUrl(permissionsService.resolveDefaultRoute());
 };

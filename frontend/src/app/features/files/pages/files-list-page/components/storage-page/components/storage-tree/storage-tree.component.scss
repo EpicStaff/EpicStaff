@@ -36,24 +36,6 @@ $name-available-width: max($name-min-width, calc(100cqi - #{$row-indent} - #{$ro
         color: var(--color-text-secondary);
     }
 
-    &__header-close {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: var(--control-height-sm);
-        height: var(--control-height-sm);
-        padding: 0;
-        background: transparent;
-        border: none;
-        cursor: pointer;
-        color: var(--color-text-secondary);
-        border-radius: var(--radius-sm);
-
-        &:is(:hover, :focus-visible) {
-            color: var(--color-text-primary);
-        }
-    }
-
     &__toolbar {
         display: flex;
         align-items: center;

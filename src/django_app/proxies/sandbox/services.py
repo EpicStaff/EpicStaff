@@ -27,8 +27,8 @@ from tables.models.graph_models import (
     PythonNode,
     WebhookTriggerNode,
 )
-from tables.models.python_models import PythonCodeTool
 from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
+from tools.models import PythonCodeTool
 
 from proxies.models import AbstractBinding
 from proxies.sandbox.clients import SandboxCustomLibraryClient, SandboxVenvClient

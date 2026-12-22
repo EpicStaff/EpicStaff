@@ -13,8 +13,8 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
     ButtonComponent,
+    DialogShellComponent,
     ErrorBannerComponent,
-    IconButtonComponent,
     Issue,
     IssuesPanelComponent,
 } from '@shared/components';
@@ -38,8 +38,8 @@ export interface RealtimeConfigDialogData {
     styleUrls: ['./realtime-config-dialog.component.scss'],
     imports: [
         ButtonComponent,
+        DialogShellComponent,
         ErrorBannerComponent,
-        IconButtonComponent,
         IssuesPanelComponent,
         EnterSubmitDirective,
         RealtimeConfigFormComponent,

@@ -2,34 +2,11 @@ from rbac.access.entity_permissions.registry import kind_for
 from rest_framework import serializers
 from tables.models.graph_models import Graph
 from tables.models.session_models import (
-    AgentSessionMessage,
     Session,
     SessionPrincipal,
     SessionTrigger,
-    TaskSessionMessage,
-    UserSessionMessage,
 )
 from tables.serializers.utils.reference_names import _rendered_objects, _shown_id
-
-
-class UserSessionMessageSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = UserSessionMessage
-
-        fields = "__all__"
-
-
-class TaskSessionMessageSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = TaskSessionMessage
-
-        fields = "__all__"
-
-
-class AgentSessionMessageSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = AgentSessionMessage
-        fields = "__all__"
 
 
 class SessionTriggerSerializer(serializers.ModelSerializer):

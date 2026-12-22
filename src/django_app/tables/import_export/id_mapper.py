@@ -46,8 +46,8 @@ class IDMapper:
         # Existing surfaces judged by `_holds_file_access_of` so far, and those refused.
         self._judged_surface_ids: set[int] = set()
         self._refused_surface_ids: set[int] = set()
-        # The file's entries an import left out because their feature is switched off
-        # (`preparation.leave_out_disabled_entities`), in file order.
+        # The file's entries an import left out, as unsupported or switched off, with
+        # their reason (`preparation.leave_out_skipped_entities`), in file order.
         self.skipped: list[dict] = []
 
     @classmethod

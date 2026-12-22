@@ -28,8 +28,6 @@ from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeTool
 from tables.services.converter_service import ConverterService, secret_names_prefetch
 from tables.services.machine_file_access.compiler import (
     CompiledFileAccess,
@@ -42,6 +40,7 @@ from tables.services.machine_file_access.flow_cap import capped_by_flow_files
 from tables.services.machine_file_access.flow_files import FlowFilesOfRun
 from tables.services.machine_file_access.rows import _rows_naming_files
 from tables.services.rag_lookup_service import RagLookupService
+from tools.models import McpTool, PythonCodeTool
 
 
 class _SurfaceResources(NamedTuple):

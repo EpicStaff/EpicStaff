@@ -40,7 +40,8 @@ import uuid
 class FakePythonCodeExecutorService:
     """In-process stand-in for RunPythonCodeService.
 
-    Mirrors the sandbox contract (`ExecuteCodeHandler.wrap_code`): kwargs are
+    Mirrors the sandbox contract (`wrap_code` in
+    src/sandbox_new/worker/infrastructure/execution/code_wrapper.py): kwargs are
     exposed as a DotDict, globals come from `global_kwargs`, the return value is
     JSON-encoded, and any exception becomes returncode 1 with stderr set. Lets
     the graph tests exercise real routing without a live redis + sandbox stack.

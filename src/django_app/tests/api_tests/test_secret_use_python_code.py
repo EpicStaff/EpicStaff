@@ -15,7 +15,7 @@ from rest_framework.test import APIClient
 from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
-from tables.models import PythonCode, PythonCodeTool
+from tables.models import PythonCode
 from tables.exceptions import FlowWithTriggerNodesRequiresUsePermissionError
 from tables.models import WebhookTrigger
 from tables.models.graph_models import (
@@ -29,6 +29,7 @@ from tables.services.copy_services import GraphCopyService
 from tables.services.secrets import secret_service
 from tests.entity_permission_fixtures import assert_use_denied
 from tests.rbac_cross_org_fixtures import acme  # noqa: F401  -- fixture
+from tools.models import PythonCodeTool
 
 CODE = 'def main(**kwargs):\n    return get_secret("PY_KEY")\n'
 OTHER_CODE = 'def main(**kwargs):\n    return get_secret("PY_KEY") + "!"\n'

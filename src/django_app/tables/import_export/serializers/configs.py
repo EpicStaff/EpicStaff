@@ -1,6 +1,7 @@
 import math
 
 from ai_models.models import (
+    DecisionConfig,
     EmbeddingConfig,
     EmbeddingModel,
     LLMConfig,
@@ -10,13 +11,11 @@ from ai_models.models.llm_models import (
     LLM_CONFIG_TIMEOUT_MAX_SECONDS,
     LLM_CONFIG_TIMEOUT_MIN_SECONDS,
 )
+from ai_models.serializers.model_serializers.decision_config_serializers import (
+    decision_config_value_errors,
+)
 from rest_framework import serializers
 
-from tables.models import SystemOneConfig
-from tables.serializers.model_serializers.llm_serializers import (
-    SYSTEM_ONE_FORBIDDEN_FIELDS,
-    system_one_model_error,
-)
 from tables.validators.extra_headers_validator import validate_extra_headers
 from tables.validators.token_price_validator import (
     validate_cache_prices_need_base_prices,
@@ -106,28 +105,23 @@ class EmbeddingConfigImportSerializer(BaseConfigImportSerializer):
         extra_kwargs = {"extra_headers": {"validators": [validate_extra_headers]}}
 
 
-class SystemOneConfigImportSerializer(serializers.ModelSerializer):
-    """Secrets never travel through import/export. An imported TypeSafe or OpenAI config
-    lands with no key; the destination org's admin must assign one after import."""
+class DecisionConfigImportSerializer(serializers.ModelSerializer):
+    """Secrets never travel through import/export. An imported config lands with no key;
+    the destination org's admin must assign one after import."""
 
-    model_name = serializers.CharField(max_length=64, required=False, allow_null=True)
+    model_name = serializers.CharField(max_length=255, required=False, allow_null=True)
 
     class Meta:
-        model = SystemOneConfig
+        model = DecisionConfig
         exclude = ["created_by", "created_at", "api_key_secret"]
 
     def validate(self, attrs):
-        # The database forbids the other provider's fields, and DRF does not run
+        # The database forbids the other option's fields, and DRF does not run
         # check constraints: reject them here so a crafted file is a 400, not a 500.
-        # Required fields are not checked: an imported config has no key.
-        errors = {
-            field: message
-            for field, message in SYSTEM_ONE_FORBIDDEN_FIELDS[attrs["provider"]].items()
-            if attrs.get(field) is not None
-        }
-        model_error = system_one_model_error(attrs["provider"], attrs.get("model_name"))
-        if model_error:
-            errors["model_name"] = model_error
+        # Required fields are not checked: the strategy may have cleared the model or the
+        # LLM link. Neither is an empty provider: it was cleared with every value it governs.
+        config = DecisionConfig(**attrs)
+        errors = decision_config_value_errors(config) if config.provider else {}
         if errors:
             raise serializers.ValidationError(errors)
         return attrs

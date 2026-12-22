@@ -20,6 +20,7 @@ from rbac.access.resolver import PermissionResolver
 from rbac.models.enums import Permission, ResourceType
 
 from tables.import_export.enums import EntityType
+from tables.models.label_models import Label
 
 ENTITY_RESOURCE_MAP: dict[EntityType, ResourceType] = {
     EntityType.AGENT: ResourceType.AGENTS,
@@ -37,7 +38,7 @@ ENTITY_RESOURCE_MAP: dict[EntityType, ResourceType] = {
     EntityType.OPENAI_REALTIME_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.ELEVENLABS_REALTIME_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.GEMINI_REALTIME_CONFIG: ResourceType.LLM_CONFIGS,
-    EntityType.SYSTEM_ONE_CONFIG: ResourceType.LLM_CONFIGS,
+    EntityType.DECISION_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.LLM_MODEL: ResourceType.LLM_CONFIGS,
     EntityType.EMBEDDING_MODEL: ResourceType.LLM_CONFIGS,
     EntityType.LLM_CONFIG_TAG: ResourceType.LLM_CONFIGS,
@@ -49,6 +50,26 @@ ENTITY_RESOURCE_MAP: dict[EntityType, ResourceType] = {
     EntityType.MCP_TOOL: ResourceType.TOOLS,
     EntityType.SOURCE_COLLECTION: ResourceType.KNOWLEDGE_SOURCES,
 }
+
+# A label is created under the permission of its own tree, like the label endpoints
+# (labels/, tool-labels/, agent-labels/, surface-labels/). A scope the importer reads
+# as a flow label (unknown or missing) falls back to the LABEL entry above.
+LABEL_SCOPE_RESOURCE_MAP: dict[str, ResourceType] = {
+    Label.Scope.FLOW: ResourceType.FLOWS,
+    Label.Scope.TOOL: ResourceType.TOOLS,
+    Label.Scope.AGENT: ResourceType.AGENTS,
+    Label.Scope.SURFACE: ResourceType.SURFACES,
+}
+
+
+def created_resource_type(entity_type: EntityType, entity_data: dict) -> ResourceType | None:
+    """The resource whose CREATE an import needs to create `entity_data` as `entity_type`."""
+    if entity_type == EntityType.LABEL:
+        return LABEL_SCOPE_RESOURCE_MAP.get(
+            entity_data.get("scope"), ENTITY_RESOURCE_MAP[EntityType.LABEL]
+        )
+    return ENTITY_RESOURCE_MAP.get(entity_type)
+
 
 # Dependencies a flow or tool export bundles only when the caller may export
 # their resource. Only resources with a grantable `export` bit can be listed.
@@ -86,7 +107,7 @@ EXPORT_EXEMPT_TYPES: frozenset[EntityType] = frozenset(
         EntityType.OPENAI_REALTIME_CONFIG,
         EntityType.ELEVENLABS_REALTIME_CONFIG,
         EntityType.GEMINI_REALTIME_CONFIG,
-        EntityType.SYSTEM_ONE_CONFIG,
+        EntityType.DECISION_CONFIG,
         EntityType.LLM_MODEL,
         EntityType.EMBEDDING_MODEL,
         EntityType.LLM_CONFIG_TAG,

@@ -43,9 +43,9 @@ import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from '../../.
 import { buildBulkSavePayload } from '../../../utils/save/payload';
 import { provideChangesTabDiff } from '../../missing-reference-note/missing-reference-note.testing';
 import { provideFlowFiles, toggleFlowFile } from '../shared/node-flow-files-field/node-flow-files-field.testing';
+import { CdtDecisionModelEntryComponent } from './cdt-decision-model-entry/cdt-decision-model-entry.component';
 import { CdtDecisionTreeBlockComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-block/cdt-decision-tree-block.component';
 import { CdtDecisionTreeDialogComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-dialog.component';
-import { CdtSystemOneEntryComponent } from './cdt-system-one-entry/cdt-system-one-entry.component';
 import {
     CdtEnableContinueRequest,
     CdtRuleIdentityEdit,
@@ -379,7 +379,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
         }
     );
 
-    it('sends a new System One entry as a System One entry with the config its card emits', () => {
+    it('sends a new decision model entry as a decision model entry with the config its card emits', () => {
         configurePanelTestBed();
         const flowService = TestBed.inject(FlowService);
         flowService.setFlow({ nodes: [tableNode()], connections: [], storageFilePermissions: [] });
@@ -390,20 +390,20 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
         fixture.detectChanges();
 
         [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.prompt-section-header button')]
-            .find((button) => button.textContent?.trim() === 'System One')!
+            .find((button) => button.textContent?.trim() === 'Decision model')!
             .click();
         fixture.detectChanges();
         (
-            fixture.debugElement.query(By.directive(CdtSystemOneEntryComponent))
-                .componentInstance as CdtSystemOneEntryComponent
-        ).promptChange.emit({ system_one_config: 7 });
+            fixture.debugElement.query(By.directive(CdtDecisionModelEntryComponent))
+                .componentInstance as CdtDecisionModelEntryComponent
+        ).promptChange.emit({ decision_config: 7 });
 
         expect(sentTableItem(panel.onSaveSilently()!)['prompt_configs']).toEqual([
             expect.objectContaining({
-                prompt_key: 'System One',
-                result_variable: 'system_one_1',
-                kind: 'system_one',
-                system_one_config: 7,
+                prompt_key: 'Decision model',
+                result_variable: 'decision_1',
+                kind: 'decision',
+                decision_config: 7,
                 questions: {},
                 llm_config: null,
             }),
@@ -698,16 +698,16 @@ describe('ClassificationDecisionTableNodePanelComponent — the pre-computation 
     });
 });
 
-describe('ClassificationDecisionTableNodePanelComponent — naming a new System One entry', () => {
-    const SYSTEM_ONE_ENTRY = {
+describe('ClassificationDecisionTableNodePanelComponent — naming a new decision model entry', () => {
+    const DECISION_ENTRY = {
         prompt_text: '',
         llm_config: null,
         output_schema: null,
         variable_mappings: {},
-        kind: 'system_one' as const,
+        kind: 'decision' as const,
     };
 
-    function addSystemOneEntry(
+    function addDecisionEntry(
         prompts: ClassificationDecisionTableNodeModel['data']['table']['prompts']
     ): ClassificationDecisionTableNodePanelComponent {
         configurePanelTestBed();
@@ -723,26 +723,26 @@ describe('ClassificationDecisionTableNodePanelComponent — naming a new System 
         fixture.componentInstance.activeTab.set('prompts');
         fixture.detectChanges();
         [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.prompt-section-header button')]
-            .find((button) => button.textContent?.trim() === 'System One')!
+            .find((button) => button.textContent?.trim() === 'Decision model')!
             .click();
         fixture.detectChanges();
         return fixture.componentInstance;
     }
 
     it('names a further entry after the first free number and keeps its result variable an identifier', () => {
-        const panel = addSystemOneEntry({
-            'System One': { ...SYSTEM_ONE_ENTRY, result_variable: 'system_one_1' },
-            'System One 3': { ...SYSTEM_ONE_ENTRY, result_variable: 'system_one_2' },
+        const panel = addDecisionEntry({
+            'Decision model': { ...DECISION_ENTRY, result_variable: 'decision_1' },
+            'Decision model 3': { ...DECISION_ENTRY, result_variable: 'decision_2' },
         });
 
-        expect(Object.keys(panel.prompts())).toEqual(['System One', 'System One 3', 'System One 2']);
-        expect(panel.prompts()['System One 2'].result_variable).toBe('system_one_3');
+        expect(Object.keys(panel.prompts())).toEqual(['Decision model', 'Decision model 3', 'Decision model 2']);
+        expect(panel.prompts()['Decision model 2'].result_variable).toBe('decision_3');
     });
 
     it('does not reuse a result variable that another entry already holds', () => {
-        const panel = addSystemOneEntry({ checker: { ...SYSTEM_ONE_ENTRY, result_variable: 'system_one_1' } });
+        const panel = addDecisionEntry({ checker: { ...DECISION_ENTRY, result_variable: 'decision_1' } });
 
-        expect(panel.prompts()['System One'].result_variable).toBe('system_one_2');
+        expect(panel.prompts()['Decision model'].result_variable).toBe('decision_2');
     });
 });
 

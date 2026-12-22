@@ -7,8 +7,7 @@ Use, and a holder of secrets:USE may change it.
 
 import pytest
 
-from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMModel
-from tables.models import SystemOneConfig
+from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMModel, DecisionConfig
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     Graph,
@@ -16,8 +15,7 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
@@ -27,6 +25,7 @@ from realtime.models import RealtimeChannel, TwilioChannel
 from tables.serializers.model_serializers import PythonCodeSerializer
 from tables.services.secrets import secret_service
 from tests.entity_permission_fixtures import assert_use_denied
+from tools.models import McpTool, PythonCodeTool
 
 
 @pytest.fixture
@@ -56,9 +55,9 @@ def gemini_config_pointing_at_secret_a(default_org, secret_a) -> GeminiRealtimeC
 
 
 @pytest.fixture
-def system_one_config_pointing_at_secret_a(default_org, secret_a) -> SystemOneConfig:
-    return SystemOneConfig.objects.create(
-        custom_name="fkuse-system-one-config",
+def decision_config_pointing_at_secret_a(default_org, secret_a) -> DecisionConfig:
+    return DecisionConfig.objects.create(
+        custom_name="fkuse-decision-model-config",
         provider="typesafe",
         model_name="jev-1.14.0",
         api_key_secret=secret_a,
@@ -110,7 +109,7 @@ GATED = [
     ("/api/embedding-configs/", "api_key_secret_id", "embedding_config_pointing_at_secret_a"),
     ("/api/elevenlabs-realtime-configs/", "api_key_secret_id", "elevenlabs_config_pointing_at_secret_a"),
     ("/api/gemini-realtime-configs/", "api_key_secret_id", "gemini_config_pointing_at_secret_a"),
-    ("/api/system-one-configs/", "api_key_secret_id", "system_one_config_pointing_at_secret_a"),
+    ("/api/decision-configs/", "api_key_secret_id", "decision_config_pointing_at_secret_a"),
     ("/api/mcp-tools/", "auth_secret_id", "mcp_tool_pointing_at_secret_a"),
     ("/api/openai-realtime-configs/", "api_key_secret_id", "openai_realtime_config_pointing_at_secret_a"),
     (

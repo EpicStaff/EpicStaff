@@ -22,6 +22,8 @@ attachments, and a storage python tool of such a node ran with every action on t
   on each of its rows inside the attachments, created when missing; without it the tool
   would lose actions. A surface folder broader than an attachment reached nothing and now
   reaches the attached part, as the flow caps it (over-grant, logged).
+- Every python tool counts as a storage tool: the tools' storage switch is gone, and each
+  runs with the files its node reaches (over-grant for a tool that had it off).
 - In an agent's voice chat a storage tool ran with every action on the chat's combined
   rows. Those files go, every flag allowed, into one new surface owned by the agent and
   made its default for voice chats only, so they reach that chat and nothing else.
@@ -406,11 +408,18 @@ _AGENT_NODE_MODELS = (
 
 
 def _storage_tool_ids(apps) -> set[int]:
-    return set(
-        apps.get_model("tables", "PythonCodeTool")
-        .objects.filter(use_storage=True)
-        .values_list("pk", flat=True)
-    )
+    """Every python tool: each runs with the files its node reaches.
+
+    The tools' storage switch is gone (`tables.0320_remove_pythoncodetool_use_storage`), and
+    the models may already have moved to the tools app (`tables.0327_move_tools_to_tools_app`)
+    at this point of the graph, so the model is looked up where it is. A tool that had the
+    switch off now counts too: an over-grant, never less.
+    """
+    try:
+        tool_model = apps.get_model("tables", "PythonCodeTool")
+    except LookupError:
+        tool_model = apps.get_model("tools", "PythonCodeTool")
+    return set(tool_model._base_manager.values_list("pk", flat=True))
 
 
 def _rows_by_owner(item_model, owner_field: str, owner_ids: Iterable[int]) -> dict[int, list[_Row]]:

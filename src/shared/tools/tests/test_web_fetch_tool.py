@@ -163,7 +163,7 @@ class TestWebFetchTool:
     def test_ssrf_guard_returns_failure_tuple_for_malformed_url(self):
         """`_ssrf_guard` must not raise on a URL httpx can't parse (e.g. an
         invalid port) -- it should fail closed with the standard (False, msg)
-        tuple, same defensive pattern as notification_tool's `_ssrf_guard`."""
+        tuple."""
         ok, err = web_fetch_module._ssrf_guard("http://example.com:abc/")
 
         assert ok is False

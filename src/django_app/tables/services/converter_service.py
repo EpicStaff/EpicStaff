@@ -1,18 +1,20 @@
 from typing import Any, NamedTuple
 
 from agents.validators.surface_validator import agent_tool_name
-from ai_models.models import EmbeddingConfig, LLMConfig
+from ai_models.models import DecisionConfig, EmbeddingConfig, LLMConfig
 from ai_models.services.config_parameters import (
     embedding_config_parameters,
     llm_config_parameters,
 )
 from ai_models.services.connection_arguments import (
+    decision_config_connection,
     embedding_config_connection,
     embedding_config_main_secret_argument,
     llm_config_connection,
     llm_config_main_secret_argument,
     provider_main_secret_argument,
 )
+from ai_models.services.decision_config_review import DecisionConfigReviewService
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from django.db.models import Model, Prefetch
 from loguru import logger
@@ -52,15 +54,15 @@ from src.shared.models import (
     WebhookTriggerNodeData,
     variables_to_args_schema,
 )
+from src.shared.models.decision_models import DECISION_PROMPT_KIND, DecisionConfigData
 from src.shared.models.storage_scope import StorageAccessEntry
-from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SystemOneConfigData
 from storage_credentials.resource_names import org_storage_prefix
 from tables.exceptions import (
     ConfigNeedsReviewError,
     ConfigProviderMissingError,
     ModelNotAllowedError,
 )
-from tables.models import PythonCode, PythonCodeTool, Secret
+from tables.models import PythonCode, Secret
 from tables.models.graph_models import (
     AudioTranscriptionNode,
     ClassificationDecisionTableNode,
@@ -79,9 +81,6 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.llm_models import SystemOneConfig
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeToolConfig, tool_user_input_defaults
 from tables.models.webhook_models import (
     WebhookTrigger,
     WebhookTriggerAuth,
@@ -107,6 +106,8 @@ from tables.services.secrets import (
 from tables.services.secrets.declaration_validator import binned_secret_names
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
 from tables.services.webhook_allowed_senders import published_allowed_senders
+from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
+from tools.models.python_code_tool_models import tool_user_input_defaults
 from utils.graph_utils import (
     SINGLE_LOOKUP_RESOLVER,
     NodeNameResolver,
@@ -372,9 +373,9 @@ class ConverterService(metaclass=SingletonMeta):
     ) -> PythonCodeToolData:
         """Convert a python tool into its run payload, as `connection` configures it.
 
-        A tool that uses storage runs with `storage_access`, the file access of the
-        machine it runs in, and with the session's own folder; without `storage_access`
-        it gets no files. A tool that does not use storage gets nothing either way.
+        A tool runs with `storage_access`, the file access of the machine it runs in, and
+        with the session's own folder, when that access allows an action on some path;
+        otherwise, or without `storage_access`, it gets no files.
 
         The connection's settings override the tool's user-set defaults. Their secret
         markers stay in the code's globals as written, and each marker's secret name
@@ -382,11 +383,9 @@ class ConverterService(metaclass=SingletonMeta):
         secrets travel and the tool reads it through `resolve_setting`. An empty name
         or description falls back to the tool's own.
         """
-        storage_access_key, storage_allowed_paths = _tool_storage_scope(
-            python_code_tool, storage_access, session_id
-        )
+        storage_access_key, storage_allowed_paths = _tool_storage_scope(storage_access, session_id)
         storage_org_prefix = None
-        if python_code_tool.use_storage:
+        if storage_allowed_paths:
             if storage_org_prefix_override is not None:
                 storage_org_prefix = storage_org_prefix_override
             elif graph_id is not None:
@@ -400,7 +399,7 @@ class ConverterService(metaclass=SingletonMeta):
         user_defaults = tool_user_input_defaults(variables)
         python_code_data = self.convert_python_code_to_pydantic(
             python_code_tool.python_code,
-            use_storage=python_code_tool.use_storage,
+            use_storage=bool(storage_allowed_paths),
             storage_allowed_paths=storage_allowed_paths,
             storage_org_prefix=storage_org_prefix,
             session_id=session_id,
@@ -451,11 +450,9 @@ class ConverterService(metaclass=SingletonMeta):
             "Error reading python tool configuration. How did you even pass validation?"
         )
 
-        storage_access_key, storage_allowed_paths = _tool_storage_scope(
-            python_code_tool, storage_access, session_id
-        )
+        storage_access_key, storage_allowed_paths = _tool_storage_scope(storage_access, session_id)
         storage_org_prefix = None
-        if python_code_tool.use_storage and graph_id is not None:
+        if storage_allowed_paths and graph_id is not None:
             storage_org_prefix = self._resolve_org_prefix_for_graph(graph_id)
 
         org_id = None
@@ -470,7 +467,7 @@ class ConverterService(metaclass=SingletonMeta):
         python_code.global_kwargs = global_kwargs
         python_code_data = self.convert_python_code_to_pydantic(
             python_code_tool.python_code,
-            use_storage=python_code_tool.use_storage,
+            use_storage=bool(storage_allowed_paths),
             storage_allowed_paths=storage_allowed_paths,
             storage_org_prefix=storage_org_prefix,
             session_id=session_id,
@@ -587,15 +584,34 @@ class ConverterService(metaclass=SingletonMeta):
 
         return fallback_llm, None
 
-    def convert_system_one_config_to_pydantic(self, config: SystemOneConfig) -> SystemOneConfigData:
-        """Convert a System One config into the payload sent to crew.
+    def convert_decision_config_to_pydantic(
+        self, config: DecisionConfig, review: DecisionConfigReviewService
+    ) -> DecisionConfigData:
+        """Convert a decision model config into the payload sent to crew.
 
         `api_key` stays empty here: SecretResolver fills it from `api_key_secret_id`.
+        Issues no query of its own when the caller selected `api_key_secret`; a linked LLM
+        config is converted, and refused, as on an agent.
+
+        Args:
+            review: Shared by the entries of a run, so it reads the organization's limit once.
+
+        Raises:
+            ModelNotAllowedError: The organization does not allow the model, the LLM option
+                or the linked LLM config's model.
+            ConfigNeedsReviewError: The config lacks something it needs to run, or the
+                linked LLM config has a setting its model does not accept.
+            ConfigProviderMissingError: The linked LLM config's provider was deleted.
         """
-        return SystemOneConfigData(
+        # Security control: crew does not check the base URL, and LiteLLM signs a request
+        # to an AWS address with the server's own credentials. Must run before the payload
+        # is built.
+        review.assert_can_run(config)
+        return DecisionConfigData(
             id=config.id,
             provider=config.provider,
             model_name=config.model_name,
+            connection=decision_config_connection(config),
             api_key_secret_id=config.api_key_secret_id,
             llm_data=(
                 self.convert_llm_config_to_pydantic(config.llm_config)
@@ -768,6 +784,7 @@ class ConverterService(metaclass=SingletonMeta):
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
         flow_files: FlowFilesOfRun | None = None,
         default_model_resolver: OrgDefaultModelResolver,
+        decision_config_review: DecisionConfigReviewService | None = None,
     ):
         """Convert a Classification Decision Table node into its crew payload.
 
@@ -777,7 +794,11 @@ class ConverterService(metaclass=SingletonMeta):
         `default_model_resolver`. A prompt left without an LLM fails in crew as before.
         The pre and post code each run with the rows of Flow files their own slot picks;
         `flow_files` is the run's read of them, read for this node alone when omitted.
+
+        A decision model entry whose config cannot run refuses the conversion. Pass one
+        `decision_config_review` for all nodes of a run, so the organization's limit is read once.
         """
+        decision_config_review = decision_config_review or DecisionConfigReviewService()
         condition_groups = [
             ClassificationConditionGroupData(
                 group_name=cg.group_name,
@@ -798,9 +819,9 @@ class ConverterService(metaclass=SingletonMeta):
         default_llm_config = node.resolve_llm_config(default_model_resolver, org_id=org_id)
 
         for pc in node.prompt_configs.all():
-            if pc.kind == SYSTEM_ONE_PROMPT_KIND:
+            if pc.kind == DECISION_PROMPT_KIND:
                 prompts_dict[pc.prompt_key] = PromptConfigData(
-                    kind=SYSTEM_ONE_PROMPT_KIND,
+                    kind=DECISION_PROMPT_KIND,
                     prompt_text="",
                     llm_id=None,
                     llm_data=None,
@@ -808,9 +829,11 @@ class ConverterService(metaclass=SingletonMeta):
                     variable_mappings=pc.variable_mappings or {},
                     questions=pc.questions or {},
                     input_map=pc.input_map or {},
-                    system_one_config=(
-                        self.convert_system_one_config_to_pydantic(pc.system_one_config)
-                        if pc.system_one_config
+                    decision_config=(
+                        self.convert_decision_config_to_pydantic(
+                            pc.decision_config, decision_config_review
+                        )
+                        if pc.decision_config
                         else None
                     ),
                 )
@@ -1147,15 +1170,13 @@ def _allowed_paths(access: CompiledFileAccess, own_paths: list[str]) -> list[str
 
 
 def _tool_storage_scope(
-    python_code_tool: PythonCodeTool,
-    storage_access: CompiledFileAccess | None,
-    session_id: int | None,
+    storage_access: CompiledFileAccess | None, session_id: int | None
 ) -> tuple[str | None, list[str] | None]:
     """The `(storage_access_key, storage_allowed_paths)` of a tool in its machine.
 
-    `use_storage` stays the gate: a tool without it gets no files, whatever its machine
-    may reach.
+    A tool has storage exactly when its machine's file access allows an action on some
+    path; the session's own folder alone never gives it storage.
     """
-    if not python_code_tool.use_storage or storage_access is None:
+    if storage_access is None or not any(entry.allowed_actions for entry in storage_access.entries):
         return None, None
     return storage_access.key, _allowed_paths(storage_access, _own_paths(session_id, None))

@@ -52,7 +52,7 @@ class RoleAgentEntityPermission(RoleEntityPermissionBase):
 class RolePythonToolEntityPermission(RoleEntityPermissionBase):
     soft_delete_kept_link_fields = ("python_code_tool",)
     python_code_tool = models.ForeignKey(
-        "tables.PythonCodeTool", on_delete=models.CASCADE, related_name="role_entity_permissions"
+        "tools.PythonCodeTool", on_delete=models.CASCADE, related_name="role_entity_permissions"
     )
 
     class Meta:
@@ -68,7 +68,7 @@ class RolePythonToolEntityPermission(RoleEntityPermissionBase):
 class RoleMcpToolEntityPermission(RoleEntityPermissionBase):
     soft_delete_kept_link_fields = ("mcp_tool",)
     mcp_tool = models.ForeignKey(
-        "tables.McpTool", on_delete=models.CASCADE, related_name="role_entity_permissions"
+        "tools.McpTool", on_delete=models.CASCADE, related_name="role_entity_permissions"
     )
 
     class Meta:

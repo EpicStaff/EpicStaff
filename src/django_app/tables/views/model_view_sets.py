@@ -5,10 +5,9 @@ from dataclasses import asdict
 
 from agents.serializers.surface_serializers import SurfaceReadSerializer
 from agents.services.node_surface_service import NodeSurfaceService
-from agents.services.tool_connection_impact_service import ToolConnectionImpactService
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import NOT_PROVIDED, Count, Exists, F, Model, OuterRef, Prefetch, Q, Value
+from django.db.models import Count, F, Model, Prefetch, Q
 from django.db.models.functions import Lower
 from django.utils import timezone
 from django_filters import rest_framework as filters
@@ -45,11 +44,11 @@ from rbac.authorship import (
     record_last_edit,
     resolve_author,
 )
+from rbac.exceptions import BuiltInLabelImmutableError
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.entity_permission_mixins import EntityPermissionQuerysetMixin
 from rbac.scoping.mixins import (
     OrgScopedChildViewSetMixin,
-    OrgScopedHybridViewSetMixin,
     OrgScopedViewSetMixin,
 )
 from rest_framework import (
@@ -74,16 +73,12 @@ from tables.constants.decision_table_constants import (
     CONDITION_INPUT_FIELDS,
 )
 from tables.exceptions import (
-    BuiltInToolCopyRequiresVenvCreateError,
     ClassificationDecisionTableNodeNotFoundError,
     GraphNotFoundError,
-    ToolUpdateBreaksConnectionsError,
 )
 from tables.filters import (
     KeyValueTableEntryOrderingFilter,
     LabelFilterBackend,
-    McpToolFilter,
-    PythonCodeToolFilter,
     WebhookTriggerFilter,
     _FlowContentFilterBackend,
     _item_id_filter,
@@ -114,7 +109,6 @@ from tables.models import (
     KeyValueTable,
     KeyValueTableEntry,
     PythonCodeResult,
-    PythonCodeTool,
     PythonNode,
     Secret,
     Session,
@@ -128,7 +122,6 @@ from tables.models.audit_filter_preset_models import (
     AuditFilterPreset,
     AuditPresetDomain,
 )
-from tables.models.favorite_models import McpToolFavorite, PythonCodeToolFavorite
 from tables.models.flow_filter_preset_models import FlowFilterPreset
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
@@ -145,11 +138,8 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.label_models import Label
-from tables.models.llm_models import SystemOneConfig
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeToolConfig, linked_secrets_prefetch
-from tables.models.tool_filter_preset_models import ToolFilterPreset
+from tables.models.label_models import MAX_LABEL_DEPTH, Label
+from tables.models.python_models import linked_secrets_prefetch
 from tables.models.webhook_models import (
     WebhookTrigger,
 )
@@ -183,10 +173,7 @@ from tables.serializers.model_serializers import (
     KnowledgeNodeReadSerializer,
     KnowledgeNodeWriteSerializer,
     LabelSerializer,
-    McpToolSerializer,
     PythonCodeResultSerializer,
-    PythonCodeToolConfigSerializer,
-    PythonCodeToolSerializer,
     PythonNodeSerializer,
     ScheduleTriggerNodeSerializer,
     SecretSerializer,
@@ -197,7 +184,6 @@ from tables.serializers.model_serializers import (
     TelegramTriggerNodeReadSerializer,
     TelegramTriggerNodeSerializer,
     TelegramWebhookInfoSerializer,
-    ToolFilterPresetSerializer,
     WebhookTriggerFlowsSerializer,
     WebhookTriggerNodeReadSerializer,
     WebhookTriggerNodeSerializer,
@@ -208,12 +194,8 @@ from tables.serializers.model_serializers.key_value_serializers import (
     KeyValueTableEntrySerializer,
     KeyValueTableSerializer,
 )
-from tables.serializers.model_serializers.llm_serializers import SystemOneConfigSerializer
 from tables.serializers.model_serializers.node_serializers.node_file_access_lock_serializers import (
     judged_by_the_node_lock,
-)
-from tables.serializers.model_serializers.python_serializers import (
-    _CODE_EDIT_LOCK_CONTEXT_KEY,
 )
 from tables.serializers.serializers import (
     GraphNodesPartialExportSerializer,
@@ -222,25 +204,20 @@ from tables.serializers.serializers import (
 from tables.serializers.transfer_job_serializers import (
     ClassificationDecisionTableExportJobCreateSerializer,
     ExportJobCreatedSerializer,
-    ExportJobCreateSerializer,
     KnowledgeExportJobCreateSerializer,
 )
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
 from tables.services.cdt_explain.service import CdtExplainService
-from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.classification_decision_table_node_service import (
     ClassificationDecisionTableNodeService,
 )
 from tables.services.copy_services import (
     AuditFilterPresetCopyService,
     GraphCopyService,
-    McpToolCopyService,
-    PythonCodeToolCopyService,
 )
 from tables.services.delete_services import (
     GraphDeleteService,
     GraphVersionDeleteService,
-    SystemOneConfigDeleteService,
 )
 from tables.services.graph_bulk_save_service import GraphBulkSaveService
 from tables.services.graph_bulk_save_service.registry import TRIGGER_NODE_LIST_KEYS
@@ -249,34 +226,21 @@ from tables.services.import_export_service import (
     opened_sync_import,
 )
 from tables.services.key_value_table_service import KeyValueTableService
-from tables.services.machine_file_access.ceiling import (
-    MachineFileAccessCeiling,
-    _ceiling_for_request,
-)
 from tables.services.machine_file_access.flow_file_access_summary import FlowFileAccessSummary
-from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
-from tables.services.machine_file_access.tool_lock import PythonToolCodeLock
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
 from tables.services.secrets import secret_service, secret_usage_service
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_use_checks import (
     check_agent_node_write,
-    check_mcp_tool_write,
-    check_python_code_tool_config_write,
-    check_python_code_tool_write,
     check_python_node_write,
-    check_system_one_config_write,
     check_task_node_write,
     check_telegram_trigger_node_write,
     check_webhook_trigger_node_write,
     check_webhook_trigger_write,
 )
+from tables.services.session_manager_service import SessionManagerService
 from tables.services.telegram_trigger_service import TelegramTriggerService
-from tables.services.tools_usage_service import (
-    get_mcp_tool_usage_detail,
-    get_python_code_tool_usage_detail,
-)
 from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 from tables.services.webhook_trigger_service import WebhookTriggerService
@@ -289,7 +253,6 @@ from tables.swagger_schemas.audit_filter_preset_schemas import (
 from tables.swagger_schemas.bulk_delete_schemas import (
     GRAPH_BULK_DELETE_POST,
     GRAPH_VERSION_BULK_DELETE_POST,
-    SYSTEM_ONE_CONFIG_BULK_DELETE_POST,
 )
 from tables.swagger_schemas.common_schemas import (
     FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
@@ -308,25 +271,6 @@ from tables.swagger_schemas.knowledge_schemas.graph_bulk_save_schemas import (
 )
 from tables.swagger_schemas.partial_import_schemas import PARTIAL_IMPORT_SWAGGER
 from tables.swagger_schemas.secret_schemas import SECRET_USAGE_GET, SECRET_VALUE_PUT
-from tables.swagger_schemas.tools_schemas import (
-    MCP_TOOL_BULK_DELETE_POST,
-    MCP_TOOL_COPY_POST,
-    MCP_TOOL_FAVORITE_DELETE,
-    MCP_TOOL_FAVORITE_POST,
-    MCP_TOOL_IMPORT_POST,
-    PYTHON_CODE_TOOL_BULK_DELETE_POST,
-    PYTHON_CODE_TOOL_COPY_POST,
-    PYTHON_CODE_TOOL_FAVORITE_DELETE,
-    PYTHON_CODE_TOOL_FAVORITE_POST,
-    PYTHON_CODE_TOOL_IMPORT_POST,
-    TOOL_ORDERING_PARAMETER,
-)
-from tables.swagger_schemas.tools_usage_schemas import (
-    MCP_TOOL_USAGE_DETAIL_GET,
-    MCP_TOOL_USAGE_POST,
-    PYTHON_CODE_TOOL_USAGE_DETAIL_GET,
-    PYTHON_CODE_TOOL_USAGE_POST,
-)
 from tables.swagger_schemas.webhook_schemas import (
     SCHEDULE_TRIGGER_NODE_WRITE,
     TELEGRAM_TRIGGER_NODE_REGISTER_WEBHOOK_POST,
@@ -350,9 +294,7 @@ from tables.views.mixins import (
     ExportJobActionMixin,
     FlowNodeSaveLockViewSetMixin,
     InspectActionMixin,
-    ToolUsageActionsMixin,
     TriggerNodeUsePermissionMixin,
-    _ItemBulkDeleteToRecycleBinMixin,
 )
 from tables.views.recycle_bin_mixins import (
     RECYCLE_BIN_ACTION_MAP,
@@ -373,39 +315,6 @@ redis_service = RedisService()
 
 # The rows of its flow's Flow files a node picks, as its serializer and its content hash read them.
 _FLOW_FILE_PICKS = "graph_storage_file_permissions"
-
-
-@extend_schema_view(bulk_delete=extend_schema(**SYSTEM_ONE_CONFIG_BULK_DELETE_POST))
-class SystemOneConfigReadWriteViewSet(
-    SecretUseCheckedViewSetMixin, OrgScopedViewSetMixin, BulkDeleteActionMixin, ModelViewSet
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.LLM_CONFIGS
-    rbac_action_map = {**DEFAULT_ACTION_MAP, "bulk_delete": Permission.DELETE}
-    delete_service_class = SystemOneConfigDeleteService
-    secret_use_check = check_system_one_config_write
-    queryset = SystemOneConfig.objects.select_related(
-        "api_key_secret", "llm_config"
-    ).prefetch_related(*authorship_prefetches())
-    serializer_class = SystemOneConfigSerializer
-
-    @transaction.atomic
-    def perform_update(self, serializer):
-        """Save the config, unless the save changes where it sends content and the caller may not.
-
-        Raises:
-            MachineFileAccessDeniedError: The save changes a field the run takes and the
-                caller lacks a file action of a decision table that runs on the config.
-        """
-        # The lock judges the config as this save finds it.
-        lock_org_checked_saves(serializer.instance.org_id)
-        serializer.instance.refresh_from_db(
-            from_queryset=SystemOneConfig.objects.select_for_update(no_key=True, of=("self",))
-        )
-        NodeRunInputLock(_ceiling_for_request(self.request)).assert_may_change_system_one_config(
-            serializer.instance, serializer.validated_data
-        )
-        super().perform_update(serializer)
 
 
 class ContentHashPreconditionMixin:
@@ -448,235 +357,6 @@ class _FlowContentViewSetMixin(EntityPermissionQuerysetMixin):
         parent.allow_null = False
         for refusal in ("does_not_exist", "null"):
             parent.error_messages[refusal] = "graph cannot be changed"
-
-
-@extend_schema_view(
-    copy=extend_schema(**PYTHON_CODE_TOOL_COPY_POST),
-    list=extend_schema(parameters=[TOOL_ORDERING_PARAMETER]),
-    export_jobs=extend_schema(request=ExportJobCreateSerializer),
-)
-class PythonCodeToolViewSet(
-    SecretUseCheckedViewSetMixin,
-    EntityPermissionQuerysetMixin,
-    OrgScopedHybridViewSetMixin,
-    CopyActionMixin,
-    ExportJobActionMixin,
-    InspectActionMixin,
-    ToolUsageActionsMixin,
-    _ItemBulkDeleteToRecycleBinMixin,
-    RecycleBinActionsMixin,
-    viewsets.ModelViewSet,
-):
-    """
-    A viewset for viewing and editing PythonCodeTool instances.
-    Built-in tools are global; custom tools are org-owned.
-    Prevents modifications or deletions of built-in tools.
-
-    Each tool is checked per item. A built-in tool takes no rule of any role: it is
-    seen through the role's Default Actions for tools, and the protection above
-    keeps it unchanged whatever those hold.
-    """
-
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.TOOLS
-    entity_permission_kind = "python_tool"
-    rbac_action_map = {
-        **DEFAULT_ACTION_MAP,
-        **RECYCLE_BIN_ACTION_MAP,
-        "copy": Permission.CREATE,
-        "bulk_delete": Permission.DELETE,
-        "usage": Permission.READ,
-        "usage_detail": Permission.READ,
-        "favorite": Permission.READ,
-        "export_jobs": Permission.EXPORT,
-        "import_entity": Permission.CREATE,
-        "inspect_import": Permission.CREATE,
-    }
-    recycle_bin_resource_key = RecycleBinSource.PYTHON_TOOL
-    global_visibility_q = Q(built_in=True)
-    custom_create_values = {"built_in": False}
-    export_job_definition = export_definition(TransferJob.MainEntity.PYTHON_CODE_TOOL)
-
-    copy_service_class = PythonCodeToolCopyService
-    copy_serializer_class = PythonCodeToolSerializer
-
-    queryset = (
-        PythonCodeTool.objects.all()
-        .select_related("python_code")
-        .prefetch_related(
-            "labels", linked_secrets_prefetch("python_code"), *authorship_prefetches()
-        )
-    )
-    serializer_class = PythonCodeToolSerializer
-    secret_use_check = check_python_code_tool_write
-    filter_backends = [DjangoFilterBackend]
-    filterset_class = PythonCodeToolFilter
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.import_export_service = ViewSetImportExportService(EntityType.PYTHON_CODE_TOOL)
-
-    @transaction.atomic
-    def perform_update(self, serializer):
-        """Save the tool, unless the caller may not change what it runs or new variables
-        break connections the caller didn't confirm.
-
-        Only the active org's connections are checked and listed: a connection in
-        another org is never named to the caller. A built-in tool never gets here with
-        new variables, because `PythonCodeToolSerializer.validate` refuses that first.
-
-        Raises:
-            MachineFileAccessDeniedError: The save changes what the tool runs with files
-                and the caller lacks a file action of a machine it is allowed in.
-            ToolUpdateBreaksConnectionsError: The new variables make a setting required
-                that some allowed connections in the active org don't set, and the
-                request lacks `?confirm_broken_connections=true`.
-        """
-        # The checks below and the secret Use check must judge the tool as this save
-        # finds it: an instance read before another save of it committed would let this
-        # save pass on, or write back, what that save changed (its `use_storage` for one).
-        lock_org_checked_saves(serializer.instance.org_id)
-        serializer.instance.refresh_from_db(
-            from_queryset=PythonCodeTool.all_objects.select_for_update(of=("self",))
-        )
-        self._code_lock().assert_may_change_tool_code(
-            serializer.instance, serializer.validated_data
-        )
-        confirmed = self.request.query_params.get("confirm_broken_connections", "").lower()
-        if "variables" in serializer.validated_data and confirmed != "true":
-            broken, has_hidden_broken_connections = (
-                ToolConnectionImpactService.find_broken_connections(
-                    serializer.instance,
-                    serializer.validated_data["variables"],
-                    org_id=self.get_active_org_id(),
-                    _resolver=self.get_entity_permission_resolver(),
-                )
-            )
-            if broken or has_hidden_broken_connections:
-                raise ToolUpdateBreaksConnectionsError(broken, has_hidden_broken_connections)
-        super().perform_update(serializer)
-
-    def get_serializer_context(self):
-        context = super().get_serializer_context()
-        # Only a response about one tool tells why its code, name, description or variables
-        # are locked: a list would read
-        # the reach of every tool on the page.
-        if self.action in ("retrieve", "update", "partial_update"):
-            context[_CODE_EDIT_LOCK_CONTEXT_KEY] = self._code_lock()
-        return context
-
-    def _code_lock(self) -> PythonToolCodeLock:
-        return PythonToolCodeLock(MachineFileAccessCeiling(self.get_entity_permission_resolver()))
-
-    def get_queryset(self):
-        # Only a user has favorites; any other caller (a plugin service account,
-        # the system API key) sees none rather than a filter on a non-user.
-        author = resolve_author(self.request.user)
-        is_favorite = (
-            Exists(PythonCodeToolFavorite.objects.filter(user=author, tool=OuterRef("pk")))
-            if author is not None
-            else Value(False)
-        )
-        queryset = super().get_queryset().annotate(is_favorite=is_favorite)
-        ordering = ["-id"]
-        if self.request.query_params.get("ordering") == "favorite":
-            ordering = ["-is_favorite", "-id"]
-        return queryset.order_by(*ordering)
-
-    def get_permissions(self):
-        permissions = super().get_permissions()
-        # A favorite belongs to a person.
-        if self.action == "favorite":
-            return [*permissions, DenyPluginCredential()]
-        return permissions
-
-    def check_copy_allowed(self, request, instance) -> None:
-        # A copy of a built-in tool with libraries gets a venv with them in this org.
-        if instance.built_in and instance.libraries:
-            effective_permissions = PermissionResolver().resolve(
-                user=request.user, org_id=self.get_active_org_id()
-            )
-            if not effective_permissions.can(ResourceType.VENVS, Permission.CREATE):
-                raise BuiltInToolCopyRequiresVenvCreateError()
-
-    @extend_schema(methods=["POST"], **PYTHON_CODE_TOOL_FAVORITE_POST)
-    @extend_schema(methods=["DELETE"], **PYTHON_CODE_TOOL_FAVORITE_DELETE)
-    @action(detail=True, methods=["post", "delete"], url_path="favorite")
-    def favorite(self, request, pk=None):
-        tool = self.get_object()
-        if request.method == "POST":
-            PythonCodeToolFavorite.objects.get_or_create(user=request.user, tool=tool)
-        else:
-            PythonCodeToolFavorite.objects.filter(user=request.user, tool=tool).delete()
-        return Response(status=status.HTTP_200_OK)
-
-    @extend_schema(**PYTHON_CODE_TOOL_BULK_DELETE_POST)
-    @action(detail=False, methods=["post"], url_path="bulk-delete")
-    def bulk_delete(self, request):
-        # Built-in tools are silently excluded, never rejected: they belong to no organization.
-        return self._bulk_delete_to_recycle_bin(request)
-
-    @extend_schema(**PYTHON_CODE_TOOL_USAGE_POST)
-    @action(detail=False, methods=["post"], url_path="usage")
-    @reads_only
-    def usage(self, request):
-        return self._usage_response(request, PythonCodeTool)
-
-    @extend_schema(**PYTHON_CODE_TOOL_USAGE_DETAIL_GET)
-    @action(detail=True, methods=["get"], url_path="usage-detail")
-    def usage_detail(self, request, pk=None):
-        return self._usage_detail_response(pk, get_python_code_tool_usage_detail, "PythonCodeTool")
-
-    @extend_schema(**PYTHON_CODE_TOOL_IMPORT_POST)
-    @action(detail=False, methods=["post"], url_path="import")
-    def import_entity(self, request):
-        file_serializer = ImportRequestSerializer(data=request.data)
-        file_serializer.is_valid(raise_exception=True)
-        vd = file_serializer.validated_data
-        data = self.import_export_service.import_entity(
-            vd["file"],
-            user=request.user,
-            settings=ImportSettings(import_labels=vd["import_labels"]),
-            org_id=self.get_active_org_id(),
-        )
-        return Response(data, status=status.HTTP_200_OK)
-
-
-class _PythonCodeToolConfigFilter(filters.FilterSet):
-    tool = _item_id_filter("tool_id")
-
-    class Meta:
-        model = PythonCodeToolConfig
-        fields = ["tool", "name"]
-
-
-class PythonCodeToolConfigViewSet(
-    SecretUseCheckedViewSetMixin,
-    EntityPermissionQuerysetMixin,
-    OrgScopedViewSetMixin,
-    viewsets.ModelViewSet,
-):
-    """A configuration of a python tool follows its tool: reading needs View on it, any write Edit.
-
-    A configuration belongs to an organization while its tool may be a shared built-in
-    one, so the rows are scoped by their own organization and only the permissions
-    follow the tool. A configuration created under a tool, or moved to one, needs Edit
-    on that tool.
-    """
-
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.TOOLS
-    # Not about flows only: any write to a row that belongs to an item needs Edit on it.
-    rbac_action_map = CONTENT_FOLLOWS_ROOT_ACTION_MAP
-    entity_permission_kind = "python_tool"
-    entity_permission_root_path = "tool"
-    queryset = PythonCodeToolConfig.objects.select_related("tool").prefetch_related(
-        *authorship_prefetches(last_edit=False)
-    )
-    serializer_class = PythonCodeToolConfigSerializer
-    secret_use_check = check_python_code_tool_config_write
-    filter_backends = [DjangoFilterBackend]
-    filterset_class = _PythonCodeToolConfigFilter
 
 
 class PythonCodeResultReadViewSet(
@@ -733,6 +413,7 @@ class GraphViewSet(
         "bulk_delete": Permission.DELETE,
         "subflow_usage": Permission.READ,
         "storage_access_summary": Permission.READ,
+        "run_check": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.FLOW
     copy_service_class = GraphCopyService
@@ -910,7 +591,9 @@ class GraphViewSet(
     @extend_schema(
         request={"multipart/form-data": ImportRequestSerializer},
         responses={
-            200: OpenApiResponse(description="Import summary with created/skipped entity counts"),
+            200: OpenApiResponse(
+                description="Import summary by entity type, plus `skipped`: the file's entries left out"
+            ),
             403: FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
         },
     )
@@ -966,6 +649,7 @@ class GraphViewSet(
             {
                 "content": result.content,
                 "summary": result.id_mapper.get_detailed_summary(entity_registry),
+                "skipped": result.id_mapper.skipped,
             },
             status=status.HTTP_200_OK,
         )
@@ -1017,6 +701,11 @@ class GraphViewSet(
             GraphSerializer(refreshed, context=self.get_serializer_context()).data,
             status=status.HTTP_200_OK,
         )
+
+    @action(detail=True, methods=["get"], url_path="run-check")
+    def run_check(self, request, pk=None):
+        """Why a run of this flow would be refused now; null when it would start."""
+        return Response({"run_refusal": SessionManagerService().run_refusal(self.get_object())})
 
     @action(detail=True, methods=["get"], url_path="subflow-usage")
     def subflow_usage(self, request, pk=None):
@@ -2005,165 +1694,6 @@ class ClassificationDecisionTableNodeModelViewSet(
         )
 
 
-@extend_schema_view(
-    copy=extend_schema(**MCP_TOOL_COPY_POST),
-    list=extend_schema(parameters=[TOOL_ORDERING_PARAMETER]),
-    export_jobs=extend_schema(request=ExportJobCreateSerializer),
-)
-class McpToolViewSet(
-    SecretUseCheckedViewSetMixin,
-    EntityPermissionQuerysetMixin,
-    OrgScopedViewSetMixin,
-    CopyActionMixin,
-    ExportJobActionMixin,
-    InspectActionMixin,
-    ToolUsageActionsMixin,
-    _ItemBulkDeleteToRecycleBinMixin,
-    RecycleBinActionsMixin,
-    viewsets.ModelViewSet,
-):
-    permission_classes = [IsAuthenticated, HasOrgPermission]
-    rbac_resource_type = ResourceType.TOOLS
-    entity_permission_kind = "mcp_tool"
-    recycle_bin_resource_key = RecycleBinSource.MCP_TOOL
-    rbac_action_map = {
-        **DEFAULT_ACTION_MAP,
-        **RECYCLE_BIN_ACTION_MAP,
-        "copy": Permission.CREATE,
-        "bulk_delete": Permission.DELETE,
-        "usage": Permission.READ,
-        "usage_detail": Permission.READ,
-        "favorite": Permission.READ,
-        "export_jobs": Permission.EXPORT,
-        "import_entity": Permission.CREATE,
-        "inspect_import": Permission.CREATE,
-    }
-    export_job_definition = export_definition(TransferJob.MainEntity.MCP_TOOL)
-    # Copy stays ungated on purpose: the copy keeps the source's auth secret and
-    # transport, and any later edit of the copy goes through the secret Use check.
-    copy_service_class = McpToolCopyService
-    copy_serializer_class = McpToolSerializer
-    secret_use_check = check_mcp_tool_write
-
-    queryset = McpTool.objects.select_related("auth_secret").prefetch_related(
-        "labels", *authorship_prefetches()
-    )
-    serializer_class = McpToolSerializer
-    filter_backends = [DjangoFilterBackend]
-    filterset_class = McpToolFilter
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.import_export_service = ViewSetImportExportService(EntityType.MCP_TOOL)
-
-    def get_queryset(self):
-        # Only a user has favorites; any other caller (a plugin service account,
-        # the system API key) sees none rather than a filter on a non-user.
-        author = resolve_author(self.request.user)
-        is_favorite = (
-            Exists(McpToolFavorite.objects.filter(user=author, tool=OuterRef("pk")))
-            if author is not None
-            else Value(False)
-        )
-        queryset = super().get_queryset().annotate(is_favorite=is_favorite)
-        ordering = ["-id"]
-        if self.request.query_params.get("ordering") == "favorite":
-            ordering = ["-is_favorite", "-id"]
-        return queryset.order_by(*ordering)
-
-    def get_permissions(self):
-        permissions = super().get_permissions()
-        # A favorite belongs to a person.
-        if self.action == "favorite":
-            return [*permissions, DenyPluginCredential()]
-        return permissions
-
-    @extend_schema(methods=["POST"], **MCP_TOOL_FAVORITE_POST)
-    @extend_schema(methods=["DELETE"], **MCP_TOOL_FAVORITE_DELETE)
-    @action(detail=True, methods=["post", "delete"], url_path="favorite")
-    def favorite(self, request, pk=None):
-        tool = self.get_object()
-        if request.method == "POST":
-            McpToolFavorite.objects.get_or_create(user=request.user, tool=tool)
-        else:
-            McpToolFavorite.objects.filter(user=request.user, tool=tool).delete()
-        return Response(status=status.HTTP_200_OK)
-
-    def update(self, request, *args, **kwargs):
-        # PUT is a full-replace: any concrete field missing from the body is
-        # explicitly back-filled with its model default (or None) so a bare
-        # PUT clears unspecified fields instead of silently keeping stale
-        # values. This must NOT run for PATCH — partial_update overrides it
-        # below so a partial body (e.g. {"labels": [...]}) isn't forced
-        # through this full-replace path and doesn't get its other required
-        # fields nulled out.
-        instance = self.get_object()
-        data = request.data.copy()
-        for field in self.serializer_class.Meta.model._meta.get_fields():
-            if field.concrete and field.name not in data:
-                default = getattr(field, "default", None)
-                data[field.name] = default if default != NOT_PROVIDED else None
-        serializer = self.get_serializer(instance, data=data)
-        serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
-        return Response(serializer.data)
-
-    def partial_update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        serializer = self.get_serializer(instance, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
-        return Response(serializer.data)
-
-    @transaction.atomic
-    def perform_update(self, serializer):
-        """Save the tool, unless the save changes how it is reached or called and the caller may not.
-
-        Raises:
-            MachineFileAccessDeniedError: The save changes a field the run takes and the
-                caller lacks a file action of an agent or task node that allows the tool.
-        """
-        # The lock judges the tool as this save finds it.
-        lock_org_checked_saves(serializer.instance.org_id)
-        serializer.instance.refresh_from_db(
-            from_queryset=McpTool.all_objects.select_for_update(no_key=True, of=("self",))
-        )
-        NodeRunInputLock(
-            MachineFileAccessCeiling(self.get_entity_permission_resolver())
-        ).assert_may_change_mcp_tool(serializer.instance, serializer.validated_data)
-        super().perform_update(serializer)
-
-    @extend_schema(**MCP_TOOL_BULK_DELETE_POST)
-    @action(detail=False, methods=["post"], url_path="bulk-delete")
-    def bulk_delete(self, request):
-        return self._bulk_delete_to_recycle_bin(request)
-
-    @extend_schema(**MCP_TOOL_USAGE_POST)
-    @action(detail=False, methods=["post"], url_path="usage")
-    @reads_only
-    def usage(self, request):
-        return self._usage_response(request, McpTool)
-
-    @extend_schema(**MCP_TOOL_USAGE_DETAIL_GET)
-    @action(detail=True, methods=["get"], url_path="usage-detail")
-    def usage_detail(self, request, pk=None):
-        return self._usage_detail_response(pk, get_mcp_tool_usage_detail, "McpTool")
-
-    @extend_schema(**MCP_TOOL_IMPORT_POST)
-    @action(detail=False, methods=["post"], url_path="import")
-    def import_entity(self, request):
-        file_serializer = ImportRequestSerializer(data=request.data)
-        file_serializer.is_valid(raise_exception=True)
-        vd = file_serializer.validated_data
-        data = self.import_export_service.import_entity(
-            vd["file"],
-            user=request.user,
-            settings=ImportSettings(import_labels=vd["import_labels"]),
-            org_id=self.get_active_org_id(),
-        )
-        return Response(data, status=status.HTTP_200_OK)
-
-
 class GraphOrganizationViewSet(
     _FlowContentViewSetMixin, OrgScopedChildViewSetMixin, viewsets.ReadOnlyModelViewSet
 ):
@@ -2413,10 +1943,10 @@ class GraphNoteViewSet(
 
 
 class BaseLabelViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
-    """Shared behavior for the three independent label trees — Flow labels
-    (`LabelViewSet`), Tool labels (`ToolLabelViewSet`) and agent groups
-    (`AgentLabelViewSet`, flat, shared by agents and shared surfaces). Each tree is a
-    disjoint subset of `Label` partitioned by `Label.scope`; concrete
+    """Shared behavior for the independent label trees — Flow labels
+    (`LabelViewSet`), Tool labels (`ToolLabelViewSet`), Agent labels
+    (`AgentLabelViewSet`) and shared Surface labels (`SurfaceLabelViewSet`). Each tree is
+    a disjoint subset of `Label` partitioned by `Label.scope`; concrete
     subclasses set `label_scope` and a `queryset` pre-filtered to it.
     """
 
@@ -2440,14 +1970,11 @@ class BaseLabelViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
         labels = list(queryset)
 
         # Build paths in memory (one extra lightweight query) to avoid N+1
-        # and to correctly resolve parents that may be filtered out. Scoped to
-        # the active org and this tree's scope (a label tree never crosses
-        # orgs or the Flow, Tool and agent-group scopes).
+        # and to correctly resolve parents that may be filtered out. Scoped like
+        # the endpoint itself: this tree's scope, the active org and, for Tool
+        # labels, the built-in labels (a label tree never crosses orgs or scopes).
         id_to_row = {
-            row["id"]: row
-            for row in Label.objects.filter(
-                org_id=self.get_active_org_id(), scope=self.label_scope
-            ).values("id", "parent_id", "name")
+            row["id"]: row for row in self.get_queryset().values("id", "parent_id", "name")
         }
 
         def full_path_key(label):
@@ -2463,12 +1990,17 @@ class BaseLabelViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
                 row = id_to_row.get(current_id)
                 if row is None:
                     break
+                if len(parts) == MAX_LABEL_DEPTH:
+                    # Deeper than now allowed: cut as `Label.full_path` does.
+                    parts.append("…")
+                    break
                 parts.append(row["name"])
                 current_id = row["parent_id"]
             return "/".join(reversed(parts))
 
         full_paths = {label.id: full_path_key(label) for label in labels}
-        labels.sort(key=lambda label: natural_sort_key(full_paths[label.id]))
+        # Built-in labels first: they are the fixed quick filters every list shows on top.
+        labels.sort(key=lambda label: (not label.built_in, natural_sort_key(full_paths[label.id])))
 
         context = self.get_serializer_context()
         context["full_paths"] = full_paths
@@ -2494,12 +2026,32 @@ class ToolLabelViewSet(BaseLabelViewSet):
     label_scope = Label.Scope.TOOL
     queryset = Label.objects.filter(scope=Label.Scope.TOOL)
 
+    def get_queryset(self):
+        # Not super(): OrgScopedViewSetMixin would drop the built-in labels (org IS NULL),
+        # which every organization reads. Only this tree has built-in labels.
+        return self.queryset.filter(Q(org_id=self.get_active_org_id()) | Q(org__isnull=True))
+
+    def get_object(self):
+        # Runs after the RBAC check and before validation, so a write to a built-in
+        # label is refused the same way whatever its body holds.
+        label = super().get_object()
+        if label.built_in and self.action in {"update", "partial_update", "destroy"}:
+            raise BuiltInLabelImmutableError()
+        return label
+
 
 class AgentLabelViewSet(BaseLabelViewSet):
     permission_classes = [IsAuthenticated, HasOrgPermission]
     rbac_resource_type = ResourceType.AGENTS
     label_scope = Label.Scope.AGENT
     queryset = Label.objects.filter(scope=Label.Scope.AGENT)
+
+
+class SurfaceLabelViewSet(BaseLabelViewSet):
+    permission_classes = [IsAuthenticated, HasOrgPermission]
+    rbac_resource_type = ResourceType.SURFACES
+    label_scope = Label.Scope.SURFACE
+    queryset = Label.objects.filter(scope=Label.Scope.SURFACE)
 
 
 class SecretViewSet(
@@ -2678,32 +2230,6 @@ class AuditFilterPresetViewSet(OrgScopedViewSetMixin, ExportJobActionMixin, view
             domain=self.domain,
         )
         return Response(summary, status=status.HTTP_200_OK)
-
-
-class ToolFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):
-    """Saved tool-list filter presets, private to the author.
-
-    Gated on TOOLS:read — presets are a convenience over tool browsing,
-    so every action maps to READ. A person's own: refused to a plugin's service
-    account, which is not a user and so can author none.
-    """
-
-    # Presets belong to a person: a plugin service account or the system key never reaches them.
-    permission_classes = [IsAuthenticated, DenyPluginCredential, IsPerson, HasOrgPermission]
-    rbac_resource_type = ResourceType.TOOLS
-    rbac_action_map = {
-        "list": Permission.READ,
-        "retrieve": Permission.READ,
-        "create": Permission.READ,
-        "update": Permission.READ,
-        "partial_update": Permission.READ,
-        "destroy": Permission.READ,
-    }
-    queryset = ToolFilterPreset.objects.all()
-    serializer_class = ToolFilterPresetSerializer
-
-    def get_queryset(self):
-        return super().get_queryset().filter(created_by=self.request.user)
 
 
 class FlowFilterPresetViewSet(OrgScopedViewSetMixin, viewsets.ModelViewSet):

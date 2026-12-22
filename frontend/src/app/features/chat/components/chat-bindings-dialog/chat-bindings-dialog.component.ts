@@ -12,13 +12,12 @@ import {
     ValidatorFn,
     Validators,
 } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
     CopyFieldComponent,
     CustomInputComponent,
+    DialogShellComponent,
     HintMessageComponent,
     InputNumberComponent,
     SelectComponent,
@@ -200,12 +199,11 @@ export interface ChatBindingsDialogData {
     imports: [
         NgTemplateOutlet,
         ReactiveFormsModule,
-        MatTooltip,
-        AppSvgIconComponent,
         ButtonComponent,
         ChatContractFixComponent,
         CopyFieldComponent,
         CustomInputComponent,
+        DialogShellComponent,
         HintMessageComponent,
         InputNumberComponent,
         SelectComponent,
@@ -233,6 +231,8 @@ export class ChatBindingsDialogComponent {
     readonly contractGaps = signal<CheckedContract['gaps']>(null);
     /** The identity secret the last save issued; shown once instead of the form, gone when the dialog closes. */
     readonly revealedSecret = signal<string | null>(null);
+    /** What this dialog last saved (without the identity secret), handed to the opener on close; null when none. */
+    protected readonly saved = signal<ChatBinding | null>(null);
     readonly flowItems = toSignal(
         inject(FlowsApiService)
             .getGraphsLight()
@@ -427,8 +427,6 @@ export class ChatBindingsDialogComponent {
     private readonly destroyRef = inject(DestroyRef);
     private readonly locale = inject(LOCALE_ID);
     private readonly idPrefix = `bindings-dialog-${nextDialogId++}`;
-    // What this dialog last saved, handed to the opener on close.
-    private saved: ChatBinding | null = null;
     // The origins the desk had when opened, normalized; `originError` lets them pass unchecked. Empty on create.
     private savedOrigins: ReadonlySet<string> = new Set();
     /**
@@ -563,7 +561,7 @@ export class ChatBindingsDialogComponent {
     }
 
     close(): void {
-        this.dialogRef.close(this.saved ?? undefined);
+        this.dialogRef.close(this.saved() ?? undefined);
     }
 
     /** Checks the picked flow's contract again, through the live check (the same flow, emitted once more). */
@@ -601,7 +599,7 @@ export class ChatBindingsDialogComponent {
     private remember(binding: ChatBinding | ChatBindingWithSecret): void {
         const saved: Partial<ChatBindingWithSecret> = { ...binding };
         delete saved.identity_secret;
-        this.saved = saved as ChatBinding;
+        this.saved.set(saved as ChatBinding);
     }
 
     /**

@@ -77,7 +77,7 @@ def quickstart_journey(page: Page, superadmin_client: ApiClient) -> None:
     expect(result_card).to_be_visible(timeout=SAVE_TIMEOUT_SECONDS * 1000)
     result_card.get_by_test_id("quickstart-result-action-button").locator("button").click()
     confirmation = page.get_by_test_id("confirm-dialog")
-    confirmation.get_by_test_id("confirm-dialog-confirm-button").click()
+    confirmation.get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(confirmation).to_have_count(0)
     # The page's success message is short-lived; the org's default models are what changed.
     poll(
@@ -160,7 +160,7 @@ def test_secret_is_added_never_shown_and_deleted(editor_page: Page, superadmin_c
     # Every row has the same delete button; searching leaves only this secret's row.
     page.get_by_test_id("secrets-search-input").locator("input").fill(name)
     page.get_by_test_id("secrets-delete-button").locator("button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(page.get_by_text(name, exact=True)).to_have_count(0)
     poll(
         lambda: secrets_named(superadmin_client, name),

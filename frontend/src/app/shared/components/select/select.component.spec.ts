@@ -41,6 +41,21 @@ describe('SelectComponent', () => {
         expect(trigger(render([{ name: 'One', value: 1 }])).type).toBe('button');
     });
 
+    it('points the trigger at the dropdown it controls only while the dropdown is open', () => {
+        const fixture = render([{ name: 'One', value: 1 }]);
+        expect(trigger(fixture).hasAttribute('aria-controls')).toBe(false);
+
+        trigger(fixture).click();
+        fixture.detectChanges();
+        const dropdown = document.querySelector('.selector__dropdown')!;
+        expect(dropdown.id).not.toBe('');
+        expect(trigger(fixture).getAttribute('aria-controls')).toBe(dropdown.id);
+
+        trigger(fixture).click();
+        fixture.detectChanges();
+        expect(trigger(fixture).hasAttribute('aria-controls')).toBe(false);
+    });
+
     it('emits the value of a clicked option, and nothing for one that cannot be picked', () => {
         const fixture = render([
             { name: 'One', value: 1 },

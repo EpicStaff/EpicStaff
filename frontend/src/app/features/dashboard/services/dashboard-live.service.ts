@@ -4,7 +4,6 @@ import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { filter, fromEvent, interval, merge } from 'rxjs';
 
 import { DashboardApiService } from './dashboard-api.service';
-import { DashboardFiltersService } from './dashboard-filters.service';
 
 const POLL_INTERVAL_MS = 30_000;
 
@@ -12,10 +11,8 @@ const POLL_INTERVAL_MS = 30_000;
 export class DashboardLiveService {
     private readonly api = inject(DashboardApiService);
     private readonly document = inject(DOCUMENT);
-    private readonly filtersService = inject(DashboardFiltersService);
 
     private readonly resource = rxResource({
-        params: () => this.filtersService.refreshCount(),
         stream: () => this.api.getLive(),
     });
 

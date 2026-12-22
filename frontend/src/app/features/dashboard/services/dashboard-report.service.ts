@@ -5,15 +5,12 @@ import { catchError, Observable, of, throwError } from 'rxjs';
 
 import { DashboardReport } from '../models/dashboard-report.model';
 import { DashboardApiService } from './dashboard-api.service';
-import { DashboardFiltersService } from './dashboard-filters.service';
 
 @Injectable()
 export class DashboardReportService {
     private readonly api = inject(DashboardApiService);
-    private readonly filtersService = inject(DashboardFiltersService);
 
     readonly resource = rxResource({
-        params: () => this.filtersService.refreshCount(),
         stream: () => this.api.getReport<DashboardReport>().pipe(catchError(nullWhenNotReady)),
     });
 

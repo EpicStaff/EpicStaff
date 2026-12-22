@@ -229,11 +229,17 @@ what it *lists* is then filtered per resource type.
         }
       ]
     },
-    { "key": "tools", "items": [{ "name": "Stripe refund", "type": "mcp_tool" }] },
-    { "key": "llm_configs", "items": [{ "name": "gpt-4o prod", "type": "llm_config" }] }
+    { "key": "tools", "items": [{ "id": 7, "name": "Stripe refund", "type": "mcp_tool" }] },
+    { "key": "llm_configs", "items": [{ "id": 3, "name": "gpt-4o prod", "type": "llm_config" }] }
   ]
 }
 ```
+
+An item outside `flows` carries `type` (which model it is) and `id`: the resource's own id,
+except `webhook_trigger_auth`, which reports its webhook trigger's id, and `twilio_channel`,
+which reports its realtime channel's id. An item is one `(type, id)`, so two same-named
+resources (voice configs and Twilio channels have no unique name) are two items, and two
+usages in both totals.
 
 `readable_total` is the number of items actually listed across `categories`; `hidden_total`
 counts the referencing resources withheld from it. There is no `total` key — the two
@@ -339,7 +345,8 @@ needs it as well, since every marker in a new row is new.
 
 Pointing a resource that carries a secret at a new destination needs `secrets:USE` the same
 way: an LLM or embedding config's `connection` endpoint fields (`connection.base_url`, an Azure
-`deployment_id`, a cloud region or project), an OpenAI realtime config's `base_url` and an MCP
+`deployment_id`, a cloud region or project), a decision config's `provider` and
+`connection.base_url`, an OpenAI realtime config's `base_url` and an MCP
 tool's `transport`. `null`, `""` and a missing key are the same destination. Those refusals name the field too, with this message: *"Changing where this sends
 its secrets requires the "Use" permission on Secrets. The existing value was left unchanged.
 Ask an organization admin to grant it."*

@@ -5,18 +5,13 @@ import { BulkDeletePreviewGroup, BulkDeleteUsageLine } from '@shared/models';
 import { recycleBinNotice } from '@shared/utils';
 
 import { AppIconComponent } from '../app-icon/app-icon.component';
-import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons/button/button.component';
-import { IconButtonComponent } from '../buttons/icon-button/icon-button.component';
+import { DialogShellComponent } from '../dialog-shell/dialog-shell.component';
 import { HintMessageComponent } from '../hint-message/hint-message.component';
 
 export interface BulkDeleteDialogData {
     groups: BulkDeletePreviewGroup[];
 }
-
-/** Id of the title `h2`; `BulkDeleteService` passes this as the dialog's `ariaLabelledBy`
- *  so the dialog is announced by its title. */
-export const BULK_DELETE_DIALOG_TITLE_ID = 'bulk-delete-dialog-title';
 
 const BLOCKED_ROW_TOOLTIP = "Used somewhere you don't have access to.";
 
@@ -49,9 +44,8 @@ interface BulkDeleteDialogSection {
         DialogModule,
         MatTooltipModule,
         AppIconComponent,
-        AppSvgIconComponent,
         ButtonComponent,
-        IconButtonComponent,
+        DialogShellComponent,
         HintMessageComponent,
     ],
     templateUrl: './bulk-delete-dialog.component.html',
@@ -87,7 +81,6 @@ export class BulkDeleteDialogComponent {
     protected readonly hasItemInUse = this.groups.some((group) =>
         group.deletable.some((item) => item.usage.length > 0)
     );
-    protected readonly titleId = BULK_DELETE_DIALOG_TITLE_ID;
 
     protected onCancel(): void {
         this.dialogRef.close(false);

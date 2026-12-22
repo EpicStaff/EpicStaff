@@ -3,20 +3,21 @@ Authoritative org_id resolution for sandbox callback tools.
 
 main's RBAC merge made org-scoped Django endpoints (e.g. GET /sessions/<id>/,
 /schedule-trigger-nodes/) require X-Organization-Id. Sandbox callback tools
-(such as schedule_manager_tool) call back into the API with
-only X-Api-Key, so their converter-produced PythonCodeData must carry the
-running session's authoritative org_id (read from Graph.org_id — never from
-the optional GraphOrganization storage-prefix table, and never from agent
-input) so it can be injected into the sandbox as `globals()["org_id"]`.
+call back into the API with only X-Api-Key, so their converter-produced
+PythonCodeData must carry the running session's authoritative org_id (read
+from Graph.org_id — never from the optional GraphOrganization storage-prefix
+table, and never from agent input) so it can be injected into the sandbox as
+`globals()["org_id"]`.
 """
 
 import pytest
 
-from tables.models import Graph, PythonCode, PythonCodeTool, PythonCodeToolConfig, PythonNode
+from tables.models import Graph, PythonCode, PythonNode
 from rbac.models import Organization
 from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from tables.services.converter_service import ConverterService
 from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 
 @pytest.fixture
@@ -90,7 +91,6 @@ def test_convert_python_code_tool_to_pydantic_honors_storage_overrides_without_g
         python_code=code,
         org=org,
         variables=[],
-        use_storage=True,
     )
 
     data = converter.convert_python_code_tool_to_pydantic(

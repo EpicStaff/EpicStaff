@@ -5,11 +5,11 @@ import pytest
 
 from tables.models import Secret
 from tables.models.graph_models import Graph, TelegramTriggerNode
-from tables.models.mcp_models import McpTool
 from rbac.models import Organization
 from tables.services.copy_services.graph_copy_service import GraphCopyService
-from tables.services.copy_services.mcp_tool_copy_service import McpToolCopyService
 from tables.services.secrets import secret_encryption
+from tools.models import McpTool
+from tools.services.copy_services.mcp_tool_copy_service import McpToolCopyService
 
 
 @pytest.fixture

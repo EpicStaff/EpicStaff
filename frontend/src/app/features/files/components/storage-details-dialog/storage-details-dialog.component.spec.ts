@@ -44,7 +44,17 @@ function mount(
     return fixture.nativeElement as HTMLElement;
 }
 
+// jsdom has no ResizeObserver; the overflow tooltip on the dialog title only needs it to exist.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
 describe('StorageDetailsDialogComponent used in flows', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
     it('hides the flows the item is used in from a user who cannot read flows', () => {
         const canAllButReadFlows = (resource: ResourceCode, action: ActionCode): boolean =>
             !(resource === ResourceCode.Flows && action === ActionCode.Read);

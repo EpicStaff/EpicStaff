@@ -58,7 +58,7 @@ def test_session_is_deleted_from_the_list(
     row = session_row(page, session_id)
     expect(row).to_be_visible(timeout=LIST_REFRESH_TIMEOUT_MILLISECONDS)
     row.get_by_test_id("session-delete-button").locator("button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
 
     expect(row).to_have_count(0, timeout=LIST_REFRESH_TIMEOUT_MILLISECONDS)
     user_client.get(f"/api/sessions/{session_id}/", expect=404)

@@ -172,7 +172,8 @@ virtual machines or separate containers.
 
 A plugin can see the other plugins' processes, the ports they listen on and their identifiers.
 It cannot read their files, their environment, their keys or their data, in their directories or
-in their databases.
+in their databases, and it cannot connect to their ports: only the node and the gateway reach
+them, so one plugin cannot load another's backend until its health checks fail.
 
 Two things they still share:
 
@@ -357,7 +358,7 @@ affix on a zone of the plugins' own.
 ## Soft limits
 
 Some limits are enforced after the fact. A process may briefly use more memory than its cap
-before it is stopped, and the database statement timeout is a setting of the plugin's role that
+before it is stopped (and some memory the cap does not see at all, see below), and the database statement timeout is a setting of the plugin's role that
 the node puts back when it was changed, rather than a hard limit.
 
 The disk cap is measured too, not enforced by the file system. The node measures every 30
@@ -375,6 +376,26 @@ empty, and when the free space falls below the floor it stops the other plugins 
 system quotas would close this. So give the node a file system of its own
 ([Enable plugins](../operator/enable-plugins.md#disk)) wherever its plugins are not all trusted:
 a full plugin volume then stops plugins, never the database or the rest of EpicStaff.
+
+The memory cap has a gap of the same kind. The node adds up the memory each plugin's processes
+allocated. It does not see data that a process wrote to a UNIX socket or a pipe and that nothing
+has read: the kernel holds that data, and no process shows it as its own. Measured on Linux 6.6
+with the default socket buffer sizes, as growth of the container's memory use: one direction of a
+UNIX socket holds up to about 0.5 MiB, a socket that receives datagrams about 6 MiB, a listening
+socket about 0.4 MiB for each connection it has not accepted, and the pipes of one plugin about
+64 MiB, then a few KiB for each further pipe. A listening socket may keep as many unaccepted
+connections as `net.core.somaxconn` allows (4096 by default), and they need no descriptor once
+the other end is closed, so by calculation one socket holds more than 1 GiB. A host set up with
+larger socket buffers or a longer connection queue allows more. Data waiting in network
+connections is outside the count too; how much was not measured. Each process of a plugin may
+hold 256 descriptors and a plugin may run 64 processes, so by calculation one plugin can hold
+several GiB that the node measures as almost nothing, more than the default
+`ES_PLUGINS_MEMORY`. That limit of the plugin node's container is then the only one: when the
+container reaches it, the kernel stops a process there, and it chooses by the memory each process
+shows, so it may stop a process of another plugin first. Only a memory limit that the kernel
+enforces for each plugin by itself would close this. Until then the safeguards are the
+SuperAdmin's review of a plugin's code, and the container's limit, which keeps the loss inside
+the plugin node.
 
 ## One plugin can restart the shared database server
 

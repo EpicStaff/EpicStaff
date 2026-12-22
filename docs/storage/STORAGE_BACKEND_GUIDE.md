@@ -432,10 +432,14 @@ Minting itself (`_mint_and_persist()`):
   `session` / `python_code_result` / `realtime_agent_chat` via a
   `CheckConstraint`. `secret_key` is never persisted — it only ever travels
   in the in-memory/Redis payload for that one execution.
-- Minting is not best-effort: a failure (scope validation, the Admin API
-  call, or the DB write) raises and stops the caller (session startup, the
-  Test-run request, or realtime chat init) — there is no silent fallback to
-  an unscoped or missing credential.
+- A failure (scope validation, the Admin API call, or the DB write) raises and
+  leaves no account behind; nothing falls back to a wider credential. For a
+  node or code slot with its own storage grant it stops the session or the
+  Test run. Python tool code has no grant, and whether it touches files is
+  unknown, so there the failure is logged and the tools run without storage
+  (session, realtime chat, and bare tool Test run): a storage call in them
+  raises `StoragePermissionError`. A session also records a warning with the
+  reason.
 
 ### Revocation
 

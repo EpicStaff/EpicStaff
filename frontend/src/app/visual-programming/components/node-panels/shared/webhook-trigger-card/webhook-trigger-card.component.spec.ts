@@ -102,7 +102,7 @@ describe('WebhookTriggerCardComponent', () => {
     }
 
     afterEach(() => {
-        overlay.querySelector<HTMLButtonElement>('.cancel-button')?.click();
+        overlay.querySelector<HTMLButtonElement>('.cancel-button button')?.click();
         fixture.destroy();
         httpMock.verify();
         vi.unstubAllGlobals();
@@ -143,12 +143,12 @@ describe('WebhookTriggerCardComponent', () => {
         open(ONLINE);
 
         press();
-        overlay.querySelector<HTMLButtonElement>('.cancel-button')!.click();
+        overlay.querySelector<HTMLButtonElement>('.cancel-button button')!.click();
         fixture.detectChanges();
         httpMock.expectNone(TRIGGER_URL);
 
         press();
-        overlay.querySelector<HTMLButtonElement>('.confirm-button')!.click();
+        overlay.querySelector<HTMLButtonElement>('.confirm-button button')!.click();
         fixture.detectChanges();
         const request = httpMock.expectOne(TRIGGER_URL);
         expect(request.request.method).toBe('PATCH');

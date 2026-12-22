@@ -52,7 +52,7 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
     FlatEntityPermissionKind(
         code="python_tool",
         resource_type=ResourceType.TOOLS,
-        model_label="tables.PythonCodeTool",
+        model_label="tools.PythonCodeTool",
         rule_model_label="rbac.RolePythonToolEntityPermission",
         link_field="python_code_tool",
         entity_actions=_VIEW_EDIT_DELETE_EXPORT,
@@ -63,7 +63,7 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
     FlatEntityPermissionKind(
         code="mcp_tool",
         resource_type=ResourceType.TOOLS,
-        model_label="tables.McpTool",
+        model_label="tools.McpTool",
         rule_model_label="rbac.RoleMcpToolEntityPermission",
         link_field="mcp_tool",
         entity_actions=_VIEW_EDIT_DELETE_EXPORT,

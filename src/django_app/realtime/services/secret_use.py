@@ -137,6 +137,7 @@ REALTIME_USAGE_SOURCES: tuple[UsageSource, ...] = (
         category=CATEGORY_CHANNELS,
         org_path="channel__org_id",
         name_field="channel__name",
+        id_field="channel_id",
         rbac_resource_types=frozenset({RBAC_VOICE}),
         resource_type=RESOURCE_TYPE_TWILIO_CHANNEL,
     ),

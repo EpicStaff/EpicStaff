@@ -24,6 +24,7 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     DeleteButtonComponent,
+    dialogShellConfig,
     EditButtonComponent,
     FetchErrorStateComponent,
     LoadingSpinnerComponent,
@@ -232,9 +233,7 @@ export class SecretsSectionComponent implements OnInit {
     }
 
     public onAddSecret(): void {
-        this.dialog.open(AddSecretDialogComponent, {
-            width: '480px',
-        });
+        this.dialog.open(AddSecretDialogComponent, dialogShellConfig());
     }
 
     protected canDeleteRow(row: TableRow): boolean {
@@ -247,7 +246,7 @@ export class SecretsSectionComponent implements OnInit {
 
     public onChangeSecretValue(row: TableRow): void {
         const data: AddSecretDialogData = { secret: { id: row['id'] as number, name: row['name'] as string } };
-        this.dialog.open(AddSecretDialogComponent, { width: '480px', data });
+        this.dialog.open(AddSecretDialogComponent, dialogShellConfig({ data }));
     }
 
     public onSelectionChange(rows: TableRow[]): void {

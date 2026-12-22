@@ -57,14 +57,12 @@ class Surface(OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMi
         related_name="owned_surfaces",
         help_text="Agent that owns this surface. Null means shared — any agent or place may use it. Set means agent-specific — only that agent.",
     )
-    group = models.ForeignKey(
+    labels = models.ManyToManyField(
         "tables.Label",
-        on_delete=models.SET_NULL,
-        null=True,
         blank=True,
-        limit_choices_to={"scope": "agent"},
+        limit_choices_to={"scope": "surface"},
         related_name="surfaces",
-        help_text="Agent-scope label this shared surface is grouped under. Only shared surfaces (no owner_agent) may be grouped; deleting the group un-groups the surface.",
+        help_text="Surface-scope labels of this surface. Only shared surfaces (no owner_agent) carry labels.",
     )
 
     class Meta(OrgScopedModel.Meta, TimestampMixin.Meta):
@@ -76,10 +74,6 @@ class Surface(OrgScopedModel, LastEditTrackedModel, TimestampMixin, SoftDeleteMi
                 fields=["org", "name"],
                 condition=models.Q(active=True),
                 name="uniq_surface_org_name",
-            ),
-            models.CheckConstraint(
-                condition=models.Q(owner_agent__isnull=True) | models.Q(group__isnull=True),
-                name="surface_group_only_when_shared",
             ),
         ]
 
@@ -96,7 +90,7 @@ class BaseSurfacePythonTool(models.Model):
 
     soft_delete_reference_fields = ("python_tool",)
     python_tool = models.ForeignKey(
-        "tables.PythonCodeTool",
+        "tools.PythonCodeTool",
         on_delete=models.CASCADE,
         related_name="%(app_label)s_%(class)s_set",
         help_text="PythonCodeTool being allowed or denied on this surface.",
@@ -149,7 +143,7 @@ class SurfacePythonTool(BaseSurfacePythonTool, SoftDeleteFields):
 class BaseSurfaceMcpTool(models.Model):
     soft_delete_reference_fields = ("mcp_tool",)
     mcp_tool = models.ForeignKey(
-        "tables.McpTool",
+        "tools.McpTool",
         on_delete=models.CASCADE,
         related_name="+",
         help_text="McpTool being allowed or denied on this surface.",

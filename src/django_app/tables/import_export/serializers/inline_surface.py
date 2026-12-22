@@ -1,6 +1,7 @@
 import json
 
 from rest_framework.exceptions import ValidationError
+from tools.models import PythonCodeTool
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
@@ -8,7 +9,6 @@ from tables.import_export.serializers.surface_knowledge import (
     SEARCH_CONFIG_RELATIONS,
     serialize_knowledge,
 )
-from tables.models.python_models import PythonCodeTool
 from tables.services.secrets.exceptions import SecretUseDeniedError
 from tables.services.secrets.secret_use_checks import check_new_connection_settings
 from tables.services.secrets.secret_use_service import SecretActor

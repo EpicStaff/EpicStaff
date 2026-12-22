@@ -1,9 +1,9 @@
 import {
+    DecisionQuestion,
     effectiveExecutionTimeoutSeconds,
     ExecutionTimeoutLimits,
     HIDDEN_FILE_NAME,
     NodeType,
-    SystemOneQuestion,
     toLlmConfigSelection,
 } from '@shared/models';
 
@@ -640,7 +640,7 @@ function sortedByOrder<TGroup extends { order?: number }>(groups: readonly TGrou
 
 /**
  * A prompt of a Classification Decision Table, as its kind runs it: an LLM prompt reads its text, LLM and output
- * schema; a System One entry its config, input map and questions; both store the result under the result variable and
+ * schema; a decision model entry its config, input map and questions; both store the result under the result variable and
  * apply the variable mappings. The other kind's fields are projected as their empty values, whatever is stored, so a
  * value a kind switch left behind is not a change, and a prompt whose kind changes shows only the values it really
  * gains or loses. All fields are read up front, though: whether one counts depends on the kind (as in
@@ -654,32 +654,32 @@ function promptProjection(prompt: PromptConfig): Projection {
         output_schema,
         result_variable,
         variable_mappings,
-        system_one_config,
+        decision_config,
         questions,
         input_map,
     } = prompt;
-    // A prompt saved before System One has no kind: it is an LLM prompt.
-    const isSystemOne = (kind ?? 'llm') === 'system_one';
+    // A prompt saved before decision models has no kind: it is an LLM prompt.
+    const isDecisionModel = (kind ?? 'llm') === 'decision';
     return {
-        kind: isSystemOne ? 'system_one' : 'llm',
-        prompt_text: isSystemOne ? '' : storedText(prompt_text ?? ''),
-        llm_config: isSystemOne ? null : (llm_config ?? null),
+        kind: isDecisionModel ? 'decision' : 'llm',
+        prompt_text: isDecisionModel ? '' : storedText(prompt_text ?? ''),
+        llm_config: isDecisionModel ? null : (llm_config ?? null),
         // The run reads a missing schema as an empty one (`output_schema or {}`).
-        output_schema: isSystemOne ? {} : (output_schema ?? {}),
+        output_schema: isDecisionModel ? {} : (output_schema ?? {}),
         result_variable: storedText(result_variable ?? ''),
         variable_mappings: variable_mappings ?? {},
-        system_one_config: isSystemOne ? (system_one_config ?? null) : null,
-        input_map: isSystemOne ? (input_map ?? {}) : {},
-        questions: isSystemOne ? systemOneQuestions(questions ?? {}) : {},
+        decision_config: isDecisionModel ? (decision_config ?? null) : null,
+        input_map: isDecisionModel ? (input_map ?? {}) : {},
+        questions: isDecisionModel ? decisionModelQuestions(questions ?? {}) : {},
     };
 }
 
 /**
- * System One questions by name, each as the run reads it. A Choice question's options are a map, so their order does
+ * Decision model questions by name, each as the run reads it. A Choice question's options are a map, so their order does
  * not count; a Score question's levels are a list in order (the index is the score). A Noul question with no meaning
  * for true or false stores no `criteria` (or `null`, or a blank meaning): all mean the same.
  */
-function systemOneQuestions(questions: Readonly<Record<string, SystemOneQuestion>>): Record<string, Projection> {
+function decisionModelQuestions(questions: Readonly<Record<string, DecisionQuestion>>): Record<string, Projection> {
     const projected: Record<string, Projection> = Object.create(null);
     for (const [name, question] of Object.entries(questions)) {
         projected[name] = {
@@ -691,7 +691,7 @@ function systemOneQuestions(questions: Readonly<Record<string, SystemOneQuestion
     return projected;
 }
 
-function questionCriteria(question: SystemOneQuestion): unknown {
+function questionCriteria(question: DecisionQuestion): unknown {
     switch (question.type) {
         case 'noul':
             return Object.fromEntries(

@@ -8,5 +8,6 @@ export interface AggregatedUser {
     avatarUrl: string | null;
     isSuperadmin: boolean;
     isActive: boolean;
+    lastLogin: string | null;
     memberships: FullMembership[];
 }

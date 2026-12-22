@@ -1,148 +1,130 @@
-import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
-import { canOnEntity } from '@shared/utils';
+import { ActionCode, ResourceCode } from '@shared/models';
+import { canOnEntity, selectionDenialReason } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../../create-tool-tour/create-tool-tour-anchors';
+import { ToolCardMenuAction } from '../../../../../tools/models/tool-card.model';
 import { AgentDefinition } from '../../../../models/agent-definition.model';
 import { Surface } from '../../../../models/surface.model';
 import { BranchTreeNode } from '../../../../models/tree-node.model';
 import { ExplorerMenuItem, ExplorerMenuSubject } from './explorer-context-menu/explorer-menu.model';
 
-/** Menu action ids for groups. Ids carrying a value are `<prefix><value>`. */
-export const GROUP_MENU_ACTION = {
-    moveToGroupPrefix: 'move-to-group:',
-    /** Value of `moveToGroupPrefix` meaning "no group". */
-    ungrouped: 'ungrouped',
-    newGroup: 'new-group',
-    newAgentInGroup: 'new-agent-in-group',
-    renameGroup: 'rename-group',
-    deleteGroup: 'delete-group',
-    collapseAll: 'collapse-all',
-    expandAll: 'expand-all',
+/** "Labels…" in a section's ⋮: the label picker. */
+export const LABELS_MENU_ACTION = 'labels';
+
+/** "Labels…" in a section's ⋮: the label picker for the multi-selected items (or the one open). */
+export function sectionLabelsMenuItem(resource: ResourceCode, selectedCount: number): ExplorerMenuItem {
+    return {
+        id: LABELS_MENU_ACTION,
+        label: selectedCount > 0 ? `Labels… (${selectedCount})` : 'Labels…',
+        resource,
+        action: ActionCode.Update,
+        disabled: selectedCount === 0,
+    };
+}
+
+/** The Tools section header's "+" menu. */
+export const TOOLS_SECTION_MENU_ACTION = {
+    newPythonTool: 'new-python-tool',
+    newMcpTool: 'new-mcp-tool',
+    selectAll: 'tool-select-all',
+    import: 'tool-import',
+    export: 'tool-export',
+    deleteUnused: 'tool-delete-unused',
 } as const;
+
+/** The Tools section header's ⋮. Built-in tools are not exportable. */
+export function toolsSectionMenuItems(selectedCount: number, hasExportableTools: boolean): ExplorerMenuItem[] {
+    return [
+        {
+            id: TOOLS_SECTION_MENU_ACTION.import,
+            label: 'Import',
+            resource: ResourceCode.Tools,
+            action: ActionCode.Create,
+        },
+        {
+            id: TOOLS_SECTION_MENU_ACTION.export,
+            label: 'Export…',
+            resource: ResourceCode.Tools,
+            action: ActionCode.Export,
+            disabled: !hasExportableTools,
+        },
+        {
+            id: TOOLS_SECTION_MENU_ACTION.selectAll,
+            label: 'Select all',
+            resource: ResourceCode.Tools,
+            action: ActionCode.Read,
+        },
+        sectionLabelsMenuItem(ResourceCode.Tools, selectedCount),
+        deleteSelectedMenuItem(ResourceCode.Tools, selectedCount),
+        {
+            id: TOOLS_SECTION_MENU_ACTION.deleteUnused,
+            label: 'Delete all unused',
+            resource: ResourceCode.Tools,
+            action: ActionCode.Delete,
+            danger: true,
+        },
+    ];
+}
+
+export function toolsSectionAddMenuItems(): ExplorerMenuItem[] {
+    return [
+        {
+            id: TOOLS_SECTION_MENU_ACTION.newPythonTool,
+            label: 'Python',
+            resource: ResourceCode.Tools,
+            action: ActionCode.Create,
+            tourAnchor: CREATE_TOOL_TOUR_ANCHORS.addPythonTool,
+        },
+        {
+            id: TOOLS_SECTION_MENU_ACTION.newMcpTool,
+            label: 'MCP',
+            resource: ResourceCode.Tools,
+            action: ActionCode.Create,
+        },
+    ];
+}
 
 export const AGENTS_SECTION_MENU_ACTION = {
     import: 'import-agents',
     export: 'export-agents',
 } as const;
 
-/**
- * The group items of a menu (shown before the row's own items): "Move to group" and "Create group…" on
- * an agent or a shared surface, the group actions on a group header, and the Agents section menu.
- * Groups are managed under the Agents permission, like their `agent-labels/` endpoint.
- */
-export function groupMenuItems(subject: ExplorerMenuSubject, groups: LabelDto[]): ExplorerMenuItem[] {
-    switch (subject.kind) {
-        case 'agent':
-            return itemGroupMenuItems(subject.groupId ?? null, groups, ResourceCode.Agents);
-        case 'surface':
-            // Owned surfaces, and shared ones shown under an agent, follow the agent: not groupable here.
-            return subject.ownerAgentId == null
-                ? itemGroupMenuItems(subject.groupId ?? null, groups, ResourceCode.Surfaces)
-                : [];
-        case 'group-header': {
-            const group = groups.find((candidate) => candidate.id === subject.groupId);
-            if (!group) return [];
-            const items: ExplorerMenuItem[] = [];
-            if (subject.section === 'agents') {
-                items.push({
-                    id: GROUP_MENU_ACTION.newAgentInGroup,
-                    label: `Create agent in ${group.name}`,
-                    resource: ResourceCode.Agents,
-                    action: ActionCode.Create,
-                });
-            }
-            items.push(
-                {
-                    id: GROUP_MENU_ACTION.renameGroup,
-                    label: 'Rename',
-                    resource: ResourceCode.Agents,
-                    action: ActionCode.Update,
-                },
-                {
-                    id: GROUP_MENU_ACTION.deleteGroup,
-                    label: 'Ungroup',
-                    resource: ResourceCode.Agents,
-                    action: ActionCode.Delete,
-                    danger: true,
-                }
-            );
-            return items;
-        }
-        case 'section-header': {
-            const items: ExplorerMenuItem[] = [
-                {
-                    id: GROUP_MENU_ACTION.newGroup,
-                    label: 'Create group',
-                    resource: ResourceCode.Agents,
-                    action: ActionCode.Create,
-                },
-            ];
-            if (groups.length > 0) {
-                items.push(
-                    {
-                        id: GROUP_MENU_ACTION.collapseAll,
-                        label: 'Collapse all',
-                        resource: ResourceCode.Agents,
-                        action: ActionCode.Read,
-                    },
-                    {
-                        id: GROUP_MENU_ACTION.expandAll,
-                        label: 'Expand all',
-                        resource: ResourceCode.Agents,
-                        action: ActionCode.Read,
-                    }
-                );
-            }
-            return items;
-        }
-        default:
-            return [];
-    }
+/** "Delete selected" in a section's ⋮: the rows picked with Ctrl/Cmd + click or Shift + click. */
+export const DELETE_SELECTED_ACTION = 'delete-selected';
+
+export function deleteSelectedMenuItem(resource: ResourceCode, selectedCount: number): ExplorerMenuItem {
+    return {
+        id: DELETE_SELECTED_ACTION,
+        label: selectedCount > 0 ? `Delete selected (${selectedCount})` : 'Delete selected',
+        resource,
+        action: ActionCode.Delete,
+        disabled: selectedCount === 0,
+        danger: true,
+    };
 }
 
-/** "Move to group" (every other group, then No group when grouped) and "Create group…". */
-function itemGroupMenuItems(
-    currentGroupId: number | null,
-    groups: LabelDto[],
-    resource: ResourceCode
-): ExplorerMenuItem[] {
-    const targets: ExplorerMenuItem[] = groups
-        .filter((group) => group.id !== currentGroupId)
-        .map((group) => ({
-            id: GROUP_MENU_ACTION.moveToGroupPrefix + group.id,
-            label: group.name,
-            resource,
-            action: ActionCode.Update,
-        }));
-    if (currentGroupId !== null) {
-        targets.push({
-            id: GROUP_MENU_ACTION.moveToGroupPrefix + GROUP_MENU_ACTION.ungrouped,
-            label: 'No group',
-            resource,
-            action: ActionCode.Update,
-        });
-    }
-    const items: ExplorerMenuItem[] = [];
-    if (targets.length > 0) {
-        items.push({
-            id: 'move-to-group',
-            label: 'Move to group',
-            resource,
-            action: ActionCode.Update,
-            children: targets,
-        });
-    }
-    // Creating a group needs Agents:Create; moving the item into it needs `resource`:Update, checked by its PATCH.
-    items.push({
-        id: GROUP_MENU_ACTION.newGroup,
-        label: 'Create group…',
-        resource: ResourceCode.Agents,
-        action: ActionCode.Create,
-    });
-    return items;
+/** A tool's ⋮, on its row and on its open page. `copyBlockedReason`: why this user cannot copy it, if they cannot. */
+export function toolMenuItems(builtIn: boolean, copyBlockedReason: string | null): ExplorerMenuItem[] {
+    const items: (ExplorerMenuItem & { id: ToolCardMenuAction })[] = [
+        {
+            id: 'duplicate',
+            label: builtIn ? 'Create editable copy' : 'Duplicate',
+            resource: ResourceCode.Tools,
+            action: ActionCode.Create,
+            disabledReason: copyBlockedReason ?? undefined,
+        },
+        // Read-only: anyone who sees the tool may see who authored it.
+        { id: 'view_details', label: 'View details', resource: ResourceCode.Tools, action: ActionCode.Read },
+        { id: 'show_used_places', label: 'Show used places', resource: ResourceCode.Tools, action: ActionCode.Read },
+        { id: 'export', label: 'Export', resource: ResourceCode.Tools, action: ActionCode.Export },
+        { id: 'delete', label: 'Delete', resource: ResourceCode.Tools, action: ActionCode.Delete, danger: true },
+    ];
+    // A built-in tool has no author and cannot be deleted.
+    return builtIn ? items.filter((item) => item.id !== 'view_details' && item.id !== 'delete') : items;
 }
 
-export function agentsSectionMenuItems(): ExplorerMenuItem[] {
+export function agentsSectionMenuItems(selectedCount: number): ExplorerMenuItem[] {
     return [
         {
             id: AGENTS_SECTION_MENU_ACTION.import,
@@ -156,6 +138,8 @@ export function agentsSectionMenuItems(): ExplorerMenuItem[] {
             resource: ResourceCode.Agents,
             action: ActionCode.Export,
         },
+        sectionLabelsMenuItem(ResourceCode.Agents, selectedCount),
+        deleteSelectedMenuItem(ResourceCode.Agents, selectedCount),
     ];
 }
 
@@ -174,9 +158,9 @@ export function canDuplicateAgent(
 }
 
 /**
- * Whether the user may pick this item of the menu opened on `node`. An action on an agent (moving it to a group
- * included) is judged on that agent's own actions; detaching a surface edits its owner agent. Creating (Duplicate,
- * which also needs `canDuplicateAgent`, and "Create group…") is a type-level question.
+ * Whether the user may pick this item of the menu opened on `node`. An action on an agent is judged on that agent's
+ * own actions; detaching a surface edits its owner agent. Creating (Duplicate, which also needs `canDuplicateAgent`)
+ * is a type-level question.
  */
 export function isTreeNodeMenuItemAllowed(
     node: ExplorerMenuSubject,
@@ -208,19 +192,31 @@ export function treeNodeMenuItems(node: BranchTreeNode): ExplorerMenuItem[] {
                 // Authorship is read-only, so seeing the agent is enough to see who created and edited it.
                 { id: 'view-details', label: 'View details', resource: ResourceCode.Agents, action: ActionCode.Read },
                 { id: 'export', label: 'Export', resource: ResourceCode.Agents, action: ActionCode.Export },
-                { id: 'delete', label: 'Delete', resource: ResourceCode.Agents, action: ActionCode.Delete },
+                {
+                    id: 'delete',
+                    label: 'Delete',
+                    resource: ResourceCode.Agents,
+                    action: ActionCode.Delete,
+                    danger: true,
+                },
             ];
         case 'surface':
-            if (node.ownerAgentId == null) {
+            if (node.ownerAgentId == null || node.locked) {
                 return [
                     { id: 'duplicate', label: 'Duplicate', resource: ResourceCode.Surfaces, action: ActionCode.Create },
-                    { id: 'delete', label: 'Delete', resource: ResourceCode.Surfaces, action: ActionCode.Delete },
-                ];
-            }
-            if (node.locked) {
-                return [
-                    { id: 'duplicate', label: 'Duplicate', resource: ResourceCode.Surfaces, action: ActionCode.Create },
-                    { id: 'delete', label: 'Delete', resource: ResourceCode.Surfaces, action: ActionCode.Delete },
+                    {
+                        id: 'view-details',
+                        label: 'View details',
+                        resource: ResourceCode.Surfaces,
+                        action: ActionCode.Read,
+                    },
+                    {
+                        id: 'delete',
+                        label: 'Delete',
+                        resource: ResourceCode.Surfaces,
+                        action: ActionCode.Delete,
+                        danger: true,
+                    },
                 ];
             }
             return [
@@ -245,4 +241,31 @@ export function menuPositionFromClick(event: MouseEvent, menuWidth = 170): { x: 
         x: Math.min(rect.left, window.innerWidth - menuWidth - 8),
         y: rect.bottom + 4,
     };
+}
+
+/** What a section's selection item does to each selected item, as its refusal reason words it. */
+const SELECTION_ACTION_VERBS: Partial<Record<string, string>> = {
+    [LABELS_MENU_ACTION]: 'change the labels of',
+    [DELETE_SELECTED_ACTION]: 'delete',
+};
+
+/**
+ * A section's "Labels…" and "Delete selected" act on every selected item (labels are part of the item, so changing
+ * them needs its Edit): each is disabled, with the reason, when some of those items do not allow its action.
+ */
+export function gateSelectionMenuItems(
+    items: ExplorerMenuItem[],
+    selected: readonly { readonly entity_actions_allowed?: readonly ActionCode[] }[],
+    permissions: Pick<PermissionsService, 'can'>
+): ExplorerMenuItem[] {
+    return items.map((item) => {
+        const verb = SELECTION_ACTION_VERBS[item.id];
+        if (verb === undefined || item.disabled) return item;
+        const reason = selectionDenialReason(
+            selected,
+            (entity) => canOnEntity(entity, item.action, permissions, item.resource),
+            verb
+        );
+        return reason === null ? item : { ...item, disabledReason: reason };
+    });
 }

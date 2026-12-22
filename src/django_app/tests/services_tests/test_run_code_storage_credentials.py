@@ -1,6 +1,6 @@
 """Temporary storage credentials for a bare test run (/run-python-code/).
 
-A test run whose code is a storage tool gets its own service account, scoped to
+A test run of a python tool's code gets its own service account, scoped to
 `test-runs/<execution id>/` under the org's prefix, handed to the sandbox on the
 submission and revoked when the result comes back. The storage backend's admin
 API is the external boundary, replaced by FakeStorageGateway.
@@ -8,27 +8,30 @@ API is the external boundary, replaced by FakeStorageGateway.
 
 import json
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from agents.models import Surface
+from agents.models.surface_models import SurfacePythonTool, SurfaceStorageItem, ToolMode
 from rbac.models import Organization
 from rbac.models.enums import Permission
 from src.shared.models import CodeResultData
+from storage_credentials.exceptions import OrgStorageCredentialMissingError
 from storage_credentials.models import TemporaryStorageAccount
 from tables.models import (
     Graph,
     GraphStorageFilePermission,
     PythonCode,
     PythonCodeResult,
-    PythonCodeTool,
     PythonNode,
     StorageFile,
 )
 from tables.services.redis_pubsub import RedisPubSub
 from tables.services.run_python_code_service import RunPythonCodeService
+from tools.models import PythonCodeTool
 
 GATEWAY_PATH = "storage_credentials.services.session_credential_service.StorageAdminGateway"
 ORG_CREDENTIALS_PATH = "storage_credentials.services.session_credential_service.org_credential_store.get"
@@ -96,14 +99,27 @@ def _temporary_accounts(execution_id):
 
 
 @pytest.mark.django_db
-def test_storage_tool_run_gets_credentials_scoped_to_its_own_folder(
-    gateway, org, user, python_code, sandbox_intake
+@pytest.mark.parametrize("built_in", [False, True], ids=["org-tool", "built-in-tool"])
+def test_a_tool_run_reaches_only_its_own_scratch_folder(
+    gateway, org, user, python_code, sandbox_intake, built_in
 ):
-    PythonCodeTool.objects.create(python_code=python_code, org_id=org.id, use_storage=True)
+    """The files a surface grants the tool are out of reach too: a test run has no surface."""
+    tool = PythonCodeTool.objects.create(
+        python_code=python_code, org_id=None if built_in else org.id, built_in=built_in
+    )
+    surface = Surface.objects.create(org=org, name="granting-surface", instructions="")
+    SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode=ToolMode.ALLOW)
+    granted = StorageFile.objects.create(org=org, name="report.txt", path="reports/report.txt")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=granted, can_view="allow")
 
     execution_id, submitted = _run(python_code, org, user, sandbox_intake)
 
     (task,) = submitted
+    assert (task["use_storage"], task["storage_allowed_paths"], task["storage_org_prefix"]) == (
+        True,
+        [f"test-runs/{execution_id}/"],
+        f"org_{org.id}",
+    )
     assert task["storage_credentials"] == {
         "access_key": "temp-access-1",
         "secret_key": "temp-secret-1",
@@ -113,17 +129,18 @@ def test_storage_tool_run_gets_credentials_scoped_to_its_own_folder(
     assert list(_temporary_accounts(execution_id).values_list("access_key", flat=True)) == ["temp-access-1"]
     (minted,) = gateway.created
     assert f"/org_{org.id}/test-runs/{execution_id}/*" in json.dumps(minted["policy"])
+    assert "report.txt" not in json.dumps(minted["policy"])
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("storage_tool_org", [None, "other"], ids=["no-storage-tool", "storage-tool-in-another-org"])
-def test_run_without_storage_in_its_org_mints_nothing(
-    gateway, org, user, python_code, storage_tool_org, sandbox_intake
+@pytest.mark.parametrize("tool_org", [None, "other"], ids=["not-a-tool", "tool-in-another-org"])
+def test_run_of_code_that_is_no_tool_of_the_org_mints_nothing(
+    gateway, org, user, python_code, tool_org, sandbox_intake
 ):
-    """use_storage is resolved per org: another org's storage tool for the same code doesn't count."""
-    if storage_tool_org:
+    """Storage is resolved per org: another org's tool for the same code doesn't count."""
+    if tool_org:
         other_org = Organization.objects.create(name="Org Other")
-        PythonCodeTool.objects.create(python_code=python_code, org_id=other_org.id, use_storage=True)
+        PythonCodeTool.objects.create(python_code=python_code, org_id=other_org.id)
 
     execution_id, submitted = _run(python_code, org, user, sandbox_intake)
 
@@ -132,6 +149,37 @@ def test_run_without_storage_in_its_org_mints_nothing(
     assert gateway.created == []
     assert not _temporary_accounts(execution_id).exists()
     assert PythonCodeResult.objects.filter(execution_id=execution_id).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "storage_failure",
+    [
+        lambda gateway: patch(ORG_CREDENTIALS_PATH, side_effect=OrgStorageCredentialMissingError()),
+        lambda gateway: patch.object(
+            gateway, "create_service_account", AsyncMock(side_effect=ConnectionError("storage is down"))
+        ),
+    ],
+    ids=["org-has-no-storage", "storage-server-down"],
+)
+def test_a_tool_runs_without_storage_when_its_credentials_cannot_be_issued(
+    gateway, org, user, python_code, sandbox_intake, storage_failure
+):
+    """Most tools never touch a file, so missing storage must not stop their test run."""
+    PythonCodeTool.objects.create(python_code=python_code, org_id=org.id)
+
+    with storage_failure(gateway):
+        execution_id, submitted = _run(python_code, org, user, sandbox_intake)
+
+    (task,) = submitted
+    assert task["code"] == "def main(**kw): return kw"
+    assert (
+        task["use_storage"],
+        task["storage_credentials"],
+        task["storage_org_prefix"],
+        task["storage_allowed_paths"],
+    ) == (False, None, None, [])
+    assert PythonCodeResult.objects.get(execution_id=execution_id).status == PythonCodeResult.Status.PENDING
 
 
 def _validation_error() -> ValidationError:
@@ -150,7 +198,7 @@ def test_task_that_cannot_be_built_revokes_the_credentials_it_minted(
     gateway, org, user, python_code, sandbox_intake
 ):
     """Nothing is submitted, so no result will ever come back to revoke them."""
-    PythonCodeTool.objects.create(python_code=python_code, org_id=org.id, use_storage=True)
+    PythonCodeTool.objects.create(python_code=python_code, org_id=org.id)
 
     with patch("tables.services.run_python_code_service.CodeTaskData", side_effect=_validation_error()):
         execution_id, submitted = _run(python_code, org, user, sandbox_intake)
@@ -177,7 +225,7 @@ def test_a_submission_the_sandbox_does_not_take_revokes_the_credentials_it_minte
     gateway, org, user, python_code, sandbox_intake, status_code, transport_error
 ):
     """No result will come back to revoke them, so the failed submission does."""
-    PythonCodeTool.objects.create(python_code=python_code, org_id=org.id, use_storage=True)
+    PythonCodeTool.objects.create(python_code=python_code, org_id=org.id)
     if status_code is not None:
         sandbox_intake.status_code = status_code
     sandbox_intake.transport_error = transport_error

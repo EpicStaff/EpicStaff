@@ -17,6 +17,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
     ConfirmationDialogService,
+    dialogShellConfig,
     DragDropAreaComponent,
     SelectComponent,
     SelectItem,
@@ -285,13 +286,16 @@ export class CollectionDetailsComponent {
             .documents()
             .filter((d) => d.source_collection === collection.collection_id);
 
-        this.dialog.open(CopyCollectionFilesDialogComponent, {
-            data: {
-                sourceCollectionId: collection.collection_id,
-                documents,
-                allCollections: this.collectionsStorageService.collections(),
-            },
-        });
+        this.dialog.open(
+            CopyCollectionFilesDialogComponent,
+            dialogShellConfig({
+                data: {
+                    sourceCollectionId: collection.collection_id,
+                    documents,
+                    allCollections: this.collectionsStorageService.collections(),
+                },
+            })
+        );
     }
 
     onFilePreview(id: number): void {

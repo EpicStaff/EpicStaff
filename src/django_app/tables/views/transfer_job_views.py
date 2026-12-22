@@ -266,6 +266,7 @@ def _assert_downloadable(job: TransferJob, user, api_key_org_id: int | None) -> 
     # The job is the caller's own, so its items are no secret: a hidden one is refused.
     definition._assert_may_export(
         definition.selected_items(user=user, org_id=job.org_id, request=job.request),
+        request=job.request,
         entity_permissions=EntityPermissionResolver.for_user(user, job.org_id),
         not_found=PermissionDenied(_EXPORT_REVOKED),
     )

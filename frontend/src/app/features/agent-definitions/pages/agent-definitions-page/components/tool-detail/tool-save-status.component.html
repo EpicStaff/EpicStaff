@@ -1,0 +1,11 @@
+@if (label(); as text) {
+    <span
+        class="tool-save-status"
+        role="status"
+        [class.tool-save-status--error]="notSaved()"
+        [matTooltip]="hint()"
+        [matTooltipDisabled]="!hint()"
+        [attr.tabindex]="hint() ? 0 : null"
+        >{{ text }}</span
+    >
+}

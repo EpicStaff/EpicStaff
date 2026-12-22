@@ -18,15 +18,15 @@ from agents.validators.surface_validator import SurfaceValidator
 class SurfaceService:
     @staticmethod
     def validate_surface_data(*, instance, org_id, attrs):
-        """Validate surface attrs against the model and the shared-only group rule.
+        """Validate surface attrs against the model and the shared-only labels rule.
 
-        Mutates `attrs`: a surface that is or becomes owned gets `group` set to None.
+        Mutates `attrs`: a surface that is or becomes owned gets `labels` set to [].
 
         Raises:
-            SurfaceValidationError: The attrs fail model validation, or name a group
-                for a surface that has an owner agent.
+            SurfaceValidationError: The attrs fail model validation, or give labels
+                to a surface that has an owner agent.
         """
-        SurfaceService._enforce_group_only_when_shared(
+        SurfaceService._enforce_labels_only_when_shared(
             attrs, current_owner_agent_id=instance.owner_agent_id if instance else None
         )
 
@@ -45,7 +45,6 @@ class SurfaceService:
             "name",
             "instructions",
             "owner_agent",
-            "group",
         ):
             if field_name in attrs:
                 setattr(candidate, field_name, attrs[field_name])
@@ -68,8 +67,10 @@ class SurfaceService:
         mcp_tools_data = validated_data.pop("mcp_tools", [])
         storage_items_data = validated_data.pop("storage_items", [])
         knowledge_data = validated_data.pop("knowledge", [])
+        labels = validated_data.pop("labels", [])
 
         surface = Surface.objects.create(org_id=org_id, **validated_data)
+        surface.labels.set(labels)
 
         SurfaceService._sync_python_tools(surface, python_tools_data)
         SurfaceService._sync_mcp_tools(surface, mcp_tools_data)
@@ -84,7 +85,7 @@ class SurfaceService:
         instance = Surface.objects.select_for_update().get(pk=instance.pk)
         # The owner may have changed since validation; re-check against the locked row
         # so a concurrent owner change is a 400, not a constraint violation.
-        SurfaceService._enforce_group_only_when_shared(
+        SurfaceService._enforce_labels_only_when_shared(
             validated_data, current_owner_agent_id=instance.owner_agent_id
         )
 
@@ -92,6 +93,7 @@ class SurfaceService:
         mcp_tools_data = validated_data.pop("mcp_tools", None)
         storage_items_data = validated_data.pop("storage_items", None)
         knowledge_data = validated_data.pop("knowledge", None)
+        labels = validated_data.pop("labels", None)
 
         scalar_keys = list(validated_data.keys())
 
@@ -103,6 +105,9 @@ class SurfaceService:
                 instance.save(update_fields=scalar_keys)
         else:
             instance.save()
+
+        if labels is not None:
+            instance.labels.set(labels)
 
         if python_tools_data is not None or not partial:
             SurfaceService._sync_python_tools(instance, python_tools_data or [])
@@ -125,7 +130,7 @@ class SurfaceService:
         Tools, storage files and knowledge collections are re-linked, not cloned, so
         no code is copied; a storage file keeps only the flags `user` may hand out
         (`file_access`, the copy's `_FileAccessCopy`, which collects what it drops). The
-        clone is never grouped: only shared surfaces may be. The caller picks a free
+        clone gets no labels: only shared surfaces carry them. The caller picks a free
         `name` and records the last edit.
         """
         clone = Surface.objects.create(
@@ -133,7 +138,6 @@ class SurfaceService:
             name=name,
             instructions=source.instructions,
             owner_agent=owner_agent,
-            group=None,
             created_by=resolve_author(user),
         )
         SurfaceContentService.copy_content(
@@ -147,19 +151,19 @@ class SurfaceService:
         return clone
 
     @staticmethod
-    def _enforce_group_only_when_shared(attrs, *, current_owner_agent_id):
-        """Allow a group only on shared surfaces; clear it on one that is or becomes owned."""
+    def _enforce_labels_only_when_shared(attrs, *, current_owner_agent_id):
+        """Allow labels only on shared surfaces; clear them on one that is or becomes owned."""
         if "owner_agent" in attrs:
             owner_agent = attrs["owner_agent"]
         else:
             owner_agent = current_owner_agent_id
         if owner_agent is None:
             return
-        if attrs.get("group") is not None:
+        if attrs.get("labels"):
             raise SurfaceValidationError(
-                detail={"group": ["Only shared surfaces can be in a group."]}
+                detail={"labels": ["Only shared surfaces can have labels."]}
             )
-        attrs["group"] = None
+        attrs["labels"] = []
 
     @staticmethod
     def _sync_python_tools(surface, items):

@@ -105,20 +105,17 @@ export class ImportReviewDialogComponent {
             const isSingular = unreviewed === 1;
 
             this.confirmationDialogService
-                .confirm(
-                    {
-                        title: 'Import without reviewing all code?',
-                        message: `${unreviewed} of ${total} code block${total === 1 ? '' : 's'} ${
-                            isSingular ? "hasn't" : "haven't"
-                        } been opened yet.`,
-                        cautionTitle: 'Attention',
-                        caution: 'After import, this code runs in your organization.',
-                        confirmText: 'Import',
-                        cancelText: 'Continue review',
-                        type: 'warning',
-                    },
-                    { width: '485px' }
-                )
+                .confirm({
+                    title: 'Import without reviewing all code?',
+                    message: `${unreviewed} of ${total} code block${total === 1 ? '' : 's'} ${
+                        isSingular ? "hasn't" : "haven't"
+                    } been opened yet.`,
+                    cautionTitle: 'Attention',
+                    caution: 'After import, this code runs in your organization.',
+                    confirmText: 'Import',
+                    cancelText: 'Continue review',
+                    type: 'warning',
+                })
                 .pipe(takeUntilDestroyed(this.destroyRef))
                 .subscribe((result) => {
                     if (result === true) this.performImport();

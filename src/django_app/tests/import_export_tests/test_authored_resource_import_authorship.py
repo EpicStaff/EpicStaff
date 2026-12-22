@@ -13,9 +13,9 @@ from tables.import_export.services.partial_export_service import (
 )
 from tables.models import Graph
 from tables.models.graph_models import GraphNote
-from tables.models.mcp_models import McpTool
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import McpTool
 
 
 @pytest.fixture
@@ -127,7 +127,7 @@ def test_partial_import_creating_only_dependencies_leaves_graph_unauthored(
     )
     export_data = {
         EntityType.MCP_TOOL: exported_tool,
-        EntityType.CREW_NODE: [{"id": 5, "node_name": "retired crew node"}],
+        EntityType.NOTE_NODE: [{"id": 5, "content": "needs no dependency", "metadata": {}}],
     }
 
     response = _partial_import(client_as, admin_acme, acme, target, export_data)

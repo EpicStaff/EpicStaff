@@ -12,6 +12,7 @@ from ai_models.domain.specs import (
     ParameterSpec,
     ProviderSpec,
 )
+from ai_models.repository import _CATALOG_PATH, CatalogRepository
 
 
 def make_parameter(name: str = "temperature", **fields) -> ParameterSpec:
@@ -377,3 +378,16 @@ def make_catalog() -> Catalog:
             ModelKind.EMBEDDING: {"openai": {"text-embedding-3-small": embedding_model}},
         },
     )
+
+
+def patch_decision_models(monkeypatch, provider: str, *models: ModelSpec) -> None:
+    """Serve the committed catalog with `provider`'s decision models replaced by `models`."""
+    catalog = Catalog.from_json(_CATALOG_PATH.read_text())
+    decisions = {
+        **catalog.models[ModelKind.DECISION],
+        provider: {model.name: model for model in models},
+    }
+    repository = CatalogRepository(
+        replace(catalog, models={**catalog.models, ModelKind.DECISION: decisions})
+    )
+    monkeypatch.setattr(CatalogRepository, "default", classmethod(lambda cls: repository))

@@ -17,6 +17,18 @@ interface FakeDataTransfer {
     setData: () => void;
 }
 
+/** jsdom has no ResizeObserver; TooltipOnOverflowDirective needs one once rows render. */
+function stubResizeObserver(): void {
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            observe(): void {}
+            unobserve(): void {}
+            disconnect(): void {}
+        }
+    );
+}
+
 /** Dispatches a native drag event; jsdom has no DragEvent, so its dataTransfer is a plain stand-in. */
 function fireDrag(
     target: Element,
@@ -116,15 +128,7 @@ describe('StorageTreeComponent drag and drop', () => {
     }
 
     beforeEach(() => {
-        // jsdom has no ResizeObserver; TooltipOnOverflowDirective needs one once rows render.
-        vi.stubGlobal(
-            'ResizeObserver',
-            class {
-                observe(): void {}
-                unobserve(): void {}
-                disconnect(): void {}
-            }
-        );
+        stubResizeObserver();
         TestBed.configureTestingModule({
             imports: [StorageTreeComponent],
             providers: [{ provide: PermissionsService, useValue: { can: () => true, canAny: () => true } }],
@@ -298,19 +302,111 @@ describe('StorageTreeComponent drag and drop', () => {
     });
 });
 
+describe('StorageTreeComponent folder click', () => {
+    const name = (path: string): string => `.storage-tree__name[data-path="${path}"]`;
+    const chevron = (path: string): string => `.storage-tree__item[data-path="${path}"] .storage-tree__chevron-btn`;
+
+    beforeEach(() => stubResizeObserver());
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    // `reports` starts open, `archive` closed, `empty` has nothing in it. The page clears its preview on a toggle,
+    // so the toggle has to come before the selection.
+    it.each<{
+        when: string;
+        clicks: [target: string, modifiers?: MouseEventInit][];
+        events: string[];
+        selected: string[];
+        open: string[];
+    }>([
+        {
+            when: 'a closed folder: opens and selects it',
+            clicks: [[name('archive')]],
+            events: ['toggled archive', 'selected archive'],
+            selected: ['archive'],
+            open: ['reports', 'archive'],
+        },
+        {
+            when: 'a closed folder twice: closes it again',
+            clicks: [[name('archive')], [name('archive')]],
+            events: ['toggled archive', 'selected archive', 'toggled archive', 'selected archive'],
+            selected: ['archive'],
+            open: ['reports'],
+        },
+        {
+            when: 'an open folder that is not selected: only selects it',
+            clicks: [[name('reports')]],
+            events: ['selected reports'],
+            selected: ['reports'],
+            open: ['reports'],
+        },
+        {
+            when: 'an open folder deselected with Ctrl: only selects it again',
+            clicks: [[name('reports')], [name('reports'), { ctrlKey: true }], [name('reports')]],
+            events: ['selected reports', 'selected reports'],
+            selected: ['reports'],
+            open: ['reports'],
+        },
+        {
+            when: 'an open folder among several selected rows: narrows the selection to it',
+            clicks: [[name('notes.txt')], [name('reports'), { ctrlKey: true }], [name('reports')]],
+            events: ['selected reports'],
+            selected: ['reports'],
+            open: ['reports'],
+        },
+        ...(['ctrlKey', 'metaKey', 'shiftKey'] as const).map((modifier) => ({
+            when: `a closed folder with ${modifier}: only selects it`,
+            clicks: [[name('archive'), { [modifier]: true }] as [string, MouseEventInit]],
+            events: [],
+            selected: ['archive'],
+            open: ['reports'],
+        })),
+        {
+            when: 'an empty folder: only selects it',
+            clicks: [[name('empty')]],
+            events: ['selected empty'],
+            selected: ['empty'],
+            open: ['reports'],
+        },
+        {
+            when: 'the chevron: opens the folder without selecting it',
+            clicks: [[chevron('archive')]],
+            events: ['toggled archive'],
+            selected: [],
+            open: ['reports', 'archive'],
+        },
+    ])('$when', ({ clicks, events, selected, open }) => {
+        TestBed.configureTestingModule({
+            imports: [StorageTreeComponent],
+            providers: [{ provide: PermissionsService, useValue: { can: () => true, canAny: () => true } }],
+        });
+        const fixture = TestBed.createComponent(StorageTreeComponent);
+        const host = fixture.nativeElement as HTMLElement;
+        const empty: StorageItem = { id: 40, name: 'empty', path: 'empty', type: 'folder', is_empty: true };
+        fixture.componentRef.setInput('items', [...buildTree().tree, empty]);
+        const emitted: string[] = [];
+        fixture.componentInstance.folderToggled.subscribe((item) => emitted.push(`toggled ${item.path}`));
+        fixture.componentInstance.folderSelected.subscribe((item) => emitted.push(`selected ${item.path}`));
+        fixture.detectChanges();
+
+        for (const [target, modifiers] of clicks) {
+            host.querySelector(target)!.dispatchEvent(new MouseEvent('click', { bubbles: true, ...modifiers }));
+            fixture.detectChanges();
+        }
+
+        const pathsOf = (selector: string): (string | null)[] =>
+            Array.from(host.querySelectorAll(selector)).map((element) => element.getAttribute('data-path'));
+        expect(emitted).toEqual(events);
+        expect(pathsOf('.storage-tree__name[aria-pressed="true"]')).toEqual(selected);
+        expect(pathsOf('.storage-tree__item:has([aria-expanded="true"].storage-tree__chevron-btn)')).toEqual(open);
+    });
+});
+
 describe('StorageTreeComponent actions by the actions on each item', () => {
     let fixture: ComponentFixture<StorageTreeComponent>;
 
     beforeEach(() => {
-        // jsdom has no ResizeObserver; TooltipOnOverflowDirective needs one once rows render.
-        vi.stubGlobal(
-            'ResizeObserver',
-            class {
-                observe(): void {}
-                unobserve(): void {}
-                disconnect(): void {}
-            }
-        );
+        stubResizeObserver();
         // The role grants every Files action: only the items' own actions differ.
         TestBed.configureTestingModule({
             imports: [StorageTreeComponent],
@@ -442,4 +538,36 @@ describe('StorageTreeComponent actions by the actions on each item', () => {
         rightClickRow(fixture, 'reports');
         expect(menuLabels(fixture)).toEqual([]);
     });
+});
+
+describe('StorageTreeComponent sidebar toggle', () => {
+    it.each([
+        [true, 'Hide sidebar', 'true'],
+        [false, 'Show sidebar', 'false'],
+    ])(
+        'with the sidebar open: %s, its header toggle is "%s" (aria-expanded %s) and asks to toggle it',
+        (sidebarOpen, name, expanded) => {
+            TestBed.configureTestingModule({
+                imports: [StorageTreeComponent],
+                providers: [{ provide: PermissionsService, useValue: { can: () => true, canAny: () => true } }],
+            });
+            const fixture = TestBed.createComponent(StorageTreeComponent);
+            fixture.componentRef.setInput('items', []);
+            fixture.componentRef.setInput('sidebarOpen', sidebarOpen);
+            fixture.detectChanges();
+            let closed = 0;
+            fixture.componentInstance.closeSidebar.subscribe(() => closed++);
+
+            const toggle = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+                '.storage-tree__header app-sidebar-toggle-button button'
+            )!;
+            toggle.click();
+
+            expect([toggle.getAttribute('aria-label'), toggle.getAttribute('aria-expanded'), closed]).toEqual([
+                name,
+                expanded,
+                1,
+            ]);
+        }
+    );
 });

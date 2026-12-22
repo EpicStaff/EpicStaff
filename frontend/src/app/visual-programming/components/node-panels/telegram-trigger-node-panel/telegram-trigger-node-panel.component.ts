@@ -19,6 +19,7 @@ import {
     ConfirmationDialogService,
     createColumnWidthState,
     CustomInputComponent,
+    dialogShellConfig,
     HelpTooltipComponent,
     HintMessageComponent,
     SelectComponent,
@@ -337,9 +338,7 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
     }
 
     protected triggerCreateSecrets(): void {
-        this.dialog.open(AddSecretDialogComponent, {
-            width: '480px',
-        });
+        this.dialog.open(AddSecretDialogComponent, dialogShellConfig());
     }
 
     onEditing(): void {

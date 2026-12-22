@@ -29,6 +29,7 @@ import { MAT_TOOLTIP_DEFAULT_OPTIONS, MatTooltipModule, TooltipPosition } from '
 import {
     AppSvgIconComponent,
     CustomInputComponent,
+    dialogShellConfig,
     SelectComponent,
     SelectDropdownComponent,
     SelectDropdownHeaderAction,
@@ -581,7 +582,7 @@ export class KeyValueNodePanelComponent extends BaseSidePanel<KeyValueNodeModel>
     protected openCreateTable(): void {
         this.tableDropdown()?.close();
         this.dialog
-            .open<KeyValueTable | null>(KeyValueTableDialogComponent, { width: '480px' })
+            .open<KeyValueTable | null>(KeyValueTableDialogComponent, dialogShellConfig())
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((table) => {
                 if (!table) return;

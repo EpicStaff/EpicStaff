@@ -310,7 +310,8 @@ policy](../operator/add-a-market-source.md#update-policy)):
   this upgrade took. The node first backs up the database as it is, so the restore can be
   undone. Changes made since the backup are lost. After a successful restore, Cancel, Retry and
   a newer version are offered again. A restore that failed after the node had begun
-  recreating the database leaves only another restore, or deleting the plugin.
+  recreating the database leaves only another restore, or deleting the plugin, until a restore
+  succeeds.
 
 **Suspended organizations.** An organization suspended during an upgrade keeps the version it
 had. Resumed later, it is upgraded like the others, with the upgrade hook.
