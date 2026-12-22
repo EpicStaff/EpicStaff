@@ -552,6 +552,7 @@ class HumanApprovalNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDelet
     )
     choices = models.JSONField(default=list, blank=True)
     allow_multiple_choices = models.BooleanField(default=False)
+    allow_other_answer = models.BooleanField(default=False)
     timeout_enabled = models.BooleanField(default=False)
     timeout_seconds = models.PositiveIntegerField(null=True, blank=True, default=None)
     approved_next_node_id = models.BigIntegerField(null=True, default=None)
@@ -564,6 +565,23 @@ class HumanApprovalNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDelet
         """The route fields a node of this form follows; any form has Timeout while it is on."""
         outcome_routes = cls._OUTCOME_ROUTE_FIELDS_BY_FORM[response_type]
         return (*outcome_routes, "timeout_next_node_id") if timeout_enabled else outcome_routes
+
+    @staticmethod
+    def choice_settings_of_form(
+        response_type: str,
+        *,
+        choices: list[str] | None,
+        allow_multiple_choices: bool | None,
+        allow_other_answer: bool | None,
+    ) -> dict:
+        """The choice settings a node of this form stores; empty unless it is a Choices form."""
+        if response_type == ApprovalResponseType.CHOICES:
+            return {
+                "choices": choices or [],
+                "allow_multiple_choices": bool(allow_multiple_choices),
+                "allow_other_answer": bool(allow_other_answer),
+            }
+        return {"choices": [], "allow_multiple_choices": False, "allow_other_answer": False}
 
     class Meta:
         default_manager_name = "objects"

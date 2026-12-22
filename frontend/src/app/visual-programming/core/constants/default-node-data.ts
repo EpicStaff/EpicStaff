@@ -162,6 +162,7 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         response_type: 'boolean',
         choices: [],
         allow_multiple_choices: false,
+        allow_other_answer: false,
         timeout_enabled: false,
         timeout_seconds: null,
     }),

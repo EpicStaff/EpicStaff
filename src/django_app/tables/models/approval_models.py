@@ -76,8 +76,9 @@ class ApprovalResponseType(models.TextChoices):
 class ApprovalRequest(models.Model):
     """One visit of a session to a Human approval node, and its outcome.
 
-    The node's form (`response_type`, `choices`, `allow_multiple_choices`) is copied at the
-    pause, so an edit of the node does not change what an open request asks for.
+    The node's form (`response_type`, `choices`, `allow_multiple_choices`,
+    `allow_other_answer`) is copied at the pause, so an edit of the node does not change
+    what an open request asks for.
     """
 
     objects = ApprovalRequestQuerySet.as_manager()
@@ -113,6 +114,7 @@ class ApprovalRequest(models.Model):
     )
     choices = models.JSONField(default=list)
     allow_multiple_choices = models.BooleanField(default=False)
+    allow_other_answer = models.BooleanField(default=False)
     decision = models.JSONField(null=True, default=None)
     decided_by_user = models.ForeignKey(
         "tables.User",

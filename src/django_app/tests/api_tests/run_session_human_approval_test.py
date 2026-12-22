@@ -141,13 +141,23 @@ def test_crew_is_told_whether_the_node_has_an_active_approver(
     ("form", "expected_form"),
     [
         pytest.param(
-            choices_form(allow_multiple=True),
-            {"response_type": "choices", "choices": OPTIONS, "allow_multiple_choices": True},
+            choices_form(allow_multiple=True, allow_other=True),
+            {
+                "response_type": "choices",
+                "choices": OPTIONS,
+                "allow_multiple_choices": True,
+                "allow_other_answer": True,
+            },
             id="choices",
         ),
         pytest.param(
             TEXT_FORM,
-            {"response_type": "text", "choices": [], "allow_multiple_choices": False},
+            {
+                "response_type": "text",
+                "choices": [],
+                "allow_multiple_choices": False,
+                "allow_other_answer": False,
+            },
             id="text",
         ),
     ],
@@ -178,6 +188,7 @@ def test_crew_receives_the_form_and_the_answered_route_by_runtime_name(
             "response_type",
             "choices",
             "allow_multiple_choices",
+            "allow_other_answer",
             "answered_next_node",
             "approved_next_node",
             "rejected_next_node",

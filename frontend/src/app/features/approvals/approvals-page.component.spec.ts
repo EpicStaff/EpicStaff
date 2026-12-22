@@ -31,6 +31,9 @@ const OPEN_ROW = {
 const OPTIONS = ['Refund in full', 'Partial refund', 'Store credit'];
 const ONE_ANSWER_ROW = { ...OPEN_ROW, response_type: 'choices', choices: OPTIONS };
 const SEVERAL_ANSWERS_ROW = { ...ONE_ANSWER_ROW, allow_multiple_choices: true };
+const ONE_ANSWER_OR_OTHER_ROW = { ...ONE_ANSWER_ROW, allow_other_answer: true };
+const SEVERAL_ANSWERS_OR_OTHER_ROW = { ...SEVERAL_ANSWERS_ROW, allow_other_answer: true };
+const OTHER_TEXT = 'Refund by bank transfer';
 const TEXT_ROW = { ...OPEN_ROW, response_type: 'text' };
 const DECIDED_BY_ANOTHER = {
     ...OPEN_ROW,
@@ -200,6 +203,25 @@ describe('ApprovalsPageComponent', () => {
         writeComment(text);
     }
 
+    /** Picks the "Other" choice of a Choices request, through its label when it has one. */
+    function chooseOther(): void {
+        const other = byTestId('approval-other-option');
+        click(other.closest('label') ?? other);
+    }
+
+    /** Types the approver's own answer into the "Other" field. */
+    function typeOther(text: string): void {
+        const host = byTestId('approval-other-input');
+        const field =
+            host instanceof HTMLInputElement || host instanceof HTMLTextAreaElement
+                ? host
+                : host.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea');
+        expect(field, 'Other answer field').not.toBeNull();
+        field!.value = text;
+        field!.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+    }
+
     function submit(): void {
         const shown = button('Submit answer');
         expect(shown, 'Submit answer button').toBeDefined();
@@ -291,6 +313,88 @@ describe('ApprovalsPageComponent', () => {
         const decide = httpMock.expectOne(isDecide);
         expect(decide.request.body).toEqual(body);
     });
+
+    // "Other" is never sent with listed options: picking one clears the other.
+    it.each([
+        {
+            steps: 'one answer: a listed option, then Other',
+            row: ONE_ANSWER_OR_OTHER_ROW,
+            answerIt: () => {
+                choose('Partial refund');
+                chooseOther();
+                typeOther(OTHER_TEXT);
+            },
+            body: { other_answer: OTHER_TEXT },
+        },
+        {
+            steps: 'several answers: two listed options, then Other',
+            row: SEVERAL_ANSWERS_OR_OTHER_ROW,
+            answerIt: () => {
+                choose('Refund in full');
+                choose('Store credit');
+                chooseOther();
+                typeOther(OTHER_TEXT);
+            },
+            body: { other_answer: OTHER_TEXT },
+        },
+        {
+            steps: 'one answer: Other, then a listed option',
+            row: ONE_ANSWER_OR_OTHER_ROW,
+            answerIt: () => {
+                chooseOther();
+                typeOther(OTHER_TEXT);
+                choose('Partial refund');
+            },
+            body: { answer: 'Partial refund' },
+        },
+        {
+            steps: 'several answers: a listed option, Other, then another listed option',
+            row: SEVERAL_ANSWERS_OR_OTHER_ROW,
+            answerIt: () => {
+                choose('Refund in full');
+                chooseOther();
+                typeOther(OTHER_TEXT);
+                choose('Store credit');
+            },
+            body: { answer: ['Store credit'] },
+        },
+    ])('sends only the last kind of answer picked, $steps', ({ row, answerIt, body }) => {
+        showOpen(row);
+
+        answerIt();
+        submit();
+
+        const decide = httpMock.expectOne(isDecide);
+        expect(decide.request.body).toEqual(body);
+    });
+
+    it.each([
+        { refused: 'other_answer', atOtherField: true },
+        { refused: 'answer', atOtherField: false },
+    ])(
+        'shows a refused $refused at the Other field: $atOtherField, else in a toast, and keeps the row open',
+        ({ refused, atOtherField }) => {
+            const reason = 'Server reason 4b1e';
+            showOpen(ONE_ANSWER_OR_OTHER_ROW);
+            chooseOther();
+            typeOther(OTHER_TEXT);
+            submit();
+
+            httpMock.expectOne(isDecide).flush(
+                {
+                    type: 'validation_error',
+                    errors: [{ code: 'invalid', detail: reason, attr: refused, context: null }],
+                },
+                { status: 400, statusText: 'Bad Request' }
+            );
+            fixture.detectChanges();
+
+            expect(byTestId('approval-other-input').textContent?.includes(reason)).toBe(atOtherField);
+            expect(toastTexts().includes(reason)).toBe(!atOtherField);
+            expect(button('Submit answer')).toBeDefined();
+            httpMock.expectNone(isListRead);
+        }
+    );
 
     // A check mark tells the approver they may pick more than one option; one answer shows none.
     it.each([

@@ -13,9 +13,11 @@ import {
     SelectItem,
     TabButtonComponent,
 } from '@shared/components';
+import { ServerErrorItem } from '@shared/directives';
 import {
     extractErrorCode,
     extractErrorContext,
+    extractFieldErrors,
     extractServerMessage,
     flowUrl,
     httpFailureReason,
@@ -54,6 +56,8 @@ const LIVE_RELOAD_DEBOUNCE_MS = 300;
 const TIME_LEFT_TICK_MS = 60_000;
 /** The toolbar filters' value for "no filter". */
 const ALL = 'all';
+/** The decide field of an "Other" answer: its errors show under the row's field, not in a toast. */
+const OTHER_ANSWER_FIELD = 'other_answer';
 
 type ResponseTypeFilter = ApprovalResponseType | typeof ALL;
 type ClosedStatusFilter = ApprovalClosedStatus | typeof ALL;
@@ -130,6 +134,8 @@ export class ApprovalsPageComponent implements OnInit {
     protected readonly loadFailed = signal(false);
     /** Requests whose decision is on its way; their buttons wait for the answer. */
     protected readonly decidingIds = signal<ReadonlySet<number>>(new Set());
+    /** Per request: the server's errors about the "Other" answer last sent, shown under its field. */
+    protected readonly otherAnswerErrors = signal<ReadonlyMap<number, readonly ServerErrorItem[]>>(new Map());
     protected readonly order = computed(() => this.orders()[this.activeTab()]);
     protected readonly sortLabel = computed(() => (this.order() === 'oldest' ? 'Oldest first' : 'Newest first'));
     protected readonly sortHint = computed(() =>
@@ -310,8 +316,13 @@ export class ApprovalsPageComponent implements OnInit {
         else this.draftIds.delete(requestId);
     }
 
+    protected otherAnswerErrorsFor(requestId: number): readonly ServerErrorItem[] | null {
+        return this.otherAnswerErrors().get(requestId) ?? null;
+    }
+
     protected send(request: ApprovalRequest, body: DecideApprovalRequest): void {
         if (this.isDeciding(request.id)) return;
+        this.setOtherAnswerErrors(request.id, null);
         this.setDeciding(request.id, true);
         this.approvalsApi
             .decide(request.id, body)
@@ -345,8 +356,16 @@ export class ApprovalsPageComponent implements OnInit {
         this.load();
     }
 
-    /** Another approver (or the deadline, or a stop) got there first: say who, and take the row off the Waiting tab. */
+    /**
+     * A refused "Other" answer shows under its field. Another approver (or the deadline, or a stop) got there first:
+     * say who, and take the row off the Waiting tab. Anything else goes to a toast.
+     */
     private handleDecideError(request: ApprovalRequest, error: unknown): void {
+        const otherAnswerErrors = extractFieldErrors(error).filter((item) => item.attr === OTHER_ANSWER_FIELD);
+        if (otherAnswerErrors.length > 0) {
+            this.setOtherAnswerErrors(request.id, otherAnswerErrors);
+            return;
+        }
         if (extractErrorCode(error) !== ALREADY_DECIDED) {
             this.toast.error(extractServerMessage(error) ?? `Couldn't save the decision. ${httpFailureReason(error)}`);
             return;
@@ -369,6 +388,7 @@ export class ApprovalsPageComponent implements OnInit {
     private removeRequest(request: ApprovalRequest): void {
         this.decidedCount++;
         this.draftIds.delete(request.id);
+        this.setOtherAnswerErrors(request.id, null);
         // A live reload may have taken it off already, counts included.
         if (this.requests().some((shown) => shown.id === request.id)) {
             this.requests.update((requests) => requests.filter((shown) => shown.id !== request.id));
@@ -389,6 +409,16 @@ export class ApprovalsPageComponent implements OnInit {
         } else if (this.totalCount() > 0) {
             this.load();
         }
+    }
+
+    private setOtherAnswerErrors(requestId: number, errors: readonly ServerErrorItem[] | null): void {
+        if (!errors && !this.otherAnswerErrors().has(requestId)) return;
+        this.otherAnswerErrors.update((current) => {
+            const next = new Map(current);
+            if (errors) next.set(requestId, errors);
+            else next.delete(requestId);
+            return next;
+        });
     }
 
     private setDeciding(requestId: number, deciding: boolean): void {

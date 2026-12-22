@@ -103,15 +103,26 @@
             @if (isChoicesForm) {
                 <app-diff-field-mark [diffField]="'choices'">
                     <div class="choices">
-                        <app-diff-field-mark [diffField]="'allow_multiple_choices'">
-                            <label class="choices__multiple text-body-small">
-                                <app-checkbox
-                                    data-testid="allow-multiple-choices"
-                                    formControlName="allow_multiple_choices"
-                                />
-                                Allow several answers
-                            </label>
-                        </app-diff-field-mark>
+                        <div class="choices__toggles">
+                            <app-diff-field-mark [diffField]="'allow_multiple_choices'">
+                                <label class="choices__toggle text-body-small">
+                                    <app-checkbox
+                                        data-testid="allow-multiple-choices"
+                                        formControlName="allow_multiple_choices"
+                                    />
+                                    Allow several answers
+                                </label>
+                            </app-diff-field-mark>
+                            <app-diff-field-mark [diffField]="'allow_other_answer'">
+                                <label class="choices__toggle text-body-small">
+                                    <app-checkbox
+                                        data-testid="allow-other-answer"
+                                        formControlName="allow_other_answer"
+                                    />
+                                    Allow other answer
+                                </label>
+                            </app-diff-field-mark>
+                        </div>
                         <app-string-list
                             data-testid="choices"
                             formControlName="choices"

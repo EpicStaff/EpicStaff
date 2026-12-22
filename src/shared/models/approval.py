@@ -26,10 +26,15 @@ class Decision(BaseModel):
     chosen options as a list in the options' order (one item when one answer is allowed)
     or the text for `answered`, None for a timeout. `decided_by_display` is filled by
     Django, so crew can write its `approval_decided` message without looking anything up.
+
+    `other_option_selected` is set only on a request that offers an "Other" option: True
+    when the approver typed their own answer (then `answer` is a one-item list holding that
+    text), False when they picked listed options. It is None on any other request.
     """
 
     decision: Literal["approved", "rejected", "answered", "timeout"]
     answer: bool | str | list[str] | None = None
+    other_option_selected: bool | None = None
     comment: str | None = None
     decided_by: DecidedBy
     decided_by_display: str

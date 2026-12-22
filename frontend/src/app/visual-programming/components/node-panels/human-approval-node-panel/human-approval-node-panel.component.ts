@@ -338,6 +338,7 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
             response_type: [node.data.response_type ?? 'boolean'],
             choices: this.fb.nonNullable.control<string[]>([...(node.data.choices ?? [])]),
             allow_multiple_choices: [node.data.allow_multiple_choices ?? false],
+            allow_other_answer: [node.data.allow_other_answer ?? false],
             input_map: this.fb.array([]),
             output_variable_path: [node.output_variable_path || ''],
             timeout_unit: this.fb.nonNullable.control<TimeoutUnit>(
@@ -387,6 +388,7 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
             response_type: responseType,
             choices: isChoices ? filledChoices(value.choices ?? []) : [],
             allow_multiple_choices: isChoices && value.allow_multiple_choices === true,
+            allow_other_answer: isChoices && value.allow_other_answer === true,
             timeout_enabled: timeoutEnabled,
             timeout_seconds: timeoutEnabled ? (value.timeout_seconds ?? null) : null,
         };

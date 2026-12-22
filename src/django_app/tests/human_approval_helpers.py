@@ -26,12 +26,15 @@ MESSAGE = "Approve the refund of 40 EUR?"
 OPTIONS = ["Refund in full", "Partial refund", "Store credit"]
 
 
-def choices_form(allow_multiple: bool = False, options: list[str] = OPTIONS) -> dict:
-    """The node fields of a Choices form offering `options`."""
+def choices_form(
+    allow_multiple: bool = False, options: list[str] = OPTIONS, allow_other: bool = False
+) -> dict:
+    """The node fields of a Choices form offering `options`, and "Other" when `allow_other`."""
     return {
         "response_type": "choices",
         "choices": list(options),
         "allow_multiple_choices": allow_multiple,
+        "allow_other_answer": allow_other,
     }
 
 

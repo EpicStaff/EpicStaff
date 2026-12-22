@@ -306,6 +306,7 @@ class HumanApprovalNodeData(BaseModel):
     response_type: Literal["boolean", "choices", "text"] = "boolean"
     choices: list[str] = []
     allow_multiple_choices: bool = False
+    allow_other_answer: bool = False
     timeout_enabled: bool = False
     approved_next_node: str | None = None
     rejected_next_node: str | None = None

@@ -108,7 +108,8 @@ $stack-below: 1100px;
         }
 
         // One line of text centred in the 40px field: the design's 12px top inset leaves no room for the 18px line.
-        &--comment {
+        &--comment,
+        &--line {
             height: 40px;
             min-height: 40px;
             padding: 10px var(--space-md);
@@ -148,6 +149,15 @@ $stack-below: 1100px;
         margin: 0;
         padding: 0;
         border: 0;
+    }
+
+    // The "Other" answer takes a line of its own under the options.
+    &__other {
+        display: flex;
+        flex: 1 0 100%;
+        flex-direction: column;
+        gap: var(--space-2xs);
+        min-width: 0;
     }
 
     // The form label beside the question already says it; screen readers still get the group's name.

@@ -35,7 +35,19 @@ const CANDIDATES = [
 /** A second Human approval node, only there to be a route's target. */
 const TARGET_ID = 104;
 
-type HumanNodeFields = Partial<Record<'timeout_enabled' | 'timeout_seconds' | 'approvers', unknown>>;
+type HumanNodeFields = Partial<
+    Record<
+        | 'timeout_enabled'
+        | 'timeout_seconds'
+        | 'approvers'
+        | 'response_type'
+        | 'choices'
+        | 'allow_multiple_choices'
+        | 'allow_other_answer'
+        | 'answered_next_node_id',
+        unknown
+    >
+>;
 
 function humanNodeDto(id: number, name: string, listed: typeof CANDIDATES, fields: HumanNodeFields = {}) {
     return {
@@ -467,8 +479,18 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         fixture.detectChanges();
     }
 
-    it('saves the Choices form with its options in order, several answers allowed and one Answered output', () => {
-        const panel = open(loadedHumanNode([CANDIDATES[0]]));
+    /** The "Allow other answer" checkbox, or null where the form has none. */
+    function allowOtherCheckbox(): HTMLInputElement | null {
+        return fixture.nativeElement.querySelector(
+            '[data-testid="allow-other-answer"] input[type="checkbox"]'
+        ) as HTMLInputElement | null;
+    }
+
+    it('saves the Choices form with its options in order, several answers and "Other" allowed and one Answered output', () => {
+        const loaded = loadedHumanNode([CANDIDATES[0]]);
+        const panel = open(loaded);
+        // "Other" belongs to a Choices form only.
+        expect(allowOtherCheckbox(), 'Allow other answer on a Boolean form').toBeNull();
 
         switchToChoices();
         // A new Choices form starts with two empty option rows.
@@ -484,6 +506,11 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         expect(allowSeveral.checked).toBe(false);
         allowSeveral.click();
         fixture.detectChanges();
+        const allowOther = allowOtherCheckbox();
+        expect(allowOther, 'Allow other answer on a Choices form').not.toBeNull();
+        expect(allowOther!.checked).toBe(false);
+        allowOther!.click();
+        fixture.detectChanges();
 
         const saved = panel.onSave()!;
         expect(saved.data).toEqual(
@@ -491,11 +518,41 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
                 response_type: 'choices',
                 choices: ['Refund in full', 'Refund half', 'Store credit'],
                 allow_multiple_choices: true,
+                allow_other_answer: true,
             })
         );
         expect((saved.ports ?? []).filter((port) => port.port_type === 'output').map((port) => port.role)).toEqual([
             'human-approval-answered',
         ]);
+        const previous = { nodes: [loaded], connections: [] } as unknown as FlowModel;
+        const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+        expect(savedHumanNode(previous, current)).toEqual(
+            expect.objectContaining({ response_type: 'choices', allow_other_answer: true })
+        );
+    });
+
+    it('loads a Choices node that allows "Other" with the box ticked, and saves it unticked', () => {
+        const loaded = loadedHumanNode([CANDIDATES[0]], {
+            response_type: 'choices',
+            choices: ['Refund in full', 'Store credit'],
+            allow_multiple_choices: false,
+            allow_other_answer: true,
+            answered_next_node_id: null,
+        });
+        const panel = open(loaded);
+
+        const allowOther = allowOtherCheckbox();
+        expect(allowOther, 'Allow other answer').not.toBeNull();
+        expect(allowOther!.checked).toBe(true);
+        allowOther!.click();
+        fixture.detectChanges();
+
+        const saved = panel.onSave()!;
+        const previous = { nodes: [loaded], connections: [] } as unknown as FlowModel;
+        const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+        expect(savedHumanNode(previous, current)).toEqual(
+            expect.objectContaining({ response_type: 'choices', allow_other_answer: false })
+        );
     });
 
     // The flow save refuses invalid options; the panel only points them out.

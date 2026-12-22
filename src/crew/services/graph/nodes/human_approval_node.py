@@ -92,6 +92,7 @@ class HumanApprovalNode(BaseNode):
             answer=decision.answer,
             decided_by_display=decision.decided_by_display,
             comment=decision.comment,
+            other_option_selected=decision.other_option_selected,
             node_type=self.TYPE,
         )
         self._set_next_node(state, decision.decision)
@@ -120,7 +121,7 @@ class HumanApprovalNode(BaseNode):
         answers[self.node_data.response_type] = decision.answer
         # Flow variables hold JSON values only; `decided_at` keeps its UTC offset form.
         return {
-            **decision.model_dump(mode="json", exclude={"answer"}),
+            **decision.model_dump(mode="json", exclude={"answer", "other_option_selected"}),
             **answers,
             "decided_at": decision.decided_at.isoformat(),
         }

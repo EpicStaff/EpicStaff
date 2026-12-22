@@ -59,7 +59,13 @@
     }
 }
 
-.choices__multiple {
+.choices__toggles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+}
+
+.choices__toggle {
     display: inline-flex;
     align-items: center;
     gap: 8px;

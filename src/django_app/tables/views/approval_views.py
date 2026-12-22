@@ -166,7 +166,9 @@ class ApprovalRequestDecideView(ApprovalRequestScopeMixin, generics.GenericAPIVi
             200: ApprovalRequestSerializer,
             400: OpenApiResponse(
                 description="The body does not fit the form the request was opened with: "
-                "Boolean takes `decision` and `comment`, Choices and Text take `answer`."
+                "Boolean takes `decision` and `comment`, Choices and Text take `answer`. "
+                'A Choices request that offers "Other" takes `other_answer` instead of '
+                "`answer`, never both."
             ),
             404: OpenApiResponse(
                 description="Unknown request, another org, or not a listed approver."
@@ -183,7 +185,7 @@ class ApprovalRequestDecideView(ApprovalRequestScopeMixin, generics.GenericAPIVi
             raise NotFound()
         approval = (
             self.listed_requests()
-            .only("pk", "response_type", "choices", "allow_multiple_choices")
+            .only("pk", "response_type", "choices", "allow_multiple_choices", "allow_other_answer")
             .filter(pk=request_id)
             .first()
         )
@@ -197,6 +199,7 @@ class ApprovalRequestDecideView(ApprovalRequestScopeMixin, generics.GenericAPIVi
             user=request.user,
             decision=body.validated_data.get("decision"),
             answer=body.validated_data.get("answer"),
+            other_answer=body.validated_data.get("other_answer"),
             comment=body.validated_data.get("comment"),
         )
         return Response(

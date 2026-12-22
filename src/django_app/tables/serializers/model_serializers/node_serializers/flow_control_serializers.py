@@ -237,6 +237,7 @@ class HumanApprovalNodeSerializer(
             "response_type",
             "choices",
             "allow_multiple_choices",
+            "allow_other_answer",
             "timeout_enabled",
             "timeout_seconds",
             "approved_next_node_id",
@@ -285,12 +286,14 @@ class HumanApprovalNodeSerializer(
 
         response_type = current("response_type") or ApprovalResponseType.BOOLEAN
         attrs["response_type"] = response_type
-        if response_type == ApprovalResponseType.CHOICES:
-            attrs["choices"] = current("choices") or []
-            attrs["allow_multiple_choices"] = bool(current("allow_multiple_choices"))
-        else:
-            attrs["choices"] = []
-            attrs["allow_multiple_choices"] = False
+        attrs.update(
+            HumanApprovalNode.choice_settings_of_form(
+                response_type,
+                choices=current("choices"),
+                allow_multiple_choices=current("allow_multiple_choices"),
+                allow_other_answer=current("allow_other_answer"),
+            )
+        )
         timeout_enabled = bool(current("timeout_enabled"))
         attrs["timeout_enabled"] = timeout_enabled
         attrs["timeout_seconds"] = current("timeout_seconds") if timeout_enabled else None

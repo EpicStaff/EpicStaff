@@ -37,6 +37,7 @@ class ApprovalDecisionService:
         decision: str | None,
         answer: str | list[str] | None,
         comment: str | None,
+        other_answer: str | None = None,
     ) -> ApprovalRequest:
         """Decide the request, set its session `pending` and resume it after the commit.
 
@@ -48,12 +49,15 @@ class ApprovalDecisionService:
             decision: `approved` or `rejected` for a Boolean form, None for the others.
             answer: The list of options of a Choices form or the text of a Text form, None
                 for a Boolean one; the caller has checked it against the request's options.
+            other_answer: The approver's own text on a Choices form that offers "Other",
+                given instead of `answer`; stored as the only option picked.
 
         Raises:
             NotFound: No such request in `org_id`, or `user` is not one of its approvers.
             ApprovalAlreadyDecidedError: Decided, timed out or cancelled before.
             SessionNotWaitingError: The request is open but its session no longer waits.
-            DecisionDoesNotFitFormError: `decision` and `answer` do not fit the form.
+            DecisionDoesNotFitFormError: `decision`, `answer` and `other_answer` do not fit
+                the form.
         """
         session_id = (
             ApprovalRequest.objects.listing_member(org_id=org_id, user_id=user.pk)
@@ -73,7 +77,9 @@ class ApprovalDecisionService:
                 )
             if session.status != Session.SessionStatus.WAIT_FOR_USER:
                 raise SessionNotWaitingError()
-            status, stored_answer = self._outcome(approval, decision=decision, answer=answer)
+            status, stored_answer, other_option_selected = self._outcome(
+                approval, decision=decision, answer=answer, other_answer=other_answer
+            )
 
             now = timezone.now()
             comment = comment or None
@@ -83,6 +89,7 @@ class ApprovalDecisionService:
                 decision=Decision(
                     decision=status.value,
                     answer=stored_answer,
+                    other_option_selected=other_option_selected,
                     comment=comment,
                     decided_by=DecidedBy(kind="member", user_id=user.pk),
                     decided_by_display=member_display_name(user),
@@ -220,17 +227,37 @@ class ApprovalDecisionService:
 
     @staticmethod
     def _outcome(
-        approval: ApprovalRequest, *, decision: str | None, answer: str | list[str] | None
-    ) -> tuple[ApprovalRequest.Status, bool | str | list[str]]:
-        """The request's new status and its answer; a Boolean answer is True when approved."""
+        approval: ApprovalRequest,
+        *,
+        decision: str | None,
+        answer: str | list[str] | None,
+        other_answer: str | None,
+    ) -> tuple[ApprovalRequest.Status, bool | str | list[str], bool | None]:
+        """The request's new status, its answer and whether "Other" was picked.
+
+        A Boolean answer is True when approved. Only a Choices request can offer "Other";
+        whether it was picked is None on any request that does not offer it.
+        """
         boolean_decisions = (ApprovalRequest.Status.APPROVED, ApprovalRequest.Status.REJECTED)
         if approval.response_type == ApprovalResponseType.BOOLEAN:
-            if decision not in boolean_decisions or answer is not None:
+            if decision not in boolean_decisions or answer is not None or other_answer is not None:
                 raise DecisionDoesNotFitFormError()
-            return ApprovalRequest.Status(decision), decision == ApprovalRequest.Status.APPROVED
-        if decision is not None or answer is None:
+            return (
+                ApprovalRequest.Status(decision),
+                decision == ApprovalRequest.Status.APPROVED,
+                None,
+            )
+        if decision is not None or (answer is None) == (other_answer is None):
             raise DecisionDoesNotFitFormError()
-        return ApprovalRequest.Status.ANSWERED, answer
+        offers_other = (
+            approval.response_type == ApprovalResponseType.CHOICES and approval.allow_other_answer
+        )
+        if other_answer is not None:
+            if not offers_other:
+                raise DecisionDoesNotFitFormError()
+            return ApprovalRequest.Status.ANSWERED, [other_answer], True
+        other_option_selected = False if offers_other else None
+        return ApprovalRequest.Status.ANSWERED, answer, other_option_selected
 
     @staticmethod
     def _record(

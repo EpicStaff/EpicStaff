@@ -1112,6 +1112,7 @@ class ConverterService(metaclass=SingletonMeta):
             response_type=human_approval_node.response_type,
             choices=human_approval_node.choices,
             allow_multiple_choices=human_approval_node.allow_multiple_choices,
+            allow_other_answer=human_approval_node.allow_other_answer,
             timeout_enabled=human_approval_node.timeout_enabled,
             approved_next_node=resolver(human_approval_node.approved_next_node_id),
             rejected_next_node=resolver(human_approval_node.rejected_next_node_id),

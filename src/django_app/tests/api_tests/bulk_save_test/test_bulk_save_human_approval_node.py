@@ -235,6 +235,7 @@ FORM_FIELDS = (
     "response_type",
     "choices",
     "allow_multiple_choices",
+    "allow_other_answer",
     "approved_next_node_id",
     "rejected_next_node_id",
     "answered_next_node_id",
@@ -259,7 +260,7 @@ def test_each_form_comes_back_from_the_graph_with_only_its_own_routes(editor, fl
                 flow,
                 node_name="Pick a refund",
                 approver_user_ids=[member_only.id],
-                **choices_form(allow_multiple=True),
+                **choices_form(allow_multiple=True, allow_other=True),
                 answered_next_node_id=pay_out.id,
                 # Approved is no route of a Choices form.
                 approved_next_node_id=ask_again.id,
@@ -269,6 +270,8 @@ def test_each_form_comes_back_from_the_graph_with_only_its_own_routes(editor, fl
                 node_name="Explain the refund",
                 approver_user_ids=[member_only.id],
                 **TEXT_FORM,
+                # "Other" belongs to a Choices form.
+                allow_other_answer=True,
                 answered_next_node_temp_id=NEW_NODE_TEMP_ID,
                 # Approved is no route of a Text form, also when it points at a new node.
                 approved_next_node_temp_id=NEW_NODE_TEMP_ID,
@@ -280,6 +283,7 @@ def test_each_form_comes_back_from_the_graph_with_only_its_own_routes(editor, fl
                 response_type="boolean",
                 # Options and Answered belong to the other forms.
                 choices=["Yes", "No"],
+                allow_other_answer=True,
                 approved_next_node_id=pay_out.id,
                 answered_next_node_id=ask_again.id,
             ),
@@ -296,6 +300,7 @@ def test_each_form_comes_back_from_the_graph_with_only_its_own_routes(editor, fl
         "response_type": "choices",
         "choices": OPTIONS,
         "allow_multiple_choices": True,
+        "allow_other_answer": True,
         "approved_next_node_id": None,
         "rejected_next_node_id": None,
         "answered_next_node_id": pay_out.id,
@@ -304,6 +309,7 @@ def test_each_form_comes_back_from_the_graph_with_only_its_own_routes(editor, fl
         "response_type": "text",
         "choices": [],
         "allow_multiple_choices": False,
+        "allow_other_answer": False,
         "approved_next_node_id": None,
         "rejected_next_node_id": None,
         "answered_next_node_id": log_id,
@@ -312,6 +318,7 @@ def test_each_form_comes_back_from_the_graph_with_only_its_own_routes(editor, fl
         "response_type": "boolean",
         "choices": [],
         "allow_multiple_choices": False,
+        "allow_other_answer": False,
         "approved_next_node_id": pay_out.id,
         "rejected_next_node_id": None,
         "answered_next_node_id": None,

@@ -1,5 +1,7 @@
 import { Component, computed, input } from '@angular/core';
+import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
+import { TooltipOnOverflowDirective } from '@shared/directives';
 import { NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
 
 import {
@@ -15,6 +17,8 @@ interface ApprovalCard {
     /** The decision, shown by its own icon and colour next to the title; null while the request waits. */
     outcome: ApprovalOutcome | null;
     title: string;
+    /** The options picked or the text written; null for a Boolean form, which the title already says. */
+    answer: string | null;
     /** The request's message, or the approver's comment. */
     text: string | null;
 }
@@ -22,13 +26,14 @@ interface ApprovalCard {
 const OUTCOME_ICONS: Record<ApprovalOutcome, string> = {
     approved: 'check',
     rejected: 'x',
+    answered: 'message',
     timeout: 'clock',
 };
 
 /** A Human approval node: the request it paused the session with, or the decision the session went on with. */
 @Component({
     selector: 'app-approval-message',
-    imports: [AppSvgIconComponent, RuntimeNodeLabelPipe],
+    imports: [AppSvgIconComponent, MatTooltip, RuntimeNodeLabelPipe, TooltipOnOverflowDirective],
     template: `
         @if (card(); as card) {
             <div
@@ -55,6 +60,17 @@ const OUTCOME_ICONS: Record<ApprovalOutcome, string> = {
                         {{ card.title }}
                     </h3>
                 </div>
+                @if (card.answer) {
+                    <p
+                        class="approval-answer"
+                        matTooltipClass="multiline-tooltip allow-scroll-tooltip"
+                        appTooltipOnOverflow
+                        [matTooltip]="card.answer"
+                    >
+                        <span class="approval-answer__label">Answer:</span>
+                        <span class="approval-answer__value">{{ card.answer }}</span>
+                    </p>
+                }
                 @if (card.text) {
                     <p class="approval-text">{{ card.text }}</p>
                 }
@@ -118,16 +134,41 @@ const OUTCOME_ICONS: Record<ApprovalOutcome, string> = {
                 color: var(--color-ks-status-failed);
             }
 
+            .outcome-icon--answered {
+                color: var(--accent-color);
+            }
+
             .outcome-icon--timeout {
                 color: var(--color-ks-status-warning);
             }
 
             // Under the title, in line with it; keeps the line breaks the flow or the approver wrote.
-            .approval-text {
-                margin: 0.5rem 0 0.25rem 48px;
-                color: var(--gray-200);
+            .approval-text,
+            .approval-answer__value {
                 white-space: pre-wrap;
+            }
+
+            .approval-text,
+            .approval-answer {
+                margin: 0.5rem 0 0.25rem 48px;
+                color: var(--color-text-primary);
                 overflow-wrap: anywhere;
+            }
+
+            // A Text answer can run to thousands of characters: three lines here, the rest in the tooltip.
+            .approval-answer {
+                display: -webkit-box;
+                -webkit-line-clamp: 3;
+                -webkit-box-orient: vertical;
+                overflow: hidden;
+            }
+
+            .approval-answer + .approval-text {
+                margin-top: 0.25rem;
+            }
+
+            .approval-answer__label {
+                color: var(--color-text-secondary);
             }
         `,
     ],
@@ -149,11 +190,19 @@ export class ApprovalMessageComponent {
 }
 
 function requestedCard(data: ApprovalRequestedMessageData): ApprovalCard {
-    return { outcome: null, title: 'Approval requested', text: data.message };
+    return { outcome: null, title: 'Approval requested', answer: null, text: data.message };
 }
 
 function decidedCard(data: ApprovalDecidedMessageData): ApprovalCard {
-    return { outcome: data.decision, title: decisionTitle(data), text: data.comment };
+    return { outcome: data.decision, title: decisionTitle(data), answer: answerLabel(data), text: data.comment };
+}
+
+function answerLabel({ answer, other_option_selected: otherSelected }: ApprovalDecidedMessageData): string | null {
+    if (Array.isArray(answer)) {
+        const items = otherSelected ? answer.map((text) => `Other: ${text}`) : answer;
+        return items.join(' · ') || null;
+    }
+    return typeof answer === 'string' && answer ? answer : null;
 }
 
 function decisionTitle(data: ApprovalDecidedMessageData): string {
@@ -162,6 +211,8 @@ function decisionTitle(data: ApprovalDecidedMessageData): string {
             return `Approved by ${data.decided_by_display}`;
         case 'rejected':
             return `Rejected by ${data.decided_by_display}`;
+        case 'answered':
+            return `Answered by ${data.decided_by_display}`;
         case 'timeout':
             return 'Timed out';
     }

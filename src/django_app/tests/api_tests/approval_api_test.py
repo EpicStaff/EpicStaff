@@ -25,6 +25,7 @@ from tests.human_approval_helpers import (
     add_human_node,
     add_member,
     answer,
+    error_items,
     api_key_client,
     approval_flow,
     choices_form,
@@ -517,6 +518,8 @@ def test_a_listed_members_decision_resumes_the_same_session(
     assert decision == {
         "decision": decision_made,
         "answer": expected_answer,
+        # A Boolean request never offers "Other".
+        "other_option_selected": None,
         "comment": "Looks fine",
         "decided_by": {"kind": "member", "user_id": member_only.id},
         "decided_by_display": "Mia Member",
@@ -621,7 +624,12 @@ def test_the_first_decision_wins(
 
 ONE_ANSWER = choices_form()
 SEVERAL_ANSWERS = choices_form(allow_multiple=True)
+ONE_ANSWER_OR_OTHER = choices_form(allow_other=True)
+SEVERAL_ANSWERS_OR_OTHER = choices_form(allow_multiple=True, allow_other=True)
 BOOLEAN_FORM = {"response_type": "boolean"}
+OTHER_TEXT = "Refund by bank transfer"
+# The longest option an editor may write is also the longest "Other" answer.
+OTHER_MAX_LENGTH = 200
 
 
 def _waiting_request(system_client, acme, admin_acme, approver_user, form: dict):
@@ -641,23 +649,68 @@ def _waiting_request(system_client, acme, admin_acme, approver_user, form: dict)
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("form", "body", "stored_answer"),
+    ("form", "body", "stored_answer", "other_option_selected"),
     [
         # One allowed option is sent as a string but stored as a list, like several options.
         pytest.param(
-            ONE_ANSWER, {"answer": "Partial refund"}, ["Partial refund"], id="one-option"
+            ONE_ANSWER, {"answer": "Partial refund"}, ["Partial refund"], None, id="one-option"
         ),
         pytest.param(
             SEVERAL_ANSWERS,
             {"answer": ["Store credit", "Refund in full"]},
             ["Refund in full", "Store credit"],
+            None,
             id="several-options-in-the-order-of-the-options",
         ),
-        pytest.param(TEXT_FORM, {"answer": "ok"}, "ok", id="text"),
+        pytest.param(TEXT_FORM, {"answer": "ok"}, "ok", None, id="text"),
+        # "Other" is stored as the only option picked, as the approver typed it.
+        pytest.param(
+            ONE_ANSWER_OR_OTHER,
+            {"other_answer": OTHER_TEXT},
+            [OTHER_TEXT],
+            True,
+            id="other-where-one-answer-is-allowed",
+        ),
+        pytest.param(
+            SEVERAL_ANSWERS_OR_OTHER,
+            {"other_answer": OTHER_TEXT},
+            [OTHER_TEXT],
+            True,
+            id="other-where-several-answers-are-allowed",
+        ),
+        pytest.param(
+            ONE_ANSWER_OR_OTHER,
+            {"other_answer": "x" * OTHER_MAX_LENGTH},
+            ["x" * OTHER_MAX_LENGTH],
+            True,
+            id="other-of-the-longest-option-length",
+        ),
+        pytest.param(
+            ONE_ANSWER_OR_OTHER,
+            {"answer": "Partial refund"},
+            ["Partial refund"],
+            False,
+            id="listed-option-where-other-is-offered",
+        ),
+        pytest.param(
+            SEVERAL_ANSWERS_OR_OTHER,
+            {"answer": ["Store credit"]},
+            ["Store credit"],
+            False,
+            id="listed-options-where-other-is-offered",
+        ),
     ],
 )
 def test_an_answer_that_fits_the_form_is_stored(
-    system_client, acme, admin_acme, member_only, redis_client_mock, form, body, stored_answer
+    system_client,
+    acme,
+    admin_acme,
+    member_only,
+    redis_client_mock,
+    form,
+    body,
+    stored_answer,
+    other_option_selected,
 ):
     _session, approver, request_id = _waiting_request(
         system_client, acme, admin_acme, member_only, form
@@ -666,39 +719,107 @@ def test_an_answer_that_fits_the_form_is_stored(
     response = answer(approver, request_id, body)
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert (response.data["status"], response.data["answer"]) == ("answered", stored_answer)
+    assert (
+        response.data["status"],
+        response.data["answer"],
+        response.data["other_option_selected"],
+    ) == ("answered", stored_answer, other_option_selected)
     (row,) = list_requests(approver, "decided").data["results"]
-    assert (row["id"], row["status"], row["answer"]) == (request_id, "answered", stored_answer)
+    assert (row["id"], row["status"], row["answer"], row["other_option_selected"]) == (
+        request_id,
+        "answered",
+        stored_answer,
+        other_option_selected,
+    )
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("form", "body"),
+    ("form", "body", "code"),
     [
-        pytest.param(ONE_ANSWER, {"answer": "Gift card"}, id="one-option-not-offered"),
-        pytest.param(ONE_ANSWER, {"answer": ["Partial refund"]}, id="one-option-sent-as-a-list"),
+        pytest.param(
+            ONE_ANSWER, {"answer": "Gift card"}, "invalid_choice", id="one-option-not-offered"
+        ),
+        pytest.param(
+            ONE_ANSWER, {"answer": ["Partial refund"]}, "invalid", id="one-option-sent-as-a-list"
+        ),
         pytest.param(
             SEVERAL_ANSWERS,
             {"answer": ["Refund in full", "Refund in full"]},
+            "duplicate",
             id="several-options-with-a-duplicate",
         ),
-        pytest.param(SEVERAL_ANSWERS, {"answer": []}, id="several-options-none-picked"),
-        pytest.param(TEXT_FORM, {"answer": ""}, id="empty-text"),
-        pytest.param(TEXT_FORM, {"answer": "   "}, id="text-of-only-spaces"),
-        pytest.param(TEXT_FORM, {"answer": "x" * 5001}, id="text-of-5001-characters"),
+        pytest.param(
+            SEVERAL_ANSWERS,
+            {"answer": ["Store credit", "Gift card"]},
+            "invalid_choice",
+            id="several-options-one-not-offered",
+        ),
+        pytest.param(SEVERAL_ANSWERS, {"answer": []}, "empty", id="several-options-none-picked"),
+        pytest.param(TEXT_FORM, {"answer": ""}, "blank", id="empty-text"),
+        pytest.param(TEXT_FORM, {"answer": "   "}, "blank", id="text-of-only-spaces"),
+        pytest.param(TEXT_FORM, {"answer": "x" * 5001}, "max_length", id="text-of-5001-characters"),
         # Answers are JSON strings; a number is not turned into one.
-        pytest.param(TEXT_FORM, {"answer": 5}, id="text-sent-as-a-number"),
+        pytest.param(TEXT_FORM, {"answer": 5}, "invalid", id="text-sent-as-a-number"),
         # The server takes the form from the request, never from the body.
-        pytest.param(ONE_ANSWER, {"decision": "approved"}, id="boolean-body-on-a-choices-node"),
+        pytest.param(
+            ONE_ANSWER, {"decision": "approved"}, "required", id="boolean-body-on-a-choices-node"
+        ),
         pytest.param(
             BOOLEAN_FORM,
             {"decision": "approved", "answer": "Refund in full"},
+            "not_allowed",
             id="answer-on-a-boolean-node",
+        ),
+        # "Other" is never combined with listed options, also where several are allowed.
+        pytest.param(
+            ONE_ANSWER_OR_OTHER,
+            {"answer": "Partial refund", "other_answer": OTHER_TEXT},
+            "not_allowed",
+            id="other-and-a-listed-option",
+        ),
+        pytest.param(
+            SEVERAL_ANSWERS_OR_OTHER,
+            {"answer": ["Store credit"], "other_answer": OTHER_TEXT},
+            "not_allowed",
+            id="other-and-listed-options-where-several-are-allowed",
+        ),
+        pytest.param(ONE_ANSWER_OR_OTHER, {}, "required", id="neither-other-nor-a-listed-option"),
+        pytest.param(
+            ONE_ANSWER, {"other_answer": OTHER_TEXT}, "not_allowed", id="other-not-offered"
+        ),
+        pytest.param(
+            SEVERAL_ANSWERS,
+            {"other_answer": OTHER_TEXT},
+            "not_allowed",
+            id="other-not-offered-where-several-are-allowed",
+        ),
+        pytest.param(ONE_ANSWER_OR_OTHER, {"other_answer": ""}, "blank", id="empty-other"),
+        pytest.param(
+            ONE_ANSWER_OR_OTHER, {"other_answer": "   "}, "blank", id="other-of-only-spaces"
+        ),
+        pytest.param(
+            ONE_ANSWER_OR_OTHER,
+            {"other_answer": "x" * (OTHER_MAX_LENGTH + 1)},
+            "max_length",
+            id="other-longer-than-the-longest-option",
+        ),
+        pytest.param(
+            TEXT_FORM,
+            {"answer": "ok", "other_answer": OTHER_TEXT},
+            "not_allowed",
+            id="other-on-a-text-node",
+        ),
+        pytest.param(
+            BOOLEAN_FORM,
+            {"decision": "approved", "other_answer": OTHER_TEXT},
+            "not_allowed",
+            id="other-on-a-boolean-node",
         ),
     ],
 )
 def test_an_answer_that_does_not_fit_the_form_is_refused_and_the_request_stays_open(
-    system_client, acme, admin_acme, member_only, redis_client_mock, form, body
+    system_client, acme, admin_acme, member_only, redis_client_mock, form, body, code
 ):
     session, approver, request_id = _waiting_request(
         system_client, acme, admin_acme, member_only, form
@@ -707,6 +828,7 @@ def test_an_answer_that_does_not_fit_the_form_is_refused_and_the_request_stays_o
     response = answer(approver, request_id, body)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert code in [item["code"] for item in error_items(response.json())], response.content
     assert [(row["id"], row["status"]) for row in list_requests(approver).data["results"]] == [
         (request_id, "pending")
     ]
@@ -715,11 +837,29 @@ def test_an_answer_that_does_not_fit_the_form_is_refused_and_the_request_stays_o
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("form", "body", "sent_answer"),
+    ("form", "body", "sent_answer", "other_option_selected"),
     [
-        pytest.param(TEXT_FORM, {"answer": "ok"}, "ok", id="text"),
+        pytest.param(TEXT_FORM, {"answer": "ok"}, "ok", None, id="text"),
         pytest.param(
-            ONE_ANSWER, {"answer": "Partial refund"}, ["Partial refund"], id="one-option-as-a-list"
+            ONE_ANSWER,
+            {"answer": "Partial refund"},
+            ["Partial refund"],
+            None,
+            id="one-option-as-a-list",
+        ),
+        pytest.param(
+            ONE_ANSWER_OR_OTHER,
+            {"other_answer": OTHER_TEXT},
+            [OTHER_TEXT],
+            True,
+            id="other-as-the-only-option",
+        ),
+        pytest.param(
+            ONE_ANSWER_OR_OTHER,
+            {"answer": "Partial refund"},
+            ["Partial refund"],
+            False,
+            id="listed-option-where-other-is-offered",
         ),
     ],
 )
@@ -734,6 +874,7 @@ def test_an_answer_resumes_the_session_with_an_answered_decision(
     form,
     body,
     sent_answer,
+    other_option_selected,
 ):
     session, approver, request_id = _waiting_request(
         system_client, acme, admin_acme, member_only, form
@@ -748,6 +889,8 @@ def test_an_answer_resumes_the_session_with_an_answered_decision(
     assert payload["id"] == session.id
     decision = dict(payload["resume"]["decision"])
     decision.pop("decided_at")
+    # Crew gets whether the approver picked "Other"; null when the form does not offer it.
+    assert decision.pop("other_option_selected") is other_option_selected
     assert decision == {
         "decision": "answered",
         "answer": sent_answer,

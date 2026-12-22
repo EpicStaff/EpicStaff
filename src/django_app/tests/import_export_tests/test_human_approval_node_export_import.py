@@ -110,7 +110,7 @@ def test_import_keeps_the_choices_form_and_points_answered_at_the_imported_node(
         org_client(admin_acme, acme),
         source,
         approver_user_ids=[member_only.id],
-        **choices_form(allow_multiple=True),
+        **choices_form(allow_multiple=True, allow_other=True),
         answered_next_node_id=pay_out.id,
     )
     editor = org_client(admin_acme, acme)
@@ -127,11 +127,18 @@ def test_import_keeps_the_choices_form_and_points_answered_at_the_imported_node(
     (node,) = stored_human_nodes(editor, imported)
     assert {
         field: node.get(field)
-        for field in ("response_type", "choices", "allow_multiple_choices", "answered_next_node_id")
+        for field in (
+            "response_type",
+            "choices",
+            "allow_multiple_choices",
+            "allow_other_answer",
+            "answered_next_node_id",
+        )
     } == {
         "response_type": "choices",
         "choices": OPTIONS,
         "allow_multiple_choices": True,
+        "allow_other_answer": True,
         "answered_next_node_id": imported_pay_out,
     }
     assert imported_pay_out != pay_out.id
@@ -696,3 +703,39 @@ def test_a_disabled_timeout_imports_with_no_wait_and_no_timeout_route_whatever_t
         field: imported_node.get(field)
         for field in ("timeout_enabled", "timeout_seconds", "timeout_next_node_id")
     } == {"timeout_enabled": False, "timeout_seconds": None, "timeout_next_node_id": None}
+
+
+# --- Choices-only settings in a file are dropped outside a Choices form ---------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("response_type", ["text", "boolean"])
+def test_other_answer_and_multiple_choices_import_as_off_outside_a_choices_form(
+    acme, source_with_approvers, importer_with_use, response_type
+):
+    source, node = source_with_approvers
+    send = _flow_file_with(
+        source,
+        node,
+        None,
+        {
+            "response_type": response_type,
+            "allow_other_answer": True,
+            "allow_multiple_choices": True,
+        },
+    )
+    client = org_client(importer_with_use, acme)
+
+    response = send(client)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    imported = Graph.objects.exclude(pk=source.pk).get(name__startswith="Refunds")
+    (imported_node,) = stored_human_nodes(client, imported)
+    assert {
+        field: imported_node.get(field)
+        for field in ("response_type", "allow_other_answer", "allow_multiple_choices")
+    } == {
+        "response_type": response_type,
+        "allow_other_answer": False,
+        "allow_multiple_choices": False,
+    }

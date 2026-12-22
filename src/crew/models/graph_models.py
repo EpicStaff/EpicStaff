@@ -123,12 +123,17 @@ class ApprovalRequestedMessageData:
 
 @dataclass
 class ApprovalDecidedMessageData:
-    """A paused session continued after the decision on its approval request."""
+    """A paused session continued after the decision on its approval request.
+
+    `other_option_selected` follows `Decision`: True when `answer` holds the approver's own
+    text, None on a request without the "Other" option.
+    """
 
     decision: str
     answer: bool | str | list[str] | None
     decided_by_display: str
     comment: str | None
+    other_option_selected: bool | None = None
     message_type: str = "approval_decided"
 
 

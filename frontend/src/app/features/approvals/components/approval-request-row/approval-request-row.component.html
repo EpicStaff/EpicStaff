@@ -72,7 +72,12 @@
                     </div>
                 }
                 @case ('choices') {
-                    <fieldset class="request__choices">
+                    <fieldset
+                        class="request__choices"
+                        [formGroup]="otherForm"
+                        [appServerErrors]="otherForm"
+                        [errorsRef]="otherErrorsRef"
+                    >
                         <legend class="request__legend">{{ formLabel() }}</legend>
                         @for (option of request().choices; track option) {
                             <label
@@ -101,6 +106,51 @@
                                 }
                                 <span class="option-chip__text">{{ option }}</span>
                             </label>
+                        }
+                        @if (request().allow_other_answer) {
+                            <label
+                                class="option-chip text-body"
+                                [class.option-chip--chosen]="otherPicked()"
+                            >
+                                <input
+                                    class="option-chip__input"
+                                    data-testid="approval-other-option"
+                                    [type]="request().allow_multiple_choices ? 'checkbox' : 'radio'"
+                                    [name]="'approval-answer-' + request().id"
+                                    [checked]="otherPicked()"
+                                    (change)="pickOther()"
+                                />
+                                @if (request().allow_multiple_choices) {
+                                    <span
+                                        class="option-chip__mark"
+                                        aria-hidden="true"
+                                    >
+                                        @if (otherPicked()) {
+                                            <app-svg-icon
+                                                icon="check"
+                                                size="12px"
+                                            />
+                                        }
+                                    </span>
+                                }
+                                <span class="option-chip__text">Other</span>
+                            </label>
+                            @if (otherPicked()) {
+                                <div
+                                    class="request__other"
+                                    data-testid="approval-other-input"
+                                >
+                                    <input
+                                        class="request__field request__field--line text-body"
+                                        type="text"
+                                        placeholder="Your answer"
+                                        aria-label="Your answer"
+                                        formControlName="other_answer"
+                                        [maxlength]="OTHER_ANSWER_MAX_LENGTH"
+                                    />
+                                    <app-validation-errors [control]="otherForm.controls.other_answer" />
+                                </div>
+                            }
                         }
                     </fieldset>
                     <div class="request__actions">

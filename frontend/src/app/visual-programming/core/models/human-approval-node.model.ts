@@ -28,12 +28,14 @@ export interface HumanApprovalNodeData {
     choices: string[];
     /** Choices only; `false` for the other forms. */
     allow_multiple_choices: boolean;
+    /** Choices only: approvers may type their own answer instead of the listed options; `false` for the other forms. */
+    allow_other_answer: boolean;
     timeout_enabled: boolean;
     timeout_seconds: number | null;
 }
 
 /** Optional in a DTO: a version saved before the forms existed has none. */
-type HumanApprovalFormField = 'response_type' | 'choices' | 'allow_multiple_choices';
+type HumanApprovalFormField = 'response_type' | 'choices' | 'allow_multiple_choices' | 'allow_other_answer';
 
 export interface GetHumanApprovalNodeRequest
     extends

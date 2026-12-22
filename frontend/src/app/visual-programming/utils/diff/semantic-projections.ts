@@ -380,6 +380,7 @@ export const SEMANTIC_PROJECTIONS = {
             // The author's order is the answer order, so it counts.
             choices: node.data.choices ?? [],
             allow_multiple_choices: node.data.allow_multiple_choices ?? false,
+            allow_other_answer: node.data.allow_other_answer ?? false,
             timeout_enabled: node.data.timeout_enabled ?? false,
             timeout_seconds: node.data.timeout_seconds ?? null,
         }),

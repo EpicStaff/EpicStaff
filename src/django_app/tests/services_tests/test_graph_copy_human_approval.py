@@ -60,7 +60,13 @@ def test_copy_points_the_routes_at_the_copied_nodes(acme, admin_acme, member_onl
     assert copied_human_node["approver_user_ids"] == [member_only.id]
 
 
-FORM_FIELDS = ("response_type", "choices", "allow_multiple_choices", "answered_next_node_id")
+FORM_FIELDS = (
+    "response_type",
+    "choices",
+    "allow_multiple_choices",
+    "allow_other_answer",
+    "answered_next_node_id",
+)
 
 
 def _form_of(node: dict) -> dict:
@@ -77,14 +83,15 @@ def _python_node_id(editor, flow: Graph, name: str) -> int:
 
 @pytest.fixture
 def choices_flow(acme, admin_acme, member_only) -> Graph:
-    """A flow whose Choices node allows several answers and routes Answered to "Pay out"."""
+    """A flow whose Choices node allows several answers and "Other", and routes Answered to
+    "Pay out"."""
     flow, _ = flow_with_start(acme, "Refunds")
     pay_out = python_node(flow, "Pay out", 1)
     add_human_node(
         org_client(admin_acme, acme),
         flow,
         approver_user_ids=[member_only.id],
-        **choices_form(allow_multiple=True),
+        **choices_form(allow_multiple=True, allow_other=True),
         answered_next_node_id=pay_out.id,
     )
     return flow
@@ -104,6 +111,7 @@ def test_copy_keeps_the_choices_form_and_points_answered_at_the_copied_node(
         "response_type": "choices",
         "choices": OPTIONS,
         "allow_multiple_choices": True,
+        "allow_other_answer": True,
         "answered_next_node_id": copied_pay_out,
     }
     assert copied_pay_out != _python_node_id(editor, choices_flow, "Pay out")
@@ -138,6 +146,7 @@ def test_restoring_a_version_brings_back_the_choices_form(acme, admin_acme, choi
         "response_type": "choices",
         "choices": OPTIONS,
         "allow_multiple_choices": True,
+        "allow_other_answer": True,
         "answered_next_node_id": _python_node_id(editor, choices_flow, "Pay out"),
     }
 

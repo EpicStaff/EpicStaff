@@ -5,6 +5,7 @@ from rest_framework import serializers
 from src.shared.runtime_node_name import runtime_node_name_to_label
 from tables.models import ApprovalRequest, ApprovalResponseType
 from tables.services.approvals.approval_list_query import ApprovalListQuery
+from tables.validators.human_approval_node_validator import CHOICE_MAX_LENGTH
 
 DECISION_COMMENT_MAX_LENGTH = 2000
 APPROVAL_SEARCH_MAX_LENGTH = 200
@@ -98,6 +99,7 @@ class ApprovalRequestSerializer(serializers.ModelSerializer):
     node_name = serializers.SerializerMethodField()
     decided_by_display = serializers.SerializerMethodField()
     answer = serializers.SerializerMethodField()
+    other_option_selected = serializers.SerializerMethodField()
     can_open_session = serializers.SerializerMethodField()
 
     def get_node_name(self, approval: ApprovalRequest) -> str:
@@ -121,7 +123,9 @@ class ApprovalRequestSerializer(serializers.ModelSerializer):
             "response_type",
             "choices",
             "allow_multiple_choices",
+            "allow_other_answer",
             "answer",
+            "other_option_selected",
             "can_open_session",
         ]
         read_only_fields = fields
@@ -142,6 +146,10 @@ class ApprovalRequestSerializer(serializers.ModelSerializer):
     def get_answer(self, request: ApprovalRequest) -> bool | str | list[str] | None:
         return (request.decision or {}).get("answer")
 
+    def get_other_option_selected(self, request: ApprovalRequest) -> bool | None:
+        """Whether the approver wrote their own answer; None where "Other" is not offered."""
+        return (request.decision or {}).get("other_option_selected")
+
     def get_can_open_session(self, request: ApprovalRequest) -> bool:
         return self.context["can_open_session"]
 
@@ -161,26 +169,70 @@ class ApprovalDecisionSerializer(serializers.Serializer):
     )
 
     def validate(self, attrs):
-        if "answer" in self.initial_data:
-            raise serializers.ValidationError(
-                {"answer": "A Boolean form takes a decision, not an answer."},
-                code="not_allowed",
+        for field_name in ("answer", "other_answer"):
+            _refuse_field(
+                self.initial_data, field_name, "A Boolean form takes a decision, not an answer."
             )
         return attrs
+
+
+def _refuse_field(data, field_name: str, message: str) -> None:
+    """Refuse a field the form does not take, which DRF would otherwise silently drop."""
+    if field_name in data:
+        raise serializers.ValidationError({field_name: message}, code="not_allowed")
 
 
 def _not_offered() -> serializers.ValidationError:
     return serializers.ValidationError("Pick one of the options.", code="invalid_choice")
 
 
-class OneChoiceAnswerSerializer(serializers.Serializer):
+class _ChoicesAnswerSerializer(serializers.Serializer):
+    """The listed options of a Choices form in `answer`, or the approver's own text in
+    `other_answer` when the request offers "Other"; never both.
+
+    Without "Other" `answer` is required and `other_answer` refused. The text is stored as
+    typed; it must not be blank once stripped.
+    """
+
+    other_answer = _StrictCharField(
+        required=False, allow_blank=True, max_length=CHOICE_MAX_LENGTH, trim_whitespace=False
+    )
+
+    def __init__(
+        self, *args, options: Sequence[str] = (), allow_other_answer: bool = False, **kwargs
+    ):
+        super().__init__(*args, **kwargs)
+        self._options = list(options)
+        self._allow_other_answer = allow_other_answer
+        if allow_other_answer:
+            self.fields["answer"].required = False
+
+    def validate_other_answer(self, other_answer: str) -> str:
+        if not self._allow_other_answer:
+            raise serializers.ValidationError(
+                "This request does not offer your own answer.", code="not_allowed"
+            )
+        if not other_answer.strip():
+            raise serializers.ValidationError("Write an answer.", code="blank")
+        return other_answer
+
+    def validate(self, attrs):
+        if "other_answer" in attrs and "answer" in attrs:
+            raise serializers.ValidationError(
+                {"other_answer": "Pick listed options or write your own answer, not both."},
+                code="not_allowed",
+            )
+        if "other_answer" not in attrs and "answer" not in attrs:
+            raise serializers.ValidationError(
+                {"answer": self.fields["answer"].error_messages["required"]}, code="required"
+            )
+        return attrs
+
+
+class OneChoiceAnswerSerializer(_ChoicesAnswerSerializer):
     """One option of a Choices form that allows a single answer, stored as a one-item list."""
 
     answer = _StrictCharField(trim_whitespace=False)
-
-    def __init__(self, *args, options: Sequence[str] = (), **kwargs):
-        super().__init__(*args, **kwargs)
-        self._options = list(options)
 
     def validate_answer(self, answer: str) -> list[str]:
         if answer not in self._options:
@@ -188,14 +240,10 @@ class OneChoiceAnswerSerializer(serializers.Serializer):
         return [answer]
 
 
-class SeveralChoicesAnswerSerializer(serializers.Serializer):
+class SeveralChoicesAnswerSerializer(_ChoicesAnswerSerializer):
     """One or more different options of a Choices form, stored in the order of the options."""
 
     answer = serializers.ListField(child=_StrictCharField(trim_whitespace=False), allow_empty=False)
-
-    def __init__(self, *args, options: Sequence[str] = (), **kwargs):
-        super().__init__(*args, **kwargs)
-        self._options = list(options)
 
     def validate_answer(self, answer: list[str]) -> list[str]:
         for option in answer:
@@ -216,6 +264,10 @@ class TextAnswerSerializer(serializers.Serializer):
             raise serializers.ValidationError("Write an answer.", code="blank")
         return answer
 
+    def validate(self, attrs):
+        _refuse_field(self.initial_data, "other_answer", "A Text form takes only an answer.")
+        return attrs
+
 
 def decision_serializer_for(approval: ApprovalRequest, data) -> serializers.Serializer:
     """The serializer of the decide body for the form the request was opened with.
@@ -226,9 +278,16 @@ def decision_serializer_for(approval: ApprovalRequest, data) -> serializers.Seri
     if approval.response_type == ApprovalResponseType.TEXT:
         return TextAnswerSerializer(data=data)
     if approval.response_type == ApprovalResponseType.CHOICES:
-        if approval.allow_multiple_choices:
-            return SeveralChoicesAnswerSerializer(data=data, options=approval.choices)
-        return OneChoiceAnswerSerializer(data=data, options=approval.choices)
+        serializer_class = (
+            SeveralChoicesAnswerSerializer
+            if approval.allow_multiple_choices
+            else OneChoiceAnswerSerializer
+        )
+        return serializer_class(
+            data=data,
+            options=approval.choices,
+            allow_other_answer=approval.allow_other_answer,
+        )
     return ApprovalDecisionSerializer(data=data)
 
 

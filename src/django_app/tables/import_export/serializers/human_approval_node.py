@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from rest_framework.exceptions import ErrorDetail, ValidationError
 
-from tables.models import Graph, HumanApprovalNode
+from tables.models import ApprovalResponseType, Graph, HumanApprovalNode
 from tables.serializers.utils.list_fields import StrippedStringListField
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 from tables.validators.human_approval_node_validator import HumanApprovalNodeValidator
@@ -33,6 +33,7 @@ class HumanApprovalNodeImportSerializer(ExcludeSoftDeleteFieldsMixin, serializer
 
     Member approvers travel as `approver_member_emails`, because user ids mean nothing
     in another installation or organization; the strategy maps them back on import.
+    The choice settings of a form other than Choices are cleared, as the flow save clears them.
     The wait of a timeout that is on is checked as the flow save checks it; a timeout
     that is off is imported without its wait and its Timeout route.
     """
@@ -52,6 +53,14 @@ class HumanApprovalNodeImportSerializer(ExcludeSoftDeleteFieldsMixin, serializer
         return sorted(user.email for user in node.approver_users.all())
 
     def validate(self, attrs: dict) -> dict:
+        attrs.update(
+            HumanApprovalNode.choice_settings_of_form(
+                attrs.get("response_type", ApprovalResponseType.BOOLEAN),
+                choices=attrs.get("choices"),
+                allow_multiple_choices=attrs.get("allow_multiple_choices"),
+                allow_other_answer=attrs.get("allow_other_answer"),
+            )
+        )
         if attrs.get("timeout_enabled"):
             timeout_error = HumanApprovalNodeValidator.timeout_error(attrs["timeout_seconds"])
             if timeout_error is not None:

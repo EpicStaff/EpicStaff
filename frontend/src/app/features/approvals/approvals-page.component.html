@@ -157,6 +157,7 @@
                                     [request]="request"
                                     [deciding]="isDeciding(request.id)"
                                     [now]="now()"
+                                    [otherAnswerErrors]="otherAnswerErrorsFor(request.id)"
                                     (decided)="send(request, $event)"
                                     (draftChanged)="trackDraft(request.id, $event)"
                                 />

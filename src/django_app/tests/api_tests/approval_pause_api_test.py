@@ -204,23 +204,24 @@ def test_an_open_request_keeps_the_form_the_node_had_at_the_pause(
         org_client(admin_acme, acme),
         graph,
         approver_user_ids=[member_only.id],
-        **choices_form(allow_multiple=True),
+        **choices_form(allow_multiple=True, allow_other=True),
     )
     session = running_session(graph)
     assert pause(system_client, session.id, node["id"]).status_code == status.HTTP_201_CREATED
 
     # The node is edited while the request is open.
     HumanApprovalNode.objects.filter(pk=node["id"]).update(
-        response_type="text", choices=[], allow_multiple_choices=False
+        response_type="text", choices=[], allow_multiple_choices=False, allow_other_answer=False
     )
 
     (row,) = list_requests(org_client(member_only, acme)).data["results"]
     assert row["session_id"] == session.id
-    assert (row["response_type"], row["choices"], row["allow_multiple_choices"]) == (
-        "choices",
-        OPTIONS,
-        True,
-    )
+    assert (
+        row["response_type"],
+        row["choices"],
+        row["allow_multiple_choices"],
+        row["allow_other_answer"],
+    ) == ("choices", OPTIONS, True, True)
 
 
 @pytest.mark.django_db

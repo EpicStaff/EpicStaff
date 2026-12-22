@@ -99,6 +99,7 @@ class SessionPauseService:
                 response_type=node.response_type,
                 choices=node.choices,
                 allow_multiple_choices=node.allow_multiple_choices,
+                allow_other_answer=node.allow_other_answer,
                 created_at=now,
                 expires_at=(
                     now + timedelta(seconds=node.timeout_seconds)

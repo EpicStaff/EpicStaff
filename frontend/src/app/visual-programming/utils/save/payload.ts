@@ -109,6 +109,7 @@ function buildHumanApprovalNodePayload(
         response_type: node.data.response_type,
         choices: node.data.choices,
         allow_multiple_choices: node.data.allow_multiple_choices,
+        allow_other_answer: node.data.allow_other_answer,
         timeout_enabled: node.data.timeout_enabled,
         timeout_seconds: node.data.timeout_seconds,
         ...routes,

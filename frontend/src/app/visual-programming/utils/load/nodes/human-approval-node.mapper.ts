@@ -16,6 +16,7 @@ export function mapHumanApprovalNodeToModel(dto: GetHumanApprovalNodeRequest): H
         response_type: dto.response_type ?? 'boolean',
         choices: dto.choices ?? [],
         allow_multiple_choices: dto.allow_multiple_choices ?? false,
+        allow_other_answer: dto.allow_other_answer ?? false,
         timeout_enabled: dto.timeout_enabled ?? false,
         timeout_seconds: dto.timeout_seconds ?? null,
     };

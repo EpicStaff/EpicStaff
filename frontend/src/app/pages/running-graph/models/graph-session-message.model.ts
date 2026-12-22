@@ -298,11 +298,17 @@ export interface ApprovalRequestedMessageData {
     message_type: MessageType.APPROVAL_REQUESTED;
 }
 
-export type ApprovalOutcome = 'approved' | 'rejected' | 'timeout';
+export type ApprovalOutcome = 'approved' | 'rejected' | 'answered' | 'timeout';
 
-/** The session went on after a decision on its approval request. */
+/**
+ * The session went on after a decision on its approval request.
+ * `answer`: a Boolean form's true/false, a Text form's text, a Choices form's options (always a list), null on a timeout.
+ * `other_option_selected`: true when the one item of `answer` is the approver's own text; null without an "Other" option.
+ */
 export interface ApprovalDecidedMessageData {
     decision: ApprovalOutcome;
+    answer: boolean | string | string[] | null;
+    other_option_selected: boolean | null;
     decided_by_display: string;
     comment: string | null;
     message_type: MessageType.APPROVAL_DECIDED;

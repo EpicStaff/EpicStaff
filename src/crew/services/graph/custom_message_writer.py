@@ -202,6 +202,7 @@ class CustomSessionMessageWriter:
         answer: bool | str | list[str] | None,
         decided_by_display: str,
         comment: str | None,
+        other_option_selected: bool | None = None,
         node_type: str = "",
     ):
         graph_message = GraphMessage(
@@ -213,6 +214,7 @@ class CustomSessionMessageWriter:
                 answer=answer,
                 decided_by_display=decided_by_display,
                 comment=comment,
+                other_option_selected=other_option_selected,
             ),
             node_type=node_type,
         )

@@ -115,6 +115,7 @@ export const FIELD_DISPLAY = {
     response_type: { label: 'Form', format: humanApprovalFormLabel },
     choices: { label: 'Options' },
     allow_multiple_choices: { label: 'Allow several answers' },
+    allow_other_answer: { label: 'Allow other answer' },
     timeout_enabled: { label: 'Timeout' },
     timeout_seconds: { label: 'Wait for', format: humanApprovalWaitLabel },
     condition_groups: { label: 'Condition groups' },

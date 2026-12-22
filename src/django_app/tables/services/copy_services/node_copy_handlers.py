@@ -317,6 +317,7 @@ def copy_human_approval_node(
         response_type=node.response_type,
         choices=node.choices,
         allow_multiple_choices=node.allow_multiple_choices,
+        allow_other_answer=node.allow_other_answer,
         timeout_enabled=node.timeout_enabled,
         timeout_seconds=node.timeout_seconds,
         approved_next_node_id=node.approved_next_node_id,

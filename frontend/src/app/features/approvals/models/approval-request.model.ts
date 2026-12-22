@@ -49,7 +49,11 @@ export interface ApprovalRequest {
     /** The options of a Choices request, in the author's order; empty for the other forms. */
     choices: string[];
     allow_multiple_choices: boolean;
+    /** A Choices request also takes the approver's own answer, never together with listed options. */
+    allow_other_answer: boolean;
     answer: ApprovalAnswer | null;
+    /** Decided requests that offered "Other": true when the answer is the approver's own text; null otherwise. */
+    other_option_selected: boolean | null;
 }
 
 /** What to read: a tab, narrowed by the toolbar, one page of it. */
@@ -82,7 +86,15 @@ export interface AnswerRequest {
     answer: string | string[];
 }
 
-export type DecideApprovalRequest = DecideBooleanRequest | AnswerRequest;
+/** The approver's own answer to a Choices request that allows "Other". */
+export interface OtherAnswerRequest {
+    other_answer: string;
+}
+
+export type DecideApprovalRequest = DecideBooleanRequest | AnswerRequest | OtherAnswerRequest;
+
+/** The longest "Other" answer; the same limit as one listed option. */
+export const OTHER_ANSWER_MAX_LENGTH = 200;
 
 /** An `approval` event of the org's approvals stream: a request the user is an approver of opened or closed. */
 export interface ApprovalStreamEvent {
