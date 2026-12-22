@@ -37,7 +37,12 @@ describe('PluginStoreAddDialogComponent', () => {
     let fixture: ComponentFixture<PluginStoreAddDialogComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: { close: Mock<(result?: PluginStoreOrganization) => void>; keydownEvents: Subject<KeyboardEvent> };
+    let dialogRef: {
+        close: Mock<(result?: PluginStoreOrganization) => void>;
+        disableClose: boolean;
+        keydownEvents: Subject<KeyboardEvent>;
+        backdropClick: Subject<MouseEvent>;
+    };
     let canEditRoles: boolean;
 
     function render(overrides: Partial<PluginStoreAddDialogData> = {}): void {
@@ -85,7 +90,12 @@ describe('PluginStoreAddDialogComponent', () => {
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         canEditRoles = false;
-        dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        dialogRef = {
+            close: vi.fn(),
+            disableClose: false,
+            keydownEvents: new Subject<KeyboardEvent>(),
+            backdropClick: new Subject<MouseEvent>(),
+        };
         TestBed.configureTestingModule({
             imports: [PluginStoreAddDialogComponent],
             providers: [
@@ -219,8 +229,14 @@ describe('PluginStoreAddDialogComponent', () => {
         expect(button('Add to organization')!.disabled).toBe(false);
     });
 
-    it('closes without a request on Cancel and Escape, but not while the request is under way', () => {
+    it('closes without a request on Cancel and Escape, but not on a backdrop click nor while the request is under way', () => {
         render();
+
+        // A stray click next to the dialog keeps what was typed.
+        dialogRef.backdropClick.next(new MouseEvent('click'));
+        // Otherwise the CDK would close it on the backdrop by itself.
+        expect(dialogRef.disableClose).toBe(true);
+        expect(dialogRef.close).not.toHaveBeenCalled();
 
         button('Cancel')!.click();
         dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape' }));

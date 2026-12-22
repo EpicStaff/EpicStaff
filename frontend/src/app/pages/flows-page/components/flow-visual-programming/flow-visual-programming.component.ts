@@ -24,6 +24,7 @@ import {
     AppSvgIconComponent,
     ConfirmationDialogService,
     dialogShellConfig,
+    largeDialogShellConfig,
     SpinnerComponent,
     UnsavedChangesDialogService,
 } from '@shared/components';
@@ -1688,10 +1689,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
     public handleViewSessions(): void {
         if (!this.graph) return;
-        this.dialog.open(FlowSessionsListComponent, {
-            data: { flow: this.graph },
-            panelClass: 'custom-dialog-panel',
-        });
+        this.dialog.open(FlowSessionsListComponent, largeDialogShellConfig({ data: { flow: this.graph } }));
     }
 
     public handleGetCurl(): void {

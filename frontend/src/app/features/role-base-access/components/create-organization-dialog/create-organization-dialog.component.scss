@@ -1,222 +1,191 @@
-.dialog {
-    height: 100%;
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    background-color: var(--color-nodes-sidepanel-bg);
-    border-radius: 12px;
-    border: 1px solid var(--color-divider-subtle);
+// One grid for the name row and the settings rows, so every label starts at the 40px edge (like the section
+// header and the members list) and every field starts at the same x. The edge tracks are the rows' 40px side padding, so a full-width row (the
+// dividers, the section header's hover) spans the whole grid while its content keeps to the inner tracks.
+.subheader {
+    display: grid;
+    // a 134px label column, wider only while a longer label still sits in it
+    grid-template-columns:
+        [row-start] var(--space-4xl) [label-start] minmax(134px, max-content) [label-end] 32px [field-start] 1fr
+        [field-end] var(--space-4xl) [row-end];
 
-    .header {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: space-between;
+    .control {
+        display: contents;
+    }
+
+    .label {
+        grid-column: label;
+        white-space: nowrap;
+        color: var(--color-ks-transparent-text-60);
+    }
+
+    .required {
+        color: var(--accent-color);
+    }
+
+    .organization-name {
+        grid-column: row;
+        display: grid;
+        grid-template-columns: subgrid;
         align-items: center;
-        padding: 24px 40px 20px;
+        padding: 20px 0;
         border-bottom: 1px solid var(--color-divider-subtle);
 
-        .title {
-            font-size: var(--text-h3-size);
-            font-weight: var(--text-h3-weight);
-            line-height: var(--text-h3-line-height);
+        app-custom-input,
+        app-validation-errors {
+            grid-column: field;
         }
 
-        .actions {
-            display: flex;
-            flex-wrap: wrap;
-            column-gap: 8px;
+        app-validation-errors:empty {
+            display: none;
         }
     }
 
-    // One grid for the name row and the settings rows, so every label starts at the 40px edge (like the section
-    // header and the members list) and every field starts at the same x. The edge tracks are the rows' 40px side padding, so a full-width row (the
-    // dividers, the section header's hover) spans the whole grid while its content keeps to the inner tracks.
-    .subheader {
+    .organization-name__label {
+        color: var(--color-text-primary);
+    }
+
+    // One divider closes the section: under the header collapsed, under the settings expanded.
+    .additional-settings__section {
+        border-bottom: 1px solid var(--color-divider-subtle);
+    }
+
+    .additional-settings__toggle {
+        grid-column: row;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 20px var(--space-4xl);
+        background: none;
+        border: none;
+        color: var(--color-text-primary);
+        font-family: inherit;
+        text-align: left;
+        cursor: pointer;
+        user-select: none;
+        transition: background-color 0.15s ease;
+
+        &:hover {
+            background: var(--transparent-white-8);
+        }
+
+        // drawn inside: the dialog's border would otherwise cover the ring's outer edge
+        &:focus-visible {
+            outline-offset: -2px;
+        }
+    }
+
+    // Subgrids down to the controls, so their labels share the name label's column. Collapsed controls still
+    // size that column, so the name field does not shift when the section opens.
+    .additional-settings__section,
+    .additional-settings,
+    .additional-settings__body {
+        grid-column: row;
+        grid-template-columns: subgrid;
+    }
+
+    .additional-settings__section,
+    .additional-settings__body {
         display: grid;
-        // a 134px label column, wider only while a longer label still sits in it
-        grid-template-columns:
-            [row-start] 40px [label-start] minmax(134px, max-content) [label-end] 32px [field-start] 1fr
-            [field-end] 40px [row-end];
+    }
 
-        .control {
-            display: contents;
-        }
+    // No padding while collapsed: vertical padding would hold the collapsed row open (styles/_collapsible.scss).
+    // The side padding is the grid's edge tracks.
+    .additional-settings__body {
+        align-items: center;
+    }
 
-        .label {
-            grid-column: label;
-            white-space: nowrap;
-            color: var(--color-ks-transparent-text-60);
-        }
+    .additional-settings.expanded > .additional-settings__body {
+        padding-bottom: 20px;
+    }
 
-        .required {
-            color: var(--accent-color);
-        }
+    // 16px between the rows: on every cell of a row after the first, not the hint under the audit select.
+    // The same margin on the label and its field keeps the label centred on the field, not on the gap.
+    .control + .control > :not(.retention__hint) {
+        margin-top: 16px;
+    }
 
-        .organization-name {
-            grid-column: row;
-            display: grid;
-            grid-template-columns: subgrid;
-            align-items: center;
-            padding: 20px 0;
-            border-bottom: 1px solid var(--color-divider-subtle);
+    .retention {
+        grid-column: field;
+        display: flex;
+        gap: 8px;
+    }
 
-            app-custom-input,
-            app-validation-errors {
-                grid-column: field;
-            }
+    .retention__hint {
+        grid-column: field;
+        margin-top: 8px;
+    }
 
-            app-validation-errors:empty {
-                display: none;
-            }
-        }
+    // top-aligned with the column labels, so the audit hint below its select leaves the row label in place
+    .data-retention__label {
+        align-self: start;
+    }
 
-        .organization-name__label {
-            color: var(--color-text-primary);
-        }
+    .data-retention,
+    .data-retention__timezone,
+    .data-retention-status {
+        grid-column: field;
+    }
 
-        // One divider closes the section: under the header collapsed, under the settings expanded.
-        .additional-settings__section {
-            border-bottom: 1px solid var(--color-divider-subtle);
-        }
+    .data-retention__timezone {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
 
-        .additional-settings__toggle {
-            grid-column: row;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            width: 100%;
-            padding: 20px 40px;
-            background: none;
-            border: none;
-            color: var(--color-text-primary);
-            font-family: inherit;
-            text-align: left;
-            cursor: pointer;
-            user-select: none;
-            transition: background-color 0.15s ease;
+    // below the days columns in edit mode; alone in its row when creating
+    .data-retention + .data-retention__timezone {
+        margin-top: 16px;
+    }
 
-            &:hover {
-                background: var(--transparent-white-8);
-            }
+    .data-retention {
+        display: flex;
+        align-items: flex-start;
+        gap: 32px;
+    }
 
-            // drawn inside: the dialog's border would otherwise cover the ring's outer edge
-            &:focus-visible {
-                outline-offset: -2px;
-            }
-        }
+    .data-retention-status {
+        display: block;
+    }
 
-        // Subgrids down to the controls, so their labels share the name label's column. Collapsed controls still
-        // size that column, so the name field does not shift when the section opens.
-        .additional-settings__section,
-        .additional-settings,
-        .additional-settings__body {
-            grid-column: row;
-            grid-template-columns: subgrid;
-        }
+    .data-retention__column {
+        flex: 1 0 0;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
 
-        .additional-settings__section,
-        .additional-settings__body {
-            display: grid;
-        }
+    .data-retention__column-label,
+    .data-retention__hint,
+    .retention__hint {
+        color: var(--color-ks-transparent-text-60);
+    }
 
-        // No padding while collapsed: vertical padding would hold the collapsed row open (styles/_collapsible.scss).
-        // The side padding is the grid's edge tracks.
-        .additional-settings__body {
-            align-items: center;
-        }
+    // centred on the section's first 56px row, as the other labels are on their controls
+    .allowed-models__label {
+        align-self: start;
+        padding-top: 19px;
+    }
 
-        .additional-settings.expanded > .additional-settings__body {
-            padding-bottom: 20px;
-        }
+    .allowed-models {
+        grid-column: field;
+    }
 
-        // 16px between the rows: on every cell of a row after the first, not the hint under the audit select.
-        // The same margin on the label and its field keeps the label centred on the field, not on the gap.
-        .control + .control > :not(.retention__hint) {
-            margin-top: 16px;
-        }
+    // fixed with flex, not width alone: app-select grows to fill a flex row, and the stepper's native
+    // input keeps its default ~20-character width unless min-width lets the item shrink below it
+    .retention__unit,
+    .retention__amount {
+        flex: 0 0 160px;
+        min-width: 0;
+    }
 
-        .retention {
-            grid-column: field;
-            display: flex;
-            gap: 8px;
-        }
+    .retention__unit {
+        flex-basis: 240px;
+    }
 
-        .retention__hint {
-            grid-column: field;
-            margin-top: 8px;
-        }
-
-        // top-aligned with the column labels, so the audit hint below its select leaves the row label in place
-        .data-retention__label {
-            align-self: start;
-        }
-
-        .data-retention,
-        .data-retention__timezone,
-        .data-retention-status {
-            grid-column: field;
-        }
-
-        .data-retention__timezone {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        // below the days columns in edit mode; alone in its row when creating
-        .data-retention + .data-retention__timezone {
-            margin-top: 16px;
-        }
-
-        .data-retention {
-            display: flex;
-            align-items: flex-start;
-            gap: 32px;
-        }
-
-        .data-retention-status {
-            display: block;
-        }
-
-        .data-retention__column {
-            flex: 1 0 0;
-            min-width: 0;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        .data-retention__column-label,
-        .data-retention__hint,
-        .retention__hint {
-            color: var(--color-ks-transparent-text-60);
-        }
-
-        // centred on the section's first 56px row, as the other labels are on their controls
-        .allowed-models__label {
-            align-self: start;
-            padding-top: 19px;
-        }
-
-        .allowed-models {
-            grid-column: field;
-        }
-
-        // fixed with flex, not width alone: app-select grows to fill a flex row, and the stepper's native
-        // input keeps its default ~20-character width unless min-width lets the item shrink below it
-        .retention__unit,
-        .retention__amount {
-            flex: 0 0 160px;
-            min-width: 0;
-        }
-
-        .retention__unit {
-            flex-basis: 240px;
-        }
-
-        .dashboard-schedule__unit {
-            align-self: center;
-            color: var(--color-ks-transparent-text-60);
-        }
+    .dashboard-schedule__unit {
+        align-self: center;
+        color: var(--color-ks-transparent-text-60);
     }
 }

@@ -1,13 +1,15 @@
 // Pins where the Graph RAG dialog says why indexing was refused (under the fields or in a toast) at the unit layer:
 // the configuration component it drives is replaced with a fake that knows which fields it shows.
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { HttpErrorResponse } from '@angular/common/http';
-import { signal } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
-import { ConfirmationDialogService } from '@shared/components';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { Component, forwardRef, input, signal } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ConfirmationDialogService, ConfirmationResult } from '@shared/components';
 import { ApiErrorDetail } from '@shared/models';
-import { of, throwError } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
 
+import { PermissionsService } from '../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../services/notifications';
 import { CollectionsStorageService } from '../../../services/collections-storage.service';
 import { GraphRagService } from '../../../services/graph-rag.service';
@@ -15,6 +17,8 @@ import { GraphRagDocumentsStorageService } from '../../../services/graph-rag-doc
 import { IndexingConfirmationDialogService } from '../../../services/indexing-confirmation-dialog.service';
 import { KnowledgeSourcesPollingService } from '../../../services/knowledge-sources-polling.service';
 import { RagIndexingService } from '../../../services/rag-indexing.service';
+import { GraphRagConfigurationComponent } from '../../graph-rag-configuration/graph-rag-configuration.component';
+import { GraphRagTabbedViewComponent } from '../../graph-rag-tabbed-view/graph-rag-tabbed-view.component';
 import { GraphRagConfigurationDialog } from './graph-rag-configuration-dialog.component';
 
 describe('GraphRagConfigurationDialog indexing refused', () => {
@@ -91,5 +95,122 @@ describe('GraphRagConfigurationDialog indexing refused', () => {
 
         expect(configuration.shownInline.map((error) => error.detail)).toEqual(['Too small.']);
         expect(toastError).not.toHaveBeenCalled();
+    });
+});
+
+// jsdom has no ResizeObserver; the overflow tooltips of the shell and its buttons only need it to exist.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
+@Component({ selector: 'app-graph-rag-tabbed-view', template: '<ng-content />' })
+class GraphRagTabbedViewStubComponent {
+    readonly ragId = input.required<number>();
+    readonly activeTab = signal('configuration');
+}
+
+/** The configuration, reduced to whether it holds edits that are not saved yet. */
+@Component({
+    selector: 'app-graph-rag-configuration',
+    template: '',
+    providers: [
+        { provide: GraphRagConfigurationComponent, useExisting: forwardRef(() => GraphRagConfigurationStubComponent) },
+    ],
+})
+class GraphRagConfigurationStubComponent {
+    readonly graphRag = input.required<unknown>();
+    readonly hasUnsavedChanges = signal(false);
+    readonly indexMode = signal('update_new');
+    getIndexingDocuments(): unknown[] {
+        return [];
+    }
+}
+
+describe('GraphRagConfigurationDialog closing', () => {
+    let fixture: ComponentFixture<GraphRagConfigurationDialog>;
+    let keydownEvents: Subject<KeyboardEvent>;
+    let backdropClick: Subject<MouseEvent>;
+    let close: ReturnType<typeof vi.fn>;
+    let confirm: ReturnType<typeof vi.fn<() => Observable<ConfirmationResult>>>;
+
+    beforeEach(() => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        keydownEvents = new Subject();
+        backdropClick = new Subject();
+        close = vi.fn();
+        confirm = vi.fn<() => Observable<ConfirmationResult>>();
+        TestBed.configureTestingModule({
+            imports: [GraphRagConfigurationDialog],
+            providers: [
+                // Icons load their SVG over HTTP.
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: DialogRef, useValue: { close, keydownEvents, backdropClick, disableClose: false } },
+                { provide: DIALOG_DATA, useValue: { ragId: 3, ragType: 'graph', collectionId: 1 } },
+                { provide: ToastService, useValue: { error: vi.fn(), success: vi.fn() } },
+                { provide: ConfirmationDialogService, useValue: { confirm } },
+                { provide: IndexingConfirmationDialogService, useValue: { confirm: vi.fn() } },
+                { provide: RagIndexingService, useValue: {} },
+                { provide: KnowledgeSourcesPollingService, useValue: {} },
+                {
+                    provide: CollectionsStorageService,
+                    useValue: { processingConfigIds: signal(new Set<number>()), getRagStatus: () => 'new' },
+                },
+                { provide: GraphRagService, useValue: { getRagById: () => of({ graph_rag_id: 3 }) } },
+                { provide: GraphRagDocumentsStorageService, useValue: { documents: signal([]) } },
+                { provide: PermissionsService, useValue: { can: () => true } },
+            ],
+        });
+        TestBed.overrideComponent(GraphRagConfigurationDialog, {
+            remove: { imports: [GraphRagConfigurationComponent, GraphRagTabbedViewComponent] },
+            add: { imports: [GraphRagConfigurationStubComponent, GraphRagTabbedViewStubComponent] },
+        });
+        fixture = TestBed.createComponent(GraphRagConfigurationDialog);
+        fixture.detectChanges();
+    });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    function editConfiguration(): void {
+        fixture.debugElement
+            .query((element) => element.name === 'app-graph-rag-configuration')
+            .injector.get(GraphRagConfigurationStubComponent)
+            .hasUnsavedChanges.set(true);
+        fixture.detectChanges();
+    }
+
+    const dismissals: [string, () => void][] = [
+        [
+            'Close',
+            () =>
+                Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('header button'))
+                    .find((button) => button.textContent?.trim() === 'Close')!
+                    .click(),
+        ],
+        ['Escape', () => keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))],
+        ['a backdrop click', () => backdropClick.next(new MouseEvent('click'))],
+    ];
+
+    it.each(dismissals)('closes on %s without asking when nothing is unsaved', (_case, dismiss) => {
+        dismiss();
+
+        expect(confirm).not.toHaveBeenCalled();
+        expect(close).toHaveBeenCalledOnce();
+    });
+
+    it.each(dismissals)('asks on %s with unsaved changes and closes only on Leave', (_case, dismiss) => {
+        editConfiguration();
+        confirm.mockReturnValueOnce(of(false));
+
+        dismiss();
+        expect(close).not.toHaveBeenCalled();
+
+        confirm.mockReturnValueOnce(of(true));
+        dismiss();
+
+        expect(confirm).toHaveBeenCalledTimes(2);
+        expect(close).toHaveBeenCalledOnce();
     });
 });

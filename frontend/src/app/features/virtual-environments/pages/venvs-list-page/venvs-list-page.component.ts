@@ -20,6 +20,7 @@ import {
     AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
+    largeDialogShellConfig,
     SearchComponent,
     TabButtonComponent,
 } from '@shared/components';
@@ -547,8 +548,9 @@ export class VenvsListPageComponent implements OnInit {
 
     onCreate(): void {
         this.dialog
-            // disableClose: a stray backdrop click must not throw away a half-filled library table.
-            .open<Venv | null>(VenvDialogComponent, { disableClose: true })
+            // The dialog sets `[closeOnBackdrop]="false"`: a stray backdrop click must not throw away a half-filled
+            // library table.
+            .open<Venv | null>(VenvDialogComponent, largeDialogShellConfig())
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((venv) => {
                 if (!venv) return;
@@ -559,10 +561,7 @@ export class VenvsListPageComponent implements OnInit {
 
     onEdit(venv: Venv): void {
         this.dialog
-            .open<Venv | null, VenvDialogData>(VenvDialogComponent, {
-                disableClose: true,
-                data: { venv },
-            })
+            .open<Venv | null, VenvDialogData>(VenvDialogComponent, largeDialogShellConfig({ data: { venv } }))
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((updated) => {
                 if (!updated) return;

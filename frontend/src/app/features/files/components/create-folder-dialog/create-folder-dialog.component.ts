@@ -1,7 +1,7 @@
 import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { hasModifierKey } from '@angular/cdk/keycodes';
 import { OverlayModule } from '@angular/cdk/overlay';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     afterNextRender,
@@ -22,11 +22,13 @@ import { FormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
+    ButtonComponent,
     ConfirmationDialogService,
+    DialogShellBeforeClose,
+    DialogShellComponent,
     DragDropAreaComponent,
     FileUploaderComponent,
     HelpTooltipComponent,
-    Spinner2Component,
 } from '@shared/components';
 import {
     EnterSubmitDirective,
@@ -34,8 +36,8 @@ import {
     TooltipOnOverflowDirective,
 } from '@shared/directives';
 import { extractHttpErrorMessage } from '@shared/utils';
-import { catchError, EMPTY, merge, Observable, of, switchMap } from 'rxjs';
-import { filter, map, tap, toArray } from 'rxjs/operators';
+import { catchError, EMPTY, Observable, of, switchMap } from 'rxjs';
+import { finalize, map, tap, toArray } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
 import { FileSizePipe } from '../../../../shared/pipes/file-size.pipe';
@@ -71,8 +73,10 @@ export interface CreateFolderDialogResult {
     imports: [
         FormsModule,
         AppSvgIconComponent,
+        ButtonComponent,
+        CdkScrollable,
+        DialogShellComponent,
         HelpTooltipComponent,
-        Spinner2Component,
         MatTooltipModule,
         OverlayModule,
         CdkTrapFocus,
@@ -179,6 +183,11 @@ export class CreateFolderDialogComponent {
     protected readonly isAddingFilesBlocked = computed(() => this.isUploading() || this.confirmInFlight());
     /** Files uploaded so far, recorded per file so closing mid-upload still reports them. */
     private readonly uploadedFiles = new Set<File>();
+    private readonly uploadedCount = signal(0);
+    /** What Cancel, Esc and the backdrop close with: files already uploaded are reported, so the opener reloads. */
+    protected readonly closeResult = computed<CreateFolderDialogResult | undefined>(() =>
+        this.uploadedCount() > 0 ? { type: 'upload', count: this.uploadedCount() } : undefined
+    );
     /** The "close during upload" question is open. */
     private isConfirmingClose = false;
     /** The upload finished while that question was open; close once it is answered. */
@@ -206,12 +215,30 @@ export class CreateFolderDialogComponent {
     protected readonly uploadLimitsHint = computed(() => describeUploadLimits(this.uploadLimits()));
     protected readonly uploadLimitsHintId = 'create-folder-dialog-upload-limits';
 
+    /**
+     * Cancel, Esc and the backdrop ask first while files are uploading, so an upload is never dropped unasked.
+     * A yes closes here, always with an 'upload' result (a file cancelled mid-send may still have landed), so the shell
+     * is told no.
+     */
+    protected readonly confirmCloseDuringUpload: DialogShellBeforeClose = () => {
+        if (!this.isUploading()) return true;
+        this.isConfirmingClose = true;
+        return this.confirmationDialogService.confirm(CLOSE_DURING_UPLOAD_CONFIRMATION).pipe(
+            map((result) => {
+                if (result === true || this.closeDeferredByConfirmation) this.closeWithUploads();
+                return false;
+            }),
+            finalize(() => {
+                this.isConfirmingClose = false;
+            })
+        );
+    };
+
     ngOnInit(): void {
         if (this.data.folderPath) {
             this.selectedPath.set(this.data.folderPath);
         }
         this.loadFolderTree();
-        this.closeThroughCancelOnDismiss();
     }
 
     @HostListener('document:click')
@@ -376,32 +403,6 @@ export class CreateFolderDialogComponent {
             });
     }
 
-    /** Closes the dialog (Cancel, Escape, backdrop), asking first while files are uploading. */
-    onCancel(): void {
-        if (this.isConfirmingClose) return;
-        if (!this.isUploading()) {
-            this.closeKeepingUploads();
-            return;
-        }
-        this.isConfirmingClose = true;
-        this.confirmationDialogService
-            .confirm(CLOSE_DURING_UPLOAD_CONFIRMATION)
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((result) => {
-                this.isConfirmingClose = false;
-                // Always an 'upload' result: a file cancelled mid-send may still have landed.
-                if (result === true || this.closeDeferredByConfirmation) this.closeWithUploads();
-            });
-    }
-
-    private closeKeepingUploads(): void {
-        if (this.uploadedFiles.size > 0) {
-            this.closeWithUploads();
-            return;
-        }
-        this.dialogRef.close();
-    }
-
     private createFolder(path: string): Observable<{ type: 'mkdir'; path: string }> {
         if (!path) return EMPTY;
         return this.storageApiService.mkdir(path).pipe(map(() => ({ type: 'mkdir' as const, path })));
@@ -414,7 +415,9 @@ export class CreateFolderDialogComponent {
         // The stream endpoint creates missing folders on the way, so no mkdir first.
         return this.storageUploadService.uploadEach(targetPath, files).pipe(
             tap((outcome) => {
-                if (outcome.ok) this.uploadedFiles.add(outcome.file);
+                if (!outcome.ok) return;
+                this.uploadedFiles.add(outcome.file);
+                this.uploadedCount.set(this.uploadedFiles.size);
             }),
             toArray(),
             map((outcomes) => ({ type: 'upload' as const, batch: toUploadBatchResult(outcomes) }))
@@ -508,19 +511,5 @@ export class CreateFolderDialogComponent {
 
     private closeWithUploads(): void {
         this.dialogRef.close({ type: 'upload', count: this.uploadedFiles.size });
-    }
-
-    /** Routes backdrop click and Escape through onCancel, so an upload is never dropped unasked. */
-    private closeThroughCancelOnDismiss(): void {
-        this.dialogRef.disableClose = true;
-        merge(
-            this.dialogRef.backdropClick,
-            this.dialogRef.keydownEvents.pipe(
-                filter((event) => event.key === 'Escape' && !hasModifierKey(event)),
-                tap((event) => event.preventDefault())
-            )
-        )
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.onCancel());
     }
 }

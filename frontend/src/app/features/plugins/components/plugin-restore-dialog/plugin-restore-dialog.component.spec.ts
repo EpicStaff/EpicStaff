@@ -29,7 +29,11 @@ describe('PluginRestoreDialogComponent', () => {
     let fixture: ComponentFixture<PluginRestoreDialogComponent>;
     let element: HTMLElement;
     let restoreBackup: Mock<(identifier: string, backupId: number, phrase: string) => Observable<PluginRestore>>;
-    const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+    const dialogRef = {
+        close: vi.fn(),
+        keydownEvents: new Subject<KeyboardEvent>(),
+        backdropClick: new Subject<MouseEvent>(),
+    };
 
     function restoreButton(): HTMLButtonElement {
         return Array.from(element.querySelectorAll<HTMLButtonElement>('footer button')).find(

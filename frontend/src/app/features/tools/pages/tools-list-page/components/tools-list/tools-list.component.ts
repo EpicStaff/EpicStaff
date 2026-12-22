@@ -27,6 +27,7 @@ import {
     dialogShellConfig,
     FetchErrorStateComponent,
     IncludeExcludeTab,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
@@ -283,12 +284,10 @@ export class ToolsListComponent implements OnInit {
                     .pipe(takeUntilDestroyed(this.destroyRef))
                     .subscribe({
                         next: (usage) => {
-                            this.dialog.open<void>(ToolUsageDialogComponent, {
-                                data: { toolName: payload.tool.name, usage },
-                                width: 'calc(100vw - 2rem)',
-                                height: 'calc(100vh - 2rem)',
-                                hasBackdrop: true,
-                            });
+                            this.dialog.open<void>(
+                                ToolUsageDialogComponent,
+                                largeDialogShellConfig({ data: { toolName: payload.tool.name, usage } })
+                            );
                         },
                         error: (err: HttpErrorResponse) => {
                             this.handleStaleResource(err, `Failed to load usage for "${payload.tool.name}".`);

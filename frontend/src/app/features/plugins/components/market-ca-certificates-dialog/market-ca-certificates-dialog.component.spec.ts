@@ -35,7 +35,11 @@ describe('MarketCaCertificatesDialogComponent', () => {
     let element: HTMLElement;
     let http: HttpTestingController;
     let dialogData: MarketCaCertificatesDialogData;
-    let dialogRef: { close: Mock<(result?: MarketSource) => void>; keydownEvents: Subject<KeyboardEvent> };
+    let dialogRef: {
+        close: Mock<(result?: MarketSource) => void>;
+        keydownEvents: Subject<KeyboardEvent>;
+        backdropClick: Subject<MouseEvent>;
+    };
 
     function text(node: Element | null | undefined): string {
         return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -74,7 +78,11 @@ describe('MarketCaCertificatesDialogComponent', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        dialogRef = {
+            close: vi.fn(),
+            keydownEvents: new Subject<KeyboardEvent>(),
+            backdropClick: new Subject<MouseEvent>(),
+        };
         TestBed.configureTestingModule({
             imports: [MarketCaCertificatesDialogComponent],
             providers: [

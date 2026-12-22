@@ -1,32 +1,19 @@
-<div class="dialog">
-    <!-- HEADER -->
-    <div class="header">
-        <span class="title">Role Information</span>
-        <div class="actions">
-            @if (canDuplicate()) {
-                <app-button
-                    leftIcon="copy"
-                    type="outline-primary"
-                    [disabled]="extensionRows.isLoading()"
-                    (click)="onDuplicate()"
-                >
-                    Duplicate role
-                </app-button>
-            }
-            <button
-                type="button"
-                class="close-btn"
-                aria-label="Close"
-                matTooltip="Close"
-                (click)="onClose()"
-            >
-                <app-svg-icon
-                    icon="x"
-                    size="16px"
-                />
-            </button>
-        </div>
-    </div>
+<app-dialog-shell
+    dialogTitle="Role Information"
+    size="large"
+    bodyLayout="fill"
+>
+    @if (canDuplicate()) {
+        <app-button
+            dialogHeaderActions
+            leftIcon="copy"
+            type="outline-primary"
+            [disabled]="extensionRows.isLoading()"
+            (click)="onDuplicate()"
+        >
+            Duplicate role
+        </app-button>
+    }
 
     <!-- ROLE IDENTITY -->
     <div class="role-identity">
@@ -40,7 +27,7 @@
         </div>
     </div>
 
-    <!-- PERMISSIONS (read-only) -->
+    <!-- PERMISSIONS (read-only); the table scrolls itself. -->
     <div class="content">
         @if (extensionNotice(); as notice) {
             <p
@@ -59,4 +46,4 @@
             />
         }
     </div>
-</div>
+</app-dialog-shell>

@@ -56,7 +56,14 @@ describe('CreateMembershipDialogComponent editing a user', () => {
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
-                { provide: DialogRef, useValue: { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() } },
+                {
+                    provide: DialogRef,
+                    useValue: {
+                        close: vi.fn(),
+                        keydownEvents: new Subject<KeyboardEvent>(),
+                        backdropClick: new Subject<MouseEvent>(),
+                    },
+                },
                 { provide: DIALOG_DATA, useValue: { user: EDITED_USER } },
                 { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
                 {
@@ -105,7 +112,7 @@ describe('CreateMembershipDialogComponent editing a user', () => {
     }
 
     function save(): void {
-        [...host().querySelectorAll<HTMLButtonElement>('.header .actions button')]
+        [...host().querySelectorAll<HTMLButtonElement>('header app-button button')]
             .find((button) => button.textContent?.trim() === 'Save')!
             .click();
     }

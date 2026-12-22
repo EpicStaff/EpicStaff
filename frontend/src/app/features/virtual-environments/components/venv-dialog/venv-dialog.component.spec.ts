@@ -55,7 +55,11 @@ describe('VenvDialogComponent library rows', () => {
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
                 {
                     provide: DialogRef,
-                    useValue: { close, keydownEvents: new Subject<KeyboardEvent>() } as unknown as DialogRef,
+                    useValue: {
+                        close,
+                        keydownEvents: new Subject<KeyboardEvent>(),
+                        backdropClick: new Subject<MouseEvent>(),
+                    } as unknown as DialogRef,
                 },
                 { provide: DIALOG_DATA, useValue: data },
                 { provide: ToastService, useValue: { error: vi.fn() } as unknown as ToastService },

@@ -1,7 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, inject, viewChild } from '@angular/core';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent } from '@shared/components';
+import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 
 import { Surface } from '../../../../../features/agent-definitions/models/surface.model';
@@ -26,9 +25,8 @@ const EMPTY_INLINE_SURFACE: InlineSurface = {
 
 @Component({
     selector: 'app-local-surface-dialog',
-    imports: [MatTooltip, AppSvgIconComponent, EnterSubmitDirective, SurfaceCardComponent],
+    imports: [ButtonComponent, DialogShellComponent, EnterSubmitDirective, SurfaceCardComponent],
     templateUrl: './local-surface-dialog.component.html',
-    styleUrls: ['./local-surface-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     providers: [SurfaceCatalogsStore],
 })
@@ -37,6 +35,8 @@ export class LocalSurfaceDialogComponent {
     private readonly data = inject<LocalSurfaceDialogData>(DIALOG_DATA);
 
     protected readonly surfaceCard = viewChild(SurfaceCardComponent);
+
+    protected readonly confirmDisabled = computed(() => this.surfaceCard()?.knowledgeInvalid() ?? false);
 
     readonly isCreateMode = this.data.mode === 'create';
     readonly title = this.isCreateMode ? 'Create Local Surface' : 'Edit Local Surface';

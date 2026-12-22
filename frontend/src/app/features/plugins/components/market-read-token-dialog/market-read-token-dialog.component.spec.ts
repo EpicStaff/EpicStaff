@@ -1,7 +1,9 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { getDebugNode } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { NgControl } from '@angular/forms';
 import { Subject } from 'rxjs';
 import type { Mock } from 'vitest';
 
@@ -35,7 +37,11 @@ describe('MarketReadTokenDialogComponent', () => {
     let http: HttpTestingController;
     /** What the dialog opens with; read once, when the component is created. */
     let dialogData: MarketReadTokenDialogData;
-    let dialogRef: { close: Mock<(result?: MarketSource) => void>; keydownEvents: Subject<KeyboardEvent> };
+    let dialogRef: {
+        close: Mock<(result?: MarketSource) => void>;
+        keydownEvents: Subject<KeyboardEvent>;
+        backdropClick: Subject<MouseEvent>;
+    };
 
     function text(node: Element | null | undefined): string {
         return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -83,7 +89,11 @@ describe('MarketReadTokenDialogComponent', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        dialogRef = {
+            close: vi.fn(),
+            keydownEvents: new Subject<KeyboardEvent>(),
+            backdropClick: new Subject<MouseEvent>(),
+        };
         TestBed.configureTestingModule({
             imports: [MarketReadTokenDialogComponent],
             providers: [
@@ -225,16 +235,28 @@ describe('MarketReadTokenDialogComponent', () => {
         http.expectOne(TOKEN_URL).flush(WITH_TOKEN);
     });
 
-    it.each(['Cancel', 'Escape'])('clears the token and closes with nothing on %s', (how) => {
+    it('clears the token and closes with nothing on Cancel', () => {
         render(WITHOUT_TOKEN);
         typeToken(TOKEN);
 
-        if (how === 'Cancel') click('Cancel');
-        else dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape' }));
+        click('Cancel');
         fixture.detectChanges();
 
         expect(dialogRef.close).toHaveBeenCalledExactlyOnceWith();
         expect(tokenInput().value).toBe('');
+    });
+
+    // Esc closes through the dialog frame, not Cancel: the token goes when the closed dialog is destroyed.
+    it('drops the token once the dialog that Escape closed with nothing is destroyed', () => {
+        render(WITHOUT_TOKEN);
+        typeToken(TOKEN);
+        const token = getDebugNode(tokenInput())!.injector.get(NgControl).control!;
+
+        dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+        fixture.destroy();
+
+        expect(dialogRef.close.mock.calls).toEqual([[undefined]]);
+        expect(token.value ?? '').toBe('');
     });
 
     it("shows the source's name as text, never as markup", () => {

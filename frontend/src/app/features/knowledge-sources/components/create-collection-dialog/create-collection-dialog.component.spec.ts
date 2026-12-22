@@ -184,7 +184,15 @@ function render({
         imports: [CreateCollectionDialogComponent],
         providers: [
             { provide: DIALOG_DATA, useValue: { collection_id: 1, isUpdate } },
-            { provide: DialogRef, useValue: { close: closeDialog } },
+            {
+                provide: DialogRef,
+                useValue: {
+                    close: closeDialog,
+                    disableClose: false,
+                    keydownEvents: new Subject<KeyboardEvent>(),
+                    backdropClick: new Subject<MouseEvent>(),
+                },
+            },
             provideHttpClient(),
             provideHttpClientTesting(),
             { provide: ConfigService, useValue: { apiUrl: '/api/' } },

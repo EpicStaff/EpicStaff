@@ -1,6 +1,7 @@
 import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { largeDialogShellConfig } from '@shared/components';
 import { ActionCode, GetPythonCodeToolRequest, ResourceCode, toSecretIds } from '@shared/models';
 import { isSecretCodeLocked, SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { Observable } from 'rxjs';
@@ -101,14 +102,14 @@ export class CustomToolsPort implements ToolsListPort<GetPythonCodeToolRequest> 
     }
 
     public openConfigureDialog(dialog: Dialog, tool: GetPythonCodeToolRequest): DialogRef<GetPythonCodeToolRequest> {
-        return dialog.open<GetPythonCodeToolRequest>(CreateCustomToolDialogComponent, {
-            data: { selectedTool: tool },
-            autoFocus: false,
-        });
+        return dialog.open<GetPythonCodeToolRequest>(
+            CreateCustomToolDialogComponent,
+            largeDialogShellConfig({ data: { selectedTool: tool }, autoFocus: false })
+        );
     }
 
     public openCreateDialog(dialog: Dialog): void {
-        const ref = dialog.open<GetPythonCodeToolRequest>(CreateCustomToolDialogComponent);
+        const ref = dialog.open<GetPythonCodeToolRequest>(CreateCustomToolDialogComponent, largeDialogShellConfig());
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (result) this.events.emitCustomToolCreated(result);
         });

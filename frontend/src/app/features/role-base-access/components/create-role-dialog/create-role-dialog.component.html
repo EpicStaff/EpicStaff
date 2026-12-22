@@ -1,38 +1,41 @@
-<div
-    class="dialog"
+<app-dialog-shell
     data-test="role-dialog"
+    size="large"
+    bodyLayout="fill"
+    [dialogTitle]="dialogTitle()"
+    [showClose]="false"
+    [closeOnBackdrop]="false"
+    [closeResult]="result()"
     (appEnterSubmit)="onSubmit()"
     [appEnterSubmitDisabled]="!canSubmit()"
 >
-    <div class="header">
-        <span class="title">{{ dialogTitle() }}</span>
-        <div class="actions">
-            @if (canDuplicate()) {
-                <app-button
-                    leftIcon="copy"
-                    type="outline-primary"
-                    [disabled]="extensionRows.isLoading()"
-                    (click)="onDuplicate()"
-                >
-                    Duplicate role
-                </app-button>
-            }
-            <app-button
-                type="outline-primary"
-                (click)="onCancel()"
-            >
-                Cancel
-            </app-button>
-            <app-button
-                type="primary"
-                data-test="role-dialog-save-button"
-                [disabled]="!canSubmit()"
-                (click)="onSubmit()"
-            >
-                {{ primaryButtonLabel() }}
-            </app-button>
-        </div>
-    </div>
+    @if (canDuplicate()) {
+        <app-button
+            dialogHeaderActions
+            leftIcon="copy"
+            type="outline-primary"
+            [disabled]="extensionRows.isLoading()"
+            (click)="onDuplicate()"
+        >
+            Duplicate role
+        </app-button>
+    }
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="onCancel()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogHeaderActions
+        type="primary"
+        data-test="role-dialog-save-button"
+        [disabled]="!canSubmit()"
+        (click)="onSubmit()"
+    >
+        {{ primaryButtonLabel() }}
+    </app-button>
 
     <form
         class="subheader"
@@ -77,7 +80,7 @@
         <app-validation-errors [control]="form.controls.description" />
     </form>
 
-    <!-- CONTENT: permissions -->
+    <!-- CONTENT: permissions; the table scrolls itself. -->
     <div class="content">
         @if (extensionNotice(); as notice) {
             <p
@@ -111,4 +114,4 @@
             />
         }
     </div>
-</div>
+</app-dialog-shell>

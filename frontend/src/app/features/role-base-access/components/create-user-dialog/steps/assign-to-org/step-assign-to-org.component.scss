@@ -11,7 +11,7 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    padding: 20px 40px;
+    padding: 20px var(--space-4xl);
     gap: 12px;
 
     .engage-bar {

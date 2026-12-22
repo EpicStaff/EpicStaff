@@ -39,7 +39,11 @@ describe('PluginSuspendDialogComponent', () => {
             getSuspendPreview: vi.fn(() => preview),
             suspendGrant: vi.fn(() => answer),
         };
-        const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        const dialogRef = {
+            close: vi.fn(),
+            keydownEvents: new Subject<KeyboardEvent>(),
+            backdropClick: new Subject<MouseEvent>(),
+        };
         const data: PluginSuspendDialogData<PluginGrant> = {
             kind,
             pluginName: 'Weather',

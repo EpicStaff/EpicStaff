@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ButtonComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { extractFieldErrors, extractServerMessage, isSpendLimitRefusal } from '@shared/utils';
@@ -19,7 +19,13 @@ import { RagConfigurationDialogComponent } from '../rag-configuration-dialog.com
     selector: 'app-graph-rag-configuration-dialog',
     templateUrl: './graph-rag-configuration-dialog.component.html',
     styleUrls: ['../rag-configuration-dialog.component.scss'],
-    imports: [ButtonComponent, GraphRagConfigurationComponent, GraphRagTabbedViewComponent, HasPermissionDirective],
+    imports: [
+        ButtonComponent,
+        DialogShellComponent,
+        GraphRagConfigurationComponent,
+        GraphRagTabbedViewComponent,
+        HasPermissionDirective,
+    ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class GraphRagConfigurationDialog extends RagConfigurationDialogComponent implements OnInit {
@@ -31,6 +37,7 @@ export class GraphRagConfigurationDialog extends RagConfigurationDialogComponent
     readonly activeTab = computed(() => this.tabbedView()?.activeTab() ?? 'configuration');
 
     graphRag = signal<CollectionGraphRag | null>(null);
+    protected readonly ragLabel = 'Graph RAG';
 
     docConfigIds = computed(
         () =>
@@ -67,26 +74,6 @@ export class GraphRagConfigurationDialog extends RagConfigurationDialogComponent
             .getRagById(id)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((graphRag) => this.graphRag.set(graphRag));
-    }
-
-    onClose() {
-        if (!this.hasUnsavedChanges()) {
-            this.dialogRef.close();
-            return;
-        }
-
-        this.confirmation
-            .confirm({
-                title: 'Unsaved Changes',
-                message: 'You have unsaved changes in your Graph RAG Configuration. Would you like to leave?',
-                type: 'warning',
-                cancelText: 'Cancel',
-                confirmText: 'Leave',
-            })
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((result) => {
-                if (result === true) this.dialogRef.close();
-            });
     }
 
     runIndexing() {

@@ -1,4 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     ChangeDetectionStrategy,
@@ -25,6 +26,8 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     CustomInputComponent,
+    DialogShellBeforeClose,
+    DialogShellComponent,
     ErrorBannerComponent,
     ExecutionTimeoutFieldComponent,
     ExecutionTimeoutFormField,
@@ -165,7 +168,9 @@ let nextDialogId = 0;
         MatTooltipModule,
         AppSvgIconComponent,
         ButtonComponent,
+        CdkScrollable,
         CustomInputComponent,
+        DialogShellComponent,
         ErrorBannerComponent,
         ExecutionTimeoutFieldComponent,
         HelpTooltipComponent,
@@ -363,6 +368,24 @@ export class CreateCustomToolDialogComponent {
 
     private monacoJsonEditor: MonacoEditor.IStandaloneCodeEditor | null = null;
 
+    /** Esc, the backdrop and Cancel never close mid-save, and ask before dropping unsaved changes. */
+    protected readonly confirmClose: DialogShellBeforeClose = () => {
+        if (this.isSaving()) return false;
+        if (this.computeSnapshot() === this.initialSnapshot) return true;
+
+        return this.confirmDialog
+            .confirm({
+                title: 'Leave without saving?',
+                message: 'You have unsaved changes in this tool.',
+                cautionTitle: 'Attention',
+                caution: 'If you leave now, your <strong>changes will be lost</strong>.',
+                confirmText: 'Leave',
+                cancelText: 'Cancel',
+                type: 'warning',
+            })
+            .pipe(map((result) => result === true));
+    };
+
     constructor() {
         effect(() => {
             const active = this.activeEditor();
@@ -444,16 +467,6 @@ export class CreateCustomToolDialogComponent {
             parametersTableModeSetter: (on) => this.setParametersTableMode(on),
         });
         this.destroyRef.onDestroy(teardownTourHandles);
-
-        this.dialogRef.disableClose = true;
-        this.dialogRef.backdropClick.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.requestClose());
-        this.dialogRef.keydownEvents.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event) => {
-            // A dropdown or a Monaco widget (suggestions, find) that closed on this Escape has taken it.
-            if (event.key === 'Escape' && !event.defaultPrevented) {
-                event.preventDefault();
-                this.requestClose();
-            }
-        });
     }
 
     public toggleEditor(target: ActiveEditor.Python | ActiveEditor.Json): void {
@@ -648,37 +661,6 @@ export class CreateCustomToolDialogComponent {
 
     public closeEditorPane(): void {
         this.activeEditor.set(ActiveEditor.None);
-    }
-
-    public close(): void {
-        this.requestClose();
-    }
-
-    private requestClose(): void {
-        if (this.isSaving()) {
-            return;
-        }
-        if (this.computeSnapshot() === this.initialSnapshot) {
-            this.dialogRef.close();
-            return;
-        }
-
-        this.confirmDialog
-            .confirm({
-                title: 'Leave without saving?',
-                message: 'You have unsaved changes in this tool.',
-                cautionTitle: 'Attention',
-                caution: 'If you leave now, your <strong>changes will be lost</strong>.',
-                confirmText: 'Leave',
-                cancelText: 'Cancel',
-                type: 'warning',
-            })
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((result) => {
-                if (result === true) {
-                    this.dialogRef.close();
-                }
-            });
     }
 
     public makeCopy(): void {

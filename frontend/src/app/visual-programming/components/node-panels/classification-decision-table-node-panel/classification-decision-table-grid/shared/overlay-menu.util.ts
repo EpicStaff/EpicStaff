@@ -1,6 +1,7 @@
 import { Overlay, OverlayRef, ScrollStrategy } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import { TemplateRef, ViewContainerRef } from '@angular/core';
+import { isFocusWithinOrLost, linkOverlayToModalDialog } from '@shared/utils';
 import { Subscription } from 'rxjs';
 
 export interface OverlayMenuConfig {
@@ -38,17 +39,6 @@ export interface OverlayMenuConfig {
      */
     scrollStrategy?: () => ScrollStrategy;
     /**
-     * Whether the panel gets CDK's transparent backdrop. Defaults to true, which is
-     * what a menu over inert content wants.
-     *
-     * Set to false when the panel opens over content that stays interactive: the
-     * transparent backdrop is invisible but still swallows pointer events across
-     * the whole overlay container, so the first click on anything behind it only
-     * closes the panel. Without one the controller closes on an outside pointer
-     * event instead, and that click reaches its target.
-     */
-    hasBackdrop?: boolean;
-    /**
      * Which horizontal edge of the anchor the panel lines up with. Defaults to
      * 'end'. Use 'start' when the anchor can be clipped on its right: an 'end'
      * alignment then lines the panel up with an edge the user cannot see.
@@ -61,21 +51,19 @@ export interface OverlayMenuConfig {
      */
     viewportMargin?: number;
     /**
-     * Elements an outside pointer event may come from without closing the panel,
-     * on top of the anchor itself. Needed for a toggle button that owns its own
-     * open/close: without it the panel closes on pointerdown and the click
-     * handler can no longer tell whether it was open.
+     * Where the focus goes when a backdrop click closes the panel, if it was inside
+     * the panel or lost: it would otherwise fall to `<body>` with the pane. A focus
+     * already outside the panel stays where it is.
      */
-    ignoreOutsideFor?: readonly HTMLElement[];
+    returnFocusTo?: () => HTMLElement | null | undefined;
 }
 
 const DEFAULT_CONFIG: Required<
-    Omit<OverlayMenuConfig, 'panelClass' | 'scrollStrategy' | 'ignoreOutsideFor' | 'closeOnEscape'>
+    Omit<OverlayMenuConfig, 'panelClass' | 'scrollStrategy' | 'closeOnEscape' | 'returnFocusTo'>
 > = {
     offsetY: 4,
     withFlipFallback: true,
     withPush: true,
-    hasBackdrop: true,
     alignX: 'end',
     viewportMargin: 0,
 };
@@ -165,32 +153,29 @@ export class OverlayMenuController {
         }
 
         const scrollStrategy = cfg?.scrollStrategy ? cfg.scrollStrategy() : this.overlay.scrollStrategies.close();
-        const hasBackdrop = cfg?.hasBackdrop ?? DEFAULT_CONFIG.hasBackdrop;
 
-        this.overlayRef = this.overlay.create({
+        // The transparent backdrop takes the outside click, so it only closes the menu.
+        const overlayRef = this.overlay.create({
             positionStrategy: posBuilder,
-            hasBackdrop,
-            ...(hasBackdrop ? { backdropClass: 'cdk-overlay-transparent-backdrop' } : {}),
+            hasBackdrop: true,
+            backdropClass: 'cdk-overlay-transparent-backdrop',
             scrollStrategy,
             ...(cfg?.panelClass ? { panelClass: cfg.panelClass } : {}),
         });
+        this.overlayRef = overlayRef;
+        // Opened from a modal dialog, the pane joins it for screen readers; elsewhere this does nothing.
+        linkOverlayToModalDialog(overlayRef, anchor);
 
-        this.backdropSub = hasBackdrop
-            ? this.overlayRef.backdropClick().subscribe(() => this.close())
-            : this.overlayRef.outsidePointerEvents().subscribe((event) => {
-                  // The anchor and `ignoreOutsideFor` are excluded because callers
-                  // open the panel from a click on them: closing here would fight
-                  // the reopen and leave the panel flickering on its own trigger.
-                  const target = event.target as Node | null;
-                  if (target && anchor.contains(target)) return;
-                  if (target && cfg?.ignoreOutsideFor?.some((element) => element.contains(target))) return;
-                  this.close();
-              });
+        this.backdropSub = overlayRef.backdropClick().subscribe(() => {
+            const returnFocus = isFocusWithinOrLost(anchor.ownerDocument, overlayRef.overlayElement);
+            this.close();
+            if (returnFocus) cfg?.returnFocusTo?.()?.focus();
+        });
 
-        this.overlayRef.attach(new TemplatePortal(template, this.vcr));
+        overlayRef.attach(new TemplatePortal(template, this.vcr));
         if (cfg?.closeOnEscape) {
             // On the pane, ahead of the tooltip of the focused item, which would take the first Escape on the body.
-            this.overlayRef.overlayElement.addEventListener('keydown', this.closeOnEscape);
+            overlayRef.overlayElement.addEventListener('keydown', this.closeOnEscape);
         }
     }
 

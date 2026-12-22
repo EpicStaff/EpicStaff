@@ -1,9 +1,9 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, Signal, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ConfirmationDialogService, ConfirmationResult } from '@shared/components';
+import { ConfirmationDialogService, ConfirmationResult, DialogShellBeforeClose } from '@shared/components';
 import { Observable, of } from 'rxjs';
-import { filter, switchMap } from 'rxjs/operators';
+import { filter, map, switchMap } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
 import { RagType } from '../../models/base-rag.model';
@@ -22,7 +22,6 @@ import { IndexingConfirmationDialogData } from '../indexing-confirmation-dialog/
 export abstract class RagConfigurationDialogComponent {
     protected data: { ragId: number; ragType: RagType; collectionId: number } = inject(DIALOG_DATA);
     protected destroyRef = inject(DestroyRef);
-    protected dialogRef = inject(DialogRef);
     protected toast = inject(ToastService);
     protected confirmation = inject(ConfirmationDialogService);
     protected ragIndexingService = inject(RagIndexingService);
@@ -34,7 +33,25 @@ export abstract class RagConfigurationDialogComponent {
 
     protected readonly estimatesIndexing: boolean = false;
 
-    protected abstract onClose(): void;
+    /** Names the configuration in the unsaved-changes question, for example "Naive RAG". */
+    protected abstract readonly ragLabel: string;
+    protected abstract readonly hasUnsavedChanges: Signal<boolean>;
+
+    /** Close, ✕, Esc and the backdrop ask before dropping unsaved changes. */
+    readonly confirmClose: DialogShellBeforeClose = () => {
+        if (!this.hasUnsavedChanges()) return true;
+
+        return this.confirmation
+            .confirm({
+                title: 'Unsaved Changes',
+                message: `You have unsaved changes in your ${this.ragLabel} Configuration. Would you like to leave?`,
+                type: 'warning',
+                cancelText: 'Cancel',
+                confirmText: 'Leave',
+            })
+            .pipe(map((result) => result === true));
+    };
+
     protected abstract runIndexing(): void;
 
     stopIndexing(documentConfigIds?: number[]) {

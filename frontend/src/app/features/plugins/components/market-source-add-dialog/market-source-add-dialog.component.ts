@@ -14,7 +14,7 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { ButtonComponent, CheckboxComponent, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { filter, finalize } from 'rxjs';
+import { finalize } from 'rxjs';
 
 import {
     MarketListedKey,
@@ -136,12 +136,6 @@ export class MarketSourceAddDialogComponent {
     private readonly typedUrl = toSignal(this.urlControl.valueChanges, { initialValue: '' });
 
     constructor() {
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape'),
-                takeUntilDestroyed()
-            )
-            .subscribe(() => this.close());
         // Certificates are trusted only for a market on the internal network: unmarking it drops them.
         this.internalNetworkControl.valueChanges.pipe(takeUntilDestroyed()).subscribe((internal) => {
             this.networkProblem.set(null);
@@ -152,7 +146,7 @@ export class MarketSourceAddDialogComponent {
         this.certificatesControl.valueChanges
             .pipe(takeUntilDestroyed())
             .subscribe(() => this.certificatesProblem.set(null));
-        // The close button closes the dialog without going through `closeWith()`: the token and the certificates go with
+        // ✕ and Esc close the dialog without going through `closeWith()`: the token and the certificates go with
         // the dialog all the same.
         this.destroyRef.onDestroy(() => this.dropSecrets());
     }

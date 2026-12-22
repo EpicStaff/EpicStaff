@@ -19,7 +19,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { EFMarkerType, FCanvasChangeEvent, FCanvasComponent, FFlowModule, FZoomDirective } from '@foblex/flow';
-import { CheckboxComponent } from '@shared/components';
+import { CheckboxComponent, DialogShellComponent } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { concatMap, from, map, Subject, takeUntil } from 'rxjs';
@@ -78,6 +78,7 @@ import { explainErrorMessage } from './cdt-explain-error.util';
         FZoomDirective,
         AppSvgIconComponent,
         CheckboxComponent,
+        DialogShellComponent,
         CdtDecisionTreeBlockComponent,
         CdtDecisionTreeShapeComponent,
         CdtDecisionTreeSearchComponent,
@@ -260,9 +261,9 @@ export class CdtDecisionTreeDialogComponent {
     private readonly permissions = inject(PermissionsService);
 
     /**
-     * The search panel's overlay. Mutually exclusive with the model picker only
-     * because `openSearch` and `openExplainMenu` stand each other down — both
-     * hang off the toolbar, so nothing structural separates them.
+     * The search panel's overlay. Mutually exclusive with the model picker: each
+     * one's backdrop blocks the other's trigger, and `openSearch` and
+     * `openExplainMenu` stand each other down as well.
      */
     private readonly searchCtrl = new OverlayMenuController(inject(Overlay), inject(ViewContainerRef));
     /** The model picker's overlay. One controller holds one pane, hence two. */
@@ -303,12 +304,6 @@ export class CdtDecisionTreeDialogComponent {
         retainedStepKeys: buildRetainedExplainStepKeys(this.data),
     });
 
-    /**
-     * Tracked because both chevrons share one controller: `open` no-ops while a pane
-     * is attached, so without it the second chevron would only close the menu.
-     */
-    private explainMenuAnchor: HTMLElement | null = null;
-
     /** Cancels an in-flight pass without tearing the dialog down. */
     private readonly explainAllStopped = new Subject<void>();
 
@@ -318,8 +313,9 @@ export class CdtDecisionTreeDialogComponent {
     constructor() {
         this.explanations.set(this.seedFromStore());
 
-        // The dialog is opened with `disableClose`, so CDK closes it for neither
-        // the backdrop nor Escape — both are ours to handle.
+        // The dialog is opened with `disableClose`, so neither CDK nor the shell
+        // closes it on the backdrop or Escape — both are ours to handle. The
+        // shell's ✕ still closes it directly.
         this.dialogRef.backdropClick.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.close());
 
         // CDK dispatches `keydownEvents` from a bubble-phase listener on
@@ -414,12 +410,9 @@ export class CdtDecisionTreeDialogComponent {
     }
 
     /**
-     * The icon button always moves towards "search visible", and dismisses only
-     * from the fully open state: it reveals the box with its dropdown, reopens a
-     * dropdown that was cancelled, and collapses everything on the press after.
-     *
-     * Reading `isOpen()` here is only reliable because the button is passed as
-     * `ignoreOutsideFor`, so the panel has not already closed itself by click time.
+     * The icon button reveals the box with its dropdown, and collapses it on the
+     * next press. While the dropdown is open its backdrop takes that press and only
+     * closes the dropdown; a click in the box or typing opens it again.
      *
      * Collapsing clears the applied filter as well as the draft: the filter dims
      * every non-matching block, and leaving it on with no box to see it in would
@@ -431,11 +424,6 @@ export class CdtDecisionTreeDialogComponent {
             // The box is inside an `@if`, so neither it nor the input exists until
             // the next render.
             afterNextRender(() => this.focusAndOpenSearch(), { injector: this.injector });
-            return;
-        }
-
-        if (!this.searchCtrl.isOpen()) {
-            this.focusAndOpenSearch();
             return;
         }
 
@@ -462,9 +450,6 @@ export class CdtDecisionTreeDialogComponent {
 
         // Idempotent, which matters: typing calls this on every key.
         this.explainMenuCtrl.close();
-        this.explainMenuAnchor = null;
-
-        const toggle = this.searchToggle()?.nativeElement;
 
         this.searchCtrl.open(anchor, this.searchTpl(), {
             offsetY: 8,
@@ -477,13 +462,9 @@ export class CdtDecisionTreeDialogComponent {
             // screen on a short viewport instead of being cut off — see the panel's
             // own `max-height`.
             viewportMargin: 12,
-            // The detail window is left open: docked, it is part of the dialog, and
-            // searching is no reason to throw away the block being read. A backdrop
-            // would make the first click on that window only dismiss this panel.
-            hasBackdrop: false,
-            // The toggle owns its own open/close and must not read as an outside
-            // click — see `toggleSearch`.
-            ignoreOutsideFor: toggle ? [toggle] : [],
+            // A click outside lands on the transparent backdrop and only closes the
+            // dropdown (the detail window stays open); the focus goes back to the box.
+            returnFocusTo: () => this.searchInput()?.nativeElement,
         });
     }
 
@@ -583,19 +564,15 @@ export class CdtDecisionTreeDialogComponent {
     protected openExplainMenu(anchor: HTMLElement, scope: 'step' | 'all'): void {
         if (!this.canExplain) return;
 
+        // Its backdrop takes every press outside it, so a chevron reaches here while
+        // it is open only from code; that press closes it.
         if (this.explainMenuCtrl.isOpen()) {
-            const wasSameAnchor = this.explainMenuAnchor === anchor;
             this.explainMenuCtrl.close();
-            this.explainMenuAnchor = null;
-            // A press on the chevron that opened it means "close"; a press on the
-            // other one means "move here".
-            if (wasSameAnchor) return;
+            return;
         }
 
-        // Neither takes a backdrop, so one has to stand the other down.
         this.searchCtrl.close();
 
-        this.explainMenuAnchor = anchor;
         this.explainMenuScope.set(scope);
 
         this.explainMenuCtrl.open(anchor, this.explainMenuTpl(), {
@@ -603,9 +580,8 @@ export class CdtDecisionTreeDialogComponent {
             // Both anchors sit at the right edge of their row.
             alignX: 'end',
             viewportMargin: 12,
-            // Keeps the window and canvas behind it clickable.
-            hasBackdrop: false,
-            ignoreOutsideFor: [anchor],
+            // The transparent backdrop closes it on a click outside. Its focus trap
+            // takes the focus in and gives it back to the chevron on every close.
             closeOnEscape: true,
         });
     }

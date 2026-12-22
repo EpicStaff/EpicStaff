@@ -1,10 +1,11 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
-import { AppSvgIconComponent, Spinner2Component } from '@shared/components';
+import { AppSvgIconComponent, ButtonComponent, DialogShellComponent } from '@shared/components';
 import { downloadBlob } from '@shared/utils';
 import { finalize } from 'rxjs/operators';
 
@@ -32,7 +33,15 @@ interface TreeNode {
 
 @Component({
     selector: 'app-export-session-files-dialog',
-    imports: [FormsModule, MatTooltip, AppSvgIconComponent, Spinner2Component, FileSizePipe],
+    imports: [
+        FormsModule,
+        MatTooltip,
+        AppSvgIconComponent,
+        ButtonComponent,
+        CdkScrollable,
+        DialogShellComponent,
+        FileSizePipe,
+    ],
     templateUrl: './export-session-files-dialog.component.html',
     styleUrls: ['./export-session-files-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,

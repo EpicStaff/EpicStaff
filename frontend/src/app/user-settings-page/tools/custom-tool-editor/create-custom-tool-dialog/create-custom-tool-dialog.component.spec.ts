@@ -139,10 +139,32 @@ function dialogElement(fixture: ComponentFixture<CreateCustomToolDialogComponent
 }
 
 function headerButton(fixture: ComponentFixture<CreateCustomToolDialogComponent>, label: string): HTMLButtonElement {
-    return Array.from(dialogElement(fixture).querySelectorAll<HTMLButtonElement>('app-button button')).find((button) =>
-        button.textContent?.includes(label)
+    return Array.from(dialogElement(fixture).querySelectorAll<HTMLButtonElement>('header app-button button')).find(
+        (button) => button.textContent?.includes(label)
     )!;
 }
+
+interface DialogRefFake {
+    close: ReturnType<typeof vi.fn>;
+    backdropClick: Subject<MouseEvent>;
+    keydownEvents: Subject<KeyboardEvent>;
+}
+
+/** Cancel, Esc and the backdrop: every way to leave the dialog without saving. */
+const DISMISSALS: [string, (fixture: ComponentFixture<CreateCustomToolDialogComponent>) => void][] = [
+    ['Cancel', (fixture) => clickCancel(fixture)],
+    [
+        'Escape',
+        () =>
+            (TestBed.inject(DialogRef) as unknown as DialogRefFake).keydownEvents.next(
+                new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+            ),
+    ],
+    [
+        'a backdrop click',
+        () => (TestBed.inject(DialogRef) as unknown as DialogRefFake).backdropClick.next(new MouseEvent('click')),
+    ],
+];
 
 function clickSave(fixture: ComponentFixture<CreateCustomToolDialogComponent>): void {
     dialogElement(fixture).querySelector<HTMLButtonElement>('[data-test="custom-tool-dialog-save-button"]')!.click();
@@ -150,7 +172,7 @@ function clickSave(fixture: ComponentFixture<CreateCustomToolDialogComponent>): 
 }
 
 function clickCancel(fixture: ComponentFixture<CreateCustomToolDialogComponent>): void {
-    dialogElement(fixture).querySelector<HTMLButtonElement>('.header-icon-btn--cancel')!.click();
+    headerButton(fixture, 'Cancel').click();
     fixture.detectChanges();
 }
 
@@ -217,6 +239,43 @@ describe('CreateCustomToolDialogComponent', () => {
         clickSave(fixture);
 
         expect(sentPayload(customTools.updatePythonCodeToolV2).python_code.execution_timeout).toBe(900);
+    });
+
+    it.each(DISMISSALS)('asks on %s after a change and closes on yes', (_case, dismiss) => {
+        const { fixture } = openDialog(STORED_TOOL);
+        const dialogRef = TestBed.inject(DialogRef) as unknown as DialogRefFake;
+        const confirm = TestBed.inject(ConfirmationDialogService).confirm as ReturnType<typeof vi.fn>;
+        confirm.mockReturnValue(of(true));
+        typeTimeout(fixture, '00:15:00');
+
+        dismiss(fixture);
+
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(dialogRef.close).toHaveBeenCalledOnce();
+    });
+
+    it.each(DISMISSALS)('neither asks nor closes on %s while a save is in flight', (_case, dismiss) => {
+        const { fixture, customTools } = openDialog(STORED_TOOL);
+        const dialogRef = TestBed.inject(DialogRef) as unknown as DialogRefFake;
+        const confirm = TestBed.inject(ConfirmationDialogService).confirm as ReturnType<typeof vi.fn>;
+        customTools.updatePythonCodeToolV2.mockReturnValue(new Subject());
+        typeTimeout(fixture, '00:15:00');
+        clickSave(fixture);
+
+        dismiss(fixture);
+
+        expect(confirm).not.toHaveBeenCalled();
+        expect(dialogRef.close).not.toHaveBeenCalled();
+    });
+
+    // The create-tool tour points at Save through its anchor and waits for the save it starts.
+    it('saves from the button the tour anchors to', () => {
+        const { fixture, customTools } = openDialog(STORED_TOOL);
+
+        dialogElement(fixture).querySelector<HTMLElement>('[data-tour="create-tool-save"]')!.click();
+        fixture.detectChanges();
+
+        expect(customTools.updatePythonCodeToolV2).toHaveBeenCalledOnce();
     });
 
     it('refuses to save a timeout below the minimum', () => {

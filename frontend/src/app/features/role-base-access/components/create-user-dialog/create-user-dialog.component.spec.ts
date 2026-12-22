@@ -78,7 +78,10 @@ describe('CreateUserDialogComponent', () => {
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
-                { provide: DialogRef, useValue: { close: vi.fn(), keydownEvents: dialogKeys } },
+                {
+                    provide: DialogRef,
+                    useValue: { close: vi.fn(), keydownEvents: dialogKeys, backdropClick: new Subject<MouseEvent>() },
+                },
                 { provide: DIALOG_DATA, useValue: { user } },
                 { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
                 { provide: ConfirmationDialogService, useValue: {} },

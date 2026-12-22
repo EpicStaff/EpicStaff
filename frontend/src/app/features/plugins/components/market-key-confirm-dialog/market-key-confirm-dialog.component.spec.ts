@@ -35,6 +35,7 @@ describe('MarketKeyConfirmDialogComponent', () => {
     let dialogRef: {
         close: Mock<(result?: MarketKeyConfirmDialogResult) => void>;
         keydownEvents: Subject<KeyboardEvent>;
+        backdropClick: Subject<MouseEvent>;
     };
 
     function text(node: Element | null | undefined): string {
@@ -78,7 +79,11 @@ describe('MarketKeyConfirmDialogComponent', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        dialogRef = {
+            close: vi.fn(),
+            keydownEvents: new Subject<KeyboardEvent>(),
+            backdropClick: new Subject<MouseEvent>(),
+        };
         TestBed.configureTestingModule({
             imports: [MarketKeyConfirmDialogComponent],
             providers: [
@@ -235,9 +240,9 @@ describe('MarketKeyConfirmDialogComponent', () => {
         render();
 
         click('Cancel');
-        dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape' }));
+        dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
 
-        expect(dialogRef.close.mock.calls).toEqual([[], []]);
+        expect(dialogRef.close.mock.calls.map(([result]) => result)).toEqual([undefined, undefined]);
     });
 
     it("shows the market's text as text, never as markup", () => {

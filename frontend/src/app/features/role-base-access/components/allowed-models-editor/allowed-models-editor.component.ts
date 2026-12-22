@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { hasModifierKey } from '@angular/cdk/keycodes';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { DecimalPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, linkedSignal, OnInit, signal, WritableSignal } from '@angular/core';
@@ -8,6 +8,8 @@ import {
     AppSvgIconComponent,
     ButtonComponent,
     CheckboxComponent,
+    DialogShellBeforeClose,
+    DialogShellComponent,
     LoadingSpinnerComponent,
     SearchComponent,
     TabButtonComponent,
@@ -17,7 +19,7 @@ import {
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { getProviderHeadingIcon, getProviderIconPath, pluralize } from '@shared/utils';
-import { catchError, debounceTime, filter, finalize, forkJoin, map, Observable, of } from 'rxjs';
+import { catchError, debounceTime, finalize, forkJoin, map, Observable, of } from 'rxjs';
 
 import { wasHandledByForbiddenInterceptor } from '../../../../core/interceptors/forbidden-interceptor-handled.util';
 import { ToastService } from '../../../../services/notifications';
@@ -102,9 +104,6 @@ const SEARCH_EXPAND_MAX_MATCHES = 200;
 /** Filtering some 3,000 models waits until typing pauses this long. */
 const SEARCH_DEBOUNCE_MS = 200;
 
-/** The id of the editor's title, which names the dialog. */
-export const ALLOWED_MODELS_EDITOR_TITLE_ID = 'allowed-models-editor-title';
-
 /**
  * Edits the organization's enabled models, all kinds at once: a tab per kind, the catalog's providers as collapsed
  * groups with a tri-state box. The Decision models tab also has the switch that lets its configurations answer with an
@@ -118,8 +117,10 @@ export const ALLOWED_MODELS_EDITOR_TITLE_ID = 'allowed-models-editor-title';
     imports: [
         AppSvgIconComponent,
         ButtonComponent,
+        CdkScrollable,
         CheckboxComponent,
         DecimalPipe,
+        DialogShellComponent,
         EnterSubmitDirective,
         LoadingSpinnerComponent,
         SearchComponent,
@@ -251,7 +252,33 @@ export class AllowedModelsEditorComponent implements OnInit {
     });
 
     protected readonly title = 'Enabled models';
-    protected readonly titleId = ALLOWED_MODELS_EDITOR_TITLE_ID;
+
+    /**
+     * Cancel, Esc and the backdrop ask before dropping changes. Save from the question closes the editor here with
+     * `true` (the shell's own close has no result), so the shell is told no.
+     */
+    protected readonly confirmClose: DialogShellBeforeClose = () => {
+        // the save's answer decides whether the editor closes
+        if (this.isSaving()) return false;
+        if (!this.hasChanges()) return true;
+        return this.unsavedChanges
+            .confirm({
+                title: 'Unsaved changes',
+                message: 'You have unsaved changes to the allowed models. What would you like to do?',
+                saveText: 'Save',
+                dontSaveText: "Don't save",
+                cancelText: 'Cancel',
+                type: 'warning',
+                onSave: () => this.save(),
+            })
+            .pipe(
+                map((result) => {
+                    if (result !== 'save') return result === 'dont-save';
+                    this.dialogRef.close(true);
+                    return false;
+                })
+            );
+    };
 
     private readonly dialogRef = inject(DialogRef);
     private readonly organizationsApi = inject(AdminOrganizationsService);
@@ -260,17 +287,6 @@ export class AllowedModelsEditorComponent implements OnInit {
     private readonly destroyRef = inject(DestroyRef);
 
     ngOnInit(): void {
-        // closed only from inside (disableClose); Escape asks like Cancel, unless a dropdown took it
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape' && !hasModifierKey(event) && !event.defaultPrevented),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe((event) => {
-                event.preventDefault();
-                this.onCancel();
-            });
-
         const { organizationId } = this.data;
         forkJoin({
             policy: this.organizationsApi.getModelPolicy(organizationId),
@@ -293,30 +309,6 @@ export class AllowedModelsEditorComponent implements OnInit {
                 },
                 error: (err: HttpErrorResponse) =>
                     this.toast.error(rbacErrorMessage(err, 'Failed to load allowed models.')),
-            });
-    }
-
-    protected onCancel(): void {
-        // the save's answer decides whether the editor closes
-        if (this.isSaving()) return;
-        if (!this.hasChanges()) {
-            this.dialogRef.close();
-            return;
-        }
-        this.unsavedChanges
-            .confirm({
-                title: 'Unsaved changes',
-                message: 'You have unsaved changes to the allowed models. What would you like to do?',
-                saveText: 'Save',
-                dontSaveText: "Don't save",
-                cancelText: 'Cancel',
-                type: 'warning',
-                onSave: () => this.save(),
-            })
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((result) => {
-                if (result === 'save') this.dialogRef.close(true);
-                else if (result === 'dont-save') this.dialogRef.close();
             });
     }
 

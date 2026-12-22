@@ -296,7 +296,7 @@ def test_note_is_saved_and_its_preview_is_read_only(editor_page: Page, user_clie
     expect(note).to_be_visible()
     note.get_by_test_id("note-node-text").dblclick()
     page.get_by_test_id("note-edit-text-input").fill(NOTE_TEXT)
-    page.get_by_test_id("note-edit-close-button").click()
+    page.get_by_test_id("note-edit-dialog").get_by_test_id("dialog-shell-close-button").click()
     expect(note.get_by_test_id("note-node-text")).to_have_text(NOTE_TEXT)
 
     save_flow(page)
@@ -339,7 +339,7 @@ def test_note_is_saved_and_its_preview_is_read_only(editor_page: Page, user_clie
     note.get_by_test_id("note-node-text").dblclick()
     expect(page.get_by_test_id("note-edit-dialog")).to_be_visible()
     expect(page.get_by_test_id("note-edit-text-input")).not_to_be_editable()
-    page.get_by_test_id("note-edit-close-button").click()
+    page.get_by_test_id("note-edit-dialog").get_by_test_id("dialog-shell-close-button").click()
     expect(page.get_by_test_id("note-edit-dialog")).to_have_count(0)
     # The note's shortcut adds nothing to a preview.
     page.keyboard.press("Shift+KeyN")

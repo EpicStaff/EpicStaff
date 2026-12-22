@@ -156,7 +156,7 @@ describe('RoleInfoDialogComponent with extension rows', () => {
         roleState.mockReturnValueOnce(state);
         render();
         const duplicate = (): HTMLButtonElement =>
-            Array.from(element.querySelectorAll<HTMLButtonElement>('.header button')).find(
+            Array.from(element.querySelectorAll<HTMLButtonElement>('header button')).find(
                 (button) => button.textContent?.trim() === 'Duplicate role'
             )!;
 

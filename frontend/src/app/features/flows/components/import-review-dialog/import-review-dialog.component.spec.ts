@@ -17,13 +17,23 @@ class ResizeObserverStub {
 
 describe('ImportReviewDialogComponent', () => {
     let importResponse$: Subject<ImportResult>;
-    let dialogRef: { close: ReturnType<typeof vi.fn>; disableClose: boolean; keydownEvents: Subject<KeyboardEvent> };
+    let dialogRef: {
+        close: ReturnType<typeof vi.fn>;
+        disableClose: boolean;
+        keydownEvents: Subject<KeyboardEvent>;
+        backdropClick: Subject<MouseEvent>;
+    };
     let fixture: ComponentFixture<ImportReviewDialogComponent>;
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         importResponse$ = new Subject<ImportResult>();
-        dialogRef = { close: vi.fn(), disableClose: false, keydownEvents: new Subject<KeyboardEvent>() };
+        dialogRef = {
+            close: vi.fn(),
+            disableClose: false,
+            keydownEvents: new Subject<KeyboardEvent>(),
+            backdropClick: new Subject<MouseEvent>(),
+        };
         const data: ImportReviewDialogData = {
             importResult: {},
             // Nothing to review, so Import imports at once.
@@ -47,7 +57,7 @@ describe('ImportReviewDialogComponent', () => {
 
     function importButton(): HTMLButtonElement {
         const buttons = Array.from(
-            (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.dialog-header-actions button')
+            (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('header button')
         );
         return buttons.find((button) => /Import/.test(button.textContent ?? ''))!;
     }
@@ -56,6 +66,7 @@ describe('ImportReviewDialogComponent', () => {
         importButton().click();
         fixture.detectChanges();
         expect(importButton().disabled).toBe(true);
+        // Esc and the backdrop are held off only through the dialog's disableClose.
         expect(dialogRef.disableClose).toBe(true);
 
         importResponse$.complete();

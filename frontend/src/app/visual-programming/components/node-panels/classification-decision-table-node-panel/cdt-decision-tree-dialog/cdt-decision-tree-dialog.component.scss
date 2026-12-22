@@ -1,6 +1,6 @@
 :host {
-    // Modal chrome and canvas share the page surface; blocks and controls sit one
-    // step above it, on the token the real canvas nodes use. The detail window
+    // The canvas sits on the page surface; blocks and controls sit one step above
+    // it, on the token the real canvas nodes use. The detail window
     // inherits both — it is in this template rather than in an overlay.
     --cdt-tree-surface: var(--color-background-body);
     --cdt-tree-raised: var(--color-nodes-background);
@@ -19,61 +19,15 @@
     height: 100%;
 }
 
+// The shell's body: the canvas surface, shared in one row by the diagram and the
+// detail window, so opening the window narrows the diagram instead of covering it.
 .cdt-tree {
     display: flex;
-    flex-direction: column;
-    height: 100%;
+    flex: 1;
+    min-height: 0;
     overflow: hidden;
     color: var(--color-text-primary);
     background: var(--cdt-tree-surface);
-    border-radius: 10px;
-}
-
-// ---------------------------------------------------------------------------
-// Header
-// ---------------------------------------------------------------------------
-
-.cdt-tree__header {
-    display: flex;
-    flex-shrink: 0;
-    gap: 0.75rem;
-    align-items: center;
-    // 84px / 40px per the design. The header spans the whole modal; only the
-    // toolbar, canvas and legend give way to the detail window.
-    height: 84px;
-    padding: 0 2.5rem;
-    border-bottom: 1px solid var(--color-divider-subtle);
-}
-
-.cdt-tree__title {
-    margin: 0;
-    // The dialog title style (H3); `--color-text-primary` is the design's #D9D9DE.
-    font-size: var(--text-h3-size);
-    font-weight: var(--text-h3-weight);
-    line-height: var(--text-h3-line-height);
-    color: var(--color-text-primary);
-}
-
-// The app's default dialog close: the `close` glyph inside an accent frame, as
-// the Settings dialog draws it. A real button rather than a clickable icon, so it
-// keeps its place in the tab order and answers Enter and Space.
-.cdt-tree__close {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    justify-content: center;
-    width: var(--control-height-md);
-    height: var(--control-height-md);
-    margin-left: auto;
-    color: var(--accent-color);
-    cursor: pointer;
-    background: transparent;
-    border: 1px solid var(--accent-color);
-    border-radius: var(--radius-lg);
-
-    &:is(:hover, :focus-visible) {
-        background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -98,7 +52,8 @@
     left: 0;
     z-index: 2;
     min-width: 0;
-    padding: 0.6rem 1.25rem;
+    // Sides line up with the dialog title above.
+    padding: 0.6rem var(--space-4xl);
     // The bar spans the canvas, so left interactive it would swallow every pan and
     // click along the top strip — the same trap the rules outline fell into. Only
     // the controls themselves take events.
@@ -362,14 +317,6 @@
 // Canvas
 // ---------------------------------------------------------------------------
 
-// Everything below the header shares one row with the detail window, so opening
-// the window narrows the diagram instead of covering it.
-.cdt-tree__main {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-}
-
 // Toolbar, canvas and legend, stacked — the part the window pushes. `min-width: 0`
 // here and on the canvas, or they refuse to shrink below their content and push
 // the window off the right edge of the modal.
@@ -439,7 +386,8 @@
     flex-wrap: wrap;
     gap: 0.4rem 1.5rem;
     align-items: center;
-    padding: 0.7rem 1.25rem;
+    // Sides line up with the dialog title above.
+    padding: 0.7rem var(--space-4xl);
     font-size: 0.72rem;
     color: var(--color-text-secondary);
     border-top: 1px solid var(--color-divider-subtle);

@@ -93,7 +93,12 @@ function render(provider: RealtimeProvider, save: Save): ComponentFixture<Realti
         providers: [
             {
                 provide: DialogRef,
-                useValue: { keydownEvents: new Subject<KeyboardEvent>(), close: vi.fn() } as unknown as DialogRef,
+                useValue: {
+                    disableClose: false,
+                    keydownEvents: new Subject<KeyboardEvent>(),
+                    backdropClick: new Subject<MouseEvent>(),
+                    close: vi.fn(),
+                } as unknown as DialogRef,
             },
             { provide: DIALOG_DATA, useValue: data },
             { provide: OpenAIRealtimeConfigStorageService, useValue: storages.openai },
@@ -140,5 +145,30 @@ describe('RealtimeConfigDialogComponent save', () => {
         submit(fixture);
 
         expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+    });
+});
+
+describe('RealtimeConfigDialogComponent closing', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    // A stray click next to the dialog keeps the edits.
+    it('closes on Escape and ignores a backdrop click', () => {
+        render('openai', () => NEVER);
+        const dialogRef = TestBed.inject(DialogRef) as unknown as {
+            close: ReturnType<typeof vi.fn>;
+            disableClose: boolean;
+            keydownEvents: Subject<KeyboardEvent>;
+            backdropClick: Subject<MouseEvent>;
+        };
+
+        dialogRef.backdropClick.next(new MouseEvent('click'));
+        // Otherwise the CDK would close it on the backdrop by itself.
+        expect(dialogRef.disableClose).toBe(true);
+        expect(dialogRef.close).not.toHaveBeenCalled();
+
+        dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+
+        expect(dialogRef.close).toHaveBeenCalledOnce();
     });
 });

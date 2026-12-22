@@ -26,6 +26,7 @@ import {
     AuthorshipDetailsDialogService,
     ButtonComponent,
     ConfirmationDialogService,
+    largeDialogShellConfig,
     UNSAVED_CHANGES_RESULT,
     UnsavedChangesDialogService,
 } from '@shared/components';
@@ -506,14 +507,13 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         this.store.combineSurfaces(event.surfaceIds).subscribe((combined) => {
             if (!combined) return;
             const label = SURFACE_CATEGORIES.find((c) => c.id === event.place)?.label ?? event.place;
-            this.dialog.open<void, SurfaceSummaryDialogData>(SurfaceSummaryDialogComponent, {
-                width: 'calc(100vw - 2rem)',
-                height: 'calc(100vh - 2rem)',
-                maxWidth: '100vw',
-                panelClass: 'surface-summary-dialog-panel',
-                injector: this.injector,
-                data: { combined, placeLabel: label, hideInstructions: true, hideDescriptions: true },
-            });
+            this.dialog.open<void, SurfaceSummaryDialogData>(
+                SurfaceSummaryDialogComponent,
+                largeDialogShellConfig({
+                    injector: this.injector,
+                    data: { combined, placeLabel: label, hideInstructions: true, hideDescriptions: true },
+                })
+            );
         });
     }
 
@@ -604,14 +604,10 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     /** Off the menu item first: a dialog the action opens returns the focus to what had it, and the item goes away. */
     private openUsageDialog(usage: ResourceRef<SurfaceUsage | undefined>, onClosed?: () => void): void {
         this.dialog
-            .open<number | undefined, SurfaceUsageDialogData>(SurfaceUsageDialogComponent, {
-                width: 'calc(100vw - 2rem)',
-                height: 'calc(100vh - 2rem)',
-                maxWidth: '100vw',
-                panelClass: 'surface-usage-dialog-panel',
-                injector: this.injector,
-                data: { usage },
-            })
+            .open<
+                number | undefined,
+                SurfaceUsageDialogData
+            >(SurfaceUsageDialogComponent, largeDialogShellConfig({ injector: this.injector, data: { usage } }))
             .closed.subscribe((agentId) => {
                 onClosed?.();
                 if (typeof agentId !== 'number') return;

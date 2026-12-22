@@ -35,6 +35,7 @@ import {
     HelpTooltipComponent,
     HintMessageComponent,
     JsonEditorComponent,
+    largeDialogShellConfig,
     LlmModelSelectorComponent,
     SelectComponent,
     SelectItem,
@@ -1228,24 +1229,18 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
      * stored explanations, but no way to generate one.
      */
     public openDecisionTree(): void {
-        this.dialog.open(CdtDecisionTreeDialogComponent, {
-            data: this.buildDecisionTreeInput(),
-            // The panel's injector, not the root one: inside a version preview the
-            // dialog has to reach that editor's FlowService and explanation store.
-            injector: this.injector,
-            // The tree is the point of this dialog, so it takes the screen: a wide
-            // table needs the width, and the vertical chain of rules needs the
-            // height. `maxWidth` has to be set explicitly — the CDK's own default
-            // is 80vw and would otherwise clamp the width back down.
-            width: '96vw',
-            height: '95vh',
-            maxWidth: '96vw',
-            maxHeight: '95vh',
-            // ESC and the backdrop are handled by the dialog itself so the search
-            // panel, the detail window and the dialog close in the right order.
-            disableClose: true,
-            ariaLabel: 'Decision tree',
-        });
+        this.dialog.open(
+            CdtDecisionTreeDialogComponent,
+            largeDialogShellConfig({
+                data: this.buildDecisionTreeInput(),
+                // The panel's injector, not the root one: inside a version preview the
+                // dialog has to reach that editor's FlowService and explanation store.
+                injector: this.injector,
+                // ESC and the backdrop are handled by the dialog itself so the search
+                // panel, the detail window and the dialog close in the right order.
+                disableClose: true,
+            })
+        );
     }
 
     private buildDecisionTreeInput(): CdtDecisionTreeInput {

@@ -22,6 +22,7 @@ import {
     ConfirmationDialogService,
     DeleteButtonComponent,
     EditButtonComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectItem,
@@ -440,18 +441,18 @@ export class UsersTabComponent {
         // SA → Create User (email/password/superadmin + memberships).
         // Delegated → Create Membership (link existing account to org).
         const ref = this.permissionsService.isSuperadmin
-            ? this.dialog.open(CreateUserDialogComponent, {
-                  width: 'calc(100vw - 2rem)',
-                  height: 'calc(100vh - 2rem)',
-                  disableClose: true,
-                  data: { user } as UserDialogData,
-              })
-            : this.dialog.open(CreateMembershipDialogComponent, {
-                  width: 'calc(100vw - 2rem)',
-                  height: 'calc(100vh - 2rem)',
-                  disableClose: true,
-                  data: { user } as MembershipDialogData,
-              });
+            ? this.dialog.open(
+                  CreateUserDialogComponent,
+                  largeDialogShellConfig({
+                      data: { user } as UserDialogData,
+                  })
+              )
+            : this.dialog.open(
+                  CreateMembershipDialogComponent,
+                  largeDialogShellConfig({
+                      data: { user } as MembershipDialogData,
+                  })
+              );
 
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (result) {

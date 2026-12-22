@@ -1,84 +1,77 @@
-<div
-    class="create-custom-tool-dialog"
+<app-dialog-shell
+    #shell
     data-test="custom-tool-dialog"
+    size="large"
+    bodyLayout="fill"
     [attr.data-tour]="tourAnchors.dialog"
+    [dialogTitle]="dialogTitle()"
+    [showClose]="false"
+    [beforeClose]="confirmClose"
     (appEnterSubmit)="submit()"
     [appEnterSubmitDisabled]="isSaving()"
 >
+    @if (isBuiltIn()) {
+        <app-button
+            *appHasPermission="[ResourceCode.Tools, ActionCode.Create]"
+            dialogHeaderActions
+            type="outline-primary"
+            mod="default"
+            [disabled]="isSaving()"
+            [ariaDisabled]="!!copyBlockedReason()"
+            [ariaDescribedby]="copyBlockedReason() ? copyBlockedReasonId : null"
+            [matTooltip]="copyBlockedReason() ?? builtInSaveTooltip"
+            matTooltipClass="builtin-copy-tooltip"
+            matTooltipPosition="below"
+            (click)="submit()"
+            >{{ isSaving() ? 'Creating copy...' : 'Create Editable Copy' }}</app-button
+        >
+    } @else if (isEditMode()) {
+        <app-button
+            *appHasPermission="[ResourceCode.Tools, ActionCode.Create]"
+            dialogHeaderActions
+            type="outline-primary"
+            mod="default"
+            [disabled]="isCopying()"
+            [ariaDisabled]="!!copyBlockedReason()"
+            [ariaDescribedby]="copyBlockedReason() ? copyBlockedReasonId : null"
+            [matTooltip]="copyBlockedReason() ?? ''"
+            matTooltipPosition="below"
+            (click)="makeCopy()"
+            >{{ isCopying() ? 'Copying...' : 'Make Copy' }}</app-button
+        >
+    }
+    <!-- Through the shell, so Cancel asks the same question as Esc and the backdrop. -->
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="shell.close()"
+        >Cancel</app-button
+    >
+    @if (!isBuiltIn()) {
+        <app-button
+            *appHasPermission="[ResourceCode.Tools, isEditMode() ? ActionCode.Update : ActionCode.Create]"
+            dialogHeaderActions
+            type="primary"
+            data-test="custom-tool-dialog-save-button"
+            [ariaDisabled]="isSaving()"
+            [attr.data-tour]="tourAnchors.saveButton"
+            (click)="submit()"
+            >{{ isSaving() ? 'Saving…' : 'Save' }}</app-button
+        >
+    }
+
     <form
+        class="create-custom-tool-dialog"
         [formGroup]="form"
         (ngSubmit)="submit()"
     >
-        <header class="dialog-header">
-            <h2 class="title">{{ dialogTitle() }}</h2>
-            <div class="dialog-header-right">
-                @if (isBuiltIn()) {
-                    <app-button
-                        *appHasPermission="[ResourceCode.Tools, ActionCode.Create]"
-                        type="outline-primary"
-                        mod="default"
-                        [disabled]="isSaving()"
-                        [ariaDisabled]="!!copyBlockedReason()"
-                        [ariaDescribedby]="copyBlockedReason() ? copyBlockedReasonId : null"
-                        [matTooltip]="copyBlockedReason() ?? builtInSaveTooltip"
-                        matTooltipClass="builtin-copy-tooltip"
-                        matTooltipPosition="below"
-                        (click)="submit()"
-                        >{{ isSaving() ? 'Creating copy...' : 'Create Editable Copy' }}</app-button
-                    >
-                } @else if (isEditMode()) {
-                    <app-button
-                        *appHasPermission="[ResourceCode.Tools, ActionCode.Create]"
-                        type="outline-primary"
-                        mod="default"
-                        [disabled]="isCopying()"
-                        [ariaDisabled]="!!copyBlockedReason()"
-                        [ariaDescribedby]="copyBlockedReason() ? copyBlockedReasonId : null"
-                        [matTooltip]="copyBlockedReason() ?? ''"
-                        matTooltipPosition="below"
-                        (click)="makeCopy()"
-                        >{{ isCopying() ? 'Copying...' : 'Make Copy' }}</app-button
-                    >
-                }
-                @if (copyBlockedReason(); as reason) {
-                    <span
-                        class="visually-hidden"
-                        [id]="copyBlockedReasonId"
-                        >{{ reason }}</span
-                    >
-                }
-                <button
-                    class="header-icon-btn header-icon-btn--cancel"
-                    type="button"
-                    [attr.aria-label]="isEditMode() ? 'Discard changes' : 'Cancel'"
-                    matTooltip="Cancel"
-                    (click)="close()"
-                >
-                    <app-svg-icon
-                        icon="x"
-                        size="1.1rem"
-                    ></app-svg-icon>
-                </button>
-                @if (!isBuiltIn()) {
-                    <button
-                        *appHasPermission="[ResourceCode.Tools, isEditMode() ? ActionCode.Update : ActionCode.Create]"
-                        class="header-icon-btn header-icon-btn--confirm"
-                        data-test="custom-tool-dialog-save-button"
-                        type="button"
-                        [disabled]="isSaving()"
-                        [attr.aria-label]="isEditMode() ? 'Save changes' : 'Create tool'"
-                        [attr.data-tour]="tourAnchors.saveButton"
-                        matTooltip="Save"
-                        (click)="submit()"
-                    >
-                        <app-svg-icon
-                            icon="check"
-                            size="1.1rem"
-                        ></app-svg-icon>
-                    </button>
-                }
-            </div>
-        </header>
+        @if (copyBlockedReason(); as reason) {
+            <span
+                class="visually-hidden"
+                [id]="copyBlockedReasonId"
+                >{{ reason }}</span
+            >
+        }
 
         <app-error-banner
             class="save-error"
@@ -89,9 +82,11 @@
             class="dialog-content"
             [class.right-collapsed]="activeEditor() === ActiveEditor.None"
         >
+            <!-- cdkScrollable: the venv and secrets lists follow the form when it scrolls. -->
             <section
                 class="form-pane"
                 aria-label="Tool details"
+                cdkScrollable
             >
                 <div class="form-section">
                     @if (isBuiltIn()) {
@@ -508,4 +503,4 @@
             }
         </div>
     </form>
-</div>
+</app-dialog-shell>

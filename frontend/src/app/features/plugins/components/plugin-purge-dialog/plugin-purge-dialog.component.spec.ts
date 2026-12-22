@@ -62,7 +62,11 @@ describe('PluginPurgeDialogComponent', () => {
                     return of(DELETING_PLUGIN);
                 }),
             };
-            const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+            const dialogRef = {
+                close: vi.fn(),
+                keydownEvents: new Subject<KeyboardEvent>(),
+                backdropClick: new Subject<MouseEvent>(),
+            };
             TestBed.configureTestingModule({
                 imports: [PluginPurgeDialogComponent],
                 providers: [
@@ -123,7 +127,11 @@ describe('PluginPurgeDialogComponent', () => {
                 getPluginPurgePreview: vi.fn(() => of(buildPluginPurgePreview())),
                 purgePlugin: vi.fn(() => of(DELETING_PLUGIN)),
             };
-            const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+            const dialogRef = {
+                close: vi.fn(),
+                keydownEvents: new Subject<KeyboardEvent>(),
+                backdropClick: new Subject<MouseEvent>(),
+            };
             TestBed.configureTestingModule({
                 imports: [PluginPurgeDialogComponent],
                 providers: [

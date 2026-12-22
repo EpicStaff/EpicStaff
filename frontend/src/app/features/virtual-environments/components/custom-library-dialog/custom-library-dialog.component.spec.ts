@@ -62,7 +62,14 @@ describe('CustomLibraryDialogComponent', () => {
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } },
-                { provide: DialogRef, useValue: { close, keydownEvents: new Subject<KeyboardEvent>() } },
+                {
+                    provide: DialogRef,
+                    useValue: {
+                        close,
+                        keydownEvents: new Subject<KeyboardEvent>(),
+                        backdropClick: new Subject<MouseEvent>(),
+                    },
+                },
                 { provide: DIALOG_DATA, useValue: data },
                 { provide: ToastService, useValue: { success: vi.fn(), error: toastError } },
                 { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },

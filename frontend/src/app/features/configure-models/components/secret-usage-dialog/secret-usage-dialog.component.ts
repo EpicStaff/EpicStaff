@@ -1,4 +1,4 @@
-import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { Dialog, DIALOG_DATA } from '@angular/cdk/dialog';
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -18,9 +18,11 @@ import {
     AppIconComponent,
     AppSvgIconComponent,
     ButtonComponent,
+    DialogShellComponent,
     dialogShellConfig,
     FlowNodeListComponent,
     HelpTooltipComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
     ModelConfigDialogComponent,
     ModelConfigDialogData,
@@ -82,6 +84,7 @@ const CONFIG_TYPE_LABELS = new Map<SecretUsageResourceType, string>([
     styleUrls: ['./secret-usage-dialog.component.scss'],
     imports: [
         CommonModule,
+        DialogShellComponent,
         AppSvgIconComponent,
         AppIconComponent,
         FlowNodeListComponent,
@@ -95,7 +98,6 @@ const CONFIG_TYPE_LABELS = new Map<SecretUsageResourceType, string>([
 export class SecretUsageDialogComponent implements OnInit {
     private readonly categoryTitles = viewChildren<ElementRef<HTMLElement>>('categoryTitle');
 
-    private readonly dialogRef = inject(DialogRef<void>);
     private readonly data = inject<SecretUsageDialogData>(DIALOG_DATA);
     private readonly router = inject(Router);
     private readonly secretsApiService = inject(SecretsApiService);
@@ -215,7 +217,6 @@ export class SecretUsageDialogComponent implements OnInit {
                 this.dialog.open<boolean, AddEditChannelDialogData>(
                     AddEditChannelDialogComponent,
                     dialogShellConfig({
-                        disableClose: true,
                         data: {
                             channel: match,
                             action: 'update',
@@ -301,13 +302,10 @@ export class SecretUsageDialogComponent implements OnInit {
                     this.notFound(item.name);
                     return;
                 }
-                this.dialog.open(CreateCustomToolDialogComponent, {
-                    data: { pythonTools: customTools, selectedTool: match },
-                });
+                this.dialog.open(
+                    CreateCustomToolDialogComponent,
+                    largeDialogShellConfig({ data: { pythonTools: customTools, selectedTool: match } })
+                );
             });
-    }
-
-    public onClose(): void {
-        this.dialogRef.close();
     }
 }

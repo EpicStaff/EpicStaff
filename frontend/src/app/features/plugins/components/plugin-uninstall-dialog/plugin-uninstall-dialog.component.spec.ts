@@ -30,7 +30,11 @@ describe('PluginUninstallDialogComponent', () => {
         getPluginPurgePreview: Mock<(identifier: string) => Observable<PluginPurgePreview>>;
         uninstallPlugin: Mock<(identifier: string) => Observable<PluginDetail>>;
     };
-    let dialogRef: { close: Mock<(result?: PluginDetail) => void>; keydownEvents: Subject<KeyboardEvent> };
+    let dialogRef: {
+        close: Mock<(result?: PluginDetail) => void>;
+        keydownEvents: Subject<KeyboardEvent>;
+        backdropClick: Subject<MouseEvent>;
+    };
 
     function render(): void {
         fixture = TestBed.createComponent(PluginUninstallDialogComponent);
@@ -54,7 +58,11 @@ describe('PluginUninstallDialogComponent', () => {
             getPluginPurgePreview: vi.fn(() => of(buildPluginPurgePreview())),
             uninstallPlugin: vi.fn(() => of(UNINSTALLED)),
         };
-        dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        dialogRef = {
+            close: vi.fn(),
+            keydownEvents: new Subject<KeyboardEvent>(),
+            backdropClick: new Subject<MouseEvent>(),
+        };
         const data: PluginUninstallDialogData = { identifier: 'weather', pluginName: 'Weather' };
         TestBed.configureTestingModule({
             imports: [PluginUninstallDialogComponent],

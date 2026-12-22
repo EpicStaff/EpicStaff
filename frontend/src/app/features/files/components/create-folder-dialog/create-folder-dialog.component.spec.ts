@@ -1,5 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { TestBed } from '@angular/core/testing';
+import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService, ConfirmationResult } from '@shared/components';
 import { of, Subject } from 'rxjs';
 
@@ -27,8 +29,16 @@ const EMPTY_STORAGE_TREE: StorageTreeResponse = {
     },
 };
 
-/** Class logic only: the component is built without its template. */
+// jsdom has no ResizeObserver; the overflow tooltips of the shell and its buttons only need it to exist.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
+/** Cancel, Esc and the backdrop all reach the dialog through its shell. */
 describe('CreateFolderDialogComponent dismissal', () => {
+    let fixture: ComponentFixture<CreateFolderDialogComponent>;
     let component: CreateFolderDialogComponent;
     let backdropClick: Subject<MouseEvent>;
     let keydownEvents: Subject<KeyboardEvent>;
@@ -45,8 +55,13 @@ describe('CreateFolderDialogComponent dismissal', () => {
         confirm = vi.fn(() => confirmAnswer);
         uploadOutcomes = new Subject();
 
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+
         TestBed.configureTestingModule({
             providers: [
+                // Icons load their SVG over HTTP.
+                provideHttpClient(),
+                provideHttpClientTesting(),
                 {
                     provide: DialogRef,
                     useValue: { backdropClick, keydownEvents, close, disableClose: false } as unknown as DialogRef,
@@ -70,9 +85,18 @@ describe('CreateFolderDialogComponent dismissal', () => {
                 { provide: ToastService, useValue: { error: vi.fn() } as unknown as ToastService },
             ],
         });
-        component = TestBed.runInInjectionContext(() => new CreateFolderDialogComponent());
-        component.ngOnInit();
+        fixture = TestBed.createComponent(CreateFolderDialogComponent);
+        component = fixture.componentInstance;
+        fixture.detectChanges();
     });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    function clickCancel(): void {
+        Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('header button'))
+            .find((button) => button.textContent?.trim() === 'Cancel')!
+            .click();
+    }
 
     function file(name: string): File {
         return new File(['content'], name, { type: 'text/plain' });
@@ -87,17 +111,19 @@ describe('CreateFolderDialogComponent dismissal', () => {
     function startUpload(files: File[]): void {
         component.files.set(files);
         component.onConfirm();
+        fixture.detectChanges();
         expect(component.isUploading()).toBe(true);
     }
 
     function landed(uploaded: File): void {
         uploadOutcomes.next({ ok: true, file: uploaded, result: { type: 'file', path: uploaded.name, size: 7 } });
+        fixture.detectChanges();
     }
 
     it.each([
         { label: 'backdrop click', dismiss: () => backdropClick.next(new MouseEvent('click')) },
         { label: 'Escape', dismiss: () => pressEscape() },
-        { label: 'the Cancel button', dismiss: () => component.onCancel() },
+        { label: 'the Cancel button', dismiss: () => clickCancel() },
     ])('asks before closing on $label while uploading', ({ dismiss }) => {
         startUpload([file('a.txt')]);
 
@@ -157,6 +183,7 @@ describe('CreateFolderDialogComponent dismissal', () => {
         landed(good);
         uploadOutcomes.next({ ok: false, file: bad, error: new Error('rejected') });
         uploadOutcomes.complete();
+        fixture.detectChanges();
         expect(component.isUploading()).toBe(false);
         expect(component.files()).toEqual([bad]);
 

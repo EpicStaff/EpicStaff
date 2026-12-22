@@ -118,7 +118,11 @@ function render(
         providers: [
             {
                 provide: DialogRef,
-                useValue: { keydownEvents: new Subject<KeyboardEvent>(), close: vi.fn() } as unknown as DialogRef,
+                useValue: {
+                    keydownEvents: new Subject<KeyboardEvent>(),
+                    backdropClick: new Subject<MouseEvent>(),
+                    close: vi.fn(),
+                } as unknown as DialogRef,
             },
             {
                 provide: DIALOG_DATA,

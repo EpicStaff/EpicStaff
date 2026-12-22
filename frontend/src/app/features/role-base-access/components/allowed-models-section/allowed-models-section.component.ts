@@ -3,7 +3,12 @@ import { DecimalPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, input, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ButtonComponent, LoadingSpinnerComponent, ToggleSwitchComponent } from '@shared/components';
+import {
+    ButtonComponent,
+    largeDialogShellConfig,
+    LoadingSpinnerComponent,
+    ToggleSwitchComponent,
+} from '@shared/components';
 import { filter, finalize, Observable, of, tap } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
@@ -11,7 +16,6 @@ import { ModelPolicyKind, OrganizationModelPolicy } from '../../models/model-pol
 import { AdminOrganizationsService } from '../../services/admin/organizations.service';
 import { rbacErrorMessage } from '../../utils';
 import {
-    ALLOWED_MODELS_EDITOR_TITLE_ID,
     AllowedModelsEditorComponent,
     AllowedModelsEditorData,
 } from '../allowed-models-editor/allowed-models-editor.component';
@@ -123,13 +127,7 @@ export class AllowedModelsSectionComponent implements OnInit {
             organizationId: this.organizationId(),
             organizationName: this.organizationName(),
         };
-        // full screen and closed only from inside, like Edit Organization, which this opens on top of
-        return this.dialog.open(AllowedModelsEditorComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-            ariaLabelledBy: ALLOWED_MODELS_EDITOR_TITLE_ID,
-            data,
-        }).closed;
+        // the editor asks before it drops changes, on Cancel, Esc and the backdrop alike
+        return this.dialog.open(AllowedModelsEditorComponent, largeDialogShellConfig({ data })).closed;
     }
 }

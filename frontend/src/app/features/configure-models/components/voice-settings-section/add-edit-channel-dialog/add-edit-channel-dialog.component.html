@@ -2,6 +2,8 @@
 <div class="dialog-wrapper">
     <app-dialog-shell
         [dialogTitle]="data.action === 'create' ? 'Create Channel' : 'Edit Channel'"
+        [closeOnBackdrop]="false"
+        [closeResult]="null"
         (appEnterSubmit)="onSubmit()"
         [appEnterSubmitDisabled]="form.invalid || isSubmitting()"
     >

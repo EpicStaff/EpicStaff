@@ -1,26 +1,17 @@
-<div class="dialog-wrapper">
-    <div class="dialog-header">
-        <h2>Sessions for {{ flow.name }}</h2>
-        <button
-            type="button"
-            class="close-button"
-            aria-label="Close dialog"
-            matTooltip="Close"
-            matTooltipPosition="below"
-            (click)="dialogRef.close()"
-        >
-            <app-svg-icon
-                icon="x"
-                size="1.5rem"
-            />
-        </button>
-    </div>
-
+<app-dialog-shell
+    size="large"
+    bodyLayout="fill"
+    [dialogTitle]="dialogTitle"
+>
     <div
-        class="dialog-body"
+        class="dialog-wrapper dialog-body"
         #bodyRef
     >
-        <div class="dialog-content">
+        <!-- cdkScrollable here and on the table container: the filter lists follow the rows when they scroll. -->
+        <div
+            class="dialog-content"
+            cdkScrollable
+        >
             <div class="filter-controls">
                 <app-search
                     class="id-search"
@@ -51,7 +42,10 @@
                     />
                 </div>
             </div>
-            <div class="table-container">
+            <div
+                class="table-container"
+                cdkScrollable
+            >
                 <app-flow-sessions-table
                     [sessions]="sessions()"
                     [flow]="flow"
@@ -183,4 +177,4 @@
             }
         </div>
     </div>
-</div>
+</app-dialog-shell>

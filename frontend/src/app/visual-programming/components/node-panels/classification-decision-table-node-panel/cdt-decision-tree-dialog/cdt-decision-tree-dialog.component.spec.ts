@@ -555,4 +555,113 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
             expect(isMarkedOutdated('Refund')).toBe(false);
         });
     });
+
+    // The shell's own Esc and backdrop handling stays off here: one Esc closes only the innermost layer.
+    describe('dismissing its layers', () => {
+        function dialogRef(): { close: ReturnType<typeof vi.fn>; keydownEvents: Subject<KeyboardEvent> } {
+            return TestBed.inject(DialogRef) as unknown as {
+                close: ReturnType<typeof vi.fn>;
+                keydownEvents: Subject<KeyboardEvent>;
+            };
+        }
+
+        function pressEscape(): void {
+            dialogRef().keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+            fixture.detectChanges();
+        }
+
+        function clickBackdrop(): void {
+            document.querySelector<HTMLElement>('.cdk-overlay-backdrop')!.click();
+            fixture.detectChanges();
+        }
+
+        function searchBox(): HTMLInputElement | null {
+            return host.querySelector<HTMLInputElement>('.cdt-tree__search-input');
+        }
+
+        function isSearchDropdownOpen(): boolean {
+            return !!document.querySelector('app-cdt-decision-tree-search');
+        }
+
+        async function expandSearch(): Promise<void> {
+            host.querySelector<HTMLButtonElement>('.cdt-tree__search-toggle')!.click();
+            fixture.detectChanges();
+            // The box renders first; the dropdown opens after that render.
+            await fixture.whenStable();
+            fixture.detectChanges();
+        }
+
+        function isExplainMenuOpen(): boolean {
+            return !!document.querySelector('.cdt-tree-explain-menu');
+        }
+
+        it('closes the search dropdown, then the search box, then the dialog, one Esc each', async () => {
+            mount(input());
+            await expandSearch();
+            expect(isSearchDropdownOpen()).toBe(true);
+
+            pressEscape();
+            expect(isSearchDropdownOpen()).toBe(false);
+            expect(searchBox()).not.toBeNull();
+            expect(dialogRef().close).not.toHaveBeenCalled();
+
+            pressEscape();
+            expect(searchBox()).toBeNull();
+            expect(dialogRef().close).not.toHaveBeenCalled();
+
+            pressEscape();
+            expect(dialogRef().close).toHaveBeenCalledOnce();
+        });
+
+        it('closes only the search dropdown on a backdrop click, and gives the focus back to the box', async () => {
+            mount(input());
+            await expandSearch();
+            // A click on the backdrop takes the focus off the box first.
+            searchBox()!.blur();
+
+            clickBackdrop();
+
+            expect(isSearchDropdownOpen()).toBe(false);
+            expect(document.activeElement).toBe(searchBox());
+            expect(dialogRef().close).not.toHaveBeenCalled();
+        });
+
+        it('collapses the expanded box from the search icon once the dropdown is closed', async () => {
+            mount(input());
+            await expandSearch();
+            clickBackdrop();
+
+            host.querySelector<HTMLButtonElement>('.cdt-tree__search-toggle')!.click();
+            fixture.detectChanges();
+
+            expect(searchBox()).toBeNull();
+            expect(isSearchDropdownOpen()).toBe(false);
+        });
+
+        it('opens the model menu with a backdrop, and a backdrop click closes it', () => {
+            mount(input());
+
+            host.querySelector<HTMLButtonElement>('.cdt-tree__explain-all-menu')!.click();
+            fixture.detectChanges();
+            expect(isExplainMenuOpen()).toBe(true);
+
+            clickBackdrop();
+
+            expect(isExplainMenuOpen()).toBe(false);
+            expect(dialogRef().close).not.toHaveBeenCalled();
+        });
+
+        // Behind the backdrop, a second chevron is reachable only from code; that call must not reopen the menu there.
+        it('only closes the open model menu when asked to open it from the other chevron', () => {
+            mount(input());
+            openBlock('Spam');
+            host.querySelector<HTMLButtonElement>('.cdt-tree__explain-all-menu')!.click();
+            fixture.detectChanges();
+
+            detail()!.querySelector<HTMLButtonElement>('.cdt-tree-detail__explain-menu')!.click();
+            fixture.detectChanges();
+
+            expect(isExplainMenuOpen()).toBe(false);
+        });
+    });
 });

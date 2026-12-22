@@ -2,7 +2,7 @@ import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, input, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, largeDialogShellConfig } from '@shared/components';
 import { CollapseOnOverflowDirective } from '@shared/directives';
 
 import {
@@ -43,10 +43,7 @@ export class FlowFilesButtonComponent implements OnInit {
     openDialog(): void {
         const ref = this.dialog.open<SelectStorageFilesDialogResult, SelectStorageFilesDialogData>(
             SelectStorageFilesDialogComponent,
-            {
-                data: { flowId: this.flowId(), flowName: this.flowName() },
-                panelClass: 'custom-dialog-panel',
-            }
+            largeDialogShellConfig({ data: { flowId: this.flowId(), flowName: this.flowName() } })
         );
 
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
