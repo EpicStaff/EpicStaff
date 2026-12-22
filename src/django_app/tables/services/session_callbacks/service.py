@@ -134,8 +134,10 @@ class SessionCallbackService:
 
         - its session is terminal and finished more than `STALE_MARGIN` ago, so the
           listener's enqueue was missed; it is enqueued as the listener would have;
-        - its session has `time_to_live > 0` and `status_updated_at + time_to_live +
-          STALE_MARGIN` has passed, the same timestamp the manager's timeout reads.
+        - its session has `time_to_live > 0` and `status_updated_at + (time_to_live -
+          time_to_live_used) + STALE_MARGIN` has passed, the same deadline the manager's
+          timeout reads: a resumed session has only the time to live it did not use before
+          its pause.
           `status_updated_at` is set only by `Session.save()` (creation and saved
           status changes), not by the listener's queryset update. A session past this
           deadline that is still not terminal is presumed lost: the row is marked
@@ -151,7 +153,8 @@ class SessionCallbackService:
         """
         ttl_deadline = ExpressionWrapper(
             F("session__status_updated_at")
-            + F("session__time_to_live") * Value(timedelta(seconds=1))
+            + (F("session__time_to_live") - F("session__time_to_live_used"))
+            * Value(timedelta(seconds=1))
             + Value(STALE_MARGIN),
             output_field=DateTimeField(),
         )

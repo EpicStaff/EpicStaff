@@ -32,28 +32,57 @@ def graph(acme):
     return Graph.objects.create(name="Refunds", org=acme)
 
 
-def _session(graph, status: str, idle_seconds: int, time_to_live: int = 60) -> Session:
+def _session(
+    graph, status: str, idle_seconds: int, time_to_live: int = 60, time_to_live_used: int = 0
+) -> Session:
     session = Session.objects.create(graph=graph, status=status, time_to_live=time_to_live)
     # Crew's status updates use .update(), so status_updated_at is set the same way here.
     Session.objects.filter(pk=session.pk).update(
         status_updated_at=timezone.now() - timedelta(seconds=idle_seconds)
     )
+    if time_to_live_used:
+        Session.objects.filter(pk=session.pk).update(time_to_live_used=time_to_live_used)
     return session
 
 
-def test_the_ttl_query_expires_running_and_pending_sessions_but_not_waiting_ones(graph):
+MINUTE = 60
+HOUR = 3600
+
+
+@pytest.mark.parametrize(
+    ("status", "time_to_live", "time_to_live_used", "idle_seconds", "picked"),
+    [
+        pytest.param("run", 60, 0, 120, True, id="running-past-its-ttl"),
+        pytest.param("pending", 60, 0, 120, True, id="pending-past-its-ttl"),
+        pytest.param("wait_for_user", 60, 0, 120, False, id="waiting-for-approval"),
+        pytest.param("run", 60, 0, 10, False, id="running-within-its-ttl"),
+        pytest.param("run", 0, 0, 120, False, id="ttl-0-never-expires"),
+        # 40 of 60 minutes ran before the pause; the resumed session has 20 minutes left.
+        pytest.param("run", HOUR, 40 * MINUTE, 21 * MINUTE, True, id="resumed-past-the-rest"),
+        pytest.param("run", HOUR, 40 * MINUTE, 19 * MINUTE, False, id="resumed-within-the-rest"),
+        pytest.param("pending", HOUR, 40 * MINUTE, 21 * MINUTE, True, id="pending-resume-past"),
+        pytest.param("run", HOUR, 0, 59 * MINUTE, False, id="no-pause-keeps-the-full-ttl"),
+        pytest.param("run", HOUR, HOUR, 1, True, id="resumed-with-nothing-left"),
+        pytest.param("run", 0, 40 * MINUTE, 21 * MINUTE, False, id="ttl-0-resumed-never"),
+        pytest.param(
+            "wait_for_user", HOUR, 40 * MINUTE, 21 * MINUTE, False, id="waiting-after-a-pause"
+        ),
+    ],
+)
+def test_the_ttl_query_counts_running_time_from_earlier_stretches(
+    graph, status, time_to_live, time_to_live_used, idle_seconds, picked
+):
     from src.shared.session_sweep_queries import OVERDUE_SESSION_IDS_SQL
 
-    running = _session(graph, Session.SessionStatus.RUN, idle_seconds=120)
-    pending = _session(graph, Session.SessionStatus.PENDING, idle_seconds=120)
-    waiting = _session(graph, Session.SessionStatus.WAIT_FOR_USER, idle_seconds=120)
-    fresh = _session(graph, Session.SessionStatus.RUN, idle_seconds=10)
-    never_expires = _session(graph, Session.SessionStatus.RUN, idle_seconds=120, time_to_live=0)
-    ours = {running.id, pending.id, waiting.id, fresh.id, never_expires.id}
+    session = _session(
+        graph,
+        status,
+        idle_seconds=idle_seconds,
+        time_to_live=time_to_live,
+        time_to_live_used=time_to_live_used,
+    )
 
-    picked = _select_ids(OVERDUE_SESSION_IDS_SQL) & ours
-
-    assert picked == {running.id, pending.id}
+    assert (session.id in _select_ids(OVERDUE_SESSION_IDS_SQL)) is picked
 
 
 def _request(

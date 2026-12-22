@@ -7,13 +7,15 @@ the `%(name)s` form Django's cursor uses without escaping anything else.
 
 # Sessions past their time to live. `time_to_live = 0` never expires. A session waiting for
 # approval is left out: a person may take longer than the time to live, and crew does not
-# hold the session meanwhile.
+# hold the session meanwhile. The running stretches before a pause count too: each pause adds
+# its stretch to `time_to_live_used`, so a resumed session gets only the rest, and one with
+# nothing left is overdue on the next sweep.
 OVERDUE_SESSION_IDS_SQL = """
 SELECT id
 FROM tables_session
 WHERE status IN ('run', 'pending')
   AND time_to_live != 0
-  AND status_updated_at + make_interval(secs => time_to_live) < now()
+  AND status_updated_at + make_interval(secs => time_to_live - time_to_live_used) < now()
 """
 
 # Decided requests whose resume crew never picked up: the session is still `pending` too long

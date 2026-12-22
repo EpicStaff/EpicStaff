@@ -31,11 +31,12 @@ class SessionRepository:
     async def get_overdue_session_ids(self) -> list[int]:
         """Return ids of running or pending sessions whose time_to_live has elapsed.
 
-        A session is overdue when more than time_to_live seconds have passed since
-        status_updated_at, which django_app sets on every status change; time_to_live = 0
-        means the session never expires. A session waiting for approval is never overdue
-        (see `OVERDUE_SESSION_IDS_SQL`). Database errors propagate so the caller can retry
-        later.
+        A session is overdue when more than time_to_live - time_to_live_used seconds have
+        passed since status_updated_at, which django_app sets on every status change;
+        time_to_live_used holds the seconds the session ran before its last pause for
+        approval. time_to_live = 0 means the session never expires. A session waiting for
+        approval is never overdue (see `OVERDUE_SESSION_IDS_SQL`). Database errors propagate
+        so the caller can retry later.
         """
 
         async def operation(session: AsyncSession) -> list[int]:

@@ -52,6 +52,9 @@ class Session(models.Model):
     time_to_live = models.IntegerField(
         default=3600, help_text="Session lifitime duration in seconds."
     )
+    # Seconds of the time to live spent in running stretches before the last pause, so a
+    # resume continues the countdown instead of restarting it. Not exposed in the API.
+    time_to_live_used = models.IntegerField(default=0)
     finished_at = models.DateTimeField(null=True)
     status_data = models.JSONField(default=dict)
     variables = models.JSONField(default=dict)

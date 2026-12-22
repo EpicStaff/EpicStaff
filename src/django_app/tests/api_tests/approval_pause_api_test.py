@@ -90,6 +90,39 @@ def test_a_pause_stores_the_request_and_the_checkpoint_and_the_session_waits(
     assert [message["status"] for message in statuses] == ["wait_for_user"]
 
 
+def _running_since(session, seconds_ago: int) -> None:
+    # Crew moves the session to `run` with an .update(), which stamps status_updated_at.
+    Session.objects.filter(pk=session.pk).update(
+        status=Session.SessionStatus.RUN,
+        status_updated_at=timezone.now() - timedelta(seconds=seconds_ago),
+    )
+
+
+@pytest.mark.django_db
+def test_each_pause_adds_its_running_stretch_to_the_time_to_live_used(
+    system_client, approval_flow, redis_client_mock
+):
+    graph, node = approval_flow
+    session = running_session(graph, time_to_live=3600)
+    _running_since(session, seconds_ago=40 * 60)
+
+    first = pause(system_client, session.id, node["id"])
+
+    assert first.status_code == status.HTTP_201_CREATED, first.content
+    session.refresh_from_db()
+    assert session.time_to_live_used == 2400
+
+    # Resumed, the session runs 10 more minutes and reaches the node again. The wait for the
+    # approver in between is not counted.
+    _running_since(session, seconds_ago=10 * 60)
+
+    second = pause(system_client, session.id, node["id"], interrupt_id="interrupt-2")
+
+    assert second.status_code == status.HTTP_201_CREATED, second.content
+    session.refresh_from_db()
+    assert session.time_to_live_used == 3000
+
+
 def _replayed(system_client, session, node, request, issue_api_key, settings):
     pause(system_client, session.id, node["id"])
     return pause(system_client, session.id, node["id"])

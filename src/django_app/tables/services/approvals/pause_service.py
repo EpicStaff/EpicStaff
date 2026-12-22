@@ -1,6 +1,8 @@
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import F, Value
+from django.db.models.functions import Extract, Floor, Greatest
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
 from src.shared.models import PauseRequest
@@ -34,7 +36,9 @@ class SessionPauseService:
 
         The request keeps a copy of the node's form, so a later edit of the node does not
         change what it asks. The session's callback receiver, if it has one, gets a "session
-        paused" notice. One transaction for all of it, under the session's row lock.
+        paused" notice, and the session's `time_to_live_used` grows by the seconds it ran
+        since its last status change. One transaction for all of it, under the session's row
+        lock.
         After the commit the `wait_for_user` status and the request's `opened` approval
         event are published, then the storage accounts the session held before the pause
         are revoked. Accounts issued later belong to a resume that may already be on its
@@ -108,8 +112,13 @@ class SessionPauseService:
                 ),
             )
             ApprovalRecipient.objects.bulk_create(self._recipients(session, request, node))
+            # The running stretch began at the last status change. Its seconds count against
+            # the time to live, so a resume gets only what is left. The wait does not count.
+            running_seconds = Floor(Extract(Value(now) - F("status_updated_at"), "epoch"))
             Session.objects.filter(pk=session.pk).update(
-                status=Session.SessionStatus.WAIT_FOR_USER, status_updated_at=now
+                status=Session.SessionStatus.WAIT_FOR_USER,
+                status_updated_at=now,
+                time_to_live_used=F("time_to_live_used") + Greatest(running_seconds, Value(0)),
             )
             SessionCallbackService.notify_paused(
                 session.pk, changed_at=now, expires_at=request.expires_at
