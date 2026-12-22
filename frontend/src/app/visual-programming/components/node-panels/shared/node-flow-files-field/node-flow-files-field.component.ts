@@ -6,7 +6,7 @@ import { AppSvgIconComponent, HiddenItemLockComponent, MultiSelectComponent, Sel
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { HIDDEN_FILE_NAME } from '@shared/models';
 
-import { missingPickAction } from '../../../../core/helpers/node-storage-access.util';
+import { isClosedInFlow, missingPickAction } from '../../../../core/helpers/node-storage-access.util';
 import {
     FLOW_FILE_ACTION_LABEL,
     FlowFilePermission,
@@ -18,6 +18,9 @@ import { FlowFilesDialogService } from '../../../../services/flow-files-dialog.s
 
 type NodeFlowFilePicks = (number | null)[];
 
+/** Why a row that gives a node nothing can't be picked (`isClosedInFlow`). */
+const CLOSED_IN_FLOW_REASON = 'Closed in this flow';
+
 /** The list value of a hidden row, followed by its index among the hidden rows: it has no storage file id. */
 const HIDDEN_ROW_VALUE_PREFIX = 'hidden-row-';
 
@@ -27,7 +30,8 @@ const HIDDEN_ROW_VALUE_PREFIX = 'hidden-row-';
  * see is `null`, shown by name with a lock and kept in every value the field gives.
  *
  * Picking is a grant: a row is offered when the reader holds every action the node gets from it, else it is greyed
- * with the reason. A pick the node already holds stays chosen and may be removed. A row whose file the reader can't see
+ * with the reason. A row that gives a node nothing, nothing at or under it allowing an action, is greyed as "Closed in
+ * this flow". A pick the node already holds stays chosen and may be removed. A row whose file the reader can't see
  * is listed by its name with a lock and can't be picked or unpicked. A pick whose row is no longer in the flow is not
  * shown and is left out of the next value the field gives.
  */
@@ -201,8 +205,9 @@ export class NodeFlowFilesFieldComponent implements ControlValueAccessor {
         this.onTouched();
     }
 
-    /** Why the reader may not pick `row` (`missingPickAction`), or null when they may. */
+    /** Why the reader may not pick `row` (`isClosedInFlow`, `missingPickAction`), or null when they may. */
     private pickRefusal(row: VisibleFlowFilePermission, path: string): string | null {
+        if (isClosedInFlow(row, this.rows())) return CLOSED_IN_FLOW_REASON;
         const missing = missingPickAction(row, this.viewOnly(), this.fileAccess);
         if (!missing) return null;
         const action = FLOW_FILE_ACTION_LABEL[missing];

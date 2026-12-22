@@ -356,6 +356,13 @@ $remove-col: var(--control-height-sm);
     &:is(:hover, :focus-visible) {
         color: var(--color-text-primary);
     }
+
+    // Its wrapper shows why: hovering the disabled button reaches it.
+    &:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+        pointer-events: none;
+    }
 }
 
 // The cell shows the reason: hovering the disabled button reaches it.

@@ -8,6 +8,7 @@ import {
 } from '../models/flow-files.model';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../models/node.model';
 import { FlowFileAccess } from './flow-file-access.util';
+import { coversPath } from './flow-file-cover.util';
 
 /** The paste toast when a pasted node lost picks the flow it lands in can't honour (`withFlowFilePicksHonoured`). */
 export const FILE_PICKS_NOT_PASTED_MESSAGE =
@@ -110,9 +111,9 @@ export function storageFilePicksOf(node: NodeModel): (number | null)[] {
 
 /**
  * The first action the reader lacks to let a node pick `row`, or null when they may: picking is a grant, so they must
- * hold every action the node gets from the row (`viewOnly`: View; else every action of the row, List judged as View).
- * Without the summary (`isLoaded` false) nothing is known, so nothing may be picked. A row the summary lacks was added
- * in this session: the Flow files dialog let the reader tick only what they hold.
+ * hold every action the node gets from the row (`viewOnly`: View; else every action the row gives, List on a folder
+ * judged as View). Without the summary (`isLoaded` false) nothing is known, so nothing may be picked. A row the summary
+ * lacks was added in this session: the Flow files dialog let the reader tick only what they hold.
  */
 export function missingPickAction(
     row: VisibleFlowFilePermission,
@@ -123,8 +124,24 @@ export function missingPickAction(
     if (held === null) return null;
     const needed: readonly FlowFileAction[] = viewOnly
         ? ['read']
-        : row.actions.map((action) => (action === 'list' ? 'read' : action));
+        : givenActions(row).map((action) => (action === 'list' ? 'read' : action));
     return PICK_ACTIONS.find((action) => needed.includes(action) && !held.includes(action)) ?? null;
+}
+
+/**
+ * Whether a pick of `row` gives a node nothing ("Closed in this flow"): a pick only narrows the flow, and neither the
+ * row nor any of `rows` under it gives an action. Rows the reader can't see count by their path like any other.
+ */
+export function isClosedInFlow(row: FlowFilePermission, rows: readonly FlowFilePermission[]): boolean {
+    const path = row.reference_names?.storage_file;
+    const rowsUnder = path ? rows.filter((other) => coversPath(path, other.reference_names?.storage_file ?? '')) : [];
+    return ![row, ...rowsUnder].some((other) => givenActions(other).length > 0);
+}
+
+/** The actions `row` gives: List only on a folder, as storage lists folders and never a single file. */
+function givenActions(row: FlowFilePermission): FlowFileAction[] {
+    const isFolder = row.reference_names?.storage_file?.endsWith('/') ?? false;
+    return row.actions.filter((action) => isFolder || action !== 'list');
 }
 
 /**

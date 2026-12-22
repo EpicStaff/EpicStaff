@@ -4,7 +4,7 @@ import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ConfirmationDialogService } from '@shared/components';
-import { ResourceCode } from '@shared/models';
+import { ActionCode, ResourceCode } from '@shared/models';
 import { EMPTY, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
@@ -396,6 +396,154 @@ describe('SurfaceCardComponent "Remove all files"', () => {
             ?.click();
 
         expect(sent).toEqual([{ storage_items: [hidden] }]);
+    });
+});
+
+/** A cold compile of the confirmation dialog's import graph can pass Vitest's 5 s default on a busy machine. */
+const DIALOG_TEST_TIMEOUT_MS = 20_000;
+
+describe('SurfaceCardComponent file access rows', { timeout: DIALOG_TEST_TIMEOUT_MS }, () => {
+    const { Read, Create, Update, Delete } = ActionCode;
+
+    /** `general_folder/theory.txt`: the reader holds every action on the folder, View only on the file. */
+    const STORAGE_TREE = [
+        {
+            id: 30,
+            name: 'general_folder',
+            path: 'general_folder/',
+            type: 'folder',
+            entity_actions_allowed: [Read, Create, Update, Delete],
+            children: [
+                {
+                    id: 31,
+                    name: 'theory.txt',
+                    path: 'general_folder/theory.txt',
+                    type: 'file',
+                    entity_actions_allowed: [Read],
+                    children: null,
+                },
+            ],
+        },
+    ];
+
+    function storageItem(storageFile: number, access: Partial<SurfaceStorageItem> = {}): SurfaceStorageItem {
+        return {
+            storage_file: storageFile,
+            can_list: 'unset',
+            can_view: 'unset',
+            can_edit: 'unset',
+            can_delete: 'unset',
+            ...access,
+        };
+    }
+
+    const FOLDER_ROW = storageItem(30, { can_list: 'allow', can_view: 'allow' });
+
+    /** The card on its Files tab over `storageItems`, with the app's confirmation dialog. */
+    function renderFiles(storageItems: SurfaceStorageItem[]): {
+        fixture: ComponentFixture<SurfaceCardComponent>;
+        host: HTMLElement;
+        sent: PartialUpdateSurfaceRequest[];
+    } {
+        TestBed.configureTestingModule({
+            providers: [
+                {
+                    provide: PermissionsService,
+                    useValue: { can: () => true, canAny: () => true, loadCatalog: () => EMPTY },
+                },
+                {
+                    provide: SurfaceCatalogsStore,
+                    useValue: {
+                        pythonTools: signal([]),
+                        mcpTools: signal([]),
+                        pythonToolsLoaded: signal(false),
+                        mcpToolsLoaded: signal(false),
+                        collectionsLoaded: signal(false),
+                        collections: signal([]),
+                        storageTree: signal(STORAGE_TREE),
+                        storageFileMeta: signal(new Map()),
+                        loadStorageTree: () => EMPTY,
+                    },
+                },
+                { provide: CollectionsStorageService, useValue: {} },
+                { provide: ToastService, useValue: {} },
+                { provide: ConfigService, useValue: { isRealtimeEnabled: false } },
+            ],
+        });
+        const fixture = TestBed.createComponent(SurfaceCardComponent);
+        fixture.componentRef.setInput('surface', { ...DETAILS_SURFACE, storage_items: storageItems });
+        fixture.componentRef.setInput('hideHeader', true);
+        fixture.componentRef.setInput('activeTab', ResourceCode.Files);
+        fixture.detectChanges();
+        const sent: PartialUpdateSurfaceRequest[] = [];
+        fixture.componentInstance.surfaceChange.subscribe((patch) => sent.push(patch));
+        return { fixture, host: fixture.nativeElement as HTMLElement, sent };
+    }
+
+    const text = (element: Element | null): string => (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
+    function confirmationDialog(): HTMLElement | null {
+        return TestBed.inject(OverlayContainer).getContainerElement().querySelector<HTMLElement>('[role="dialog"]');
+    }
+
+    async function settle(fixture: ComponentFixture<SurfaceCardComponent>): Promise<void> {
+        fixture.detectChanges();
+        await fixture.whenStable();
+    }
+
+    /** The ✕ of the row `name`, whether it is told as removing or as resetting the row. */
+    function removeButton(host: HTMLElement, name: string): HTMLButtonElement {
+        const button = host.querySelector<HTMLButtonElement>(
+            `button[aria-label^="Remove ${name}"], button[aria-label^="Reset ${name}"]`
+        );
+        if (!button) throw new Error(`no ✕ on ${name}`);
+        return button;
+    }
+
+    it('resets a row inside a folder only after the user confirms what the surface itself takes from the folder', async () => {
+        // theory.txt is closed by its own row; without it, general_folder/ decides it again.
+        const { fixture, host, sent } = renderFiles([FOLDER_ROW, storageItem(31)]);
+
+        removeButton(host, 'theory.txt').click();
+        await settle(fixture);
+
+        const dialog = confirmationDialog();
+        expect(text(dialog)).toContain('Reset theory.txt to general_folder/?');
+        expect(text(dialog)).toContain('theory.txt will take View from general_folder/ in this surface.');
+        // The card autosaves: nothing is sent while the question is open, nor after Cancel.
+        expect(sent).toEqual([]);
+
+        dialog?.querySelector<HTMLElement>('[data-test="confirm-dialog-cancel-button"]')?.click();
+        await settle(fixture);
+        expect(sent).toEqual([]);
+
+        removeButton(host, 'theory.txt').click();
+        await settle(fixture);
+        confirmationDialog()?.querySelector<HTMLElement>('[data-test="confirm-dialog-confirm-button"]')?.click();
+        await settle(fixture);
+
+        expect(sent).toEqual([{ storage_items: [FOLDER_ROW] }]);
+    });
+
+    it('removes a row inside a folder at once when the folder gives the same (List does nothing on a file)', async () => {
+        const { fixture, host, sent } = renderFiles([FOLDER_ROW, storageItem(31, { can_view: 'allow' })]);
+
+        removeButton(host, 'theory.txt').click();
+        await settle(fixture);
+
+        expect(confirmationDialog()).toBeNull();
+        expect(sent).toEqual([{ storage_items: [FOLDER_ROW] }]);
+    });
+
+    it('greys a deny the reader could not clear, and clicking it sends nothing', () => {
+        // Clearing the deny would give Edit on theory.txt; the reader holds View only there.
+        const { host, sent } = renderFiles([FOLDER_ROW, storageItem(31, { can_view: 'allow', can_edit: 'deny' })]);
+        const edit = host.querySelector<HTMLButtonElement>('.perm-cell[aria-label^="theory.txt, Edit: deny"]');
+
+        expect(edit?.classList).toContain('perm-cell--greyed');
+        edit?.click();
+
+        expect(sent).toEqual([]);
     });
 });
 

@@ -326,6 +326,17 @@ describe('MachineFileAccessListComponent', { timeout: TEST_TIMEOUT_MS }, () => {
         expect(confirmationDialog()).toBeNull();
     });
 
+    it('offers ✕ on a row holding a deny only to a reader who could clear that deny', () => {
+        // Removing a row clears its denies, which gives. The reader holds Edit on report.csv, not on notes.txt.
+        const { host, emitted } = render([row(13, { can_edit: 'deny' }), row(12, { can_edit: 'deny' })]);
+
+        expect(host.querySelector('button[aria-label="Remove notes.txt"]:not(:disabled)')).toBeNull();
+
+        click(host, 'button[aria-label="Remove report.csv"]:not(:disabled)');
+
+        expect(emitted).toEqual([[row(13, { can_edit: 'deny' })]]);
+    });
+
     it('"Select all" allows only what the reader may allow', () => {
         const { host, emitted } = render([row(13), row(12)]);
 

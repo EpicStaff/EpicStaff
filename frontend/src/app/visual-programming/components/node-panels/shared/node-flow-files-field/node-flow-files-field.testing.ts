@@ -36,9 +36,12 @@ const HELD_ACTIONS: Readonly<Record<number, FlowFileAction[]>> = {
 
 /**
  * Puts `rows` into the unsaved flow (its nodes kept) and loads the server's summary of them, as the editor does when it
- * opens the flow. Needs `provideHttpClientTesting()`.
+ * opens the flow; `held` is the reader's actions on each row by storage file id. Needs `provideHttpClientTesting()`.
  */
-export function provideFlowFiles(rows: FlowFilePermission[] = FLOW_FILE_ROWS): void {
+export function provideFlowFiles(
+    rows: FlowFilePermission[] = FLOW_FILE_ROWS,
+    held: Readonly<Record<number, FlowFileAction[]>> = HELD_ACTIONS
+): void {
     const flowService = TestBed.inject(FlowService);
     flowService.setFlow({ ...flowService.getFlowState(), storageFilePermissions: rows });
     TestBed.inject(FlowFileAccessStore).load(FLOW_ID);
@@ -47,7 +50,7 @@ export function provideFlowFiles(rows: FlowFilePermission[] = FLOW_FILE_ROWS): v
         .flush({
             storage_file_permissions: rows.map((row) => ({
                 ...row,
-                entity_actions_allowed: row.storage_file === null ? [] : HELD_ACTIONS[row.storage_file],
+                entity_actions_allowed: row.storage_file === null ? [] : held[row.storage_file],
                 used_by: [],
             })),
             nodes: [],

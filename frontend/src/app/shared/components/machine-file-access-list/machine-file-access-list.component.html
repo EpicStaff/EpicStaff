@@ -238,8 +238,8 @@
                             <button
                                 type="button"
                                 class="file-row__remove-btn"
-                                [attr.aria-label]="'Remove ' + entry.name"
-                                [matTooltip]="'Remove ' + entry.name"
+                                [attr.aria-label]="removeLabel(entry)"
+                                [matTooltip]="removeLabel(entry)"
                                 (click)="removeRow(entry, $event)"
                             >
                                 <app-svg-icon
@@ -247,6 +247,22 @@
                                     size="24px"
                                 />
                             </button>
+                        } @else if (removalRefusal(entry); as refusalReason) {
+                            <!-- Why it can't be removed sits on the wrapper: a disabled button gets no mouse events. -->
+                            <span [matTooltip]="refusalReason">
+                                <button
+                                    type="button"
+                                    class="file-row__remove-btn"
+                                    [attr.aria-label]="removeLabel(entry)"
+                                    [attr.aria-description]="refusalReason"
+                                    disabled
+                                >
+                                    <app-svg-icon
+                                        icon="x"
+                                        size="24px"
+                                    />
+                                </button>
+                            </span>
                         }
                     }
                 </span>

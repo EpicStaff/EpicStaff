@@ -5,6 +5,7 @@ import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 
+import { FlowFileAction, FlowFilePermission } from '../../../../core/models/flow-files.model';
 import { FlowFilesDialogService } from '../../../../services/flow-files-dialog.service';
 import { NodeFlowFilesFieldComponent } from './node-flow-files-field.component';
 import {
@@ -49,10 +50,11 @@ describe('NodeFlowFilesFieldComponent', () => {
 
     /** Renders the field over the flow `rows`, holding the picks `value`. */
     function render(
-        { value = [], viewOnly = false, rows = FLOW_FILE_ROWS } = {} as {
+        { value = [], viewOnly = false, rows = FLOW_FILE_ROWS, held } = {} as {
             value?: (number | null)[];
             viewOnly?: boolean;
             rows?: typeof FLOW_FILE_ROWS;
+            held?: Record<number, FlowFileAction[]>;
         }
     ): void {
         openFlowFiles = vi.fn();
@@ -63,7 +65,7 @@ describe('NodeFlowFilesFieldComponent', () => {
                 { provide: FlowFilesDialogService, useValue: { open: openFlowFiles } },
             ],
         });
-        provideFlowFiles(rows);
+        provideFlowFiles(rows, held);
         fixture = TestBed.createComponent(PanelFormHostComponent);
         host = fixture.componentInstance;
         host.picks.setValue(value);
@@ -95,6 +97,41 @@ describe('NodeFlowFilesFieldComponent', () => {
         toggleFlowFile(fixture, 'finance/');
 
         expect(host.picks.value).toEqual([14]);
+    });
+
+    /**
+     * A flow where a pick gives the node something only through `general_folder/theory.txt` and `index/`: only an
+     * allow gives, and List gives nothing on a file. The reader holds every action, so no pick is refused for that.
+     */
+    const ROWS_SOME_CLOSED: FlowFilePermission[] = [
+        { storage_file: 30, actions: [], reference_names: { storage_file: 'general_folder/' } },
+        { storage_file: 31, actions: ['read'], reference_names: { storage_file: 'general_folder/theory.txt' } },
+        { storage_file: 32, actions: [], reference_names: { storage_file: 'closed/' } },
+        { storage_file: 33, actions: [], reference_names: { storage_file: 'closed/old.txt' } },
+        { storage_file: 34, actions: ['list'], reference_names: { storage_file: 'listed.txt' } },
+        { storage_file: 35, actions: ['list'], reference_names: { storage_file: 'index/' } },
+    ];
+    const HOLDS_EVERYTHING = Object.fromEntries(
+        ROWS_SOME_CLOSED.map((row) => [row.storage_file, ['list', 'read', 'update', 'delete'] as FlowFileAction[]])
+    );
+
+    it.each([
+        { row: 'a closed folder with an allowing row inside', path: 'general_folder/', id: 30, pickable: true },
+        { row: 'a folder that gives List only', path: 'index/', id: 35, pickable: true },
+        { row: 'a closed folder with nothing allowed inside', path: 'closed/', id: 32, pickable: false },
+        { row: 'a closed file', path: 'closed/old.txt', id: 33, pickable: false },
+        { row: 'a file that gives List only', path: 'listed.txt', id: 34, pickable: false },
+    ])('in a code node, $row is pickable: $pickable', ({ path, id, pickable }) => {
+        render({ rows: ROWS_SOME_CLOSED, held: HOLDS_EVERYTHING });
+
+        openFlowFilesPicker(fixture, path);
+        const label = flowFileRowControl(path)?.getAttribute('aria-label');
+        if (pickable) expect(label).toBe(path);
+        else expect(label).toBe(`${path}. Closed in this flow`);
+
+        toggleFlowFile(fixture, path);
+
+        expect(host.picks.value).toEqual(pickable ? [id] : []);
     });
 
     it('keeps a pick of a file the reader cannot see in every value it emits', () => {

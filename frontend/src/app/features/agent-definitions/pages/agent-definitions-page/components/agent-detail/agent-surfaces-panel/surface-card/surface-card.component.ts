@@ -80,6 +80,7 @@ import {
     buildClearSurfaceBundleDialog,
     SurfaceBundleClearKind,
 } from '../../../../../../utils/surface-bundle-confirmation.util';
+import { buildSurfaceFileResetDialog } from '../../../../../../utils/surface-file-reset-confirmation.util';
 import { SurfaceKnowledgeAdvancedComponent } from './surface-knowledge-advanced/surface-knowledge-advanced.component';
 import {
     ToolConnectionDialogComponent,
@@ -584,6 +585,8 @@ export class SurfaceCardComponent {
     readonly storageItems = signal<SurfaceStorageItem[]>([]);
     private lastSentStorageItems: string | null = null;
     readonly fileTree = this.catalogs.storageTree;
+    /** Resetting a row to its folder tells only what this surface itself changes. */
+    readonly fileResetQuestion = buildSurfaceFileResetDialog;
     /** The backend's refusal of this card's last file access save, shown above the list until the next change. */
     readonly fileAccessRefusal = signal<string | null>(null);
     /** The last refused create of the draft seen; undefined until the first look, so an older refusal stays unshown. */
