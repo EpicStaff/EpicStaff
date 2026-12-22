@@ -12,6 +12,7 @@
     [class.input__wrapper--invalid]="isInvalid()"
     [class.input__wrapper--warning]="isAboveWarning()"
     [class.input__wrapper--disabled]="isDisabled()"
+    [class.input__wrapper--small]="mod() === 'small'"
     (mouseenter)="hovered.set(true)"
     (mouseleave)="hovered.set(false)"
     (focusin)="focusWithin.set(true)"

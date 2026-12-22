@@ -13,10 +13,10 @@
 # before this function runs — see `globals().get("max_seconds")` below. This
 # mirrors schedule_manager_tool's graph_id/api_key config-only pattern.
 #
-# The sandbox (src/sandbox/dynamic_venv_executor_chain.py) currently has no
-# per-execution timeout, so a real time.sleep() call here will actually
-# block the tool subprocess for the requested duration. To keep this safe by
-# construction, the requested `seconds` is always clamped to
+# A real time.sleep() call here blocks the tool subprocess for the requested
+# duration, and the sandbox kills a run that outlives its execution timeout
+# (effective_timeout in src/sandbox_new/worker/infrastructure/execution/steps/launch.py).
+# To keep this safe by construction, the requested `seconds` is always clamped to
 # [0, max_seconds] before sleeping, and the response states plainly when
 # clamping occurred.
 

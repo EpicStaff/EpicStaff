@@ -4,18 +4,21 @@ from rbac.models.org_scoped import OrgScopedModel
 
 
 class OrganizationModelPolicy(OrgScopedModel):
-    """Per-organization row listing the catalog LLM and embedding models the organization may use.
+    """Per-organization row listing the catalog models the organization may use.
 
-    The organization sets one enabled list per kind and the custom-models switch. A list is
+    The organization sets one enabled list per kind (LLM, embedding, decision), the
+    custom-models switch, and a switch for decision model configs that link an LLM config. A list is
     `None` (every catalog model of its kind) or a list of
     `{"provider": <canonical catalog provider name>, "model": <catalog model name>}` entries;
     an empty list allows no catalog model of that kind. A missing row means unrestricted with
-    custom models allowed.
+    both switches on.
     """
 
     enabled_llm_models = models.JSONField(null=True, blank=True, default=None)
     enabled_embedding_models = models.JSONField(null=True, blank=True, default=None)
+    enabled_decision_models = models.JSONField(null=True, blank=True, default=None)
     custom_models_allowed = models.BooleanField(default=True)
+    decision_llm_allowed = models.BooleanField(default=True)
     # Not auto_now: the writer stamps it together with updated_by, so both describe the same change.
     updated_at = models.DateTimeField(null=True, blank=True)
     updated_by = models.ForeignKey(

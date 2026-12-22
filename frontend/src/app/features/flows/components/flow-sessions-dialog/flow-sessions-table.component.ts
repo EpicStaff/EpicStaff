@@ -308,7 +308,6 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                                 <app-icon-button
                                                     data-test="session-delete-button"
                                                     icon="x"
-                                                    size="1.5rem"
                                                     ariaLabel="Delete session"
                                                     tooltip="Delete session"
                                                     (onClick)="deleteSelected.emit([session.id])"

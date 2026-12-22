@@ -2,10 +2,10 @@
     position: relative;
     display: flex;
     align-items: center;
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 0 0.5rem;
     border: 1px solid var(--color-divider-regular);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background-color: transparent;
 
     // The input draws no border of its own, so the box shows its focus.

@@ -1,7 +1,8 @@
 import { Dialog } from '@angular/cdk/dialog';
-import { Injectable } from '@angular/core';
+import { inject, Injectable } from '@angular/core';
 import { map, Observable } from 'rxjs';
 
+import { dialogShellConfig } from '../dialog-shell/dialog-shell.config';
 import {
     UnsavedChangesDialogComponent,
     UnsavedChangesDialogData,
@@ -21,14 +22,15 @@ export const UNSAVED_CHANGES_RESULT = {
     providedIn: 'root',
 })
 export class UnsavedChangesDialogService {
-    constructor(private dialog: Dialog) {}
+    private readonly dialog = inject(Dialog);
 
     confirm(options: UnsavedChangesDialogData): Observable<UnsavedChangesResult> {
-        const dialogRef = this.dialog.open<UnsavedChangesDialogResult>(UnsavedChangesDialogComponent, {
-            width: '485px',
-            data: options,
-        });
+        const dialogRef = this.dialog.open<UnsavedChangesDialogResult>(
+            UnsavedChangesDialogComponent,
+            dialogShellConfig({ data: options })
+        );
 
+        // The shell's ×, Escape and a backdrop click close without a result: the user closed the dialog.
         return dialogRef.closed.pipe(
             map((result) => {
                 if (!result) return 'close';

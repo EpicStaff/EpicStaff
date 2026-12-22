@@ -137,14 +137,19 @@ class VariableReferenceTest(unittest.TestCase):
             "ghcr.io/epicstaffx/django:1.0",
             "ghcr.io/other/epicstaff/django:1.0",
             "evil.example.com/ghcr.io/epicstaff/django:1.0",
+            "${IMAGE_REGISTRY}/django:1.0",
+            "${IMAGE_REGISTRY:-ghcr.io/epicstaff}/django:1.0",
+            "${OTHER_REGISTRY:?}/django:1.0",
         ]:
             with self.subTest(value=value):
                 self.assertEqual(lines_reported(yaml(f"    image: {value}"), COMPOSE), [1])
 
-    def test_a_locally_built_image_passes_only_as_a_yaml_image_value(self):
+    def test_a_locally_built_or_registry_variable_image_passes_only_as_a_yaml_image_value(self):
         for image in [
             "es-plugins-lab-helper:${ES_PLUGINS_LAB_RUN:?}",
             "${EGRESS_LAB_NAME:?}-tools:local",
+            # A first-party image under the registry variable src/docker-compose.yaml uses.
+            "${IMAGE_REGISTRY:?}/django_app:${IMAGE_TAG:?}",
         ]:
             with self.subTest(image=image):
                 self.assertEqual(yaml(f"    image: {image}"), [])
@@ -156,6 +161,19 @@ class VariableReferenceTest(unittest.TestCase):
     def test_a_locally_built_image_is_matched_exactly_as_written(self):
         violations = yaml("    image: es-plugins-lab-helper:${SOME_OTHER_RUN:?}")
         self.assertEqual(lines_reported(violations, COMPOSE), [1])
+
+    def test_an_image_under_the_third_party_registry_variable_must_still_be_pinned(self):
+        prefix = "${THIRD_PARTY_IMAGE_REGISTRY:?}/"
+        self.assertEqual(yaml(f"    image: {prefix}library/redis:8.10.3@{DIGEST}"), [])
+        for value in [
+            "library/redis:8.10.3",
+            f"library/redis:latest@{DIGEST}",
+            f"library/redis@{DIGEST}",
+            f"library/redis:${{REDIS_TAG}}@{DIGEST}",
+        ]:
+            with self.subTest(value=value):
+                violations = yaml(f"    image: {prefix}{value}")
+                self.assertEqual(lines_reported(violations, COMPOSE), [1])
 
 
 class DockerfileTest(unittest.TestCase):

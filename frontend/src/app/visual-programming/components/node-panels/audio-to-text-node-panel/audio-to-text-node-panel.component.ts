@@ -101,14 +101,6 @@ import { inputMapFromRows } from '../../input-map/input-map-rows';
             ::ng-deep .node-name-field .validation-errors {
                 margin: 4px 0 0 !important;
             }
-
-            .btn-primary {
-                @include mixins.primary-button;
-            }
-
-            .btn-secondary {
-                @include mixins.secondary-button;
-            }
         `,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,

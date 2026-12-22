@@ -1,83 +1,33 @@
-.dialog {
+.form {
     display: flex;
     flex-direction: column;
-    background: var(--color-nodes-sidepanel-bg);
-    border: 1px solid var(--color-divider-subtle);
-    border-radius: 12px;
+    gap: 4px;
+}
 
-    .header {
+.control {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+
+    .label {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        padding: 20px;
-        border-bottom: 1px solid var(--color-divider-subtle);
-
-        .title {
-            font-size: var(--text-h3-size);
-            font-weight: var(--text-h3-weight);
-            color: var(--text);
-        }
-
-        .close {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 28px;
-            height: 28px;
-            border: none;
-            background: transparent;
-            color: var(--text-secondary-60);
-            cursor: pointer;
-            border-radius: 4px;
-
-            &:is(:hover, :focus-visible) {
-                background: var(--transparent-white-8);
-                color: var(--text);
-            }
-        }
-    }
-
-    .body {
-        display: flex;
-        flex-direction: column;
         gap: 4px;
-        padding: 16px 20px;
+        font-size: 0.8125rem;
+        color: var(--text-secondary-60);
     }
 
-    .control {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-
-        .label {
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            font-size: 0.8125rem;
-            color: var(--text-secondary-60);
-        }
-
-        .required {
-            color: var(--accent-color);
-        }
-
-        &.top {
-            margin-top: 4px;
-        }
+    .required {
+        color: var(--accent-color);
     }
 
-    // Zero out the component's default margin — .control's own gap (4px)
-    // already gives the 4px input-to-error spacing.
-    ::ng-deep .control .validation-errors {
-        margin: 0 !important;
+    &.top {
+        margin-top: 4px;
     }
+}
 
-    .footer {
-        display: flex;
-        align-items: center;
-        justify-content: flex-end;
-        gap: 12px;
-        padding: 16px 20px;
-        border-top: 1px solid var(--color-divider-subtle);
-    }
+// Zero out the component's default margin — .control's own gap (4px)
+// already gives the 4px input-to-error spacing.
+.control ::ng-deep .validation-errors {
+    margin: 0 !important;
 }

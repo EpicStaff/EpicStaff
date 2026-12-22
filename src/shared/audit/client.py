@@ -1,9 +1,12 @@
 import asyncio
 import contextlib
+import json
+from dataclasses import dataclass
 
 import httpx
 from loguru import logger
 from src.shared.audit.protocols import AuditEventLike
+from src.shared.audit.surrogates import without_lone_surrogates
 
 _DEFAULT_BATCH_SIZE = 200
 _DEFAULT_BATCH_INTERVAL_SECONDS = 1.5
@@ -155,19 +158,23 @@ class AuditClient[T: AuditEventLike]:
 
     async def _send_batch(self, batch: list[T]) -> None:
         """
-        One event failing to serialize (e.g. a stray non-JSON-safe object
-        leaking into a field) must not cost the whole batch its unrelated
-        events - build the payload item-by-item so a single bad event is
-        dropped and logged on its own, not silently taking N good ones
-        down with it.
+        Send one batch, encoding and retrying each event on its own.
+
+        The client is shared by every organization's runs, so one event that
+        cannot be encoded must not cost the batch its unrelated events. Each
+        event is dumped, cleaned of lone surrogates (replaced by U+FFFD, which
+        UTF-8 could not encode) and encoded separately; an event that still
+        fails is logged and dropped alone. The request body is joined from the
+        encoded events, so a retry after a 207 resends only the events the
+        auditor reported as retryable, without encoding anything again.
         """
-        payload = []
+        pending: list[_EncodedEvent] = []
         for event in batch:
             try:
-                payload.append(event.model_dump(mode="json"))
+                pending.append(_encode_event(event))
             except Exception as e:
-                logger.warning("Dropping unserializable audit event {}: {}", event.id, e)
-        if not payload:
+                logger.warning("Dropping unencodable audit event {}: {!r}", event.id, e)
+        if not pending:
             return
 
         last_error: Exception | None = None
@@ -175,8 +182,8 @@ class AuditClient[T: AuditEventLike]:
             try:
                 response = await self._http_client.post(
                     self._url,
-                    json=payload,
-                    headers={"X-API-Key": self._api_key},
+                    content=b"[" + b",".join(encoded.body for encoded in pending) + b"]",
+                    headers={"X-API-Key": self._api_key, "Content-Type": "application/json"},
                     timeout=5.0,
                 )
                 response.raise_for_status()
@@ -194,26 +201,26 @@ class AuditClient[T: AuditEventLike]:
                             permanent,
                         )
 
-                    payload = [e for e in payload if e.get("id") in retryable_ids]
-                    if not payload:
+                    pending = [encoded for encoded in pending if encoded.id in retryable_ids]
+                    if not pending:
                         return
                     if attempt < self._max_retries - 1:
                         logger.warning(
                             "Audit batch to {} partially failed: {} event(s) "
                             "not indexed, retrying: {}",
                             self._url,
-                            len(payload),
-                            [e.get("id") for e in payload],
+                            len(pending),
+                            [encoded.id for encoded in pending],
                         )
                         await asyncio.sleep(_retry_backoff_seconds(attempt))
                         continue
                     else:
-                        event_ids = [e.get("id") for e in payload]
+                        event_ids = [encoded.id for encoded in pending]
                         logger.warning(
                             "Audit batch to {} still had {} event(s) failing "
                             "after {} attempt(s), dropping: {}",
                             self._url,
-                            len(payload),
+                            len(pending),
                             self._max_retries,
                             event_ids,
                         )
@@ -222,7 +229,7 @@ class AuditClient[T: AuditEventLike]:
                 logger.info(
                     "Audit batch sent to {}: {} event(s), status={}",
                     self._url,
-                    len(payload),
+                    len(pending),
                     response.status_code,
                 )
                 return
@@ -233,8 +240,8 @@ class AuditClient[T: AuditEventLike]:
                         "event(s) without retry: {}. Response: {}",
                         self._url,
                         e.response.status_code,
-                        len(payload),
-                        [event.get("id") for event in payload],
+                        len(pending),
+                        [encoded.id for encoded in pending],
                         e.response.text,
                     )
                     return
@@ -246,8 +253,8 @@ class AuditClient[T: AuditEventLike]:
                     "Audit batch to {} failed with a non-retryable error, "
                     "dropping {} event(s): {}. Error: {!r}",
                     self._url,
-                    len(payload),
-                    [event.get("id") for event in payload],
+                    len(pending),
+                    [encoded.id for encoded in pending],
                     e,
                 )
                 return
@@ -260,8 +267,8 @@ class AuditClient[T: AuditEventLike]:
                     "dropping {} event(s): {}. Error: {}",
                     self._url,
                     self._max_retries,
-                    len(payload),
-                    [event.get("id") for event in payload],
+                    len(pending),
+                    [encoded.id for encoded in pending],
                     last_error,
                 )
 
@@ -291,6 +298,20 @@ class AuditClient[T: AuditEventLike]:
 
         if self._http_client:
             await self._http_client.aclose()
+
+
+@dataclass(frozen=True)
+class _EncodedEvent:
+    id: str
+    body: bytes
+
+
+def _encode_event(event: AuditEventLike) -> _EncodedEvent:
+    document = without_lone_surrogates(event).model_dump(mode="json")
+    body = json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return _EncodedEvent(id=document["id"], body=body)
 
 
 def _retry_backoff_seconds(attempt: int) -> float:

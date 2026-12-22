@@ -1,17 +1,16 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { MatTooltip } from '@angular/material/tooltip';
 import { EnterSubmitDirective } from '@shared/directives';
 import { ImageCroppedEvent, ImageCropperComponent } from 'ngx-image-cropper';
 
-import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../../buttons';
+import { DialogShellComponent } from '../../dialog-shell/dialog-shell.component';
 
 @Component({
     selector: 'app-image-cropper-dialog',
     templateUrl: './image-cropper-dialog.component.html',
     styleUrls: ['./image-cropper-dialog.component.scss'],
-    imports: [ImageCropperComponent, ButtonComponent, AppSvgIconComponent, MatTooltip, EnterSubmitDirective],
+    imports: [ImageCropperComponent, ButtonComponent, DialogShellComponent, EnterSubmitDirective],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ImageCropperDialogComponent {

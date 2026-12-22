@@ -33,7 +33,7 @@ TARGET_TYPE_LABELS = {
     "openairealtimeconfig": "OpenAI voice config",
     "elevenlabsrealtimeconfig": "ElevenLabs voice config",
     "geminirealtimeconfig": "Gemini voice config",
-    "systemoneconfig": "System One config",
+    "decisionconfig": "decision model config",
     "defaultmodels": "default LLMs",
     "apikey": "API key",
     "agentnodetask": "agent task",

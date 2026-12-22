@@ -22,6 +22,7 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
                     animate.leave="toast-leave"
                     class="toast-item"
                     [ngClass]="toast.type"
+                    [class.has-action]="toast.action"
                     [attr.role]="toast.type === 'error' ? 'alert' : null"
                     (mouseenter)="holdAutoClose(toast.id)"
                     (mouseleave)="releaseAutoClose(toast.id)"
@@ -35,22 +36,30 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
                                 size="20px"
                             ></app-svg-icon>
                         </div>
-                        <span
-                            class="toast-message"
-                            [class.toast-message--full]="toast.fullText"
-                            >{{ toast.message }}</span
-                        >
+                        <div class="toast-body">
+                            <span
+                                class="toast-message"
+                                [class.toast-message--full]="toast.fullText"
+                                >{{ toast.message }}</span
+                            >
+                            @if (toast.action; as action) {
+                                <button
+                                    type="button"
+                                    class="toast-action-btn text-body-medium"
+                                    data-test="toast-action-button"
+                                    (click)="runAction(toast.id, action); $event.stopPropagation()"
+                                >
+                                    {{ action.label }}
+                                    @if (action.icon) {
+                                        <app-svg-icon
+                                            [icon]="action.icon"
+                                            size="16px"
+                                        ></app-svg-icon>
+                                    }
+                                </button>
+                            }
+                        </div>
                     </div>
-                    @if (toast.action; as action) {
-                        <button
-                            type="button"
-                            class="toast-action-btn text-body-medium"
-                            data-test="toast-action-button"
-                            (click)="runAction(toast.id, action); $event.stopPropagation()"
-                        >
-                            {{ action.label }}
-                        </button>
-                    }
                     <button
                         type="button"
                         class="toast-close-btn"
@@ -155,6 +164,26 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
                         color: #2196f3;
                     }
                 }
+
+                &.has-action {
+                    align-items: flex-start;
+
+                    .toast-content {
+                        align-items: flex-start;
+                    }
+
+                    .toast-action-btn app-svg-icon {
+                        color: inherit;
+                    }
+                }
+            }
+
+            .toast-body {
+                display: flex;
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 4px;
+                min-width: 0;
             }
 
             .toast-message {
@@ -180,10 +209,14 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
             }
 
             .toast-action-btn {
-                flex-shrink: 0;
-                padding: 4px 8px;
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                margin-left: -8px;
+                height: var(--control-height-sm);
+                padding: 0 8px;
                 border: 0;
-                border-radius: 4px;
+                border-radius: var(--radius-sm);
                 background: transparent;
                 color: var(--accent-color);
                 cursor: pointer;
@@ -201,12 +234,15 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
             .toast-close-btn {
                 background: transparent;
                 border: none;
-                border-radius: 5px;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
+                border-radius: var(--radius-sm);
                 display: flex;
                 align-items: center;
+                justify-content: center;
                 color: #a0a0a0;
                 cursor: pointer;
-                padding: 4px;
+                padding: 0;
                 margin-left: 10px;
                 flex-shrink: 0;
 

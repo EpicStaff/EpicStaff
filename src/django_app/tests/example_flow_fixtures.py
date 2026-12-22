@@ -250,7 +250,7 @@ def cdt_prompt(prompt_key: str, *, llm_config: int | None = None, kind: str = "l
         "prompt_text": "Rate the message.",
         "llm_config": llm_config,
         "kind": kind,
-        "system_one_config": None,
+        "decision_config": None,
         "questions": {},
         "input_map": {},
         "output_schema": {},

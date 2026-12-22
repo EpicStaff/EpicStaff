@@ -19,7 +19,7 @@ from django.conf import settings
 from pydantic import BaseModel, ConfigDict
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework.exceptions import ValidationError
-from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND
+from src.shared.models.decision_models import LLM_PROMPT_KIND
 from tables.import_export.constants import MAIN_ENTITY_KEY
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.preparation import convert_to_current_version
@@ -410,9 +410,10 @@ def _node_problem(node: dict) -> str | None:
     ):
         return f"needs an index type, one of {', '.join(RAG_TYPE_REGISTRY)}."
     if node_type == NodeType.CLASSIFICATION_DECISION_TABLE_NODE and any(
-        prompt.get("kind") == SYSTEM_ONE_PROMPT_KIND for prompt in node.get("prompt_configs", [])
+        prompt.get("kind", LLM_PROMPT_KIND) != LLM_PROMPT_KIND
+        for prompt in node.get("prompt_configs", [])
     ):
-        return "has a System One prompt."
+        return "has a prompt that does not run on an AI model (a decision model prompt)."
     return None
 
 
@@ -545,4 +546,4 @@ def _clear_references(node: dict) -> None:
             inline_surface["knowledge"] = []
     for prompt in node.get("prompt_configs", []):
         prompt["llm_config"] = None
-        prompt["system_one_config"] = None
+        prompt["decision_config"] = None

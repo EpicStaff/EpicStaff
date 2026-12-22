@@ -6,8 +6,6 @@ from rbac.models import Organization
 from redis.exceptions import RedisError
 from src.shared.redis_keys import org_spend_limits_key
 from tables.exceptions import OrganizationStoragePurgeError
-from tables.models.base_models import DefaultBaseModel
-from tables.models.crew_models import Task, TemplateAgent
 from tables.models.knowledge_models.collection_models import (
     DocumentContent,
     DocumentMetadata,
@@ -34,14 +32,12 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     # org cascade -- direct
     "tables.Graph": "flow",
     "tables.Session": "sessions",
-    "tables.Agent": "agents",
-    "tables.Crew": "crews",
     "tables.Secret": "secrets",
     "tables.Label": "labels",
     "tables.WebhookTrigger": "webhook_triggers",
     "ai_models.LLMModel": "llm_models",
     "ai_models.LLMConfig": "llm_configs",
-    "tables.SystemOneConfig": "llm_configs",
+    "ai_models.DecisionConfig": "llm_configs",
     "ai_models.EmbeddingModel": "embedding_models",
     "ai_models.EmbeddingConfig": "embedding_configs",
     "tables.PythonCodeTool": "tools",
@@ -55,10 +51,6 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "tables.AuditFilterPreset": "audit_filter_presets",
     "tables.FlowFilterPreset": "flow_filter_presets",
     "tables.ToolFilterPreset": "tool_filter_presets",
-    # org cascade -- swept (deprecated, SET_NULL-only reachable, removed by
-    # TablesOrganizationDeletion.sweep, not the Collector)
-    "tables.Task": "tasks",
-    "tables.TemplateAgent": "template_agents",
 }
 
 # Deliberately excluded: graph-internal structure (implied by "flow"), tool
@@ -70,7 +62,6 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
     {
         "tables.StartNode",
         "tables.EndNode",
-        "tables.CrewNode",
         "tables.PythonNode",
         "tables.KnowledgeNode",
         "tables.FileExtractorNode",
@@ -112,9 +103,6 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         # A run's storage credentials; also reached through a Python code result or a
         # voice chat, both run detail as well.
         "storage_credentials.TemporaryStorageAccount",
-        "tables.AgentSessionMessage",
-        "tables.TaskSessionMessage",
-        "tables.UserSessionMessage",
         # FlowAssistant is a 1:1 extension of Graph, implied by "flow":
         "tables.FlowAssistant",
         # The organization's default-model settings row, not a resource of its
@@ -141,13 +129,6 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.NaiveRagPreviewChunk",
         "tables.GraphRag",
         "tables.GraphRagDocument",
-        # RAG search-config sub-detail scoped to an Agent (1:1), implied by
-        # "agents":
-        "tables.NaiveRagSearchConfig",
-        "tables.GraphRagBasicSearchConfig",
-        "tables.GraphRagLocalSearchConfig",
-        "tables.GraphRagGlobalSearchConfig",
-        "tables.GraphRagDriftSearchConfig",
         # RAG search-config sub-detail scoped to a KnowledgeNode (graph-internal,
         # 1:1), implied by "flow":
         "tables.KnowledgeNodeNaiveRagSearchConfig",
@@ -155,16 +136,6 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.KnowledgeNodeGraphRagLocalSearchConfig",
         "tables.KnowledgeNodeGraphRagGlobalSearchConfig",
         "tables.KnowledgeNodeGraphRagDriftSearchConfig",
-        # Agent/Task <-> tool/RAG M2M through-tables, implied by
-        # "agents"/"tasks"/"tools":
-        "tables.AgentMcpTools",
-        "tables.AgentPythonCodeTools",
-        "tables.AgentPythonCodeToolConfigs",
-        "tables.AgentNaiveRag",
-        "tables.AgentGraphRag",
-        "tables.TaskMcpTools",
-        "tables.TaskPythonCodeTools",
-        "tables.TaskPythonCodeToolConfigs",
         # Webhook sub-detail, implied by "webhook_triggers":
         "tables.WebhookTriggerAuth",
         # Key-Value table rows, implied by "key_value_tables":
@@ -260,14 +231,6 @@ class TablesOrganizationDeletion:
         targets = self._sweep_querysets(organization)
 
         by_model: list[ModelCount] = []
-        for model, queryset in (
-            (Task, targets["tasks"]),
-            (TemplateAgent, targets["template_agents"]),
-        ):
-            count = queryset.count()
-            if count:
-                by_model.append(ModelCount(model=model._meta.label, count=count))
-
         collection_ids = list(targets["collections"].values_list("pk", flat=True))
         if collection_ids:
             by_model.append(
@@ -304,7 +267,7 @@ class TablesOrganizationDeletion:
         return OrganizationDeletionCounts(by_model=by_model)
 
     def sweep(self, organization: Organization) -> PostCommitCleanup:
-        """Purge the organization's stored files, then hard-delete its knowledge collections, their now-unreferenced content and its deprecated linked rows.
+        """Purge the organization's stored files, then hard-delete its knowledge collections, and their now-unreferenced content.
 
         The purge runs inside the delete's transaction, before any row goes, so a
         purge that fails refuses the whole delete: the organization and its data
@@ -367,9 +330,6 @@ class TablesOrganizationDeletion:
 
         unreferenced_object_keys = DocumentContentStorage.delete_unreferenced_rows(content_ids)
 
-        targets["tasks"].delete()
-        targets["template_agents"].delete()
-
         # Transfer archives live outside the org's prefix, keyed by job: the job
         # rows go with the cascade, so their ids are captured now. A failed
         # archive delete is retried by the transfer-job sweep, which removes
@@ -379,9 +339,6 @@ class TablesOrganizationDeletion:
         )
 
         def clean_up_after_commit() -> None:
-            # The cascade nulls Default* singleton FKs with a raw UPDATE, which
-            # the process-level cache in DefaultBaseModel.save() never sees.
-            DefaultBaseModel._load_cache.clear()
             self._purge_late_writes(storage_prefix)
             DocumentContentStorage.delete(unreferenced_object_keys)
             self._clean_up_transfer_archives(transfer_job_ids)
@@ -398,10 +355,6 @@ class TablesOrganizationDeletion:
         # DocumentContent survives as an orphan.
         return {
             "collections": SourceCollection.all_objects.filter(org=organization),
-            "tasks": Task.objects.filter(linked_only_to(organization, "crew", "agent")),
-            "template_agents": TemplateAgent.objects.filter(
-                linked_only_to(organization, "llm_config", "fcm_llm_config")
-            ),
         }
 
     @staticmethod

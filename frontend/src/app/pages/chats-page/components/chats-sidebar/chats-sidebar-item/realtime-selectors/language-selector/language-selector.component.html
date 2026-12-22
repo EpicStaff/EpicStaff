@@ -1,19 +1,19 @@
-<div
-    class="language-selector"
-    appClickOutside
-    (appClickOutside)="isOpen = false"
->
+<div class="language-selector">
     <!-- <label *ngIf="label">{{ label }}</label> -->
     <button
+        #trigger
+        #triggerOrigin="cdkOverlayOrigin"
         type="button"
         class="selector"
         aria-haspopup="listbox"
+        cdkOverlayOrigin
         [class.disabled]="disabled"
         [disabled]="disabled"
         [attr.aria-expanded]="isOpen"
+        [attr.aria-controls]="isOpen ? listId : null"
         [attr.aria-label]="label + ': ' + getSelectedLanguageName()"
         [matTooltip]="label + ': ' + getSelectedLanguageName()"
-        (click)="toggleDropdown()"
+        (click)="toggleDropdown(trigger)"
     >
         <span class="selected-language">{{ getSelectedLanguageName() }}</span>
         <span
@@ -38,15 +38,32 @@
         </span>
     </button>
 
-    @if (isOpen) {
-        <!-- Takes the focus when it opens and hands it back to the trigger when it closes; Escape closes only it. -->
+    <!-- An overlay, so a scrolling dialog body does not clip the list. Escape closes only the list, not the dialog. -->
+    <ng-template
+        cdkConnectedOverlay
+        appLinkToModalDialog
+        [cdkConnectedOverlayOrigin]="triggerOrigin"
+        [cdkConnectedOverlayOpen]="isOpen"
+        [cdkConnectedOverlayPositions]="dropdownPositions"
+        [cdkConnectedOverlayWidth]="dropdownWidth"
+        [cdkConnectedOverlayDisableClose]="true"
+        [cdkConnectedOverlayHasBackdrop]="true"
+        cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+        (backdropClick)="onBackdropClick()"
+        (overlayKeydown)="onListKeydown($event)"
+        (attach)="focusPickedLanguage()"
+    >
+        <!--
+            Takes the focus when it opens, on the picked language; Tab cycles inside. A pick, Escape or a click on the
+            backdrop around it closes it and hands the focus back to the trigger.
+        -->
         <div
             class="dropdown-menu"
             role="listbox"
-            [attr.aria-label]="label"
+            #popupList
             cdkTrapFocus
-            [cdkTrapFocusAutoCapture]="true"
-            (keydown.escape)="closeOnEscape($event)"
+            [attr.id]="listId"
+            [attr.aria-label]="label"
         >
             @for (lang of languages; track lang) {
                 <button
@@ -62,5 +79,5 @@
                 </button>
             }
         </div>
-    }
+    </ng-template>
 </div>

@@ -92,7 +92,7 @@ def test_user_account_is_deactivated_and_reactivated(
     expect(page.get_by_test_id("users-deactivate-button")).to_have_count(1)
 
     page.get_by_test_id("users-deactivate-button").locator("button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     poll(
         lambda: admin_user(superadmin_client, email),
         lambda user: user["is_active"] is False,
@@ -101,7 +101,7 @@ def test_user_account_is_deactivated_and_reactivated(
     )
 
     page.get_by_test_id("users-reactivate-button").locator("button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     poll(
         lambda: admin_user(superadmin_client, email),
         lambda user: user["is_active"] is True,
@@ -152,7 +152,7 @@ def test_role_is_created_edited_and_deleted(superadmin_page: Page, superadmin_cl
     )
 
     page.get_by_test_id("roles-delete-button").locator("button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     poll(
         lambda: roles_named(superadmin_client, name),
         lambda found: not found,
@@ -180,7 +180,7 @@ def test_organization_is_created_deactivated_and_deleted(superadmin_page: Page, 
     page.get_by_test_id("organizations-search-input").locator("input").fill(name)
     expect(page.get_by_test_id("organizations-deactivate-button")).to_have_count(1)
     page.get_by_test_id("organizations-deactivate-button").locator("button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     poll(
         lambda: superadmin_client.get(f"/api/admin/organizations/{organization['id']}/").json(),
         lambda stored: stored["is_active"] is False,
@@ -191,7 +191,7 @@ def test_organization_is_created_deactivated_and_deleted(superadmin_page: Page, 
     page.get_by_test_id("organizations-delete-button").locator("button").click()
     confirmation = page.get_by_test_id("confirm-dialog")
     confirmation.get_by_test_id("confirm-dialog-verification-input").fill(f"delete-{name}")
-    confirmation.get_by_test_id("confirm-dialog-confirm-button").click()
+    confirmation.get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     poll(
         lambda: organizations_named(superadmin_client, name),
         lambda found: not found,
@@ -245,7 +245,7 @@ def test_user_is_created_edited_and_deleted_permanently(
     page.get_by_test_id("users-hard-delete-button").locator("button").click()
     confirmation = page.get_by_test_id("confirm-dialog")
     confirmation.get_by_test_id("confirm-dialog-verification-input").fill(f"delete-{email}")
-    confirmation.get_by_test_id("confirm-dialog-confirm-button").click()
+    confirmation.get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     poll(
         lambda: users_with_email(superadmin_client, email),
         lambda found: not found,

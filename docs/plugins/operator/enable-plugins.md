@@ -241,6 +241,7 @@ without one. `make env-update` adds the ones your file lacks, with their default
 | `PLUGINS_DB_SUPERUSER_PASSWORD` | `none` | `openssl rand -hex 32`. The `postgres` superuser's password, used once, when `plugins_db` first initializes its volume. The superuser works only over the container's own socket, never over the network. |
 | `PLUGINS_DB_ADMIN_PASSWORD` | `none` | `openssl rand -hex 32`. The password of `plugins_admin`, the plugin node's login on `plugins_db`, which creates every plugin's database and roles. `plugins_db` sets it at its first start and es_plugins logs in with it, so both must have the same value. It can read every plugin's data: keep it like a root password. |
 | `PLUGINS_DB_BACKUP_PASSWORD` | `none` | `openssl rand -hex 32`. The password of `plugins_backup`, the login the plugin node backs plugin databases up with before an upgrade (see [Backups](#backups)). `plugins_db` sets it at its first start and es_plugins logs in with it, so both must have the same value. It can read every plugin's data: keep it like a root password. |
+| `ES_PLUGINS_DB_TRANSACTION_SECONDS` | `600` | Seconds a plugin backend's transaction on `plugins_db` may stay open, the same for every plugin. Keep it at or above 600, the longest statement timeout a plugin may ask for. See [Plugin databases](#plugin-databases). |
 | `PLUGINS_DB_MAX_CONNECTIONS` | `200` | `plugins_db`'s connection limit: at least the number of plugin backends times `PLUGINS_MAX_DB_CONNECTIONS`, plus 10. 5 of these are kept for the plugin node (see [Plugin databases](#plugin-databases)). |
 | `PLUGINS_DB_MEMORY`, `PLUGINS_DB_CPUS` | `2g`, `0` | Memory and CPUs (`0` is no cap) of `plugins_db`, every plugin database together. The setup wizard fits the memory to the host. A query that needs more memory makes Postgres recover and drops every plugin's connections (see [Accepted risks](../explanation/accepted-risks.md#one-plugin-can-restart-the-shared-database-server)). |
 
@@ -337,8 +338,8 @@ neither `localhost` nor a `.localhost` name, or when `PLUGINS_DEV_LOOPBACK_ONLY`
 whatever Django decides. With plugins off nginx does not read the plugin values at all.
 
 **es_plugins** exits when `PLUGINS_NODE_UID_RANGE` is not a valid range, `PLUGINS_NODE_KEY` is
-`none` or shorter than 32 characters, or `ES_PLUGINS_DISK_MB_PER_PLUGIN` or
-`ES_PLUGINS_FILES_PER_PLUGIN` is not a whole number above 0, `PLUGINS_DB_ADMIN_PASSWORD` or
+`none` or shorter than 32 characters, or `ES_PLUGINS_DISK_MB_PER_PLUGIN`,
+`ES_PLUGINS_FILES_PER_PLUGIN` or `ES_PLUGINS_DB_TRANSACTION_SECONDS` is not a whole number above 0, `PLUGINS_DB_ADMIN_PASSWORD` or
 `PLUGINS_DB_BACKUP_PASSWORD` is `none` or shorter than 32 characters, the egress policy volume
 cannot be written, a port of its range (20001–20999) cannot be bound, or the per-plugin
 connection limits or the refusal of `bind()` cannot be set at start-up (`The per-plugin connection
@@ -577,7 +578,9 @@ listener carries `PLUGINS_GATEWAY_SECRET`, which nginx adds and no caller can se
 accepts a plugin's key or the node's key only with it: a key copied out of the node is of no use
 from anywhere else. A memory limit is checked every 2 s against the memory every
 process of the plugin's user id holds, so a plugin can overshoot it briefly; the container's
-`ES_PLUGINS_MEMORY` is the hard limit for all of them. `/dev/shm` is read-only, so plugin
+`ES_PLUGINS_MEMORY` is the hard limit for all of them. Data a plugin wrote to a UNIX socket, a
+pipe or a network connection and that nothing has read is not in that check and counts only against `ES_PLUGINS_MEMORY` (see
+[Soft limits](../explanation/accepted-risks.md#soft-limits)). `/dev/shm` is read-only, so plugin
 backends have no POSIX shared memory (see [Limits](../reference/limits.md)). Disk is capped per
 plugin too; see [Disk](#disk).
 
@@ -611,6 +614,12 @@ own `postgres` and `template1`. What a plugin sees of its database is in
   timeout (the Limits tab). The node checks them every minute: a changed timeout is restored
   ("Timeout restored at …" on the Runtime tab), and a membership or database privilege changed
   outside EpicStaff stops the plugin ("database permissions changed outside EpicStaff").
+- **Long transactions end.** One plugin's open transaction keeps VACUUM in every other plugin's
+  database from removing dead rows newer than it, so their tables grow until it ends. In the same
+  check the node ends the session of any plugin transaction open longer than
+  `ES_PLUGINS_DB_TRANSACTION_SECONDS`, whatever timeouts the plugin set in its own session, and
+  logs `plugins.database.transaction_ended plugin=… pid=… seconds=…`. A transaction can stay open
+  up to the limit plus one minute.
 - **Sizing.** A connection takes one of `plugins_db`'s slots as soon as it is opened, before it
   logs in, so a role's connection limit alone cannot keep a plugin from filling them. The node
   therefore lets each plugin backend have at most `PLUGINS_MAX_DB_CONNECTIONS` connections open to
@@ -1092,13 +1101,19 @@ memory, the last error and, for a failed plugin, the end of its log.
 | The plugin shows "<plugin name> isn't available right now" when opened, or sign-in answers `503 plugin_host_not_served_here`, or approving its package is refused with it | The plugin's host failed [the host check](#the-host-check). Look for `plugins.host_unverified` in django_app's log (`docker compose logs django_app`): `wrong_proof` or `not_a_proof` means the name is answered by another server, so check DNS for that name (a specific record beats the wildcard); `unreachable`, `too_slow` or a `5xx` status usually means django_app cannot reach the name, or reaches it too slowly, so check that the container resolves it and has a route back to this server; another `status_<code>` such as `status_404` means another server answered. A fixed record is picked up within a minute. A plugin that answers `503` only on its very first sign-in and works when tried again was being checked at that moment. |
 | A plugin page reports `insecure_context` | The plugin host is served over plain http on a name that does not end in `.localhost`; browsers allow sign-in only in a secure context. Use HTTPS. |
 
-A backend's output is also in the node's log, each line prefixed with `[<identifier>]`
-(`docker compose logs es_plugins`), and in `/var/lib/es_plugins/logs/<identifier>/` inside the
-`es_plugins_data` volume (10 MB, three files). The compose file gives es_plugins, plugins_db and
-plugins_egress Docker's `json-file` log driver with a size limit, so one plugin cannot fill the
-host's disk through the node's log. That overrides a log driver you set for the Docker daemon;
-to send these logs elsewhere, set their `logging:` in a `docker-compose.override.yaml`, with a
-size limit of its own.
+A backend's output is in `/var/lib/es_plugins/logs/<identifier>/current.log` inside the
+`es_plugins_data` volume (10 MB, three files). Read it as the node agent, which owns the
+log folder (the container's root lacks the right to read another user's files):
+`docker compose exec -u 10000:10000 es_plugins tail -f /var/lib/es_plugins/logs/<identifier>/current.log`.
+When the backend fails, its last 200 lines also show on the plugin's Runtime tab.
+`docker compose logs es_plugins` holds only the node's own lines (watchdogs, stopped plugins,
+installs), so a plugin's output cannot push them out of that size-bounded log. The compose file
+gives es_plugins, plugins_db and plugins_egress Docker's `json-file` log driver with a size
+limit, so a container's log cannot fill the host's disk. That overrides a log driver you set
+for the Docker daemon; to send these logs elsewhere, set their `logging:` in a
+`docker-compose.override.yaml`, with a size limit of its own. A plugin's output is not in the
+container log, so a log driver does not ship it: to collect it centrally, collect
+`/var/lib/es_plugins/logs/<identifier>/` from the `es_plugins_data` volume instead.
 
 ## Local development
 
@@ -1295,6 +1310,17 @@ a grace period.
 
 ## Upgrading to this version
 
+**From a version without `ES_PLUGINS_DB_TRANSACTION_SECONDS`.** `docker compose` requires the
+new variable: run `python scripts/envtool.py --update` (or `make env-update`) before `docker
+compose up -d`; it adds the default, 600. To end long plugin transactions the node must see when
+they started, which needs `pg_read_all_stats`. `plugins_db`'s first start now grants it to
+`plugins_admin`; an existing `plugins_pgdata` volume lacks it, and until it is added the node
+ends no transaction and logs `plugins_admin lacks pg_read_all_stats`. With plugins on, run once:
+
+```bash
+docker compose exec -u postgres plugins_db psql -c 'GRANT pg_read_all_stats TO plugins_admin'
+```
+
 **From a version where venvs and custom libraries were not a plugin's own, with plugins on.**
 Venvs and custom libraries a plugin creates are now its own: suspending it refuses runs of code
 in them, and deleting its data deletes them. Those it created before this version are matched to
@@ -1330,6 +1356,7 @@ delete it. To move to the flat layout (`{id}-app.example.com`) later, follow
 `PLUGINS_MAX_STATEMENT_TIMEOUT_SECONDS`, `PLUGINS_MAX_REQUESTS_PER_MINUTE`,
 `PLUGINS_MAX_PUBLIC_REQUESTS_PER_MINUTE`, `PLUGINS_MAX_REQUEST_BODY_MB`, `ES_PLUGINS_CPUS`,
 `ES_PLUGINS_MEMORY`, `ES_PLUGINS_DISK_MB_PER_PLUGIN`, `ES_PLUGINS_FILES_PER_PLUGIN`,
+`ES_PLUGINS_DB_TRANSACTION_SECONDS`,
 `PLUGINS_DB_SUPERUSER_PASSWORD`, `PLUGINS_DB_ADMIN_PASSWORD`, `PLUGINS_DB_BACKUP_PASSWORD` and
 `PLUGINS_DB_MAX_CONNECTIONS`. `docker compose` refuses to start until `src/.env` has them; `make
 env-update` adds them with their defaults, which keep plugins off. Set the two secrets and the

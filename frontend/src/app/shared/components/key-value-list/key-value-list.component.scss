@@ -34,9 +34,10 @@
 
         // Same footprint as app-delete-button, so rows line up with the card's delete column.
         .kv-list__remove-btn {
-            width: 28px;
-            height: 28px;
+            width: var(--control-height-sm);
+            height: var(--control-height-sm);
             padding: 0;
+            border-radius: var(--radius-sm);
 
             &--hidden {
                 display: none;
@@ -52,11 +53,11 @@
 
     &__input {
         flex: 1;
-        height: 40px;
+        height: var(--control-height-md);
         padding: 12px 8px;
         background-color: var(--graphite-750);
         border: 1px solid var(--fog-alpha-16);
-        border-radius: 0.25rem;
+        border-radius: var(--radius-lg);
         color: var(--color-text-primary);
         font-size: 0.875rem;
         transition: border-color 0.2s ease;
@@ -116,9 +117,9 @@
         align-items: center;
         justify-content: center;
         gap: 0.25rem;
-        height: 40px;
+        height: var(--control-height-md);
         border: 1px dashed var(--steel-alpha-8);
-        border-radius: 0.625rem;
+        border-radius: var(--radius-lg);
         background: none;
         color: var(--color-text-secondary);
         font-size: var(--text-body-medium-size);
@@ -147,8 +148,8 @@
 
     &__remove-btn {
         flex-shrink: 0;
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -156,7 +157,7 @@
         background: none;
         color: var(--color-text-secondary);
         cursor: pointer;
-        border-radius: 0.5rem;
+        border-radius: var(--radius-lg);
         transition:
             color 0.15s ease,
             background-color 0.15s ease;

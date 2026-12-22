@@ -1,8 +1,9 @@
 """POST /api/run-session/ answers 201 once crew has the session, whatever fails after the publish.
 
 A 5xx at that point would make a retrying caller start the run a second time. The failures below are real database errors: inside the test's own
-transaction, as inside the schedule trigger's, a failed query left unguarded would abort
-the transaction the started session lives in.
+transaction, as inside the schedule trigger's, the publish and the warnings run in the
+commit hook, and a failed query left unguarded there would abort the transaction the
+started session lives in.
 """
 
 import json
@@ -67,27 +68,29 @@ def _assert_started_once(response, redis_client_mock):
 
 @pytest.mark.django_db
 def test_failing_to_build_the_warnings_still_answers_201_with_the_running_session(
-    auth_client, runnable_flow, redis_client_mock, mocker
+    auth_client, runnable_flow, redis_client_mock, mocker, django_capture_on_commit_callbacks
 ):
     mocker.patch.object(
         SurfaceKnowledgeWarningService, "build_warnings", side_effect=_fail_with_a_database_error
     )
 
-    response = auth_client.post(reverse("run-session"), runnable_flow, format="json")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(reverse("run-session"), runnable_flow, format="json")
 
     _assert_started_once(response, redis_client_mock)
 
 
 @pytest.mark.django_db
 def test_failing_to_save_the_warnings_still_answers_201_with_the_running_session(
-    auth_client, runnable_flow, redis_client_mock, mocker
+    auth_client, runnable_flow, redis_client_mock, mocker, django_capture_on_commit_callbacks
 ):
     mocker.patch.object(SurfaceKnowledgeWarningService, "build_warnings", return_value=WARNINGS)
     mocker.patch.object(
         SessionWarningMessage.objects, "create", side_effect=_fail_with_a_database_error
     )
 
-    response = auth_client.post(reverse("run-session"), runnable_flow, format="json")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(reverse("run-session"), runnable_flow, format="json")
 
     _assert_started_once(response, redis_client_mock)
     assert not SessionWarningMessage.objects.filter(session_id=response.data["session_id"]).exists()
@@ -95,11 +98,12 @@ def test_failing_to_save_the_warnings_still_answers_201_with_the_running_session
 
 @pytest.mark.django_db
 def test_the_warnings_of_a_started_session_are_saved(
-    auth_client, runnable_flow, redis_client_mock, mocker
+    auth_client, runnable_flow, redis_client_mock, mocker, django_capture_on_commit_callbacks
 ):
     mocker.patch.object(SurfaceKnowledgeWarningService, "build_warnings", return_value=WARNINGS)
 
-    response = auth_client.post(reverse("run-session"), runnable_flow, format="json")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(reverse("run-session"), runnable_flow, format="json")
 
     _assert_started_once(response, redis_client_mock)
     saved = SessionWarningMessage.objects.get(session_id=response.data["session_id"])
@@ -120,6 +124,7 @@ def test_a_failing_warning_source_does_not_drop_the_other_warnings(
     runnable_flow,
     redis_client_mock,
     mocker,
+    django_capture_on_commit_callbacks,
     failing_target,
     failing_attribute,
     expected_messages,
@@ -146,7 +151,8 @@ def test_a_failing_warning_source_does_not_drop_the_other_warnings(
         failing_target, failing_attribute, side_effect=_fail_with_a_database_error
     )
 
-    response = auth_client.post(reverse("run-session"), runnable_flow, format="json")
+    with django_capture_on_commit_callbacks(execute=True):
+        response = auth_client.post(reverse("run-session"), runnable_flow, format="json")
 
     _assert_started_once(response, redis_client_mock)
     saved = SessionWarningMessage.objects.get(session_id=response.data["session_id"])

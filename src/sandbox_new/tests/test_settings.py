@@ -116,6 +116,7 @@ def test_the_max_result_size_is_read_as_a_byte_size(reload_settings_with_env):
         ("manager", "SANDBOX_HOLD_TIMEOUT", "0s"),
         ("manager", "SANDBOX_MAX_ACCEPTED_EXECUTIONS", "0"),
         ("manager", "SANDBOX_MAX_HELD_EXECUTIONS", "0"),
+        ("manager", "SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION", "0"),
         ("manager", "SANDBOX_VENV_UPDATE_CHECK_EVERY_DAYS", "0"),
         ("manager", "SANDBOX_VENV_UPDATE_CHECK_TIME", "25:00"),
         ("manager", "SANDBOX_VENV_UPDATE_CHECK_TIME", "noon"),
@@ -135,6 +136,27 @@ def test_a_setting_out_of_range_refuses_its_processes_startup(
         reload_settings_with_env(module_name, **{name: value})
 
 
+def test_a_per_organization_cap_above_the_in_flight_cap_refuses_the_managers_startup(
+    reload_settings_with_env,
+):
+    with pytest.raises(ValueError, match="SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION"):
+        reload_settings_with_env(
+            "manager",
+            SANDBOX_MAX_ACCEPTED_EXECUTIONS="10",
+            SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION="11",
+        )
+
+
+def test_a_per_organization_cap_equal_to_the_in_flight_cap_is_accepted(reload_settings_with_env):
+    reloaded = reload_settings_with_env(
+        "manager",
+        SANDBOX_MAX_ACCEPTED_EXECUTIONS="10",
+        SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION="10",
+    )
+
+    assert reloaded.MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION == 10
+
+
 def test_the_admission_settings_have_their_defaults(reload_settings_with_env):
     manager = reload_settings_with_env(
         "manager", SANDBOX_QUEUE_TIMEOUT="2m", SANDBOX_HOLD_TIMEOUT="30m"
@@ -146,11 +168,12 @@ def test_the_admission_settings_have_their_defaults(reload_settings_with_env):
         manager.HOLD_TIMEOUT,
         manager.MAX_ACCEPTED_EXECUTIONS,
         manager.MAX_HELD_EXECUTIONS,
+        manager.MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION,
         worker.MIN_CONCURRENT_EXECUTIONS,
         worker.MAX_CONCURRENT_EXECUTIONS,
         worker.CPU_ADMIT_THRESHOLD,
         worker.MEMORY_ADMIT_THRESHOLD,
-    ) == (120, 1800, 1000, 100, 0, 256, 85, 80)
+    ) == (120, 1800, 1000, 100, 50, 0, 256, 85, 80)
 
 
 MANAGER_ONLY_VARIABLES = (

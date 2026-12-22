@@ -1,65 +1,17 @@
+// The shell gives the frame; the search stays on top and the list scrolls inside the body, so the dialog keeps the
+// height of its content until it reaches the viewport limit.
 .picker {
-    display: flex;
-    flex-direction: column;
-    background-color: var(--color-background-body);
-    border-radius: 0.75rem;
-    width: min(560px, calc(100vw - 36px));
-    height: min(640px, calc(100vh - 40px));
-    overflow: hidden;
-
-    &__header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 1.25rem 1.5rem 1rem;
-        border-bottom: 1px solid var(--color-divider-subtle);
-        flex-shrink: 0;
-    }
-
-    &__title {
-        font-size: var(--text-h3-size);
-        font-weight: var(--text-h3-weight);
-        line-height: 1;
-        color: var(--color-text-primary);
-        margin: 0;
-    }
-
-    &__close {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 28px;
-        height: 28px;
-        padding: 0;
-        border: none;
-        border-radius: var(--radius-sm);
-        background: transparent;
-        color: var(--color-text-secondary);
-        cursor: pointer;
-        transition: background-color 0.15s ease;
-
-        &:is(:hover, :focus-visible) {
-            background-color: var(--color-ghost-btn-hover);
-        }
-    }
-
-    &__toolbar {
-        display: flex;
-        align-items: center;
-        padding: 0.75rem 1.5rem 0.5rem;
-        flex-shrink: 0;
-    }
-
     &__search {
         display: flex;
+        flex-shrink: 0;
         align-items: center;
         gap: 0.5rem;
-        height: 28px;
+        height: var(--control-height-sm);
         width: 100%;
         padding: 0 0.75rem;
         background-color: var(--color-input-background);
         border: 1px solid var(--color-divider-regular);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         transition: border-color 0.15s ease;
 
         &:focus-within {
@@ -86,20 +38,11 @@
         }
     }
 
-    &__body {
-        display: flex;
-        flex-direction: column;
-        flex: 1;
-        min-height: 0;
-        padding: 0 1.5rem 1.5rem;
-        overflow: hidden;
-    }
-
     &__file-list {
         display: flex;
         flex-direction: column;
-        flex: 1;
-        min-height: 0;
+        flex: 1 1 auto;
+        min-height: 120px;
         overflow-y: auto;
         overflow-x: auto;
         border: 1px solid var(--color-flow-card-bg);

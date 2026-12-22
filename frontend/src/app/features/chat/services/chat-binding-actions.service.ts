@@ -3,7 +3,7 @@ import { createGlobalPositionStrategy } from '@angular/cdk/overlay';
 import { HttpErrorResponse } from '@angular/common/http';
 import { inject, Injectable, Injector } from '@angular/core';
 import { Router } from '@angular/router';
-import { ConfirmationDialogService } from '@shared/components';
+import { ConfirmationDialogService, dialogShellConfig } from '@shared/components';
 import { copyWithFeedback, escapeHtml, extractErrorCode, extractHttpErrorMessage } from '@shared/utils';
 import { catchError, EMPTY, filter, firstValueFrom, map, Observable, of, switchMap, tap } from 'rxjs';
 
@@ -14,7 +14,6 @@ import {
     ChatBindingsDialogData,
 } from '../components/chat-bindings-dialog/chat-bindings-dialog.component';
 import {
-    MY_DESK_ALIAS_TITLE_ID,
     MyDeskAliasDialogComponent,
     MyDeskAliasDialogData,
 } from '../components/my-desk-alias-dialog/my-desk-alias-dialog.component';
@@ -24,7 +23,7 @@ import { ChatApiService } from './chat-api.service';
 import { ChatDesksStorageService } from './chat-desks-storage.service';
 const CONTRACT_REFUSALS = new Set(['contract_failed', 'unknown_flow']);
 
-type DialogSize = Pick<DialogConfig, 'width' | 'maxWidth' | 'positionStrategy'>;
+type PhoneSheet = Pick<DialogConfig, 'width' | 'maxWidth' | 'maxHeight' | 'positionStrategy'>;
 
 /**
  * The desk actions offered by the chat area's header, the desk rail and a desk's toolbar, with their confirmations and
@@ -69,11 +68,10 @@ export class ChatBindingActionsService {
      */
     editMyAlias(binding: ChatBinding): Observable<ChatMyAliasResult | null> {
         return this.dialog
-            .open<ChatMyAliasResult, MyDeskAliasDialogData>(MyDeskAliasDialogComponent, {
-                ...this.dialogSize('480px'),
-                data: { binding },
-                ariaLabelledBy: MY_DESK_ALIAS_TITLE_ID,
-            })
+            .open<
+                ChatMyAliasResult,
+                MyDeskAliasDialogData
+            >(MyDeskAliasDialogComponent, dialogShellConfig({ ...this.phoneSheet(), data: { binding } }))
             .closed.pipe(map((saved) => saved ?? null));
     }
 
@@ -131,19 +129,20 @@ export class ChatBindingActionsService {
             .open<
                 ChatBinding,
                 ChatBindingsDialogData
-            >(ChatBindingsDialogComponent, { ...this.dialogSize('720px'), data })
+            >(ChatBindingsDialogComponent, dialogShellConfig({ ...this.phoneSheet(), data }))
             .closed.pipe(map((result) => result ?? null));
     }
 
     /**
-     * A dialog's width; on phones a sheet instead: the screen's whole width, rising from its bottom edge, the dialog
-     * scrolling inside (its own styles cap its height). Decided as it opens.
+     * On phones a dialog is a sheet: the screen's whole width, rising from its bottom edge, the dialog scrolling inside
+     * (its own styles round only its top corners). Elsewhere it keeps the shared dialog size. Decided as it opens.
      */
-    private dialogSize(width: string): DialogSize {
-        if (!this.isPhone()) return { width };
+    private phoneSheet(): PhoneSheet {
+        if (!this.isPhone()) return {};
         return {
             width: '100vw',
             maxWidth: '100vw',
+            maxHeight: 'calc(100dvh - 24px)',
             positionStrategy: createGlobalPositionStrategy(this.injector).bottom('0').centerHorizontally(),
         };
     }

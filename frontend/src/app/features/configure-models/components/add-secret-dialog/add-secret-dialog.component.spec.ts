@@ -22,13 +22,15 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>(), disableClose: false };
 
 function render(data?: AddSecretDialogData): {
     fixture: ComponentFixture<AddSecretDialogComponent>;
     http: HttpTestingController;
 } {
     dialogRef.close.mockReset();
+    // As opened from the secrets page: Esc and the backdrop close the dialog.
+    dialogRef.disableClose = false;
     TestBed.configureTestingModule({
         imports: [AddSecretDialogComponent],
         providers: [
@@ -143,11 +145,13 @@ describe('AddSecretDialogComponent', () => {
         http.verify();
     });
 
-    it('stays open when the server refuses the new value', () => {
+    // A dialog closed mid-request would drop the server's answer, so Esc and the backdrop wait for it.
+    it('cannot be closed by Esc or the backdrop while saving, and stays open and closable when the server refuses the new value', () => {
         const { fixture, http } = render({ secret: { id: 7, name: 'OpenAI key' } });
         type(fixture, 'textarea', 'not-a-valid-token');
         clickButton(fixture, 'Save');
 
+        expect(dialogRef.disableClose).toBe(true);
         http.expectOne({ method: 'PUT', url: `${SECRETS_URL}7/value/` }).flush(
             {
                 type: 'client_error',
@@ -165,5 +169,6 @@ describe('AddSecretDialogComponent', () => {
         fixture.detectChanges();
 
         expect(dialogRef.close).not.toHaveBeenCalled();
+        expect(dialogRef.disableClose).toBe(false);
     });
 });

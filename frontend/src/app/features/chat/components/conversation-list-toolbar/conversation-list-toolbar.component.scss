@@ -57,10 +57,10 @@
     flex-shrink: 0;
     align-items: center;
     gap: 4px;
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 0 8px;
     border: 1px solid var(--color-input-border);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--color-text-secondary);
     font-size: var(--text-body-small-large-size);

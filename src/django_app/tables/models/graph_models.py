@@ -9,7 +9,7 @@ from django.db.models import F
 from loguru import logger
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
-from src.shared.models.system_one import LLM_PROMPT_KIND, SYSTEM_ONE_PROMPT_KIND
+from src.shared.models.decision_models import DECISION_PROMPT_KIND, LLM_PROMPT_KIND
 
 from tables.exceptions import GraphSaveVersionConflictError
 from tables.models.base_models import (
@@ -28,7 +28,7 @@ from tables.models.base_models import (
     soft_delete_consistency_constraint,
 )
 from tables.models.knowledge_models.collection_models import BaseRagType
-from tables.models.knowledge_models.graphrag_models import AgentGraphRag
+from tables.models.knowledge_models.graphrag_models import GraphRagSearchMethod
 from tables.models.label_models import Label
 
 
@@ -169,22 +169,6 @@ class BaseNode(BaseGraphEntity, BaseGlobalNode, NumberedNode):
         super().save(*args, **kwargs)
 
 
-class CrewNode(BaseNode, SoftDeleteFields):
-    """
-    DEPRECATED: CrewNode is deprecated. Use AgentNode or TaskNode instead.
-    New flows must not create CrewNodes; this model exists only for backward
-    compatibility with existing graphs.
-    """
-
-    graph = models.ForeignKey("Graph", on_delete=models.CASCADE, related_name="crew_node_list")
-    crew = models.ForeignKey("Crew", on_delete=models.CASCADE)
-
-    class Meta:
-        default_manager_name = "objects"
-        base_manager_name = "all_objects"
-        constraints = [soft_delete_consistency_constraint()]
-
-
 class PythonNode(
     GraphAuthorModel, StorageGrantFields, BaseNode, NodeIdentityMixin, SoftDeleteFields
 ):
@@ -249,7 +233,7 @@ class KnowledgeNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFie
     query = models.TextField(blank=True, default="")
     search_method = models.CharField(
         max_length=10,
-        choices=AgentGraphRag.SearchMethod.choices,
+        choices=GraphRagSearchMethod.choices,
         null=True,
         blank=True,
         default=None,
@@ -976,7 +960,7 @@ class ClassificationDecisionTableNode(
 class ClassificationDecisionTablePrompt(TimestampMixin, SoftDeleteFields):
     class Kind(models.TextChoices):
         LLM = LLM_PROMPT_KIND, "LLM"
-        SYSTEM_ONE = SYSTEM_ONE_PROMPT_KIND, "System One"
+        DECISION = DECISION_PROMPT_KIND, "Decision model"
 
     cdt_node = models.ForeignKey(
         "ClassificationDecisionTableNode",
@@ -993,8 +977,8 @@ class ClassificationDecisionTablePrompt(TimestampMixin, SoftDeleteFields):
         blank=True,
         related_name="cdt_prompts",
     )
-    system_one_config = models.ForeignKey(
-        "SystemOneConfig",
+    decision_config = models.ForeignKey(
+        "ai_models.DecisionConfig",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -1014,8 +998,8 @@ class ClassificationDecisionTablePrompt(TimestampMixin, SoftDeleteFields):
         constraints = [
             soft_delete_consistency_constraint(),
             models.CheckConstraint(
-                condition=models.Q(kind=LLM_PROMPT_KIND, system_one_config__isnull=True)
-                | models.Q(kind=SYSTEM_ONE_PROMPT_KIND, llm_config__isnull=True),
+                condition=models.Q(kind=LLM_PROMPT_KIND, decision_config__isnull=True)
+                | models.Q(kind=DECISION_PROMPT_KIND, llm_config__isnull=True),
                 name="cdt_prompt_kind_fields",
             ),
         ]

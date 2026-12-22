@@ -1,15 +1,3 @@
-<app-icon-button
-    icon="refresh"
-    size="1.75rem"
-    ariaLabel="Refresh data"
-    tooltip="Refresh data"
-    (onClick)="filtersService.refresh()"
-/>
-<span
-    class="dashboard-toolbar__divider"
-    aria-hidden="true"
-></span>
-
 <div
     class="dashboard-toolbar__period"
     role="group"
@@ -45,6 +33,7 @@
 ></span>
 <app-button
     type="outline-primary"
+    mod="small"
     leftIcon="download"
     [disabled]="!exportService.canExport()"
     (click)="exportService.export()"

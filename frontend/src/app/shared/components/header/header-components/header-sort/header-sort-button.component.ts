@@ -45,9 +45,9 @@ import { ChangeDetectionStrategy, Component, EventEmitter, Output } from '@angul
                     justify-content: center;
                     background-color: rgba(255, 255, 255, 0.04);
                     padding: 0.4rem;
-                    width: 36px;
-                    height: 36px;
-                    border-radius: 6px;
+                    width: var(--control-height-md);
+                    height: var(--control-height-md);
+                    border-radius: var(--radius-lg);
                     color: #6b7280;
                     cursor: pointer;
                     transition: all 0.2s ease;

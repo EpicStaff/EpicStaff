@@ -326,7 +326,9 @@ def _import_post_schema(*, model_name: str) -> dict:
                 description=(
                     "Import summary: a dict keyed by entity type name, each "
                     "with `total`, `created` (`count` + `items`), and "
-                    "`reused` (`count` + `items`)."
+                    "`reused` (`count` + `items`). Also `skipped`, not an entity "
+                    "type: the file's entries left out, each `{entity_type, "
+                    "entity_id, name, reason}` with `reason` `unsupported` or `disabled`."
                 ),
             ),
             401: UNAUTHORIZED_401_RESPONSE,

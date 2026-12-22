@@ -1,99 +1,60 @@
-<div
+<app-dialog-shell
     class="dialog-container"
-    [ngClass]="data.type || 'warning'"
-    [class.neutral]="data.appearance === 'neutral'"
+    [class.danger]="type === 'danger'"
+    [class.warning]="type === 'warning'"
+    [class.info]="type === 'info'"
+    icon="alert-circle"
+    [dialogTitle]="data.title"
     (appEnterSubmit)="onSave()"
     [appEnterSubmitDisabled]="isSaving || data.showSave === false"
 >
-    <div class="dialog-header">
-        <div class="dialog-title-row">
-            <span class="dialog-icon">
-                @if (data.appearance === 'neutral') {
-                    <app-svg-icon
-                        icon="alert-circle"
-                        size="1.25rem"
-                    />
-                } @else {
-                    <app-svg-icon
-                        icon="alert-circle"
-                        size="1.25rem"
-                    />
-                }
-            </span>
-            <h2 class="dialog-title">{{ data.title }}</h2>
-        </div>
-        <app-icon-button
-            icon="x"
-            [size]="data.appearance === 'neutral' ? '2.25rem' : '2rem'"
-            ariaLabel="Close"
-            tooltip="Close"
-            (click)="onClose()"
-            class="close-button"
-        ></app-icon-button>
-    </div>
-    <div class="dialog-divider"></div>
     <p
         class="dialog-message"
         [innerHTML]="data.message"
     ></p>
 
-    <div class="dialog-actions">
-        @if (data.appearance === 'neutral') {
-            <ng-container [ngTemplateOutlet]="cancelButton" />
-            <div class="right-buttons">
-                <ng-container [ngTemplateOutlet]="dontSaveButton" />
-                <ng-container [ngTemplateOutlet]="saveButton" />
-            </div>
-        } @else {
-            <ng-container [ngTemplateOutlet]="dontSaveButton" />
-            <div class="right-buttons">
-                <ng-container [ngTemplateOutlet]="cancelButton" />
-                <ng-container [ngTemplateOutlet]="saveButton" />
-            </div>
-        }
-    </div>
-</div>
-
-<ng-template #dontSaveButton>
-    @if (data.showDontSave !== false) {
-        <button
-            type="button"
-            class="button dont-save-button"
-            [class.neutral]="data.appearance === 'neutral'"
+    <!-- The default look keeps "Don't Save" apart on the left; the neutral one puts Cancel there instead. -->
+    @if (!isNeutral && data.showDontSave !== false) {
+        <app-button
+            dialogFooterStart
+            class="dont-save-button"
+            type="outline-danger"
             (click)="onDontSave()"
         >
             {{ data.dontSaveText || "Don't Save" }}
-        </button>
+        </app-button>
     }
-</ng-template>
-
-<ng-template #cancelButton>
-    <button
-        type="button"
-        class="button cancel-button"
+    <app-button
+        dialogFooter="cancel"
+        class="cancel-button"
+        [type]="cancelButtonType"
         (click)="onCancel()"
     >
         {{ data.cancelText || 'Cancel' }}
-    </button>
-</ng-template>
-
-<ng-template #saveButton>
-    @if (data.showSave !== false) {
-        <button
-            type="button"
-            class="button save-button"
-            [ngClass]="data.type || 'warning'"
-            (click)="onSave()"
-            [disabled]="isSaving"
+    </app-button>
+    @if (isNeutral && data.showDontSave !== false) {
+        <app-button
+            dialogFooter
+            class="dont-save-button"
+            type="outline-primary"
+            (click)="onDontSave()"
         >
-            @if (!isSaving) {
-                <span>{{ data.saveText || 'Save' }}</span>
-            }
-            @if (isSaving) {
-                <span class="loading-content">
-                    <app-spinner2 [size]="16" />
-                </span>
-            }
-        </button>
+            {{ data.dontSaveText || "Don't Save" }}
+        </app-button>
     }
-</ng-template>
+    @if (data.showSave !== false) {
+        <app-button
+            dialogFooter
+            class="save-button"
+            [type]="saveButtonType"
+            [disabled]="isSaving"
+            (click)="onSave()"
+        >
+            @if (isSaving) {
+                <app-spinner2 [size]="16" />
+            } @else {
+                {{ data.saveText || 'Save' }}
+            }
+        </app-button>
+    }
+</app-dialog-shell>

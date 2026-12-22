@@ -66,7 +66,7 @@ The check refuses a file that breaks one of these:
   surface).
 - Every Knowledge node has an index type (Naive RAG or Graph RAG); saving asks for a
   collection with a completed index of that type.
-- No System One prompt in a Classification Decision Table.
+- No decision model prompt in a Classification Decision Table.
 - Nothing the flow run would refuse, such as a refused template placeholder.
 - Every node has a valid uuid that no other node uses.
 - No virtual environment installs a custom library: the package is stored on the exporting

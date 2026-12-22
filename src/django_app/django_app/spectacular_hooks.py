@@ -51,7 +51,7 @@ TAG_MAP = [
     ("api/llm-configs", "Models & Configs"),
     ("api/embedding-models", "Models & Configs"),
     ("api/embedding-configs", "Models & Configs"),
-    ("api/system-one-configs", "Models & Configs"),
+    ("api/decision-configs", "Models & Configs"),
     ("api/execution-timeout-limits", "Models & Configs"),
     ("api/default-", "Models & Configs"),
     ("api/mcp-tools", "Tools & Code"),

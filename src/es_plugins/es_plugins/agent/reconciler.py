@@ -212,8 +212,7 @@ class PlacementController:
         self._services = services
         self._wake = asyncio.Event()
         self._log_collector = LogCollector(
-            placement.plugin_identifier,
-            RotatingLogFile(services.layout.plugin_logs(placement.plugin_identifier)),
+            RotatingLogFile(services.layout.plugin_logs(placement.plugin_identifier))
         )
         # The placement's port, taken from the agent's reservation before anything else; None
         # until then.

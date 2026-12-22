@@ -28,11 +28,11 @@
         align-items: center;
         background: var(--graphite-875); /* Darker background */
         margin: 16px;
-        padding: 10px 10px; /* Smaller padding for compact size */
-        border-radius: 6px; /* Slightly rounded corners */
+        height: var(--control-height-md);
+        padding: 0 10px;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--graphite-640); /* Thin, subtle border */
 
-        max-height: 40px; /* Reduce height */
         margin-bottom: 8px;
         flex-shrink: 0;
         &:focus-within {

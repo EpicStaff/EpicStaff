@@ -12,6 +12,5 @@ export * from './rag-type-labels.constants';
 export * from './role-labels.constants';
 export * from './sidebar-width.constants';
 export * from './steps';
-export * from './system-one.constants';
 export * from './table-page-size.constants';
 export * from './token-price.constants';

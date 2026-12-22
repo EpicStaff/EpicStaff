@@ -64,9 +64,9 @@ def stand_in_launcher(tmp_path, *, landlock_raises: str | None) -> Path:
         f"""import errno
 import sys
 sys.path.insert(0, {str(ISOLATION_DIR)!r})
-import landlock
 import seccomp
 import launcher
+from common import landlock
 
 
 def refuse(*args, **kwargs):

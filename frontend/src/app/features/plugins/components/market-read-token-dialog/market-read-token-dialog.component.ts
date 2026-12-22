@@ -3,8 +3,7 @@ import { DatePipe } from '@angular/common';
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { filter, finalize } from 'rxjs';
 
@@ -18,9 +17,6 @@ export interface MarketReadTokenDialogData {
     source: MarketSource;
 }
 
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const MARKET_READ_TOKEN_DIALOG_TITLE_ID = 'market-read-token-dialog-title';
-
 /** The token input; pass `#<id>` as `autoFocus` when opening the dialog, so typing can start at once. */
 export const MARKET_READ_TOKEN_INPUT_ID = 'market-read-token-value';
 
@@ -32,14 +28,7 @@ export const MARKET_READ_TOKEN_INPUT_ID = 'market-read-token-value';
  */
 @Component({
     selector: 'app-market-read-token-dialog',
-    imports: [
-        MatTooltip,
-        AppSvgIconComponent,
-        ButtonComponent,
-        DatePipe,
-        EnterSubmitDirective,
-        MarketReadTokenFieldComponent,
-    ],
+    imports: [ButtonComponent, DatePipe, EnterSubmitDirective, MarketReadTokenFieldComponent, DialogShellComponent],
     templateUrl: './market-read-token-dialog.component.html',
     styleUrl: './market-read-token-dialog.component.scss',
 })
@@ -52,7 +41,6 @@ export class MarketReadTokenDialogComponent {
 
     protected readonly data = inject<MarketReadTokenDialogData>(DIALOG_DATA);
     protected readonly current = this.data.source.read_token;
-    protected readonly titleId = MARKET_READ_TOKEN_DIALOG_TITLE_ID;
     protected readonly inputId = MARKET_READ_TOKEN_INPUT_ID;
     protected readonly title = this.current.configured
         ? `Replace the read token of ${this.data.source.name}`
@@ -74,6 +62,8 @@ export class MarketReadTokenDialogComponent {
                 takeUntilDestroyed()
             )
             .subscribe(() => this.close());
+        // The close button closes the dialog without going through `close()`: the token goes with the dialog all the same.
+        this.destroyRef.onDestroy(() => this.tokenControl.reset());
     }
 
     protected save(): void {

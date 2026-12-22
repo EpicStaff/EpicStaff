@@ -81,11 +81,11 @@ def test_a_refused_path_is_reported_on_its_field(node, expected):
                     "session": "session_id",
                 },
                 "post_input_map": {"node": "system_variables.nodes[node_name].result_node"},
-                "prompt_configs": [{"kind": "system_one", "input_map": {"x": "variables.x|null"}}],
+                "prompt_configs": [{"kind": "decision", "input_map": {"x": "variables.x|null"}}],
             },
             id="classification-table-input-maps-with-dynamic-keys",
         ),
-        # Crew reads a prompt's input map only for System One, and the editor cannot clear it.
+        # Crew reads a prompt's input map only for decision models, and the editor cannot clear it.
         pytest.param(
             {
                 "prompt_configs": [

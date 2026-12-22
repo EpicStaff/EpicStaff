@@ -277,6 +277,35 @@ describe('FlowsListPageComponent flow import', () => {
             return outcome;
         }
 
+        it('lists only the code-bearing nodes of each flow in the review, leaving out start, end and legacy crew nodes', async () => {
+            const node = (id: number, node_type: string, node_name: string) => ({ id, node_type, node_name });
+            const envelope = {
+                main_entity: 'Flow',
+                version: 5,
+                Flow: [
+                    {
+                        id: 1,
+                        name: 'Mixed',
+                        nodes: [
+                            node(10, 'StartNode', '__start__'),
+                            node(11, 'CrewNode', 'Research crew'),
+                            node(12, 'PythonNode', 'Clean data'),
+                            node(13, 'EndNode', 'End'),
+                        ],
+                    },
+                    { id: 2, name: 'Crew only', nodes: [node(20, 'CrewNode', 'Research crew')] },
+                ],
+            };
+            file = new File([JSON.stringify(envelope)], 'flow.json');
+
+            const review = await openReview();
+
+            expect(review.allFlowNodes).toEqual({
+                Mixed: [{ id: 12, name: 'Clean data', node_type: 'PythonNode' }],
+                'Crew only': [],
+            });
+        });
+
         it("imports the file only when the review dialog's Import is pressed", async () => {
             const review = await openReview();
 

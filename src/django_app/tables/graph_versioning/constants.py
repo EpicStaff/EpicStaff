@@ -1,5 +1,5 @@
 from agents.models import AgentDefinition, Surface
-from ai_models.models import LLMConfig
+from ai_models.models import DecisionConfig, LLMConfig
 from proxies.sandbox.models import SandboxVenvBinding
 
 from tables.import_export.enums import EntityType, NodeType
@@ -8,7 +8,6 @@ from tables.models import (
     Graph,
     McpTool,
     PythonCodeTool,
-    SystemOneConfig,
     WebhookTrigger,
 )
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
@@ -35,9 +34,12 @@ _DEPENDENCY_ENTITY_TYPES = {
     EntityType.PYTHON_CODE_TOOL.value: EntityType.PYTHON_CODE_TOOL,
     EntityType.MCP_TOOL.value: EntityType.MCP_TOOL,
     EntityType.VENV.value: EntityType.VENV,
-    EntityType.SYSTEM_ONE_CONFIG.value: EntityType.SYSTEM_ONE_CONFIG,
+    EntityType.DECISION_CONFIG.value: EntityType.DECISION_CONFIG,
 }
 
+#: Every dependency model is org-owned. A restore links only the rows visible to the
+#: flow's organization; an id of another organization reads as missing, the same as a
+#: deleted row, because purged ids can be reissued to another organization.
 _DEPENDENCY_MODELS = {
     EntityType.LLM_CONFIG.value: LLMConfig,
     EntityType.WEBHOOK_TRIGGER.value: WebhookTrigger,
@@ -47,14 +49,8 @@ _DEPENDENCY_MODELS = {
     EntityType.PYTHON_CODE_TOOL.value: PythonCodeTool,
     EntityType.MCP_TOOL.value: McpTool,
     EntityType.VENV.value: SandboxVenvBinding,
-    EntityType.SYSTEM_ONE_CONFIG.value: SystemOneConfig,
+    EntityType.DECISION_CONFIG.value: DecisionConfig,
 }
-
-#: Dependencies a restore may only link while they are visible to the flow's organization;
-#: one of another organization reads as missing.
-_ORG_CHECKED_DEPENDENCY_TYPES = frozenset(
-    {EntityType.VENV.value, EntityType.SYSTEM_ONE_CONFIG.value}
-)
 
 
 def _node_type_for_model(model: type) -> NodeType | None:

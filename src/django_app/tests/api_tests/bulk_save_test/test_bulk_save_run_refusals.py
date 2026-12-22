@@ -125,7 +125,7 @@ def _stored_state(graph: Graph) -> tuple:
                 "prompt_configs": [
                     {
                         "prompt_key": "fast",
-                        "kind": "system_one",
+                        "kind": "decision",
                         "input_map": {"company": "variables.companies[variables._id]"},
                     }
                 ],
@@ -135,7 +135,7 @@ def _stored_state(graph: Graph) -> tuple:
                     {"input_map": REFUSED}
                 ]
             },
-            id="system-one-prompt-input-map",
+            id="decision-model-prompt-input-map",
         ),
         pytest.param(
             "agent_node_list",
@@ -178,8 +178,8 @@ def test_a_refused_field_is_a_400_on_its_item_and_nothing_is_written(
 
 
 @pytest.mark.django_db
-def test_a_system_one_prompt_text_is_not_checked(auth_client, graph):
-    # Crew receives a System One prompt with an empty prompt_text, and the editor locks it.
+def test_a_decision_model_prompt_text_is_not_checked(auth_client, graph):
+    # Crew receives a decision model prompt with an empty prompt_text, and the editor locks it.
     response = _save(
         auth_client,
         graph,
@@ -188,7 +188,7 @@ def test_a_system_one_prompt_text_is_not_checked(auth_client, graph):
                 "graph": graph.id,
                 "node_name": "Classifier",
                 "prompt_configs": [
-                    {"prompt_key": "fast", "kind": "system_one", "prompt_text": "{x!r}"}
+                    {"prompt_key": "fast", "kind": "decision", "prompt_text": "{x!r}"}
                 ],
             }
         ],
@@ -196,7 +196,7 @@ def test_a_system_one_prompt_text_is_not_checked(auth_client, graph):
 
     assert response.status_code == status.HTTP_200_OK, response.content
     prompt = ClassificationDecisionTablePrompt.objects.get(cdt_node__graph=graph)
-    assert (prompt.kind, prompt.prompt_text) == ("system_one", "{x!r}")
+    assert (prompt.kind, prompt.prompt_text) == ("decision", "{x!r}")
 
 
 @pytest.mark.django_db

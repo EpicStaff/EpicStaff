@@ -1,7 +1,7 @@
 @use '../../../../styles/slider-stepper';
 
 // The reset button (28px) and the gap that keeps it off the label and the slider's value box.
-$reset-size: 28px;
+$reset-size: var(--control-height-sm);
 $reset-gap: 8px;
 
 :host {
@@ -28,13 +28,13 @@ $reset-gap: 8px;
         position: relative;
 
         ::ng-deep :is(.tooltip-label-container, .label-container) {
-            padding-right: $reset-size + $reset-gap;
+            padding-right: calc(#{$reset-size} + #{$reset-gap});
         }
 
         // A slider's label line holds its value box on the right: the room is kept left of it, on the label itself
         // (padding there would push an optional slider's on/off switch away from its label).
         ::ng-deep .slider-stepper__label-group {
-            margin-right: $reset-gap + $reset-size + $reset-gap;
+            margin-right: calc(#{$reset-size} + 2 * #{$reset-gap});
 
             .tooltip-label-container {
                 padding-right: 0;
@@ -101,13 +101,14 @@ $reset-gap: 8px;
             ::ng-deep .activate-btn {
                 width: slider-stepper.$number-stepper-md-height;
                 height: slider-stepper.$number-stepper-md-height;
+                border-radius: var(--radius-lg);
             }
         }
     }
 
     // A slider's label line is as high as its value box: the button is centred on it, left of the value box.
     &__field:is([data-widget='slider'], [data-widget='percent']) &__reset {
-        top: calc((slider-stepper.$value-box-height - $reset-size) / 2);
+        top: calc((#{slider-stepper.$value-box-height} - #{$reset-size}) / 2);
         right: slider-stepper.$value-box-width + $reset-gap;
         transform: none;
     }

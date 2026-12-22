@@ -18,6 +18,7 @@ from ai_models.services.catalog_model_resolver import (
     UnknownCatalogModelError,
     catalog_names,
 )
+from ai_models.services.config_review import config_review_reasons
 from ai_models.services.config_validation import ConfigValidationService
 from ai_models.services.model_access import ModelAccessService
 
@@ -144,19 +145,9 @@ class CatalogConfigFieldsMixin(serializers.Serializer):
         # serializer, so the reasons are kept per config instead of computed twice.
         reasons_by_config = self.__dict__.setdefault("_review_reasons_by_config", {})
         if config.pk not in reasons_by_config:
-            provider, model_name = catalog_names(config.model)
-            block_reason = self._block_reason(config.model, config.org_id)
-            reasons_by_config[config.pk] = [
-                *([block_reason] if block_reason else []),
-                *ConfigValidationService().review_reasons(
-                    self.model_kind,
-                    provider,
-                    model_name,
-                    config.parameters,
-                    config.connection,
-                    custom_model=config.model is not None and config.model.is_custom,
-                ),
-            ]
+            reasons_by_config[config.pk] = config_review_reasons(
+                self.model_kind, config, self._model_access()
+            )
         return reasons_by_config[config.pk]
 
     def get_model_allowed(self, config) -> bool:
@@ -169,10 +160,12 @@ class CatalogConfigFieldsMixin(serializers.Serializer):
             raise serializers.ValidationError({"model": [reason]})
 
     def _block_reason(self, model, org_id: int) -> str | None:
+        return self._model_access().block_reason(self.model_kind, model, org_id)
+
+    def _model_access(self) -> ModelAccessService:
         # One service per serializer: it caches the policy, so a list response, whose
         # configs one serializer renders, reads it once.
-        access = self.__dict__.setdefault("_model_access", ModelAccessService())
-        return access.block_reason(self.model_kind, model, org_id)
+        return self.__dict__.setdefault("_model_access_service", ModelAccessService())
 
     def _changes_catalog_fields(self, attrs: dict) -> bool:
         # A model the pair resolves to a new custom row has no pk yet, so it never

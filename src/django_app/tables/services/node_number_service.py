@@ -38,8 +38,8 @@ class NodeNumberService(metaclass=SingletonMeta):
 
         Called after the graph's content was wiped, so the rebuilt nodes are numbered
         right above what survives (from 1 when nothing does). Rows the wipe does not
-        remove, such as legacy CrewNodes and soft-deleted nodes, keep their numbers,
-        and no number they hold is issued again.
+        remove, such as soft-deleted nodes, keep their numbers, and no number they
+        hold is issued again.
         """
         surviving_numbers = (
             model._base_manager.filter(graph_id=graph_id)
@@ -54,8 +54,8 @@ class NodeNumberService(metaclass=SingletonMeta):
         """Decide which stored numbers the nodes of a rebuilt graph may keep.
 
         Called after the graph's content was wiped. A stored number is kept when it is
-        a usable badge number, no row of the graph still holds it (legacy CrewNodes and
-        soft-deleted nodes survive the wipe), and no earlier entry kept it already.
+        a usable badge number, no row of the graph still holds it (soft-deleted
+        nodes survive the wipe), and no earlier entry kept it already.
         Issues one query per numbered node model.
 
         Args:

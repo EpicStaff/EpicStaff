@@ -53,9 +53,9 @@
 
 // A button of the active conversation's bar, sized and coloured like its neighbours.
 :host(.microphone-selector--toolbar) .microphone-selector__trigger {
-    width: 32px;
-    height: 32px;
-    border-radius: var(--radius-md);
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    border-radius: var(--radius-sm);
     background-color: transparent;
     color: var(--gray-300);
     transition: all 0.2s ease;

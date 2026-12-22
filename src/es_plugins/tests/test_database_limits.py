@@ -1,6 +1,7 @@
 """The limits watchdog against a real plugins_db (marker `postgres`)."""
 
 import asyncio
+import re
 import socket
 from datetime import UTC, datetime, timedelta
 
@@ -20,7 +21,13 @@ from es_plugins.database.limits_watchdog import PERMISSIONS_CHANGED, DatabaseLim
 from es_plugins.database.migration_runner import open_owner_login
 from es_plugins.database.placement_database import PlacementDatabase
 from es_plugins.database.provisioner import DatabaseProvisioner, ProvisionedDatabase
-from tests.plugin_databases import admin_password, catalog_snapshot, connect_as, new_app_password
+from tests.plugin_databases import (
+    admin_password,
+    catalog_snapshot,
+    connect_as,
+    new_app_password,
+    owner_session,
+)
 
 NOW = datetime(2026, 10, 21, 12, 0, tzinfo=UTC)
 
@@ -45,13 +52,19 @@ def log_lines():
     logger.remove(sink)
 
 
-async def provisioned(desired, password):
+async def provisioned(desired, password, plugin="weather"):
     outcome = await DatabaseProvisioner(DatabaseConnector(admin_password())).ensure(
-        "weather", desired, password, []
+        plugin, desired, password, []
     )
-    database = PlacementDatabase("weather", desired)
+    database = PlacementDatabase(plugin, desired)
     database.provisioned(outcome)
     return WatchedPlacement(database)
+
+
+# The node-wide limit on how long an app-role transaction may stay open, short for the tests.
+TRANSACTION_SECONDS = 1
+# Long enough that a transaction opened before it has outlived TRANSACTION_SECONDS.
+PAST_THE_LIMIT_SECONDS = 1.5
 
 
 def watchdog(placements, changes=None):
@@ -60,6 +73,7 @@ def watchdog(placements, changes=None):
         lambda: placements,
         on_change=lambda: changes.append("changed") if changes is not None else None,
         clock=lambda: NOW,
+        transaction_seconds=TRANSACTION_SECONDS,
     )
 
 
@@ -191,7 +205,9 @@ async def test_an_unreachable_server_is_logged_once_and_changes_nothing(log_line
     database = PlacementDatabase("weather", desired)
     database.provisioned(ProvisionedDatabase(created=False, ledger=(), applied=0, size_bytes=1))
     placement = WatchedPlacement(database)
-    watch = DatabaseLimitsWatchdog(DatabaseConnector("p" * 64), lambda: [placement], on_change=lambda: None)
+    watch = DatabaseLimitsWatchdog(
+        DatabaseConnector("p" * 64), lambda: [placement], on_change=lambda: None, transaction_seconds=600
+    )
 
     await watch.check_once()
     await watch.check_once()
@@ -245,6 +261,119 @@ async def test_an_owner_session_left_after_the_owner_was_closed_is_ended(plugin_
         await left_open.execute("SELECT 1")
     await left_open.close()
     assert placement.failures == []
+
+
+async def app_session_in_transaction(desired, password, *session_settings) -> psycopg.AsyncConnection:
+    """An app-role session that ran `session_settings`, then opened a transaction that wrote."""
+    session = await connect_as(desired.app_role, password, desired.database_name)
+    for setting in session_settings:
+        await session.execute(setting)
+    await session.set_autocommit(False)
+    await session.execute("SELECT pg_current_xact_id()")
+    return session
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize(
+    "session_settings",
+    [
+        pytest.param((), id="plugin_kept_its_session_timeouts"),
+        pytest.param(
+            ("SET idle_in_transaction_session_timeout = 0", "SET transaction_timeout = 0"),
+            id="plugin_turned_its_session_timeouts_off",
+        ),
+    ],
+)
+async def test_watchdog_ends_app_session_whose_writing_transaction_outlives_the_limit(
+    plugin_databases, log_lines, session_settings
+):
+    a_desired, b_desired = plugin_databases(), plugin_databases()
+    a_password, b_password = new_app_password(), new_app_password()
+    a_placement = await provisioned(a_desired, a_password, plugin="plugin-a")
+    b_placement = await provisioned(b_desired, b_password, plugin="plugin-b")
+    long_open = await app_session_in_transaction(a_desired, a_password, *session_settings)
+    long_open_pid = long_open.info.backend_pid
+    await asyncio.sleep(PAST_THE_LIMIT_SECONDS)
+    just_opened = await app_session_in_transaction(b_desired, b_password)
+    try:
+        await watchdog([a_placement, b_placement]).check_once()
+
+        with pytest.raises(psycopg.OperationalError):
+            await long_open.execute("SELECT 1")
+        await just_opened.execute("SELECT 1")
+        await just_opened.commit()
+    finally:
+        await long_open.close()
+        await just_opened.close()
+    ended = [line for line in log_lines if line.startswith("plugins.database.transaction_ended ")]
+    assert len(ended) == 1
+    assert ended[0].startswith(f"plugins.database.transaction_ended plugin=plugin-a pid={long_open_pid} seconds=")
+    assert a_placement.failures == [] and b_placement.failures == []
+
+
+VACUUM_TUPLES = re.compile(r"tuples: (\d+) removed, \d+ remain, (\d+) are dead but not yet removable")
+
+
+async def vacuum_items(owner: psycopg.AsyncConnection) -> tuple[int, int]:
+    """VACUUM (VERBOSE) `items`: how many dead rows it removed, and how many it had to keep."""
+    reports = []
+    owner.add_notice_handler(lambda diagnostic: reports.append(diagnostic.message_primary or ""))
+    await owner.execute("VACUUM (VERBOSE) items")
+    [match] = [found for report in reports if (found := VACUUM_TUPLES.search(report))]
+    return int(match.group(1)), int(match.group(2))
+
+
+async def wait_until_session_gone(desired, pid: int) -> None:
+    """Wait for an ended session to leave the server; its transaction no longer counts then."""
+    async with DatabaseConnector(admin_password()).admin_session(desired.server) as admin:
+        for _ in range(100):
+            cursor = await admin.execute("SELECT count(*) FROM pg_stat_activity WHERE pid = %s", (pid,))
+            if (await cursor.fetchone())[0] == 0:
+                return
+            await asyncio.sleep(0.1)
+    raise AssertionError(f"session {pid} is still on the server")
+
+
+@pytest.mark.postgres
+async def test_dead_rows_in_another_plugin_database_become_removable_once_the_long_transaction_ends(
+    plugin_databases,
+):
+    a_desired, b_desired = plugin_databases(), plugin_databases()
+    a_password, b_password = new_app_password(), new_app_password()
+    a_placement = await provisioned(a_desired, a_password, plugin="plugin-a")
+    b_placement = await provisioned(b_desired, b_password, plugin="plugin-b")
+    long_open = await app_session_in_transaction(a_desired, a_password)
+    reader = await connect_as(b_desired.app_role, b_password, b_desired.database_name)
+    try:
+        # Rows written and deleted after A's transaction began: newer than it.
+        async with owner_session(b_desired) as owner:
+            await owner.execute("CREATE TABLE items (id integer)")
+            await owner.execute("INSERT INTO items SELECT generate_series(1, 1000)")
+            await owner.execute("DELETE FROM items")
+        await asyncio.sleep(PAST_THE_LIMIT_SECONDS)
+        async with owner_session(b_desired) as owner:
+            # B's snapshot includes A's open transaction, so it holds the dead rows back.
+            await reader.set_autocommit(False)
+            await reader.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            await reader.execute("SELECT 1")
+            removed, kept = await vacuum_items(owner)
+        assert (removed, kept) == (0, 1000)
+        # Ended before the pass: B's reader is an app role too, and an old transaction of its own would be ended.
+        await reader.commit()
+
+        # Outside any owner session: the watchdog ends the owner's sessions as well.
+        await watchdog([a_placement, b_placement]).check_once()
+        await wait_until_session_gone(a_desired, long_open.info.backend_pid)
+
+        await reader.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        await reader.execute("SELECT 1")
+        async with owner_session(b_desired) as owner:
+            removed, kept = await vacuum_items(owner)
+        assert (removed, kept) == (1000, 0)
+        await reader.commit()
+    finally:
+        await long_open.close()
+        await reader.close()
 
 
 def _weather_database() -> PlacementDatabase:

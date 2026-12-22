@@ -119,7 +119,7 @@ def test_collection_is_deleted(editor_page: Page, user_client: ApiClient) -> Non
     page.get_by_text(collection_name, exact=True).first.click()
     page.get_by_test_id("collection-basics-menu-button").click()
     page.get_by_test_id("collection-basics-menu-delete").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
 
     expect(page.get_by_text(collection_name, exact=True)).to_have_count(0)
     user_client.get(f"/api/source-collections/{collection_id}/", expect=404)

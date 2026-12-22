@@ -115,8 +115,9 @@
         color: var(--gray-400) !important;
         background: transparent !important;
         border: none !important;
-        border-radius: 6px !important;
-        padding: 8px 12px !important;
+        height: var(--control-height-sm) !important;
+        border-radius: var(--radius-sm) !important;
+        padding: 0 12px !important;
         min-width: 0 !important;
         max-width: 100%;
         flex: 0 1 auto;

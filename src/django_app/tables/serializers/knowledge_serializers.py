@@ -557,17 +557,6 @@ class CopySourceCollectionSerializer(serializers.Serializer):
     new_collection_name = serializers.CharField(required=False)
 
 
-class RagInputSerializer(serializers.Serializer):
-    """
-    Input serializer for rag field in Agent create/update.
-    """
-
-    rag_type = serializers.ChoiceField(
-        choices=["naive", "graph"], help_text="Type of RAG implementation"
-    )
-    rag_id = serializers.IntegerField(min_value=1, help_text="ID of the RAG instance")
-
-
 class NestedSearchConfigSerializer(serializers.Serializer):
     """
     Nested search config serializer

@@ -1,6 +1,6 @@
 """Admission control at the door: refuse work the sandbox cannot finish in time.
 
-Four checks, all answered with `SandboxOverloadedError` (a 503 with `Retry-After`):
+Five checks, all answered with `SandboxOverloadedError` (a 503 with `Retry-After`):
 
 - A hard cap on executions in flight (reserved, queued or running), so a flood of
   submissions cannot grow memory without bound.
@@ -9,10 +9,21 @@ Four checks, all answered with `SandboxOverloadedError` (a 503 with `Retry-After
   hangs while building, could otherwise fill every slot with jobs that cannot run and
   lock every other organization out. A held job that is released to the queue joins the
   in-flight count from then on.
+- A cap on what one organization has accepted, keyed by the opaque scope the producer
+  sends: its executions reserved, held, queued or running. It bounds how much of the
+  global caps one organization can fill -- the held cap included, as a held job joins
+  the queue without being judged again. A submission without a scope is judged on the
+  global caps alone. It does not reserve run slots: the worker's slots are shared, so one
+  organization's long runs can occupy all of them unless the cap is set below the
+  worker's run floor.
 - A queue-wait prediction for jobs that would be queued now: when no worker slot is
   free, the expected wait is the jobs ahead divided by the recent drain rate, and a job
   that would wait longer than the queue timeout is refused up front rather than failed
-  later in the queue. With no drain rate yet (cold start) only the cap applies.
+  later in the queue. The queue serves organizations in turn, so the jobs ahead are the
+  running ones, the submitter's own organization's waiting ones and, from each other
+  organization, at most one more than that: one organization's backlog does not make
+  another's job look too slow to admit. With no drain rate yet (cold start) only the
+  caps apply.
 - A re-POST of an execution id whose first request is still being admitted: its outcome
   is not known yet, so the re-POST is told to come back rather than answered.
 
@@ -21,6 +32,7 @@ its reason and Retry-After.
 """
 
 import math
+from collections import Counter
 from typing import ClassVar, Literal
 
 from loguru import logger
@@ -53,7 +65,7 @@ MAX_RETRY_AFTER_SECONDS = 30
 # told to come back this soon: by then the first request has its outcome.
 SUBMISSION_IN_PROGRESS_RETRY_AFTER_SECONDS = 1
 
-type RefusalReason = Literal["cap", "prediction", "held_cap", "in_progress"]
+type RefusalReason = Literal["cap", "org_cap", "prediction", "held_cap", "in_progress"]
 
 
 class SandboxOverloadedError(BaseError):
@@ -82,12 +94,14 @@ class IntakeGate:
         *,
         max_accepted: int,
         max_held: int,
+        max_accepted_per_scope: int,
         queue_timeout: float,
     ) -> None:
         self._registry = registry
         self._worker_slots = worker_slots
         self._max_accepted = max_accepted
         self._max_held = max_held
+        self._max_accepted_per_scope = max_accepted_per_scope
         self._queue_timeout = queue_timeout
 
     def check_not_in_progress(self, execution_id: str) -> None:
@@ -115,37 +129,59 @@ class IntakeGate:
         if self._registry.active_count >= self._max_accepted:
             raise self._refuse("cap", DEFAULT_RETRY_AFTER_SECONDS)
 
-    def admit(self, execution_id: str, *, will_be_held: bool) -> None:
+    def admit(self, execution_id: str, *, scope: str | None, will_be_held: bool) -> None:
         """Decide whether a submission that already holds a reservation may proceed.
 
         Args:
             execution_id: The submission's own id; its reservation is not counted
-                against the in-flight cap it is being judged on.
+                against the caps it is being judged on.
+            scope: The organization the submission belongs to; None leaves it to the
+                global caps.
             will_be_held: Its venv is still building, so it waits outside the queue and
-                its queue wait cannot be predicted yet; only the held cap applies.
+                its queue wait cannot be predicted yet; the held cap applies instead of
+                the in-flight cap.
 
         Raises:
-            SandboxOverloadedError: The cap that applies to the job is reached, or the
-                job would wait in the queue longer than the queue timeout.
+            SandboxOverloadedError: The cap that applies to the job is reached (its
+                organization's share included), or the job would wait in the queue
+                longer than the queue timeout.
         """
         if will_be_held:
             if self._registry.held_count >= self._max_held:
                 raise self._refuse("held_cap", HELD_LIMIT_RETRY_AFTER_SECONDS)
+            self._check_scope_share(execution_id, scope)
             return
         if self._registry.active_count_excluding(execution_id) >= self._max_accepted:
             raise self._refuse("cap", DEFAULT_RETRY_AFTER_SECONDS)
+        self._check_scope_share(execution_id, scope)
         if self._worker_has_free_slot(execution_id):
             return
         drain_rate = self._registry.drain_rate()
         if drain_rate is None:
             return
-        predicted_wait = (self._registry.queued_count + 1) / drain_rate
+        predicted_wait = (self._jobs_ahead(scope) + 1) / drain_rate
         if predicted_wait <= self._queue_timeout:
             return
         retry_after = math.ceil(predicted_wait - self._queue_timeout)
         raise self._refuse(
             "prediction", min(max(retry_after, MIN_RETRY_AFTER_SECONDS), MAX_RETRY_AFTER_SECONDS)
         )
+
+    def _check_scope_share(self, execution_id: str, scope: str | None) -> None:
+        if scope is None:
+            return
+        accepted = self._registry.accepted_count_in_scope(scope, excluding=execution_id)
+        if accepted >= self._max_accepted_per_scope:
+            raise self._refuse("org_cap", DEFAULT_RETRY_AFTER_SECONDS)
+
+    def _jobs_ahead(self, scope: str | None) -> int:
+        # The queue serves one job per scope in turn (`ScopeFairJobQueue`). A new job of
+        # `scope` waits behind its own scope's waiting jobs and, from every other scope,
+        # at most one job more than that; the running jobs are counted whole, as before.
+        waiting: Counter[str | None] = self._registry.waiting_counts_by_scope()
+        own_waiting = waiting.pop(scope, 0)
+        others_ahead = sum(min(count, own_waiting + 1) for count in waiting.values())
+        return self._registry.assigned_count + own_waiting + others_ahead
 
     def _worker_has_free_slot(self, execution_id: str) -> bool:
         # Counted from the registry, which is current, rather than from a free count the

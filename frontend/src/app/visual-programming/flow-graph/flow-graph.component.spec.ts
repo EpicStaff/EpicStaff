@@ -30,6 +30,7 @@ import { GetGraphLightRequest, GraphDto } from '../../features/flows/models/grap
 import { PermissionRequirement, PermissionsService } from '../../services/auth/permissions.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { ToastService } from '../../services/notifications';
+import { provideLoadedExecutionTimeoutLimits } from '../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { AgentNodePanelComponent } from '../components/node-panels/agent-node-panel/agent-node-panel.component';
 import { NodePanelShellComponent } from '../components/node-panels/node-panel-shell/node-panel-shell.component';
 import { ScheduleTriggerNodePanelComponent } from '../components/node-panels/schedule-trigger-node-panel/schedule-trigger-node-panel.component';
@@ -46,9 +47,11 @@ import {
     ScheduleTriggerNodeModel,
     SubGraphNodeModel,
 } from '../core/models/node.model';
+import { FLOW_EDITOR_EXAMPLE, FlowEditorExample } from '../core/providers/flow-editor-example.token';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import { ClipboardService } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
+import { FlowIssuesService } from '../services/flow-issues.service';
 import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { SavedFlowStateService } from '../services/saved-flow-state.service';
 import { SidePanelService } from '../services/side-panel.service';
@@ -166,6 +169,7 @@ function mount(
         providers: [
             provideHttpClient(),
             provideHttpClientTesting(),
+            provideLoadedExecutionTimeoutLimits(),
             { provide: FLOW_EDITOR_PREVIEW, useValue: isPreview },
             {
                 provide: PermissionsService,
@@ -699,11 +703,13 @@ describe('FlowGraphComponent', () => {
 
         /**
          * The real canvas template with the real Foblex canvas and the real panel shell; the user's gestures
-         * arrive as the events Foblex and the child components emit into the template's bindings.
+         * arrive as the events Foblex and the child components emit into the template's bindings. An `example` is
+         * shown in preview mode, as the example page shows it.
          */
         function mountCanvas(
             flowActions: ActionCode[],
-            nodes: NodeModel[] = [noteNode(), scheduleTriggerNode()]
+            nodes: NodeModel[] = [noteNode(), scheduleTriggerNode()],
+            example: FlowEditorExample | null = null
         ): FlowGraphComponent {
             // jsdom has neither layout nor ResizeObserver; Foblex only needs the observer to exist.
             vi.stubGlobal(
@@ -721,7 +727,10 @@ describe('FlowGraphComponent', () => {
                 providers: [
                     provideHttpClient(),
                     provideHttpClientTesting(),
+                    provideLoadedExecutionTimeoutLimits(),
                     { provide: Dialog, useValue: { open: vi.fn(), openDialogs: [] } },
+                    { provide: FLOW_EDITOR_PREVIEW, useValue: example !== null },
+                    { provide: FLOW_EDITOR_EXAMPLE, useValue: example },
                     NodeAuthorshipStore,
                 ],
             });
@@ -1073,6 +1082,28 @@ describe('FlowGraphComponent', () => {
                 fixture.detectChanges();
 
                 expect(canvasState(component)).toEqual(before);
+            });
+        });
+
+        it.each<{ canvas: string; example: FlowEditorExample | null; shown: boolean }>([
+            { canvas: 'the live editor', example: null, shown: true },
+            {
+                canvas: 'an example',
+                example: {
+                    readOnlyMessage: '',
+                    agentNamesByNodeUuid: signal(new Map<string, string>()),
+                    highlightedNodeUuids: signal(new Set<string>()),
+                },
+                shown: false,
+            },
+        ])('with the issues panel left open by another flow, $canvas shows issues: $shown', ({ example, shown }) => {
+            mountCanvas(FLOW_ACTIONS_WITH_USE, undefined, example);
+            TestBed.inject(FlowIssuesService).isPanelOpen.set(true);
+            fixture.detectChanges();
+
+            expect({ button: !!child('.issues-btn'), panel: !!child('app-issues-panel') }).toEqual({
+                button: shown,
+                panel: shown,
             });
         });
 

@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { Overlay, OverlayModule, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import { NgClass, NgTemplateOutlet } from '@angular/common';
@@ -21,7 +21,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { deepEqual } from '@shared/utils';
+import { deepEqual, linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
@@ -130,7 +130,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     variant = input<SelectVariant>('default');
     /**
      * The list-page toolbar look, for both the trigger and the panel. `toolbar` makes the closed trigger hug-width and
-     * transparent, with the 10px radius and dim outline and the chevron in line 16px after the text; and it gives the
+     * transparent, with the dim outline and the chevron in line 16px after the text; and it gives the
      * open panel the bulk-select menu's frame (no height cap, the page background, the 8px radius, the elevated
      * shadow), its hover, and the picked option in the plain text colour. Its 40px row size applies only to the rows
      * of `variant="default"` at `mod="default"`: with `variant="boxed"` the panel takes the toolbar frame while its
@@ -246,6 +246,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     protected readonly hasVisibleItems = computed(() => this.groupedItems().some((group) => group.items.length > 0));
 
     protected readonly triggerId = `app-select-trigger-${nextSelectId++}`;
+    protected readonly dropdownId = inject(_IdGenerator).getId('app-select-dropdown-');
     protected readonly triggerLabelledBy = computed(() => {
         const labelId = this.ariaLabelledby();
         return labelId ? `${labelId} ${this.triggerId}` : null;
@@ -354,6 +355,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
             minWidth: triggerWidth,
             maxWidth: Math.max(triggerWidth, minWidth),
         });
+        linkOverlayToModalDialog(this.overlayRef, originElement);
 
         this.overlayRef
             .backdropClick()

@@ -117,7 +117,7 @@ describe('MarketKeyConfirmDialogComponent', () => {
         expect(key).toContain(ACME_NEW_KEY.fingerprint);
         expect(key).toContain(`Key id ${ACME_NEW_KEY.key_id}`);
         expect(text(element.querySelector('.confirm-key__public-key'))).toBe(ACME_NEW_KEY.public_key);
-        expect(text(element.querySelector('.dialog__body'))).toContain(
+        expect(text(element.querySelector('.dialog-shell__body'))).toContain(
             "Confirm only if the market's operator gave you this exact fingerprint through a channel other than the " +
                 'market. Once confirmed, EpicStaff accepts files and packages signed with this key from this market.'
         );
@@ -166,7 +166,7 @@ describe('MarketKeyConfirmDialogComponent', () => {
         render();
 
         element
-            .querySelector('.dialog')!
+            .querySelector('app-dialog-shell')!
             .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
         dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Enter' }));
         fixture.detectChanges();

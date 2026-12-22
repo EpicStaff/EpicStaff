@@ -25,6 +25,7 @@ import {
     AuthorshipDetailsDialogService,
     CheckboxComponent,
     ConfirmationDialogService,
+    dialogShellConfig,
     SelectDropdownComponent,
     SelectDropdownHeaderAction,
     SelectDropdownListItem,
@@ -81,7 +82,6 @@ import {
 } from '../../../../../../models/surface-card.model';
 import { categoryToPlace, SurfaceCategoryId } from '../../../../../../models/surface-category.model';
 import { StorageFileMeta, SurfaceCatalogsStore } from '../../../../../../services/surface-catalogs-store.service';
-import { DELETE_CONFIRM_DIALOG_WIDTH } from '../../../../../../utils/delete-confirmation.util';
 import {
     buildClearSurfaceBundleDialog,
     SurfaceBundleClearKind,
@@ -958,10 +958,10 @@ export class SurfaceCardComponent {
         const connection = this.connectionsOf(tool.id)[index];
         if (!connection) return;
         this.dialog
-            .open<SurfacePythonTool, ToolConnectionDialogData>(ToolConnectionDialogComponent, {
-                data: { tool, connection, readOnly: this.readOnly() },
-                autoFocus: false,
-            })
+            .open<SurfacePythonTool, ToolConnectionDialogData>(
+                ToolConnectionDialogComponent,
+                dialogShellConfig({ data: { tool, connection, readOnly: this.readOnly() }, autoFocus: false })
+            )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((edited) => {
                 if (edited) this.updateConnection(tool.id, index, edited);
@@ -1006,7 +1006,7 @@ export class SurfaceCardComponent {
     private confirmClearBundle(kind: SurfaceBundleClearKind, size: number, apply: () => void): void {
         if (this.readOnly() || size === 0) return;
         this.confirm
-            .confirm(buildClearSurfaceBundleDialog(kind, this.surface()?.name), { width: DELETE_CONFIRM_DIALOG_WIDTH })
+            .confirm(buildClearSurfaceBundleDialog(kind, this.surface()?.name))
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (result === true) apply();
@@ -1091,7 +1091,7 @@ export class SurfaceCardComponent {
                 });
         } else {
             this.dialog
-                .open<GetMcpToolRequest>(McpToolDialogComponent, { data: {}, autoFocus: false })
+                .open<GetMcpToolRequest>(McpToolDialogComponent, dialogShellConfig({ data: {}, autoFocus: false }))
                 .closed.pipe(take(1))
                 .subscribe((tool) => {
                     if (tool) this.addCreatedTool({ id: tool.id, name: tool.name, description: '', kind: 'mcp' });

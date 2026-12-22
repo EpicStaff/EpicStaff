@@ -254,17 +254,13 @@ export class LabelSidebarComponent implements OnInit {
             : `Are you sure you want to delete <strong>${escapeHtml(label.name)}</strong> label?`;
 
         this.confirmationDialog
-            .confirm(
-                {
-                    title: 'Delete labels',
-                    message,
-                    confirmText: 'Delete',
-                    type: 'danger',
-                    isShownBorder: true,
-                    caution,
-                },
-                { width: '500px' }
-            )
+            .confirm({
+                title: 'Delete labels',
+                message,
+                confirmText: 'Delete',
+                type: 'danger',
+                caution,
+            })
             .subscribe((result) => {
                 if (result === true) {
                     this.labelsStorage.deleteLabel(label.id).subscribe({

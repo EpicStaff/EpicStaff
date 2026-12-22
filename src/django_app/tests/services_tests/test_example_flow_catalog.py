@@ -137,9 +137,9 @@ def _drop_rag_type(export_data):
     node_of(export_data, "KnowledgeNode")["rag_type"] = None
 
 
-def _make_prompt_system_one(export_data):
+def _make_prompt_a_decision_model(export_data):
     [prompt] = node_of(export_data, "ClassificationDecisionTableNode")["prompt_configs"]
-    prompt.update(kind="system_one", llm_config=None, system_one_config=5)
+    prompt.update(kind="decision", llm_config=None, decision_config=5)
 
 
 def _add_refused_placeholder(export_data):
@@ -181,7 +181,7 @@ def test_a_valid_example_with_an_empty_tool_config_list_loads(tmp_path_factory):
         pytest.param(_link_knowledge_on_owned_surface, id="knowledge-on-owned-surface"),
         pytest.param(_link_knowledge_on_inline_surface, id="knowledge-on-inline-node-surface"),
         pytest.param(_drop_rag_type, id="knowledge-node-without-rag-type"),
-        pytest.param(_make_prompt_system_one, id="system-one-cdt-prompt"),
+        pytest.param(_make_prompt_a_decision_model, id="decision-model-cdt-prompt"),
         pytest.param(_add_refused_placeholder, id="refused-template-placeholder"),
         pytest.param(_repeat_node_uuid, id="duplicate-node-uuid"),
         pytest.param(_install_custom_library, id="venv-installs-a-custom-library"),

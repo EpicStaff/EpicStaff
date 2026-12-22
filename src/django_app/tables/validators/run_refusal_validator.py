@@ -8,7 +8,7 @@ the same table. The fields are the ones crew renders or walks:
   starting with `_`. An input map value (`map_variables_to_input`) is read up to its first
   `|`, the rest being a default, and an entry without a variable path (`''`, `'|null'`) is
   refused; an output path is read whole.
-- A classification table's pre/post and System One prompt input maps are read the same way,
+- A classification table's pre/post and decision model prompt input maps are read the same way,
   and crew also refuses a bracket that is neither a list index nor one variable path
   (`dynamic_key_path_refusal`). A dynamic key such as `messages[variables.index]` is a path
   too, and its segments follow the `_` rule.
@@ -25,7 +25,7 @@ matched by name, and a refused path is refused wherever it is stored.
   neither.
 
 Not checked here, because crew does not read them and the editor gives the author no way to
-clear them: the `prompt_text` of a System One prompt (crew receives it empty) and the
+clear them: the `prompt_text` of a decision model prompt (crew receives it empty) and the
 `input_map` of an LLM prompt. Key-value node entries are checked by `KeyValueEntriesValidator`.
 
 The template fields here are also listed in the `inventory_flow_templates` command
@@ -38,7 +38,7 @@ from typing import Any
 
 from rest_framework.exceptions import ValidationError
 from src.shared.flow_templates import PlaceholderKind, inspect_template
-from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND
+from src.shared.models.decision_models import DECISION_PROMPT_KIND
 from src.shared.state_path import (
     dynamic_key_path_refusal,
     split_state_path_segments,
@@ -203,12 +203,12 @@ def _flatten(detail: Mapping[str, Any], prefix: str = "") -> Iterator[tuple[str,
 
 def _row_fields(row: Any, fields: Mapping[str, RefusalCheck]) -> Mapping[str, RefusalCheck]:
     # A classification prompt is checked only on the field crew reads for its kind: an LLM
-    # prompt's `prompt_text`, a System One prompt's `input_map`. Text left in the other field
+    # prompt's `prompt_text`, a decision model prompt's `input_map`. Text left in the other field
     # never runs, and its author could not remove it. Only classification prompt rows carry a
     # `kind`. A row sent without one is checked as an LLM prompt; the editor and an export
     # always send it.
-    is_system_one = isinstance(row, Mapping) and row.get("kind") == SYSTEM_ONE_PROMPT_KIND
-    unread_field = "prompt_text" if is_system_one else "input_map"
+    is_decision = isinstance(row, Mapping) and row.get("kind") == DECISION_PROMPT_KIND
+    unread_field = "prompt_text" if is_decision else "input_map"
     return {field: check for field, check in fields.items() if field != unread_field}
 
 

@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { Overlay, OverlayModule, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import {
@@ -17,6 +17,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
+import { linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
@@ -82,6 +83,7 @@ export class RagSelectorComponent implements ControlValueAccessor {
 
     readonly value = signal<RagSelectorValue | null>(null);
     readonly open = signal(false);
+    protected readonly dropdownId = inject(_IdGenerator).getId('rag-selector-dropdown-');
     readonly disabled = signal(false);
 
     readonly selectedRag = computed<RagSelectorItem | null>(() => {
@@ -145,6 +147,7 @@ export class RagSelectorComponent implements ControlValueAccessor {
                 backdropClass: 'transparent-backdrop',
                 width: this.triggerBtn.nativeElement.offsetWidth,
             });
+            linkOverlayToModalDialog(this.overlayRef, this.triggerBtn.nativeElement);
 
             this.overlayRef
                 .backdropClick()

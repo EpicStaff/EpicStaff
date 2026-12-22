@@ -19,7 +19,6 @@ export function buildClearSurfaceBundleDialog(
             cautionTitle: 'Attention',
             caution:
                 'If you remove them now, any agent using this surface will <strong>lose access</strong> to these tools.',
-            isShownBorder: true,
         };
     }
 
@@ -33,7 +32,6 @@ export function buildClearSurfaceBundleDialog(
             cautionTitle: 'Attention',
             caution:
                 'If you remove them now, any agent using this surface will <strong>lose access</strong> to these collections.',
-            isShownBorder: true,
         };
     }
 
@@ -46,6 +44,5 @@ export function buildClearSurfaceBundleDialog(
         cautionTitle: 'Attention',
         caution:
             'If you remove them now, any agent using this surface will <strong>lose access</strong> to these files and folders.',
-        isShownBorder: true,
     };
 }

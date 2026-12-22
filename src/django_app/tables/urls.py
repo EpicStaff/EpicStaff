@@ -1,5 +1,6 @@
 from ai_models.views.default_config import DefaultModelsAPIView
 from ai_models.views.model_view_sets import (
+    DecisionConfigReadWriteViewSet,
     EmbeddingConfigReadWriteViewSet,
     EmbeddingModelReadWriteViewSet,
     LLMConfigReadWriteViewSet,
@@ -80,7 +81,6 @@ from tables.views.model_view_sets import (
     SecretViewSet,
     StartNodeModelViewSet,
     SubGraphNodeModelViewSet,
-    SystemOneConfigReadWriteViewSet,
     TaskNodeViewSet,
     TelegramTriggerNodeViewSet,
     ToolFilterPresetViewSet,
@@ -115,10 +115,9 @@ router = DefaultRouter()
 router.register(r"providers", ProviderReadWriteViewSet)
 router.register(r"llm-models", LLMModelReadWriteViewSet)
 router.register(r"llm-configs", LLMConfigReadWriteViewSet)
-router.register(r"system-one-configs", SystemOneConfigReadWriteViewSet)
+router.register(r"decision-configs", DecisionConfigReadWriteViewSet)
 router.register(r"embedding-models", EmbeddingModelReadWriteViewSet)
 router.register(r"embedding-configs", EmbeddingConfigReadWriteViewSet)
-# DEPRECATED: agents/crews/tasks routes are deprecated. Use agentnodes/tasknodes instead.
 router.register(r"python-code-tool", PythonCodeToolViewSet)
 router.register(r"python-code-result", PythonCodeResultReadViewSet, basename="python-code-result")
 router.register(r"source-collections", SourceCollectionViewSet, basename="sourcecollection")
@@ -130,7 +129,6 @@ collection_documents_viewset = CollectionDocumentsViewSet.as_view({"get": "list"
 router.register(r"graphs", GraphViewSet, basename="graphs")
 router.register(r"example-flows", ExampleFlowViewSet, basename="example-flows")
 router.register(r"example-flow-labels", ExampleFlowLabelViewSet, basename="example-flow-labels")
-# DEPRECATED: crewnodes route is deprecated. Use agentnodes/tasknodes instead.
 router.register(r"pythonnodes", PythonNodeViewSet)
 router.register(r"file-extractor-nodes", FileExtractorNodeViewSet)
 router.register(r"knowledge-nodes", KnowledgeNodeViewSet)

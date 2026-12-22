@@ -28,6 +28,7 @@ from es_plugins.network_limits import (
     installed_rules,
 )
 from es_plugins.uid_range import UidRange
+from src.shared.models.plugin_nodes import NODE_PORT_RANGE
 
 UIDS = UidRange(20000, 20009)
 
@@ -53,6 +54,17 @@ def test_the_ruleset_caps_the_plugin_uids_only_on_both_ports():
     assert ruleset.index("@new_connections {") < ruleset.index("@database_connections {")
     assert AGENT_UID not in UIDS
     assert "policy accept" in ruleset
+
+
+def test_the_ruleset_refuses_a_plugin_every_port_of_the_node_range_before_any_other_cap():
+    ruleset = connection_limits_ruleset(UIDS, 7)
+
+    plugin_ports_rule = (
+        "meta skuid 20000-20009 tcp dport 20001-20999 ct state new counter reject with tcp reset"
+    )
+    assert plugin_ports_rule in ruleset
+    # First, so a refused attempt uses up neither the plugin's new-connection budget nor a count.
+    assert ruleset.index(plugin_ports_rule) < ruleset.index("@new_connections {")
 
 
 def test_the_ruleset_replaces_the_table_in_one_go():
@@ -273,6 +285,90 @@ def test_the_kernel_holds_each_plugin_uid_to_its_caps_and_leaves_the_agent_alone
     }
 
 
+def _accept_all(listener: socket.socket) -> int:
+    """Accept and close what is queued on `listener`; return how many were queued."""
+    listener.setblocking(False)
+    accepted = 0
+    while True:
+        try:
+            connection, _ = listener.accept()
+        except BlockingIOError:
+            return accepted
+        connection.close()
+        accepted += 1
+
+
+def _listening_on(port: int) -> socket.socket:
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", port))
+    listener.listen(4096)
+    return listener
+
+
+def _plugin_ports_in_a_fresh_network_namespace() -> dict:
+    """Plugin A (UID 20001, port 20001) against plugin B's port (20002), both served on sockets
+    the agent holds, as the node serves them."""
+    _bring_up_loopback()
+    install_connection_limits(UIDS, 3)
+    plugin_a_port, plugin_b_port, outside_the_range = NODE_PORT_RANGE[0], NODE_PORT_RANGE[0] + 1, 8080
+    plugin_a_listener = _listening_on(plugin_a_port)
+    plugin_b_listener = _listening_on(plugin_b_port)
+    outside_listener = _listening_on(outside_the_range)
+
+    flood = _HeldConnections(20001, plugin_b_port, TCP_CONNECTIONS_PER_PLUGIN)
+    outcome = {"plugin_a_to_plugin_b": flood.opened}
+    flood.release()
+    time.sleep(0.2)
+    outcome["queued_on_plugin_b_from_plugin_a"] = _accept_all(plugin_b_listener)
+
+    own = _HeldConnections(20001, plugin_a_port, 5)
+    outcome["plugin_a_to_its_own_port"] = own.opened
+    own.release()
+    outcome["queued_on_plugin_a_from_itself"] = _accept_all(plugin_a_listener)
+
+    outside = _HeldConnections(20001, outside_the_range, 5)
+    outcome["plugin_a_outside_the_range"] = outside.opened
+    outside.release()
+    _accept_all(outside_listener)
+
+    # The agent's health checks reach plugin B's port.
+    agent = _HeldConnections(AGENT_UID, plugin_b_port, 5)
+    outcome["agent_to_plugin_b"] = agent.opened
+    agent.release()
+    return outcome
+
+
+@pytest.mark.root
+@pytest.mark.skipif(shutil.which("nft") is None, reason="needs nftables (nft)")
+def test_a_plugin_cannot_connect_to_any_plugin_port_while_the_agent_and_other_ports_still_can():
+    reader, writer = os.pipe()
+    child = os.fork()
+    if child == 0:
+        outcome: dict = {}
+        try:
+            os.unshare(os.CLONE_NEWNET)
+            outcome = _plugin_ports_in_a_fresh_network_namespace()
+        except BaseException as error:
+            outcome = {"error": f"{type(error).__name__}: {error}"}
+        finally:
+            os.write(writer, json.dumps(outcome).encode())
+            os._exit(0)
+    os.close(writer)
+    with os.fdopen(reader) as result:
+        outcome = json.loads(result.read())
+    os.waitpid(child, 0)
+
+    assert outcome == {
+        "plugin_a_to_plugin_b": 0,
+        # Nothing of plugin A's reached plugin B's listener, so none of it costs B's worker.
+        "queued_on_plugin_b_from_plugin_a": 0,
+        "plugin_a_to_its_own_port": 0,
+        "queued_on_plugin_a_from_itself": 0,
+        "plugin_a_outside_the_range": 5,
+        "agent_to_plugin_b": 5,
+    }
+
+
 def test_the_ruleset_caps_every_open_tcp_connection_of_a_plugin():
     assert (
         "meta skuid 20000-20009 meta l4proto tcp ct state new "
@@ -305,9 +401,28 @@ def _listed_rule(port, set_name, statement) -> dict:
     }
 
 
+def _listed_plugin_ports_rule() -> dict:
+    """The rule refusing the node's port range, as `nft -j list table` shows it."""
+    return {
+        "rule": {
+            "family": "inet",
+            "table": "es_plugins_limits",
+            "chain": "output",
+            "expr": [
+                {"match": {"op": "==", "left": {"meta": {"key": "skuid"}}, "right": {"range": [20000, 20009]}}},
+                {"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": {"range": [20001, 20999]}}},
+                {"match": {"op": "in", "left": {"ct": {"key": "state"}}, "right": "new"}},
+                {"counter": {"packets": 0, "bytes": 0}},
+                {"reject": {"type": "tcp reset"}},
+            ],
+        }
+    }
+
+
 def _listing(database_connections=7, *, drop=None) -> dict:
     rate = {"limit": {"rate": NEW_CONNECTIONS_PER_SECOND, "burst": NEW_CONNECTIONS_BURST, "per": "second", "inv": True}}
     rules = {
+        "plugin_ports": _listed_plugin_ports_rule(),
         "new_connections": _listed_rule(None, "new_connections", rate),
         "tcp_connections": _listed_rule(None, "tcp_connections", {"ct count": {"val": TCP_CONNECTIONS_PER_PLUGIN, "inv": True}}),
         "database_connections": _listed_rule(PLUGINS_DB_PORT, "database_connections", {"ct count": {"val": database_connections, "inv": True}}),
@@ -326,7 +441,7 @@ def test_the_listed_table_reads_as_exactly_the_caps_installed():
     assert installed_rules(_listing()) == expected_rules(UIDS, 7)
 
 
-@pytest.mark.parametrize("drop", ["new_connections", "tcp_connections", "database_connections", "proxy_connections"])
+@pytest.mark.parametrize("drop", ["plugin_ports", "new_connections", "tcp_connections", "database_connections", "proxy_connections"])
 def test_a_table_missing_a_cap_is_not_the_one_installed(drop):
     assert installed_rules(_listing(drop=drop)) != expected_rules(UIDS, 7)
 

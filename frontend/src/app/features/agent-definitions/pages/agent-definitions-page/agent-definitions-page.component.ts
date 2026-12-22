@@ -57,11 +57,7 @@ import {
 import { BranchTreeNode } from '../../models/tree-node.model';
 import { AgentSaveResult, AgentsPageStore } from '../../services/agents-page-store.service';
 import { SurfaceCatalogsStore } from '../../services/surface-catalogs-store.service';
-import {
-    buildDeleteAgentDialog,
-    buildDeleteSurfaceDialog,
-    DELETE_CONFIRM_DIALOG_WIDTH,
-} from '../../utils/delete-confirmation.util';
+import { buildDeleteAgentDialog, buildDeleteSurfaceDialog } from '../../utils/delete-confirmation.util';
 import { AgentDetailComponent, AgentSavePayload } from './components/agent-detail/agent-detail.component';
 import { AgentDocPreviewComponent } from './components/agent-doc-preview/agent-doc-preview.component';
 import { DetailCrumb, DetailHeaderComponent } from './components/detail-header/detail-header.component';
@@ -706,16 +702,12 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         const verb = agentCount + surfaceCount === 1 ? 'stays' : 'stay';
         const outcome = members ? `Its ${members} ${verb}, just without a group.` : 'The group is empty.';
         this.confirmationDialog
-            .confirm(
-                {
-                    title: 'Ungroup',
-                    message: `Remove the <strong>${escapeHtml(group.name)}</strong> group? ${outcome}`,
-                    confirmText: 'Ungroup',
-                    type: 'danger',
-                    isShownBorder: true,
-                },
-                { width: DELETE_CONFIRM_DIALOG_WIDTH }
-            )
+            .confirm({
+                title: 'Ungroup',
+                message: `Remove the <strong>${escapeHtml(group.name)}</strong> group? ${outcome}`,
+                confirmText: 'Ungroup',
+                type: 'danger',
+            })
             .subscribe((result) => {
                 if (result === true) this.store.deleteGroup(groupId);
             });
@@ -781,9 +773,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         const usage = { agents: 0, flows: 0, chats: 0 };
         const dialog = buildDeleteAgentDialog(usage, ownedSurfaceCount, this.recycleBinSettings.retentionDays());
 
-        return this.confirmationDialog
-            .confirm(dialog, { width: DELETE_CONFIRM_DIALOG_WIDTH })
-            .pipe(map((result) => result === true));
+        return this.confirmationDialog.confirm(dialog).pipe(map((result) => result === true));
     }
 
     private confirmDeleteSurface(surfaceId: number): Observable<boolean> {
@@ -809,9 +799,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
                     shared,
                     this.recycleBinSettings.retentionDays()
                 );
-                return this.confirmationDialog
-                    .confirm(dialog, { width: DELETE_CONFIRM_DIALOG_WIDTH })
-                    .pipe(map((result) => result === true));
+                return this.confirmationDialog.confirm(dialog).pipe(map((result) => result === true));
             }),
             finalize(() => this.surfaceDeletesInFlight.delete(surfaceId))
         );

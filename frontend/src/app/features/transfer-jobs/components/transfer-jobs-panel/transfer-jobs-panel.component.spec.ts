@@ -215,7 +215,7 @@ describe('TransferJobsPanelComponent', () => {
             '[data-test="transfer-jobs-clear-all"] button'
         )!;
         const dialogButton = (selector: string) =>
-            document.querySelector<HTMLButtonElement>(`.dialog-container ${selector}`)!;
+            document.querySelector<HTMLButtonElement>(`.dialog-container ${selector} button`)!;
 
         clearAllButton.click();
         fixture.detectChanges();
