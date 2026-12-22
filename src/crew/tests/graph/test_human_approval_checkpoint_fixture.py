@@ -86,4 +86,5 @@ async def test_a_checkpoint_from_langgraph_1_2_11_resumes_on_the_approved_route(
     assert variables["prepared"] == 8
     assert variables["paid"] == 70
     assert "told" not in variables
-    assert variables["approval"]["decision"] == "approved"
+    assert variables["approval"]["status"] == "answered"
+    assert variables["approval"]["boolean"] is True

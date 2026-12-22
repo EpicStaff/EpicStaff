@@ -38,7 +38,7 @@ class HumanApprovalNode(BaseNode):
     hands the checkpoint to Django. On resume LangGraph runs the node again and
     `interrupt()` returns the `Decision`, which becomes the node's output (see `_output`).
 
-    A node without approvers does not pause: it outputs a system decision with no answer
+    A node without approvers does not pause: it outputs status `skipped` with no answer
     and takes the Approved route, or the Answered route of a Choices or Text form.
     """
 
@@ -102,29 +102,44 @@ class HumanApprovalNode(BaseNode):
         logger.info("Human approval node {} has no approvers; not pausing", self.node_name)
         outcome = "approved" if self.node_data.response_type == "boolean" else "answered"
         self._set_next_node(state, outcome)
-        return self._output(
-            Decision(
-                decision=outcome,
-                decided_by=DecidedBy(kind="system"),
-                decided_by_display="System",
-                decided_at=datetime.now(UTC),
-            )
+        decision = Decision(
+            decision=outcome,
+            decided_by=DecidedBy(kind="system"),
+            decided_by_display="System",
+            decided_at=datetime.now(UTC),
         )
+        return self._output(decision, skipped=True)
 
-    def _output(self, decision: Decision) -> dict:
-        """Map the decision to the node's output, with no polymorphic `answer`.
+    def _output(self, decision: Decision, skipped: bool = False) -> dict:
+        """Map the decision to the node's output.
 
-        `boolean`, `choices` and `text` are always there; only the key of the node's form
-        holds the answer, so a timeout or a skip leaves all three None.
+        `status` is `answered` for any answer (approved, rejected or answered), `timeout`,
+        or `skipped` when the node had no approvers. `type` is the node's form. Only an
+        answer adds a value, under the key named like `type`. A Choices answer to a request
+        that offered "Other" also adds `other_option_selected`, taken from the decision: the
+        node may have been edited since the pause. Routing does not read this output.
         """
-        answers = {"boolean": None, "choices": None, "text": None}
-        answers[self.node_data.response_type] = decision.answer
+        response_type = self.node_data.response_type
+        if skipped:
+            status = "skipped"
+        elif decision.decision == "timeout":
+            status = "timeout"
+        else:
+            status = "answered"
         # Flow variables hold JSON values only; `decided_at` keeps its UTC offset form.
-        return {
-            **decision.model_dump(mode="json", exclude={"answer", "other_option_selected"}),
-            **answers,
+        output = {
+            "status": status,
+            "type": response_type,
+            "decided_by": decision.decided_by.model_dump(mode="json"),
+            "decided_by_display": decision.decided_by_display,
             "decided_at": decision.decided_at.isoformat(),
+            "comment": decision.comment,
         }
+        if status == "answered":
+            output[response_type] = decision.answer
+            if response_type == "choices" and decision.other_option_selected is not None:
+                output["other_option_selected"] = decision.other_option_selected
+        return output
 
     def _set_next_node(self, state: State, outcome: str) -> None:
         """Store the outcome's route as a runtime node name for the edge; None ends the flow."""

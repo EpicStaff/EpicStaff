@@ -43,19 +43,18 @@ DECISION_APPROVED = {
 }
 DECISION_REJECTED = {**DECISION_APPROVED, "decision": "rejected", "answer": False, "comment": None}
 
-# What the node writes to its output variable: the three answer keys are always there, and
-# only the one of the node's form holds a value.
+# What the node writes to its output variable: an approval and a rejection are both
+# "answered"; only the key named like the node's form holds the answer.
 OUTPUT_APPROVED = {
-    "decision": "approved",
+    "status": "answered",
+    "type": "boolean",
     "boolean": True,
-    "choices": None,
-    "text": None,
     "comment": "Looks fine",
     "decided_by": {"kind": "member", "user_id": 5},
     "decided_by_display": "Mia Member",
     "decided_at": "2026-12-11T09:00:00+00:00",
 }
-OUTPUT_REJECTED = {**OUTPUT_APPROVED, "decision": "rejected", "boolean": False, "comment": None}
+OUTPUT_REJECTED = {**OUTPUT_APPROVED, "boolean": False, "comment": None}
 
 
 def _python_node(name: str, code: str, output: str, input_map: dict | None = None) -> dict:
@@ -356,23 +355,32 @@ async def test_the_outcome_picks_the_route_and_an_empty_route_ends_the_session(
         assert expected_variable in variables
 
 
-def _answered(answer) -> dict:
+def _answered(answer, other_option_selected: bool | None = None) -> dict:
     """The decision Django sends when a member answers a Choices or Text form with `answer`."""
-    return {**DECISION_APPROVED, "decision": "answered", "answer": answer, "comment": None}
-
-
-def _answered_output(choices: list[str] | None = None, text: str | None = None) -> dict:
     return {
-        **OUTPUT_APPROVED,
+        **DECISION_APPROVED,
         "decision": "answered",
-        "boolean": None,
-        "choices": choices,
-        "text": text,
+        "answer": answer,
+        "other_option_selected": other_option_selected,
         "comment": None,
     }
 
 
-def _choices_flow(answered: str | None, allow_multiple: bool = True) -> dict:
+def _answered_output(answer_keys: dict) -> dict:
+    """The output of an answered Choices or Text form: `answer_keys` holds `type` and the answer."""
+    return {
+        "status": "answered",
+        **answer_keys,
+        "comment": None,
+        "decided_by": {"kind": "member", "user_id": 5},
+        "decided_by_display": "Mia Member",
+        "decided_at": "2026-12-11T09:00:00+00:00",
+    }
+
+
+def _choices_flow(
+    answered: str | None, allow_multiple: bool = True, allow_other: bool = False
+) -> dict:
     """Prepare -> Refund approval (Choices) -> Answered: `answered`."""
     flow = _refund_flow()
     flow["human_approval_node_list"] = [
@@ -381,6 +389,7 @@ def _choices_flow(answered: str | None, allow_multiple: bool = True) -> dict:
             "response_type": "choices",
             "choices": ["Refund in full", "Partial refund", "Store credit"],
             "allow_multiple_choices": allow_multiple,
+            "allow_other_answer": allow_other,
             "answered_next_node": answered,
         }
     ]
@@ -398,10 +407,13 @@ def _text_flow(answered: str | None) -> dict:
 @pytest.mark.parametrize(
     ("flow", "decision", "expected_output", "expected_paid"),
     [
+        # Without an Other option the output has no `other_option_selected` key.
         pytest.param(
             _choices_flow("Pay out"),
             _answered(["Refund in full", "Store credit"]),
-            _answered_output(choices=["Refund in full", "Store credit"]),
+            _answered_output(
+                {"type": "choices", "choices": ["Refund in full", "Store credit"]}
+            ),
             70,
             id="several-choices-run-the-answered-route",
         ),
@@ -409,14 +421,36 @@ def _text_flow(answered: str | None) -> dict:
         pytest.param(
             _choices_flow(None, allow_multiple=False),
             _answered(["Partial refund"]),
-            _answered_output(choices=["Partial refund"]),
+            _answered_output({"type": "choices", "choices": ["Partial refund"]}),
             None,
             id="one-choice-empty-answered-route-ends-the-flow",
         ),
         pytest.param(
+            _choices_flow("Pay out", allow_other=True),
+            _answered(["Ship a replacement"], other_option_selected=True),
+            _answered_output(
+                {
+                    "type": "choices",
+                    "choices": ["Ship a replacement"],
+                    "other_option_selected": True,
+                }
+            ),
+            70,
+            id="other-answer-is-flagged-true",
+        ),
+        pytest.param(
+            _choices_flow("Pay out", allow_other=True),
+            _answered(["Store credit"], other_option_selected=False),
+            _answered_output(
+                {"type": "choices", "choices": ["Store credit"], "other_option_selected": False}
+            ),
+            70,
+            id="listed-choice-on-a-node-with-other-is-flagged-false",
+        ),
+        pytest.param(
             _text_flow("Pay out"),
             _answered("Refund it today"),
-            _answered_output(text="Refund it today"),
+            _answered_output({"type": "text", "text": "Refund it today"}),
             70,
             id="text-runs-the-answered-route",
         ),
@@ -437,6 +471,47 @@ async def test_an_answer_follows_the_answered_route_with_the_answer_in_the_outpu
     assert "told" not in variables
 
 
+# Resume builds the node from the live flow, which may be edited while the session waits;
+# the Other flag must follow what the approver was offered, which the decision carries.
+@pytest.mark.parametrize(
+    ("paused_flow", "resumed_flow", "decision", "expected_output"),
+    [
+        pytest.param(
+            _choices_flow("Pay out", allow_other=True),
+            _choices_flow("Pay out", allow_other=False),
+            _answered(["Ship a replacement"], other_option_selected=True),
+            _answered_output(
+                {
+                    "type": "choices",
+                    "choices": ["Ship a replacement"],
+                    "other_option_selected": True,
+                }
+            ),
+            id="other-turned-off-after-the-pause-keeps-the-flag",
+        ),
+        pytest.param(
+            _choices_flow("Pay out", allow_other=False),
+            _choices_flow("Pay out", allow_other=True),
+            _answered(["Store credit"], other_option_selected=None),
+            _answered_output({"type": "choices", "choices": ["Store credit"]}),
+            id="other-turned-on-after-the-pause-adds-no-flag",
+        ),
+    ],
+)
+async def test_the_other_flag_follows_the_decision_when_the_node_changed_during_the_pause(
+    make_service, redis_service, paused_flow, resumed_flow, decision, expected_output
+):
+    posted = await _paused(make_service, redis_service, paused_flow)
+    redis_service.aupdate_session_status.reset_mock()
+
+    await _run(
+        await make_service(Django()), _session(resumed_flow, resume=_resume(posted, decision))
+    )
+
+    assert _statuses(redis_service)[-1]["status"] == "end"
+    assert _final_variables(redis_service)["approval"] == expected_output
+
+
 def _without_approvers(flow: dict) -> dict:
     """`flow` with its Human approval node marked as having no active approver."""
     (human_node,) = flow["human_approval_node_list"]
@@ -444,22 +519,29 @@ def _without_approvers(flow: dict) -> dict:
 
 
 @pytest.mark.parametrize(
-    ("flow", "expected_decision", "expected_paid"),
+    ("flow", "expected_type", "expected_paid"),
     [
-        pytest.param(_refund_flow(), "approved", 70, id="boolean-takes-the-approved-route"),
+        pytest.param(_refund_flow(), "boolean", 70, id="boolean-takes-the-approved-route"),
         pytest.param(
-            _refund_flow(approved=None), "approved", None, id="boolean-empty-approved-route-ends"
+            _refund_flow(approved=None), "boolean", None, id="boolean-empty-approved-route-ends"
         ),
         pytest.param(
-            _choices_flow("Pay out"), "answered", 70, id="choices-takes-the-answered-route"
+            _choices_flow("Pay out"), "choices", 70, id="choices-takes-the-answered-route"
         ),
-        pytest.param(_choices_flow(None), "answered", None, id="choices-empty-answered-route-ends"),
-        pytest.param(_text_flow("Pay out"), "answered", 70, id="text-takes-the-answered-route"),
-        pytest.param(_text_flow(None), "answered", None, id="text-empty-answered-route-ends"),
+        pytest.param(_choices_flow(None), "choices", None, id="choices-empty-answered-route-ends"),
+        # Nobody picked anything, so there is no Other flag either.
+        pytest.param(
+            _choices_flow("Pay out", allow_other=True),
+            "choices",
+            70,
+            id="choices-with-other-has-no-flag",
+        ),
+        pytest.param(_text_flow("Pay out"), "text", 70, id="text-takes-the-answered-route"),
+        pytest.param(_text_flow(None), "text", None, id="text-empty-answered-route-ends"),
     ],
 )
 async def test_a_node_without_approvers_runs_past_without_pausing(
-    make_service, redis_service, flow, expected_decision, expected_paid
+    make_service, redis_service, flow, expected_type, expected_paid
 ):
     django = Django()
 
@@ -469,12 +551,10 @@ async def test_a_node_without_approvers_runs_past_without_pausing(
     assert "approval_requested" not in _types(_messages(redis_service))
     assert _statuses(redis_service)[-1]["status"] == "end"
     variables = _final_variables(redis_service)
-    # Nobody answered, so no answer key holds a value; the system made the decision.
+    # Nobody answered, so there is no answer key; the system skipped the node.
     assert variables["approval"] == {
-        "decision": expected_decision,
-        "boolean": None,
-        "choices": None,
-        "text": None,
+        "status": "skipped",
+        "type": expected_type,
         "comment": None,
         "decided_by": {"kind": "system", "user_id": None},
         "decided_by_display": "System",
@@ -528,38 +608,59 @@ DECISION_TIMEOUT = {
     "decided_by_display": "Timeout",
     "decided_at": "2026-12-11T10:00:00+00:00",
 }
-OUTPUT_TIMEOUT = {
-    "decision": "timeout",
-    "boolean": None,
-    "choices": None,
-    "text": None,
-    "comment": None,
-    "decided_by": {"kind": "system", "user_id": None},
-    "decided_by_display": "Timeout",
-    "decided_at": "2026-12-11T10:00:00+00:00",
-}
 
 
-def _timeout_flow(timeout: str | None) -> dict:
-    """Prepare -> Refund approval (Boolean, timeout on) -> Timeout: `timeout`."""
-    flow = _refund_flow()
+def _timeout_output(response_type: str) -> dict:
+    return {
+        "status": "timeout",
+        "type": response_type,
+        "comment": None,
+        "decided_by": {"kind": "system", "user_id": None},
+        "decided_by_display": "Timeout",
+        "decided_at": "2026-12-11T10:00:00+00:00",
+    }
+
+
+def _timeout_flow(timeout: str | None, flow: dict | None = None) -> dict:
+    """`flow` (Boolean refunds by default) with timeout on -> Timeout: `timeout`."""
+    flow = flow or _refund_flow()
+    (human_node,) = flow["human_approval_node_list"]
     flow["human_approval_node_list"] = [
-        {**_human_node("Pay out", None), "timeout_enabled": True, "timeout_next_node": timeout}
+        {**human_node, "timeout_enabled": True, "timeout_next_node": timeout}
     ]
     return flow
 
 
 @pytest.mark.parametrize(
-    ("timeout", "expected_told"),
+    ("flow", "expected_output", "expected_told"),
     [
-        pytest.param("Tell the customer", "sorry", id="timeout-runs-its-route"),
-        pytest.param(None, None, id="empty-timeout-route-ends-the-flow"),
+        # A timeout on a Boolean form is not a rejection: there is no `boolean` key at all.
+        pytest.param(
+            _timeout_flow("Tell the customer"),
+            _timeout_output("boolean"),
+            "sorry",
+            id="timeout-runs-its-route",
+        ),
+        pytest.param(
+            _timeout_flow(None), _timeout_output("boolean"), None, id="empty-timeout-route-ends"
+        ),
+        pytest.param(
+            _timeout_flow("Tell the customer", _choices_flow("Pay out", allow_other=True)),
+            _timeout_output("choices"),
+            "sorry",
+            id="choices-with-other-has-no-value-and-no-flag",
+        ),
+        pytest.param(
+            _timeout_flow("Tell the customer", _text_flow("Pay out")),
+            _timeout_output("text"),
+            "sorry",
+            id="text-has-no-value",
+        ),
     ],
 )
 async def test_a_timeout_follows_the_timeout_route(
-    make_service, redis_service, timeout, expected_told
+    make_service, redis_service, flow, expected_output, expected_told
 ):
-    flow = _timeout_flow(timeout)
     posted = await _paused(make_service, redis_service, flow)
     redis_service.aupdate_session_status.reset_mock()
 
@@ -569,8 +670,7 @@ async def test_a_timeout_follows_the_timeout_route(
 
     assert _statuses(redis_service)[-1]["status"] == "end"
     variables = _final_variables(redis_service)
-    # A timeout on a Boolean form is not a rejection: `boolean` stays null, not false.
-    assert variables["approval"] == OUTPUT_TIMEOUT
+    assert variables["approval"] == expected_output
     assert variables.get("told") == expected_told
     assert "paid" not in variables
 
