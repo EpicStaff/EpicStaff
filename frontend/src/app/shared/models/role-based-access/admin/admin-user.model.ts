@@ -14,6 +14,7 @@ export interface AdminCreateUserResponse {
     display_name: string;
     is_superadmin: boolean;
     is_active: boolean;
+    last_login: string | null;
     memberships: FullMembership[];
     created_at: string;
     updated_at: string;
