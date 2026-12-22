@@ -1,3 +1,4 @@
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { KeyValuePipe, NgClass } from '@angular/common';
 import {
     ChangeDetectionStrategy,
@@ -40,6 +41,7 @@ import { DocumentStatusFilter, TableDocument } from './configuration-table.inter
     templateUrl: './configuration-table.component.html',
     styleUrls: ['./configuration-table.component.scss'],
     imports: [
+        CdkScrollable,
         SelectComponent,
         AppSvgIconComponent,
         ButtonComponent,

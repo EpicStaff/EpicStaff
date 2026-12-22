@@ -8,13 +8,14 @@ org-scoped field class, DRF would happily attach any org's secret.
 import pytest
 from rest_framework.test import APIClient
 
-from tables.models import McpTool, Secret
+from tables.models import Secret
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from tables.models.graph_models import Graph, TelegramTriggerNode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.services.secrets import secret_service
 from tests.error_envelope import details_by_attr
+from tools.models import McpTool
 
 
 @pytest.fixture

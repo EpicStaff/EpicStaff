@@ -1,8 +1,8 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, viewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, DialogShellComponent } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 
 import { GetToolUsage, InlineUsageItem } from '../../models/tool-config.model';
@@ -16,13 +16,12 @@ type UsageSectionKey = 'agent' | 'shared' | 'inline';
 
 @Component({
     selector: 'app-tool-usage-dialog',
-    imports: [AppSvgIconComponent, MatTooltipModule, TooltipOnOverflowDirective],
+    imports: [AppSvgIconComponent, DialogShellComponent, MatTooltipModule, TooltipOnOverflowDirective],
     templateUrl: './tool-usage-dialog.component.html',
     styleUrls: ['./tool-usage-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ToolUsageDialogComponent {
-    private readonly dialogRef = inject<DialogRef<void>>(DialogRef);
     private readonly router = inject(Router);
     private readonly data = inject<ToolUsageDialogData>(DIALOG_DATA);
 
@@ -40,10 +39,6 @@ export class ToolUsageDialogComponent {
     private readonly inlineSection = viewChild<ElementRef<HTMLElement>>('inlineSection');
 
     public readonly hasAny = computed(() => this.totalCount > 0);
-
-    public close(): void {
-        this.dialogRef.close();
-    }
 
     public scrollToSection(target: UsageSectionKey): void {
         const el =

@@ -27,6 +27,7 @@ from src.shared.models import (
 )
 from src.shared.retention import DataType
 from tables.constants.variables_constants import DOMAIN_VARIABLES_KEY
+from tables.enums import SessionWarningType
 from tables.exceptions import (
     GraphEntryPointException,
     SubflowEntryPointException,
@@ -562,6 +563,12 @@ class SessionManagerService(metaclass=SingletonMeta):
                 logger.error("Session {} callback enqueue failed: {}", session.pk, exc)
         logger.info("Session data published in Redis for session ID: {}.", session.pk)
 
+        run_warnings = list(run_warnings)
+        default_failure = prepared.storage_accounts.default_failure
+        if default_failure:
+            run_warnings.append(
+                f"{SessionWarningType.AGENT_TOOLS_WITHOUT_STORAGE.value} {default_failure}"
+            )
         self._save_warnings(
             session=session,
             graph=graph,

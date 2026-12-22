@@ -1,4 +1,7 @@
-<app-dialog-shell dialogTitle="Upload plugin">
+<app-dialog-shell
+    dialogTitle="Upload plugin"
+    [closeOnBackdrop]="false"
+>
     <app-file-uploader
         [accept]="acceptedExtension"
         [multiple]="false"

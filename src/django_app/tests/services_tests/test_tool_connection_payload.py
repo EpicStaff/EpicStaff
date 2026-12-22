@@ -12,10 +12,11 @@ from agents.models import AgentDefaultSurface, AgentDefinition, Surface, Surface
 from rbac.models import Organization
 from src.shared.models import CombinedSurfacePythonToolData
 from tables.models.graph_models import Graph, TaskNode
-from tables.models.python_models import PythonCode, PythonCodeTool, PythonCodeToolConfig
+from tables.models.python_models import PythonCode
 from tables.services.converter_service import ConverterService
 from realtime.services.realtime_surface_service import RealtimeSurfaceService
 from tables.services.task_node_payload_service import TaskNodePayloadService
+from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 
 def _variable(name, required, default_value):

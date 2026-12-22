@@ -3086,7 +3086,6 @@ export class ClassificationDecisionTableGridComponent implements OnDestroy {
             CdtGroupDialogComponent,
             dialogShellConfig({
                 data: { mode: 'create' } satisfies CdtGroupDialogData,
-                disableClose: true,
                 backdropClass: 'cdt-group-dialog-backdrop',
             })
         );
@@ -3132,7 +3131,6 @@ export class ClassificationDecisionTableGridComponent implements OnDestroy {
                     name: section?.name ?? '',
                     color: getCdtSectionColor(section),
                 } satisfies CdtGroupDialogData,
-                disableClose: true,
                 backdropClass: 'cdt-group-dialog-backdrop',
             })
         );

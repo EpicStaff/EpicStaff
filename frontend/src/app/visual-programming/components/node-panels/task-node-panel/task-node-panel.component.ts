@@ -22,6 +22,7 @@ import {
     CustomInputComponent,
     HelpTooltipComponent,
     JsonEditorComponent,
+    largeDialogShellConfig,
     MultiSelectComponent,
     SelectDropdownComponent,
     SelectDropdownListItem,
@@ -444,19 +445,18 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (combined) => {
-                    this.dialog.open<void, SurfaceSummaryDialogData>(SurfaceSummaryDialogComponent, {
-                        width: 'calc(100vw - 2rem)',
-                        height: 'calc(100vh - 2rem)',
-                        maxWidth: '100vw',
-                        panelClass: 'surface-summary-dialog-panel',
-                        injector: this.injector,
-                        data: {
-                            combined,
-                            placeLabel: this.node().data.name || 'Surface Summary',
-                            hideInstructions: true,
-                            hideDescriptions: true,
-                        },
-                    });
+                    this.dialog.open<void, SurfaceSummaryDialogData>(
+                        SurfaceSummaryDialogComponent,
+                        largeDialogShellConfig({
+                            injector: this.injector,
+                            data: {
+                                combined,
+                                placeLabel: this.node().data.name || 'Surface Summary',
+                                hideInstructions: true,
+                                hideDescriptions: true,
+                            },
+                        })
+                    );
                 },
                 error: () => {
                     // Backend endpoint may not exist yet — fail quietly.

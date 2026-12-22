@@ -2,9 +2,9 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { ModelPolicyProvider, OrganizationModelPolicy } from '../../models/model-policy.model';
 import { AllowedModelsViewDialogComponent } from './allowed-models-view-dialog.component';
 
@@ -54,11 +54,11 @@ describe('AllowedModelsViewDialogComponent', () => {
     let fixture: ComponentFixture<AllowedModelsViewDialogComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: { close: Mock };
+    let dialogRef: FakeDialogRef;
 
     /** Opens the dialog for Acme; its policy request is left open. */
     function create(): void {
-        dialogRef = { close: vi.fn() };
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [AllowedModelsViewDialogComponent],
             providers: [

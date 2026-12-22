@@ -7,12 +7,16 @@ export type TransferJobStatus = 'queued' | 'running' | 'completed' | 'failed';
 /** What a job does: writes an export archive or reads one in. */
 export type TransferJobKind = 'export' | 'import';
 
-/** What a job exports or imports; `FlowNodes` is a selection of nodes exported from the flow editor. */
+/**
+ * What a job exports or imports; `Tools` is Python and MCP tools together, `FlowNodes` is a selection of nodes exported
+ * from the flow editor.
+ */
 export type TransferJobMainEntity =
     | 'Flow'
     | 'SourceCollection'
     | 'PythonCodeTool'
     | 'MCPTool'
+    | 'Tools'
     | 'AuditFilterPreset'
     | 'Session'
     | 'ClassificationDecisionTableNode'
@@ -107,6 +111,7 @@ export const TRANSFER_JOB_ENTITY_LABELS: Record<TransferJobMainEntity, string> =
     SourceCollection: 'Knowledge collections',
     PythonCodeTool: 'Custom tools',
     MCPTool: 'MCP tools',
+    Tools: 'Tools',
     AuditFilterPreset: 'Audit presets',
     Session: 'Sessions',
     ClassificationDecisionTableNode: 'Classification decision table',

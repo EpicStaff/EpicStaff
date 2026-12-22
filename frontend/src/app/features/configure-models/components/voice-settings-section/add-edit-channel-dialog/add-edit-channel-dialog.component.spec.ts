@@ -5,6 +5,7 @@ import { CreateTwilioChannelRequest, RealtimeChannel, TwilioChannel } from '@sha
 import { RealtimeChannelService, SecretsApiService, TwilioPhoneNumber } from '@shared/services';
 import { NEVER, Observable, of, Subject, throwError } from 'rxjs';
 
+import { createFakeDialogRef } from '../../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { AgentDefinitionsApiService } from '../../../../agent-definitions/services/agent-definitions-api.service';
 import { AddEditChannelDialogComponent } from './add-edit-channel-dialog.component';
 
@@ -118,7 +119,7 @@ function render(
         providers: [
             {
                 provide: DialogRef,
-                useValue: { keydownEvents: new Subject<KeyboardEvent>(), close: vi.fn() } as unknown as DialogRef,
+                useValue: createFakeDialogRef() as unknown as DialogRef,
             },
             {
                 provide: DIALOG_DATA,

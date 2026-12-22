@@ -2,6 +2,7 @@
     icon="alert-circle"
     [dialogTitle]="title"
     [closeDisabled]="isRestoring()"
+    [closeOnBackdrop]="false"
 >
     <p class="restore__question text-body">{{ question }}</p>
     <p class="restore__facts text-body-small">

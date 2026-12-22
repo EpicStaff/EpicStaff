@@ -1,0 +1,126 @@
+// The label popover's look (Figma: label filter and label picker): a card with a search header, underline tabs, a
+// scrolling list of bordered rows and a footer. Shared by the popover shell, the label tree list and the explorer
+// filter's option rows.
+
+@mixin card {
+    display: flex;
+    flex-direction: column;
+    width: 430px;
+    max-width: calc(100vw - 16px);
+    min-height: 0;
+    max-height: min(620px, calc(100vh - 16px));
+    background: var(--color-sidenav-background);
+    border: 1px solid var(--color-input-border);
+    border-radius: 10px;
+    box-shadow:
+        0 6px 10px var(--black-alpha-15),
+        0 2px 3px var(--black-alpha-30);
+}
+
+// The accent dot that marks an active filter: on the filter button and on each tab with a selection.
+@mixin active-dot {
+    flex-shrink: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background-color: var(--accent-color);
+}
+
+// A square icon button: filled (the accent) or outlined (accent border and icon).
+@mixin square-button($size: 40px) {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: $size;
+    height: $size;
+    padding: 0;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+@mixin filled-button($size: 40px) {
+    @include square-button($size);
+    background: var(--accent-color);
+    border: 1px solid var(--accent-color);
+    color: var(--white);
+
+    &:is(:hover, :focus-visible) {
+        background: var(--accent-color-hover);
+        border-color: var(--accent-color-hover);
+    }
+}
+
+@mixin outline-button($size: 40px) {
+    @include square-button($size);
+    background: transparent;
+    border: 1px solid var(--accent-color);
+    color: var(--accent-color);
+
+    &:is(:hover, :focus-visible) {
+        background: var(--color-ghost-btn-hover);
+    }
+}
+
+@mixin text-input {
+    flex: 1;
+    min-width: 0;
+    height: 40px;
+    padding: 0 8px;
+    background: var(--color-input-background);
+    border: 1px solid var(--color-input-border);
+    border-radius: 4px;
+    outline: none;
+    color: var(--color-text-primary);
+    font-size: var(--text-body-size);
+    font-weight: var(--text-body-weight);
+    line-height: var(--text-body-line-height);
+
+    &:focus {
+        border-color: var(--accent-color);
+    }
+
+    &::placeholder {
+        color: var(--color-text-secondary);
+    }
+}
+
+// One bordered list row: chevron, checkbox, name and actions.
+@mixin row {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 8px 0 12px;
+    background: var(--color-input-background);
+    border: 1px solid var(--fog-alpha-16);
+    border-radius: 4px;
+    color: var(--color-text-primary);
+    font-size: var(--text-body-size);
+    font-weight: var(--text-body-weight);
+    line-height: var(--text-body-line-height);
+
+    &:is(:hover, :focus-within) {
+        border-color: var(--accent-color);
+    }
+}
+
+// The part of a row a click ticks: checkbox and name.
+@mixin row-main {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 38px;
+    cursor: pointer;
+}
+
+@mixin row-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

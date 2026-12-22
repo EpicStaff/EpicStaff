@@ -1,410 +1,409 @@
-<div
-    class="import-result-dialog"
+<app-dialog-shell
     data-test="import-result-dialog"
+    dialogTitle="Imported Items"
+    size="large"
+    bodyLayout="fill"
 >
-    <!-- Header -->
-    <div class="dialog-header">
-        <div class="header-left">
-            <h2 class="dialog-title">Imported Items</h2>
-            <div
-                class="viewing-status"
-                [ngClass]="{
-                    'viewing-all-created': allCreated(),
-                    'viewing-all-reused': allReused(),
-                    'viewing-mixed': !allCreated() && !allReused(),
-                }"
-            >
-                @if (allCreated()) {
-                    <app-icon
-                        icon="ui/created-imported-item"
-                        size="1rem"
-                        class="created"
-                    ></app-icon>
-                    All items were newly created
-                } @else if (allReused()) {
-                    <app-icon
-                        icon="ui/reused-imported-item"
-                        size="1rem"
-                        class="reused"
-                    ></app-icon>
-                    All items already existed and were reused
-                } @else {
-                    <span class="viewing-dot"></span>
-                    Import completed successfully
-                }
-            </div>
-        </div>
-        <button
-            class="close-btn"
-            data-test="import-result-close-button"
-            type="button"
-            aria-label="Close"
-            (click)="closeDialog()"
-            matTooltip="Close"
-            matTooltipPosition="above"
-        >
+    <div
+        dialogTitleEnd
+        class="viewing-status"
+        [ngClass]="{
+            'viewing-all-created': allCreated(),
+            'viewing-all-reused': allReused(),
+            'viewing-mixed': !allCreated() && !allReused(),
+        }"
+    >
+        @if (allCreated()) {
             <app-icon
-                icon="ui/close"
-                size="1.5rem"
-            />
-        </button>
+                icon="ui/created-imported-item"
+                size="1rem"
+                class="created"
+            ></app-icon>
+            All items were newly created
+        } @else if (allReused()) {
+            <app-icon
+                icon="ui/reused-imported-item"
+                size="1rem"
+                class="reused"
+            ></app-icon>
+            All items already existed and were reused
+        } @else {
+            <span class="viewing-dot"></span>
+            Import completed successfully
+        }
     </div>
 
     <!-- Content -->
-    <div class="dialog-content">
-        <!-- What the import changed or dropped on the way, as the server words it -->
-        @if (importResult.warnings?.length) {
-            <div class="import-warnings">
-                @for (warning of importResult.warnings; track $index) {
-                    <app-warning-note>{{ warning }}</app-warning-note>
-                }
-            </div>
-        }
-
-        <!-- Import Summary Section -->
-        <div class="summary-section">
-            <div class="summary-block">
-                <h3 class="summary-title">
-                    Import Summary
-                    <span class="summary-count">
-                        {{ totalItemsCount() }}
-                    </span>
-                </h3>
-                @if (skippedSummary(); as skipped) {
-                    <p
-                        class="skipped-note text-body-small"
-                        data-test="import-result-skipped"
-                    >
-                        Not imported (voice is off on this server): {{ skipped }}
-                    </p>
-                }
-                @if (unsupportedSummary(); as unsupported) {
-                    <p
-                        class="skipped-note text-body-small"
-                        data-test="import-result-unsupported"
-                    >
-                        Not imported (no longer supported): {{ unsupported }}
-                    </p>
-                }
-                <div class="viewing-totals">
-                    <div class="viewing-total-item">
-                        <app-icon
-                            icon="ui/created-imported-item"
-                            size="1rem"
-                            class="created"
-                        ></app-icon>
-                        <span class="viewing-count created-count">{{ totalCreatedCount() }}</span>
-                        <span class="viewing-label">Created</span>
-                    </div>
-                    <div class="viewing-total-item">
-                        <app-icon
-                            icon="ui/reused-imported-item"
-                            size="1rem"
-                            class="reused"
-                        ></app-icon>
-                        <span class="viewing-count reused-count">{{ totalReusedCount() }}</span>
-                        <span class="viewing-label">Reused</span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="summary-slider">
-                @if (canScrollLeft()) {
-                    <button
-                        type="button"
-                        class="slider-nav-btn slider-nav-btn--left"
-                        (click)="scrollSummary(-1)"
-                        aria-label="Scroll left"
-                        matTooltip="Scroll left"
-                        matTooltipPosition="above"
-                    >
-                        <app-icon
-                            icon="ui/chevron-up"
-                            size="1rem"
-                            class="scroll-btn-icon"
-                        ></app-icon>
-                    </button>
-                }
-
-                <div
-                    class="summary-list"
-                    #summaryList
-                    (scroll)="onSummaryScroll()"
-                >
-                    @for (entityType of entityTypes(); track entityType) {
-                        @if (getEntityTypeCount(entityType) > 0) {
-                            <button
-                                type="button"
-                                class="summary-item"
-                                (click)="scrollToEntityGroup(entityType)"
-                            >
-                                @if (isInlineSvgIcon(entityType)) {
-                                    <span
-                                        class="item-icon"
-                                        [innerHTML]="getInlineSvgIcon(entityType)"
-                                        [style.color]="getIconColorForEntityType(entityType)"
-                                    ></span>
-                                } @else {
-                                    <app-icon
-                                        [icon]="getIconForEntityType(entityType)"
-                                        size="1.25rem"
-                                        [style.color]="getIconColorForEntityType(entityType)"
-                                    ></app-icon>
-                                }
-                                <span class="summary-label">
-                                    <span class="summary-count">
-                                        {{ getEntityTypeCount(entityType) }}
-                                    </span>
-                                    {{ getEntityTypeLabel(entityType) }}
-                                </span>
-                            </button>
-                        }
+    <div class="import-result-dialog">
+        <!-- cdkScrollable: tooltips opened from a row follow the list when it scrolls. -->
+        <div
+            class="dialog-content"
+            cdkScrollable
+        >
+            <!-- What the import changed or dropped on the way, as the server words it -->
+            @if (importResult.warnings?.length) {
+                <div class="import-warnings">
+                    @for (warning of importResult.warnings; track $index) {
+                        <app-warning-note>{{ warning }}</app-warning-note>
                     }
                 </div>
+            }
 
-                @if (canScrollRight()) {
-                    <button
-                        type="button"
-                        class="slider-nav-btn slider-nav-btn--right"
-                        (click)="scrollSummary(1)"
-                        aria-label="Scroll right"
-                        matTooltip="Scroll right"
-                        matTooltipPosition="above"
-                    >
-                        <app-icon
-                            icon="ui/chevron-down"
-                            size="1rem"
-                            class="scroll-btn-icon"
-                        ></app-icon>
-                    </button>
-                }
-            </div>
-        </div>
-
-        <!-- Entity Lists Section -->
-        <div
-            class="entity-lists-section"
-            #entityListsSection
-        >
-            @for (entityType of entityTypes(); track entityType) {
-                @let result = getEntityTypeResult(entityType);
-                @if (result!.total !== 0) {
-                    <div
-                        class="entity-group"
-                        #entityGroup
-                        [class.highlighted]="highlightedGroup() === entityType"
-                    >
-                        <!-- Entity Type Header -->
-                        <h4 class="entity-type-title">
-                            <button
-                                type="button"
-                                class="entity-type-toggle"
-                                [attr.aria-expanded]="!isGroupCollapsed(entityType)"
-                                (click)="toggleGroup(entityType)"
-                            >
-                                <app-icon
-                                    icon="ui/chevron-down"
-                                    size="0.85rem"
-                                    class="collapse-icon"
-                                    [class.collapsed]="isGroupCollapsed(entityType)"
-                                ></app-icon>
-                                @if (isInlineSvgIcon(entityType)) {
-                                    <span
-                                        class="item-icon"
-                                        [innerHTML]="getInlineSvgIcon(entityType)"
-                                        [style.color]="getIconColorForEntityType(entityType)"
-                                    ></span>
-                                } @else {
-                                    <app-icon
-                                        [icon]="getIconForEntityType(entityType)"
-                                        size="1.25rem"
-                                        [style.color]="getIconColorForEntityType(entityType)"
-                                    ></app-icon>
-                                }
-                                {{ getEntityTypeLabel(entityType) }}
-                                <span class="summary-count">{{ result!.total }}</span>
-                            </button>
-                        </h4>
-
-                        <!-- Entity Items List -->
-                        <div
-                            class="entity-items grid-collapsible"
-                            [class.expanded]="!isGroupCollapsed(entityType)"
+            <!-- Import Summary Section -->
+            <div class="summary-section">
+                <div class="summary-block">
+                    <h3 class="summary-title">
+                        Import Summary
+                        <span class="summary-count">
+                            {{ totalItemsCount() }}
+                        </span>
+                    </h3>
+                    @if (skippedSummary(); as skipped) {
+                        <p
+                            class="skipped-note text-body-small"
+                            data-test="import-result-skipped"
                         >
-                            <div class="grid-collapsible__inner">
-                                <!-- Created Items -->
-                                @if (result!.created.items.length > 0) {
-                                    <div class="entity-subgroup">
-                                        <div class="entity-items-list">
-                                            @for (item of result!.created.items; track item.id) {
-                                                <div class="entity-item-wrapper">
-                                                    <div
-                                                        class="entity-item"
-                                                        [class.expandable]="hasExpandableFields(entityType, item)"
-                                                        [attr.tabindex]="
-                                                            hasExpandableFields(entityType, item) ? 0 : null
-                                                        "
-                                                        [attr.role]="
-                                                            hasExpandableFields(entityType, item) ? 'button' : null
-                                                        "
-                                                        [attr.aria-expanded]="
-                                                            hasExpandableFields(entityType, item)
-                                                                ? isItemExpanded(entityType, 'created', item.id)
-                                                                : null
-                                                        "
-                                                        (keydown)="onItemKeydown($event, entityType, 'created', item)"
-                                                        [class.expanded]="
-                                                            isItemExpanded(entityType, 'created', item.id)
-                                                        "
-                                                        (click)="
-                                                            hasExpandableFields(entityType, item) &&
-                                                                toggleItem(entityType, 'created', item.id)
-                                                        "
-                                                    >
-                                                        @if (hasExpandableFields(entityType, item)) {
-                                                            <app-icon
-                                                                icon="ui/chevron-down"
-                                                                size="0.7rem"
-                                                                class="item-collapse-icon"
-                                                                [class.collapsed]="
-                                                                    !isItemExpanded(entityType, 'created', item.id)
-                                                                "
-                                                            ></app-icon>
-                                                        }
-                                                        <span class="item-name">{{ item.name }}</span>
-                                                        <span
-                                                            class="status-badge"
-                                                            [ngClass]="getStatusClass('created')"
-                                                        >
-                                                            <app-icon
-                                                                icon="ui/created-imported-item"
-                                                                size="1.2rem"
-                                                                class="created"
-                                                            ></app-icon>
-                                                            Created
-                                                        </span>
-                                                        @if (isNavigable(entityType)) {
-                                                            <button
-                                                                type="button"
-                                                                class="navigate-button"
-                                                                (click)="
-                                                                    navigateToEntity(entityType, item.id);
-                                                                    $event.stopPropagation()
-                                                                "
-                                                                [attr.aria-label]="'View ' + item.name"
-                                                                matTooltip="Open"
-                                                                matTooltipPosition="above"
-                                                            >
-                                                                <app-icon
-                                                                    icon="ui/arrow-right"
-                                                                    size="1rem"
-                                                                    class="navigate-arrow"
-                                                                ></app-icon>
-                                                            </button>
-                                                        }
-                                                    </div>
-                                                    @if (hasExpandableFields(entityType, item)) {
+                            Not imported (voice is off on this server): {{ skipped }}
+                        </p>
+                    }
+                    @if (unsupportedSummary(); as unsupported) {
+                        <p
+                            class="skipped-note text-body-small"
+                            data-test="import-result-unsupported"
+                        >
+                            Not imported (no longer supported): {{ unsupported }}
+                        </p>
+                    }
+                    <div class="viewing-totals">
+                        <div class="viewing-total-item">
+                            <app-icon
+                                icon="ui/created-imported-item"
+                                size="1rem"
+                                class="created"
+                            ></app-icon>
+                            <span class="viewing-count created-count">{{ totalCreatedCount() }}</span>
+                            <span class="viewing-label">Created</span>
+                        </div>
+                        <div class="viewing-total-item">
+                            <app-icon
+                                icon="ui/reused-imported-item"
+                                size="1rem"
+                                class="reused"
+                            ></app-icon>
+                            <span class="viewing-count reused-count">{{ totalReusedCount() }}</span>
+                            <span class="viewing-label">Reused</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="summary-slider">
+                    @if (canScrollLeft()) {
+                        <button
+                            type="button"
+                            class="slider-nav-btn slider-nav-btn--left"
+                            (click)="scrollSummary(-1)"
+                            aria-label="Scroll left"
+                            matTooltip="Scroll left"
+                            matTooltipPosition="above"
+                        >
+                            <app-icon
+                                icon="ui/chevron-up"
+                                size="1rem"
+                                class="scroll-btn-icon"
+                            ></app-icon>
+                        </button>
+                    }
+
+                    <div
+                        class="summary-list"
+                        #summaryList
+                        (scroll)="onSummaryScroll()"
+                    >
+                        @for (entityType of entityTypes(); track entityType) {
+                            @if (getEntityTypeCount(entityType) > 0) {
+                                <button
+                                    type="button"
+                                    class="summary-item"
+                                    (click)="scrollToEntityGroup(entityType)"
+                                >
+                                    @if (isInlineSvgIcon(entityType)) {
+                                        <span
+                                            class="item-icon"
+                                            [innerHTML]="getInlineSvgIcon(entityType)"
+                                            [style.color]="getIconColorForEntityType(entityType)"
+                                        ></span>
+                                    } @else {
+                                        <app-icon
+                                            [icon]="getIconForEntityType(entityType)"
+                                            size="1.25rem"
+                                            [style.color]="getIconColorForEntityType(entityType)"
+                                        ></app-icon>
+                                    }
+                                    <span class="summary-label">
+                                        <span class="summary-count">
+                                            {{ getEntityTypeCount(entityType) }}
+                                        </span>
+                                        {{ getEntityTypeLabel(entityType) }}
+                                    </span>
+                                </button>
+                            }
+                        }
+                    </div>
+
+                    @if (canScrollRight()) {
+                        <button
+                            type="button"
+                            class="slider-nav-btn slider-nav-btn--right"
+                            (click)="scrollSummary(1)"
+                            aria-label="Scroll right"
+                            matTooltip="Scroll right"
+                            matTooltipPosition="above"
+                        >
+                            <app-icon
+                                icon="ui/chevron-down"
+                                size="1rem"
+                                class="scroll-btn-icon"
+                            ></app-icon>
+                        </button>
+                    }
+                </div>
+            </div>
+
+            <!-- Entity Lists Section -->
+            <div
+                class="entity-lists-section"
+                #entityListsSection
+            >
+                @for (entityType of entityTypes(); track entityType) {
+                    @let result = getEntityTypeResult(entityType);
+                    @if (result!.total !== 0) {
+                        <div
+                            class="entity-group"
+                            #entityGroup
+                            [class.highlighted]="highlightedGroup() === entityType"
+                        >
+                            <!-- Entity Type Header -->
+                            <h4 class="entity-type-title">
+                                <button
+                                    type="button"
+                                    class="entity-type-toggle"
+                                    [attr.aria-expanded]="!isGroupCollapsed(entityType)"
+                                    (click)="toggleGroup(entityType)"
+                                >
+                                    <app-icon
+                                        icon="ui/chevron-down"
+                                        size="0.85rem"
+                                        class="collapse-icon"
+                                        [class.collapsed]="isGroupCollapsed(entityType)"
+                                    ></app-icon>
+                                    @if (isInlineSvgIcon(entityType)) {
+                                        <span
+                                            class="item-icon"
+                                            [innerHTML]="getInlineSvgIcon(entityType)"
+                                            [style.color]="getIconColorForEntityType(entityType)"
+                                        ></span>
+                                    } @else {
+                                        <app-icon
+                                            [icon]="getIconForEntityType(entityType)"
+                                            size="1.25rem"
+                                            [style.color]="getIconColorForEntityType(entityType)"
+                                        ></app-icon>
+                                    }
+                                    {{ getEntityTypeLabel(entityType) }}
+                                    <span class="summary-count">{{ result!.total }}</span>
+                                </button>
+                            </h4>
+
+                            <!-- Entity Items List -->
+                            <div
+                                class="entity-items grid-collapsible"
+                                [class.expanded]="!isGroupCollapsed(entityType)"
+                            >
+                                <div class="grid-collapsible__inner">
+                                    <!-- Created Items -->
+                                    @if (result!.created.items.length > 0) {
+                                        <div class="entity-subgroup">
+                                            <div class="entity-items-list">
+                                                @for (item of result!.created.items; track item.id) {
+                                                    <div class="entity-item-wrapper">
                                                         <div
-                                                            class="item-details grid-collapsible"
+                                                            class="entity-item"
+                                                            [class.expandable]="hasExpandableFields(entityType, item)"
+                                                            [attr.tabindex]="
+                                                                hasExpandableFields(entityType, item) ? 0 : null
+                                                            "
+                                                            [attr.role]="
+                                                                hasExpandableFields(entityType, item) ? 'button' : null
+                                                            "
+                                                            [attr.aria-expanded]="
+                                                                hasExpandableFields(entityType, item)
+                                                                    ? isItemExpanded(entityType, 'created', item.id)
+                                                                    : null
+                                                            "
+                                                            (keydown)="
+                                                                onItemKeydown($event, entityType, 'created', item)
+                                                            "
                                                             [class.expanded]="
                                                                 isItemExpanded(entityType, 'created', item.id)
                                                             "
+                                                            (click)="
+                                                                hasExpandableFields(entityType, item) &&
+                                                                    toggleItem(entityType, 'created', item.id)
+                                                            "
                                                         >
-                                                            <div class="item-details-grid">
-                                                                @for (
-                                                                    entry of getEntityFields(entityType, item);
-                                                                    track entry.label
-                                                                ) {
-                                                                    <div class="detail-key">{{ entry.label }}</div>
-                                                                    <div class="detail-value">{{ entry.value }}</div>
-                                                                }
-                                                            </div>
+                                                            @if (hasExpandableFields(entityType, item)) {
+                                                                <app-icon
+                                                                    icon="ui/chevron-down"
+                                                                    size="0.7rem"
+                                                                    class="item-collapse-icon"
+                                                                    [class.collapsed]="
+                                                                        !isItemExpanded(entityType, 'created', item.id)
+                                                                    "
+                                                                ></app-icon>
+                                                            }
+                                                            <span class="item-name">{{ item.name }}</span>
+                                                            <span
+                                                                class="status-badge"
+                                                                [ngClass]="getStatusClass('created')"
+                                                            >
+                                                                <app-icon
+                                                                    icon="ui/created-imported-item"
+                                                                    size="1.2rem"
+                                                                    class="created"
+                                                                ></app-icon>
+                                                                Created
+                                                            </span>
+                                                            @if (isNavigable(entityType)) {
+                                                                <button
+                                                                    type="button"
+                                                                    class="navigate-button"
+                                                                    (click)="
+                                                                        navigateToEntity(entityType, item.id);
+                                                                        $event.stopPropagation()
+                                                                    "
+                                                                    [attr.aria-label]="'View ' + item.name"
+                                                                    matTooltip="Open"
+                                                                    matTooltipPosition="above"
+                                                                >
+                                                                    <app-icon
+                                                                        icon="ui/arrow-right"
+                                                                        size="1rem"
+                                                                        class="navigate-arrow"
+                                                                    ></app-icon>
+                                                                </button>
+                                                            }
                                                         </div>
-                                                    }
-                                                </div>
-                                            }
-                                        </div>
-                                    </div>
-                                }
-
-                                <!-- Reused Items -->
-                                @if (result!.reused.items.length > 0) {
-                                    <div class="entity-subgroup">
-                                        <div class="entity-items-list">
-                                            @for (item of result!.reused.items; track item.id) {
-                                                <div class="entity-item-wrapper">
-                                                    <div
-                                                        class="entity-item"
-                                                        [class.expandable]="hasExpandableFields(entityType, item)"
-                                                        [attr.tabindex]="
-                                                            hasExpandableFields(entityType, item) ? 0 : null
-                                                        "
-                                                        [attr.role]="
-                                                            hasExpandableFields(entityType, item) ? 'button' : null
-                                                        "
-                                                        [attr.aria-expanded]="
-                                                            hasExpandableFields(entityType, item)
-                                                                ? isItemExpanded(entityType, 'reused', item.id)
-                                                                : null
-                                                        "
-                                                        (keydown)="onItemKeydown($event, entityType, 'reused', item)"
-                                                        [class.expanded]="isItemExpanded(entityType, 'reused', item.id)"
-                                                        (click)="
-                                                            hasExpandableFields(entityType, item) &&
-                                                                toggleItem(entityType, 'reused', item.id)
-                                                        "
-                                                    >
                                                         @if (hasExpandableFields(entityType, item)) {
-                                                            <app-icon
-                                                                icon="ui/chevron-down"
-                                                                size="0.7rem"
-                                                                class="item-collapse-icon"
-                                                                [class.collapsed]="
-                                                                    !isItemExpanded(entityType, 'reused', item.id)
+                                                            <div
+                                                                class="item-details grid-collapsible"
+                                                                [class.expanded]="
+                                                                    isItemExpanded(entityType, 'created', item.id)
                                                                 "
-                                                            ></app-icon>
+                                                            >
+                                                                <div class="item-details-grid">
+                                                                    @for (
+                                                                        entry of getEntityFields(entityType, item);
+                                                                        track entry.label
+                                                                    ) {
+                                                                        <div class="detail-key">{{ entry.label }}</div>
+                                                                        <div class="detail-value">
+                                                                            {{ entry.value }}
+                                                                        </div>
+                                                                    }
+                                                                </div>
+                                                            </div>
                                                         }
-                                                        <span class="item-name">{{ item.name }}</span>
-                                                        <span
-                                                            class="status-badge"
-                                                            [ngClass]="getStatusClass('reused')"
-                                                        >
-                                                            <app-icon
-                                                                icon="ui/reused-imported-item"
-                                                                size="1.2rem"
-                                                                class="reused"
-                                                            ></app-icon>
-                                                            Reused
-                                                        </span>
                                                     </div>
-                                                    @if (hasExpandableFields(entityType, item)) {
+                                                }
+                                            </div>
+                                        </div>
+                                    }
+
+                                    <!-- Reused Items -->
+                                    @if (result!.reused.items.length > 0) {
+                                        <div class="entity-subgroup">
+                                            <div class="entity-items-list">
+                                                @for (item of result!.reused.items; track item.id) {
+                                                    <div class="entity-item-wrapper">
                                                         <div
-                                                            class="item-details grid-collapsible"
+                                                            class="entity-item"
+                                                            [class.expandable]="hasExpandableFields(entityType, item)"
+                                                            [attr.tabindex]="
+                                                                hasExpandableFields(entityType, item) ? 0 : null
+                                                            "
+                                                            [attr.role]="
+                                                                hasExpandableFields(entityType, item) ? 'button' : null
+                                                            "
+                                                            [attr.aria-expanded]="
+                                                                hasExpandableFields(entityType, item)
+                                                                    ? isItemExpanded(entityType, 'reused', item.id)
+                                                                    : null
+                                                            "
+                                                            (keydown)="
+                                                                onItemKeydown($event, entityType, 'reused', item)
+                                                            "
                                                             [class.expanded]="
                                                                 isItemExpanded(entityType, 'reused', item.id)
                                                             "
+                                                            (click)="
+                                                                hasExpandableFields(entityType, item) &&
+                                                                    toggleItem(entityType, 'reused', item.id)
+                                                            "
                                                         >
-                                                            <div class="item-details-grid">
-                                                                @for (
-                                                                    entry of getEntityFields(entityType, item);
-                                                                    track entry.label
-                                                                ) {
-                                                                    <div class="detail-key">{{ entry.label }}</div>
-                                                                    <div class="detail-value">{{ entry.value }}</div>
-                                                                }
-                                                            </div>
+                                                            @if (hasExpandableFields(entityType, item)) {
+                                                                <app-icon
+                                                                    icon="ui/chevron-down"
+                                                                    size="0.7rem"
+                                                                    class="item-collapse-icon"
+                                                                    [class.collapsed]="
+                                                                        !isItemExpanded(entityType, 'reused', item.id)
+                                                                    "
+                                                                ></app-icon>
+                                                            }
+                                                            <span class="item-name">{{ item.name }}</span>
+                                                            <span
+                                                                class="status-badge"
+                                                                [ngClass]="getStatusClass('reused')"
+                                                            >
+                                                                <app-icon
+                                                                    icon="ui/reused-imported-item"
+                                                                    size="1.2rem"
+                                                                    class="reused"
+                                                                ></app-icon>
+                                                                Reused
+                                                            </span>
                                                         </div>
-                                                    }
-                                                </div>
-                                            }
+                                                        @if (hasExpandableFields(entityType, item)) {
+                                                            <div
+                                                                class="item-details grid-collapsible"
+                                                                [class.expanded]="
+                                                                    isItemExpanded(entityType, 'reused', item.id)
+                                                                "
+                                                            >
+                                                                <div class="item-details-grid">
+                                                                    @for (
+                                                                        entry of getEntityFields(entityType, item);
+                                                                        track entry.label
+                                                                    ) {
+                                                                        <div class="detail-key">{{ entry.label }}</div>
+                                                                        <div class="detail-value">
+                                                                            {{ entry.value }}
+                                                                        </div>
+                                                                    }
+                                                                </div>
+                                                            </div>
+                                                        }
+                                                    </div>
+                                                }
+                                            </div>
                                         </div>
-                                    </div>
-                                }
+                                    }
+                                </div>
                             </div>
                         </div>
-                    </div>
+                    }
                 }
-            }
+            </div>
         </div>
     </div>
-</div>
+</app-dialog-shell>

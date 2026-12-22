@@ -47,7 +47,6 @@ export interface PythonCodeToolReviewItem {
     description: string | null;
     python_code: ReviewPythonCode;
     variables: unknown[];
-    use_storage: boolean;
 }
 
 export interface McpToolReviewItem {

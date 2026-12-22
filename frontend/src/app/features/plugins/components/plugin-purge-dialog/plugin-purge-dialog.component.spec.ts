@@ -1,8 +1,9 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { of, Subject, throwError } from 'rxjs';
+import { of, throwError } from 'rxjs';
 
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { PluginDetail, PluginGrant } from '../../models/plugin-admin.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
@@ -62,7 +63,7 @@ describe('PluginPurgeDialogComponent', () => {
                     return of(DELETING_PLUGIN);
                 }),
             };
-            const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+            const dialogRef = createFakeDialogRef();
             TestBed.configureTestingModule({
                 imports: [PluginPurgeDialogComponent],
                 providers: [
@@ -123,7 +124,7 @@ describe('PluginPurgeDialogComponent', () => {
                 getPluginPurgePreview: vi.fn(() => of(buildPluginPurgePreview())),
                 purgePlugin: vi.fn(() => of(DELETING_PLUGIN)),
             };
-            const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+            const dialogRef = createFakeDialogRef();
             TestBed.configureTestingModule({
                 imports: [PluginPurgeDialogComponent],
                 providers: [

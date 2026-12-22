@@ -8,6 +8,7 @@ from django.db import models
 from django.utils import timezone
 from rbac.models.org_scoped import OrgScopedModel
 
+from tables.import_export.constants import TOOLS_MAIN_ENTITY
 from tables.import_export.enums import EntityType
 from tables.models.base_models import TimestampMixin
 
@@ -15,11 +16,11 @@ from tables.models.base_models import TimestampMixin
 class TransferJob(OrgScopedModel, TimestampMixin):
     """One export or import, run in the background.
 
-    Every export is a job that produces a `.zip`: flows, knowledge collections,
-    tools, MCP tools, audit filter presets, sessions, a classification decision
-    table node, agents, or nodes picked in the flow editor (`MainEntity.FLOW_NODES`).
-    Imports run as jobs only for flows and knowledge collections; the others
-    import synchronously.
+    Every export is a job that produces a `.zip`: flows, knowledge collections, tools, MCP
+    tools, both kinds of tools together (`MainEntity.TOOLS`), audit filter presets,
+    sessions, a classification decision table node, agents, or nodes picked in the flow
+    editor (`MainEntity.FLOW_NODES`). Imports run as jobs only for flows and knowledge
+    collections; the others import synchronously.
 
     Only its creator, in its organization, may see it. Its archive lives in the
     storage bucket under `system/transfers/<id>/` until `expires_at`, when the
@@ -51,6 +52,8 @@ class TransferJob(OrgScopedModel, TimestampMixin):
         CUSTOM_LIBRARY = EntityType.CUSTOM_LIBRARY.value
         # Nodes exported from the flow editor (a partial export of one flow).
         FLOW_NODES = "FlowNodes"
+        # Tools of several types picked together.
+        TOOLS = TOOLS_MAIN_ENTITY
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     # The API key the job was started with (beside `created_by`), so the user actions

@@ -1,6 +1,7 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { largeDialogShellConfig } from '@shared/components';
 
 import { DashboardRunType } from '../../models/dashboard-filters.model';
 import { DashboardFlowStats } from '../../models/dashboard-stats.model';
@@ -29,11 +30,11 @@ export class FlowDurationCardComponent {
     protected readonly scale = computed(() => durationScale(this.flows()));
 
     protected openAll(): void {
-        this.dialog.open<void, FlowDurationDialogData>(FlowDurationDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            maxWidth: '100vw',
-            data: { range: this.range(), runType: this.runType() },
-        });
+        this.dialog.open<void, FlowDurationDialogData>(
+            FlowDurationDialogComponent,
+            largeDialogShellConfig({
+                data: { range: this.range(), runType: this.runType() },
+            })
+        );
     }
 }

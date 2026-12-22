@@ -1,6 +1,7 @@
 <app-dialog-shell
     [dialogTitle]="title"
     [closeDisabled]="isSubmitting()"
+    [closeOnBackdrop]="false"
     (appEnterSubmit)="confirm()"
     [appEnterSubmitDisabled]="isSubmitting()"
 >

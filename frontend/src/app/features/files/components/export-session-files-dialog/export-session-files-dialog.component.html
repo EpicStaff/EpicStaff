@@ -1,40 +1,30 @@
-<div class="files-dialog">
-    <div class="files-dialog__header">
-        <h2 class="files-dialog__title">Export Files from Session</h2>
-        <div class="files-dialog__header-actions">
-            <button
-                type="button"
-                class="files-dialog__icon-btn files-dialog__icon-btn--cancel"
-                aria-label="Cancel"
-                matTooltip="Cancel"
-                (click)="onCancel()"
-            >
-                <app-svg-icon
-                    icon="x-fill"
-                    size="16px"
-                ></app-svg-icon>
-            </button>
-            <button
-                type="button"
-                class="files-dialog__icon-btn files-dialog__icon-btn--confirm"
-                aria-label="Download files"
-                matTooltip="Download files"
-                [disabled]="isDownloading() || allFilePaths().length === 0"
-                (click)="onConfirm()"
-            >
-                @if (isDownloading()) {
-                    <app-spinner2 [size]="20" />
-                } @else {
-                    <app-svg-icon
-                        icon="check-fill"
-                        size="16px"
-                    ></app-svg-icon>
-                }
-            </button>
-        </div>
-    </div>
+<app-dialog-shell
+    dialogTitle="Export Files from Session"
+    size="large"
+    bodyLayout="fill"
+    [showClose]="false"
+>
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="onCancel()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogHeaderActions
+        type="primary"
+        [disabled]="allFilePaths().length === 0"
+        [ariaDisabled]="isDownloading()"
+        (click)="onConfirm()"
+    >
+        {{ isDownloading() ? 'Downloading…' : 'Download' }}
+    </app-button>
 
-    <div class="files-dialog__toolbar">
+    <div
+        class="files-dialog__toolbar"
+        dialogBodyHeader
+    >
         <div class="files-dialog__selected-info">
             <span class="files-dialog__selected-label">Selected Files:</span>
             <span class="files-dialog__selected-count">({{ selectedCount() }})</span>
@@ -62,7 +52,11 @@
     </div>
 
     <div class="files-dialog__body">
-        <div class="files-dialog__file-list">
+        <!-- cdkScrollable: tooltips opened from a row follow the list when it scrolls. -->
+        <div
+            class="files-dialog__file-list"
+            cdkScrollable
+        >
             @if (visibleNodes().length === 0) {
                 <div class="files-dialog__state">No files found</div>
             } @else {
@@ -149,4 +143,4 @@
             }
         </div>
     </div>
-</div>
+</app-dialog-shell>

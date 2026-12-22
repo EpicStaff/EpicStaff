@@ -2,7 +2,7 @@ import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
-import { FetchErrorStateComponent, SpinnerComponent } from '@shared/components';
+import { FetchErrorStateComponent, largeDialogShellConfig, SpinnerComponent } from '@shared/components';
 import { STORAGE_SIDEBAR_WIDTH_KEY } from '@shared/constants';
 import { ResizableSidebarDirective } from '@shared/directives';
 import { SidebarWidthService } from '@shared/services';
@@ -167,11 +167,11 @@ export class CollectionsListPageComponent implements OnInit, OnDestroy {
     }
 
     private openDeepLinkDialog(collectionId: number, ragId: number): void {
-        this.dialog.open(NaiveRagConfigurationDialog, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { ragId, ragType: 'naive', collectionId },
-            disableClose: true,
-        });
+        this.dialog.open(
+            NaiveRagConfigurationDialog,
+            largeDialogShellConfig({
+                data: { ragId, ragType: 'naive', collectionId },
+            })
+        );
     }
 }

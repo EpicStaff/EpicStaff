@@ -206,7 +206,7 @@ in the same request body, never inside the AST itself.
 ```
 status in ["failed", "error"] and tool = "Web Search Tool"
 name : "Session" and not duration < 10
-(status = "failed" or status = "error") and (agent = "Researcher" or tool = "Notification Tool")
+(status = "failed" or status = "error") and (agent = "Researcher" or tool = "Web Fetch Tool")
 error is not empty
 details.expression == "variables.yesno2 == \"Yes\""
 text: timeout

@@ -17,9 +17,10 @@ from rbac.scoping.fields import (
     OrgVisiblePrimaryKeyRelatedField,
     org_visible_queryset,
 )
-from tables.models import Label, PythonCode, PythonCodeTool
+from tables.models import Label, PythonCode
 from ai_models.models import LLMModel, Provider
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool
 
 
 OWNING_ORG_FK_NAME = "org"

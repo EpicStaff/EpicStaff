@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { hasModifierKey } from '@angular/cdk/keycodes';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     afterNextRender,
@@ -29,13 +29,14 @@ import {
     ButtonComponent,
     CheckboxComponent,
     CustomInputComponent,
+    DialogShellComponent,
     HelpTooltipComponent,
     HintMessageComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
 import { EnterSubmitDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { extractHttpErrorMessage } from '@shared/utils';
-import { filter, Observable } from 'rxjs';
+import { Observable } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
 import {
@@ -81,6 +82,8 @@ interface LibraryRowGroup {
         ValidationErrorsComponent,
         ButtonComponent,
         AppSvgIconComponent,
+        CdkScrollable,
+        DialogShellComponent,
         MatTooltipModule,
         EnterSubmitDirective,
         TooltipOnOverflowDirective,
@@ -151,16 +154,6 @@ export class VenvDialogComponent {
             if (this.libsLock !== null) this.form.controls.libs.disable();
             this.initialLibs = JSON.stringify(this.buildPayload().libs);
         }
-        // disableClose keeps a stray backdrop click from throwing the table away; Escape is asked for, so it cancels.
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape' && !hasModifierKey(event) && !event.defaultPrevented),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe((event) => {
-                event.preventDefault();
-                this.cancel();
-            });
     }
 
     get libs(): FormArray<FormGroup<LibraryRowGroup>> {

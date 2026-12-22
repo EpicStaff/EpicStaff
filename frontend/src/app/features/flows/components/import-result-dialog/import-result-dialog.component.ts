@@ -1,4 +1,5 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CommonModule } from '@angular/common';
 import {
     AfterViewInit,
@@ -17,7 +18,7 @@ import {
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { Router } from '@angular/router';
-import { AppIconComponent, WarningNoteComponent } from '@shared/components';
+import { AppIconComponent, DialogShellComponent, WarningNoteComponent } from '@shared/components';
 import { DEFAULT_ENTITY_ICON, ENTITY_ICONS, ENTITY_TYPE_LABELS } from '@shared/constants';
 
 import {
@@ -32,7 +33,14 @@ import {
 
 @Component({
     selector: 'app-import-result-dialog',
-    imports: [CommonModule, AppIconComponent, MatTooltipModule, WarningNoteComponent],
+    imports: [
+        CommonModule,
+        AppIconComponent,
+        CdkScrollable,
+        DialogShellComponent,
+        MatTooltipModule,
+        WarningNoteComponent,
+    ],
     templateUrl: './import-result-dialog.component.html',
     styleUrls: ['./import-result-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.Eager,
@@ -129,10 +137,7 @@ export class ImportResultDialogComponent implements AfterViewInit {
      */
     public unsupportedSummary = computed<string | null>(() => this.summarizeSkipped('unsupported'));
 
-    constructor(
-        public dialogRef: DialogRef<void>,
-        @Inject(DIALOG_DATA) public data: ImportResultDialogData
-    ) {
+    constructor(@Inject(DIALOG_DATA) public data: ImportResultDialogData) {
         this.importResult = data.importResult;
     }
 
@@ -347,13 +352,6 @@ export class ImportResultDialogComponent implements AfterViewInit {
 
     public hasExpandableFields(entityType: string, item: ImportResultItem): boolean {
         return this.getEntityFields(entityType, item).length > 0;
-    }
-
-    /**
-     * Close dialog
-     */
-    public closeDialog(): void {
-        this.dialogRef.close();
     }
 
     private summarizeSkipped(reason: SkippedImportReason): string | null {

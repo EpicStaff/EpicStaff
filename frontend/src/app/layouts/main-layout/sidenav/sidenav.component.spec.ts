@@ -80,7 +80,10 @@ describe('LeftSidebarComponent page shortcuts', () => {
                         isSuperadmin: false,
                     },
                 },
-                { provide: GuidedTourService, useValue: { replayableTours: signal([]), start: vi.fn() } },
+                {
+                    provide: GuidedTourService,
+                    useValue: { replayableTours: signal([]), activeTour: signal(null), start: vi.fn() },
+                },
                 { provide: ConfigService, useValue: config },
             ],
         });
@@ -145,6 +148,22 @@ describe('LeftSidebarComponent page shortcuts', () => {
         expect(renderedLinkNames().includes('Agent Chats')).toBe(shown);
     });
 
+    // The Agents page has the tools; without agents it opens on them alone.
+    it.each([
+        { role: 'agents and tools', hidden: [] as ResourceCode[], link: null },
+        { role: 'tools but not agents', hidden: [ResourceCode.Agents], link: '/agents' },
+        { role: 'neither', hidden: [ResourceCode.Agents, ResourceCode.Tools], link: null },
+    ])('for a user who may read $role, the Tools item leads to $link', ({ hidden, link }) => {
+        hidden.forEach((resource) => hiddenResources.add(resource));
+        const sidebar = TestBed.createComponent(LeftSidebarComponent);
+        sidebar.componentRef.setInput('width', 60);
+        sidebar.detectChanges();
+
+        const item = (sidebar.nativeElement as HTMLElement).querySelector('.sidenav-nav-link[aria-label="Tools"]');
+
+        expect(item?.getAttribute('href') ?? null).toBe(link);
+    });
+
     it.each([
         {
             name: 'session audit on and readable',
@@ -189,13 +208,6 @@ describe('LeftSidebarComponent page shortcuts', () => {
     });
 
     it.each([
-        {
-            name: 'Tools',
-            hide: () => hiddenResources.add(ResourceCode.Tools),
-            start: '/agents',
-            code: 'ArrowDown',
-            expected: '/venvs',
-        },
         {
             name: 'Administration',
             hide: () => (workspaceAllowed = false),

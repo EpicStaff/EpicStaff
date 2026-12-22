@@ -22,11 +22,12 @@ from agents.models.surface_models import (
 from rbac.access.catalog import grantable_bits_for
 from rbac.models import ResourceLastEdit
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Label, McpTool, SourceCollection, StorageFile
+from tables.models import Label, SourceCollection, StorageFile
 from ai_models.models import LLMConfig
 from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 from tests.fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import McpTool
 
 
 def _copy_url(agent_id: int) -> str:
@@ -83,7 +84,6 @@ class TestDefaultSurfaces:
             {owned_explicit.id, owned_implicit.id}
         )
         assert explicit_clone.org_id == default_org.id
-        assert explicit_clone.group_id is None
         # The implicit "applies everywhere" owned surface stays implicit: no row.
         assert _default_surfaces_of(new_agent) == {
             (shared.id, SurfacePlace.FLOW),
@@ -206,7 +206,10 @@ def test_owned_surface_content_is_cloned_independently(
 class TestAgentFields:
     def test_every_setting_is_copied(self, auth_client, default_org, llm_config, gpt_4o_llm):
         fallback = LLMConfig.objects.create(custom_name="fallback", model=gpt_4o_llm, org=default_org)
-        group = Label.objects.create(name="Sales", org=default_org, scope=Label.Scope.AGENT)
+        sales = Label.objects.create(name="Sales", org=default_org, scope=Label.Scope.AGENT)
+        support = Label.objects.create(
+            name="Support", org=default_org, scope=Label.Scope.AGENT, parent=sales
+        )
         source = AgentDefinition.objects.create(
             org=default_org,
             name="Tuned",
@@ -224,8 +227,8 @@ class TestAgentFields:
             tool_timeout=120,
             max_consecutive_failures=6,
             schema_max_retries=4,
-            group=group,
         )
+        source.labels.set([sales, support])
 
         response = auth_client.post(_copy_url(source.id), {}, format="json")
 
@@ -246,7 +249,7 @@ class TestAgentFields:
             "tool_timeout": new_agent.tool_timeout,
             "max_consecutive_failures": new_agent.max_consecutive_failures,
             "schema_max_retries": new_agent.schema_max_retries,
-            "group_id": new_agent.group_id,
+            "labels": set(new_agent.labels.values_list("id", flat=True)),
         } == {
             "description": "does research",
             "instruction_list": [{"name": "Goal.md", "content": "find things"}],
@@ -262,7 +265,7 @@ class TestAgentFields:
             "tool_timeout": 120,
             "max_consecutive_failures": 6,
             "schema_max_retries": 4,
-            "group_id": group.id,
+            "labels": {sales.id, support.id},
         }
 
     def test_fallback_is_dropped_when_the_source_has_no_primary(
