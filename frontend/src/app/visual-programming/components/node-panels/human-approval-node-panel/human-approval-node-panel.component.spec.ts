@@ -44,7 +44,8 @@ type HumanNodeFields = Partial<
         | 'choices'
         | 'allow_multiple_choices'
         | 'allow_other_answer'
-        | 'answered_next_node_id',
+        | 'answered_next_node_id'
+        | 'input_map',
         unknown
     >
 >;
@@ -262,6 +263,23 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
     });
 
     it.each([
+        ['one approver, with Members:Read', [CANDIDATES[0]], true, ['Mia Member'], [], '1'],
+        // The names are on the node here; the trigger must still keep them from a reader without Members:Read.
+        ['one approver, without Members:Read', [CANDIDATES[0]], false, [], ['Mia Member'], '1'],
+        ['two approvers, with Members:Read', [CANDIDATES[0], CANDIDATES[2]], true, [], ['Mia Member', 'Liam Lee'], '2'],
+    ])(
+        'the approvers trigger with %s shows a name only for one approver seen with Members:Read',
+        (_case, listed, canViewMembers, shown, hidden, count) => {
+            open(loadedHumanNode(listed), [], { canViewMembers });
+
+            const text = approversTrigger().textContent!;
+            shown.forEach((name) => expect(text).toContain(name));
+            hidden.forEach((name) => expect(text).not.toContain(name));
+            if (shown.length === 0) expect(text).toMatch(new RegExp(`\\b${count}\\b`));
+        }
+    );
+
+    it.each([
         // A viewer may lack the member list (it needs Flows:Update), and nothing can be picked anyway.
         ['in a read-only flow', [ActionCode.Update], true],
         // The candidates need Flows:Use and Members:Read too; their 403 would make the forbidden interceptor reload
@@ -329,6 +347,35 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
 
         expect(saved, 'saved node').not.toBeNull();
         expect(saved!.data).toEqual(expect.objectContaining({ approver_user_ids: [], message: '' }));
+    });
+
+    /** The "Inputs You Can Use" chip for the input map key `name`, or undefined where none is shown. */
+    function inputChip(name: string): HTMLButtonElement | undefined {
+        return Array.from(
+            fixture.nativeElement.querySelectorAll('app-inputs-you-can-use button') as NodeListOf<HTMLButtonElement>
+        ).find((chip) => chip.textContent!.trim() === name);
+    }
+
+    it('inserts an input map key into the Message as a {placeholder} when its chip is clicked, and saves it', () => {
+        const loaded = loadedHumanNode([CANDIDATES[0]], { input_map: { order_id: 'variables.order.id' } });
+        const panel = open(loaded);
+
+        const chip = inputChip('order_id');
+        expect(chip, 'order_id chip').toBeDefined();
+        chip!.click();
+        fixture.detectChanges();
+
+        const saved = panel.onSave()!;
+        expect(saved.data.message).toContain('{order_id}');
+        const previous = { nodes: [loaded], connections: [] } as unknown as FlowModel;
+        const current = { nodes: [saved], connections: [] } as unknown as FlowModel;
+        expect(savedHumanNode(previous, current)['message']).toContain('{order_id}');
+    });
+
+    it('offers no input chips in a read-only flow', () => {
+        open(loadedHumanNode([CANDIDATES[0]], { input_map: { order_id: 'variables.order.id' } }), [ActionCode.Update]);
+
+        expect(inputChip('order_id')).toBeUndefined();
     });
 
     it('saves the ids of the two members ticked in the dropdown once Save changes is clicked', () => {

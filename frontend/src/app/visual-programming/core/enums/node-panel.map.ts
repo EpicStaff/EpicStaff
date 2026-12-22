@@ -42,3 +42,12 @@ export const PANEL_COMPONENT_MAP: Record<string, Type<NodePanel<NodeModel>>> = {
 
 /** Panels whose header content is a 28px row, leaving the most height to their grid. */
 export const COMPACT_HEADER_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.TABLE, NodeType.CLASSIFICATION_TABLE]);
+
+/** Panels with no expand button: the tables always open expanded, the others are too small to need it. */
+export const NO_EXPAND_BUTTON_NODE_TYPES: ReadonlySet<string> = new Set([
+    NodeType.TABLE,
+    NodeType.CLASSIFICATION_TABLE,
+    NodeType.SCHEDULE_TRIGGER,
+    NodeType.KEY_VALUE,
+    NodeType.HUMAN_APPROVAL,
+]);

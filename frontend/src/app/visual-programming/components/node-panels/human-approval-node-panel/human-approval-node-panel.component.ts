@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, signal } from '@angular/core';
+import { Component, computed, inject, input, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormArray, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
@@ -19,6 +19,7 @@ import { NodeType } from '@shared/models';
 import { Subscription } from 'rxjs';
 
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
+import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
 import { generatePortsForNode } from '../../../core/helpers/helpers';
 import {
     formatWaitSeconds,
@@ -43,6 +44,7 @@ import { DiffFieldMarkChange, DiffFieldMarkComponent } from '../../diff-field-ma
 import { InputMapComponent } from '../../input-map/input-map.component';
 import { inputMapFromRows } from '../../input-map/input-map-rows';
 import { getInputMapKeys } from '../node-panel-form.utils';
+import { InputsYouCanUseComponent } from '../shared/inputs-you-can-use/inputs-you-can-use.component';
 import { VariableHighlightTextareaComponent } from '../shared/variable-highlight-textarea/variable-highlight-textarea.component';
 
 /** The backend's limit for the message. */
@@ -112,12 +114,16 @@ let nextPanelId = 0;
         InputMapComponent,
         DiffFieldMarkComponent,
         VariableHighlightTextareaComponent,
+        InputsYouCanUseComponent,
+        IfFlowEditableDirective,
     ],
     templateUrl: './human-approval-node-panel.component.html',
     styleUrls: ['./human-approval-node-panel.component.scss'],
 })
 export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApprovalNodeModel> {
     public readonly graphId = input<number | null>(null);
+
+    private readonly messageTextarea = viewChild<VariableHighlightTextareaComponent>('messageTextarea');
 
     /** The members the last search returned. */
     protected readonly candidates = signal<ApproverCandidate[]>([]);
@@ -139,9 +145,11 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         return [...members, ...listed.filter((approver) => approver.id === null)];
     });
     protected readonly approversSummary = computed(() => {
-        const count = this.pickedMembers().length;
-        if (count === 0) return 'No users selected';
-        return count === 1 ? '1 user selected' : `${count} users selected`;
+        const members = this.pickedMembers();
+        if (members.length === 0) return 'No users selected';
+        if (members.length > 1) return `${members.length} users selected`;
+        // Only a reader who may view members sees who it is.
+        return this.flowReadOnly.canViewMembers() ? members[0].name : '1 user selected';
     });
     protected readonly approverItems = computed<ChecklistItem[]>(() =>
         this.candidates().map((candidate) => approverItem(candidate))
@@ -282,6 +290,11 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         const unit = this.timeoutUnit;
         if (amount === null || unit === 'forever') return;
         this.form.get('timeout_seconds')?.setValue(clampWaitAmount(amount, unit) * WAIT_UNIT_SECONDS[unit]);
+    }
+
+    /** A chip of "Inputs You Can Use": the key goes into the Message as a `{placeholder}`. */
+    protected insertInputToMessage(name: string): void {
+        this.messageTextarea()?.insertAtCursor(name);
     }
 
     /** The search text as typed; the members are searched once typing pauses. */
