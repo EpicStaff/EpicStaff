@@ -1,9 +1,8 @@
-import { DialogRef } from '@angular/cdk/dialog';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { NEVER } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
+import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { FrontendBuild, SystemInfo } from '../../models/system-info.model';
 import { SystemInfoService } from '../../services/system-info.service';
 import { AboutDialogComponent } from './about-dialog.component';
@@ -45,7 +44,7 @@ describe('AboutDialogComponent', () => {
             providers: [
                 { provide: SystemInfoService, useValue: { systemInfo: signal(INFO), frontendBuild: signal(FRONTEND) } },
                 { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
-                { provide: DialogRef, useValue: { close: vi.fn(), keydownEvents: NEVER } },
+                provideFakeDialogRef(),
             ],
         });
         fixture = TestBed.createComponent(AboutDialogComponent);

@@ -18,6 +18,11 @@ import type { Mock } from 'vitest';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import { CreateRoleDialogComponent, CreateRoleDialogData } from './create-role-dialog.component';
 
@@ -112,12 +117,7 @@ describe('CreateRoleDialogComponent with extension rows', () => {
     let fixture: ComponentFixture<CreateRoleDialogComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: {
-        close: Mock;
-        disableClose: boolean;
-        keydownEvents: Subject<KeyboardEvent>;
-        backdropClick: Subject<MouseEvent>;
-    };
+    let dialogRef: FakeDialogRef;
     let extension: ReturnType<typeof createExtension>;
     let toast: { success: Mock; error: Mock };
 
@@ -214,12 +214,7 @@ describe('CreateRoleDialogComponent with extension rows', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = {
-            close: vi.fn(),
-            disableClose: false,
-            keydownEvents: new Subject<KeyboardEvent>(),
-            backdropClick: new Subject<MouseEvent>(),
-        };
+        dialogRef = createFakeDialogRef();
         extension = createExtension();
         toast = { success: vi.fn(), error: vi.fn() };
     });
@@ -339,7 +334,7 @@ describe('CreateRoleDialogComponent with extension rows', () => {
 
         dismiss();
 
-        expect(dialogRef.close.mock.calls).toEqual([[{ action: 'created', role: role() }]]);
+        expect(closeResults(dialogRef.close)).toEqual([{ action: 'created', role: role() }]);
     });
 
     it("skips the extension save when nothing in the role's extension rows changed", () => {

@@ -146,8 +146,7 @@ export class MarketSourceAddDialogComponent {
         this.certificatesControl.valueChanges
             .pipe(takeUntilDestroyed())
             .subscribe(() => this.certificatesProblem.set(null));
-        // ✕ and Esc close the dialog without going through `closeWith()`: the token and the certificates go with
-        // the dialog all the same.
+        // ✕ and Esc skip `closeWith()`; the secrets must go with the dialog anyway.
         this.destroyRef.onDestroy(() => this.dropSecrets());
     }
 

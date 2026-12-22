@@ -7,7 +7,7 @@ export const DIALOG_SHELL_MAX_HEIGHT = 'calc(100vh - 80px)';
 
 export const DIALOG_SHELL_MAX_WIDTH = 'calc(100vw - 32px)';
 
-/** A large dialog keeps 40px from every edge of the screen. The height is repeated in dialog-shell.component.scss. */
+/** The height is repeated in dialog-shell.component.scss. */
 export const LARGE_DIALOG_SHELL_WIDTH = 'calc(100vw - 80px)';
 export const LARGE_DIALOG_SHELL_HEIGHT = 'calc(100vh - 80px)';
 
@@ -17,49 +17,52 @@ export type DialogShellOpenConfig = Required<
 
 export type LargeDialogShellOpenConfig = DialogShellOpenConfig & Required<Pick<DialogConfig, 'height'>>;
 
+/** No height: the pane must match `:host(.dialog-shell--large)`. `never` also stops it as an inferred extra key. */
+export type LargeDialogShellConfigOverrides = Omit<DialogConfig<unknown, never>, 'height' | 'maxHeight'> & {
+    height?: never;
+    maxHeight?: never;
+};
+
 type DialogShellSize = Pick<DialogShellOpenConfig, 'width' | 'maxWidth' | 'maxHeight'>;
 
 // Unique per dialog, so stacked dialogs are each labelled by their own title.
 let nextTitleId = 0;
 
 /**
- * Opens a medium or small dialog. Caller settings win; override the size only with a reason.
+ * Caller settings win; override the size only with a reason.
  * `T` stays the caller's own type: a full `DialogConfig` default would type `providers` for an unknown `DialogRef`.
  */
 export function dialogShellConfig<T extends DialogConfig<unknown, never> = Record<never, never>>(
     config: T = {} as T
 ): DialogShellOpenConfig & Omit<T, keyof DialogShellOpenConfig> {
-    return withShellDefaults(config, {
-        width: DIALOG_SHELL_WIDTH,
-        maxWidth: DIALOG_SHELL_MAX_WIDTH,
-        maxHeight: DIALOG_SHELL_MAX_HEIGHT,
-    });
+    return {
+        ...config,
+        ...shellDefaults(config, {
+            width: DIALOG_SHELL_WIDTH,
+            maxWidth: DIALOG_SHELL_MAX_WIDTH,
+            maxHeight: DIALOG_SHELL_MAX_HEIGHT,
+        }),
+    };
 }
 
-/**
- * Opens a large dialog, whose shell has `size="large"`. Caller settings win, as in `dialogShellConfig()`.
- * `maxWidth` is set because the CDK default (80vw) would clamp the width.
- */
-export function largeDialogShellConfig<T extends DialogConfig<unknown, never> = Record<never, never>>(
+/** Caller settings win, except the fixed height. `maxWidth` is set because the CDK default (80vw) would clamp it. */
+export function largeDialogShellConfig<T extends LargeDialogShellConfigOverrides = Record<never, never>>(
     config: T = {} as T
-): LargeDialogShellOpenConfig & Omit<T, keyof DialogShellOpenConfig> {
+): LargeDialogShellOpenConfig & Omit<T, keyof LargeDialogShellOpenConfig> {
     return {
-        ...withShellDefaults(config, {
+        ...config,
+        ...shellDefaults(config, {
             width: LARGE_DIALOG_SHELL_WIDTH,
             maxWidth: LARGE_DIALOG_SHELL_WIDTH,
             maxHeight: LARGE_DIALOG_SHELL_HEIGHT,
         }),
-        height: config.height ?? LARGE_DIALOG_SHELL_HEIGHT,
+        height: LARGE_DIALOG_SHELL_HEIGHT,
     };
 }
 
-function withShellDefaults<T extends DialogConfig<unknown, never>>(
-    config: T,
-    size: DialogShellSize
-): DialogShellOpenConfig & Omit<T, keyof DialogShellOpenConfig> {
-    // `??` after the spread: a key passed as `undefined` keeps the default.
+// `??`: a key passed as `undefined` keeps the default.
+function shellDefaults(config: DialogConfig<unknown, never>, size: DialogShellSize): DialogShellOpenConfig {
     return {
-        ...config,
         width: config.width ?? size.width,
         maxWidth: config.maxWidth ?? size.maxWidth,
         maxHeight: config.maxHeight ?? size.maxHeight,

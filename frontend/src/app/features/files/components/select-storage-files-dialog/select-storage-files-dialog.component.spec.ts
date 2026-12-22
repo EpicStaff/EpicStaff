@@ -8,6 +8,11 @@ import { Observable, of, Subject } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { StorageTreeResponse, StorageUploadBatchResult } from '../../models/storage.models';
 import { StorageApiService } from '../../services/storage-api.service';
 import { StorageUploadService } from '../../services/storage-upload.service';
@@ -43,16 +48,12 @@ class ResizeObserverStub {
 
 describe('SelectStorageFilesDialogComponent dismissal', () => {
     let fixture: ComponentFixture<SelectStorageFilesDialogComponent>;
-    let backdropClick: Subject<MouseEvent>;
-    let keydownEvents: Subject<KeyboardEvent>;
-    let close: ReturnType<typeof vi.fn>;
+    let dialogRef: FakeDialogRef;
     let confirm: ReturnType<typeof vi.fn<() => Observable<ConfirmationResult>>>;
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        backdropClick = new Subject();
-        keydownEvents = new Subject();
-        close = vi.fn();
+        dialogRef = createFakeDialogRef();
         confirm = vi.fn<() => Observable<ConfirmationResult>>();
         const data: SelectStorageFilesDialogData = { flowId: 3, flowName: 'Orders' };
 
@@ -64,7 +65,7 @@ describe('SelectStorageFilesDialogComponent dismissal', () => {
                 provideHttpClientTesting(),
                 {
                     provide: DialogRef,
-                    useValue: { backdropClick, keydownEvents, close, disableClose: false },
+                    useValue: dialogRef,
                 },
                 { provide: DIALOG_DATA, useValue: data },
                 {
@@ -109,8 +110,11 @@ describe('SelectStorageFilesDialogComponent dismissal', () => {
                     .find((button) => button.textContent?.trim() === 'Cancel')!
                     .click(),
         ],
-        ['Escape', () => keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))],
-        ['a backdrop click', () => backdropClick.next(new MouseEvent('click'))],
+        [
+            'Escape',
+            () => dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })),
+        ],
+        ['a backdrop click', () => dialogRef.backdropClick.next(new MouseEvent('click'))],
     ];
 
     // The opener reads `changed` to decide whether to reload the flow's files.
@@ -118,7 +122,7 @@ describe('SelectStorageFilesDialogComponent dismissal', () => {
         dismiss();
 
         expect(confirm).not.toHaveBeenCalled();
-        expect(close.mock.calls).toEqual([[{ changed: false }]]);
+        expect(closeResults(dialogRef.close)).toEqual([{ changed: false }]);
     });
 
     it.each(dismissals)('asks on %s while uploading and closes only on yes', (_case, dismiss) => {
@@ -126,12 +130,12 @@ describe('SelectStorageFilesDialogComponent dismissal', () => {
         confirm.mockReturnValueOnce(of(false));
 
         dismiss();
-        expect(close).not.toHaveBeenCalled();
+        expect(dialogRef.close).not.toHaveBeenCalled();
 
         confirm.mockReturnValueOnce(of(true));
         dismiss();
 
         expect(confirm).toHaveBeenCalledTimes(2);
-        expect(close.mock.calls).toEqual([[{ changed: false }]]);
+        expect(closeResults(dialogRef.close)).toEqual([{ changed: false }]);
     });
 });

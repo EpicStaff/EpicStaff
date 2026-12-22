@@ -4,11 +4,12 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
 import { GetOrganizationResponse, GetRoleResponse, Organization, UserRole } from '@shared/models';
-import { of, Subject } from 'rxjs';
+import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { AggregatedUser } from '../../models/aggregated-user.model';
 import { RolesService } from '../../services/admin/roles.service';
 import { CreateUserDialogComponent } from './create-user-dialog.component';
@@ -70,10 +71,10 @@ const EDITED_USER: AggregatedUser = {
 describe('CreateUserDialogComponent', () => {
     let http: HttpTestingController;
     let fixture: ComponentFixture<CreateUserDialogComponent>;
-    let dialogKeys: Subject<KeyboardEvent>;
+    let dialogRef: FakeDialogRef;
 
     function render(user?: AggregatedUser): void {
-        dialogKeys = new Subject<KeyboardEvent>();
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(),
@@ -81,7 +82,7 @@ describe('CreateUserDialogComponent', () => {
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
                 {
                     provide: DialogRef,
-                    useValue: { close: vi.fn(), keydownEvents: dialogKeys, backdropClick: new Subject<MouseEvent>() },
+                    useValue: dialogRef,
                 },
                 { provide: DIALOG_DATA, useValue: { user } },
                 { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
@@ -151,7 +152,7 @@ describe('CreateUserDialogComponent', () => {
     function pressEnter(): void {
         const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
         host().dispatchEvent(event);
-        dialogKeys.next(event);
+        dialogRef.keydownEvents.next(event);
     }
 
     function toggleOrg(organization: Organization): void {

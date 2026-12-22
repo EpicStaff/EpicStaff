@@ -1,10 +1,11 @@
+import { FocusOrigin } from '@angular/cdk/a11y';
 import { DialogRef } from '@angular/cdk/dialog';
 import { hasModifierKey } from '@angular/cdk/keycodes';
 import { CdkScrollable } from '@angular/cdk/scrolling';
-import { Component, computed, DestroyRef, effect, inject, input, viewChild } from '@angular/core';
+import { Component, DestroyRef, inject, input, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
-import { defaultIfEmpty, filter, finalize, from, merge, Observable, of, take, tap } from 'rxjs';
+import { defaultIfEmpty, filter, finalize, from, map, merge, Observable, of, take, tap } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
@@ -14,26 +15,18 @@ export type DialogShellSize = 'medium' | 'large';
 
 export type DialogShellBodyLayout = 'scroll' | 'fill';
 
-/** Answers whether the dialog may close; an empty Observable counts as no. */
-export type DialogShellBeforeClose = () => boolean | Promise<boolean> | Observable<boolean>;
+/** `{ result }` closes with that result instead of `closeResult`. */
+export type DialogShellCloseDecision = boolean | { result: unknown };
+
+/** An empty Observable counts as `false`. */
+export type DialogShellBeforeClose = () =>
+    | DialogShellCloseDecision
+    | Promise<DialogShellCloseDecision>
+    | Observable<DialogShellCloseDecision>;
 
 /**
- * Frame of every dialog. Medium (form) and small (confirmation) dialogs open with `dialogShellConfig()`;
- * large (full-screen) dialogs set `size="large"` and open with `largeDialogShellConfig()`.
- * Footer buttons go in visual order: `dialogFooter="cancel"` first, the main action last. A large dialog has no footer:
- * its actions go in `dialogHeaderActions`.
- * More slots: `dialogTitleStart` / `dialogTitleEnd` (next to the title, e.g. a Back arrow or a count),
- * `dialogHeaderCenter` (header, centred between the title and the actions, e.g. a wizard stepper),
- * `dialogHeaderActions` (header, between the title and ✕), `dialogBodyHeader` (above the body, stays put
- * while the body scrolls, e.g. tabs) and `dialogFooterStart` (left side of the footer; Cancel then stays on the right).
- * A slot item inside `@if` / `@for` reaches its slot only when it is the block's one root element.
- * `bodyLayout="fill"` drops the body's padding and scroll, for content that lays out its own panes.
- * A dialog that must not close while it is busy binds `closeDisabled`: it blocks ✕, Esc and the backdrop.
- * A dialog that must ask first (unsaved changes) binds `beforeClose`: ✕, Esc and the backdrop close only on its yes.
- * A form that a stray click mustn't lose sets `closeOnBackdrop` off; Esc then still closes it like ✕.
- * A dialog with its own Cancel/Close sets `showClose` off (the rule for large dialogs; medium ones keep ✕).
- * `disableClose` from the opener blocks only Esc and the backdrop, and not once `beforeClose`, `closeOnBackdrop` off or
- * `closeResult` route them through ✕; ✕ always closes.
+ * Frame of every dialog: header, body, footer, and one closing path for ✕, Esc and the backdrop.
+ * See docs/dialogs/dialog-shell.md.
  */
 @Component({
     selector: 'app-dialog-shell',
@@ -47,73 +40,36 @@ export type DialogShellBeforeClose = () => boolean | Promise<boolean> | Observab
 export class DialogShellComponent {
     // Not `title`: a static `title` attribute would become the native tooltip of the whole dialog.
     readonly dialogTitle = input.required<string>();
-    /** A line under the title, e.g. a description or the organization's name. */
     readonly subtitle = input<string>();
     /** Colored by `--dialog-shell-icon-color`. */
     readonly icon = input<string>();
-    /** `large` fills the pane opened by `largeDialogShellConfig()`. */
     readonly size = input<DialogShellSize>('medium');
     readonly bodyLayout = input<DialogShellBodyLayout>('scroll');
-    /** Off for a dialog with its own Cancel or Close button; Esc (and the backdrop) still close it. */
     readonly showClose = input<boolean>(true);
-    /**
-     * Off for a form that a stray click next to it mustn't lose; Esc still closes it, through `closeResult`,
-     * `beforeClose` and `closeDisabled` as ✕ would. Use it instead of the opener's `disableClose`, which blocks Esc too.
-     */
+    /** Ignores backdrop clicks only; the opener's `disableClose` would hand all closing to the dialog. */
     readonly closeOnBackdrop = input<boolean>(true);
     readonly closeDisabled = input<boolean>(false);
-    /** What ✕, Esc and the backdrop close the dialog with; none by default. Read when the dialog closes. */
+    /** Read at close time, so a value bound while `beforeClose` asks is the one used. */
     readonly closeResult = input<unknown>(undefined);
-    /** Asked before ✕, Esc or the backdrop closes the dialog. */
     readonly beforeClose = input<DialogShellBeforeClose>();
 
     private readonly closeButton = viewChild(IconButtonComponent);
 
-    /**
-     * Esc and the backdrop go the way ✕ goes, instead of the dialog's own handling: when `beforeClose` must ask,
-     * `closeOnBackdrop` is off or `closeResult` is set (the dialog's own handling would close with no result).
-     */
-    private readonly handlesEscAndBackdrop = computed(
-        () => this.beforeClose() !== undefined || !this.closeOnBackdrop() || this.closeResult() !== undefined
-    );
-
-    /**
-     * Holds `disableClose` on while `closeDisabled` is on or the shell handles Esc and the backdrop itself, so the
-     * dialog doesn't close by itself on either. The cleanup puts back the opener's value when neither applies any more
-     * or the shell is destroyed.
-     */
-    private readonly holdEscAndBackdrop = effect((onCleanup) => {
-        const dialogRef = this.dialogRef;
-        if (!dialogRef || !(this.closeDisabled() || this.handlesEscAndBackdrop())) return;
-        const openerDisableClose = dialogRef.disableClose;
-        dialogRef.disableClose = true;
-        onCleanup(() => {
-            dialogRef.disableClose = openerDisableClose;
-        });
-    });
-
-    /** `closeDisabled` still blocks both; the opener's `disableClose` no longer does. */
-    private readonly routeEscAndBackdropThroughClose = effect((onCleanup) => {
-        const dialogRef = this.dialogRef;
-        if (!dialogRef || !this.handlesEscAndBackdrop()) return;
-        const subscription = merge(
-            dialogRef.backdropClick.pipe(filter(() => this.closeOnBackdrop())),
-            dialogRef.keydownEvents.pipe(
-                // A picker inside the dialog that took the Esc marks it as handled.
-                filter((event) => event.key === 'Escape' && !hasModifierKey(event) && !event.defaultPrevented),
-                tap((event) => event.preventDefault())
-            )
-        ).subscribe(() => this.requestClose());
-        onCleanup(() => subscription.unsubscribe());
-    });
+    private readonly askingBeforeClose = signal(false);
+    readonly isAskingBeforeClose = this.askingBeforeClose.asReadonly();
 
     // Optional for previews and tests. Declared before `titleId`, which reads it.
     private readonly dialogRef = inject(DialogRef, { optional: true });
     protected readonly titleId = this.dialogRef?.config?.ariaLabelledBy ?? null;
 
+    /** The opener passed `disableClose: true`: the dialog handles Esc and the backdrop; read before the shell sets it. */
+    private readonly dialogClosesItself = this.dialogRef?.disableClose === true;
+
     private readonly destroyRef = inject(DestroyRef);
-    // A second ✕ or Esc while `beforeClose` is still asking doesn't ask again.
-    private isAskingBeforeClose = false;
+
+    constructor() {
+        this.routeEscAndBackdropThroughShell();
+    }
 
     // The opener's `disableClose` doesn't cover this button; `closeDisabled` does.
     close(): void {
@@ -125,28 +81,66 @@ export class DialogShellComponent {
         this.closeButton()?.focus();
     }
 
-    // `closeResult` is read only once the dialog closes, so a result bound while `beforeClose` asks is the one used.
-    private requestClose(): void {
+    // `disableClose` keeps CDK from closing on Esc and the backdrop itself.
+    private routeEscAndBackdropThroughShell(): void {
         const dialogRef = this.dialogRef;
-        if (!dialogRef || this.closeDisabled() || this.isAskingBeforeClose) return;
+        if (!dialogRef || this.dialogClosesItself) return;
+        dialogRef.disableClose = true;
+        merge(
+            dialogRef.backdropClick.pipe(
+                filter(() => this.closeOnBackdrop()),
+                map((): FocusOrigin => 'mouse')
+            ),
+            dialogRef.keydownEvents.pipe(
+                // A picker inside the dialog that took the Esc marks it as handled.
+                filter((event) => event.key === 'Escape' && !hasModifierKey(event) && !event.defaultPrevented),
+                tap((event) => event.preventDefault()),
+                map((): FocusOrigin => 'keyboard')
+            )
+        )
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((focusOrigin) => this.requestClose(focusOrigin));
+        this.destroyRef.onDestroy(() => {
+            dialogRef.disableClose = false;
+        });
+    }
+
+    private requestClose(focusOrigin?: FocusOrigin): void {
+        const dialogRef = this.dialogRef;
+        if (!dialogRef || this.closeDisabled() || this.askingBeforeClose()) return;
         const beforeClose = this.beforeClose();
         if (!beforeClose) {
-            dialogRef.close(this.closeResult());
+            closeDialog(dialogRef, this.closeResult(), focusOrigin);
             return;
         }
-        this.isAskingBeforeClose = true;
-        const answer = beforeClose();
-        (typeof answer === 'boolean' ? of(answer) : from(answer))
+        this.askingBeforeClose.set(true);
+        let decision: ReturnType<DialogShellBeforeClose>;
+        try {
+            decision = beforeClose();
+        } catch (error) {
+            this.askingBeforeClose.set(false);
+            throw error;
+        }
+        (isSyncDecision(decision) ? of(decision) : from(decision))
             .pipe(
                 take(1),
-                defaultIfEmpty(false),
-                finalize(() => {
-                    this.isAskingBeforeClose = false;
-                }),
+                defaultIfEmpty<DialogShellCloseDecision, false>(false),
+                finalize(() => this.askingBeforeClose.set(false)),
                 takeUntilDestroyed(this.destroyRef)
             )
-            .subscribe((mayClose) => {
-                if (mayClose && !this.closeDisabled()) dialogRef.close(this.closeResult());
+            .subscribe((answer) => {
+                if (answer === false || this.closeDisabled()) return;
+                closeDialog(dialogRef, answer === true ? this.closeResult() : answer.result, focusOrigin);
             });
     }
+}
+
+function isSyncDecision(decision: ReturnType<DialogShellBeforeClose>): decision is DialogShellCloseDecision {
+    return typeof decision === 'boolean' || 'result' in decision;
+}
+
+// Esc and the backdrop restore focus with the origin CDK itself would use.
+function closeDialog(dialogRef: DialogRef, result: unknown, focusOrigin: FocusOrigin | undefined): void {
+    if (focusOrigin) dialogRef.close(result, { focusOrigin });
+    else dialogRef.close(result);
 }

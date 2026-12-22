@@ -4,6 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Observable, of, Subject, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { PluginDetail } from '../../models/plugin-admin.model';
 import { PluginPurgePreview } from '../../models/plugin-purge-preview.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
@@ -30,11 +31,7 @@ describe('PluginUninstallDialogComponent', () => {
         getPluginPurgePreview: Mock<(identifier: string) => Observable<PluginPurgePreview>>;
         uninstallPlugin: Mock<(identifier: string) => Observable<PluginDetail>>;
     };
-    let dialogRef: {
-        close: Mock<(result?: PluginDetail) => void>;
-        keydownEvents: Subject<KeyboardEvent>;
-        backdropClick: Subject<MouseEvent>;
-    };
+    let dialogRef: FakeDialogRef<PluginDetail>;
 
     function render(): void {
         fixture = TestBed.createComponent(PluginUninstallDialogComponent);
@@ -58,11 +55,7 @@ describe('PluginUninstallDialogComponent', () => {
             getPluginPurgePreview: vi.fn(() => of(buildPluginPurgePreview())),
             uninstallPlugin: vi.fn(() => of(UNINSTALLED)),
         };
-        dialogRef = {
-            close: vi.fn(),
-            keydownEvents: new Subject<KeyboardEvent>(),
-            backdropClick: new Subject<MouseEvent>(),
-        };
+        dialogRef = createFakeDialogRef();
         const data: PluginUninstallDialogData = { identifier: 'weather', pluginName: 'Weather' };
         TestBed.configureTestingModule({
             imports: [PluginUninstallDialogComponent],

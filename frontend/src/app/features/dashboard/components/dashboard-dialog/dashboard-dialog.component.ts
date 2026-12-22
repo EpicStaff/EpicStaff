@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, input, model, output } from '@angul
 import { MatTooltip } from '@angular/material/tooltip';
 import { DialogShellComponent, PaginationControlsComponent } from '@shared/components';
 
-/** Frame of the dashboard's "view all" dialogs: a large shell with a Back arrow, a count and pagination. */
 @Component({
     selector: 'app-dashboard-dialog',
     imports: [DialogShellComponent, MatTooltip, PaginationControlsComponent],

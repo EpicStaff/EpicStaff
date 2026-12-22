@@ -7,6 +7,7 @@ import { WebhookTriggerModel } from '@shared/models';
 import { Subject } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
+import { createFakeDialogRef } from '../dialog-shell/testing/fake-dialog-ref';
 import { WebhookTriggerDialogComponent, WebhookTriggerDialogData } from './webhook-trigger-dialog.component';
 
 const TRIGGER_URL = '/api/webhook-triggers/4/';
@@ -58,7 +59,7 @@ function render(data: WebhookTriggerDialogData): Setup {
             provideHttpClient(),
             provideHttpClientTesting(),
             { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
-            { provide: DialogRef, useValue: { close, keydownEvents: keydown } },
+            { provide: DialogRef, useValue: { ...createFakeDialogRef(), close, keydownEvents: keydown } },
             { provide: DIALOG_DATA, useValue: data },
         ],
     });

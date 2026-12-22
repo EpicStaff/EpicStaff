@@ -3,11 +3,16 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { UnsavedChangesDialogService, UnsavedChangesResult } from '@shared/components';
-import { of, Subject } from 'rxjs';
+import { of } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { ModelPolicyProvider, OrganizationModelPolicy } from '../../models/model-policy.model';
 import { AllowedModelsEditorComponent, AllowedModelsEditorData } from './allowed-models-editor.component';
 
@@ -57,12 +62,7 @@ describe('AllowedModelsEditorComponent', () => {
     let fixture: ComponentFixture<AllowedModelsEditorComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: {
-        close: Mock;
-        disableClose: boolean;
-        keydownEvents: Subject<KeyboardEvent>;
-        backdropClick: Subject<MouseEvent>;
-    };
+    let dialogRef: FakeDialogRef;
     let toast: { success: Mock; error: Mock };
     let unsavedChanges: { confirm: Mock };
 
@@ -70,12 +70,7 @@ describe('AllowedModelsEditorComponent', () => {
     function create(): void {
         vi.useFakeTimers();
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = {
-            close: vi.fn(),
-            disableClose: false,
-            keydownEvents: new Subject<KeyboardEvent>(),
-            backdropClick: new Subject<MouseEvent>(),
-        };
+        dialogRef = createFakeDialogRef();
         toast = { success: vi.fn(), error: vi.fn() };
         unsavedChanges = { confirm: vi.fn() };
         const data: AllowedModelsEditorData = { organizationId: 7, organizationName: 'Acme' };
@@ -565,15 +560,15 @@ describe('AllowedModelsEditorComponent', () => {
     });
 
     // 'save' saves from the question itself (its onSave), then closes as saved; 'cancel' keeps the edits open.
-    it.each<{ trigger: string; dismiss: () => void; answer: UnsavedChangesResult; closedWith: unknown[][] }>([
-        { trigger: 'Cancel', dismiss: () => clickButton('Cancel'), answer: 'save', closedWith: [[true]] },
-        { trigger: 'Cancel', dismiss: () => clickButton('Cancel'), answer: 'dont-save', closedWith: [[undefined]] },
+    it.each<{ trigger: string; dismiss: () => void; answer: UnsavedChangesResult; closedWith: unknown[] }>([
+        { trigger: 'Cancel', dismiss: () => clickButton('Cancel'), answer: 'save', closedWith: [true] },
+        { trigger: 'Cancel', dismiss: () => clickButton('Cancel'), answer: 'dont-save', closedWith: [undefined] },
         { trigger: 'Cancel', dismiss: () => clickButton('Cancel'), answer: 'cancel', closedWith: [] },
         {
             trigger: 'Escape',
             dismiss: () => press(element.querySelector('app-dialog-shell')!, 'Escape'),
             answer: 'dont-save',
-            closedWith: [[undefined]],
+            closedWith: [undefined],
         },
         {
             trigger: 'a backdrop click',
@@ -582,7 +577,7 @@ describe('AllowedModelsEditorComponent', () => {
                 settle();
             },
             answer: 'dont-save',
-            closedWith: [[undefined]],
+            closedWith: [undefined],
         },
     ])('asks on $trigger after a change; $answer closes with $closedWith', ({ dismiss, answer, closedWith }) => {
         render();
@@ -592,7 +587,7 @@ describe('AllowedModelsEditorComponent', () => {
         dismiss();
 
         expect(unsavedChanges.confirm).toHaveBeenCalledTimes(1);
-        expect(dialogRef.close.mock.calls).toEqual(closedWith);
+        expect(closeResults(dialogRef.close)).toEqual(closedWith);
     });
 
     it('asks on Cancel when only the LLM switch changed, and closes without asking once it is pressed back', () => {

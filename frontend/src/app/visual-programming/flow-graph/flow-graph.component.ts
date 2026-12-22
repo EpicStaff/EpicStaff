@@ -1323,7 +1323,6 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         }
     }
 
-    /** Opens the large note edit dialog for `noteNode`, then applies the result. */
     private openNoteDialog(noteNode: GraphNoteModel): void {
         const data: NoteEditDialogData = {
             node: noteNode,

@@ -108,9 +108,9 @@ export function resolveTreeKeyAction(event: CdtTreeKeyEvent, state: CdtTreeKeySt
  */
 function resolveEscapeAction(state: CdtTreeKeyState): CdtTreeKeyAction {
     // First: of everything Escape can mean, a menu is the innermost. It cannot be
-    // open alongside the search dropdown: each one's backdrop blocks the other's
-    // trigger, and the dialog stands one down when the other opens. See
-    // `openSearch` and `openExplainMenu`.
+    // open alongside the search dropdown, but only because the dialog stands one
+    // down when the other opens — both hang off the toolbar, so nothing structural
+    // separates them. See `openSearch` and `openExplainMenu`.
     if (state.explainMenuOpen) {
         return 'close-explain-menu';
     }

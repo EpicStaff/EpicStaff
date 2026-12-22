@@ -9,6 +9,7 @@ import {
     ButtonComponent,
     CheckboxComponent,
     DialogShellBeforeClose,
+    DialogShellCloseDecision,
     DialogShellComponent,
     LoadingSpinnerComponent,
     SearchComponent,
@@ -253,10 +254,7 @@ export class AllowedModelsEditorComponent implements OnInit {
 
     protected readonly title = 'Enabled models';
 
-    /**
-     * Cancel, Esc and the backdrop ask before dropping changes. Save from the question closes the editor here with
-     * `true` (the shell's own close has no result), so the shell is told no.
-     */
+    /** Save from the question closes with `true`, like Save in the header. */
     protected readonly confirmClose: DialogShellBeforeClose = () => {
         // the save's answer decides whether the editor closes
         if (this.isSaving()) return false;
@@ -272,11 +270,10 @@ export class AllowedModelsEditorComponent implements OnInit {
                 onSave: () => this.save(),
             })
             .pipe(
-                map((result) => {
-                    if (result !== 'save') return result === 'dont-save';
-                    this.dialogRef.close(true);
-                    return false;
-                })
+                map(
+                    (result): DialogShellCloseDecision =>
+                        result === 'save' ? { result: true } : result === 'dont-save'
+                )
             );
     };
 

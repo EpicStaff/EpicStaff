@@ -4,10 +4,13 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { getDebugNode } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NgControl } from '@angular/forms';
-import { Subject } from 'rxjs';
-import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { MarketSource } from '../../models/market.model';
 import { buildErrorBody } from '../../testing/plugin-error-fixtures';
 import { buildMarketSource, buildMarketSourceSync } from '../../testing/plugin-fixtures';
@@ -37,11 +40,7 @@ describe('MarketReadTokenDialogComponent', () => {
     let http: HttpTestingController;
     /** What the dialog opens with; read once, when the component is created. */
     let dialogData: MarketReadTokenDialogData;
-    let dialogRef: {
-        close: Mock<(result?: MarketSource) => void>;
-        keydownEvents: Subject<KeyboardEvent>;
-        backdropClick: Subject<MouseEvent>;
-    };
+    let dialogRef: FakeDialogRef<MarketSource>;
 
     function text(node: Element | null | undefined): string {
         return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -89,11 +88,7 @@ describe('MarketReadTokenDialogComponent', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = {
-            close: vi.fn(),
-            keydownEvents: new Subject<KeyboardEvent>(),
-            backdropClick: new Subject<MouseEvent>(),
-        };
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [MarketReadTokenDialogComponent],
             providers: [
@@ -255,7 +250,7 @@ describe('MarketReadTokenDialogComponent', () => {
         dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
         fixture.destroy();
 
-        expect(dialogRef.close.mock.calls).toEqual([[undefined]]);
+        expect(closeResults(dialogRef.close)).toEqual([undefined]);
         expect(token.value ?? '').toBe('');
     });
 

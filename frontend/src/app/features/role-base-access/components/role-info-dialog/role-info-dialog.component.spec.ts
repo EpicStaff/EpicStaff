@@ -1,4 +1,4 @@
-import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { Dialog, DIALOG_DATA } from '@angular/cdk/dialog';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActionCode, CatalogResourceType, CatalogResponse, GetRoleResponse, ResourceCode } from '@shared/models';
@@ -12,6 +12,7 @@ import { EMPTY, Observable, of, Subject } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { RoleInfoDialogComponent } from './role-info-dialog.component';
 
 class ResizeObserverStub {
@@ -102,7 +103,7 @@ describe('RoleInfoDialogComponent with extension rows', () => {
         TestBed.configureTestingModule({
             imports: [RoleInfoDialogComponent],
             providers: [
-                { provide: DialogRef, useValue: { close: vi.fn() } },
+                provideFakeDialogRef(),
                 { provide: DIALOG_DATA, useValue: MEMBER },
                 { provide: Dialog, useValue: { open: vi.fn() } },
                 {

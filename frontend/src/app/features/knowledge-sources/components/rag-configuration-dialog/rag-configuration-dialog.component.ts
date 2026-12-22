@@ -37,7 +37,6 @@ export abstract class RagConfigurationDialogComponent {
     protected abstract readonly ragLabel: string;
     protected abstract readonly hasUnsavedChanges: Signal<boolean>;
 
-    /** Close, ✕, Esc and the backdrop ask before dropping unsaved changes. */
     readonly confirmClose: DialogShellBeforeClose = () => {
         if (!this.hasUnsavedChanges()) return true;
 

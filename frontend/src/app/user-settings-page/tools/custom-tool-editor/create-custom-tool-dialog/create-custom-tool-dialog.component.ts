@@ -368,7 +368,6 @@ export class CreateCustomToolDialogComponent {
 
     private monacoJsonEditor: MonacoEditor.IStandaloneCodeEditor | null = null;
 
-    /** Esc, the backdrop and Cancel never close mid-save, and ask before dropping unsaved changes. */
     protected readonly confirmClose: DialogShellBeforeClose = () => {
         if (this.isSaving()) return false;
         if (this.computeSnapshot() === this.initialSnapshot) return true;

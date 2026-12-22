@@ -4,10 +4,13 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { getDebugNode } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NgControl } from '@angular/forms';
-import { Subject } from 'rxjs';
-import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { MarketListedKey, MarketSource } from '../../models/market.model';
 import { buildErrorBody, buildProblemListErrorBody } from '../../testing/plugin-error-fixtures';
 import {
@@ -41,11 +44,7 @@ describe('MarketSourceAddDialogComponent', () => {
     let fixture: ComponentFixture<MarketSourceAddDialogComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: {
-        close: Mock<(result?: MarketSource) => void>;
-        keydownEvents: Subject<KeyboardEvent>;
-        backdropClick: Subject<MouseEvent>;
-    };
+    let dialogRef: FakeDialogRef<MarketSource>;
 
     function text(node: Element | null | undefined): string {
         return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -134,11 +133,7 @@ describe('MarketSourceAddDialogComponent', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = {
-            close: vi.fn(),
-            keydownEvents: new Subject<KeyboardEvent>(),
-            backdropClick: new Subject<MouseEvent>(),
-        };
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [MarketSourceAddDialogComponent],
             providers: [
@@ -460,7 +455,7 @@ describe('MarketSourceAddDialogComponent', () => {
             dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
             fixture.destroy();
 
-            expect(dialogRef.close.mock.calls).toEqual([[undefined]]);
+            expect(closeResults(dialogRef.close)).toEqual([undefined]);
             expect(token.value ?? '').toBe('');
         });
 

@@ -3,11 +3,11 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, input, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 
 import { CreateSurfaceRequest } from '../../../../../features/agent-definitions/models/surface.model';
 import { SurfaceCardComponent } from '../../../../../features/agent-definitions/pages/agent-definitions-page/components/agent-detail/agent-surfaces-panel/surface-card/surface-card.component';
 import { SurfaceCatalogsStore } from '../../../../../features/agent-definitions/services/surface-catalogs-store.service';
+import { createFakeDialogRef } from '../../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { InlineSurface } from '../../../../core/models/task-node.model';
 import { LocalSurfaceDialogComponent, LocalSurfaceDialogData } from './local-surface-dialog.component';
 
@@ -52,7 +52,7 @@ function render(data: LocalSurfaceDialogData = { mode: 'create', inlineSurface: 
     const close = vi.fn();
     TestBed.configureTestingModule({
         providers: [
-            { provide: DialogRef, useValue: { close } },
+            { provide: DialogRef, useValue: { ...createFakeDialogRef(), close } },
             { provide: DIALOG_DATA, useValue: data },
         ],
     });
@@ -125,12 +125,7 @@ describe('LocalSurfaceDialogComponent in its dialog frame', () => {
                 provideHttpClientTesting(),
                 {
                     provide: DialogRef,
-                    useValue: {
-                        close,
-                        disableClose: false,
-                        keydownEvents: new Subject(),
-                        backdropClick: new Subject(),
-                    },
+                    useValue: { ...createFakeDialogRef(), close },
                 },
                 { provide: DIALOG_DATA, useValue: { mode: 'create', inlineSurface: null, llmConfigId: null } },
             ],

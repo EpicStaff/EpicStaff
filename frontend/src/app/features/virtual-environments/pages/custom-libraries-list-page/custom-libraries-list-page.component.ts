@@ -107,8 +107,6 @@ export class CustomLibrariesListPageComponent {
     /** Called by the page that owns the tab, where the create button lives. */
     openCreateDialog(): void {
         this.dialog
-            // The dialog sets `[closeOnBackdrop]="false"`: a stray backdrop click must not throw away a half-filled
-            // wheel list.
             .open<CustomLibraryDialogResult>(CustomLibraryDialogComponent, dialogShellConfig())
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {

@@ -16,6 +16,7 @@ import { CustomToolsService } from '../../../../features/tools/services/custom-t
 import { ToolsEventsService } from '../../../../features/tools/services/tools-events.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import {
     executionTimeoutLimitsResponse,
     provideLoadedExecutionTimeoutLimits,
@@ -94,12 +95,7 @@ function openDialog(
             ...limitsProviders,
             {
                 provide: DialogRef,
-                useValue: {
-                    disableClose: false,
-                    backdropClick: new Subject(),
-                    keydownEvents: new Subject(),
-                    close: vi.fn(),
-                },
+                useValue: createFakeDialogRef(),
             },
             { provide: DIALOG_DATA, useValue: selectedTool ? { selectedTool } : null },
             { provide: CustomToolsService, useValue: customTools },
@@ -144,25 +140,19 @@ function headerButton(fixture: ComponentFixture<CreateCustomToolDialogComponent>
     )!;
 }
 
-interface DialogRefFake {
-    close: ReturnType<typeof vi.fn>;
-    backdropClick: Subject<MouseEvent>;
-    keydownEvents: Subject<KeyboardEvent>;
-}
-
 /** Cancel, Esc and the backdrop: every way to leave the dialog without saving. */
 const DISMISSALS: [string, (fixture: ComponentFixture<CreateCustomToolDialogComponent>) => void][] = [
     ['Cancel', (fixture) => clickCancel(fixture)],
     [
         'Escape',
         () =>
-            (TestBed.inject(DialogRef) as unknown as DialogRefFake).keydownEvents.next(
+            (TestBed.inject(DialogRef) as unknown as FakeDialogRef).keydownEvents.next(
                 new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
             ),
     ],
     [
         'a backdrop click',
-        () => (TestBed.inject(DialogRef) as unknown as DialogRefFake).backdropClick.next(new MouseEvent('click')),
+        () => (TestBed.inject(DialogRef) as unknown as FakeDialogRef).backdropClick.next(new MouseEvent('click')),
     ],
 ];
 
@@ -226,7 +216,7 @@ describe('CreateCustomToolDialogComponent', () => {
 
     it('asks before discarding an edited timeout, and sends it on save', () => {
         const { fixture, customTools } = openDialog(STORED_TOOL);
-        const dialogRef = TestBed.inject(DialogRef) as unknown as { close: ReturnType<typeof vi.fn> };
+        const dialogRef = TestBed.inject(DialogRef) as unknown as FakeDialogRef;
         const confirm = TestBed.inject(ConfirmationDialogService).confirm as ReturnType<typeof vi.fn>;
         confirm.mockReturnValue(of(false));
 
@@ -243,7 +233,7 @@ describe('CreateCustomToolDialogComponent', () => {
 
     it.each(DISMISSALS)('asks on %s after a change and closes on yes', (_case, dismiss) => {
         const { fixture } = openDialog(STORED_TOOL);
-        const dialogRef = TestBed.inject(DialogRef) as unknown as DialogRefFake;
+        const dialogRef = TestBed.inject(DialogRef) as unknown as FakeDialogRef;
         const confirm = TestBed.inject(ConfirmationDialogService).confirm as ReturnType<typeof vi.fn>;
         confirm.mockReturnValue(of(true));
         typeTimeout(fixture, '00:15:00');
@@ -256,7 +246,7 @@ describe('CreateCustomToolDialogComponent', () => {
 
     it.each(DISMISSALS)('neither asks nor closes on %s while a save is in flight', (_case, dismiss) => {
         const { fixture, customTools } = openDialog(STORED_TOOL);
-        const dialogRef = TestBed.inject(DialogRef) as unknown as DialogRefFake;
+        const dialogRef = TestBed.inject(DialogRef) as unknown as FakeDialogRef;
         const confirm = TestBed.inject(ConfirmationDialogService).confirm as ReturnType<typeof vi.fn>;
         customTools.updatePythonCodeToolV2.mockReturnValue(new Subject());
         typeTimeout(fixture, '00:15:00');
@@ -395,7 +385,7 @@ describe('CreateCustomToolDialogComponent', () => {
         limits.next(executionTimeoutLimitsResponse(TEST_EXECUTION_TIMEOUT_LIMITS));
         limits.complete();
         fixture.detectChanges();
-        const dialogRef = TestBed.inject(DialogRef) as unknown as { close: ReturnType<typeof vi.fn> };
+        const dialogRef = TestBed.inject(DialogRef) as unknown as FakeDialogRef;
         const confirm = TestBed.inject(ConfirmationDialogService).confirm as ReturnType<typeof vi.fn>;
 
         expect(timeoutInput(fixture)?.value).toBe(shown);

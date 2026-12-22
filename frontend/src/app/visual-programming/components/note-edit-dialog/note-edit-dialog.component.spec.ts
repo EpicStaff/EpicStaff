@@ -4,8 +4,12 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { AuthorshipFooterComponent } from '@shared/components';
-import { Subject } from 'rxjs';
 
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { GraphNoteModel } from '../../core/models/node.model';
 import { NoteEditDialogComponent, NoteEditDialogData } from './note-edit-dialog.component';
 
@@ -16,25 +20,13 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-interface DialogRefFake {
-    close: ReturnType<typeof vi.fn>;
-    disableClose: boolean;
-    keydownEvents: Subject<KeyboardEvent>;
-    backdropClick: Subject<MouseEvent>;
-}
-
 describe('NoteEditDialogComponent closing', () => {
     let fixture: ComponentFixture<NoteEditDialogComponent>;
-    let dialogRef: DialogRefFake;
+    let dialogRef: FakeDialogRef;
 
     function open(readonly: boolean): void {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = {
-            close: vi.fn(),
-            disableClose: false,
-            keydownEvents: new Subject(),
-            backdropClick: new Subject(),
-        };
+        dialogRef = createFakeDialogRef();
         const data: NoteEditDialogData = {
             node: { data: { content: 'Call the supplier' } } as unknown as GraphNoteModel,
             authorship: { created_by: null, created_at: null, last_edited_by: null, last_edited_at: null },
@@ -98,7 +90,7 @@ describe('NoteEditDialogComponent closing', () => {
 
         close();
 
-        expect(dialogRef.close.mock.calls).toEqual([[{ content: 'Call the supplier on Monday' }]]);
+        expect(closeResults(dialogRef.close)).toEqual([{ content: 'Call the supplier on Monday' }]);
     });
 
     it.each(closings)('closes a read-only note with nothing to save on %s', (_case, close) => {
@@ -106,7 +98,7 @@ describe('NoteEditDialogComponent closing', () => {
 
         close();
 
-        expect(dialogRef.close.mock.calls).toEqual([[undefined]]);
+        expect(closeResults(dialogRef.close)).toEqual([undefined]);
     });
 
     it('stays open on a backdrop click, so a stray click keeps the note', () => {

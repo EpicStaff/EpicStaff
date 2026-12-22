@@ -2,10 +2,9 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
-import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { MarketCaCertificate, MarketSource } from '../../models/market.model';
 import { buildErrorBody, buildProblemListErrorBody } from '../../testing/plugin-error-fixtures';
 import { buildMarketSource, buildMarketSourceSync } from '../../testing/plugin-fixtures';
@@ -35,11 +34,7 @@ describe('MarketCaCertificatesDialogComponent', () => {
     let element: HTMLElement;
     let http: HttpTestingController;
     let dialogData: MarketCaCertificatesDialogData;
-    let dialogRef: {
-        close: Mock<(result?: MarketSource) => void>;
-        keydownEvents: Subject<KeyboardEvent>;
-        backdropClick: Subject<MouseEvent>;
-    };
+    let dialogRef: FakeDialogRef<MarketSource>;
 
     function text(node: Element | null | undefined): string {
         return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -78,11 +73,7 @@ describe('MarketCaCertificatesDialogComponent', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = {
-            close: vi.fn(),
-            keydownEvents: new Subject<KeyboardEvent>(),
-            backdropClick: new Subject<MouseEvent>(),
-        };
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [MarketCaCertificatesDialogComponent],
             providers: [

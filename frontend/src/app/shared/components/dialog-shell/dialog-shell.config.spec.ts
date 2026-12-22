@@ -54,8 +54,6 @@ describe('largeDialogShellConfig', () => {
         const config = largeDialogShellConfig({
             width: '900px',
             maxWidth: '95vw',
-            height: '600px',
-            maxHeight: '90vh',
             ariaLabelledBy: 'my-title',
             data: { secretId: 3 },
         });
@@ -63,20 +61,30 @@ describe('largeDialogShellConfig', () => {
         expect(config).toMatchObject({
             width: '900px',
             maxWidth: '95vw',
-            height: '600px',
-            maxHeight: '90vh',
             ariaLabelledBy: 'my-title',
             data: { secretId: 3 },
         });
     });
 
+    // The pane and the large shell's own height in its stylesheet must agree, or the dialog's content overflows.
+    it('keeps the large height whatever height a caller passes', () => {
+        const config: { height?: unknown; maxHeight?: unknown } = largeDialogShellConfig(
+            // @ts-expect-error a large dialog takes no height of its own
+            { height: '600px', maxHeight: '90vh' }
+        );
+
+        expect(config.height).toBe(LARGE_DIALOG_SHELL_HEIGHT);
+        expect(config.maxHeight).toBe(LARGE_DIALOG_SHELL_HEIGHT);
+    });
+
     it('keeps the large settings for a key the caller passes as undefined', () => {
         // Typed as a caller forwarding its own optional settings, where any of them may be unset.
-        const callerConfig: DialogConfig<unknown, never> = {
+        const callerConfig: Pick<
+            DialogConfig<unknown, never>,
+            'width' | 'maxWidth' | 'ariaModal' | 'ariaLabelledBy'
+        > = {
             width: undefined,
             maxWidth: undefined,
-            height: undefined,
-            maxHeight: undefined,
             ariaModal: undefined,
             ariaLabelledBy: undefined,
         };

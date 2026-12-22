@@ -1,3 +1,4 @@
+import { InteractivityChecker } from '@angular/cdk/a11y';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -8,6 +9,10 @@ import { NodeType } from '@shared/models';
 import { Observable, of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
+import {
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { CDT_EXPLANATION_LIMITS } from '../../../../core/constants/cdt-explanation-limits';
 import { CdtExplainRequest, CdtExplainResponse } from '../../../../core/models/cdt-explain-api.model';
 import { CdtExplanation, CdtExplanations } from '../../../../core/models/classification-decision-table.model';
@@ -149,7 +154,8 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
                 { provide: DIALOG_DATA, useValue: data },
                 {
                     provide: DialogRef,
-                    useValue: { close: vi.fn(), backdropClick: new Subject(), keydownEvents: new Subject() },
+                    // Opened with disableClose: it closes itself, one layer per Esc.
+                    useValue: createFakeDialogRef({ disableClose: true }),
                 },
                 { provide: CdtExplainApiService, useValue: explainApi },
                 { provide: FLOW_EDITOR_PREVIEW, useValue: options.isPreview ?? false },
@@ -192,6 +198,7 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
     afterEach(() => {
         document.querySelectorAll('.cdk-overlay-container').forEach((element) => (element.innerHTML = ''));
         localStorage.clear();
+        vi.restoreAllMocks();
     });
 
     function blockTitled(title: string): HTMLElement {
@@ -556,22 +563,14 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
         });
     });
 
-    // The shell's own Esc and backdrop handling stays off here: one Esc closes only the innermost layer.
+    // Opened with disableClose, the dialog handles Esc itself: one Esc closes only the innermost layer.
     describe('dismissing its layers', () => {
-        function dialogRef(): { close: ReturnType<typeof vi.fn>; keydownEvents: Subject<KeyboardEvent> } {
-            return TestBed.inject(DialogRef) as unknown as {
-                close: ReturnType<typeof vi.fn>;
-                keydownEvents: Subject<KeyboardEvent>;
-            };
+        function dialogRef(): FakeDialogRef {
+            return TestBed.inject(DialogRef) as unknown as FakeDialogRef;
         }
 
         function pressEscape(): void {
             dialogRef().keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
-            fixture.detectChanges();
-        }
-
-        function clickBackdrop(): void {
-            document.querySelector<HTMLElement>('.cdk-overlay-backdrop')!.click();
             fixture.detectChanges();
         }
 
@@ -613,55 +612,140 @@ describe('CdtDecisionTreeDialogComponent — explanations', () => {
             expect(dialogRef().close).toHaveBeenCalledOnce();
         });
 
-        it('closes only the search dropdown on a backdrop click, and gives the focus back to the box', async () => {
+        /** A real click: CDK tells an outside click from the pointerdown that starts it. */
+        function clickOutside(target: HTMLElement): void {
+            target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+            target.focus();
+            target.click();
+            fixture.detectChanges();
+        }
+
+        function searchCount(): string {
+            return host.querySelector('.cdt-tree__search-count')?.textContent?.trim() ?? '';
+        }
+
+        function chevron(): HTMLButtonElement {
+            return host.querySelector<HTMLButtonElement>('.cdt-tree__explain-all-menu')!;
+        }
+
+        function openExplainMenuFrom(button: HTMLButtonElement): void {
+            button.click();
+            fixture.detectChanges();
+        }
+
+        // The panels open over a canvas and toolbar that stay usable: a backdrop would eat the first click on them.
+        it('steps to the next match on the first click while the search dropdown is open', async () => {
             mount(input());
             await expandSearch();
-            // A click on the backdrop takes the focus off the box first.
-            searchBox()!.blur();
+            const box = searchBox()!;
+            box.value = 'r';
+            box.dispatchEvent(new Event('input'));
+            box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+            fixture.detectChanges();
+            box.click();
+            fixture.detectChanges();
+            expect(isSearchDropdownOpen()).toBe(true);
+            expect(searchCount()).toMatch(/^1 \/ [2-9]/);
+            // jsdom does no hit testing: a backdrop over the toolbar is what would take this click in a browser.
+            expect(document.querySelector('.cdk-overlay-backdrop')).toBeNull();
 
-            clickBackdrop();
+            clickOutside(host.querySelector<HTMLButtonElement>('[aria-label="Next match"]')!);
+
+            expect(searchCount()).toMatch(/^2 \//);
+        });
+
+        it('closes the search dropdown on a click on a block and leaves the focus on that block', async () => {
+            mount(input());
+            await expandSearch();
+            const block = blockTitled('Spam').querySelector<HTMLElement>('.cdt-tree-block__body')!;
+
+            clickOutside(block);
 
             expect(isSearchDropdownOpen()).toBe(false);
-            expect(document.activeElement).toBe(searchBox());
+            expect(document.activeElement).toBe(block);
             expect(dialogRef().close).not.toHaveBeenCalled();
         });
 
-        it('collapses the expanded box from the search icon once the dropdown is closed', async () => {
+        it('reopens a closed search dropdown from the search icon, and collapses the box when it is open', async () => {
             mount(input());
             await expandSearch();
-            clickBackdrop();
+            pressEscape();
+            expect(isSearchDropdownOpen()).toBe(false);
+            const toggle = host.querySelector<HTMLButtonElement>('.cdt-tree__search-toggle')!;
 
-            host.querySelector<HTMLButtonElement>('.cdt-tree__search-toggle')!.click();
-            fixture.detectChanges();
+            clickOutside(toggle);
+            expect(isSearchDropdownOpen()).toBe(true);
 
+            clickOutside(toggle);
             expect(searchBox()).toBeNull();
             expect(isSearchDropdownOpen()).toBe(false);
         });
 
-        it('opens the model menu with a backdrop, and a backdrop click closes it', () => {
-            mount(input());
-
-            host.querySelector<HTMLButtonElement>('.cdt-tree__explain-all-menu')!.click();
-            fixture.detectChanges();
-            expect(isExplainMenuOpen()).toBe(true);
-
-            clickBackdrop();
-
-            expect(isExplainMenuOpen()).toBe(false);
-            expect(dialogRef().close).not.toHaveBeenCalled();
-        });
-
-        // Behind the backdrop, a second chevron is reachable only from code; that call must not reopen the menu there.
-        it('only closes the open model menu when asked to open it from the other chevron', () => {
+        it('moves the model menu to the other chevron, and closes it from the chevron that opened it', () => {
             mount(input());
             openBlock('Spam');
-            host.querySelector<HTMLButtonElement>('.cdt-tree__explain-all-menu')!.click();
-            fixture.detectChanges();
+            const stepChevron = detail()!.querySelector<HTMLButtonElement>('.cdt-tree-detail__explain-menu')!;
+            openExplainMenuFrom(chevron());
 
-            detail()!.querySelector<HTMLButtonElement>('.cdt-tree-detail__explain-menu')!.click();
+            clickOutside(stepChevron);
+            expect(isExplainMenuOpen()).toBe(true);
+
+            clickOutside(stepChevron);
+            expect(isExplainMenuOpen()).toBe(false);
+        });
+
+        // The menu gives the focus back to its chevron only when the focus went with it.
+        it('closes the model menu on a click into the search box and keeps the focus in the box', async () => {
+            mount(input());
+            await expandSearch();
+            openExplainMenuFrom(chevron());
+            expect(isExplainMenuOpen()).toBe(true);
+            // jsdom does no hit testing: a backdrop over the toolbar is what would take this click in a browser.
+            expect(document.querySelector('.cdk-overlay-backdrop')).toBeNull();
+
+            clickOutside(searchBox()!);
+
+            expect(isExplainMenuOpen()).toBe(false);
+            expect(document.activeElement).toBe(searchBox());
+        });
+
+        // Keyboard users would otherwise stay on the chevron, with the menu out of reach.
+        it('moves the focus to the first model when the model menu opens', async () => {
+            // jsdom lays nothing out, so CDK would count every item as hidden and focus none of them.
+            vi.spyOn(InteractivityChecker.prototype, 'isVisible').mockReturnValue(true);
+            vi.spyOn(InteractivityChecker.prototype, 'isTabbable').mockImplementation(
+                (element) => !(element as HTMLButtonElement).disabled
+            );
+            mount(input());
+            chevron().focus();
+
+            openExplainMenuFrom(chevron());
+            await fixture.whenStable();
+
+            expect(document.activeElement).toBe(document.querySelector('.cdt-tree-explain-menu__item'));
+        });
+
+        it.each<[string, (item: HTMLButtonElement) => void]>([
+            [
+                'Escape',
+                (item) =>
+                    item.dispatchEvent(
+                        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+                    ),
+            ],
+            ['a pick', (item) => item.click()],
+        ])('gives the focus back to the chevron when %s closes the model menu', (_case, closeMenu) => {
+            mount(input());
+            openExplainMenuFrom(chevron());
+            const item = document.querySelector<HTMLButtonElement>('.cdt-tree-explain-menu__item')!;
+            item.focus();
+
+            closeMenu(item);
             fixture.detectChanges();
 
             expect(isExplainMenuOpen()).toBe(false);
+            expect(document.activeElement).toBe(chevron());
+            expect(dialogRef().close).not.toHaveBeenCalled();
         });
     });
 });

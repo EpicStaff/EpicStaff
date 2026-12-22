@@ -4,9 +4,13 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { JsonEditorComponent } from '@shared/components';
-import { Subject } from 'rxjs';
 
 import { ToastService } from '../../../services/notifications';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { DisplayedTelegramField } from '../../core/models/telegram-trigger.model';
 import { TelegramTriggerEditingDialogComponent } from './telegram-trigger-editing-dialog.component';
 
@@ -17,30 +21,18 @@ class ResizeObserverStub {
     disconnect(): void {}
 }
 
-interface DialogRefFake {
-    close: ReturnType<typeof vi.fn>;
-    disableClose: boolean;
-    keydownEvents: Subject<KeyboardEvent>;
-    backdropClick: Subject<MouseEvent>;
-}
-
 function picked(parent: string, fieldName: string, variablePath: string): DisplayedTelegramField {
     return { parent, field_name: fieldName, variable_path: variablePath } as DisplayedTelegramField;
 }
 
 describe('TelegramTriggerEditingDialogComponent', () => {
     let fixture: ComponentFixture<TelegramTriggerEditingDialogComponent>;
-    let dialogRef: DialogRefFake;
+    let dialogRef: FakeDialogRef;
     let toastError: ReturnType<typeof vi.fn>;
 
     function open(selectedFields: DisplayedTelegramField[]): void {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = {
-            close: vi.fn(),
-            disableClose: false,
-            keydownEvents: new Subject(),
-            backdropClick: new Subject(),
-        };
+        dialogRef = createFakeDialogRef();
         toastError = vi.fn();
         TestBed.configureTestingModule({
             imports: [TelegramTriggerEditingDialogComponent],
@@ -101,7 +93,7 @@ describe('TelegramTriggerEditingDialogComponent', () => {
 
         dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
 
-        expect(dialogRef.close.mock.calls).toEqual([[undefined]]);
+        expect(closeResults(dialogRef.close)).toEqual([undefined]);
     });
 
     it('stays open on a backdrop click, so a stray click keeps the picked fields', () => {

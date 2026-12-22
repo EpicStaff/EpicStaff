@@ -330,12 +330,11 @@
     `.cdk-overlay-container`, so its rules use global tokens, never a `:host` alias.
 -->
 <ng-template #explainMenuTpl>
-    <!-- The focus moves in on open and back to the chevron on close; the controller closes it on Escape. -->
+    <!-- Focus in on open, back to the chevron on close (see `openExplainMenu`); Escape closes it. -->
     <div
         class="cdt-tree-explain-menu"
         role="menu"
         cdkTrapFocus
-        [cdkTrapFocusAutoCapture]="true"
         [attr.aria-label]="copy.explainMenuLabel"
     >
         @for (option of explainLlmOptions; track option.id) {

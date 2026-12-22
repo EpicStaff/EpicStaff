@@ -4,10 +4,14 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, forwardRef, input, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService, ConfirmationResult } from '@shared/components';
-import { Observable, of, Subject } from 'rxjs';
+import { Observable, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../services/notifications';
+import {
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { CollectionsStorageService } from '../../../services/collections-storage.service';
 import { IndexingConfirmationDialogService } from '../../../services/indexing-confirmation-dialog.service';
 import { KnowledgeSourcesPollingService } from '../../../services/knowledge-sources-polling.service';
@@ -40,16 +44,12 @@ class NaiveRagConfigurationStubComponent {
 
 describe('NaiveRagConfigurationDialog closing', () => {
     let fixture: ComponentFixture<NaiveRagConfigurationDialog>;
-    let keydownEvents: Subject<KeyboardEvent>;
-    let backdropClick: Subject<MouseEvent>;
-    let close: ReturnType<typeof vi.fn>;
+    let dialogRef: FakeDialogRef;
     let confirm: ReturnType<typeof vi.fn<() => Observable<ConfirmationResult>>>;
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        keydownEvents = new Subject();
-        backdropClick = new Subject();
-        close = vi.fn();
+        dialogRef = createFakeDialogRef();
         confirm = vi.fn<() => Observable<ConfirmationResult>>();
         TestBed.configureTestingModule({
             imports: [NaiveRagConfigurationDialog],
@@ -57,7 +57,7 @@ describe('NaiveRagConfigurationDialog closing', () => {
                 // Icons load their SVG over HTTP.
                 provideHttpClient(),
                 provideHttpClientTesting(),
-                { provide: DialogRef, useValue: { close, keydownEvents, backdropClick, disableClose: false } },
+                { provide: DialogRef, useValue: dialogRef },
                 { provide: DIALOG_DATA, useValue: { ragId: 3, ragType: 'naive', collectionId: 1 } },
                 { provide: ToastService, useValue: { error: vi.fn(), success: vi.fn() } },
                 { provide: ConfirmationDialogService, useValue: { confirm } },
@@ -95,15 +95,18 @@ describe('NaiveRagConfigurationDialog closing', () => {
                     .find((button) => button.textContent?.trim() === 'Close')!
                     .click(),
         ],
-        ['Escape', () => keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))],
-        ['a backdrop click', () => backdropClick.next(new MouseEvent('click'))],
+        [
+            'Escape',
+            () => dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })),
+        ],
+        ['a backdrop click', () => dialogRef.backdropClick.next(new MouseEvent('click'))],
     ];
 
     it.each(dismissals)('closes on %s without asking when nothing is unsaved', (_case, dismiss) => {
         dismiss();
 
         expect(confirm).not.toHaveBeenCalled();
-        expect(close).toHaveBeenCalledOnce();
+        expect(dialogRef.close).toHaveBeenCalledOnce();
     });
 
     it.each(dismissals)('asks on %s with unsaved changes and closes only on Leave', (_case, dismiss) => {
@@ -111,12 +114,12 @@ describe('NaiveRagConfigurationDialog closing', () => {
         confirm.mockReturnValueOnce(of(false));
 
         dismiss();
-        expect(close).not.toHaveBeenCalled();
+        expect(dialogRef.close).not.toHaveBeenCalled();
 
         confirm.mockReturnValueOnce(of(true));
         dismiss();
 
         expect(confirm).toHaveBeenCalledTimes(2);
-        expect(close).toHaveBeenCalledOnce();
+        expect(dialogRef.close).toHaveBeenCalledOnce();
     });
 });

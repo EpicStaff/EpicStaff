@@ -1,4 +1,4 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -6,6 +6,14 @@ import { ConfirmationDialogService, ConfirmationResult } from '@shared/component
 import { of, Subject } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
+import {
+    clickBackdrop,
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+    pressEscape,
+    provideFakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { StorageTreeResponse, StorageUploadOutcome } from '../../models/storage.models';
 import { StorageApiService } from '../../services/storage-api.service';
 import { StorageUploadService } from '../../services/storage-upload.service';
@@ -40,17 +48,15 @@ class ResizeObserverStub {
 describe('CreateFolderDialogComponent dismissal', () => {
     let fixture: ComponentFixture<CreateFolderDialogComponent>;
     let component: CreateFolderDialogComponent;
-    let backdropClick: Subject<MouseEvent>;
-    let keydownEvents: Subject<KeyboardEvent>;
-    let close: ReturnType<typeof vi.fn>;
+    let dialogRef: FakeDialogRef;
+    let close: FakeDialogRef['close'];
     let confirm: ReturnType<typeof vi.fn>;
     let confirmAnswer: Subject<ConfirmationResult>;
     let uploadOutcomes: Subject<StorageUploadOutcome>;
 
     beforeEach(() => {
-        backdropClick = new Subject();
-        keydownEvents = new Subject();
-        close = vi.fn();
+        dialogRef = createFakeDialogRef();
+        close = dialogRef.close;
         confirmAnswer = new Subject();
         confirm = vi.fn(() => confirmAnswer);
         uploadOutcomes = new Subject();
@@ -62,10 +68,7 @@ describe('CreateFolderDialogComponent dismissal', () => {
                 // Icons load their SVG over HTTP.
                 provideHttpClient(),
                 provideHttpClientTesting(),
-                {
-                    provide: DialogRef,
-                    useValue: { backdropClick, keydownEvents, close, disableClose: false } as unknown as DialogRef,
-                },
+                provideFakeDialogRef(dialogRef),
                 { provide: DIALOG_DATA, useValue: {} },
                 {
                     provide: StorageApiService,
@@ -102,12 +105,6 @@ describe('CreateFolderDialogComponent dismissal', () => {
         return new File(['content'], name, { type: 'text/plain' });
     }
 
-    function pressEscape(init: KeyboardEventInit = {}): KeyboardEvent {
-        const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, ...init });
-        keydownEvents.next(event);
-        return event;
-    }
-
     function startUpload(files: File[]): void {
         component.files.set(files);
         component.onConfirm();
@@ -121,8 +118,8 @@ describe('CreateFolderDialogComponent dismissal', () => {
     }
 
     it.each([
-        { label: 'backdrop click', dismiss: () => backdropClick.next(new MouseEvent('click')) },
-        { label: 'Escape', dismiss: () => pressEscape() },
+        { label: 'backdrop click', dismiss: () => clickBackdrop(dialogRef) },
+        { label: 'Escape', dismiss: () => pressEscape(dialogRef) },
         { label: 'the Cancel button', dismiss: () => clickCancel() },
     ])('asks before closing on $label while uploading', ({ dismiss }) => {
         startUpload([file('a.txt')]);
@@ -135,7 +132,7 @@ describe('CreateFolderDialogComponent dismissal', () => {
 
     it('stays open and keeps uploading when the user declines', () => {
         startUpload([file('a.txt')]);
-        backdropClick.next(new MouseEvent('click'));
+        clickBackdrop(dialogRef);
 
         confirmAnswer.next(false);
 
@@ -148,32 +145,32 @@ describe('CreateFolderDialogComponent dismissal', () => {
         startUpload([first, file('b.txt'), file('c.txt')]);
         landed(first);
 
-        backdropClick.next(new MouseEvent('click'));
+        clickBackdrop(dialogRef);
         confirmAnswer.next(true);
 
-        expect(close).toHaveBeenCalledWith({ type: 'upload', count: 1 });
+        expect(closeResults(close)).toEqual([{ type: 'upload', count: 1 }]);
     });
 
     it('reports an upload even with nothing counted, so the opener reloads its tree', () => {
         startUpload([file('a.txt')]);
 
-        pressEscape();
+        pressEscape(dialogRef);
         confirmAnswer.next(true);
 
-        expect(close).toHaveBeenCalledWith({ type: 'upload', count: 0 });
+        expect(closeResults(close)).toEqual([{ type: 'upload', count: 0 }]);
     });
 
     it('closes once the question is answered when the batch succeeded meanwhile', () => {
         const only = file('a.txt');
         startUpload([only]);
-        backdropClick.next(new MouseEvent('click'));
+        clickBackdrop(dialogRef);
 
         landed(only);
         uploadOutcomes.complete();
         expect(close).not.toHaveBeenCalled();
 
         confirmAnswer.next(false);
-        expect(close).toHaveBeenCalledWith({ type: 'upload', count: 1 });
+        expect(closeResults(close)).toEqual([{ type: 'upload', count: 1 }]);
     });
 
     it('counts earlier attempts when a later dismissal closes the dialog', () => {
@@ -187,9 +184,9 @@ describe('CreateFolderDialogComponent dismissal', () => {
         expect(component.isUploading()).toBe(false);
         expect(component.files()).toEqual([bad]);
 
-        pressEscape();
+        pressEscape(dialogRef);
 
         expect(confirm).not.toHaveBeenCalled();
-        expect(close).toHaveBeenCalledWith({ type: 'upload', count: 1 });
+        expect(closeResults(close)).toEqual([{ type: 'upload', count: 1 }]);
     });
 });

@@ -548,8 +548,6 @@ export class VenvsListPageComponent implements OnInit {
 
     onCreate(): void {
         this.dialog
-            // The dialog sets `[closeOnBackdrop]="false"`: a stray backdrop click must not throw away a half-filled
-            // library table.
             .open<Venv | null>(VenvDialogComponent, largeDialogShellConfig())
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((venv) => {

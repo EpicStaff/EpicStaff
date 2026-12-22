@@ -5,7 +5,6 @@
     [dialogTitle]="title()"
     [showClose]="false"
     [closeOnBackdrop]="false"
-    [closeResult]="null"
     (appEnterSubmit)="submit()"
     [appEnterSubmitDisabled]="isSubmitting()"
 >
@@ -26,7 +25,7 @@
         {{ submitLabel() }}
     </app-button>
 
-    <!-- The form scrolls; cdkScrollable: tooltips opened from a row follow it. -->
+    <!-- cdkScrollable: tooltips opened from a row follow the form when it scrolls. -->
     <form
         class="venv-dialog__body"
         cdkScrollable

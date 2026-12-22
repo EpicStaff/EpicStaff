@@ -1,6 +1,6 @@
 // Width comes from the overlay pane (dialogShellConfig). The height limit is repeated here because the dialog
 // component's host sits between the pane and the shell, so the pane's limit wouldn't reach the scrolling body.
-// For the same reason a large shell repeats the pane height of largeDialogShellConfig() instead of a 100% height.
+// A large shell repeats the pane height for the same reason.
 :host {
     display: flex;
     flex-direction: column;
@@ -19,8 +19,7 @@
     height: calc(100vh - 80px);
     max-height: none;
 
-    // 40px on both sides, so the title, body content and header actions share one edge. A fill body lays out its own
-    // panes, which take the same 40px.
+    // One 40px edge for title, body and actions; a fill body's own panes take the same 40px.
     .dialog-shell__header,
     .dialog-shell__body-header,
     .dialog-shell__body--scroll {
@@ -44,8 +43,8 @@
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: 8px;
-    padding: 16px 24px;
+    gap: var(--space-sm);
+    padding: var(--space-lg) var(--space-2xl);
     border-bottom: 1px solid var(--color-divider-regular);
 }
 
@@ -53,7 +52,6 @@
     color: var(--dialog-shell-icon-color, var(--color-text-primary));
 }
 
-// Takes the free space, so header actions and ✕ stay on the right.
 .dialog-shell__heading {
     display: flex;
     flex: 1 1 auto;
@@ -61,8 +59,7 @@
     min-width: 0;
 }
 
-// With centre content (a wizard stepper) the title keeps its own width, so the centre sits midway between it and
-// the actions; the centre shrinks before the title does.
+// With centre content the title keeps its width, so the centre sits midway and shrinks first.
 .dialog-shell__heading:has(+ .dialog-shell__header-center:not(:empty)) {
     flex: 0 1 auto;
 }
@@ -79,11 +76,10 @@
     }
 }
 
-// A title-end item (count, status badge) follows the title text.
 .dialog-shell__title-line {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-sm);
     min-width: 0;
 
     > ::ng-deep [dialogTitleEnd] {
@@ -114,7 +110,6 @@
     white-space: nowrap;
 }
 
-// Header actions and title-start items (a Back arrow) keep their size.
 .dialog-shell__header > ::ng-deep :is([dialogHeaderActions], [dialogTitleStart]) {
     flex-shrink: 0;
 }
@@ -123,13 +118,13 @@
 .dialog-shell__close {
     display: inline-flex;
     flex-shrink: 0;
-    margin-right: -6px;
+    margin-right: calc(-1 * var(--space-xs));
 }
 
 // Stays in place while the body scrolls (a tab strip); hidden when empty. The body below keeps only its item gap on top.
 .dialog-shell__body-header {
     flex-shrink: 0;
-    padding: 24px 24px 0;
+    padding: var(--space-2xl) var(--space-2xl) 0;
 
     &:empty {
         display: none;
@@ -137,7 +132,7 @@
 }
 
 .dialog-shell__body-header:not(:empty) + .dialog-shell__body--scroll {
-    padding-top: 16px;
+    padding-top: var(--space-lg);
 }
 
 .dialog-shell__body {
@@ -148,17 +143,16 @@
 }
 
 .dialog-shell__body--scroll {
-    gap: 16px;
-    padding: 24px;
+    gap: var(--space-lg);
+    padding: var(--space-2xl);
     overflow-y: auto;
 
     // The footer's top padding makes up the rest of the 24px gap, and stays when the body scrolls.
     &:has(+ .dialog-shell__footer:not(:empty)) {
-        padding-bottom: 8px;
+        padding-bottom: var(--space-sm);
     }
 }
 
-// The content lays out its own panes and scrolls them itself.
 .dialog-shell__body--fill {
     overflow: hidden;
 }
@@ -169,8 +163,8 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
-    gap: 8px;
-    padding: 16px 24px 24px;
+    gap: var(--space-sm);
+    padding: var(--space-lg) var(--space-2xl) var(--space-2xl);
 
     > ::ng-deep * {
         flex-shrink: 0;

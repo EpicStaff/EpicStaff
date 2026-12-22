@@ -5,11 +5,10 @@ import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { Subject } from 'rxjs';
-import type { Mock } from 'vitest';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { PluginStoreOrganization } from '../../models/plugin-store.model';
 import { buildErrorBody } from '../../testing/plugin-error-fixtures';
 import { buildStoreInstalledRelease, buildStoreOrganization } from '../../testing/plugin-store-fixtures';
@@ -37,12 +36,7 @@ describe('PluginStoreAddDialogComponent', () => {
     let fixture: ComponentFixture<PluginStoreAddDialogComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: {
-        close: Mock<(result?: PluginStoreOrganization) => void>;
-        disableClose: boolean;
-        keydownEvents: Subject<KeyboardEvent>;
-        backdropClick: Subject<MouseEvent>;
-    };
+    let dialogRef: FakeDialogRef<PluginStoreOrganization>;
     let canEditRoles: boolean;
 
     function render(overrides: Partial<PluginStoreAddDialogData> = {}): void {
@@ -90,12 +84,7 @@ describe('PluginStoreAddDialogComponent', () => {
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         canEditRoles = false;
-        dialogRef = {
-            close: vi.fn(),
-            disableClose: false,
-            keydownEvents: new Subject<KeyboardEvent>(),
-            backdropClick: new Subject<MouseEvent>(),
-        };
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [PluginStoreAddDialogComponent],
             providers: [

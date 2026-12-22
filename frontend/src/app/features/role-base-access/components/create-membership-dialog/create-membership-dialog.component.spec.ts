@@ -4,13 +4,14 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActionCode, FullMembership, Organization, ResourceCode, UserRole } from '@shared/models';
-import { of, Subject } from 'rxjs';
+import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { memberOf } from '../../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { AggregatedUser } from '../../models/aggregated-user.model';
 import { RolesService } from '../../services/admin/roles.service';
 import { CreateMembershipDialogComponent } from './create-membership-dialog.component';
@@ -59,11 +60,7 @@ describe('CreateMembershipDialogComponent editing a user', () => {
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
                 {
                     provide: DialogRef,
-                    useValue: {
-                        close: vi.fn(),
-                        keydownEvents: new Subject<KeyboardEvent>(),
-                        backdropClick: new Subject<MouseEvent>(),
-                    },
+                    useValue: createFakeDialogRef(),
                 },
                 { provide: DIALOG_DATA, useValue: { user: EDITED_USER } },
                 { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },

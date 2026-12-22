@@ -1,4 +1,3 @@
-import { DialogRef } from '@angular/cdk/dialog';
 import { ScrollDispatcher } from '@angular/cdk/scrolling';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -6,9 +5,17 @@ import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
-import { EMPTY, Observable, of, Subject } from 'rxjs';
+import { EMPTY, of, Subject } from 'rxjs';
 
 import { DialogShellBeforeClose, DialogShellComponent } from './dialog-shell.component';
+import {
+    clickBackdrop,
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+    pressEscape,
+    provideFakeDialogRef,
+} from './testing/fake-dialog-ref';
 
 // jsdom has no ResizeObserver; the overflow tooltip on the dialog title only needs it to exist.
 class ResizeObserverStub {
@@ -52,24 +59,16 @@ class HostComponent {
 })
 class SlotsHostComponent {}
 
-interface DialogRefFake {
-    close: ReturnType<typeof vi.fn>;
-    disableClose: boolean | undefined;
-    config: { ariaLabelledBy?: string | null };
-    backdropClick: Subject<MouseEvent>;
-    keydownEvents: Subject<KeyboardEvent>;
-}
-
-function render(dialogRef: DialogRefFake | null): ComponentFixture<HostComponent>;
-function render<Host>(dialogRef: DialogRefFake | null, host: new () => Host): ComponentFixture<Host>;
-function render(dialogRef: DialogRefFake | null, host: new () => unknown = HostComponent): ComponentFixture<unknown> {
+function render(dialogRef: FakeDialogRef | null): ComponentFixture<HostComponent>;
+function render<Host>(dialogRef: FakeDialogRef | null, host: new () => Host): ComponentFixture<Host>;
+function render(dialogRef: FakeDialogRef | null, host: new () => unknown = HostComponent): ComponentFixture<unknown> {
     TestBed.configureTestingModule({
         imports: [host],
         providers: [
             // The close icon loads its SVG over HTTP.
             provideHttpClient(),
             provideHttpClientTesting(),
-            ...(dialogRef ? [{ provide: DialogRef, useValue: dialogRef }] : []),
+            ...(dialogRef ? [provideFakeDialogRef(dialogRef)] : []),
         ],
     });
     const fixture = TestBed.createComponent(host);
@@ -77,15 +76,8 @@ function render(dialogRef: DialogRefFake | null, host: new () => unknown = HostC
     return fixture;
 }
 
-function fakeDialogRef(overrides: Partial<DialogRefFake> = {}): DialogRefFake {
-    return {
-        close: vi.fn(),
-        disableClose: true,
-        config: { ariaLabelledBy: 'title-7' },
-        backdropClick: new Subject<MouseEvent>(),
-        keydownEvents: new Subject<KeyboardEvent>(),
-        ...overrides,
-    };
+function fakeDialogRef(overrides: { disableClose?: boolean; ariaLabelledBy?: string } = {}): FakeDialogRef {
+    return createFakeDialogRef({ ariaLabelledBy: 'title-7', ...overrides });
 }
 
 function setBeforeClose(
@@ -124,49 +116,6 @@ describe('DialogShellComponent', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    // disableClose only blocks Esc and the backdrop; the explicit close button still closes the dialog.
-    it('closes with no result from its close button, even in a dialog opened with disableClose', () => {
-        const dialogRef = fakeDialogRef();
-        const fixture = render(dialogRef);
-
-        closeButton(fixture)!.click();
-
-        expect(dialogRef.close).toHaveBeenCalledTimes(1);
-        expect(dialogRef.close.mock.calls[0][0]).toBeUndefined();
-    });
-
-    // A dialog whose ✕ must still report something (e.g. that it changed data) sets `closeResult`.
-    it('closes with the result it is given from its close button', () => {
-        const dialogRef = fakeDialogRef();
-        const fixture = render(dialogRef);
-        fixture.componentInstance.closeResult.set({ changed: true });
-        fixture.detectChanges();
-
-        closeButton(fixture)!.click();
-
-        expect(dialogRef.close.mock.calls).toEqual([[{ changed: true }]]);
-    });
-
-    it('does not close while the close button is disabled, even with a result to close with', () => {
-        const dialogRef = fakeDialogRef();
-        const fixture = render(dialogRef);
-        fixture.componentInstance.closeResult.set({ changed: true });
-        fixture.componentInstance.closeDisabled.set(true);
-        fixture.detectChanges();
-
-        // Call the handler directly too: a disabled native button swallows a click before it.
-        closeButton(fixture)!.click();
-        fixture.debugElement.query(By.directive(DialogShellComponent)).componentInstance.close();
-
-        expect(dialogRef.close).not.toHaveBeenCalled();
-    });
-
-    it('renders outside a dialog without failing on close', () => {
-        const fixture = render(null);
-
-        expect(() => closeButton(fixture)!.click()).not.toThrow();
-    });
-
     // The title is cut to one line, so the tooltip is the only place a long title can be read in full.
     it('offers the full dialog title as the tooltip of its title', () => {
         const fixture = render(null);
@@ -190,58 +139,18 @@ describe('DialogShellComponent', () => {
 
     describe('accessible name', () => {
         it('gives its title the id the dialog is labelled by', () => {
-            const fixture = render(fakeDialogRef({ config: { ariaLabelledBy: 'dialog-shell-title-3' } }));
+            const fixture = render(fakeDialogRef({ ariaLabelledBy: 'dialog-shell-title-3' }));
 
             expect(titleId(fixture)).toBe('dialog-shell-title-3');
         });
 
         it.each([
             ['outside a dialog', null],
-            ['in a dialog opened without a title id', fakeDialogRef({ config: {} })],
+            ['in a dialog opened without a title id', createFakeDialogRef()],
         ])('gives its title no id %s', (_case, dialogRef) => {
             const fixture = render(dialogRef);
 
             expect(titleId(fixture)).toBeNull();
-        });
-    });
-
-    // ✕ is covered by `close()`; Esc and the backdrop are blocked only through the dialog's `disableClose`.
-    describe('Esc and the backdrop while close is disabled', () => {
-        it('blocks them while busy and lets them close again afterwards', () => {
-            const dialogRef = fakeDialogRef({ disableClose: false });
-            const fixture = render(dialogRef);
-
-            setCloseDisabled(fixture, true);
-            expect(dialogRef.disableClose).toBe(true);
-
-            setCloseDisabled(fixture, false);
-            expect(dialogRef.disableClose).toBe(false);
-        });
-
-        it('keeps them blocked after a busy period in a dialog opened with disableClose', () => {
-            const dialogRef = fakeDialogRef({ disableClose: true });
-            const fixture = render(dialogRef);
-
-            setCloseDisabled(fixture, true);
-            setCloseDisabled(fixture, false);
-
-            expect(dialogRef.disableClose).toBe(true);
-        });
-
-        it('puts back the opener setting when the shell is destroyed while busy', () => {
-            const dialogRef = fakeDialogRef({ disableClose: false });
-            const fixture = render(dialogRef);
-            setCloseDisabled(fixture, true);
-
-            fixture.destroy();
-
-            expect(dialogRef.disableClose).toBe(false);
-        });
-
-        it('stays usable outside a dialog while busy', () => {
-            const fixture = render(null);
-
-            expect(() => setCloseDisabled(fixture, true)).not.toThrow();
         });
     });
 
@@ -272,98 +181,147 @@ describe('DialogShellComponent', () => {
         expect(document.activeElement).toBe(closeButton(fixture));
     });
 
-    describe('beforeClose', () => {
-        function escape(init: KeyboardEventInit = {}): KeyboardEvent {
-            return new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, ...init });
+    describe('closing', () => {
+        type Way = 'the close button' | 'Esc' | 'a backdrop click';
+
+        function closeBy(way: Way, fixture: ComponentFixture<HostComponent>, dialogRef: FakeDialogRef): void {
+            if (way === 'the close button') closeButton(fixture)!.click();
+            else if (way === 'Esc') pressEscape(dialogRef);
+            else clickBackdrop(dialogRef);
         }
 
-        it.each<[string, () => boolean | Promise<boolean> | Observable<boolean>, boolean]>([
-            ['true', () => true, true],
-            ['a Promise of true', () => Promise.resolve(true), true],
-            ['an Observable of true', () => of(true), true],
-            ['false', () => false, false],
-            ['a Promise of false', () => Promise.resolve(false), false],
-            ['an Observable of false', () => of(false), false],
-            ['an empty Observable', () => EMPTY, false],
-        ])(
-            'closes from the close button with its result when asked and answered %s: %s',
-            async (_case, answer, closes) => {
-                const dialogRef = fakeDialogRef();
-                const fixture = render(dialogRef);
-                fixture.componentInstance.closeResult.set({ changed: true });
-                const beforeClose = vi.fn(answer);
-                setBeforeClose(fixture, beforeClose);
-
-                closeButton(fixture)!.click();
-                await settle();
-
-                expect(beforeClose).toHaveBeenCalledTimes(1);
-                expect(dialogRef.close.mock.calls).toEqual(closes ? [[{ changed: true }]] : []);
-            }
-        );
-
-        it.each<[string, (dialogRef: DialogRefFake) => void]>([
-            ['Esc', (dialogRef) => dialogRef.keydownEvents.next(escape())],
-            ['a backdrop click', (dialogRef) => dialogRef.backdropClick.next(new MouseEvent('click'))],
-        ])('asks on %s and closes on yes with the result the close button would give', (_case, dismiss) => {
-            const dialogRef = fakeDialogRef();
+        function withResult(dialogRef: FakeDialogRef): ComponentFixture<HostComponent> {
             const fixture = render(dialogRef);
             fixture.componentInstance.closeResult.set({ changed: true });
-            const beforeClose = vi.fn(() => true);
-            setBeforeClose(fixture, beforeClose);
+            fixture.detectChanges();
+            return fixture;
+        }
 
-            dismiss(dialogRef);
+        // Esc and the backdrop pass the focus origin the CDK would have used, so the focus goes back the same way.
+        // An opener that passed disableClose closes the dialog itself: the shell leaves it Esc and the backdrop.
+        it.each<[string, Way, boolean, unknown[][]]>([
+            ['closes a dialog', 'the close button', false, [[{ changed: true }]]],
+            ['closes a dialog', 'Esc', false, [[{ changed: true }, { focusOrigin: 'keyboard' }]]],
+            ['closes a dialog', 'a backdrop click', false, [[{ changed: true }, { focusOrigin: 'mouse' }]]],
+            ['closes a dialog opened with disableClose', 'the close button', true, [[{ changed: true }]]],
+            ['leaves a dialog opened with disableClose open', 'Esc', true, []],
+            ['leaves a dialog opened with disableClose open', 'a backdrop click', true, []],
+        ])('%s on %s', (_case, way, openedWithDisableClose, calls) => {
+            const dialogRef = fakeDialogRef({ disableClose: openedWithDisableClose });
+            const fixture = withResult(dialogRef);
 
-            expect(beforeClose).toHaveBeenCalledTimes(1);
-            expect(dialogRef.close.mock.calls).toEqual([[{ changed: true }]]);
+            closeBy(way, fixture, dialogRef);
+
+            expect(dialogRef.close.mock.calls).toEqual(calls);
         });
 
-        it.each<[string, () => KeyboardEvent]>([
-            ['with a modifier key', () => escape({ shiftKey: true })],
-            [
-                'already handled inside the dialog',
-                () => {
-                    const event = escape();
-                    event.preventDefault();
-                    return event;
-                },
-            ],
-        ])('ignores Esc %s', (_case, event) => {
-            const dialogRef = fakeDialogRef();
-            const fixture = render(dialogRef);
-            const beforeClose = vi.fn(() => true);
-            setBeforeClose(fixture, beforeClose);
-
-            dialogRef.keydownEvents.next(event());
-
-            expect(beforeClose).not.toHaveBeenCalled();
-            expect(dialogRef.close).not.toHaveBeenCalled();
-        });
-
-        // Otherwise the CDK would close the dialog on Esc and the backdrop by itself, without asking.
-        it('holds disableClose on while set and puts back the opener setting when unset', () => {
+        // Otherwise the CDK would close the dialog on Esc and the backdrop by itself, past `beforeClose`.
+        it('holds disableClose on while it is open and puts back the opener setting when destroyed', () => {
             const dialogRef = fakeDialogRef({ disableClose: false });
             const fixture = render(dialogRef);
-
-            setBeforeClose(fixture, () => true);
             expect(dialogRef.disableClose).toBe(true);
-
-            setBeforeClose(fixture, undefined);
-            expect(dialogRef.disableClose).toBe(false);
-        });
-
-        it('puts back the opener disableClose when the shell is destroyed', () => {
-            const dialogRef = fakeDialogRef({ disableClose: false });
-            const fixture = render(dialogRef);
-            setBeforeClose(fixture, () => true);
 
             fixture.destroy();
 
             expect(dialogRef.disableClose).toBe(false);
         });
 
+        it('ignores only the backdrop with closeOnBackdrop off', () => {
+            const dialogRef = fakeDialogRef();
+            const fixture = withResult(dialogRef);
+            fixture.componentInstance.closeOnBackdrop.set(false);
+            fixture.detectChanges();
+
+            clickBackdrop(dialogRef);
+            expect(dialogRef.close).not.toHaveBeenCalled();
+
+            pressEscape(dialogRef);
+            closeButton(fixture)!.click();
+            expect(closeResults(dialogRef.close)).toEqual([{ changed: true }, { changed: true }]);
+        });
+
+        it('neither asks nor closes on any of the three while close is disabled', () => {
+            const dialogRef = fakeDialogRef();
+            const fixture = withResult(dialogRef);
+            const beforeClose = vi.fn(() => true);
+            setBeforeClose(fixture, beforeClose);
+            setCloseDisabled(fixture, true);
+
+            // Call the handler directly too: a disabled native button swallows a click before it.
+            closeButton(fixture)!.click();
+            shellOf(fixture).close();
+            pressEscape(dialogRef);
+            clickBackdrop(dialogRef);
+
+            expect(beforeClose).not.toHaveBeenCalled();
+            expect(dialogRef.close).not.toHaveBeenCalled();
+        });
+
+        it.each<[string, KeyboardEventInit, boolean]>([
+            ['with a modifier key', { shiftKey: true }, false],
+            ['already handled inside the dialog', {}, true],
+        ])('ignores Esc %s', (_case, init, handled) => {
+            const dialogRef = fakeDialogRef();
+            render(dialogRef);
+            const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, ...init });
+            if (handled) event.preventDefault();
+
+            dialogRef.keydownEvents.next(event);
+
+            expect(dialogRef.close).not.toHaveBeenCalled();
+        });
+
+        it('renders outside a dialog without failing on close', () => {
+            const fixture = render(null);
+
+            expect(() => closeButton(fixture)!.click()).not.toThrow();
+        });
+    });
+
+    describe('beforeClose', () => {
+        it.each<[string, DialogShellBeforeClose, unknown[]]>([
+            ['true', () => true, [{ changed: true }]],
+            ['a Promise of true', () => Promise.resolve(true), [{ changed: true }]],
+            ['an Observable of true', () => of(true), [{ changed: true }]],
+            ['false', () => false, []],
+            ['a Promise of false', () => Promise.resolve(false), []],
+            ['an Observable of false', () => of(false), []],
+            ['an empty Observable', () => EMPTY, []],
+            // The question decides the result, e.g. Save in an unsaved-changes question.
+            ['a result', () => ({ result: 'saved' }), ['saved']],
+            ['a Promise of a result', () => Promise.resolve({ result: 'saved' }), ['saved']],
+            ['an Observable of a result', () => of({ result: null }), [null]],
+        ])('asks before closing and acts on the answer %s', async (_case, answer, results) => {
+            const dialogRef = fakeDialogRef();
+            const fixture = render(dialogRef);
+            fixture.componentInstance.closeResult.set({ changed: true });
+            const beforeClose = vi.fn(answer);
+            setBeforeClose(fixture, beforeClose);
+
+            closeButton(fixture)!.click();
+            await settle();
+
+            expect(beforeClose).toHaveBeenCalledTimes(1);
+            expect(closeResults(dialogRef.close)).toEqual(results);
+        });
+
+        it.each<[string, (dialogRef: FakeDialogRef) => void]>([
+            ['Esc', (dialogRef) => pressEscape(dialogRef)],
+            ['a backdrop click', (dialogRef) => clickBackdrop(dialogRef)],
+        ])('asks on %s too', (_case, dismiss) => {
+            const dialogRef = fakeDialogRef();
+            const fixture = render(dialogRef);
+            const beforeClose = vi.fn(() => false);
+            setBeforeClose(fixture, beforeClose);
+
+            dismiss(dialogRef);
+
+            expect(beforeClose).toHaveBeenCalledTimes(1);
+            expect(dialogRef.close).not.toHaveBeenCalled();
+        });
+
         // A second ✕ would otherwise open a second unsaved-changes prompt over the first.
-        it('does not ask again while it is still asking, and closes once on the answer', () => {
+        it('says it is asking, does not ask again meanwhile, and closes once on the answer', () => {
             const dialogRef = fakeDialogRef();
             const fixture = render(dialogRef);
             const answer = new Subject<boolean>();
@@ -371,28 +329,33 @@ describe('DialogShellComponent', () => {
             setBeforeClose(fixture, beforeClose);
 
             closeButton(fixture)!.click();
+            expect(shellOf(fixture).isAskingBeforeClose()).toBe(true);
             closeButton(fixture)!.click();
-            dialogRef.keydownEvents.next(escape());
+            pressEscape(dialogRef);
             answer.next(true);
 
+            expect(shellOf(fixture).isAskingBeforeClose()).toBe(false);
             expect(beforeClose).toHaveBeenCalledTimes(1);
             expect(dialogRef.close).toHaveBeenCalledTimes(1);
         });
 
-        it('does not ask while close is disabled', () => {
+        // Otherwise one failing guard would leave ✕, Esc and the backdrop dead for good.
+        it('asks again on the next close after a guard that threw', () => {
             const dialogRef = fakeDialogRef();
             const fixture = render(dialogRef);
-            const beforeClose = vi.fn(() => true);
+            const beforeClose = vi
+                .fn<() => boolean>()
+                .mockImplementationOnce(() => {
+                    throw new Error('guard failed');
+                })
+                .mockReturnValue(true);
             setBeforeClose(fixture, beforeClose);
-            setCloseDisabled(fixture, true);
 
-            // Call the handler directly too: a disabled native button swallows a click before it.
+            expect(() => shellOf(fixture).close()).toThrow('guard failed');
             shellOf(fixture).close();
-            dialogRef.keydownEvents.next(escape());
-            dialogRef.backdropClick.next(new MouseEvent('click'));
 
-            expect(beforeClose).not.toHaveBeenCalled();
-            expect(dialogRef.close).not.toHaveBeenCalled();
+            expect(beforeClose).toHaveBeenCalledTimes(2);
+            expect(dialogRef.close).toHaveBeenCalledTimes(1);
         });
 
         it('does not close on a yes that comes after close was disabled', () => {
@@ -407,6 +370,7 @@ describe('DialogShellComponent', () => {
 
             expect(dialogRef.close).not.toHaveBeenCalled();
         });
+
         // A dialog that saves while it asks (e.g. Save from the unsaved-changes question) reports what it saved.
         it('closes with the result bound by the time the answer comes, not the one when it asked', () => {
             const dialogRef = fakeDialogRef();
@@ -415,73 +379,20 @@ describe('DialogShellComponent', () => {
             fixture.componentInstance.closeResult.set({ changed: false });
             setBeforeClose(fixture, () => answer);
 
-            dialogRef.keydownEvents.next(escape());
+            pressEscape(dialogRef);
             fixture.componentInstance.closeResult.set({ changed: true });
             fixture.detectChanges();
             answer.next(true);
 
-            expect(dialogRef.close.mock.calls).toEqual([[{ changed: true }]]);
+            expect(closeResults(dialogRef.close)).toEqual([{ changed: true }]);
         });
     });
 
-    describe('a dialog with its own Cancel, or one a stray click must not lose', () => {
-        function escape(): KeyboardEvent {
-            return new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
-        }
+    it('shows no close button with showClose off', () => {
+        const fixture = render(fakeDialogRef());
+        fixture.componentInstance.showClose.set(false);
+        fixture.detectChanges();
 
-        it('shows no close button with showClose off', () => {
-            const fixture = render(fakeDialogRef());
-            fixture.componentInstance.showClose.set(false);
-            fixture.detectChanges();
-
-            expect(closeButton(fixture)).toBeNull();
-        });
-
-        it('ignores the backdrop with closeOnBackdrop off, while Esc still closes with its result', () => {
-            const dialogRef = fakeDialogRef({ disableClose: false });
-            const fixture = render(dialogRef);
-            fixture.componentInstance.closeResult.set({ changed: true });
-            fixture.componentInstance.closeOnBackdrop.set(false);
-            fixture.detectChanges();
-
-            dialogRef.backdropClick.next(new MouseEvent('click'));
-            // Otherwise the CDK would close the dialog on the backdrop by itself.
-            expect(dialogRef.disableClose).toBe(true);
-            expect(dialogRef.close).not.toHaveBeenCalled();
-
-            dialogRef.keydownEvents.next(escape());
-            expect(dialogRef.close.mock.calls).toEqual([[{ changed: true }]]);
-        });
-
-        // Otherwise the CDK would close it on Esc and the backdrop with no result, losing what ✕ would report.
-        it.each<[string, (dialogRef: DialogRefFake) => void]>([
-            ['Esc', (dialogRef) => dialogRef.keydownEvents.next(escape())],
-            ['a backdrop click', (dialogRef) => dialogRef.backdropClick.next(new MouseEvent('click'))],
-        ])(
-            'closes with its result on %s when only closeResult is bound, even if opened with disableClose',
-            (_case, dismiss) => {
-                const dialogRef = fakeDialogRef({ disableClose: true });
-                const fixture = render(dialogRef);
-                fixture.componentInstance.closeResult.set(null);
-                fixture.detectChanges();
-
-                dismiss(dialogRef);
-
-                expect(dialogRef.close.mock.calls).toEqual([[null]]);
-            }
-        );
-
-        // A medium dialog that sets none of them keeps the CDK's own Esc and backdrop handling.
-        it('leaves Esc and the backdrop to the dialog when it sets none of beforeClose, closeOnBackdrop and closeResult', () => {
-            const dialogRef = fakeDialogRef({ disableClose: false });
-            const fixture = render(dialogRef);
-
-            dialogRef.keydownEvents.next(escape());
-            dialogRef.backdropClick.next(new MouseEvent('click'));
-
-            expect(dialogRef.close).not.toHaveBeenCalled();
-            expect(dialogRef.disableClose).toBe(false);
-            expect(closeButton(fixture)).not.toBeNull();
-        });
+        expect(closeButton(fixture)).toBeNull();
     });
 });

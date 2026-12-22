@@ -4,10 +4,14 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { Component, input, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormControl, FormGroup } from '@angular/forms';
-import { Subject } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { NaiveRagChunkStrategy } from '../../enums/naive-rag-chunk-strategy';
 import { NaiveRagDocumentsStorageService } from '../../services/naive-rag-documents-storage.service';
 import { DocumentChunksSectionComponent } from '../document-chunks-section/document-chunks-section.component';
@@ -56,14 +60,12 @@ const DOCUMENT = {
 
 describe('EditFileParametersDialogComponent closing', () => {
     let fixture: ComponentFixture<EditFileParametersDialogComponent>;
-    let keydownEvents: Subject<KeyboardEvent>;
-    let close: ReturnType<typeof vi.fn>;
+    let dialogRef: FakeDialogRef;
     let pending: Map<number, unknown>;
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        keydownEvents = new Subject();
-        close = vi.fn();
+        dialogRef = createFakeDialogRef();
         pending = new Map();
         TestBed.configureTestingModule({
             imports: [EditFileParametersDialogComponent],
@@ -73,7 +75,7 @@ describe('EditFileParametersDialogComponent closing', () => {
                 provideHttpClientTesting(),
                 {
                     provide: DialogRef,
-                    useValue: { close, keydownEvents, backdropClick: new Subject<MouseEvent>(), disableClose: false },
+                    useValue: dialogRef,
                 },
                 {
                     provide: DIALOG_DATA,
@@ -113,7 +115,10 @@ describe('EditFileParametersDialogComponent closing', () => {
                     .querySelector<HTMLButtonElement>('[data-test="dialog-shell-close-button"] button')!
                     .click(),
         ],
-        ['Escape', () => keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))],
+        [
+            'Escape',
+            () => dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })),
+        ],
     ])("keeps the open file's unsaved strategy pending and closes with its id on %s", (_case, dismiss) => {
         // A strategy switch is not a form value change, so only closing records it.
         fixture.debugElement
@@ -124,6 +129,6 @@ describe('EditFileParametersDialogComponent closing', () => {
         dismiss();
 
         expect(pending.get(OPEN_DOCUMENT_ID)).toMatchObject({ chunk_strategy: NaiveRagChunkStrategy.MARKDOWN });
-        expect(close.mock.calls).toEqual([[OPEN_DOCUMENT_ID]]);
+        expect(closeResults(dialogRef.close)).toEqual([OPEN_DOCUMENT_ID]);
     });
 });

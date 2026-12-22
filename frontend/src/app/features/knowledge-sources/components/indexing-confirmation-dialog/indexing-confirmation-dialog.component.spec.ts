@@ -5,8 +5,8 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { IndexingDocumentInfo } from '../../models/rag-configuration';
 import { IndexingConfirmationDialogComponent } from './indexing-confirmation-dialog.component';
 
@@ -26,7 +26,7 @@ describe('IndexingConfirmationDialogComponent', () => {
 
     it('closes with true only from the confirm button: false from Cancel, nothing from the close button', () => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        const dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [IndexingConfirmationDialogComponent],
             providers: [

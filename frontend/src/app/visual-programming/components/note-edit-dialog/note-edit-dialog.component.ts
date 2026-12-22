@@ -104,7 +104,6 @@ export interface NoteEditDialogData {
 export class NoteEditDialogComponent implements OnInit {
     noteContent = signal<string>('');
 
-    /** What every way of closing hands back: the text to save, or nothing for a read-only note. */
     protected readonly closeResult = computed(() => (this.data.readonly ? undefined : { content: this.noteContent() }));
 
     public readonly dialogRef = inject<DialogRef<{ content: string }>>(DialogRef);

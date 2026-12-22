@@ -4,6 +4,10 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
+import {
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { SurfaceUsage } from '../../../../models/surface-usage.model';
 import { SurfaceUsageDialogComponent, SurfaceUsageDialogData } from './surface-usage-dialog.component';
 
@@ -22,12 +26,12 @@ const USAGE: SurfaceUsage = {
 };
 
 describe('SurfaceUsageDialogComponent', () => {
-    let dialogRef: { close: ReturnType<typeof vi.fn> };
+    let dialogRef: FakeDialogRef;
     let fixture: ComponentFixture<SurfaceUsageDialogComponent>;
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn() };
+        dialogRef = createFakeDialogRef();
         // The resource the opener loads the usage with, already loaded.
         const usage = { hasValue: () => true, value: () => USAGE, error: () => undefined, reload: vi.fn() };
         TestBed.configureTestingModule({

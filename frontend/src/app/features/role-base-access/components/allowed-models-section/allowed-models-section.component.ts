@@ -127,7 +127,6 @@ export class AllowedModelsSectionComponent implements OnInit {
             organizationId: this.organizationId(),
             organizationName: this.organizationName(),
         };
-        // the editor asks before it drops changes, on Cancel, Esc and the backdrop alike
         return this.dialog.open(AllowedModelsEditorComponent, largeDialogShellConfig({ data })).closed;
     }
 }

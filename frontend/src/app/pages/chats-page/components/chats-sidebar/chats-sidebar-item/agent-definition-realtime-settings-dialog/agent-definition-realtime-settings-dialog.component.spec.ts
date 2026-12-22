@@ -3,10 +3,13 @@ import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 
 import { PartialUpdateRealtimeAgentDefinitionRequest } from '../../../../../../features/agent-definitions/models/realtime-agent-definition.model';
 import { ConfigService } from '../../../../../../services/config';
+import {
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import {
     AgentDefinitionRealtimeSettingsDialogComponent,
     AgentDefinitionRealtimeSettingsDialogData,
@@ -50,7 +53,7 @@ describe('AgentDefinitionRealtimeSettingsDialogComponent wake word for providers
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
-                { provide: DialogRef, useValue: { close: () => undefined, keydownEvents: new Subject() } },
+                { provide: DialogRef, useValue: createFakeDialogRef() },
                 { provide: DIALOG_DATA, useValue: STORED },
                 { provide: ConfigService, useValue: { apiUrl: '/api/', isRealtimeEnabled: true } },
             ],
@@ -110,7 +113,7 @@ describe('AgentDefinitionRealtimeSettingsDialogComponent voice picker', () => {
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
 
-    let keydownEvents: Subject<KeyboardEvent>;
+    let dialogRef: FakeDialogRef;
     let voicesResponse: typeof VOICES_RESPONSE;
 
     // Only the voice catalog is answered; the provider config lists stay unanswered.
@@ -118,14 +121,14 @@ describe('AgentDefinitionRealtimeSettingsDialogComponent voice picker', () => {
         data: AgentDefinitionRealtimeSettingsDialogData = STORED,
         voices: typeof VOICES_RESPONSE = VOICES_RESPONSE
     ): HTMLElement {
-        keydownEvents = new Subject<KeyboardEvent>();
+        dialogRef = createFakeDialogRef();
         voicesResponse = voices;
         TestBed.configureTestingModule({
             imports: [AgentDefinitionRealtimeSettingsDialogComponent],
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
-                { provide: DialogRef, useValue: { close: () => undefined, keydownEvents } },
+                { provide: DialogRef, useValue: dialogRef },
                 { provide: DIALOG_DATA, useValue: data },
                 { provide: ConfigService, useValue: { apiUrl: '/api/', isRealtimeEnabled: true } },
             ],
@@ -245,7 +248,7 @@ describe('AgentDefinitionRealtimeSettingsDialogComponent voice picker', () => {
         expect(host.querySelector('[role="alert"]')!.textContent).toContain('alloy');
         expect(saveButton().disabled).toBe(true);
         // The keyboard shortcut saves without the button, so it must be blocked too.
-        keydownEvents.next(new KeyboardEvent('keydown', { code: 'KeyS', ctrlKey: true }));
+        dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { code: 'KeyS', ctrlKey: true }));
         http.expectNone({ method: 'PATCH', url: '/api/realtime-agent-definitions/7/' });
 
         voiceOptions(host)

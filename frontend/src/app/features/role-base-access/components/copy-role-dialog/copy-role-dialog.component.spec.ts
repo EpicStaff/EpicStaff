@@ -7,6 +7,11 @@ import { Subject } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import { RolesService } from '../../services/admin/roles.service';
 import { CopyRoleDialogComponent, CopyRoleDialogData } from './copy-role-dialog.component';
@@ -32,16 +37,11 @@ const SOURCE: GetRoleResponse = {
 
 describe('CopyRoleDialogComponent closing', () => {
     let fixture: ComponentFixture<CopyRoleDialogComponent>;
-    let dialogRef: {
-        close: ReturnType<typeof vi.fn>;
-        disableClose: boolean;
-        keydownEvents: Subject<KeyboardEvent>;
-        backdropClick: Subject<MouseEvent>;
-    };
+    let dialogRef: FakeDialogRef;
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn(), disableClose: false, keydownEvents: new Subject(), backdropClick: new Subject() };
+        dialogRef = createFakeDialogRef();
         const data: CopyRoleDialogData = { source: SOURCE };
         TestBed.configureTestingModule({
             imports: [CopyRoleDialogComponent],
@@ -79,7 +79,7 @@ describe('CopyRoleDialogComponent closing', () => {
 
         pressEscape();
 
-        expect(dialogRef.close.mock.calls).toEqual([[undefined]]);
+        expect(closeResults(dialogRef.close)).toEqual([undefined]);
     });
 
     it('does not close on Escape while the role is being duplicated', () => {

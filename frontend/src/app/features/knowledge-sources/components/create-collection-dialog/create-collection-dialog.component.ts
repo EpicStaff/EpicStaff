@@ -115,7 +115,7 @@ export class CreateCollectionDialogComponent {
     protected isTourLockingHeaderNext = this.tourActions.isHeaderNextLockedByTour;
     protected isTourLockingHeaderBack = this.tourActions.isHeaderBackLockedByTour;
 
-    /** ✕ and Esc ask before dropping an unsaved document edit, and release the strategy once the user agrees. */
+    /** Releases the strategy once the user agrees to drop the edit. */
     readonly confirmClose: DialogShellBeforeClose = () =>
         this.confirmLeavingUpload().pipe(
             tap((canClose) => {

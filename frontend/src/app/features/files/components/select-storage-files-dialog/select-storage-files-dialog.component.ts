@@ -127,12 +127,11 @@ export class SelectStorageFilesDialogComponent implements OnInit {
     readonly selectedFolderPaths = signal<Set<string>>(new Set());
 
     private readonly hasMadeChanges = signal(false);
-    /** What Cancel, Esc and the backdrop close with: the opener reloads the flow's files after a change. */
+    /** The opener reloads the flow's files after a change. */
     protected readonly closeResult = computed<SelectStorageFilesDialogResult>(() => ({
         changed: this.hasMadeChanges(),
     }));
 
-    /** Cancel, Esc and the backdrop ask first while files are uploading, so an upload is never dropped unasked. */
     protected readonly confirmCloseDuringUpload: DialogShellBeforeClose = () =>
         this.isUploading()
             ? this.confirmationDialogService

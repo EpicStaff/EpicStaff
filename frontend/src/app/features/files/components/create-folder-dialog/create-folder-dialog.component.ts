@@ -37,7 +37,7 @@ import {
 } from '@shared/directives';
 import { extractHttpErrorMessage } from '@shared/utils';
 import { catchError, EMPTY, Observable, of, switchMap } from 'rxjs';
-import { finalize, map, tap, toArray } from 'rxjs/operators';
+import { map, tap, toArray } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
 import { FileSizePipe } from '../../../../shared/pipes/file-size.pipe';
@@ -138,6 +138,7 @@ export class CreateFolderDialogComponent {
     private readonly folderSearchInput = viewChild<ElementRef<HTMLInputElement>>('folderSearchInput');
     private readonly fileRemoveButtons = viewChildren<ElementRef<HTMLButtonElement>>('fileRemoveButton');
     private readonly fileUploader = viewChild(FileUploaderComponent);
+    private readonly shell = viewChild.required(DialogShellComponent);
 
     readonly folderName = signal('');
     readonly files = signal<File[]>([]);
@@ -184,13 +185,11 @@ export class CreateFolderDialogComponent {
     /** Files uploaded so far, recorded per file so closing mid-upload still reports them. */
     private readonly uploadedFiles = new Set<File>();
     private readonly uploadedCount = signal(0);
-    /** What Cancel, Esc and the backdrop close with: files already uploaded are reported, so the opener reloads. */
+    /** Files already uploaded are reported, so the opener reloads. */
     protected readonly closeResult = computed<CreateFolderDialogResult | undefined>(() =>
         this.uploadedCount() > 0 ? { type: 'upload', count: this.uploadedCount() } : undefined
     );
-    /** The "close during upload" question is open. */
-    private isConfirmingClose = false;
-    /** The upload finished while that question was open; close once it is answered. */
+    /** The upload finished while the "close during upload" question was open; close once it is answered. */
     private closeDeferredByConfirmation = false;
     /** Maps filename → why the server did not take that file on the last attempt */
     readonly fileServerErrors = signal<Map<string, UploadErrorDescription>>(new Map());
@@ -215,23 +214,16 @@ export class CreateFolderDialogComponent {
     protected readonly uploadLimitsHint = computed(() => describeUploadLimits(this.uploadLimits()));
     protected readonly uploadLimitsHintId = 'create-folder-dialog-upload-limits';
 
-    /**
-     * Cancel, Esc and the backdrop ask first while files are uploading, so an upload is never dropped unasked.
-     * A yes closes here, always with an 'upload' result (a file cancelled mid-send may still have landed), so the shell
-     * is told no.
-     */
+    /** A yes closes with an 'upload' result: a file cancelled mid-send may still have landed. */
     protected readonly confirmCloseDuringUpload: DialogShellBeforeClose = () => {
         if (!this.isUploading()) return true;
-        this.isConfirmingClose = true;
-        return this.confirmationDialogService.confirm(CLOSE_DURING_UPLOAD_CONFIRMATION).pipe(
-            map((result) => {
-                if (result === true || this.closeDeferredByConfirmation) this.closeWithUploads();
-                return false;
-            }),
-            finalize(() => {
-                this.isConfirmingClose = false;
-            })
-        );
+        return this.confirmationDialogService
+            .confirm(CLOSE_DURING_UPLOAD_CONFIRMATION)
+            .pipe(
+                map((answer) =>
+                    answer === true || this.closeDeferredByConfirmation ? { result: this.uploadResult() } : false
+                )
+            );
     };
 
     ngOnInit(): void {
@@ -459,7 +451,7 @@ export class CreateFolderDialogComponent {
 
     private applyUploadBatch(batch: StorageUploadBatchResult): void {
         if (!batch.failed.length) {
-            if (this.isConfirmingClose) {
+            if (this.shell().isAskingBeforeClose()) {
                 this.closeDeferredByConfirmation = true;
                 return;
             }
@@ -510,6 +502,10 @@ export class CreateFolderDialogComponent {
     }
 
     private closeWithUploads(): void {
-        this.dialogRef.close({ type: 'upload', count: this.uploadedFiles.size });
+        this.dialogRef.close(this.uploadResult());
+    }
+
+    private uploadResult(): CreateFolderDialogResult {
+        return { type: 'upload', count: this.uploadedFiles.size };
     }
 }

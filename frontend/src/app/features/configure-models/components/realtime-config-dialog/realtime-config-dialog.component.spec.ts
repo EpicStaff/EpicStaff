@@ -3,8 +3,9 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ElevenLabsRealtimeConfig, GeminiRealtimeConfig, OpenAIRealtimeConfig } from '@shared/models';
 import { SecretsApiService } from '@shared/services';
-import { NEVER, Observable, of, Subject, throwError } from 'rxjs';
+import { NEVER, Observable, of, throwError } from 'rxjs';
 
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { ElevenLabsRealtimeConfigStorageService } from '../../services/llms/elevenlabs-realtime-config-storage.service';
 import { GeminiRealtimeConfigStorageService } from '../../services/llms/gemini-realtime-config-storage.service';
 import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';
@@ -93,12 +94,7 @@ function render(provider: RealtimeProvider, save: Save): ComponentFixture<Realti
         providers: [
             {
                 provide: DialogRef,
-                useValue: {
-                    disableClose: false,
-                    keydownEvents: new Subject<KeyboardEvent>(),
-                    backdropClick: new Subject<MouseEvent>(),
-                    close: vi.fn(),
-                } as unknown as DialogRef,
+                useValue: createFakeDialogRef() as unknown as DialogRef,
             },
             { provide: DIALOG_DATA, useValue: data },
             { provide: OpenAIRealtimeConfigStorageService, useValue: storages.openai },
@@ -155,12 +151,7 @@ describe('RealtimeConfigDialogComponent closing', () => {
     // A stray click next to the dialog keeps the edits.
     it('closes on Escape and ignores a backdrop click', () => {
         render('openai', () => NEVER);
-        const dialogRef = TestBed.inject(DialogRef) as unknown as {
-            close: ReturnType<typeof vi.fn>;
-            disableClose: boolean;
-            keydownEvents: Subject<KeyboardEvent>;
-            backdropClick: Subject<MouseEvent>;
-        };
+        const dialogRef = TestBed.inject(DialogRef) as unknown as FakeDialogRef;
 
         dialogRef.backdropClick.next(new MouseEvent('click'));
         // Otherwise the CDK would close it on the backdrop by itself.

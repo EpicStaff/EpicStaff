@@ -2,10 +2,9 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
-import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { MarketProposedKey, MarketSource } from '../../models/market.model';
 import { buildErrorBody } from '../../testing/plugin-error-fixtures';
 import { ACME_NEW_KEY, buildMarketProposedKey, buildMarketSource } from '../../testing/plugin-fixtures';
@@ -32,11 +31,7 @@ describe('MarketKeyConfirmDialogComponent', () => {
     let http: HttpTestingController;
     /** What the dialog opens with; read once, when the component is created. */
     let dialogData: MarketKeyConfirmDialogData;
-    let dialogRef: {
-        close: Mock<(result?: MarketKeyConfirmDialogResult) => void>;
-        keydownEvents: Subject<KeyboardEvent>;
-        backdropClick: Subject<MouseEvent>;
-    };
+    let dialogRef: FakeDialogRef<MarketKeyConfirmDialogResult>;
 
     function text(node: Element | null | undefined): string {
         return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -79,11 +74,7 @@ describe('MarketKeyConfirmDialogComponent', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = {
-            close: vi.fn(),
-            keydownEvents: new Subject<KeyboardEvent>(),
-            backdropClick: new Subject<MouseEvent>(),
-        };
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [MarketKeyConfirmDialogComponent],
             providers: [

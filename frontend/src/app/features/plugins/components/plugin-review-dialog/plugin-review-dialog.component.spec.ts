@@ -6,6 +6,7 @@ import { Observable, of, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { PackageReview, PluginApproveRequest, PluginDetail } from '../../models/plugin-admin.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import { buildPluginDetail, buildPluginUpgrade, buildUpgradePackageReview } from '../../testing/plugin-fixtures';
@@ -20,7 +21,7 @@ describe('PluginReviewDialogComponent', () => {
         approvePackage: Mock<(packageId: number, request: PluginApproveRequest) => Observable<PluginDetail>>;
         rejectPackage: Mock<(packageId: number) => Observable<void>>;
     };
-    const dialogRef = { close: vi.fn() };
+    const dialogRef = createFakeDialogRef();
     const toast = { success: vi.fn(), error: vi.fn() };
 
     function open(data: PluginReviewDialogData): void {

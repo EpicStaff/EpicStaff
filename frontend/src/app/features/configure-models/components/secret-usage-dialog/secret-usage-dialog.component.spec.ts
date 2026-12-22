@@ -9,6 +9,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { CreateCustomToolDialogComponent } from '../../../../user-settings-page/tools/custom-tool-editor/create-custom-tool-dialog/create-custom-tool-dialog.component';
 import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';
 import { RealtimeConfigDialogComponent } from '../realtime-config-dialog/realtime-config-dialog.component';
@@ -72,11 +73,11 @@ afterEach(() => vi.unstubAllGlobals());
 describe('SecretUsageDialogComponent', () => {
     let fixture: ComponentFixture<SecretUsageDialogComponent>;
     let element: HTMLElement;
-    let dialogRef: { close: ReturnType<typeof vi.fn> };
+    let dialogRef: FakeDialogRef;
 
     /** Opens the dialog with its usage request still pending. */
     function create(isRealtimeEnabled = false): void {
-        dialogRef = { close: vi.fn() };
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [SecretUsageDialogComponent],
             providers: [
