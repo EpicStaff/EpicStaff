@@ -79,7 +79,10 @@ describe('LeftSidebarComponent page shortcuts', () => {
                         isSuperadmin: false,
                     },
                 },
-                { provide: GuidedTourService, useValue: { replayableTours: signal([]), start: vi.fn() } },
+                {
+                    provide: GuidedTourService,
+                    useValue: { replayableTours: signal([]), activeTour: signal(null), start: vi.fn() },
+                },
                 { provide: ConfigService, useValue: config },
             ],
         });
