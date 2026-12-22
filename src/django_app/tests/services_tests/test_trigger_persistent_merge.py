@@ -2,6 +2,7 @@ import pytest
 from src.shared.models import GraphData, SessionData, trigger_config_id
 
 from storage_credentials.services.session_credential_service import (
+    SessionStorageCredentials,
     session_credential_service,
 )
 from tables.models import PythonCode
@@ -35,7 +36,7 @@ def _stub_publish(monkeypatch):
         sm.redis_service, "publish_session_data", lambda session_data, **kwargs: 2
     )
     monkeypatch.setattr(
-        session_credential_service, "issue_session_accounts", lambda **kwargs: {}
+        session_credential_service, "issue_session_accounts", lambda **kwargs: SessionStorageCredentials()
     )
     return sm
 

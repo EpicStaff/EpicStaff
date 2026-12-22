@@ -15,7 +15,8 @@ from ai_models.models import LLMConfig, LLMModel, Provider
 from rbac.models import OrganizationUser, RoleFlowEntityPermission, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from realtime.models import OpenAIRealtimeConfig
-from tables.models import Graph, McpTool, PythonCodeTool, Secret
+from tables.models import Graph, Secret
+from tools.models import McpTool, PythonCodeTool
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     PythonNode,

@@ -13,7 +13,8 @@ from rbac.access.entity_permissions import (
 )
 from rbac.models import Role, RoleFlowEntityPermission
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, PythonCode, PythonCodeTool, Secret
+from tables.models import Graph, PythonCode, Secret
+from tools.models import PythonCodeTool
 from tests.entity_permission_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 

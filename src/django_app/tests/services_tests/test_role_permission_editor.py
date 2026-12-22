@@ -25,7 +25,8 @@ from rbac.models import (
     RoleSecretEntityPermission,
 )
 from rbac.models.enums import Permission
-from tables.models import Graph, McpTool, Secret, StorageFile
+from tables.models import Graph, Secret, StorageFile
+from tools.models import McpTool
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
 from tests.entity_permission_fixtures import *  # noqa: F401,F403

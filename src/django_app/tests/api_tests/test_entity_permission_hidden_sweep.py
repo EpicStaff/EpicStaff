@@ -64,7 +64,7 @@ from tables.models.graph_models import (
     GraphVersion,
 )
 from tables.models.knowledge_models import NaiveRagChunk
-from tables.models.python_models import PythonCodeToolConfig
+from tools.models import PythonCodeToolConfig
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.storage_service.db_sync import StorageFileSync
 from tables.services.storage_service.manager import StorageManager
@@ -500,6 +500,7 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "graphs-restore": _detail("flow", binned=True),
     "graphs-save-flow": _detail("flow", bodies={"post": {"save_version": 0}}),
     "graphs-subflow-usage": _detail("flow"),
+    "graphs-run-check": _detail("flow"),
     "graphs-storage-access-summary": _detail("flow"),
     "graphs-light-detail": _detail("flow"),
     "graph-my-view-settings": _detail("flow", kwarg="graph_id", bodies={"put": {"settings": {}}}),
@@ -672,7 +673,6 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
         "python_tool", bodies={"put": {"name": "x"}, "patch": {"name": "x"}}
     ),
     "pythoncodetool-copy": _detail("python_tool", bodies={"post": {}}),
-    "pythoncodetool-favorite": _detail("python_tool", bodies={"post": {}}),
     "pythoncodetool-recycle-bin-contents": _detail("python_tool", binned=True),
     "pythoncodetool-restore": _detail("python_tool", binned=True),
     "pythoncodetool-usage-detail": _detail("python_tool"),
@@ -692,7 +692,6 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     # ---- MCP tools ----
     "mcptool-detail": _detail("mcp_tool", bodies={"put": {"name": "x"}, "patch": {"name": "x"}}),
     "mcptool-copy": _detail("mcp_tool", bodies={"post": {}}),
-    "mcptool-favorite": _detail("mcp_tool", bodies={"post": {}}),
     "mcptool-recycle-bin-contents": _detail("mcp_tool", binned=True),
     "mcptool-restore": _detail("mcp_tool", binned=True),
     "mcptool-usage-detail": _detail("mcp_tool"),
@@ -700,6 +699,10 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "mcptool-bulk-delete": _body("mcp_tool", _ids),
     "mcptool-bulk-restore": _body("mcp_tool", _ids, binned=True),
     "mcptool-export-jobs": _body("mcp_tool", _ids, masks=(_JOB_ID,)),
+    # ---- tools of either kind ----
+    "tools-export-jobs": _body(
+        "python_tool", lambda tool: {"python_code_tools": [tool]}, masks=(_JOB_ID,)
+    ),
     # ---- knowledge sources ----
     "sourcecollection-detail": _detail(
         "knowledge_source",
@@ -884,14 +887,14 @@ ALLOW_LISTED: dict[str, str] = {
             "graphs-import-entity", "graphs-inspect-import", "agentdefinition-import-entity",
             "agentdefinition-inspect-import", "pythoncodetool-import-entity",
             "pythoncodetool-inspect-import", "mcptool-import-entity", "mcptool-inspect-import",
-            "sourcecollection-inspect-import",
+            "sourcecollection-inspect-import", "tools-import-entity", "tools-inspect-import",
         ],
         _ARCHIVE,
     ),
     **dict.fromkeys(["label-list", "label-detail", "tool-label-list", "tool-label-detail",
-                     "agent-label-list", "agent-label-detail"], _LABELS),
-    **dict.fromkeys(["flowfilterpreset-list", "flowfilterpreset-detail", "toolfilterpreset-list",
-                     "toolfilterpreset-detail", "auditfilterpreset-list",
+                     "agent-label-list", "agent-label-detail", "surface-label-list",
+                     "surface-label-detail"], _LABELS),
+    **dict.fromkeys(["flowfilterpreset-list", "flowfilterpreset-detail", "auditfilterpreset-list",
                      "auditfilterpreset-detail", "auditfilterpreset-copy",
                      "auditfilterpreset-export-jobs", "auditfilterpreset-import-presets"],
                     _FILTER_PRESETS),
@@ -949,7 +952,7 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
     "model providers, LLM, embedding and realtime configuration, voice settings": (
         "provider-list", "provider-detail", "llmmodel-list", "llmmodel-detail",
         "llmconfig-list", "llmconfig-bulk-delete", "llmconfig-detail",
-        "systemoneconfig-list", "systemoneconfig-bulk-delete", "systemoneconfig-detail",
+        "decisionconfig-list", "decisionconfig-bulk-delete", "decisionconfig-detail",
         "embeddingmodel-list", "embeddingmodel-detail", "embeddingconfig-list",
         "embeddingconfig-bulk-delete", "embeddingconfig-detail", "openairealtimeconfig-list", "openairealtimeconfig-bulk-delete",
         "openairealtimeconfig-detail", "elevenlabsrealtimeconfig-list",
@@ -975,7 +978,10 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "webhooktrigger-flows-using-trigger", "webhooktrigger-purge",
         "webhooktrigger-recycle-bin-contents", "webhooktrigger-restore",
         "webhooktrigger-stop-legacy-url", "venv-list",
-        "venv-detail", "venv-favorite", "custom-library-list", "custom-library-detail",
+        "venv-detail", "venv-favorite", "venv-export-jobs", "venv-import-entity",
+        "venv-inspect-import", "custom-library-list", "custom-library-detail",
+        "custom-library-favorite", "custom-library-export-jobs", "custom-library-import-entity",
+        "custom-library-inspect-import",
         "custom-library-wheel-list", "custom-library-wheel-detail",
         "custom-library-wheel-download", "transfer-jobs-list", "transfer-jobs-clear",
         "transfer-jobs-detail", "transfer-jobs-download", "transfer-jobs-download-ticket",
@@ -984,7 +990,7 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "graphs-list", "graphs-light-list", "graphs-recycle-bin", "flow-versions-bin-recycle-bin",
         "graphorganization-list",
         "graphorganizationuser-list", "agentdefinition-list", "agentdefinition-recycle-bin",
-        "pythoncodetool-recycle-bin", "mcptool-list",
+        "pythoncodetool-recycle-bin", "mcptool-list", "tool-list-list",
         "mcptool-recycle-bin", "sourcecollection-list", "sourcecollection-recycle-bin",
         "secret-list", "secret-recycle-bin", "storage-recycle-bin", "storage-upload-limits",
         "recycle-bin-settings", "recycle-bin-empty", "graph-rag-table-link-pairs",
@@ -996,7 +1002,7 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "dashboard-flows", "dashboard-sources",
     ),
     "service, health and documentation routes": (
-        "audit_token", "system_info", "internal-user-actions", "notify-email",
+        "audit_token", "system_info", "internal-user-actions",
         "health_check_home", "health_check_subset", "schema", "swagger-ui", "rapidoc-ui",
         "api-root", "^static/(?P<path>.*)$",
     ),
@@ -1007,8 +1013,8 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
 # item of the six kinds: they name plugins, their packages, grants and activity, and the
 # plugin runtime, gateway and nodes (machines that run plugins, not flow nodes).
 _PLUGIN_ROUTES: dict[str, tuple[str, ...]] = {
-    "plugin administration: plugins, packages, grants, upgrades and backups, and what a "
-    "role may do in a plugin": (
+    "plugin administration: plugins, packages, grants, upgrades and backups, market "
+    "sources and store installs, and what a role may do in a plugin": (
         "admin-plugins", "admin-plugin-packages", "admin-plugin-package-upload-permission",
         "admin-plugin-package-review", "admin-plugin-package-approve",
         "admin-plugin-package-reject", "admin-plugin-detail", "admin-plugin-grants",
@@ -1023,9 +1029,13 @@ _PLUGIN_ROUTES: dict[str, tuple[str, ...]] = {
         "admin-plugin-limits", "admin-plugin-runtime", "admin-plugin-restart",
         "admin-plugin-development", "admin-plugin-development-runtime-file",
         "admin-plugin-role-permission-rows", "admin-plugin-role-permissions",
+        "admin-plugin-market-sources", "admin-plugin-market-source-detail",
+        "admin-plugin-market-source-key-confirm", "admin-plugin-market-source-preview",
+        "admin-plugin-market-source-read-token", "admin-plugin-market-source-sync",
+        "admin-plugin-store-install",
     ),
-    "the plugin platform: available plugins, activity, login, public config, gateway, "
-    "plugin nodes and the plugin runtime": (
+    "the plugin platform: available plugins, the plugin store, a plugin's organizations, "
+    "activity, login, public config, gateway, plugin nodes and the plugin runtime": (
         "plugins-available", "plugin-activity-list", "plugin-activity-detail",
         "plugin-service-accounts", "plugin-login-organizations", "plugin-authorize",
         "plugin-token", "plugin-public-jwks", "plugin-public-config", "plugin-public-icon",
@@ -1033,7 +1043,11 @@ _PLUGIN_ROUTES: dict[str, tuple[str, ...]] = {
         "plugin-gateway-development-spa", "plugin-node-desired-state", "plugin-node-package",
         "plugin-node-runtime-credentials", "plugin-node-reports", "plugin-node-hook-job-claim",
         "plugin-node-hook-job-result", "plugin-node-upgrade-advance", "plugin-runtime-me",
-        "plugin-runtime-people-lookup", "plugin-runtime-person",
+        "plugin-runtime-people-lookup", "plugin-runtime-person", "plugin-store",
+        "plugin-store-facets", "plugin-store-media", "plugin-store-plugin",
+        "plugin-organization", "plugin-organization-removal-preview",
+        "plugin-organization-remove", "plugin-organization-requests",
+        "plugin-organization-resume",
     ),
 }  # fmt: skip
 if settings.PLUGINS_ENABLED:

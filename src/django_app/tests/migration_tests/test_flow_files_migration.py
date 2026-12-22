@@ -4,7 +4,7 @@ On `developer` a flow has attached files and folders. Each code slot (Python, We
 Trigger, decision table pre code and post code) has Read / Write / Delete boxes that apply
 to every attachment of its flow; File Extractor and Audio nodes read every attachment; an
 agent or task node reaches the rows of its surfaces that lie inside the attachments, and a
-storage Python tool of such a node every action on them. After the upgrade each attachment
+Python tool of such a node (every one uses storage) every action on them. After the upgrade each attachment
 is a row of the flow's Flow files holding at least the actions those machines used, every
 slot with a box and every File Extractor and Audio node picks every row of its flow, and
 stored flow versions hold the same, their rows widened by what the version's own boxes had
@@ -32,10 +32,6 @@ from django.db.migrations.executor import MigrationExecutor
 
 from rbac.models.enums import Permission
 
-DEVELOPER_STATE = [
-    ("tables", "0325_merge_20261217_1043"),
-    ("tables", "0308_storage_file_permission_indexes"),
-]
 FLOW_FILES_MIGRATIONS = [
     ("tables", "0326_graph_storage_file_permission"),
     ("tables", "0327_flow_files_from_attachments"),
@@ -128,7 +124,7 @@ class DeveloperWorld:
         )
 
     def surface(self, rows, *, storage_tool=False):
-        """A shared surface with `{path: flags}` rows, connecting an allowed storage tool when asked."""
+        """A shared surface with `{path: flags}` rows, connecting an allowed python tool when asked."""
         surface = self.model("agents", "Surface").objects.create(
             org=self.org, name=_unique("Surface")
         )
@@ -137,12 +133,11 @@ class DeveloperWorld:
                 surface=surface, storage_file=self.file(path), **flags
             )
         if storage_tool:
-            tool = self.model("tables", "PythonCodeTool").objects.create(
+            tool = self.model("tools", "PythonCodeTool").objects.create(
                 org=self.org,
                 name=_unique("Tool"),
                 description="",
                 python_code=self._code(),
-                use_storage=True,
             )
             self.model("agents", "SurfacePythonTool").objects.create(
                 surface=surface, python_tool=tool, mode="allow"
@@ -441,6 +436,24 @@ def _migrate(targets):
     return _applied_state_apps()
 
 
+def _back_to_the_developer_state():
+    """Unapply the Flow files migrations and every migration after them, and nothing else.
+
+    A list of targets cannot say this: the Flow files chain starts from two `tables` parents,
+    each with other `tables` children that `developer` has applied, and Django rolls a target
+    back through all its children in its app.
+    """
+    executor = MigrationExecutor(connection)
+    graph, applied = executor.loader.graph, executor.loader.applied_migrations
+    plan = [
+        (graph.nodes[key], True)
+        for key in graph.backwards_plan(FLOW_FILES_MIGRATIONS[0])
+        if key in applied
+    ]
+    executor.migrate(None, plan=plan)
+    return _applied_state_apps()
+
+
 def _migrate_to_leaves():
     executor = MigrationExecutor(connection)
     return _migrate(executor.loader.graph.leaf_nodes())
@@ -477,7 +490,7 @@ def upgrade(django_db_setup, django_db_blocker):
         missing = [node for node in FLOW_FILES_MIGRATIONS if node not in graph_nodes]
         assert not missing, f"the flow files migrations are missing: {missing}"
         try:
-            developer_apps = _migrate(DEVELOPER_STATE)
+            developer_apps = _back_to_the_developer_state()
             cases = {build: build(developer_apps) for build in CASES}
             converted = FlowFilesReader(_migrate([CONVERSION]))
             after_first_run = converted.everything()

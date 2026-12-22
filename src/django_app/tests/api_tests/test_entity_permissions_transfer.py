@@ -33,9 +33,7 @@ from tables.models import (
     ClassificationDecisionTableNode,
     Graph,
     GraphStorageFilePermission,
-    McpTool,
     PythonCode,
-    PythonCodeTool,
     Secret,
     Session,
     TransferJob,
@@ -48,6 +46,7 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
 )
 from tables.services.transfer_jobs import job_service
+from tools.models import McpTool, PythonCodeTool
 from tests.entity_permission_fixtures import (
     ITEM_FACTORIES,
     client_of,

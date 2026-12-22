@@ -19,7 +19,8 @@ from rbac.models import (
     RolePermission,
 )
 from rbac.models.enums import Permission
-from tables.models import Graph, PythonCode, PythonCodeTool, Secret, StorageFile
+from tables.models import Graph, PythonCode, Secret, StorageFile
+from tools.models import PythonCodeTool
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.storage_service.db_sync import StorageFileSync

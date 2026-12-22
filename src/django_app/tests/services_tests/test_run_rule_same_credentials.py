@@ -31,7 +31,6 @@ from tables.models import (
     Graph,
     GraphStorageFilePermission,
     PythonCode,
-    PythonCodeTool,
     PythonNode,
     Session,
     StartNode,
@@ -42,6 +41,7 @@ from tables.models import (
 from tables.services.machine_file_access.errors import MachineFileAccessTooLargeError
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
+from tools.models import PythonCodeTool
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.services_tests.test_machine_file_access_compiler import _can
 from tests.services_tests.test_run_code_storage_credentials import (
@@ -160,7 +160,7 @@ def _object_resources(policy: dict) -> set[str]:
 
 
 def _storage_task_node(flow, surface_rows: dict[str, dict[str, str]], org, *, inline_rows=None) -> TaskNode:
-    """A task node whose listed surface holds `surface_rows` and allows a storage python tool."""
+    """A task node whose listed surface holds `surface_rows` and allows a python tool."""
     surface = Surface.objects.create(org=org, name=f"surface of {flow.name}", instructions="")
     for path, flags in surface_rows.items():
         storage_file = StorageFile.objects.filter(org=org, path=path).first() or _file(org, path)
@@ -168,7 +168,6 @@ def _storage_task_node(flow, surface_rows: dict[str, dict[str, str]], org, *, in
     tool = PythonCodeTool.objects.create(
         name="file tool",
         description="",
-        use_storage=True,
         org=org,
         python_code=PythonCode.objects.create(code="def main(): pass"),
     )
@@ -376,25 +375,18 @@ def test_inline_deny_row_narrows_the_agent_on_that_node(acme, flow, gateway, pub
 
 
 @pytest.mark.django_db
-def test_too_long_combined_list_refuses_the_run_at_start(acme, flow, gateway, published):
-    task_node = _storage_task_node(
-        flow, {f"reports/2026/invoice-{index:04}.pdf": {"can_view": ALLOW} for index in range(30)}, acme
-    )
-    second_surface = Surface.objects.create(org=acme, name="more invoices", instructions="")
-    for index in range(30, 60):
-        SurfaceStorageItem.objects.create(
-            surface=second_surface,
-            storage_file=_file(acme, f"reports/2026/invoice-{index:04}.pdf"),
-            can_view=ALLOW,
-        )
-    task_node.surface_list.add(second_surface)
-    _flow_row(flow, "reports/2026/", FLOW_VIEW)
-    _chain(flow, task_node)
+def test_too_long_list_of_node_code_refuses_the_run_at_start(acme, flow, gateway, published):
+    # Node code must get its account. Tools alone are best-effort: a session starts without
+    # their storage (test_session_start_without_agent_tool_storage.py).
+    invoices = [
+        _flow_row(flow, f"reports/2026/invoice-{index:04}.pdf", FLOW_VIEW) for index in range(60)
+    ]
+    _chain(flow, _python_node(flow, "invoice reader", invoices))
 
     with pytest.raises(MachineFileAccessTooLargeError) as refusal:
         _run(flow)
 
-    assert "'task" in str(refusal.value)
+    assert "'invoice reader" in str(refusal.value)
     assert "Too many single files — grant their folder instead" in str(refusal.value)
     assert gateway.created == []
     assert published == []

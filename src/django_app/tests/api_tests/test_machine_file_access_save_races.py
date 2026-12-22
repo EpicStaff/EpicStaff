@@ -1,9 +1,8 @@
 """Two saves of one python tool, flow node, surface or agent in flight at once (spec 8.2).
 
 The second save reads the row before the first commits. It must still be checked, and
-must write, against what the first one left: otherwise it can restore a surface row, a
-surface, a declared secret or `use_storage` the first one removed, or change code under
-file access it was never checked for. Real threads (`tests.concurrent_saves`). Picks of
+must write, against what the first one left: otherwise it can restore a tool column, a
+surface row, a surface or a declared secret the first one changed or removed. Real threads (`tests.concurrent_saves`). Picks of
 Flow files racing a save of the flow's rows are pinned by `test_flow_file_picks.py`.
 """
 
@@ -19,9 +18,9 @@ from rest_framework import status
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, GraphStorageFilePermission, Label, PythonCode
+from tables.models import Graph, GraphStorageFilePermission, PythonCode
 from tables.models.graph_models import PythonNode, TaskNode
-from tables.serializers.model_serializers import PythonCodeToolSerializer
+from tools.serializers.python_code_tool_serializers import PythonCodeToolSerializer
 from tables.services.secrets import secret_service
 from tests.entity_permission_fixtures import (
     assert_use_denied,
@@ -31,7 +30,6 @@ from tests.entity_permission_fixtures import (
     store,
 )
 from tests.concurrent_saves import second_save_meets_the_first_uncommitted
-from tests.error_envelope import error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE, USE = (
@@ -65,95 +63,18 @@ def admin_client(admin_acme, acme):
 # ---- python tool ----------------------------------------------------------------------
 
 
-@pytest.fixture
-def tool_editor_client(django_user_model, acme):
-    """May edit tools and only view files."""
-    role = make_role(
-        acme,
-        "Tool editor",
-        **{
-            ResourceType.TOOLS.value: int(READ | CREATE | UPDATE | DELETE),
-            ResourceType.FILES.value: int(READ),
-        },
-    )
-    return _member(django_user_model, acme, role, "tool-editor@example.com")
-
-
-def _tool_reaching(report, org, *, use_storage):
-    """The tool "CSV parser", allowed on an agent's surface that may edit `report`."""
-    tool = make_python_tool("CSV parser", org=org, use_storage=use_storage)
-    agent = AgentDefinition.objects.create(org=org, name="Accountant")
-    surface = Surface.objects.create(org=org, name="Accountant surface", owner_agent=agent)
-    SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode=ALLOW)
-    SurfaceStorageItem.objects.create(
-        surface=surface, storage_file=report, can_view=ALLOW, can_edit=ALLOW
-    )
-    return tool
-
-
-def _patch_tool(client, tool, data):
-    return client.patch(f"/api/python-code-tool/{tool.pk}/", data, format="json")
-
-
-def _new_code():
-    return {"python_code": {"code": OTHER_CODE, "entrypoint": "main"}}
-
-
-@pytest.mark.django_db(transaction=True)
-def test_a_tool_save_read_before_storage_was_turned_off_does_not_turn_it_back_on(
-    tool_editor_client, acme, report
-):
-    tool = _tool_reaching(report, acme, use_storage=True)
-    # A new label is free under the tool's lock: the second save is still a save of the
-    # tool row, read while storage was on.
-    label = Label.objects.create(name="Parsers", org=acme, scope=Label.Scope.TOOL)
-
-    first, second = second_save_meets_the_first_uncommitted(
-        lambda: _patch_tool(tool_editor_client, tool, {"use_storage": False, **_new_code()}),
-        lambda: _patch_tool(tool_editor_client, tool, {"labels": [label.pk]}),
-    )
-
-    assert first.status_code == status.HTTP_200_OK, first.content
-    assert second.status_code == status.HTTP_200_OK, second.content
-    tool.refresh_from_db()
-    tool.python_code.refresh_from_db()
-    assert (tool.use_storage, tool.python_code.code) == (False, OTHER_CODE)
-    assert list(tool.labels.values_list("pk", flat=True)) == [label.pk]
-
-
-@pytest.mark.django_db(transaction=True)
-def test_a_tool_code_edit_read_before_storage_was_turned_on_is_checked_against_storage_on(
-    tool_editor_client, admin_client, acme, report
-):
-    tool = _tool_reaching(report, acme, use_storage=False)
-
-    first, second = second_save_meets_the_first_uncommitted(
-        lambda: _patch_tool(admin_client, tool, {"use_storage": True}),
-        lambda: _patch_tool(tool_editor_client, tool, _new_code()),
-    )
-
-    assert first.status_code == status.HTTP_200_OK, first.content
-    assert second.status_code == status.HTTP_403_FORBIDDEN, second.content
-    assert error_text(second.json()) == (
-        "Can't edit 'CSV parser': it runs with file access you don't have"
-    )
-    tool.refresh_from_db()
-    tool.python_code.refresh_from_db()
-    assert (tool.use_storage, tool.python_code.code) == (True, ORIGINAL_CODE)
-
-
 @pytest.mark.django_db
 def test_a_tool_save_writes_only_the_columns_it_changes(acme):
-    tool = make_python_tool("CSV parser", org=acme, use_storage=True)
+    tool = make_python_tool("CSV parser", org=acme)
     stale = type(tool).objects.get(pk=tool.pk)
-    type(tool).objects.filter(pk=tool.pk).update(use_storage=False)
+    type(tool).objects.filter(pk=tool.pk).update(name="CSV reader")
 
     serializer = PythonCodeToolSerializer(stale, data={"description": "Parses CSV"}, partial=True)
     serializer.is_valid(raise_exception=True)
     serializer.save()
 
     tool.refresh_from_db()
-    assert (tool.use_storage, tool.description) == (False, "Parses CSV")
+    assert (tool.name, tool.description) == ("CSV reader", "Parses CSV")
 
 
 # ---- task node surfaces, shared surface, agent default surfaces, code secrets ----------
@@ -202,7 +123,7 @@ def reports_surface(acme, report):
 
 @pytest.fixture
 def storage_tool(acme):
-    return make_python_tool("Builder CSV parser", org=acme, use_storage=True)
+    return make_python_tool("Builder CSV parser", org=acme)
 
 
 def _allowed(tool):

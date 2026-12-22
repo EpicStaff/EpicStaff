@@ -54,7 +54,7 @@ def _entries(*actions: StorageAction) -> list[StorageAccessEntry]:
 
 
 def _issue(session, org, access_by_key: dict[str, list[StorageAccessEntry]]):
-    """Issue the accounts of a session with one storage-using python node per key."""
+    """Issue the accounts of a session with one storage-using python node per key; return them by key."""
     graph_data = GraphData(
         graph_id=1,
         name="g",
@@ -81,7 +81,7 @@ def _issue(session, org, access_by_key: dict[str, list[StorageAccessEntry]]):
         ),
         session_orm=session,
         org=org,
-    )
+    ).by_access_key
 
 
 def _policy_of(gateway, credentials) -> dict:

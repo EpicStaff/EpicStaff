@@ -85,7 +85,9 @@ def test_every_storage_capable_node_list_is_collected():
         task_node_list=[TaskNodeData(node_name="task", tools=_tools("k-task"))],
     )
 
-    assert collect_storage_demand(_session(graph)) == {
+    demand = collect_storage_demand(_session(graph))
+
+    assert demand.node_names_by_key == {
         "k-webhook": ["webhook"],
         "k-python": ["py"],
         "k-extractor": ["extractor"],
@@ -95,6 +97,8 @@ def test_every_storage_capable_node_list_is_collected():
         "k-agent": ["agent"],
         "k-task": ["task"],
     }
+    # Only the keys tools alone use are best-effort.
+    assert set(demand.tool_code_by_key) == {"k-agent", "k-task"}
 
 
 def test_graph_data_has_no_untriaged_node_lists():
@@ -140,7 +144,7 @@ def test_code_without_storage_and_a_tool_without_use_storage_need_no_account():
         agent_node_list=[AgentNodeData(node_name="agent", tools=_tools("k1", use_storage=False))],
     )
 
-    assert collect_storage_demand(_session(graph)) == {}
+    assert collect_storage_demand(_session(graph)).node_names_by_key == {}
 
 
 def _subflow(child: GraphData, *, separate_session: bool = False) -> SubGraphNodeData:
@@ -169,12 +173,17 @@ def test_nodes_with_one_key_share_it_across_sub_flows_and_are_each_named_once():
                 node_name="classify", pre_python_code=_code("shared"), post_python_code=_code("shared")
             )
         ],
+        agent_node_list=[AgentNodeData(node_name="agent", tools=_tools("shared"))],
     )
 
-    assert collect_storage_demand(_session(parent, child)) == {
-        "shared": ["first", "classify", "inner"],
+    demand = collect_storage_demand(_session(parent, child))
+
+    assert demand.node_names_by_key == {
+        "shared": ["first", "classify", "agent", "inner"],
         "own": ["second"],
     }
+    # A key node code uses is required, even where a tool uses it too.
+    assert demand.tool_code_by_key == {}
 
 
 def test_a_sub_flow_run_as_its_own_session_and_what_only_it_reaches_need_no_account_here():
@@ -192,7 +201,7 @@ def test_a_sub_flow_run_as_its_own_session_and_what_only_it_reaches_need_no_acco
         python_node_list=[PythonNodeData(node_name="own", python_code=_code("k-own"), input_map={})],
     )
 
-    assert collect_storage_demand(_session(parent, separate, nested)) == {"k-own": ["own"]}
+    assert collect_storage_demand(_session(parent, separate, nested)).node_names_by_key == {"k-own": ["own"]}
 
 
 def test_a_sub_flow_run_both_apart_and_inside_this_session_needs_its_account():
@@ -204,4 +213,4 @@ def test_a_sub_flow_run_both_apart_and_inside_this_session_needs_its_account():
         subgraph_node_list=[_subflow(child, separate_session=True), _subflow(child)],
     )
 
-    assert collect_storage_demand(_session(parent, child)) == {"k-inner": ["inner"]}
+    assert collect_storage_demand(_session(parent, child)).node_names_by_key == {"k-inner": ["inner"]}

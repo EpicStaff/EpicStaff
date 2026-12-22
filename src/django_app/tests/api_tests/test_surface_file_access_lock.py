@@ -31,7 +31,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import AgentNode, TaskNode
 from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.label_models import Label
-from tables.models.mcp_models import McpTool
+from tools.models import McpTool
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tests.api_tests.test_flow_files_save import _row as _flow_files_row
 from tests.api_tests.test_machine_file_access_ceiling import finance, flow  # noqa: F401

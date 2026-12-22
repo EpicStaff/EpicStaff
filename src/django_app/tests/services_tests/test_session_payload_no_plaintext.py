@@ -8,6 +8,7 @@ from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.models.graph_models import AgentNode, Edge, StartNode
 from rbac.models import Organization
 from src.shared.models.storage_scope import StorageCredentials
+from storage_credentials.services.session_credential_service import SessionStorageCredentials
 from tables.services.secrets import secret_service
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
@@ -101,9 +102,13 @@ class TestSessionPayloadSecrets:
         with patch(
             "storage_credentials.services.session_credential_service."
             "session_credential_service.issue_session_accounts",
-            return_value={
-                "key-1": StorageCredentials(access_key="AK-run-session", secret_key="SK-run-session")
-            },
+            return_value=SessionStorageCredentials(
+                by_access_key={
+                    "key-1": StorageCredentials(
+                        access_key="AK-run-session", secret_key="SK-run-session"
+                    )
+                }
+            ),
         ), django_capture_on_commit_callbacks(execute=True):
             service.run_session(
                 graph_id=graph.pk, variables={}, trigger=TriggerSpec.manual()

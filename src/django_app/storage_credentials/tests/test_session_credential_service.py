@@ -143,7 +143,7 @@ class TestIssueSessionAccountsNoStorage(TestCase):
             session_data=session_data, session_orm=self.session, org=self.org,
         )
 
-        assert result == {}
+        assert result.by_access_key == {}
         assert not TemporaryStorageAccount.objects.filter(session=self.session).exists()
 
 
@@ -169,10 +169,11 @@ class TestIssueSessionAccountsWithStorage(TestCase):
             org=self.org,
         )
 
-        assert list(result) == [ACCESS_KEY]
-        assert isinstance(result[ACCESS_KEY], StorageCredentials)
-        assert result[ACCESS_KEY].access_key == "test_access_key_123"
-        assert result[ACCESS_KEY].secret_key == "test_secret_key_456"
+        accounts = result.by_access_key
+        assert list(accounts) == [ACCESS_KEY]
+        assert isinstance(accounts[ACCESS_KEY], StorageCredentials)
+        assert accounts[ACCESS_KEY].access_key == "test_access_key_123"
+        assert accounts[ACCESS_KEY].secret_key == "test_secret_key_456"
         temp_account = TemporaryStorageAccount.objects.get(session=self.session)
         assert temp_account.access_key == "test_access_key_123"
         assert temp_account.granted_folders == [f"sessions/{self.session.id}/", "test_path/"]
@@ -250,8 +251,8 @@ class TestIssueSessionAccountsWithStorage(TestCase):
                 org=self.org,
             )
 
-        assert first_result[ACCESS_KEY].access_key == "access1"
-        assert second_result[ACCESS_KEY].access_key == "access2"
+        assert first_result.by_access_key[ACCESS_KEY].access_key == "access1"
+        assert second_result.by_access_key[ACCESS_KEY].access_key == "access2"
         assert mock_gateway_class.call_count == 2
 
 

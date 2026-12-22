@@ -22,9 +22,7 @@ from tables.services.storage_service.access import StoragePathAccess
 from tables.models import (
     DocumentMetadata,
     Graph,
-    McpTool,
     PythonCode,
-    PythonCodeTool,
     Secret,
     Session,
     SourceCollection,
@@ -60,6 +58,7 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
 )
 from tables.services.storage_service.db_sync import StorageFileSync
+from tools.models import McpTool, PythonCodeTool
 from tests.knowledge_content import stored_document_content
 from tests.error_envelope import error_context
 

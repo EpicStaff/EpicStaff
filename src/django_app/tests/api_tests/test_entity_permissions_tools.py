@@ -22,7 +22,8 @@ from agents.models import (
 )
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, McpTool, PythonCodeTool, PythonCodeToolConfig
+from tables.models import Graph
+from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
 from tables.models.graph_models import TaskNode
 from tests.entity_permission_fixtures import (
     ITEM_FACTORIES,
@@ -110,7 +111,7 @@ def tools(kind, acme, support_role):
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("method", "path"),
-    [("get", ""), ("patch", ""), ("delete", ""), ("post", "favorite/")],
+    [("get", ""), ("patch", ""), ("delete", "")],
 )
 def test_tool_hidden_item_is_404(support_client, kind, tools, method, path):
     send = getattr(support_client, method)
@@ -140,12 +141,10 @@ def test_tool_with_the_action_passes(support_client, kind, tools):
     url = f"{URLS[kind]}{tools.editable.id}/"
 
     renamed = support_client.patch(url, {"name": "Refunds"}, format="json")
-    favorite = support_client.post(f"{URLS[kind]}{tools.view_only.id}/favorite/")
     deleted = support_client.delete(url)
 
     assert renamed.status_code == 200, renamed.content
     assert renamed.json()["name"] == "Refunds"
-    assert favorite.status_code == 200, favorite.content
     assert deleted.status_code == 204, deleted.content
     assert not is_live(tools.editable)
 

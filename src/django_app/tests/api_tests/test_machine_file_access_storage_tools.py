@@ -1,8 +1,7 @@
 """Allowing a storage tool on a machine needs every file action that machine has (spec 8.2).
 
-A python tool that uses storage runs with the file rows of every machine it is allowed
-in, so allowing it anew counts as handing its code all of them, as a code change does.
-On an agent or task node those rows are what the node gets in its flow: its surfaces
+Every python tool runs with the file rows of every machine it is allowed in, so allowing
+it anew counts as handing its code all of them, as a code change does. On an agent or task node those rows are what the node gets in its flow: its surfaces
 capped by the flow's Flow files. The task node "HR assistant" reads "hr/" through its own
 surface. The custom role "Flow builder" edits flows, surfaces and tools; its own rule
 hides "hr/". "HR keeper" is the same role without that rule. Exercised over HTTP with
@@ -24,7 +23,8 @@ from rest_framework import status
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, PythonCodeTool
+from tables.models import Graph
+from tools.models import PythonCodeTool
 from tables.graph_versioning.services import GraphVersioningService
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
@@ -105,7 +105,7 @@ def hr_assistant(acme, hr_folder):
 
 @pytest.fixture
 def csv_parser(acme):
-    return make_python_tool("CSV parser", org=acme, use_storage=True)
+    return make_python_tool("CSV parser", org=acme)
 
 
 @pytest.mark.django_db
@@ -384,8 +384,6 @@ def test_an_imported_node_allowing_a_storage_tool_gets_only_rows_its_importer_ho
 
     assert response.status_code == status.HTTP_200_OK, response.content
     imported = TaskNode.objects.exclude(graph=flow).get()
-    assert imported.inline_surface.python_tools.filter(
-        mode=ALLOW, python_tool__use_storage=True
-    ).exists()
+    assert imported.inline_surface.python_tools.filter(mode=ALLOW).exists()
     rows = SurfaceStorageItem.objects.filter(surface__in=imported.surface_list.all())
     assert rows.filter(storage_file=hr_folder).exists() is reaches_hr

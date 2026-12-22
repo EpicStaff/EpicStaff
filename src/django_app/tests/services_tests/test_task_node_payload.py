@@ -915,13 +915,13 @@ class TestStorageToolAllowedPathsScopedToSurface:
         accounts = session_credential_service.issue_session_accounts(
             session_data=session_data, session_orm=session, org=org
         )
-        assert (accounts.default, accounts.by_grant) == (None, {})
+        assert accounts.by_access_key == {}
 
 
 class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
-    """A surface may grant a StorageFile the flow never attached. The flow's
-    GraphStorageFile rows are a ceiling on top of the surface: effective set =
-    surface grants ∩ files attached to the graph."""
+    """A surface may grant a StorageFile the flow's Flow files do not hold. The Flow
+    files are a ceiling on top of the surface: effective set = surface grants ∩ the
+    flow's Flow files."""
 
     @pytest.mark.django_db
     def test_surface_granted_file_not_attached_to_graph_is_excluded(

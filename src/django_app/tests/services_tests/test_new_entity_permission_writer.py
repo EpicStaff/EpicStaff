@@ -42,12 +42,13 @@ from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
 from tables.import_export.services.import_service import ImportService
 from tables.import_export.strategies.source_collection import SourceCollectionStrategy
-from tables.management.commands.upload_tools import upload_tools
-from tables.models import Graph, McpTool, PythonCode, PythonCodeTool, Secret, StorageFile
+from tables.models import Graph, PythonCode, Secret, StorageFile
+from tools.management.commands.upload_tools import upload_tools
+from tools.models import McpTool, PythonCodeTool
+from tools.services.copy_services.mcp_tool_copy_service import McpToolCopyService
+from tools.services.copy_services.python_code_tool_copy_service import PythonCodeToolCopyService
 from tables.models.knowledge_models import SourceCollection
 from tables.services.copy_services.graph_copy_service import GraphCopyService
-from tables.services.copy_services.mcp_tool_copy_service import McpToolCopyService
-from tables.services.copy_services.python_code_tool_copy_service import PythonCodeToolCopyService
 from tables.services.knowledge_services.collection_management_service import (
     CollectionManagementService,
 )
@@ -610,7 +611,7 @@ def catalog_tool_path(tmp_path_factory):
 @pytest.mark.django_db
 def test_built_in_tool_upload_and_system_secret_write_nothing(acme, support, catalog_tool_path):
     with patch(
-        "tables.management.commands.upload_tools.get_all_tool_paths",
+        "tools.management.commands.upload_tools.get_all_tool_paths",
         return_value=[catalog_tool_path],
     ):
         upload_tools()

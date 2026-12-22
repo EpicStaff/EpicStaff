@@ -3,8 +3,8 @@
 So are its name, description and arguments, which tell the model how to call it.
 
 The custom role "Tool editor" edits tools and venvs and may view every file but edit
-none, and sees no agent. The tool "CSV parser" uses storage; each machine below allows it
-and may edit "report.csv". Exercised over HTTP with the real services; only the sandbox
+none, and sees no agent. Each machine below allows the tool "CSV parser" and may edit
+"report.csv". Exercised over HTTP with the real services; only the sandbox
 is replaced.
 """
 
@@ -31,7 +31,8 @@ from proxies.sandbox.models import SandboxVenvBinding
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, PythonCodeTool
+from tables.models import Graph
+from tools.models import PythonCodeTool
 from tables.models.graph_models import AgentNode, TaskNode
 from tables.models.label_models import Label
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
@@ -102,7 +103,7 @@ def report(acme):
 
 @pytest.fixture
 def tool(acme):
-    return make_python_tool("CSV parser", org=acme, use_storage=True)
+    return make_python_tool("CSV parser", org=acme)
 
 
 @pytest.fixture
@@ -165,26 +166,21 @@ def _another_venv(org):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("reach", "change", "use_storage"),
+    ("reach", "change"),
     [
-        *((reach, lambda org: NEW_CODE, True) for reach in REACHES),
+        *((reach, lambda org: NEW_CODE) for reach in REACHES),
         # The code runs with the libraries of its venv; the wire field is `venv_id`.
         (
             "agent's realtime surface",
             lambda org: {"python_code": {"venv_id": _another_venv(org).pk}},
-            True,
         ),
-        ("agent's realtime surface", lambda org: {"python_code": {"global_kwargs": {"a": 1}}}, True),
-        # Turning storage on hands the code the rows of its machines.
-        ("agent's realtime surface", lambda org: {"use_storage": True}, False),
+        ("agent's realtime surface", lambda org: {"python_code": {"global_kwargs": {"a": 1}}}),
     ],
-    ids=[*REACHES, "venv switch", "global_kwargs change", "storage turned on"],
+    ids=[*REACHES, "venv switch", "global_kwargs change"],
 )
 def test_tool_code_edit_refused_when_an_agent_using_it_reaches_a_file_the_editor_cannot(
-    reach, change, use_storage, editor_client, admin_client, acme, flow, tool, report
+    reach, change, editor_client, admin_client, acme, flow, tool, report
 ):
-    tool.use_storage = use_storage
-    tool.save()
     REACHES[reach](flow, tool, report)
     change = change(acme)
 
@@ -192,12 +188,12 @@ def test_tool_code_edit_refused_when_an_agent_using_it_reaches_a_file_the_editor
     tool.refresh_from_db()
     tool.python_code.refresh_from_db()
     code = tool.python_code
-    unchanged = (tool.use_storage, code.code, code.venv_id, code.global_kwargs)
+    unchanged = (code.code, code.venv_id, code.global_kwargs)
     allowed = _patch(admin_client, tool.pk, change)
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
     assert error_text(refused.json()) == LOCKED
-    assert unchanged == (use_storage, "def main(): return 1", None, {})
+    assert unchanged == ("def main(): return 1", None, {})
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
 
 
@@ -447,18 +443,11 @@ def _detail(client, tool):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize(
-    "use_storage",
-    [pytest.param(True, id="tool-with-storage"), pytest.param(False, id="tool-without-storage")],
-)
 def test_detail_tells_whether_what_the_model_is_told_about_the_tool_is_locked(
-    use_storage, editor_client, admin_client, acme, flow, tool, report
+    editor_client, admin_client, acme, flow, tool, report
 ):
-    # Unlike the code, the name, description and variables are locked with or without storage.
-    tool.use_storage = use_storage
-    tool.save()
     _catalog_surface_on_a_task_node(flow, tool, report)
-    unused = make_python_tool("Unused parser", org=acme, use_storage=use_storage)
+    unused = make_python_tool("Unused parser", org=acme)
 
     locked = _detail(editor_client, tool)
     held = _detail(admin_client, tool)
@@ -466,7 +455,7 @@ def test_detail_tells_whether_what_the_model_is_told_about_the_tool_is_locked(
 
     assert isinstance(locked[MODEL_FACING_REASON], str)
     assert locked[MODEL_FACING_REASON] != ""
-    assert locked["code_edit_locked_reason"] == (LOCKED if use_storage else None)
+    assert locked["code_edit_locked_reason"] == LOCKED
     assert held[MODEL_FACING_REASON] is None
     assert of_an_unused_tool[MODEL_FACING_REASON] is None
 

@@ -15,7 +15,7 @@ through its pre code, which picked "finance/" with View + Edit.
 
 import pytest
 from agents.models import AgentDefinition
-from ai_models.models import DefaultModels, LLMConfig, LLMConfigTag, LLMModel, Provider
+from ai_models.models import DecisionConfig, DefaultModels, LLMConfig, LLMConfigTag, LLMModel, Provider
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework import status
@@ -23,7 +23,6 @@ from rest_framework import status
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import PythonCode
-from tables.models.llm_models import SystemOneConfig
 from tables.models.graph_models import (
     AgentNode,
     ClassificationDecisionTableNode,
@@ -671,14 +670,14 @@ def _table_runs_on_the_default(acme, flow, finance, config):
     _decision_table(flow, finance, use_default_llm_config=True)
 
 
-def _system_one_prompt_runs_on(acme, flow, finance, config):
-    """The table's System One prompt "Triage" runs on `config` through its LLM provider."""
+def _decision_prompt_runs_on(acme, flow, finance, config):
+    """The table's decision prompt "Triage" runs on `config` through its LLM provider."""
     table = _decision_table(flow, finance)
     ClassificationDecisionTablePrompt.objects.create(
         cdt_node=table,
         prompt_key="p2",
-        kind=ClassificationDecisionTablePrompt.Kind.SYSTEM_ONE,
-        system_one_config=SystemOneConfig.objects.create(
+        kind=ClassificationDecisionTablePrompt.Kind.DECISION,
+        decision_config=DecisionConfig.objects.create(
             org=acme, custom_name="Triage", provider="llm", llm_config=config
         ),
     )
@@ -694,7 +693,7 @@ def _system_one_prompt_runs_on(acme, flow, finance, config):
         pytest.param(
             _table_runs_on_the_default, id="organization-decision-table-default-the-table-uses"
         ),
-        pytest.param(_system_one_prompt_runs_on, id="config-of-a-system-one-prompt"),
+        pytest.param(_decision_prompt_runs_on, id="config-of-a-decision-prompt"),
     ],
 )
 def test_where_an_llm_config_of_a_locked_decision_table_sends_content_is_locked_by_it(
@@ -817,24 +816,24 @@ def test_where_a_custom_model_a_locked_decision_table_runs_on_sends_content_is_l
     assert allowed.status_code == status.HTTP_200_OK, allowed.content
 
 
-# ---- the System One config a locked decision table's prompt runs on ---------------------
+# ---- the decision config a locked decision table's prompt runs on ------------------------
 
 
-def _patch_system_one(client, config, data):
-    return client.patch(f"/api/system-one-configs/{config.pk}/", data, format="json")
+def _patch_decision_config(client, config, data):
+    return client.patch(f"/api/decision-configs/{config.pk}/", data, format="json")
 
 
 @pytest.mark.django_db
-def test_moving_a_system_one_config_of_a_locked_decision_table_to_another_llm_is_locked(
+def test_moving_a_decision_config_of_a_locked_decision_table_to_another_llm_is_locked(
     viewer_client, editor_client, acme, primary, other_config, flow, finance
 ):
-    _system_one_prompt_runs_on(acme, flow, finance, primary)
-    triage = SystemOneConfig.objects.get(custom_name="Triage")
+    _decision_prompt_runs_on(acme, flow, finance, primary)
+    triage = DecisionConfig.objects.get(custom_name="Triage")
 
-    refused = _patch_system_one(viewer_client, triage, {"llm_config": other_config.pk})
+    refused = _patch_decision_config(viewer_client, triage, {"llm_config": other_config.pk})
     triage.refresh_from_db()
     unchanged = triage.llm_config_id
-    allowed = _patch_system_one(editor_client, triage, {"llm_config": other_config.pk})
+    allowed = _patch_decision_config(editor_client, triage, {"llm_config": other_config.pk})
 
     _assert_refused_as_locked(refused)
     assert unchanged == primary.pk
@@ -844,13 +843,13 @@ def test_moving_a_system_one_config_of_a_locked_decision_table_to_another_llm_is
 
 
 @pytest.mark.django_db
-def test_renaming_a_system_one_config_of_a_locked_decision_table_stays_free(
+def test_renaming_a_decision_config_of_a_locked_decision_table_stays_free(
     viewer_client, acme, primary, flow, finance
 ):
-    _system_one_prompt_runs_on(acme, flow, finance, primary)
-    triage = SystemOneConfig.objects.get(custom_name="Triage")
+    _decision_prompt_runs_on(acme, flow, finance, primary)
+    triage = DecisionConfig.objects.get(custom_name="Triage")
 
-    response = _patch_system_one(viewer_client, triage, {"custom_name": "Router"})
+    response = _patch_decision_config(viewer_client, triage, {"custom_name": "Router"})
 
     assert response.status_code == status.HTTP_200_OK, response.content
     triage.refresh_from_db()
