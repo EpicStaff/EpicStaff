@@ -1,3 +1,4 @@
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import {
     ChangeDetectionStrategy,
     Component,
@@ -24,7 +25,14 @@ type TriState = 'checked' | 'indeterminate' | 'empty';
     templateUrl: './permissions-table.component.html',
     styleUrls: ['./permissions-table.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [AppSvgIconComponent, SearchComponent, CheckboxComponent, ButtonComponent, MatTooltipModule],
+    imports: [
+        AppSvgIconComponent,
+        SearchComponent,
+        CheckboxComponent,
+        ButtonComponent,
+        CdkScrollable,
+        MatTooltipModule,
+    ],
 })
 export class PermissionsTableComponent {
     catalog = input.required<CatalogResponse>();

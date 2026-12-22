@@ -50,6 +50,7 @@ import {
     dialogShellConfig,
     Issue,
     IssuesPanelComponent,
+    largeDialogShellConfig,
 } from '@shared/components';
 import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
@@ -1322,19 +1323,13 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         }
     }
 
-    /** Opens the full-screen note edit dialog for `noteNode`, then applies the result. */
     private openNoteDialog(noteNode: GraphNoteModel): void {
         const data: NoteEditDialogData = {
             node: noteNode,
             authorship: this.nodeAuthorshipStore.authorshipOf(noteNode),
             readonly: this.flowReadOnly.isReadOnly(),
         };
-        const dialogRef = this.dialog.open(NoteEditDialogComponent, {
-            data,
-            disableClose: true,
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-        });
+        const dialogRef = this.dialog.open(NoteEditDialogComponent, largeDialogShellConfig({ data }));
 
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result: unknown) => {
             if (

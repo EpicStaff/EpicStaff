@@ -19,7 +19,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { EFMarkerType, FCanvasChangeEvent, FCanvasComponent, FFlowModule, FZoomDirective } from '@foblex/flow';
-import { CheckboxComponent } from '@shared/components';
+import { CheckboxComponent, DialogShellComponent } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { concatMap, from, map, Subject, takeUntil } from 'rxjs';
@@ -78,6 +78,7 @@ import { explainErrorMessage } from './cdt-explain-error.util';
         FZoomDirective,
         AppSvgIconComponent,
         CheckboxComponent,
+        DialogShellComponent,
         CdtDecisionTreeBlockComponent,
         CdtDecisionTreeShapeComponent,
         CdtDecisionTreeSearchComponent,
@@ -108,6 +109,7 @@ export class CdtDecisionTreeDialogComponent {
     private readonly searchPanel = viewChild(CdtDecisionTreeSearchComponent);
     private readonly searchTpl = viewChild.required<TemplateRef<unknown>>('searchTpl');
     private readonly explainMenuTpl = viewChild.required<TemplateRef<unknown>>('explainMenuTpl');
+    private readonly explainMenuTrap = viewChild(CdkTrapFocus);
 
     // -- state ---------------------------------------------------------------
 
@@ -318,8 +320,7 @@ export class CdtDecisionTreeDialogComponent {
     constructor() {
         this.explanations.set(this.seedFromStore());
 
-        // The dialog is opened with `disableClose`, so CDK closes it for neither
-        // the backdrop nor Escape — both are ours to handle.
+        // Opened with `disableClose`: the backdrop and Escape are ours; the shell only handles ✕.
         this.dialogRef.backdropClick.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.close());
 
         // CDK dispatches `keydownEvents` from a bubble-phase listener on
@@ -484,6 +485,7 @@ export class CdtDecisionTreeDialogComponent {
             // The toggle owns its own open/close and must not read as an outside
             // click — see `toggleSearch`.
             ignoreOutsideFor: toggle ? [toggle] : [],
+            returnFocusTo: () => this.searchInput()?.nativeElement,
         });
     }
 
@@ -607,7 +609,10 @@ export class CdtDecisionTreeDialogComponent {
             hasBackdrop: false,
             ignoreOutsideFor: [anchor],
             closeOnEscape: true,
+            returnFocusTo: () => anchor,
         });
+        // No auto-capture: its restore on destroy would steal the focus an outside click just set.
+        void this.explainMenuTrap()?.focusTrap.focusInitialElementWhenReady();
     }
 
     protected isExplainMenuOpen(): boolean {

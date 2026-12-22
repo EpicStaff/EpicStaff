@@ -1,12 +1,14 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ReactiveFormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
     ButtonComponent,
     CustomInputComponent,
+    DialogShellBeforeClose,
+    DialogShellComponent,
     ErrorBannerComponent,
     ExecutionTimeoutFieldComponent,
     HelpTooltipComponent,
@@ -19,6 +21,7 @@ import {
 } from '@shared/components';
 import { EnterSubmitDirective, HasPermissionDirective } from '@shared/directives';
 import { GetPythonCodeToolRequest } from '@shared/models';
+import { map } from 'rxjs/operators';
 
 import { NodeSecretsFieldComponent } from '../../../../visual-programming/components/node-secrets-field/node-secrets-field.component';
 import { CodeEditorComponent } from '../code-editor/code-editor.component';
@@ -36,7 +39,9 @@ interface CreateCustomToolDialogData {
         MatTooltipModule,
         AppSvgIconComponent,
         ButtonComponent,
+        CdkScrollable,
         CustomInputComponent,
+        DialogShellComponent,
         ErrorBannerComponent,
         ExecutionTimeoutFieldComponent,
         HelpTooltipComponent,
@@ -66,42 +71,11 @@ export class CreateCustomToolDialogComponent extends CustomToolEditorBase {
 
     private readonly dialogRef = inject<DialogRef<GetPythonCodeToolRequest>>(DialogRef);
 
-    constructor() {
-        super();
+    protected readonly confirmClose: DialogShellBeforeClose = () => {
+        if (this.isSaving()) return false;
+        if (!this.isDirty()) return true;
 
-        this.dialogRef.disableClose = true;
-        this.dialogRef.backdropClick.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.requestClose());
-        this.dialogRef.keydownEvents.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event) => {
-            // A dropdown or a Monaco widget (suggestions, find) that closed on this Escape has taken it.
-            if (event.key === 'Escape' && !event.defaultPrevented) {
-                event.preventDefault();
-                this.requestClose();
-            }
-        });
-    }
-
-    public close(): void {
-        this.requestClose();
-    }
-
-    protected initialTool(): GetPythonCodeToolRequest | null {
-        return inject<CreateCustomToolDialogData | null>(DIALOG_DATA, { optional: true })?.selectedTool ?? null;
-    }
-
-    protected afterSaved(result: GetPythonCodeToolRequest): void {
-        this.dialogRef.close(result);
-    }
-
-    private requestClose(): void {
-        if (this.isSaving()) {
-            return;
-        }
-        if (!this.isDirty()) {
-            this.dialogRef.close();
-            return;
-        }
-
-        this.confirmDialog
+        return this.confirmDialog
             .confirm({
                 title: 'Leave without saving?',
                 message: 'You have unsaved changes in this tool.',
@@ -111,11 +85,14 @@ export class CreateCustomToolDialogComponent extends CustomToolEditorBase {
                 cancelText: 'Cancel',
                 type: 'warning',
             })
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((result) => {
-                if (result === true) {
-                    this.dialogRef.close();
-                }
-            });
+            .pipe(map((result) => result === true));
+    };
+
+    protected initialTool(): GetPythonCodeToolRequest | null {
+        return inject<CreateCustomToolDialogData | null>(DIALOG_DATA, { optional: true })?.selectedTool ?? null;
+    }
+
+    protected afterSaved(result: GetPythonCodeToolRequest): void {
+        this.dialogRef.close(result);
     }
 }

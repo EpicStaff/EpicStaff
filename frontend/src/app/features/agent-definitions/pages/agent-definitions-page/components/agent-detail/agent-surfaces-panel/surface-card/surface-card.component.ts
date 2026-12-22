@@ -26,6 +26,7 @@ import {
     CheckboxComponent,
     ConfirmationDialogService,
     dialogShellConfig,
+    largeDialogShellConfig,
     SelectDropdownComponent,
     SelectDropdownHeaderAction,
     SelectDropdownListItem,
@@ -1141,7 +1142,7 @@ export class SurfaceCardComponent {
     openAddFiles(): void {
         if (this.readOnly()) return;
         this.dialog
-            .open<CreateFolderDialogResult>(CreateFolderDialogComponent)
+            .open<CreateFolderDialogResult>(CreateFolderDialogComponent, largeDialogShellConfig())
             .closed.pipe(take(1))
             .subscribe((result) => {
                 if (result?.type === 'upload') this.reloadStorageRoot();
@@ -1319,12 +1320,12 @@ export class SurfaceCardComponent {
                 take(1),
                 switchMap(({ collection_id }) =>
                     this.dialog
-                        .open(CreateCollectionDialogComponent, {
-                            width: 'calc(100vw - 2rem)',
-                            height: 'calc(100vh - 2rem)',
-                            data: { collection_id },
-                            disableClose: true,
-                        })
+                        .open(
+                            CreateCollectionDialogComponent,
+                            largeDialogShellConfig({
+                                data: { collection_id },
+                            })
+                        )
                         .closed.pipe(
                             take(1),
                             map(() => collection_id)

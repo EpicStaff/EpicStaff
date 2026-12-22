@@ -3,7 +3,7 @@ import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angula
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ButtonComponent, DialogShellComponent, LoadingSpinnerComponent } from '@shared/components';
 import { UserDatePipe } from '@shared/pipes';
-import { filter, finalize } from 'rxjs';
+import { finalize } from 'rxjs';
 
 import { PluginDetail } from '../../models/plugin-admin.model';
 import { PluginPreviewListView } from '../../models/plugin-preview-view.model';
@@ -72,12 +72,6 @@ export class PluginUninstallDialogComponent implements OnInit {
     private readonly destroyRef = inject(DestroyRef);
 
     ngOnInit(): void {
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape'),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe(() => this.close());
         this.loadPreview();
     }
 

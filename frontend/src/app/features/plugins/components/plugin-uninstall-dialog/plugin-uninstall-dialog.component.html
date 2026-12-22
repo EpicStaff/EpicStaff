@@ -2,6 +2,7 @@
     icon="alert-triangle"
     [dialogTitle]="title"
     [closeDisabled]="isUninstalling()"
+    [closeOnBackdrop]="false"
 >
     <p class="uninstall__summary text-body">
         <strong>Uninstall {{ data.pluginName }}?</strong>

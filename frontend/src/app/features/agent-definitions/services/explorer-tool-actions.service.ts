@@ -2,7 +2,12 @@ import { Dialog } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { AuthorshipDetailsDialogService, AuthorshipDetailsSource, ConfirmationDialogService } from '@shared/components';
+import {
+    AuthorshipDetailsDialogService,
+    AuthorshipDetailsSource,
+    ConfirmationDialogService,
+    largeDialogShellConfig,
+} from '@shared/components';
 import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest, ResourceCode } from '@shared/models';
 import { extractServerMessage, movedToRecycleBinMessage, SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { forkJoin, Observable, of } from 'rxjs';
@@ -113,12 +118,10 @@ export class ExplorerToolActionsService {
                     .pipe(takeUntilDestroyed(this.destroyRef))
                     .subscribe({
                         next: (usage) =>
-                            this.dialog.open<void>(ToolUsageDialogComponent, {
-                                data: { toolName: tool.name, usage },
-                                width: 'calc(100vw - 2rem)',
-                                height: 'calc(100vh - 2rem)',
-                                hasBackdrop: true,
-                            }),
+                            this.dialog.open<void>(
+                                ToolUsageDialogComponent,
+                                largeDialogShellConfig({ data: { toolName: tool.name, usage } })
+                            ),
                         error: (err: HttpErrorResponse) =>
                             this.toast.error(extractServerMessage(err) ?? `Failed to load usage for "${tool.name}".`),
                     });

@@ -20,6 +20,7 @@ import {
     AuthorshipDetailsSource,
     dialogShellConfig,
     FetchErrorStateComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
 } from '@shared/components';
 import { DragScrollDirective } from '@shared/directives';
@@ -204,10 +205,7 @@ export class MyFlowsComponent implements AfterViewChecked {
             case 'viewSessions':
                 this.flowApiService.getGraphById(event.flow.id, false).subscribe({
                     next: (graph) => {
-                        this.dialog.open(FlowSessionsListComponent, {
-                            data: { flow: graph },
-                            panelClass: 'custom-dialog-panel',
-                        });
+                        this.dialog.open(FlowSessionsListComponent, largeDialogShellConfig({ data: { flow: graph } }));
                     },
                     error: () => {
                         this.toastService.error('Failed to load flow');

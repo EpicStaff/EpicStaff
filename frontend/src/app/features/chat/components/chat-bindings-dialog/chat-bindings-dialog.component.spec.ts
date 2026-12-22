@@ -7,6 +7,11 @@ import { of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { FlowsApiService } from '../../../flows/services/flows-api.service';
 import {
     CHAT_BINDING_DEFAULTS,
@@ -201,7 +206,10 @@ describe('ChatBindingsDialogComponent', () => {
             providers: [
                 { provide: ChatApiService, useValue: chatApi },
                 { provide: FlowsApiService, useValue: { getGraphsLight: () => of([{ id: 5, name: 'Support flow' }]) } },
-                { provide: DialogRef, useValue: { close: vi.fn() } },
+                {
+                    provide: DialogRef,
+                    useValue: createFakeDialogRef(),
+                },
                 { provide: ConfirmationDialogService, useValue: { confirm: vi.fn(), confirmDelete: vi.fn() } },
                 { provide: ToastService, useValue: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } },
                 { provide: PermissionsService, useValue: permissions },
@@ -371,6 +379,18 @@ describe('ChatBindingsDialogComponent', () => {
         clickButton('Rotate key');
         closeButton().click();
         expect(close).toHaveBeenLastCalledWith(expect.objectContaining({ public_key: 'pk-2' }));
+    });
+
+    it('hands the opener what was saved when Escape closes the dialog', () => {
+        const dialogRef = TestBed.inject(DialogRef) as unknown as FakeDialogRef;
+        vi.mocked(TestBed.inject(ConfirmationDialogService).confirm).mockReturnValue(of(true));
+        chatApi.rotateKey.mockReturnValue(of(binding({ public_key: 'pk-2' })));
+        open(binding({}));
+        clickButton('Rotate key');
+
+        dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+
+        expect(closeResults(dialogRef.close)).toEqual([expect.objectContaining({ public_key: 'pk-2' })]);
     });
 
     it("sends the General fields edited in the settings, the bot name not following the desk's name", () => {

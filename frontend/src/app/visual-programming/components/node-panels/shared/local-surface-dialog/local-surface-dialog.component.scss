@@ -1,84 +1,5 @@
 @use 'src/styles/_breakpoints.scss' as bp;
 
-:host {
-    display: block;
-    height: 100%;
-    width: 100%;
-}
-
-.local-surface-dialog {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    width: 100%;
-    background-color: var(--color-background-body);
-    border: 1px solid var(--color-divider-subtle);
-    border-radius: 10px;
-    overflow: hidden;
-}
-
-.local-surface-dialog__header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 1.25rem 1.5rem;
-    flex-shrink: 0;
-    border-bottom: 1px solid var(--color-divider-subtle);
-}
-
-.local-surface-dialog__title {
-    margin: 0;
-    font-size: var(--text-h3-size);
-    font-weight: var(--text-h3-weight);
-    line-height: var(--text-h3-line-height);
-    color: var(--color-text-primary);
-}
-
-.local-surface-dialog__actions {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-}
-
-.local-surface-dialog__btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--control-height-md);
-    height: var(--control-height-md);
-    padding: 0;
-    border-radius: var(--radius-lg);
-    cursor: pointer;
-    transition:
-        background-color 0.15s ease,
-        opacity 0.15s ease;
-}
-
-.local-surface-dialog__btn--cancel {
-    background: transparent;
-    border: 1px solid var(--accent-color);
-    color: var(--accent-color);
-
-    &:hover {
-        background-color: var(--color-ghost-btn-hover);
-    }
-}
-
-.local-surface-dialog__btn--confirm {
-    background-color: var(--accent-color);
-    border: none;
-    color: var(--white);
-
-    &:hover:not(:disabled) {
-        opacity: 0.9;
-    }
-
-    &:disabled {
-        opacity: 0.4;
-        cursor: not-allowed;
-    }
-}
-
 .local-surface-dialog__body {
     display: flex;
     flex: 1;
@@ -88,8 +9,8 @@
 // Read-only Tools browser; its rows drag onto the surface card.
 .local-surface-dialog__browser {
     display: flex;
-    flex-direction: column;
     flex: 0 0 300px;
+    flex-direction: column;
     min-height: 0;
     border-right: 1px solid var(--color-divider-subtle);
 
@@ -108,5 +29,5 @@
     min-width: 0;
     overflow-y: auto;
     scrollbar-gutter: stable;
-    padding: 1rem 1.5rem 1.5rem;
+    padding: var(--space-lg) var(--space-4xl) var(--space-2xl);
 }

@@ -1,21 +1,10 @@
-<div class="cdt-tree">
-    <header class="cdt-tree__header">
-        <h2 class="cdt-tree__title">Decision Tree</h2>
-        <button
-            class="cdt-tree__close"
-            type="button"
-            aria-label="Close"
-            matTooltip="Close"
-            (click)="close()"
-        >
-            <app-svg-icon
-                icon="close"
-                size="1.25rem"
-            />
-        </button>
-    </header>
-
-    <div class="cdt-tree__main">
+<!-- Esc and the backdrop stay with the dialog (see the constructor): an Esc closes the innermost layer first. -->
+<app-dialog-shell
+    dialogTitle="Decision Tree"
+    size="large"
+    bodyLayout="fill"
+>
+    <div class="cdt-tree">
         <div class="cdt-tree__stage">
             <div class="cdt-tree__toolbar">
                 <div class="cdt-tree__zoom">
@@ -333,7 +322,7 @@
             />
         }
     </div>
-</div>
+</app-dialog-shell>
 
 <!--
     The model picker. Declared here because the options and the overlay belong to
@@ -341,12 +330,11 @@
     `.cdk-overlay-container`, so its rules use global tokens, never a `:host` alias.
 -->
 <ng-template #explainMenuTpl>
-    <!-- The focus moves in on open and back to the chevron on close; the controller closes it on Escape. -->
+    <!-- Focus in on open, back to the chevron on close (see `openExplainMenu`); Escape closes it. -->
     <div
         class="cdt-tree-explain-menu"
         role="menu"
         cdkTrapFocus
-        [cdkTrapFocusAutoCapture]="true"
         [attr.aria-label]="copy.explainMenuLabel"
     >
         @for (option of explainLlmOptions; track option.id) {

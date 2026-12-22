@@ -1,5 +1,6 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { inject, Injectable, signal } from '@angular/core';
+import { largeDialogShellConfig } from '@shared/components';
 import { finalize, switchMap } from 'rxjs/operators';
 
 import { ToastService } from '../../../services/notifications';
@@ -93,12 +94,12 @@ export class CollectionCreationService {
 
     private openWizard(collectionId: number): void {
         this.dialog
-            .open(CreateCollectionDialogComponent, {
-                width: 'calc(100vw - 2rem)',
-                height: 'calc(100vh - 2rem)',
-                data: { collection_id: collectionId },
-                disableClose: true,
-            })
+            .open(
+                CreateCollectionDialogComponent,
+                largeDialogShellConfig({
+                    data: { collection_id: collectionId },
+                })
+            )
             .closed.pipe(switchMap(() => this.collectionsStorage.getFullCollection(collectionId, true)))
             .subscribe({
                 error: () => this.toastService.error('Failed to get collection data'),

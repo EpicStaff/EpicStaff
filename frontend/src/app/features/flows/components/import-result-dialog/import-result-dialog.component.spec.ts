@@ -1,10 +1,11 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { ImportResult, SkippedImportEntry } from '../../../../core/models/import-result.model';
+import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { ImportResultDialogComponent } from './import-result-dialog.component';
 
 /** jsdom has no ResizeObserver; the dialog watches its summary strip with one. */
@@ -31,7 +32,7 @@ function render(importResult: ImportResult): HTMLElement {
             provideRouter([]),
             provideHttpClient(),
             provideHttpClientTesting(),
-            { provide: DialogRef, useValue: { close: vi.fn() } },
+            provideFakeDialogRef(),
             { provide: DIALOG_DATA, useValue: { importResult } },
         ],
     });
