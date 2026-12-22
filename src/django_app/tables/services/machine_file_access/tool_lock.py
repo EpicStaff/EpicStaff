@@ -1,14 +1,15 @@
 """What changing what python code executes requires (spec 8.2): a tool's code, a venv's libraries
 and a custom library's versions.
 
-A python tool runs with the file rows of every machine it is allowed
-in: an agent or task node, through the catalog surfaces it lists and its own surface, and
-an agent's realtime chat, through its default and owned surfaces. Changing what the tool
-executes therefore needs every file action those rows allow, and so does changing what
-the model is told about the tool (its name, description and arguments). Code in a virtual environment runs with its libraries, so they are locked by
-the rows of every code that runs there: code node slots, with the rows of Flow files they
-pick, and python tools. A venv still to be built installs whatever versions of a custom
-library it allows, so those versions are locked by the same rows.
+A python tool runs with the file access of every machine it is allowed in: an agent or
+task node, through the catalog surfaces it lists and its own surface, and an agent's
+realtime chat, through its default and owned surfaces, each surface resolved and all
+merged. Changing what the tool executes therefore needs every file action those machines
+get, and so does changing what the model is told about the tool (its name, description
+and arguments). Code in a virtual environment runs with its libraries, so they are locked
+by the access of every code that runs there: code node slots, with what their flow allows
+at and under the rows they pick, and python tools. A venv still to be built installs
+whatever versions of a custom library it allows, so those versions are locked the same way.
 """
 
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
@@ -26,8 +27,17 @@ from tables.services.machine_file_access.errors import (
     NodeLockedError,
     _RunsWithFileAccessDeniedError,
 )
-from tables.services.machine_file_access.flow_files import FLOW_FILE_ROW_COLUMNS, slot_running
-from tables.services.machine_file_access.node_lock import told_rows_of_surface_machines
+from tables.services.machine_file_access.file_access_resolution import (
+    ResolvedAccess,
+    resolve_list,
+    resolve_surfaces,
+)
+from tables.services.machine_file_access.flow_files import (
+    NodeFileAccessSlot,
+    flow_rows_with_binned,
+    slot_running,
+)
+from tables.services.machine_file_access.node_lock import told_access_of_surface_machines
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _INLINE_TOOL_CONNECTIONS,
@@ -73,10 +83,10 @@ class _ToolReach(NamedTuple):
     machines: dict[Hashable, tuple[set[int], list[FileAccessRow]]]
     rows_by_surface: dict[int, list[FileAccessRow]]
 
-    def rows_by_machine(self, tool_ids: Iterable[int]) -> dict[Hashable, list[FileAccessRow]]:
-        """Every row of each machine one of these tools is allowed in, by machine."""
+    def access_by_machine(self, tool_ids: Iterable[int]) -> dict[Hashable, ResolvedAccess]:
+        """What each machine one of these tools is allowed in gets from its surfaces, merged, by machine."""
         return {
-            key: _machine_rows(self.machines[key], self.rows_by_surface)
+            key: _machine_access(self.machines[key], self.rows_by_surface)
             for tool_id in tool_ids
             for key in self.machines_by_tool.get(tool_id, ())
         }
@@ -97,37 +107,36 @@ class ToolLockReasons(NamedTuple):
 class PythonToolCodeLock:
     """Who may change what a python tool or a virtual environment's code executes.
 
-    The saver must hold every file action of every row the code runs with, under the
-    delegation ceiling; rows of agents and files the saver cannot view count all the
-    same and are never named. Machines in the recycle bin count too: a restore brings
-    them back, to run the changed code with their rows.
+    The saver must hold every file action the code runs with, under the delegation
+    ceiling: what each machine it runs in gets, resolved; rows of agents and files the
+    saver cannot view count all the same and are never named. Machines in the recycle bin
+    count too: a restore brings them back, to run the changed code with their rows.
     """
 
     def __init__(self, ceiling: MachineFileAccessCeiling):
         self._ceiling = ceiling
 
-    def rows_reached_by_tool(
+    def access_reached_by_tool(
         self, tool_ids: Iterable[int], org_id: int | None
-    ) -> dict[int, list[FileAccessRow]]:
-        """Return the rows each tool runs with wherever it is allowed in `org_id`, by tool id.
+    ) -> dict[int, list[ResolvedAccess]]:
+        """Return what each machine a tool runs in gets, wherever it is allowed in `org_id`, by tool id.
 
         A tool reaches a machine through a connection in allow mode on one of its
         surfaces; a connection in deny mode reaches nothing, and a tool connected several
-        times reaches each machine once. A machine's rows are all of its surfaces' rows,
-        as the run combines them. A fixed
-        number of queries, whatever the number of tools and machines; a tool reaching no
-        row has no entry.
+        times reaches each machine once. A machine gets its surfaces' rows, each resolved
+        and merged as the run merges them. A fixed number of queries, whatever the number
+        of tools and machines; a tool reaching no row has no entry.
         """
         reach = self._machines_reached_by_tools(tool_ids, org_id)
         reached = {}
         for tool_id in reach.machines_by_tool:
-            rows = [row for rows in reach.rows_by_machine([tool_id]).values() for row in rows]
-            if rows:
-                reached[tool_id] = list(dict.fromkeys(rows))
+            accesses = [access for access in reach.access_by_machine([tool_id]).values() if access]
+            if accesses:
+                reached[tool_id] = accesses
         return reached
 
     def _machines_reached_by_tools(self, tool_ids: Iterable[int], org_id: int | None) -> _ToolReach:
-        """The machines each tool is allowed in, as `rows_reached_by_tool` finds them."""
+        """The machines each tool is allowed in, as `access_reached_by_tool` finds them."""
         tool_ids = set(tool_ids)
         if not tool_ids:
             return _ToolReach({}, {}, {})
@@ -177,57 +186,75 @@ class PythonToolCodeLock:
         )
         return _ToolReach(machines_by_tool, machines, rows_by_surface)
 
-    def rows_reached_by_venv(
+    def access_reached_by_venv(
         self, binding_ids: Iterable[int], org_id: int
-    ) -> dict[int, list[FileAccessRow]]:
-        """Return the rows of every code that runs in each virtual environment, by binding id.
+    ) -> dict[int, list[ResolvedAccess]]:
+        """Return what every code that runs in each virtual environment gets, by binding id.
 
-        The code node slots set to it (`GRAPH_PYTHON_CODE_SITES`) bring the rows of their
-        flow's Flow files they pick, as the slot gets them; the python tools whose code
-        runs in it bring the rows they reach
-        (`rows_reached_by_tool`). A fixed number of queries, whatever the number of venvs;
-        a venv reaching no row has no entry.
+        The code node slots set to it (`GRAPH_PYTHON_CODE_SITES`) get what their flow
+        allows at and under the rows they pick (`NodeFileAccessSlot.picked_access`); the
+        python tools whose code runs in it get what their machines get
+        (`access_reached_by_tool`). A fixed number of queries, whatever the number of
+        venvs; a venv reaching no row has no entry.
         """
         binding_ids = set(binding_ids)
-        picked_rows_by_venv, tools_by_venv, reach = self._code_in_venvs(binding_ids, org_id)
+        picked_by_venv, tools_by_venv, reach = self._code_in_venvs(binding_ids, org_id)
         reached = {}
         for binding_id in binding_ids:
-            rows = _venv_rows(binding_id, picked_rows_by_venv, tools_by_venv, reach)
-            if rows:
-                reached[binding_id] = list(dict.fromkeys(rows))
+            accesses = _venv_accesses(binding_id, picked_by_venv, tools_by_venv, reach)
+            if accesses:
+                reached[binding_id] = accesses
         return reached
 
     def _code_in_venvs(
         self, binding_ids: set[int], org_id: int
-    ) -> tuple[dict[int, list[FileAccessRow]], dict[int, set[int]], _ToolReach]:
-        """What runs in each of these virtual environments, as `rows_reached_by_venv` reads it.
+    ) -> tuple[dict[int, list[ResolvedAccess]], dict[int, set[int]], _ToolReach]:
+        """What runs in each of these virtual environments, as `access_reached_by_venv` reads it.
 
         Returns:
-            The rows the code node slots set to each venv pick, by binding id; the tools
-            whose code runs in each, by binding id; and the machines those
+            What each code node slot set to each venv gets through its picks, by binding
+            id; the tools whose code runs in each, by binding id; and the machines those
             tools are allowed in.
         """
         if not binding_ids:
             return {}, {}, _ToolReach({}, {}, {})
-        picked_rows_by_venv: dict[int, list[FileAccessRow]] = {}
+        # By (venv, slot, node): the (path, item type) of each row it picks, and the node's flow.
+        picks: dict[tuple[int, NodeFileAccessSlot, int], list[tuple[str, str]]] = {}
+        graph_by_slot: dict[tuple[int, NodeFileAccessSlot, int], int] = {}
         for site in GRAPH_PYTHON_CODE_SITES:
             slot = slot_running(site.model, site.code_field)
             venv_column = f"{site.code_field}__venv"
-            picks = site.model.all_objects.filter(
+            for venv_id, node_id, graph_id, path, item_type in site.model.all_objects.filter(
                 graph__org_id=org_id,
                 **{f"{venv_column}__in": binding_ids, f"{slot.pick_field}__isnull": False},
             ).values_list(
-                venv_column, *(f"{slot.pick_field}__{column}" for column in FLOW_FILE_ROW_COLUMNS)
+                venv_column,
+                "pk",
+                "graph_id",
+                f"{slot.pick_field}__storage_file__path",
+                f"{slot.pick_field}__storage_file__item_type",
+            ):
+                key = (venv_id, slot, node_id)
+                picks.setdefault(key, []).append((path, item_type))
+                graph_by_slot[key] = graph_id
+        flow_access = {
+            graph_id: resolve_list(rows)
+            for graph_id, rows in flow_rows_with_binned(set(graph_by_slot.values())).items()
+        }
+        picked_by_venv: dict[int, list[ResolvedAccess]] = {}
+        for (venv_id, slot, node_id), picked in picks.items():
+            picked_by_venv.setdefault(venv_id, []).append(
+                slot.picked_access(
+                    flow_access.get(graph_by_slot[venv_id, slot, node_id], {}), picked
+                )
             )
-            for venv_id, *columns in picks:
-                picked_rows_by_venv.setdefault(venv_id, []).append(slot.access_row(*columns))
         tools_by_venv = _grouped(
             PythonCodeTool.all_objects.filter(python_code__venv__in=binding_ids).values_list(
                 "python_code__venv", "pk"
             )
         )
         reach = self._machines_reached_by_tools(set().union(*tools_by_venv.values()), org_id)
-        return picked_rows_by_venv, tools_by_venv, reach
+        return picked_by_venv, tools_by_venv, reach
 
     def assert_may_change_tool_code(self, tool: PythonCodeTool, validated_data: dict) -> None:
         """Require the saver to hold every file action the tool runs with, when the save changes what it runs or what the model is told about it.
@@ -265,47 +292,46 @@ class PythonToolCodeLock:
     def lock_reasons(self, tool: PythonCodeTool) -> ToolLockReasons:
         """Return why the saver may not change the tool's code or what the model is told about it.
 
-        One read of the tool's reach, judged on the same rows as the save
+        One read of the tool's reach, judged on the same access as the save
         (`assert_may_change_tool_code`); the text names the tool only.
         """
-        rows = self.rows_reached_by_tool([tool.pk], tool.org_id).get(tool.pk, [])
-        reason = _tool_locked(tool) if self._ceiling.keys_refused({tool.pk: rows}) else None
+        accesses = self.access_reached_by_tool([tool.pk], tool.org_id).get(tool.pk, [])
+        reason = _tool_locked(tool) if self._ceiling.keys_refused({tool.pk: accesses}) else None
         return ToolLockReasons(code=reason, model_facing_fields=reason)
 
     def _refusal_of_changing(self, tool: PythonCodeTool) -> MachineFileAccessDeniedError | None:
-        """The refusal of every row the tool runs with, or None when the saver holds them all."""
+        """The refusal of the access the tool runs with, or None when the saver holds all of it."""
         reach = self._machines_reached_by_tools([tool.pk], tool.org_id)
-        return self._refusal_of_running_with(reach, reach.rows_by_machine([tool.pk]))
+        return self._refusal_of_running_with(reach, reach.access_by_machine([tool.pk]))
 
     def _refusal_of_running_with(
         self,
         reach: _ToolReach,
-        rows_by_machine: Mapping[Hashable, list[FileAccessRow]],
-        picked_rows: Sequence[FileAccessRow] = (),
+        access_by_machine: Mapping[Hashable, ResolvedAccess],
+        picked: Sequence[ResolvedAccess] = (),
     ) -> MachineFileAccessDeniedError | None:
-        """The refusal of the rows code runs with, or None when the saver holds them all.
+        """The refusal of the access code runs with, or None when the saver holds all of it.
 
-        Judged on every row: the rows of each machine a tool is allowed in, and the rows
-        code node slots pick. Told only through the surfaces the saver is shown
-        (`told_rows_of_surface_machines`), a realtime chat's included; a picked row is
-        told as the node lock tells it.
+        Judged on all of it: what each machine a tool is allowed in gets, and what code
+        node slots get through their picks. Told only through the surfaces the saver is
+        shown (`told_access_of_surface_machines`), a realtime chat's included; what a
+        slot gets through its picks is told as the node lock tells it.
 
         Args:
-            rows_by_machine: The rows of each machine of `reach` the code runs in.
-            picked_rows: The rows code node slots pick.
+            access_by_machine: What each machine of `reach` the code runs in gets.
+            picked: What code node slots get through their picks.
         """
-        machines = {key: reach.machines[key] for key in rows_by_machine}
-        rows = [*picked_rows, *(row for rows in rows_by_machine.values() for row in rows)]
+        machines = {key: reach.machines[key] for key in access_by_machine}
         try:
             self._ceiling.assert_may_change_node(
-                list(dict.fromkeys(rows)),
-                told_rows=lambda: [
-                    *picked_rows,
-                    *told_rows_of_surface_machines(
+                [*picked, *access_by_machine.values()],
+                told=lambda: [
+                    *picked,
+                    *told_access_of_surface_machines(
                         self._ceiling.shown_surfaces(),
                         machines,
                         reach.rows_by_surface,
-                        rows_by_machine,
+                        access_by_machine,
                     ),
                 ],
             )
@@ -318,13 +344,13 @@ class PythonToolCodeLock:
 
         A fixed number of queries, whatever the number of venvs.
         """
-        refused = self._ceiling.keys_refused(self.rows_reached_by_venv(binding_ids, org_id))
+        refused = self._ceiling.keys_refused(self.access_reached_by_venv(binding_ids, org_id))
         return dict.fromkeys(refused, _VENV_LIBRARIES_LOCKED)
 
     def _assert_may_change_venv_libraries(
         self, binding: Model, data: dict, *, read_current_libs: Callable[[], list]
     ) -> None:
-        """Refuse a change of a venv's libraries unless the saver holds every row code in it runs with.
+        """Refuse a change of a venv's libraries unless the saver holds all the access code in it runs with.
 
         Only the libraries are locked: a write leaving them as they are, a rename for
         one, needs nothing. The current libraries live in the sandbox, so
@@ -336,17 +362,15 @@ class PythonToolCodeLock:
         """
         if "libs" not in data:
             return
-        picked_rows_by_venv, tools_by_venv, reach = self._code_in_venvs(
-            {binding.pk}, binding.org_id
-        )
-        if not _venv_rows(binding.pk, picked_rows_by_venv, tools_by_venv, reach):
+        picked_by_venv, tools_by_venv, reach = self._code_in_venvs({binding.pk}, binding.org_id)
+        if not _venv_accesses(binding.pk, picked_by_venv, tools_by_venv, reach):
             return
         if installed_libraries(read_current_libs()) == installed_libraries(data["libs"]):
             return
         refusal = self._refusal_of_running_with(
             reach,
-            reach.rows_by_machine(tools_by_venv.get(binding.pk, ())),
-            picked_rows_by_venv.get(binding.pk, []),
+            reach.access_by_machine(tools_by_venv.get(binding.pk, ())),
+            picked_by_venv.get(binding.pk, []),
         )
         if refusal is not None:
             raise _RunsWithFileAccessDeniedError(
@@ -375,21 +399,25 @@ class PythonToolCodeLock:
                 of a row of code running in it.
         """
         venv_ids = set(venv_ids)
-        picked_rows_by_venv, tools_by_venv, reach = self._code_in_venvs(venv_ids, org_id)
+        picked_by_venv, tools_by_venv, reach = self._code_in_venvs(venv_ids, org_id)
         venvs_with_rows = {
             venv_id
             for venv_id in venv_ids
-            if _venv_rows(venv_id, picked_rows_by_venv, tools_by_venv, reach)
+            if _venv_accesses(venv_id, picked_by_venv, tools_by_venv, reach)
         }
         if not venvs_with_rows:
             return
         taking_any_version = set(read_venvs_taking_any_version(venvs_with_rows))
         refusal = self._refusal_of_running_with(
             reach,
-            reach.rows_by_machine(
+            reach.access_by_machine(
                 set().union(*(tools_by_venv.get(venv_id, set()) for venv_id in taking_any_version))
             ),
-            [row for venv_id in taking_any_version for row in picked_rows_by_venv.get(venv_id, ())],
+            [
+                access
+                for venv_id in taking_any_version
+                for access in picked_by_venv.get(venv_id, ())
+            ],
         )
         if refusal is not None:
             raise _RunsWithFileAccessDeniedError(
@@ -397,12 +425,12 @@ class PythonToolCodeLock:
             )
 
 
-def _rows_of_machines_using_surface(
+def _row_sets_of_machines_using_surface(
     surface: Model, rows: list[FileAccessRow]
-) -> list[list[FileAccessRow]]:
-    """The rows each machine using `surface` runs with once the surface holds `rows`.
+) -> list[list[list[FileAccessRow]]]:
+    """The rows of each surface of each machine using `surface`, once the surface holds `rows`.
 
-    A machine uses it as a tool does (`PythonToolCodeLock.rows_reached_by_tool`): a task
+    A machine uses it as a tool does (`PythonToolCodeLock.access_reached_by_tool`): a task
     or agent node listing it, binned ones included, with all its surfaces' rows and its
     own; an agent whose realtime chat it reaches, with the rows of every surface reaching
     it. A fixed number of queries, whatever the number of machines.
@@ -420,10 +448,7 @@ def _rows_of_machines_using_surface(
         set().union(*(surface_ids for surface_ids, _ in machines.values())), include_binned=True
     )
     rows_by_surface[surface.pk] = rows
-    return [
-        [*_rows_in(rows_by_surface, surface_ids), *own_rows]
-        for surface_ids, own_rows in machines.values()
-    ]
+    return [_machine_row_sets(machine, rows_by_surface) for machine in machines.values()]
 
 
 def node_machines(
@@ -503,30 +528,38 @@ def _tool_locked(tool: PythonCodeTool) -> str:
     return f"Can't edit '{tool.name}': it runs with file access you don't have"
 
 
-def _venv_rows(
+def _venv_accesses(
     binding_id: int,
-    picked_rows_by_venv: Mapping[int, list[FileAccessRow]],
+    picked_by_venv: Mapping[int, list[ResolvedAccess]],
     tools_by_venv: Mapping[int, set[int]],
     reach: _ToolReach,
-) -> list[FileAccessRow]:
-    """Every row code in one venv runs with (`PythonToolCodeLock._code_in_venvs`)."""
+) -> list[ResolvedAccess]:
+    """What every code in one venv gets (`PythonToolCodeLock._code_in_venvs`): a machine reaching no row left out."""
     return [
-        *picked_rows_by_venv.get(binding_id, ()),
-        *(
-            row
-            for rows in reach.rows_by_machine(tools_by_venv.get(binding_id, ())).values()
-            for row in rows
-        ),
+        access
+        for access in (
+            *picked_by_venv.get(binding_id, ()),
+            *reach.access_by_machine(tools_by_venv.get(binding_id, ())).values(),
+        )
+        if access
     ]
 
 
-def _machine_rows(
+def _machine_row_sets(
     machine: tuple[set[int], list[FileAccessRow]],
     rows_by_surface: Mapping[int, list[FileAccessRow]],
-) -> list[FileAccessRow]:
-    """Every row a machine runs with: its surfaces' rows and its own surface's."""
+) -> list[list[FileAccessRow]]:
+    """The rows of each surface a machine runs with: its listed surfaces' and its own surface's."""
     surface_ids, own_rows = machine
-    return [*_rows_in(rows_by_surface, surface_ids), *own_rows]
+    return [*_rows_in(rows_by_surface, surface_ids), own_rows]
+
+
+def _machine_access(
+    machine: tuple[set[int], list[FileAccessRow]],
+    rows_by_surface: Mapping[int, list[FileAccessRow]],
+) -> ResolvedAccess:
+    """What a machine gets from its surfaces, each resolved, merged (`resolve_surfaces`)."""
+    return resolve_surfaces(_machine_row_sets(machine, rows_by_surface))
 
 
 def _grouped(pairs: Iterable[tuple[Hashable, Hashable]]) -> dict[Hashable, set]:

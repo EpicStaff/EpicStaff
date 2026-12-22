@@ -15,6 +15,7 @@ from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _ROW_COLUMNS,
     _storage_tools_by_node,
+    _storage_tools_by_surface,
     _surface_rows,
     shown_row_sets,
 )
@@ -66,9 +67,10 @@ class _StoredNodeRows:
     the first check then reads the stored rows of all of them: each task or agent node
     model's attached surfaces, own surface rows and own surface storage tools in one
     query each, and the rows of every surface those nodes list or are saved with in one
-    more, and their flow's rows in one more. A save writes only the rows of the node it
-    saves, never a surface's own rows, and its flow's rows before any node, so each
-    node's check reads what it would have read alone. A node checked twice in one save
+    more, the tools using storage those surfaces allow in one more, and their flow's rows
+    in one more. A save writes only the rows of the node it saves, never a surface's own
+    rows, and its flow's rows before any node, so each node's check reads what it would
+    have read alone. A node checked twice in one save
     reads its rows afresh the second time: its first save may have changed them.
     """
 
@@ -143,16 +145,15 @@ class _StoredNodeRows:
         """Return the rows of each of the surfaces, by surface id, as `_surface_rows` does."""
         return self._of_surfaces(_surface_rows, surface_ids)
 
-    def flow_rows(self, graph_id: int) -> list[FileAccessRow]:
-        """Return the rows of the flow's Flow files, as its run reads them (`FlowFilesOfRun.rows`).
-
-        Read on first use, once per flow: call it only once the save has stored the Flow
-        files it carries.
-        """
-        return self.flow_files(graph_id).rows
+    def storage_tools_by_surface(self, surface_ids: Iterable[int]) -> dict[int, set[int]]:
+        """Return the tools using storage each of the surfaces allows, by surface id, as `_storage_tools_by_surface` does."""
+        return self._of_surfaces(_storage_tools_by_surface, surface_ids)
 
     def flow_files(self, graph_id: int) -> FlowFilesOfRun:
-        """Return the flow's Flow files as this save reads them, its rows and picks each read on first use."""
+        """Return the flow's Flow files as this save reads them, its rows and picks each read on first use.
+
+        Call it only once the save has stored the Flow files it carries.
+        """
         if graph_id not in self._flow_files:
             self._flow_files[graph_id] = FlowFilesOfRun(graph_id)
         return self._flow_files[graph_id]

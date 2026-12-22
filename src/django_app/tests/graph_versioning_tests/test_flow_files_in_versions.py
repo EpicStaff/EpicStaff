@@ -1,10 +1,10 @@
 """Flow files in flow versions: a version stores them, a restore is a save of them.
 
 A version stores the flow's rows and each node's picks. Restoring it is judged as a save
-of the flow by the restorer: ticking or unticking a cell they do not hold is refused. A
-row whose file they cannot view stays as it is now, whatever the version holds, and the
-restore says nothing about it. A flow made from a version is a copy: each row keeps only
-the actions its creator holds.
+of the flow by the restorer: what it newly allows needs their action, and unticking needs
+nothing. A row whose file they cannot view stays as it is now, whatever the version holds,
+and the restore says nothing about it. A flow made from a version is a copy: each row
+keeps only the actions its creator holds.
 
 `reports/` is a folder: Edit on it needs Edit and Create on everything inside.
 """
@@ -201,13 +201,13 @@ def test_a_restore_takes_the_rows_only_from_a_snapshot_holding_the_key(
     ("restorer_file_actions", "in_version", "now", "allowed"),
     [
         pytest.param(READ, READ | UPDATE, READ, False, id="tick-edit-without-it"),
-        pytest.param(READ, READ, READ | UPDATE, False, id="untick-edit-without-it"),
+        pytest.param(READ, READ, READ | UPDATE, True, id="untick-edit-without-it"),
         pytest.param(
             READ | CREATE | UPDATE, READ | UPDATE, READ, True, id="tick-edit-holding-edit-and-create"
         ),
     ],
 )
-def test_a_restore_changes_a_cell_only_for_a_restorer_holding_it(
+def test_a_restore_ticks_a_cell_only_for_a_restorer_holding_it_and_unticks_it_for_anyone(
     django_user_model, acme, flow, reports, restorer_file_actions, in_version, now, allowed
 ):
     client, _ = _saver_client(django_user_model, acme, restorer_file_actions)

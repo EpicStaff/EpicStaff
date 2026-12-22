@@ -185,14 +185,14 @@ FLOW_FILES_KEY = "storage_file_permissions"
 class RefusedFileActionOpening(Enum):
     """How the sentence telling one refused action on a file or folder opens: what the save does with it.
 
-    `TICKED`, `UNTICKED` and `ROW_REMOVED` change a row of the flow's Flow files;
-    `GIVEN_THROUGH_SURFACES` is an action an agent or task node gets in its flow, its
-    surfaces capped by the rows (`effective_rows`); `HAD_BY_THE_LOCKED_NODE` is an action
-    a node has now, which locks it for a saver who lacks it (`NodeFileAccessLock`).
+    `TICKED` allows an action on a row of the flow's Flow files; `ROW_REMOVED` removes the
+    row of an item, which then takes the actions of the folder row above it;
+    `GIVEN_THROUGH_SURFACES` is an action an agent or task node newly gets in its flow,
+    where its surfaces and the flow's rows both allow it; `HAD_BY_THE_LOCKED_NODE` is an
+    action a node has now, which locks it for a saver who lacks it (`NodeFileAccessLock`).
     """
 
     TICKED = 'You can\'t give this flow {action} on the {item_type} "{path}"'
-    UNTICKED = 'You can\'t take {action} on the {item_type} "{path}" away from this flow'
     ROW_REMOVED = 'You can\'t remove the {item_type} "{path}" from this flow'
     GIVEN_THROUGH_SURFACES = (
         'You can\'t give this node {action} on the {item_type} "{path}" through its surfaces'
@@ -292,13 +292,13 @@ class FlowFilesChangeDeniedError(MachineFileAccessDeniedError):
 
 
 class NodeSurfacesDeniedError(MachineFileAccessDeniedError):
-    """A save refused because an agent or task node would get file actions in its flow the saver does not hold (403).
+    """A save refused because an agent or task node would newly get file actions in its flow the saver does not hold (403).
 
     The body names the files as every ceiling refusal does; the message says which
     actions on which files the node may not be given, one sentence per action.
 
     Args:
-        refusal: The ceiling's refusal of every action the node gets in its flow.
+        refusal: The ceiling's refusal of every action the node newly gets in its flow.
         refused_actions: The refused actions on files the saver can view.
     """
 
@@ -376,8 +376,9 @@ class RefusedFlowFilePick:
 
     Attributes:
         path: The row's file or folder, as `StorageFile.path` holds it.
-        action_names: The actions of the row the saver does not hold, as people read
-            them (`_FileAccessFlag.action_name`), in row order.
+        action_names: The actions the pick newly gives at or under the row that the saver
+            does not hold, as people read them (`_FileAccessFlag.action_name`), in row
+            order.
     """
 
     path: str

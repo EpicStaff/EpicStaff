@@ -19,7 +19,12 @@ from tables.models.graph_models import (
     PythonNode,
     WebhookTriggerNode,
 )
-from tables.services.machine_file_access.compiler import FileAccessRow
+from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
+from tables.services.machine_file_access.file_access_resolution import (
+    ResolvedAccess,
+    narrow_to_picks,
+    resolve_list,
+)
 
 # The action codes of a row, in the order of the flags of a `FileAccessRow`
 # (can_list, can_view, can_edit, can_delete).
@@ -90,6 +95,25 @@ class NodeFileAccessSlot:
         if self.view_only:
             permissions &= _VIEW_PERMISSION
         return flow_file_access_row(path, item_type, permissions)
+
+    def picked_access(
+        self, flow: ResolvedAccess, picked: Iterable[tuple[str, str]]
+    ) -> ResolvedAccess:
+        """Return what this machine gets from its flow's resolved Flow files through the rows it picks.
+
+        The flow's result at and under each picked row, View alone when it only reads
+        (`narrow_to_picks`): a picked folder also gives what the rows inside it allow,
+        and a pick never opens what the flow closes.
+
+        Args:
+            flow: Every row of the flow, resolved (`FlowFilesOfRun.access`).
+            picked: The (path, item type) of each row it picks.
+        """
+        return narrow_to_picks(
+            flow,
+            [_entry_path(path, item_type) for path, item_type in picked],
+            view_only=self.view_only,
+        )
 
 
 # Every node model that picks flow files. Adding one: give the model its pick field
@@ -165,30 +189,32 @@ def flow_rows_with_binned(graph_ids: Iterable[int]) -> dict[int, list[FileAccess
     return rows
 
 
-def picked_rows_with_binned(
+def picks_with_binned(
     model: type[Model], node_ids: Iterable[int]
-) -> dict[int, list[FileAccessRow]]:
-    """Return the rows each of these nodes picks through every slot of `model`, by node id.
+) -> dict[int, dict[NodeFileAccessSlot, list[tuple[str, str]]]]:
+    """Return the (path, item type) of the rows each of these nodes picks, by node id and slot of `model`.
 
-    As `FlowFilesOfRun.rows_of` gives them (`NodeFileAccessSlot.access_row`), for nodes of
-    many flows and with rows and picks in the recycle bin included: binning a flow bins
-    them with it. One query per slot; no ids, no query.
+    For nodes of many flows, with rows and picks in the recycle bin included: binning a
+    flow bins them with it. What a slot gets is its flow's rows narrowed to these
+    (`NodeFileAccessSlot.picked_access`). One query per slot; no ids, no query.
     """
     node_ids = set(node_ids)
-    rows: dict[int, list[FileAccessRow]] = {}
+    picks: dict[int, dict[NodeFileAccessSlot, list[tuple[str, str]]]] = {}
     if not node_ids:
-        return rows
+        return picks
     for slot in NODE_FILE_ACCESS_SLOTS[model]:
         links, node_link, row_link = _pick_links(model, slot.pick_field)
         row = row_link.name
-        for node_id, *columns in links.objects.filter(
+        for node_id, path, item_type in links.objects.filter(
             **{
                 f"{node_link.attname}__in": node_ids,
                 f"{row}__storage_file__org_id": F(f"{row}__graph__org_id"),
             }
-        ).values_list(node_link.attname, *(f"{row}__{column}" for column in FLOW_FILE_ROW_COLUMNS)):
-            rows.setdefault(node_id, []).append(slot.access_row(*columns))
-    return rows
+        ).values_list(
+            node_link.attname, f"{row}__storage_file__path", f"{row}__storage_file__item_type"
+        ):
+            picks.setdefault(node_id, {}).setdefault(slot, []).append((path, item_type))
+    return picks
 
 
 class FlowFilesOfRun:
@@ -208,6 +234,17 @@ class FlowFilesOfRun:
     def rows(self) -> list[FileAccessRow]:
         """Every row of the flow: what caps the surfaces of its agent and task nodes."""
         return [flow_file_access_row(*columns) for _, columns in self._stored_by_row_id.values()]
+
+    @cached_property
+    def access(self) -> ResolvedAccess:
+        """Every row of the flow, resolved: what the flow allows on each item."""
+        return resolve_list(self.rows)
+
+    def picked_access(self, node: Model, slot: NodeFileAccessSlot) -> ResolvedAccess:
+        """What `node` gets through `slot` from the flow (`NodeFileAccessSlot.picked_access`)."""
+        return slot.picked_access(
+            self.access, [(path, item_type) for path, item_type, *_ in self.rows_of(node, slot)]
+        )
 
     @cached_property
     def columns_by_file_id(self) -> dict[int, tuple[str, str, int]]:

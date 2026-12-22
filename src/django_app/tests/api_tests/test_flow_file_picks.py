@@ -1,8 +1,9 @@
 """Nodes picking rows of their flow's Flow files, through the flow's bulk save.
 
-A code node (Python, Webhook Trigger, decision table) gets every ticked action of a row it
-picks; a File Extractor or Audio node gets only View. Picking is a grant: to add a pick the
-saver must hold every action the node gets from the row. On the wire a pick is the id of
+A code node (Python, Webhook Trigger, decision table) gets what the flow's Flow files allow
+at and under each row it picks: the row's own ticks and those of the rows inside a picked
+folder. A File Extractor or Audio node gets only View. Picking is a grant: to add a pick the
+saver must hold every action the node newly gets from it. On the wire a pick is the id of
 the row's storage file, in `graph_storage_file_permissions`.
 """
 
@@ -110,6 +111,29 @@ def test_a_pick_needs_what_the_node_gets_from_the_row(
         if refusal_detail is not None:
             assert response.json()["errors"][0]["detail"].startswith(refusal_detail)
         assert _picks(node) == []
+
+
+@pytest.mark.django_db
+def test_a_folder_pick_needs_what_the_rows_inside_it_give_the_node(
+    django_user_model, acme, flow, reports
+):
+    # "reports/" allows View, which the saver holds; the row of "q1.csv" inside it also
+    # allows Edit, which they lack. Picking the folder gives the node both.
+    client, _ = _saver_client(django_user_model, acme, READ)
+    (q1,) = store(acme, "reports/q1.csv")
+    _row(flow, reports, READ)
+    _row(flow, q1, READ | UPDATE)
+    node = _python_node(flow)
+
+    response = _bulk_save(client, flow, python_node_list=[_python_node_item(node, [reports.pk])])
+
+    # Told on the picked folder or on the file inside it, both of which the saver can view.
+    assert _refused_entities(response) in (
+        {("file", q1.pk, "q1.csv")},
+        {("file", reports.pk, "reports")},
+        {("file", q1.pk, "q1.csv"), ("file", reports.pk, "reports")},
+    )
+    assert _picks(node) == []
 
 
 @pytest.mark.django_db

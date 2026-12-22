@@ -4,13 +4,18 @@ from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from functools import cached_property
 
-from django.db.models import Model
+from django.db.models import F, Model
 from tables.models import GraphStorageFilePermission
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
-from tables.services.machine_file_access.compiler import FileAccessRow
+from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
+from tables.services.machine_file_access.file_access_resolution import (
+    ResolvedAccess,
+    resolve_list,
+)
 from tables.services.machine_file_access.flow_files import (
     FLOW_FILE_ROW_COLUMNS,
     NodeFileAccessSlot,
+    flow_file_access_row,
 )
 from tables.services.machine_file_access.rows import _assert_fits
 
@@ -54,9 +59,11 @@ class FlowFilePickSave:
 
     A pick names a row of the flow's Flow files the saver can view. The list replaces
     the slot's picks, except the picks of files the saver cannot view: those stay
-    exactly as stored, whatever the list holds. Picking is a grant: a pick the slot did
-    not have needs every action the node gets from the row
-    (`MachineFileAccessCeiling.assert_may_pick`); a pick it keeps needs nothing.
+    exactly as stored, whatever the list holds. Picking is a grant: what the node gets
+    from the flow through its picks after the save and did not before
+    (`NodeFileAccessSlot.picked_access`) needs the saver's actions
+    (`MachineFileAccessCeiling.assert_may_pick`); a picked folder gives what the rows
+    inside it allow too. Dropping a pick needs nothing.
 
     The flow's rows are read once, by the first `check`, so the caller holds the flow's
     save lock (`lock_flow`) from before that until the last change is written, and
@@ -122,7 +129,14 @@ class FlowFilePickSave:
         after = set(file_ids) | kept_unseen
         added = after - stored
         if added:
-            self._ceiling.assert_may_pick(self._access_rows(slot, added))
+            self._ceiling.assert_may_pick(
+                before=self._picked_access(slot, stored),
+                after=self._picked_access(slot, after),
+                picks={
+                    _entry_path(path, item_type): item_type
+                    for path, item_type, _ in (rows[file_id].columns for file_id in added)
+                },
+            )
             _assert_fits(self._access_rows(slot, after))
         after_row_ids = {rows[file_id].row_id for file_id in after}
         return FlowFilePickChange(
@@ -138,13 +152,28 @@ class FlowFilePickSave:
     ) -> list[FileAccessRow]:
         return [slot.access_row(*self._rows[file_id].columns) for file_id in sorted(file_ids)]
 
+    def _picked_access(self, slot: NodeFileAccessSlot, file_ids: Iterable[int]) -> ResolvedAccess:
+        """What the slot gets from the flow through picks of these files' rows."""
+        return slot.picked_access(
+            self._flow_access, [self._rows[file_id].columns[:2] for file_id in file_ids]
+        )
+
+    @cached_property
+    def _flow_access(self) -> ResolvedAccess:
+        """Every row of the flow, rows of files the saver cannot view included, resolved."""
+        return resolve_list(flow_file_access_row(*row.columns) for row in self._rows.values())
+
     @cached_property
     def _rows(self) -> dict[int, _FlowFileRow]:
-        """The flow's rows as stored now, by storage file id."""
+        """The flow's rows as stored now, by storage file id.
+
+        A row naming another organization's file gives the flow nothing and is left out,
+        as the flow's run leaves it out (`FlowFilesOfRun`): it is no row a node may pick.
+        """
         return {
             file_id: _FlowFileRow(row_id, tuple(columns))
             for file_id, row_id, *columns in GraphStorageFilePermission.objects.filter(
-                graph_id=self._graph_id
+                graph_id=self._graph_id, storage_file__org_id=F("graph__org_id")
             ).values_list("storage_file_id", "pk", *FLOW_FILE_ROW_COLUMNS)
         }
 

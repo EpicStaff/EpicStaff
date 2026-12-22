@@ -13,8 +13,8 @@ config calls its model by the model's name and provider.
 
 Changing any of these changes what the node does with its file access, so it needs every
 file action of every node that runs on it, as the node lock (`NodeFileAccessLock`) asks
-of a change of the node itself: what an agent or task node gets in its flow
-(`effective_rows`), the rows a decision table picked. Nodes of flows in the recycle bin
+of a change of the node itself: what an agent or task node gets in its flow, what a
+decision table gets through the rows it picked. Nodes of flows in the recycle bin
 count: a restore runs them with the change. Deleting any of these objects is not judged
 here. An agent's realtime chat is no machine of this lock, and a knowledge source's
 documents and search configs are not judged.
@@ -41,12 +41,18 @@ from tables.services.machine_file_access.errors import (
     NodeLockedError,
     _RunsWithFileAccessDeniedError,
 )
-from tables.services.machine_file_access.flow_cap import effective_rows
-from tables.services.machine_file_access.flow_files import (
-    flow_rows_with_binned,
-    picked_rows_with_binned,
+from tables.services.machine_file_access.file_access_resolution import (
+    ResolvedAccess,
+    intersect,
+    resolve_list,
+    resolve_surfaces,
 )
-from tables.services.machine_file_access.node_lock import told_rows_of_surface_machines
+from tables.services.machine_file_access.flow_files import (
+    NodeFileAccessSlot,
+    flow_rows_with_binned,
+    picks_with_binned,
+)
+from tables.services.machine_file_access.node_lock import told_access_of_surface_machines
 from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS, _surface_rows
 from tables.services.machine_file_access.tool_lock import node_machines
 
@@ -327,59 +333,64 @@ class NodeRunInputLock:
     def _assert_holds_access_of(self, graph_by_node: Mapping[_NodeKey, int], message: str) -> None:
         """Refuse unless the saver holds every file action of these nodes, by node with its flow.
 
-        An agent or task node is judged on what it gets in its flow (`effective_rows`), a
-        node with picks on the rows it picked, binned nodes, flows, surfaces and rows
-        included. The refusal tells, of an agent or task node, only what the surfaces
-        the saver is shown give it (`told_rows_of_surface_machines`), and of a node with
-        picks every picked row, as the node lock tells them. Per node model two queries,
-        then two more and the ceiling's.
+        An agent or task node is judged on what it gets in its flow (its merged surfaces
+        where the flow's Flow files allow too), a node with picks on what its flow allows
+        at and under the rows it picked, binned nodes, flows, surfaces and rows included.
+        The refusal tells, of an agent or task node, only what the surfaces the saver is
+        shown give it (`told_access_of_surface_machines`), and of a node with picks all it
+        gets, as the node lock tells them. Per node model two queries, then two more and
+        the ceiling's.
         """
         machines: dict[_NodeKey, tuple[set[int], list[FileAccessRow]]] = {}
-        picked: dict[_NodeKey, list[FileAccessRow]] = {}
+        picks: dict[_NodeKey, dict[NodeFileAccessSlot, list[tuple[str, str]]]] = {}
         for model in {model for model, _ in graph_by_node}:
             node_ids = [node_id for node_model, node_id in graph_by_node if node_model is model]
             if model in _INLINE_SURFACE_ROWS:
                 machines |= node_machines(model, model.all_objects.filter(pk__in=node_ids))
             else:
-                picked |= {
-                    (model, node_id): rows
-                    for node_id, rows in picked_rows_with_binned(model, node_ids).items()
+                picks |= {
+                    (model, node_id): picks_by_slot
+                    for node_id, picks_by_slot in picks_with_binned(model, node_ids).items()
                 }
         rows_by_surface = _surface_rows(
             set().union(*(surface_ids for surface_ids, _ in machines.values())),
             include_binned=True,
         )
-        flow_rows = flow_rows_with_binned({graph_by_node[key] for key in machines})
-        rows_by_node = {
-            **{
-                key: effective_rows(
-                    [
-                        *(rows_by_surface.get(surface_id, []) for surface_id in surface_ids),
-                        own_rows,
-                    ],
-                    flow_rows.get(graph_by_node[key], []),
-                )
-                for key, (surface_ids, own_rows) in machines.items()
-            },
-            **picked,
+        flow_access = {
+            graph_id: resolve_list(rows)
+            for graph_id, rows in flow_rows_with_binned(
+                {graph_by_node[key] for key in (*machines, *picks)}
+            ).items()
         }
 
-        def told_rows() -> list[FileAccessRow]:
-            return [
-                *told_rows_of_surface_machines(
-                    self._ceiling.shown_surfaces(),
-                    machines,
-                    rows_by_surface,
-                    rows_by_node,
-                    {key: flow_rows.get(graph_by_node[key], []) for key in machines},
+        def flow_of(key: _NodeKey) -> ResolvedAccess:
+            return flow_access.get(graph_by_node[key], {})
+
+        access_by_machine = {
+            key: intersect(
+                resolve_surfaces(
+                    [*(rows_by_surface.get(surface_id, []) for surface_id in surface_ids), own_rows]
                 ),
-                *(row for rows in picked.values() for row in rows),
+                flow_of(key),
+            )
+            for key, (surface_ids, own_rows) in machines.items()
+        }
+        picked = [
+            slot.picked_access(flow_of(key), picked_items)
+            for key, picks_by_slot in picks.items()
+            for slot, picked_items in picks_by_slot.items()
+        ]
+
+        def told() -> list[ResolvedAccess]:
+            return [
+                *told_access_of_surface_machines(
+                    self._ceiling.shown_surfaces(), machines, rows_by_surface, access_by_machine
+                ),
+                *picked,
             ]
 
         try:
-            self._ceiling.assert_may_change_node(
-                [row for rows in rows_by_node.values() for row in rows], told_rows=told_rows
-            )
+            self._ceiling.assert_may_change_node([*access_by_machine.values(), *picked], told=told)
         except NodeLockedError as refusal:
             raise _RunsWithFileAccessDeniedError(refusal=refusal, message=message) from refusal
 

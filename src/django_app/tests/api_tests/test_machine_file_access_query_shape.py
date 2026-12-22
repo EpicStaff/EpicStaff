@@ -27,6 +27,7 @@ from tables.models import Graph, GraphStorageFilePermission, PythonCode
 from tables.models.graph_models import AgentNode, PythonNode, TaskNode
 from tables.services.copy_services.graph_copy_service import GraphCopyService
 from tables.services.machine_file_access.ceiling import _ceiling_for_user
+from tables.services.machine_file_access.file_access_resolution import resolve_list
 from tests.entity_permission_fixtures import client_of, make_role, store
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -94,7 +95,11 @@ def test_a_folder_row_costs_the_same_for_ten_or_a_thousand_items_the_saver_holds
     for count, folder in folders.items():
         ceiling = _ceiling_for_user(files_editor, acme.id)
         with _machine_file_access_reads() as statements:
-            ceiling.assert_may_pick([(folder.path, "folder", ALLOW, ALLOW, ALLOW, ALLOW)])
+            ceiling.assert_may_pick(
+                before={},
+                after=resolve_list([(folder.path, "folder", ALLOW, ALLOW, ALLOW, ALLOW)]),
+                picks={folder.path: "folder"},
+            )
         cost[count] = (len(statements), sum(rows for _, rows, _ in statements))
 
     assert cost[10] == cost[1000]

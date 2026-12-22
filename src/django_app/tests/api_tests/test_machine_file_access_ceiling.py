@@ -32,7 +32,7 @@ from tables.services.recycle_bin.restore_service import RestoreService
 from tests.api_tests.test_flow_files_save import _refused_entities, _stored
 from tests.api_tests.test_flow_files_save import _row as _flow_files_row
 from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
-from tests.error_envelope import error_context, error_text
+from tests.error_envelope import error_codes, error_context, error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -300,33 +300,6 @@ def test_attaching_a_surface_needs_what_it_gives_the_node_in_the_flow(
 
 
 @pytest.mark.django_db
-def test_attaching_a_surface_judges_everything_the_node_gets_after_the_save(
-    viewer_client, viewer_role, acme, flow
-):
-    # Finance alone is held, so judging only what is new would pass; the node also keeps
-    # View on "archive/" from Archive, which the saver does not hold as a whole.
-    archive, sealed, finance = store(acme, "archive/", "archive/sealed.csv", "finance/")
-    give_rule(viewer_role, sealed, 0)
-    _flow_files_row(flow, archive, READ)
-    _flow_files_row(flow, finance, READ)
-    archive_surface = Surface.objects.create(org=acme, name="Archive")
-    SurfaceStorageItem.objects.create(surface=archive_surface, storage_file=archive, can_view=ALLOW)
-    finance_surface = Surface.objects.create(org=acme, name="Finance")
-    SurfaceStorageItem.objects.create(surface=finance_surface, storage_file=finance, can_view=ALLOW)
-    node = AgentNode.objects.create(graph=flow, node_name="analyst")
-    node.surface_list.set([archive_surface])
-
-    response = viewer_client.patch(
-        f"/api/agentnodes/{node.pk}/",
-        {"surface_list": [archive_surface.pk, finance_surface.pk]},
-        format="json",
-    )
-
-    assert _refused_entities(response) == {("file", archive.pk, "archive")}
-    assert list(node.surface_list.all()) == [archive_surface]
-
-
-@pytest.mark.django_db
 def test_inline_surface_rows_are_checked_in_bulk_save(viewer_client, flow, report):
     _flow_files_row(flow, report, READ | UPDATE)
 
@@ -400,6 +373,44 @@ def test_resaving_a_node_with_an_unchanged_surface_passes(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("inside", "saved"),
+    [("reports/", False), ("reports/hr/", True)],
+    ids=["inside-the-open-folder", "inside-the-closed-folder"],
+)
+def test_a_surface_list_is_measured_by_what_it_resolves_to(
+    admin_client, acme, settings, inside, saved
+):
+    """Sixty files whose rows give nothing: each closed inside an open folder costs a place
+    in the credential; inside a folder already closed they cost nothing."""
+    settings.STORAGE_BUCKET_NAME = "epicstaff"
+    settings.STORAGE_TEMPORARY_POLICY_MAX_BYTES = 4096
+    reports, closed = store(acme, "reports/", "reports/hr/")
+    invoices = store(acme, *(f"{inside}invoice-{index:04}-signed-copy.pdf" for index in range(60)))
+    surface = Surface.objects.create(org=acme, name="Reports")
+
+    response = admin_client.patch(
+        reverse("surface-detail", args=[surface.pk]),
+        {
+            "storage_items": [
+                _row(reports, can_view=ALLOW),
+                _row(closed, can_view=DENY),
+                *(_row(invoice) for invoice in invoices),
+            ]
+        },
+        format="json",
+    )
+
+    if saved:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert SurfaceStorageItem.objects.filter(surface=surface).count() == 62
+    else:
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert error_codes(response.json()) == ["temporary_policy_too_large"]
+        assert not SurfaceStorageItem.objects.filter(surface=surface).exists()
+
+
+@pytest.mark.django_db
 def test_surface_row_widened_from_view_to_delete_is_checked(viewer_client, acme, report):
     surface = Surface.objects.create(org=acme, name="Reports")
     SurfaceStorageItem.objects.create(surface=surface, storage_file=report, can_view=ALLOW)
@@ -449,6 +460,50 @@ def test_a_row_on_a_path_that_normalizes_to_another_one_is_refused_at_save(
     assert not stored.exists()
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("list_of", ["surface", "flow files"])
+def test_ticking_an_action_on_a_file_needs_it_even_where_the_folder_above_allows_it(
+    viewer_client, acme, flow, list_of
+):
+    # The file's own row decides it: "q1.csv" is closed to Edit although "reports/"
+    # allows Edit, so ticking Edit on it opens it, and the saver holds only View.
+    folder, q1 = store(acme, "reports/", "reports/q1.csv")
+    if list_of == "surface":
+        surface = Surface.objects.create(org=acme, name="Reports")
+        SurfaceStorageItem.objects.create(
+            surface=surface, storage_file=folder, can_view=ALLOW, can_edit=ALLOW
+        )
+        SurfaceStorageItem.objects.create(surface=surface, storage_file=q1, can_view=ALLOW)
+        response = viewer_client.patch(
+            reverse("surface-detail", args=[surface.pk]),
+            {
+                "storage_items": [
+                    _row(folder, can_view=ALLOW, can_edit=ALLOW),
+                    _row(q1, can_view=ALLOW, can_edit=ALLOW),
+                ]
+            },
+            format="json",
+        )
+        edit_is_stored = lambda: (  # noqa: E731
+            SurfaceStorageItem.objects.get(surface=surface, storage_file=q1).can_edit == ALLOW
+        )
+    else:
+        _flow_files_row(flow, folder, READ | UPDATE)
+        _flow_files_row(flow, q1, READ)
+        response = _bulk_save(
+            viewer_client,
+            flow,
+            **_flow_files((folder, ["read", "update"]), (q1, ["read", "update"])),
+        )
+        edit_is_stored = lambda: bool(_stored(flow)[q1.pk] & UPDATE)  # noqa: E731
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert error_context(response.json())["denied_entities"] == [
+        {"entity_type": "file", "id": q1.pk, "name": "q1.csv", "action": "update"}
+    ]
+    assert not edit_is_stored()
+
+
 @pytest.fixture
 def surface_denying_inside_a_shared_allow(acme, flow):
     """A node with "Reports editing" (Edit on "reports/") and "Final locked" (deny Edit on "reports/final/")."""
@@ -473,8 +528,21 @@ def _delete(client, surface):
     return client.delete(reverse("surface-detail", args=[surface.pk]))
 
 
+def _clear_the_deny_cell(client, surface):
+    (item,) = SurfaceStorageItem.objects.filter(surface=surface)
+    return client.patch(
+        reverse("surface-detail", args=[surface.pk]),
+        {"storage_items": [{"storage_file": item.storage_file_id, "can_edit": UNSET}]},
+        format="json",
+    )
+
+
 @pytest.mark.django_db
-@pytest.mark.parametrize("change", [_drop_the_deny_row, _delete], ids=["drop-deny-row", "delete"])
+@pytest.mark.parametrize(
+    "change",
+    [_clear_the_deny_cell, _drop_the_deny_row, _delete],
+    ids=["clear-deny-cell", "drop-deny-row", "delete"],
+)
 @pytest.mark.parametrize(
     ("caller", "allowed"),
     [pytest.param("viewer_client", False, id="viewer"), pytest.param("editor_client", True, id="editor")],
@@ -493,6 +561,111 @@ def test_a_shared_surface_giving_up_a_deny_needs_the_action_it_frees(
         assert SurfaceStorageItem.objects.filter(
             surface=surface_denying_inside_a_shared_allow, can_edit=DENY
         ).exists()
+
+
+# Giving up a deny on a node or an agent is judged on its own: it needs the actions the
+# deny held back, whatever the node's or agent's other surfaces allow (here none allows
+# Edit on "reports/final/").
+
+
+@pytest.fixture
+def final_locked(acme, flow):
+    """The folder "reports/final/", the shared surface "Final locked" denying Edit on it, and
+    the flow giving Edit on "reports/"."""
+    reports, final = store(acme, "reports/", "reports/final/")
+    _flow_files_row(flow, reports, UPDATE)
+    surface = Surface.objects.create(org=acme, name="Final locked")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=final, can_edit=DENY)
+    return SimpleNamespace(final=final, surface=surface)
+
+
+SAVERS = [
+    pytest.param(READ, False, id="files-viewer"),
+    pytest.param(READ | CREATE | UPDATE | DELETE, True, id="files-editor"),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("node_model", "route"),
+    [
+        pytest.param(AgentNode, "/api/agentnodes/", id="agent-node"),
+        pytest.param(TaskNode, "/api/tasknodes/", id="task-node"),
+    ],
+)
+@pytest.mark.parametrize(("files", "allowed"), SAVERS)
+def test_taking_a_denying_surface_off_a_node_needs_what_the_deny_held_back(
+    django_user_model, acme, flow, final_locked, node_model, route, files, allowed
+):
+    node = node_model.objects.create(graph=flow, node_name="summarize")
+    node.surface_list.set([final_locked.surface])
+    client = _agents_client(django_user_model, acme, files, f"detacher-{int(files)}@example.com")
+
+    response = client.patch(f"{route}{node.pk}/", {"surface_list": []}, format="json")
+
+    if allowed:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert not node.surface_list.exists()
+    else:
+        assert _refused_entities(response) == {("file", final_locked.final.pk, "final")}
+        assert list(node.surface_list.all()) == [final_locked.surface]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("files", "allowed"), SAVERS)
+def test_unticking_a_deny_in_a_nodes_own_surface_needs_what_it_held_back(
+    django_user_model, acme, flow, final_locked, files, allowed
+):
+    node = TaskNode.objects.create(graph=flow, node_name="summarize")
+    InlineSurfaceStorageItem.objects.create(
+        inline_surface=InlineSurface.objects.create(task_node=node),
+        storage_file=final_locked.final,
+        can_edit=DENY,
+    )
+    client = _agents_client(django_user_model, acme, files, f"unticker-{int(files)}@example.com")
+
+    response = client.patch(
+        f"/api/tasknodes/{node.pk}/",
+        {
+            "inline_surface": {
+                "storage_items": [{"storage_file": final_locked.final.pk, "can_edit": UNSET}]
+            }
+        },
+        format="json",
+    )
+
+    stored_edit = InlineSurfaceStorageItem.objects.get(inline_surface__task_node=node).can_edit
+    if allowed:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert stored_edit == UNSET
+    else:
+        assert _refused_entities(response) == {("file", final_locked.final.pk, "final")}
+        assert stored_edit == DENY
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("files", "allowed"), SAVERS)
+def test_dropping_a_denying_default_surface_of_an_agent_needs_what_the_deny_held_back(
+    django_user_model, acme, final_locked, files, allowed
+):
+    agent = AgentDefinition.objects.create(org=acme, name="Voice")
+    AgentDefaultSurface.objects.create(
+        agent_definition=agent, surface=final_locked.surface, place="realtime"
+    )
+    client = _agents_client(django_user_model, acme, files, f"dropper-{int(files)}@example.com")
+
+    response = client.patch(
+        reverse("agentdefinition-detail", args=[agent.pk]),
+        {"default_surfaces": []},
+        format="json",
+    )
+
+    if allowed:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert not AgentDefaultSurface.objects.filter(agent_definition=agent).exists()
+    else:
+        assert _refused_entities(response) == {("file", final_locked.final.pk, "final")}
+        assert AgentDefaultSurface.objects.filter(agent_definition=agent).exists()
 
 
 @pytest.mark.django_db

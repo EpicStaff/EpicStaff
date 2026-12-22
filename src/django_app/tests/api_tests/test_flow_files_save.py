@@ -2,9 +2,12 @@
 
 A flow's Flow files are rows of storage files and folders, each with the actions the flow
 may take on it (List, View, Edit, Delete; on the wire `list`, `read`, `update`, `delete`).
-A saver may tick or untick a cell, or remove a row, only with the matching actions on the
-file, or on the folder and everything inside it. A row whose file the saver cannot view
-is never changed by their save.
+A save is judged by what the flow can do before and after it, per file and action: an
+item's own row decides it, else the nearest folder row above it, and only a ticked action
+gives anything. What the save newly allows (ticking a cell, or removing a row that closed
+a file under a folder that allows it) needs the saver's matching action on the file, or on
+the folder and everything inside it. Unticking and closing need nothing. A row whose file
+the saver cannot view is never changed by their save.
 """
 
 from types import SimpleNamespace
@@ -112,16 +115,20 @@ def _refused_entities(response):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("stored", "payload_actions"),
+    ("stored", "sent_actions", "allowed", "stored_after"),
     [
-        pytest.param(LIST | READ, [["list", "read", "update"]], id="tick-edit"),
-        pytest.param(LIST | READ | UPDATE, [["list", "read"]], id="untick-edit"),
-        pytest.param(LIST | READ | UPDATE, [], id="remove-row"),
+        pytest.param(LIST | READ, [["list", "read", "update"]], False, None, id="tick-edit"),
+        pytest.param(
+            LIST | READ | UPDATE, [["list", "read"]], True, LIST | READ, id="untick-edit"
+        ),
+        pytest.param(LIST | READ | UPDATE, [], True, None, id="remove-row"),
     ],
 )
-def test_saver_without_edit_on_the_folder_cannot_change_its_edit_cell_or_remove_it(
-    django_user_model, acme, flow, reports, stored, payload_actions
+def test_saver_without_edit_may_untick_it_or_remove_the_row_but_not_tick_it(
+    django_user_model, acme, flow, reports, stored, sent_actions, allowed, stored_after
 ):
+    # Unticking, and removing a row with no folder row above it, only close: they need
+    # nothing, whoever ticked the action. Ticking gives it.
     client, _ = _saver_client(django_user_model, acme, READ)
     _row(flow, reports, stored)
 
@@ -129,29 +136,84 @@ def test_saver_without_edit_on_the_folder_cannot_change_its_edit_cell_or_remove_
         client,
         flow,
         storage_file_permissions=[
-            {"storage_file": reports.pk, "actions": actions} for actions in payload_actions
+            {"storage_file": reports.pk, "actions": actions} for actions in sent_actions
         ],
     )
 
-    assert _refused_entities(response) == {("file", reports.pk, "reports")}
-    assert _stored(flow) == {reports.pk: int(stored)}
+    if allowed:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert _stored(flow) == ({} if stored_after is None else {reports.pk: int(stored_after)})
+    else:
+        assert _refused_entities(response) == {("file", reports.pk, "reports")}
+        assert _stored(flow) == {reports.pk: int(stored)}
+
+
+@pytest.fixture
+def general_folder(acme):
+    """The folder "general_folder/" holding the file "theory.txt" and the folder "private/"."""
+    folder, theory, private, payroll = store(
+        acme,
+        "general_folder/",
+        "general_folder/theory.txt",
+        "general_folder/private/",
+        "general_folder/private/payroll.csv",
+    )
+    return SimpleNamespace(folder=folder, theory=theory, private=private, payroll=payroll)
 
 
 @pytest.mark.django_db
-def test_saver_holding_edit_undoes_a_cell_another_person_set(
-    django_user_model, acme, flow, reports
+@pytest.mark.parametrize("closed", ["theory", "private"], ids=["file", "folder"])
+def test_removing_a_row_that_closes_an_item_needs_what_the_folder_above_then_gives_it(
+    django_user_model, acme, flow, general_folder, closed
 ):
-    client, _ = _saver_client(django_user_model, acme, EVERY_FILE_ACTION)
-    _row(flow, reports, LIST | READ | UPDATE)
+    # "general_folder/" allows List, View and Edit; the item's own row ticks nothing, so
+    # it is closed. Removing that row hands the item the folder's actions. The saver holds
+    # View but not Edit on "theory.txt", and cannot view "payroll.csv" inside "private/":
+    # each removal opens something they lack. The refusal never names "payroll.csv".
+    client, role = _saver_client(django_user_model, acme, EVERY_FILE_ACTION)
+    give_rule(role, general_folder.theory, READ)
+    give_rule(role, general_folder.payroll, 0)
+    closed_item = getattr(general_folder, closed)
+    _row(flow, general_folder.folder, LIST | READ | UPDATE)
+    _row(flow, closed_item, 0)
 
     response = _bulk_save(
         client,
         flow,
-        storage_file_permissions=[{"storage_file": reports.pk, "actions": ["list", "read"]}],
+        storage_file_permissions=[
+            {"storage_file": general_folder.folder.pk, "actions": ["list", "read", "update"]}
+        ],
+    )
+
+    assert _refused_entities(response) == {("file", closed_item.pk, closed_item.name)}
+    assert "payroll" not in response.content.decode()
+    assert _stored(flow) == {general_folder.folder.pk: int(LIST | READ | UPDATE), closed_item.pk: 0}
+
+
+@pytest.mark.django_db
+def test_a_row_added_inside_a_folder_with_the_ticks_it_inherits_needs_nothing(
+    django_user_model, acme, flow, general_folder
+):
+    # The editor adds a row for a file by copying what the folder above gives it: nothing
+    # the flow can do changes, so the saver needs no action, here Edit they lack.
+    client, _ = _saver_client(django_user_model, acme, READ)
+    _row(flow, general_folder.folder, LIST | READ | UPDATE)
+    inherited = ["list", "read", "update"]
+
+    response = _bulk_save(
+        client,
+        flow,
+        storage_file_permissions=[
+            {"storage_file": general_folder.folder.pk, "actions": inherited},
+            {"storage_file": general_folder.theory.pk, "actions": inherited},
+        ],
     )
 
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert _stored(flow) == {reports.pk: int(LIST | READ)}
+    assert _stored(flow) == {
+        general_folder.folder.pk: int(LIST | READ | UPDATE),
+        general_folder.theory.pk: int(LIST | READ | UPDATE),
+    }
 
 
 @pytest.mark.django_db

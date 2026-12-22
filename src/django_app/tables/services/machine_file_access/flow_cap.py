@@ -2,8 +2,8 @@
 
 An agent or task node gets, per file and action, what its surfaces give it (deny wins)
 and its flow's Flow files give too. A flow only narrows what surfaces give. Run start
-builds the node's credential from the cap (`capped_by_flow_files`); a save judges what
-the node gets as rows (`effective_rows`).
+builds the node's credential from the cap (`capped_by_flow_files`); the flow's file
+access summary reads what the node gets as rows (`effective_rows`).
 """
 
 from collections.abc import Iterable

@@ -2,7 +2,7 @@
 
 Outside a flow, attaching a surface counts as adding its rows (spec 8.2), so a copy or an
 import attaching one is judged here. In a flow, a node save is judged on what the node
-gets there: its surfaces capped by the flow's Flow files (`effective_rows`).
+newly gets there: its merged surfaces where the flow's Flow files allow too (`intersect`).
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -11,27 +11,34 @@ from dataclasses import dataclass, replace
 from agents.models.agent_models import AgentDefaultSurface
 from agents.models.surface_models import StorageAccess, SurfaceStorageItem
 from django.db.models import Model
-from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling, reached_in
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
 from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.default_surfaces import (
     _assert_new_owner_may_get,
     _assert_old_owner_may_lose,
 )
 from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
-from tables.services.machine_file_access.flow_cap import effective_rows
+from tables.services.machine_file_access.file_access_resolution import (
+    ResolvedAccess,
+    intersect,
+    resolve_list,
+    resolve_surfaces,
+)
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _assert_fits,
+    _detached,
     _rows_in,
     _rows_of,
     _rows_of_data,
     _storage_tools_by_surface,
     _storage_tools_of_data,
     _surface_rows,
+    _tools_in,
     shown_row_sets,
 )
 from tables.services.machine_file_access.stored_rows import _StoredNodeRows
-from tables.services.machine_file_access.tool_lock import _rows_of_machines_using_surface
+from tables.services.machine_file_access.tool_lock import _row_sets_of_machines_using_surface
 
 
 def _assert_node_surfaces_may_be_set(
@@ -41,17 +48,16 @@ def _assert_node_surfaces_may_be_set(
     validated_data: dict,
     stored_rows: _StoredNodeRows,
 ) -> None:
-    """Check a task or agent node's save against what the node gets in its flow after it.
+    """Check a task or agent node's save against what the node newly gets in its flow.
 
     When the save changes the surfaces the node lists, the rows of its local surface or
     the tools using storage its local surface allows, the saver must hold every action
-    the node gets in its flow once saved (`effective_rows`: its surfaces capped by the
-    flow's Flow files), judged as one whole: what the node already had needs the saver
-    as much as what the save adds. A surface that gives nothing in this flow needs
-    nothing. A storage tool runs with exactly that access, so allowing one is judged the
-    same way. A save that changes none of the three is not judged here; one that does
-    must leave a local surface that fits one credential. The check itself is the one a
-    version restore runs (`_assert_node_surfaces_may_change`).
+    the node gets in its flow once saved and did not get before (its merged surfaces
+    where the flow's Flow files allow too). A surface that gives nothing in this flow
+    needs nothing. A storage tool runs with all of that access, so allowing one anew
+    needs every action the node gets. A save that changes none of the three is not judged
+    here; one that does must leave a local surface that fits one credential. The check
+    itself is the one a version restore runs (`_assert_node_surfaces_may_change`).
 
     Call it before anything of the node is written, under the flow's save lock and after
     the save has stored the Flow files it carries: the flow's rows are read from
@@ -89,8 +95,11 @@ def _assert_node_surfaces_may_be_set(
         before=stored,
         after=saved,
         rows_by_surface=stored_rows.rows_by_surface,
-        flow_rows=lambda: stored_rows.flow_rows(
-            validated_data["graph"].pk if "graph" in validated_data else node.graph_id
+        tools_by_surface=stored_rows.storage_tools_by_surface,
+        flow_access=lambda: (
+            stored_rows.flow_files(
+                validated_data["graph"].pk if "graph" in validated_data else node.graph_id
+            ).access
         ),
     )
 
@@ -118,48 +127,81 @@ def _assert_node_surfaces_may_change(
     before: NodeSurfaces,
     after: NodeSurfaces,
     rows_by_surface: Callable[[Iterable[int]], Mapping[int, Sequence[FileAccessRow]]],
-    flow_rows: Callable[[], list[FileAccessRow]],
+    tools_by_surface: Callable[[Iterable[int]], Mapping[int, set[int]]],
+    flow_access: Callable[[], ResolvedAccess],
 ) -> None:
     """Check a change of a task or agent node's surfaces, by a save or a version restore.
 
     A change that gives the same needs nothing. Otherwise the node's own rows must fit
     one credential, and the saver must hold every action the node gets in its flow after
-    the change (`effective_rows`), judged as one whole. The rows of the surfaces and of
-    the flow are read only for a change. A refusal tells only what the surfaces the saver
-    is shown give the node (`shown_row_sets`); the rest only as existing.
+    the change and did not before (`newly_allowed`). A tool using storage the node
+    newly allows, through its own surface or a surface it lists, runs with all of the
+    node's access: then every action the node gets after needs the saver. A surface the
+    change detaches, and the node's own surface when its rows change, give up their
+    denies: each needs the actions it held back, whatever the node's other surfaces and
+    its flow allow (`given_up_denies`). The rows of the surfaces and the flow are read
+    only for a change. A refusal tells only what the surfaces the saver is shown give
+    the node (`shown_row_sets`); the rest only as existing.
 
     Args:
         rows_by_surface: Reads the rows of each of these surfaces, by surface id.
-        flow_rows: Reads the rows of the flow's Flow files as they are after the change.
+        tools_by_surface: Reads the tools using storage each of these surfaces allows,
+            by surface id.
+        flow_access: Reads the flow's Flow files, resolved, as they are after the change.
 
     Raises:
         MachineFileAccessTooLargeError: The node's own rows do not fit one credential.
-        NodeSurfacesDeniedError: The saver lacks an action the node gets in its flow.
+        NodeSurfacesDeniedError: The saver lacks an action the node newly gets in its flow.
     """
     if after.same_as(before):
         return
     _assert_fits(list(after.own_rows))
-    surface_rows = rows_by_surface(after.surface_ids)
-    flow = flow_rows()
-    rows = effective_rows(
-        [
-            *(surface_rows.get(surface_id, ()) for surface_id in after.surface_ids),
-            list(after.own_rows),
-        ],
-        flow,
-    )
+    surface_ids = before.surface_ids | after.surface_ids
+    surface_rows = rows_by_surface(surface_ids)
+    tools = tools_by_surface(surface_ids)
+    flow = flow_access()
 
-    def told_rows() -> list[FileAccessRow]:
-        # What the surfaces the saver is shown give the node: a version restore may bring
-        # back a surface they are not shown, and its content is never told.
+    def in_flow(surfaces: NodeSurfaces) -> ResolvedAccess:
+        return intersect(
+            resolve_surfaces([*_rows_in(surface_rows, surfaces.surface_ids), surfaces.own_rows]),
+            flow,
+        )
+
+    def storage_tools(surfaces: NodeSurfaces) -> set[int]:
+        return surfaces.storage_tools | _tools_in(tools, surfaces.surface_ids)
+
+    access_after = in_flow(after)
+    code_runs_anew = bool(storage_tools(after) - storage_tools(before))
+    detached_ids = before.surface_ids - after.surface_ids
+    own_list = (resolve_list(before.own_rows), resolve_list(after.own_rows))
+
+    def told() -> tuple[ResolvedAccess, list[tuple[ResolvedAccess, ResolvedAccess]]]:
+        # What the surfaces the saver is shown give the node, and the shown surfaces that
+        # give up denies: a version restore may bring back, and a save may detach, a
+        # surface they are not shown, and its content is never told.
         shown = shown_row_sets(
             ceiling.shown_surfaces(),
-            {None: (after.surface_ids, list(after.own_rows))},
+            {"after": (after.surface_ids, list(after.own_rows)), "detached": (detached_ids, [])},
             lambda surface_id: surface_rows.get(surface_id, ()),
         )
-        return reached_in(effective_rows(shown.get(None, []), flow), rows)
+        return (
+            intersect(resolve_surfaces(shown.get("after", [])), access_after),
+            # A node's own surface is shown whenever any surface content is (`shown_row_sets`).
+            [
+                *((resolve_list(rows), {}) for rows in shown.get("detached", [])),
+                *([own_list] if shown else []),
+            ],
+        )
 
-    ceiling.assert_may_give_through_surfaces(rows, told_rows=told_rows)
+    ceiling.assert_may_give_through_surfaces(
+        before={} if code_runs_anew else in_flow(before),
+        after=access_after,
+        lists_giving_up_denies=[
+            *_detached(surface_rows, detached_ids, after.surface_ids),
+            own_list,
+        ],
+        told=told,
+    )
 
 
 def _assert_surface_rows_may_be_set(
@@ -168,16 +210,16 @@ def _assert_surface_rows_may_be_set(
     """Check a surface save against the rows it gives: each agent using it gets them.
 
     Its own rows, when the save carries them, must fit one credential and need the
-    saver's actions for what they newly make reachable. The surface is one list among
-    others its agents combine, so a deny it gives up needs the action it denied, even
-    when the allow it held back comes from another surface. A tool using storage that
-    the save newly allows on a stored surface runs with every row of each machine using
-    it (`_rows_of_machines_using_surface`): that needs every action they allow, as
-    changing code under the rows does. One refusal for all of it. Handing a stored surface to
-    another owner agent, or to none, takes its rows, denies included, from the old
-    owner's realtime chat (`_assert_old_owner_may_lose`); giving a surface an owner agent,
-    a new surface included, gives the owner's chat its rows and tools as saved
-    (`_assert_new_owner_may_get`). Runs before anything is written.
+    saver's actions for what they newly allow, resolved before and after. The surface is
+    one list among others its agents merge, so a deny it gives up needs the action it
+    denied, even when the allow it held back comes from another surface. A tool using
+    storage that the save newly allows on a stored surface runs with all that each
+    machine using it gets (`_row_sets_of_machines_using_surface`): that needs every
+    action they allow, as changing code under them does. One refusal for all of it.
+    Handing a stored surface to another owner agent, or to none, takes its rows, denies
+    included, from the old owner's realtime chat (`_assert_old_owner_may_lose`); giving a
+    surface an owner agent, a new surface included, gives the owner's chat its rows and
+    tools as saved (`_assert_new_owner_may_get`). Runs before anything is written.
 
     Raises:
         MachineFileAccessTooLargeError: The rows do not fit one credential.
@@ -186,10 +228,13 @@ def _assert_surface_rows_may_be_set(
     stored = [] if surface is None else _rows_of(SurfaceStorageItem.objects.filter(surface=surface))
     rows = stored
     changes = []
+    lists_giving_up_denies = []
     if "storage_items" in validated_data:
         rows = _rows_of_data(validated_data["storage_items"])
         _assert_fits(rows)
-        changes.append((stored, rows))
+        list_change = (resolve_list(stored), resolve_list(rows))
+        changes.append(list_change)
+        lists_giving_up_denies.append(list_change)
     tools = None
     if "python_tools" in validated_data:
         tools = _storage_tools_of_data(validated_data["python_tools"])
@@ -197,10 +242,10 @@ def _assert_surface_rows_may_be_set(
         # judged with the owner below.
         if surface is not None and tools - _stored_storage_tools(surface):
             changes.extend(
-                ((), machine_rows)
-                for machine_rows in _rows_of_machines_using_surface(surface, rows)
+                ({}, resolve_surfaces(row_sets))
+                for row_sets in _row_sets_of_machines_using_surface(surface, rows)
             )
-    refusal = ceiling._refusal_of_each(changes, meets_unseen_allows=True)
+    refusal = ceiling._refusal_of_each(changes, lists_giving_up_denies=lists_giving_up_denies)
     if refusal is not None:
         raise refusal
     if "owner_agent" not in validated_data:
@@ -231,13 +276,15 @@ def _stored_storage_tools(surface: Model | None) -> set[int]:
 def _assert_surfaces_may_be_binned(
     ceiling: MachineFileAccessCeiling, surfaces: Iterable[Model], *, with_agent: Model | None = None
 ) -> None:
-    """Check binning surfaces: while something uses one, the denies it takes away free what they denied.
+    """Check binning surfaces: while something uses one, the denies it gives up free what they held back.
 
     Used means a task or agent node lists it (binned nodes counted: binning the surface
     keeps their link, and restoring their flow brings them back still listing it), an
     agent has it as a default surface, or it has an owner agent. What goes into
     the bin with them (`with_agent`, binned with its owned surfaces) is not counted as
-    a user. Their allows go with them and need nothing. One refusal for all of them.
+    a user. Their allows go with them and need nothing; each deny, resolved within its
+    surface, needs the actions it held back, whatever other surfaces allow. One refusal
+    for all of them.
 
     Raises:
         MachineFileAccessDeniedError: The saver lacks an action a deny of a used surface holds back.
@@ -270,7 +317,10 @@ def _assert_surfaces_may_be_binned(
             & denying
         )
     refusal = ceiling._refusal_of_each(
-        [(rows_by_surface[surface_id], []) for surface_id in used], meets_unseen_allows=True
+        [],
+        lists_giving_up_denies=[
+            (resolve_list(rows_by_surface[surface_id]), {}) for surface_id in used
+        ],
     )
     if refusal is not None:
         raise refusal
@@ -281,18 +331,24 @@ def _surfaces_refused_anew(
 ) -> set[int]:
     """The surfaces among `surface_ids` whose rows the saver may not attach anywhere anew.
 
-    Attaching a surface anew counts as adding every row it has. One query for the rows,
+    Attaching a surface anew counts as adding all it allows. One query for the rows,
     then the ceiling's queries once for every surface (`keys_refused`).
     """
-    return ceiling.keys_refused(_surface_rows(surface_ids))
+    return ceiling.keys_refused(
+        {
+            surface_id: [resolve_list(rows)]
+            for surface_id, rows in _surface_rows(surface_ids).items()
+        }
+    )
 
 
 def _refusal_of_attaching(
     ceiling: MachineFileAccessCeiling, surface_ids: Iterable[int]
 ) -> MachineFileAccessDeniedError | None:
-    """The ceiling's refusal of the surfaces' rows judged together: a file reached twice counts once.
+    """The ceiling's refusal of the surfaces judged together, each on its own rows: a file reached twice counts once.
 
     The wording of what `_surfaces_refused_anew` found, judged by the same ceiling.
     """
-    rows_by_surface = _surface_rows(surface_ids)
-    return ceiling.refusal(before=(), after=_rows_in(rows_by_surface, rows_by_surface))
+    return ceiling._refusal_of_each(
+        ({}, resolve_list(rows)) for rows in _surface_rows(surface_ids).values()
+    )

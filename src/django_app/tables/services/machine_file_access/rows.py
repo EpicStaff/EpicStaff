@@ -22,6 +22,7 @@ from rbac.scoping.entity_permission_mixins import _unowned_or_of_viewable_owner
 from tables.models import StorageFile
 from tables.models.graph_models import AgentNode, TaskNode
 from tables.services.machine_file_access.compiler import FileAccessRow, MachineFileAccessCompiler
+from tables.services.machine_file_access.file_access_resolution import ResolvedAccess, resolve_list
 
 _FLAG_NAMES = tuple(flag.field_name for flag in FILE_ACCESS_FLAGS)
 _ROW_COLUMNS = ("storage_file__path", "storage_file__item_type", *_FLAG_NAMES)
@@ -273,17 +274,30 @@ def _tools_in(tools_by_key: Mapping, keys: Iterable) -> set[int]:
 
 def _attached_anew(
     rows_by_surface: Mapping, before_ids: Iterable, after_ids: Iterable
-) -> list[tuple[list[FileAccessRow], list[FileAccessRow]]]:
-    """Each surface a machine combines after a change and not before, as a list change: every row of it is new."""
+) -> list[tuple[ResolvedAccess, ResolvedAccess]]:
+    """Each surface a machine combines after a change and not before, as a list change: all it allows is new."""
     before_ids = set(before_ids)
     return [
-        ([], list(rows_by_surface.get(surface_id, ())))
+        ({}, resolve_list(rows_by_surface.get(surface_id, ())))
         for surface_id in after_ids
         if surface_id not in before_ids
     ]
 
 
+def _detached(
+    rows_by_surface: Mapping, before_ids: Iterable, after_ids: Iterable
+) -> list[tuple[ResolvedAccess, ResolvedAccess]]:
+    """Each surface a machine combines before a change and not after, as a list change: it gives up every deny."""
+    after_ids = set(after_ids)
+    return [
+        (resolve_list(rows_by_surface.get(surface_id, ())), {})
+        for surface_id in dict.fromkeys(before_ids)
+        if surface_id not in after_ids
+    ]
+
+
 def _rows_in(
     rows_by_surface: Mapping[int, list[FileAccessRow]], surface_ids: Iterable[int]
-) -> list[FileAccessRow]:
-    return [row for surface_id in surface_ids for row in rows_by_surface.get(surface_id, ())]
+) -> list[list[FileAccessRow]]:
+    """The rows of each of these surfaces, a list per surface, as `resolve_surfaces` takes them."""
+    return [list(rows_by_surface.get(surface_id, ())) for surface_id in surface_ids]

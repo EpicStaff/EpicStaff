@@ -14,6 +14,7 @@ from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.exceptions import OrgMembershipRequiredError
 from rbac.models.enums import Permission
+from src.shared.models.storage_scope import StorageAction
 from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
 from tables.services.machine_file_access.errors import (
     FlowFilePickDeniedError,
@@ -24,6 +25,12 @@ from tables.services.machine_file_access.errors import (
     RefusedFileAction,
     RefusedFileActionOpening,
     RefusedFlowFilePick,
+)
+from tables.services.machine_file_access.file_access_resolution import (
+    ResolvedAccess,
+    given_up_denies,
+    newly_allowed,
+    resolve_list,
 )
 from tables.services.machine_file_access.rows import surfaces_shown_to
 
@@ -91,11 +98,8 @@ class _Shortfall:
     needed_inside: tuple[int, int] = (0, 0)
 
 
-# Builds the refusal of rows a saver may not hand out, from the ceiling's refusal and, by
-# path, what the rows allow and what the saver lacks on each path they can view.
-# Reads the rows a refusal may tell of (`MachineFileAccessCeiling.assert_may_change_node`).
-_ToldRows = Callable[[], Iterable[FileAccessRow]]
-
+# Builds the refusal of flags a saver may not hand out, from the ceiling's refusal and, by
+# path, what is granted there and what the saver lacks on each path they can view.
 _RefusalBuilder = Callable[
     [MachineFileAccessDeniedError, Mapping[str, tuple[_Granted, _Shortfall]]],
     MachineFileAccessDeniedError,
@@ -108,77 +112,74 @@ class MachineFileAccessCeiling:
     List and view need View on the file or folder; edit needs Edit, and Create on a
     folder; delete needs Delete. A flag on a folder also needs its action on everything
     inside it, hidden items counted, and on each folder inside what it needs on the
-    folder itself. Deny and unset need nothing.
+    folder itself. List on a file gives nothing and needs nothing.
 
-    A row is a `FileAccessRow`. Rows of one path are read together: a flag counts as
-    given when any of them allows it, whatever another one denies, so rows combined from
-    several lists are never under-checked.
+    A change is judged on resolved results (`file_access_resolution`): only what the
+    result after it allows that the result before did not needs the saver's actions
+    (`newly_allowed`). Narrowing needs nothing: unticking, closing, adding a deny.
+    Giving up a deny of a surface (unticking it, removing its row, detaching or binning
+    the surface) is a grant of what it held back, judged on that surface alone
+    (`given_up_denies`), since another surface may allow it. Several machines are judged each on its own result, and what they newly get is
+    checked together, so an item reached twice is told once.
     """
 
     def __init__(self, resolver: EntityPermissionResolver):
         self._resolver = resolver
 
-    def refusal(
-        self, *, before: Iterable[FileAccessRow], after: Iterable[FileAccessRow]
-    ) -> MachineFileAccessDeniedError | None:
-        """Return the refusal of `after`, or None when the saver holds every flag it allows that `before` did not.
-
-        Only what becomes reachable is checked (`_newly_granted`): a flag already
-        allowed before keeps saving even if the saver lost the action since, and taking a
-        deny row away counts as allowing what it denied. The refusal names every such
-        file the saver can view and tells the others only as existing.
-        """
-        return self._refusal_of_each([(before, after)])
-
     def _refusal_of_each(
         self,
-        changes: Iterable[tuple[Iterable[FileAccessRow], Iterable[FileAccessRow]]],
+        changes: Iterable[tuple[ResolvedAccess, ResolvedAccess]],
         *,
-        meets_unseen_allows: bool = False,
+        lists_giving_up_denies: Iterable[tuple[ResolvedAccess, ResolvedAccess]] = (),
     ) -> MachineFileAccessDeniedError | None:
         """Return one refusal for several machines' changes, each a (before, after) pair, or None.
 
-        Each machine is judged on its own rows (a deny of one never hides what another
-        allows); what every machine newly gives is checked in one set of queries, so the
-        refusal tells each item once.
+        Each machine is judged on its own results (a deny of one never hides what another
+        allows); what every machine newly gets is checked in one set of queries, so the
+        refusal tells each item once. A flag already allowed before keeps saving even if
+        the saver lost the action since. The refusal names every such file the saver can
+        view and tells the others only as existing.
 
         Args:
-            meets_unseen_allows: The rows are one list among others its machines combine
-                (a shared surface): see `_newly_granted`.
+            lists_giving_up_denies: Each surface of a machine the change detaches or
+                edits, as (its result before, its result after): only the denies it gives
+                up are judged here (`given_up_denies`).
         """
-        granted: dict[str, _Granted] = {}
+        granted: dict[str, _Granted] = _granted_of_given_up(lists_giving_up_denies)
         for before, after in changes:
-            _merge_into(
-                granted,
-                _newly_granted(list(before), list(after), meets_unseen_allows=meets_unseen_allows),
-            )
+            _merge_into(granted, _granted_of(newly_allowed(before, after)))
         shortfalls = self._shortfalls(granted)
         return self._denial(shortfalls) if shortfalls else None
 
     def _assert_may_change(
         self,
         *,
-        before: Sequence[FileAccessRow],
-        after: Sequence[FileAccessRow],
+        before: ResolvedAccess,
+        after: ResolvedAccess,
         code_runs_anew: bool,
-        lists: Iterable[tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]] = (),
+        lists: Iterable[tuple[ResolvedAccess, ResolvedAccess]] = (),
+        lists_giving_up_denies: Iterable[tuple[ResolvedAccess, ResolvedAccess]] = (),
     ) -> None:
-        """Raise the `refusal` of a machine's change as `_judged_change` judges it, and of each list it changes.
+        """Raise the refusal of a machine's change as `_judged_change` judges it, and of each list it changes.
 
         Args:
-            before: Every row the machine combines now.
-            after: Every row it combines after the change.
-            lists: Each list of the machine the change saves or newly attaches, as (its
-                rows before, its rows after). Each is also judged on its own: a row new or
-                wider in it needs the saver's actions even where another list of the
-                machine already allows them, since the row outlives that other list.
+            before: What the machine gets now.
+            after: What it gets after the change.
+            lists: Each list of the machine the change newly attaches, as (its result
+                before, its result after). Each is also judged on its own: a row in it
+                needs the saver's actions even where another list of the machine already
+                allows them, since the row outlives that other list.
+            lists_giving_up_denies: Each list the change detaches or edits, as (its result
+                before, its result after): a deny it gives up needs the actions it held
+                back, whatever the machine's other lists allow (`given_up_denies`).
 
         Raises:
             MachineFileAccessDeniedError: A newly allowed flag needs an action the saver
-                lacks, told as `refusal` tells it; all or nothing.
+                lacks, told as `_refusal_of_each` tells it; all or nothing.
         """
         refusal = self._refusal_of_each(
-            [_judged_change(before, after, code_runs_anew=code_runs_anew), *lists]
+            [_judged_change(before, after, code_runs_anew=code_runs_anew), *lists],
+            lists_giving_up_denies=lists_giving_up_denies,
         )
         if refusal is not None:
             raise refusal
@@ -186,30 +187,27 @@ class MachineFileAccessCeiling:
     def assert_may_change_flow_files(
         self, before: list[FileAccessRow], after: list[FileAccessRow]
     ) -> None:
-        """Require the saver to hold every action of a flow's Flow files that `after` changes.
+        """Require the saver to hold every action a save of a flow's Flow files newly allows.
 
-        Who ticked an action does not matter: ticking it and unticking it both need what
-        giving it to a machine needs (the class docstring), and a row that is gone needs
-        it for each action it had ticked. An action left as it was needs nothing.
+        The rows are resolved before and after (`newly_allowed`): ticking an action, and
+        removing a row that closed its item under a folder row allowing more, need what
+        giving the action to a machine needs (the class docstring), whoever set it.
+        Unticking needs nothing. A refused action of a removed row is told on its item.
 
         Args:
-            before: The flow's rows now, a file or folder once.
-            after: Its rows after the save, a file or folder once.
+            before: Every row of the flow now, rows of files the saver cannot view included.
+            after: Every row after the save.
 
         Raises:
-            FlowFilesChangeDeniedError: The saver lacks what a changed action needs. The
-                body is every ceiling refusal's; the message names only rows the saver
+            FlowFilesChangeDeniedError: The saver lacks what a newly allowed action needs.
+                The body is every ceiling refusal's; the message names only rows the saver
                 can view.
         """
-        changes = _flow_file_changes(before, after)
-        shortfalls = self._shortfalls(
-            {
-                path: _Granted(item_type, frozenset(changed))
-                for path, (item_type, changed) in changes.items()
-            }
-        )
+        granted = _granted_of(newly_allowed(resolve_list(before), resolve_list(after)))
+        shortfalls = self._shortfalls(granted)
         if not shortfalls:
             return
+        paths_after = {_entry_path(path, item_type) for path, item_type, *_ in after}
         viewable = self._viewable_paths(shortfalls)
         raise FlowFilesChangeDeniedError(
             refusal=self._denial(shortfalls),
@@ -217,115 +215,151 @@ class MachineFileAccessCeiling:
                 refused
                 for path, shortfall in shortfalls.items()
                 if path in viewable
-                for refused in _refused_file_actions(path, *changes[path], shortfall)
+                for refused in _refused_file_actions(
+                    path,
+                    granted[path].item_type,
+                    dict.fromkeys(
+                        granted[path].flags,
+                        RefusedFileActionOpening.TICKED
+                        if path in paths_after
+                        else RefusedFileActionOpening.ROW_REMOVED,
+                    ),
+                    shortfall,
+                )
             ],
         )
 
-    def assert_may_pick(self, rows: list[FileAccessRow]) -> None:
-        """Require the saver to hold every action the rows allow: a node newly picks them.
+    def assert_may_pick(
+        self, *, before: ResolvedAccess, after: ResolvedAccess, picks: Mapping[str, str]
+    ) -> None:
+        """Require the saver to hold every action new picks give a node.
 
-        Picking is a grant: each allowed action needs what ticking it in the flow's Flow
-        files needs (the class docstring). The rows are as the node gets them
-        (`NodeFileAccessSlot.access_row`): of a File Extractor or Audio node, View alone.
+        Picking is a grant: each action the node gets after the picks and not before
+        (`newly_allowed`) needs what ticking it in the flow's Flow files needs (the class
+        docstring). The results are as the node gets them (`NodeFileAccessSlot.picked_access`).
+
+        Args:
+            picks: The item type of each pick the change adds, by entry path: an action
+                refused at or under a pick is told on the pick.
 
         Raises:
-            FlowFilePickDeniedError: The saver lacks what an allowed action needs. The
+            FlowFilePickDeniedError: The saver lacks what a newly given action needs. The
                 body is every ceiling refusal's; the message names only rows the saver
                 can view.
         """
-        self._assert_holds_every_allowed(rows, _refused_picks)
+        self._assert_holds(
+            _granted_of(newly_allowed(before, after)), partial(_refused_picks, picks)
+        )
 
     def assert_may_give_through_surfaces(
-        self, rows: list[FileAccessRow], *, told_rows: _ToldRows | None = None
+        self,
+        *,
+        before: ResolvedAccess,
+        after: ResolvedAccess,
+        lists_giving_up_denies: Iterable[tuple[ResolvedAccess, ResolvedAccess]] = (),
+        told: Callable[[], tuple[ResolvedAccess, Iterable[tuple[ResolvedAccess, ResolvedAccess]]]]
+        | None = None,
     ) -> None:
-        """Require the saver to hold every action an agent or task node gets in its flow.
+        """Require the saver to hold every action an agent or task node newly gets in its flow.
 
-        The rows are the node's whole access after the save (`effective_rows`), judged as
-        one whole: an action the node already had needs the saver as much as a new one.
-        Each allowed action needs what giving it to any machine needs (the class
-        docstring); a denied one needs nothing.
+        Each action of `after` that `before` did not allow (`newly_allowed`) needs what
+        giving it to any machine needs (the class docstring); what the node keeps, or
+        loses, needs nothing. A deny a surface of the node gives up, by being detached or
+        edited, needs the actions it held back, whatever the node's other surfaces and
+        its flow allow (`given_up_denies`).
 
         Args:
-            told_rows: Reads what the saver may be told the node gets, when that is less
-                than `rows` (surfaces they are not shown), as `assert_may_change_node`
-                takes it.
+            lists_giving_up_denies: Each surface of the node the change detaches or edits,
+                as (its result before, its result after).
+            told: Reads what the saver may be told: the part of `after` the surfaces they
+                are shown give the node, and the lists of `lists_giving_up_denies` they are
+                shown; read only once the saver is refused.
 
         Raises:
-            NodeSurfacesDeniedError: The saver lacks what an allowed action needs. The
+            NodeSurfacesDeniedError: The saver lacks what a newly given action needs. The
                 body is every ceiling refusal's; the message names only files the saver
                 can view.
         """
-        self._assert_holds_every_allowed(
-            rows,
+
+        def granted(
+            after: ResolvedAccess, lists: Iterable[tuple[ResolvedAccess, ResolvedAccess]]
+        ) -> dict[str, _Granted]:
+            given = _granted_of_given_up(lists)
+            _merge_into(given, _granted_of(newly_allowed(before, after)))
+            return given
+
+        self._assert_holds(
+            granted(after, lists_giving_up_denies),
             partial(
                 _refused_actions_error,
                 NodeSurfacesDeniedError,
                 RefusedFileActionOpening.GIVEN_THROUGH_SURFACES,
             ),
-            told_rows=told_rows,
+            told=None if told is None else lambda: granted(*told()),
         )
 
     def assert_may_change_node(
-        self, rows: list[FileAccessRow], *, told_rows: _ToldRows | None = None
+        self,
+        accesses: Iterable[ResolvedAccess],
+        *,
+        told: Callable[[], Iterable[ResolvedAccess]] | None = None,
     ) -> None:
         """Require the saver to hold every action a node has: else the node is locked for them.
 
-        The rows are every action the node has now (`NodeFileAccessLock`), judged as one
-        whole, each allowed action as giving it to a machine is judged (the class
-        docstring).
+        `accesses` are what each machine of the node has now (`NodeFileAccessLock`),
+        judged as one whole, each allowed action as giving it to a machine is judged (the
+        class docstring).
 
         Args:
-            told_rows: Reads what the saver may be told the node has, when that is less
-                than `rows` (an agent or task node's surfaces they are not shown), each a
-                part of what `rows` give (`reached_in`); read only once the saver is
-                refused. None: all of `rows`. Only refused actions these rows give are
-                told; the others only as existing (`has_hidden_denied_entities`).
+            told: Reads what the saver may be told the machines have, when that is less
+                than `accesses` (an agent or task node's surfaces they are not shown), each
+                a part of one of them; read only once the saver is refused. None: all of
+                `accesses`. Only refused actions these give are told; the others only as
+                existing (`has_hidden_denied_entities`).
 
         Raises:
             NodeLockedError: The saver lacks what an allowed action needs. The body is
                 every ceiling refusal's; the message names only files the saver can view.
         """
-        self._assert_holds_every_allowed(
-            rows,
+        self._assert_holds(
+            _granted_of_each(accesses),
             partial(
                 _refused_actions_error,
                 NodeLockedError,
                 RefusedFileActionOpening.HAD_BY_THE_LOCKED_NODE,
             ),
-            told_rows=told_rows,
+            told=None if told is None else lambda: _granted_of_each(told()),
         )
 
     def shown_surfaces(self) -> QuerySet | None:
         """The shared surfaces whose content the saver is shown (`surfaces_shown_to`)."""
         return surfaces_shown_to(self._resolver)
 
-    def _assert_holds_every_allowed(
+    def _assert_holds(
         self,
-        rows: Iterable[FileAccessRow],
+        granted: Mapping[str, _Granted],
         refused: _RefusalBuilder,
         *,
-        told_rows: _ToldRows | None = None,
+        told: Callable[[], Mapping[str, _Granted]] | None = None,
     ) -> None:
-        """Raise what `refused` builds when the saver lacks what an action the rows allow needs.
+        """Raise what `refused` builds when the saver lacks what a flag of `granted` needs.
 
-        `refused` gets the ceiling's refusal and, by path, what the rows allow there and
-        what the saver lacks, for each path the saver can view.
+        `refused` gets the ceiling's refusal and, by path, what is granted there and what
+        the saver lacks, for each path the saver can view.
 
         Args:
-            told_rows: Reads the rows the refusal may tell of, each a part of what `rows`
-                give (`reached_in`), once the saver is refused; None: all of `rows`. An action they allow is told when
-                the saver lacks what it needs. A refused action of `rows` that no told
-                refused action reaches (on its path or on a folder around it) is told
-                only as existing.
+            told: Reads the part of `granted` the refusal may tell of, once the saver is
+                refused; None: all of it. A flag of it is told when the saver lacks what
+                it needs. A refused flag of `granted` that no told refused flag reaches
+                (on its path or on a folder around it) is told only as existing.
         """
-        granted = _granted_by_path(rows)
         shortfalls = self._shortfalls(granted)
         if not shortfalls:
             return
         untold = False
-        if told_rows is not None:
+        if told is not None:
             refused_by_flag = _paths_by_flag_of(granted, shortfalls)
-            granted = _granted_by_path(told_rows())
+            granted = told()
             shortfalls = self._shortfalls(granted)
             told_by_flag = _paths_by_flag_of(granted, shortfalls)
             untold = any(
@@ -473,19 +507,22 @@ class MachineFileAccessCeiling:
         }
 
     def keys_refused[Key: Hashable](
-        self, rows_by_key: Mapping[Key, Iterable[FileAccessRow]]
+        self, access_by_key: Mapping[Key, Iterable[ResolvedAccess]]
     ) -> set[Key]:
-        """Return the keys whose rows allow a flag the saver may not hand out.
+        """Return the keys whose machines are allowed a flag the saver may not hand out.
 
-        As `refusal` judges each key's rows without a before, but in the ceiling's queries once
-        for every key, and without the refusal's wording: for a page telling which of its
-        items are locked. Whether a flag is held on a path depends on that flag alone, so
-        judging every key's flags together answers each key as judging it alone would.
+        Each key maps to what each of its machines has. Judged as `assert_may_change_node`
+        judges it, but in the ceiling's queries once for every key, and without the
+        refusal's wording: for a page telling which of its items are locked. Whether a
+        flag is held on a path depends on that flag alone, so judging every key's flags
+        together answers each key as judging it alone would.
 
         The node lock (`NodeFileAccessLock.is_locked`) answers with it: a key it leaves
         out is a node the saver may change.
         """
-        granted_by_key = {key: _newly_granted([], list(rows)) for key, rows in rows_by_key.items()}
+        granted_by_key = {
+            key: _granted_of_each(accesses) for key, accesses in access_by_key.items()
+        }
         every_granted: dict[str, _Granted] = {}
         for granted_by_path in granted_by_key.values():
             _merge_into(every_granted, granted_by_path)
@@ -620,38 +657,6 @@ def _needed_on_a_folder(flag: _FileAccessFlag) -> int:
     return int(flag.permission) | int(flag.permission_on_folder)
 
 
-def _flow_file_changes(
-    before: Sequence[FileAccessRow], after: Sequence[FileAccessRow]
-) -> dict[str, tuple[str, dict[str, RefusedFileActionOpening]]]:
-    """The actions that differ between two states of a flow's Flow files.
-
-    Returns:
-        By path, in path order: the item type, and the change of each differing flag by
-        flag name. A row that is gone changes each flag it allowed; one without an
-        allowed flag changes nothing by coming or going.
-    """
-    allowed_before = _granted_by_path(before)
-    allowed_after = _granted_by_path(after)
-    paths_after = {path for path, *_ in after}
-    changes = {}
-    for path in sorted(allowed_before.keys() | allowed_after.keys()):
-        was, now = allowed_before.get(path), allowed_after.get(path)
-        flags_before = was.flags if was else frozenset()
-        flags_after = now.flags if now else frozenset()
-        taken = (
-            RefusedFileActionOpening.UNTICKED
-            if path in paths_after
-            else RefusedFileActionOpening.ROW_REMOVED
-        )
-        changed = {
-            **dict.fromkeys(flags_after - flags_before, RefusedFileActionOpening.TICKED),
-            **dict.fromkeys(flags_before - flags_after, taken),
-        }
-        if changed:
-            changes[path] = ((was or now).item_type, changed)
-    return changes
-
-
 def _refused_file_actions(
     path: str,
     item_type: str,
@@ -703,103 +708,76 @@ def _refused_actions_error(
 
 
 def _refused_picks(
-    refusal: MachineFileAccessDeniedError, viewable: Mapping[str, tuple[_Granted, _Shortfall]]
+    picks: Mapping[str, str],
+    refusal: MachineFileAccessDeniedError,
+    viewable: Mapping[str, tuple[_Granted, _Shortfall]],
 ) -> FlowFilePickDeniedError:
-    """A `_RefusalBuilder` telling each refused pick with the actions the saver lacks of its row."""
+    """A `_RefusalBuilder` telling each refused pick with the actions the saver lacks at or under it.
+
+    Args:
+        picks: The item type of each new pick, by entry path. A refused path is told on
+            the nearest pick at or above it.
+    """
+    lacking_by_pick: dict[tuple[str, str], set[str]] = {}
+    for path, (granted, shortfall) in viewable.items():
+        pick = max((pick for pick in picks if _covered(path, {pick})), key=len, default=None)
+        told_as = (path, granted.item_type) if pick is None else (pick, picks[pick])
+        lacking_by_pick.setdefault(told_as, set()).update(shortfall.flags)
     return FlowFilePickDeniedError(
         refusal=refusal,
         picks=[
             RefusedFlowFilePick(
                 path=path,
-                item_type=granted.item_type,
+                item_type=item_type,
                 action_names=tuple(
-                    flag.action_name
-                    for flag in FILE_ACCESS_FLAGS
-                    if flag.field_name in shortfall.flags
+                    flag.action_name for flag in FILE_ACCESS_FLAGS if flag.field_name in flags
                 ),
             )
-            for path, (granted, shortfall) in viewable.items()
+            for (path, item_type), flags in lacking_by_pick.items()
         ],
     )
 
 
 def _judged_change(
-    before: Sequence[FileAccessRow], after: Sequence[FileAccessRow], *, code_runs_anew: bool
-) -> tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]:
-    """A machine's change as the ceiling judges it: no before when code newly runs with its rows.
+    before: ResolvedAccess, after: ResolvedAccess, *, code_runs_anew: bool
+) -> tuple[ResolvedAccess, ResolvedAccess]:
+    """A machine's change as the ceiling judges it: nothing before when code newly runs with its access.
 
-    Code runs anew with the rows when it changes under them, and when a tool using
-    storage is newly allowed on the machine: either may read every row, so every allowed
-    flag of `after` needs the saver's action (spec 8.2).
+    Code runs anew with the access when it changes under it, and when a tool using
+    storage is newly allowed on the machine: either may read everything, so every
+    allowed flag of `after` needs the saver's action (spec 8.2).
     """
-    return ((), after) if code_runs_anew else (before, after)
+    return ({}, after) if code_runs_anew else (before, after)
 
 
-def _newly_granted(
-    before: Sequence[FileAccessRow],
-    after: Sequence[FileAccessRow],
-    *,
-    meets_unseen_allows: bool = False,
+def _granted_of(access: ResolvedAccess) -> dict[str, _Granted]:
+    """The flags `access` allows, by path; List on a file gives nothing and is left out."""
+    granted = {}
+    for path, item in access.items():
+        flags = frozenset(
+            flag.field_name
+            for flag in FILE_ACCESS_FLAGS
+            if item.values[flag.storage_action] == StorageAccess.ALLOW
+            and (item.item_type == _FOLDER or flag.storage_action != StorageAction.LIST)
+        )
+        if flags:
+            granted[path] = _Granted(item.item_type, flags)
+    return granted
+
+
+def _granted_of_given_up(
+    lists: Iterable[tuple[ResolvedAccess, ResolvedAccess]],
 ) -> dict[str, _Granted]:
-    """The flags `after` makes reachable that `before` did not, by the path to check them on.
+    """The flags each list's given-up denies held back, by path (`given_up_denies`)."""
+    return _granted_of_each(given_up_denies(before, after) for before, after in lists)
 
-    The one owner of "what does this change give a machine". Rows are read as a
-    credential reads them: a folder row covers its contents, and a deny wins over an
-    allow. So per flag:
 
-    - an allow on a path no allow of `before` covered is new on that path;
-    - an allow on a path a deny of `before` covered is new there, unless a deny of
-      `after` still covers it;
-    - otherwise each deny of `before` inside the allowed path that `after` no longer
-      covers with a deny frees that inner path: new there (spec 8.2, taking a deny
-      away counts as allowing what it denied).
-
-    Denies of `after` are read only against `before`'s denies, never to hide an allow of
-    `after`: rows merged from several machines (a python tool's) are never under-checked.
-    With no `before`, every allowed flag is new.
-
-    With `meets_unseen_allows` (a shared surface, whose machines combine it with lists
-    this change does not see), every deny of `before` that no deny of `after` still
-    covers is new on its path, whether or not these rows allow around it: the allow it
-    held back may come from another list. Fails closed.
-
-    Paths are compared as the credential writes them (`_entry_path`); the result is
-    keyed by the rows' own paths.
-    """
-    # NOTE: pairwise scan of paths per flag, fine for lists of tens of rows; index by
-    # prefix if lists grow to thousands.
-    stored_paths = {
-        _entry_path(path, item_type): (path, item_type) for path, item_type, *_ in (*before, *after)
-    }
-    before_allowed, before_denied = _paths_by_flag(before)
-    after_allowed, after_denied = _paths_by_flag(after)
-    new_flags: dict[str, set[str]] = {}
-    for flag in FILE_ACCESS_FLAGS:
-        name = flag.field_name
-        denied_before = before_denied.get(name, set())
-        denied_after = after_denied.get(name, set())
-        for path in after_allowed.get(name, set()):
-            if not _covered(path, before_allowed.get(name, set())):
-                new_flags.setdefault(path, set()).add(name)
-            elif _covered(path, denied_before):
-                if not _covered(path, denied_after):
-                    new_flags.setdefault(path, set()).add(name)
-            else:
-                for freed in denied_before:
-                    if (
-                        freed != path
-                        and _covered(freed, {path})
-                        and not _covered(freed, denied_after)
-                    ):
-                        new_flags.setdefault(freed, set()).add(name)
-        if meets_unseen_allows:
-            for freed in denied_before:
-                if not _covered(freed, denied_after):
-                    new_flags.setdefault(freed, set()).add(name)
-    return {
-        stored_paths[path][0]: _Granted(stored_paths[path][1], frozenset(flags))
-        for path, flags in new_flags.items()
-    }
+def _granted_of_each(accesses: Iterable[ResolvedAccess]) -> dict[str, _Granted]:
+    """The flags any of these machines' results allows, by path (`_granted_of`)."""
+    granted: dict[str, _Granted] = {}
+    for access in accesses:
+        _merge_into(granted, _granted_of(access))
+    return granted
 
 
 def _paths_by_flag(
@@ -816,39 +794,6 @@ def _paths_by_flag(
             elif value == StorageAccess.DENY:
                 denied.setdefault(flag.field_name, set()).add(path)
     return allowed, denied
-
-
-def reached_in(
-    told_rows: Iterable[FileAccessRow], rows: Sequence[FileAccessRow]
-) -> list[FileAccessRow]:
-    """`told_rows` with each allowed flag left unset where `rows` do not reach it.
-
-    A flag is reached on a path when a row of `rows` on it or around it allows it and none
-    denies it, as a credential reads them. For the rows a refusal tells of
-    (`assert_may_change_node`): what they allow but the machine's whole rows take away is
-    not the machine's, and is never told.
-    """
-    allowed, denied = _paths_by_flag(rows)
-    reached = []
-    for path, item_type, *values in told_rows:
-        entry_path = _entry_path(path, item_type)
-        reached.append(
-            (
-                path,
-                item_type,
-                *(
-                    value
-                    if value != StorageAccess.ALLOW
-                    or (
-                        _covered(entry_path, allowed.get(flag.field_name, set()))
-                        and not _covered(entry_path, denied.get(flag.field_name, set()))
-                    )
-                    else StorageAccess.UNSET
-                    for flag, value in zip(FILE_ACCESS_FLAGS, values, strict=True)
-                ),
-            )
-        )
-    return reached
 
 
 def _paths_by_flag_of(

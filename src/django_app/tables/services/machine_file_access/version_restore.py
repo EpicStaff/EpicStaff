@@ -23,6 +23,7 @@ from tables.services.machine_file_access.node_lock import (
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _storage_tools_by_node,
+    _storage_tools_by_surface,
     _surface_rows,
 )
 from tables.services.machine_file_access.stored_rows import StoredSurfaceRowsOfNodes
@@ -46,17 +47,17 @@ class VersionFileAccessRestore:
     """The file access a version brings back into its flow, judged as a save of the flow by the restorer.
 
     With the flow bulk save's machinery, in its order, under the flow's save lock: first
-    the Flow files (`FlowFileSave`): ticking or unticking a cell and removing a row need the
-    restorer's action, and a row whose file they cannot view stays as it is now, whatever
-    the version holds. Then each node the version brings back, against the node of the
+    the Flow files (`FlowFileSave`): what they newly allow, by a tick or by a removed row
+    that closed its item, needs the restorer's action, and a row whose file they cannot
+    view stays as it is now, whatever the version holds. Then each node the version brings back, against the node of the
     flow with the same model and uuid (a restore keeps uuids), or none:
 
-    - a pick it adds needs every action the node gets from the row (`FlowFilePickSave`);
-      a pick of a file the restorer cannot view stays as it is now;
+    - a pick it adds needs every action the node newly gets through it, at and under the
+      row (`FlowFilePickSave`); a pick of a file the restorer cannot view stays as it is now;
     - a task or agent node's own surface gets the version's rows of files the restorer
       can view and keeps its rows of files they cannot view as they are now, as a save of
       it does (`SurfaceStorageItemListSerializer`); when that, its surfaces or its storage
-      tools change, the restorer must hold every action it gets in the flow afterwards
+      tools change, the restorer must hold every action it newly gets in the flow
       (`_assert_node_surfaces_may_change`, the save's own check);
     - a node locked for the restorer (`NodeFileAccessLock`) may come back only as it is
       now, but for its position and connections.
@@ -94,7 +95,7 @@ class VersionFileAccessRestore:
             FlowFilesChangeDeniedError: The restorer lacks an action a changed row needs.
             FlowFilePickDeniedError: The restorer lacks an action a new pick gives.
             NodeSurfacesDeniedError: The restorer lacks an action a task or agent node
-                whose surfaces change gets in the flow.
+                whose surfaces change newly gets in the flow.
             NodeLockedError: The restore is refused a grant on a node locked for the restorer.
             MachineFileAccessTooLargeError: A slot's picks, or a node's own surface, do not
                 fit one credential.
@@ -242,5 +243,6 @@ class VersionFileAccessRestore:
                 storage_tools=frozenset(version_node.inline_tool_ids),
             ),
             rows_by_surface=_surface_rows,
-            flow_rows=lambda: self._flow_files.rows,
+            tools_by_surface=_storage_tools_by_surface,
+            flow_access=lambda: self._flow_files.access,
         )

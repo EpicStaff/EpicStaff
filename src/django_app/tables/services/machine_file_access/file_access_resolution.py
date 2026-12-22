@@ -11,6 +11,9 @@ Only an allowed action gives anything; "unset" and "deny" both leave an action c
   files both allow it (`intersect`).
 - A code node: the flow's result, kept only at or under the rows it picks; a view-only
   slot keeps View only (`narrow_to_picks`). A pick never opens what the flow closes.
+- A change: what a result after it allows that the result before did not
+  (`newly_allowed`), and what one surface's result before denies that its result after
+  no longer does (`given_up_denies`): the parts of a change the delegation ceiling judges.
 
 A resolved result keeps each value as allow, deny or unset, and whether it came from the
 item's own row, so editors can tell "closed by its own row" from "no row". Rows of binned
@@ -90,6 +93,29 @@ def resolve_list(
 def merge_surfaces(lists: Sequence[ResolvedAccess]) -> ResolvedAccess:
     """Merge the resolved surfaces of one agent: any deny closes, else any allow gives, else nothing."""
     return _combine(lists, _strongest)
+
+
+def resolve_surfaces(row_sets: Iterable[Iterable[FileAccessRow]]) -> ResolvedAccess:
+    """Resolve the live rows of each surface of one agent alone, then merge them (`merge_surfaces`)."""
+    return merge_surfaces([resolve_list(rows) for rows in row_sets])
+
+
+def newly_allowed(before: ResolvedAccess, after: ResolvedAccess) -> ResolvedAccess:
+    """Return what `after` allows that `before` did not: allow there, unset everywhere else.
+
+    Both results are read on the union of their paths, so a row removed from a list, or
+    one added under a folder with the values it inherits, is judged by what it changes.
+    """
+    return _combine([before, after], _allowed_anew)
+
+
+def given_up_denies(before: ResolvedAccess, after: ResolvedAccess) -> ResolvedAccess:
+    """Return what `before` denies and `after` no longer does: allow there, unset everywhere else.
+
+    A deny holds back an allow another surface of the agent may give, so giving it up is
+    judged as allowing what it held back, whatever the other surfaces allow.
+    """
+    return _combine([before, after], _freed)
 
 
 def intersect(surfaces: ResolvedAccess, flow: ResolvedAccess) -> ResolvedAccess:
@@ -200,6 +226,18 @@ def _all_allow(values: list[RowValue]) -> RowValue:
         return StorageAccess.ALLOW
     # Keep a surface's deny visible to editors; either way the action stays closed.
     return StorageAccess.DENY if StorageAccess.DENY in values else StorageAccess.UNSET
+
+
+def _allowed_anew(values: list[RowValue]) -> RowValue:
+    before, after = values
+    gained = after == StorageAccess.ALLOW and before != StorageAccess.ALLOW
+    return StorageAccess.ALLOW if gained else StorageAccess.UNSET
+
+
+def _freed(values: list[RowValue]) -> RowValue:
+    before, after = values
+    freed = before == StorageAccess.DENY and after != StorageAccess.DENY
+    return StorageAccess.ALLOW if freed else StorageAccess.UNSET
 
 
 def _view_only(item: ResolvedItem) -> ResolvedItem:

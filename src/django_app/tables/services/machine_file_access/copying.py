@@ -106,11 +106,11 @@ class FlowFilesCopy:
     The one rule of a flow's copy and of a flow made from a version (also from the
     recycle bin). An action is held as giving it to a machine is judged (a folder: on the
     folder and everything inside it; Edit on a folder needs Edit and Create), every row
-    in one ceiling question. A row left with no action is not created, and the picks of
-    the new nodes follow the rows that are: a pick of a row that is not created is
-    dropped. Since every row is lowered to what the creator holds, an agent or task node
-    of the new flow gets nothing they lack, whatever its surfaces ask: its surfaces are
-    copied as they are.
+    in one ceiling question. Every row is created, also one left with no action: it
+    closes its item to the folder row above it, and lowering an action only ever closes
+    more. The picks of the new nodes follow the rows. Since every row is lowered to what
+    the creator holds, an agent or task node of the new flow gets nothing they lack,
+    whatever its surfaces ask: its surfaces are copied as they are.
 
     What was dropped is in `dropped`, for the response's warnings: one entry per file or
     folder the creator can view, and one entry for all those they cannot view, which
@@ -166,7 +166,6 @@ class FlowFilesCopy:
         created = GraphStorageFilePermission.objects.bulk_create(
             GraphStorageFilePermission(graph=into, storage_file_id=file_id, permissions=permissions)
             for file_id, permissions in kept.items()
-            if permissions
         )
         self._row_ids_by_file_id = {row.storage_file_id: row.pk for row in created}
 

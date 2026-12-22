@@ -1,15 +1,15 @@
 """The file access rows an agent's realtime chat gets from its default and owned surfaces.
 
-Setting an agent's default surfaces, or handing a surface to a new owner agent, counts
-as adding the rows that then reach the chat (spec 8.2), and as adding every row of the
-chat when it newly allows a tool using storage there; taking a surface from its owner
-counts as taking its denies away. A surface that newly reaches the chat is also judged
-on its own: its rows need the saver's actions even where another surface of the chat
-already allows them. Which surfaces reach it is the realtime service's rule
-(`_surfaces_reaching_realtime`); before and after are both read through it, so a change
-of place is judged as the chat sees it. A recycle-bin restore of a surface or an agent is
-judged here too: what it gives back to realtime chats and to the task and agent nodes,
-live or in the bin, that list a restored surface.
+Setting an agent's default surfaces, or handing a surface to a new owner agent, is
+judged by what the surfaces then reaching the chat newly allow it, merged (spec 8.2),
+and as giving it everything when it newly allows a tool using storage there; taking a
+surface from its owner counts as giving up its denies. A surface that newly reaches the
+chat is also judged on its own: what it allows needs the saver's actions even where
+another surface of the chat already allows it. Which surfaces reach it is the realtime
+service's rule (`_surfaces_reaching_realtime`); before and after are both read through
+it, so a change of place is judged as the chat sees it. A recycle-bin restore of a
+surface or an agent is judged here too: what it gives back to realtime chats and to the
+task and agent nodes, live or in the bin, that list a restored surface.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -26,10 +26,15 @@ from tables.services.machine_file_access.ceiling import (
     _judged_change,
 )
 from tables.services.machine_file_access.compiler import FileAccessRow
+from tables.services.machine_file_access.file_access_resolution import (
+    ResolvedAccess,
+    resolve_surfaces,
+)
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
     _ROW_COLUMNS,
     _attached_anew,
+    _detached,
     _rows_in,
     _storage_tools_by_node,
     _storage_tools_by_surface,
@@ -43,11 +48,12 @@ def _assert_agent_default_surfaces_may_be_set(
 ) -> None:
     """Check setting an agent's default surfaces against the rows they give its realtime chat.
 
-    The rows of the surfaces reaching the chat are compared as one set before and after:
-    only what becomes reachable needs the saver's actions (`_newly_granted`: a new allow,
-    or a deny taken away from under an allow), so placing a surface for flows only gives
-    nothing, and moving it to realtime is checked. Runs before anything is
-    written.
+    What the surfaces reaching the chat give it, merged, is compared before and after:
+    only what it newly allows needs the saver's actions (`newly_allowed`: a new allow, or
+    a deny taken away from under an allow), so placing a surface for flows only gives
+    nothing, and moving it to realtime is checked. A surface that stops reaching the
+    chat gives up its denies: each needs the actions it held back, whatever the chat's
+    other surfaces allow. Runs before anything is written.
 
     Args:
         agent: The stored agent, or None when the save creates it.
@@ -62,10 +68,11 @@ def _assert_agent_default_surfaces_may_be_set(
     rows_by_surface = _surface_rows({*before_ids, *after_ids})
     tools = _storage_tools_by_surface({*before_ids, *after_ids})
     ceiling._assert_may_change(
-        before=_rows_in(rows_by_surface, before_ids),
-        after=_rows_in(rows_by_surface, after_ids),
+        before=resolve_surfaces(_rows_in(rows_by_surface, before_ids)),
+        after=resolve_surfaces(_rows_in(rows_by_surface, after_ids)),
         code_runs_anew=bool(_tools_in(tools, after_ids) - _tools_in(tools, before_ids)),
         lists=_attached_anew(rows_by_surface, before_ids, after_ids),
+        lists_giving_up_denies=_detached(rows_by_surface, before_ids, after_ids),
     )
 
 
@@ -95,13 +102,14 @@ def _assert_new_owner_may_get(
     rows_after = {**stored_rows, surface_id: rows}
     tools = _storage_tools_by_surface(stored_ids)
     ceiling._assert_may_change(
-        before=_rows_in(stored_rows, before_ids),
-        after=_rows_in(rows_after, after_ids),
+        before=resolve_surfaces(_rows_in(stored_rows, before_ids)),
+        after=resolve_surfaces(_rows_in(rows_after, after_ids)),
         code_runs_anew=bool(
             _tools_in({**tools, surface_id: storage_tools}, after_ids)
             - _tools_in(tools, before_ids)
         ),
         lists=_attached_anew(rows_after, before_ids, after_ids),
+        lists_giving_up_denies=_detached(stored_rows, before_ids, after_ids),
     )
 
 
@@ -110,8 +118,8 @@ def _assert_old_owner_may_lose(
 ) -> None:
     """Check taking a stored surface from `owner`: its rows, denies included, leave the owner's chat.
 
-    Judged as binning it is: a deny it takes away frees what it held back, even when the
-    allow comes from another surface reaching the chat (`meets_unseen_allows`).
+    Judged as binning it is: a deny it takes away frees what it held back, whether or
+    not another surface reaching the chat allows it (`given_up_denies`).
 
     Raises:
         MachineFileAccessDeniedError: The saver lacks an action a deny of the surface holds back.
@@ -120,12 +128,12 @@ def _assert_old_owner_may_lose(
     before_ids = _reaching(default_rows, owned_ids)
     after_ids = _reaching(default_rows, [pk for pk in owned_ids if pk != surface_id])
     rows_by_surface = _surface_rows(before_ids)
-    refusal = ceiling._refusal_of_each(
-        [(_rows_in(rows_by_surface, before_ids), _rows_in(rows_by_surface, after_ids))],
-        meets_unseen_allows=True,
+    ceiling._assert_may_change(
+        before=resolve_surfaces(_rows_in(rows_by_surface, before_ids)),
+        after=resolve_surfaces(_rows_in(rows_by_surface, after_ids)),
+        code_runs_anew=False,
+        lists_giving_up_denies=_detached(rows_by_surface, before_ids, after_ids),
     )
-    if refusal is not None:
-        raise refusal
 
 
 def _assert_restore_may_give_back_file_access(user, org_id: int, root: Model) -> None:
@@ -202,7 +210,7 @@ def _restore_changes(
     restored: _SurfaceContent,
     own_rows: Sequence[FileAccessRow] = (),
     own_storage_tools: AbstractSet[int] = frozenset(),
-) -> list[tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]]:
+) -> list[tuple[ResolvedAccess, ResolvedAccess]]:
     """One machine's changes a restore makes, judged as a save giving it the restored surfaces.
 
     Its rows now are its own and those `live` surfaces among `surface_ids_before` give;
@@ -215,8 +223,8 @@ def _restore_changes(
     tools_after = {**live.storage_tools, **restored.storage_tools}
     return [
         _judged_change(
-            [*_rows_in(live.rows, surface_ids_before), *own_rows],
-            [*_rows_in(rows_after, surface_ids_after), *own_rows],
+            resolve_surfaces([*_rows_in(live.rows, surface_ids_before), own_rows]),
+            resolve_surfaces([*_rows_in(rows_after, surface_ids_after), own_rows]),
             code_runs_anew=bool(
                 (own_storage_tools | _tools_in(tools_after, surface_ids_after))
                 - (own_storage_tools | _tools_in(live.storage_tools, surface_ids_before))
@@ -228,7 +236,7 @@ def _restore_changes(
 
 def _node_changes_of_restore(
     surface_ids: Iterable[int], restored: _SurfaceContent
-) -> list[tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]]:
+) -> list[tuple[ResolvedAccess, ResolvedAccess]]:
     """The changes of each task or agent node listing one of these binned surfaces.
 
     Nodes in the recycle bin count, with their binned own-surface rows and tools, as
@@ -274,7 +282,7 @@ def _node_changes_of_restore(
 
 def _realtime_changes_of_restore(
     agent: Model, in_batch_or_live: Q, restored: _SurfaceContent
-) -> list[tuple[Sequence[FileAccessRow], Sequence[FileAccessRow]]]:
+) -> list[tuple[ResolvedAccess, ResolvedAccess]]:
     """The changes the restore makes to `agent`'s chat. Four queries."""
     default_rows = list(
         AgentDefaultSurface.all_objects.filter(
