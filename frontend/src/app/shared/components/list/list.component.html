@@ -1,4 +1,7 @@
-<div class="list__wrapper">
+<div
+    class="list__wrapper"
+    [class.list__wrapper--no-gutter]="!scrollbarGutterStable()"
+>
     @if (items().length) {
         <ol
             class="list__content"
