@@ -2,7 +2,7 @@ from collections import defaultdict
 
 from django.core.management.base import BaseCommand
 from django.db import models, transaction
-from tables.management.commands.upload_tools import upload_tools
+from tools.management.commands.upload_tools import upload_tools
 
 from ai_models.domain.specs import ModelKind, ProviderSpec
 from ai_models.models import (

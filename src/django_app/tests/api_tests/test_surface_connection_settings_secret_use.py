@@ -9,11 +9,12 @@ from agents.models import Surface
 from agents.services.inline_surface_service import InlineSurfaceService
 from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import Graph, TaskNode
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tables.services.secrets.exceptions import SecretUseDeniedError
 from tables.services.secrets.secret_use_checks import check_task_node_write
 from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool
 
 SURFACES_URL = "/api/surfaces/"
 SURFACES_CRUD = Permission.CREATE | Permission.READ | Permission.UPDATE | Permission.DELETE

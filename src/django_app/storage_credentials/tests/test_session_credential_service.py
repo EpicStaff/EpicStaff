@@ -13,7 +13,7 @@ from django.conf import settings
 from rbac.models import Organization
 from src.shared.models.graph_nodes import EndNodeData, GraphData, PythonNodeData
 from src.shared.models.sessions import SessionData
-from src.shared.models.storage_scope import StorageAction
+from src.shared.models.storage_scope import StorageAction, StorageGrant
 from src.shared.models.tools import PythonCodeData
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
@@ -66,7 +66,9 @@ def gateway():
         yield instances
 
 
-def _storage_node(name: str, paths: list[str], org_prefix: str = "org_123") -> PythonNodeData:
+def _storage_node(
+    name: str, paths: list[str], org_prefix: str = "org_123", grant: StorageGrant | None = None
+) -> PythonNodeData:
     return PythonNodeData(
         node_name=name,
         python_code=PythonCodeData(
@@ -77,9 +79,15 @@ def _storage_node(name: str, paths: list[str], org_prefix: str = "org_123") -> P
             use_storage=True,
             storage_allowed_paths=paths,
             storage_org_prefix=org_prefix,
+            storage_grant=grant,
         ),
         input_map={},
     )
+
+
+def _granted_node() -> PythonNodeData:
+    """A node with its own storage grant: the session does not start without its account."""
+    return _storage_node("node", ["test_path/"], grant=StorageGrant(read=True))
 
 
 def _session_data(session_id: int, nodes: list[PythonNodeData]) -> SessionData:
@@ -169,7 +177,7 @@ def test_a_failed_db_write_is_reported_without_the_db_error_or_the_key(session, 
     ):
         with pytest.raises(TemporaryCredentialIssueError) as exc_info:
             session_credential_service.issue_for_session(
-                session_data=_session_data(session.id, [_storage_node("node", ["test_path/"])]),
+                session_data=_session_data(session.id, [_granted_node()]),
                 session_orm=session,
                 org=org,
             )
@@ -283,7 +291,7 @@ def test_an_org_without_its_storage_credential_gets_the_missing_credential_error
 
     with pytest.raises(OrgStorageCredentialMissingError):
         session_credential_service.issue_for_session(
-            session_data=_session_data(session.id, [_storage_node("node", ["test_path/"])]),
+            session_data=_session_data(session.id, [_granted_node()]),
             session_orm=session,
             org=org,
         )
@@ -297,7 +305,7 @@ def test_an_unreadable_storage_credential_is_a_temporary_issue(session, gateway,
 
     with pytest.raises(TemporaryCredentialIssueError):
         session_credential_service.issue_for_session(
-            session_data=_session_data(session.id, [_storage_node("node", ["test_path/"])]),
+            session_data=_session_data(session.id, [_granted_node()]),
             session_orm=session,
             org=org,
         )

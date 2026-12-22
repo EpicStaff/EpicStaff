@@ -1,5 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
-import { OverlayContainer, OverlayModule } from '@angular/cdk/overlay';
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import {
@@ -16,7 +15,12 @@ import { ControlValueAccessor, NG_VALUE_ACCESSOR, ReactiveFormsModule } from '@a
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
-import { AppSvgIconComponent, ConfirmationDialogService, UnsavedChangesDialogService } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    ConfirmationDialogService,
+    SidebarSlideComponent,
+    UnsavedChangesDialogService,
+} from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
 import { ActionCode, DefaultConfigOption, LlmConfigSelection, ResourceCode, USE_DEFAULT_CONFIG } from '@shared/models';
 import { of, Subject } from 'rxjs';
@@ -27,16 +31,19 @@ import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { CreateAgentTourActions } from '../../../create-agent-tour/create-agent-tour-actions.service';
-import { StorageTreeFacade } from '../../../files/services/storage-tree-facade.service';
 import { AgentDefinition } from '../../models/agent-definition.model';
 import { Surface } from '../../models/surface.model';
-import { AgentGroupsStorageService } from '../../services/agent-groups-storage.service';
+import { AgentLabelsApiService, SurfaceLabelsApiService } from '../../services/agent-labels-api.service';
 import { AgentsPageStore } from '../../services/agents-page-store.service';
+import { ExplorerToolActionsService } from '../../services/explorer-tool-actions.service';
+import { ExplorerToolsStore } from '../../services/explorer-tools-store.service';
 import { SurfaceCatalogsStore } from '../../services/surface-catalogs-store.service';
 import { SurfacesApiService } from '../../services/surfaces-api.service';
 import { AgentDefinitionsPageComponent } from './agent-definitions-page.component';
 import { AgentDetailComponent } from './components/agent-detail/agent-detail.component';
 import { DetailHeaderComponent } from './components/detail-header/detail-header.component';
+import { ExplorerMenuSubject } from './components/explorer/explorer-context-menu/explorer-menu.model';
+import { LABELS_MENU_ACTION } from './components/explorer/explorer-menu.util';
 
 const AGENT: AgentDefinition = {
     id: 3,
@@ -51,7 +58,7 @@ const AGENT: AgentDefinition = {
     agent_definition_realtime_config_id: null,
     has_realtime_definition: false,
     default_surfaces: [],
-    group: null,
+    labels: [],
     metadata: {},
     max_iter: 20,
     max_rpm: 10,
@@ -72,13 +79,13 @@ const AGENT: AgentDefinition = {
 function agentSelectedStore(): Partial<Record<keyof AgentsPageStore, unknown>> {
     return {
         load: () => undefined,
+        canReadAgents: signal(true),
         selectAgent: vi.fn(),
         updateAgent: vi.fn(() => of({ saved: true })),
         saveNewAgent: vi.fn(() => of({ saved: true })),
         loading: signal(false),
         selectedNode: signal({ kind: 'agent', id: AGENT.id }),
         showSidebar: signal(false),
-        isStorageSelected: signal(false),
         selectedAgentDoc: signal(null),
         selectedSurfaceView: signal(null),
         selectedAgent: signal(AGENT),
@@ -96,7 +103,22 @@ function agentSelectedStore(): Partial<Record<keyof AgentsPageStore, unknown>> {
         surfaceSaveError: signal(null),
         surfaceCreateErrorTick: signal(0),
         sharedSurfaceIdSet: signal(new Set<number>()),
-        groups: signal([]),
+        draftLabelIds: signal([]),
+    };
+}
+
+/** The explorer's Tools section with no tool open and none picked. */
+function toolsStub(): Partial<Record<keyof ExplorerToolsStore, unknown>> {
+    return {
+        selectedTool: signal(null),
+        draftTool: signal(null),
+        toolEditor: signal(null),
+        holdEditor: () => undefined,
+        flushEditor: () => of(true),
+        hasUnsavedEditorEdits: () => false,
+        isMultiSelected: () => false,
+        actionToolKeys: () => [],
+        labels: { openPicker: vi.fn() },
     };
 }
 
@@ -130,22 +152,18 @@ function render(
             },
             { provide: UnsavedChangesDialogService, useValue: {} },
             { provide: ConfirmationDialogService, useValue: {} },
-            // The breadcrumb group picker reads the org's groups.
-            { provide: AgentGroupsStorageService, useValue: { labelTree: signal([]), loadLabels: () => of([]) } },
             { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
         ],
     });
     // Only the editor header is under test: the explorer and editor panes stay unrendered custom elements.
     TestBed.overrideComponent(AgentDefinitionsPageComponent, {
         set: {
-            imports: [DetailHeaderComponent, AppSvgIconComponent, OverlayModule, CdkTrapFocus, HasPermissionDirective],
+            imports: [DetailHeaderComponent, AppSvgIconComponent, HasPermissionDirective, SidebarSlideComponent],
             providers: [
                 { provide: AgentsPageStore, useValue: agentSelectedStore() },
-                {
-                    provide: StorageTreeFacade,
-                    useValue: { init: () => undefined, selectedFile: signal(null), selectedItems: signal([]) },
-                },
                 { provide: SurfaceCatalogsStore, useValue: {} },
+                { provide: ExplorerToolsStore, useValue: toolsStub() },
+                { provide: ExplorerToolActionsService, useValue: {} },
             ],
             schemas: [CUSTOM_ELEMENTS_SCHEMA],
         },
@@ -154,24 +172,6 @@ function render(
     fixture.detectChanges();
     const overlay = TestBed.inject(OverlayContainer).getContainerElement();
     return { fixture, host: fixture.nativeElement as HTMLElement, overlay };
-}
-
-function moreButton(host: HTMLElement): HTMLButtonElement | null {
-    return host.querySelector<HTMLButtonElement>('.detail-header__kebab');
-}
-
-// Focused first, as a real click or Enter leaves it: the menu's focus trap hands the focus back to whatever had it
-// when the menu opened, and a test must not depend on what an earlier spec left focused.
-function openMenu(fixture: ComponentFixture<AgentDefinitionsPageComponent>): void {
-    moreButton(fixture.nativeElement)!.focus();
-    moreButton(fixture.nativeElement)!.click();
-    fixture.detectChanges();
-}
-
-function menuItemLabels(overlay: HTMLElement): string[] {
-    return Array.from(overlay.querySelectorAll('.detail-header__menu-item')).map(
-        (item) => item.textContent?.trim() ?? ''
-    );
 }
 
 /** Raises an output of the agent editor, as the editor itself would. */
@@ -217,41 +217,64 @@ describe('AgentDefinitionsPageComponent ?agentId= deep link', () => {
     });
 });
 
-describe('AgentDefinitionsPageComponent agent header menu items', () => {
-    const OWNED_SURFACE = {
-        id: 20,
-        name: 'Reader inbox',
-        group: null,
-        owner_agent: AGENT.id,
-    } as Partial<Surface> as Surface;
+// The section's pick falls back to the item open (the store's action ids).
+describe('AgentDefinitionsPageComponent "Labels…" from a section\'s ⋮', () => {
+    const PICKED_AGENTS = [3, 4];
+    const PICKED_SURFACES = [30, 31];
 
-    const allButSurfaceCreate: Grants = (resource, action) =>
-        !(resource === ResourceCode.Surfaces && action === ActionCode.Create);
-
-    it.each([
-        { user: 'who may do everything', grants: true, surfaces: [], items: ['Duplicate', 'View details', 'Delete'] },
-        { user: 'who can only read agents', grants: false, surfaces: [], items: ['View details'] },
-        {
-            user: 'who cannot create surfaces, on an agent owning one, since the copy clones it',
-            grants: allButSurfaceCreate,
-            surfaces: [OWNED_SURFACE],
-            items: ['View details', 'Delete'],
-        },
-        {
-            user: 'who can create surfaces, on an agent owning one',
-            grants: true,
-            surfaces: [OWNED_SURFACE],
-            items: ['Duplicate', 'View details', 'Delete'],
-        },
-    ])('lists $items for a user $user', ({ grants, surfaces, items }) => {
-        const { fixture, overlay } = render(grants);
+    function openLabels(node: ExplorerMenuSubject): { agentKeys: unknown; surfaceKeys: unknown } {
+        const { fixture } = render(true);
         const store = fixture.debugElement.injector.get(AgentsPageStore);
-        (store.surfaces as WritableSignal<Surface[]>).set(surfaces);
+        Object.assign(store, {
+            agentLabels: { openPicker: vi.fn() },
+            surfaceLabels: { openPicker: vi.fn() },
+            actionAgentIds: () => PICKED_AGENTS,
+            actionSurfaceIds: () => PICKED_SURFACES,
+        });
+        const trigger = document.createElement('button');
+
+        fixture.componentInstance.onExplorerTreeMenu({ node, action: LABELS_MENU_ACTION, trigger });
+
+        const keysOf = (scope: { openPicker: ReturnType<typeof vi.fn> }) => scope.openPicker.mock.calls[0]?.[0] ?? null;
+        return {
+            agentKeys: keysOf(store.agentLabels as unknown as { openPicker: ReturnType<typeof vi.fn> }),
+            surfaceKeys: keysOf(store.surfaceLabels as unknown as { openPicker: ReturnType<typeof vi.fn> }),
+        };
+    }
+
+    it.each<[string, ExplorerMenuSubject, { agentKeys: unknown; surfaceKeys: unknown }]>([
+        [
+            "the Agents section's ⋮ edits the pick",
+            { kind: 'section-header', section: 'agents' } as ExplorerMenuSubject,
+            { agentKeys: ['3', '4'], surfaceKeys: null },
+        ],
+        [
+            "the Shared Surfaces section's ⋮ edits the pick",
+            { kind: 'section-header', section: 'surfaces' } as ExplorerMenuSubject,
+            { agentKeys: null, surfaceKeys: ['30', '31'] },
+        ],
+    ])('%s', (_case, node, expected) => {
+        expect(openLabels(node)).toEqual(expected);
+    });
+});
+
+// Closed, the explorer slides out but stays mounted, out of reach (inert): reopening keeps its scroll, folders and data.
+describe('AgentDefinitionsPageComponent explorer while the sidebar is closed', () => {
+    it('keeps the same explorer, inert while closed and live once opened', () => {
+        const { fixture, host } = render(true);
+        const showSidebar = fixture.debugElement.injector.get(AgentsPageStore).showSidebar as WritableSignal<boolean>;
+        const explorerReach = () => {
+            const explorer = host.querySelector<HTMLElement>('app-explorer');
+            return [explorer, explorer?.closest('[inert]') !== null];
+        };
+        showSidebar.set(false);
+        fixture.detectChanges();
+        const [explorer, inertWhileClosed] = explorerReach();
+
+        showSidebar.set(true);
         fixture.detectChanges();
 
-        openMenu(fixture);
-
-        expect(menuItemLabels(overlay)).toEqual(items);
+        expect([inertWhileClosed, ...explorerReach()]).toEqual([true, explorer, false]);
     });
 });
 
@@ -259,7 +282,7 @@ describe('AgentDefinitionsPageComponent deleting a surface', () => {
     const SHARED_SURFACE = {
         id: 30,
         name: 'CRM access',
-        group: null,
+        labels: [],
         owner_agent: null,
         python_tools: [],
         mcp_tools: [],
@@ -366,13 +389,13 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
     const OTHER_AGENT_SURFACE = {
         id: 20,
         name: 'Invoices inbox',
-        group: null,
+        labels: [],
         owner_agent: OTHER_AGENT.id,
     } as Partial<Surface> as Surface;
     const SHARED_SURFACE = {
         id: 21,
         name: 'CRM access',
-        group: null,
+        labels: [],
         owner_agent: null,
     } as Partial<Surface> as Surface;
     /** `AGENT` as the server holds it, with an instruction to open. */
@@ -427,10 +450,8 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
                     useValue: { navigate: () => Promise.resolve(true), lastSuccessfulNavigation: () => null },
                 },
                 { provide: ConfirmationDialogService, useValue: {} },
-                {
-                    provide: AgentGroupsStorageService,
-                    useValue: { labels: signal([]), labelTree: signal([]), loadLabels: () => of([]) },
-                },
+                { provide: AgentLabelsApiService, useValue: { getLabels: () => of([]) } },
+                { provide: SurfaceLabelsApiService, useValue: { getLabels: () => of([]) } },
                 { provide: ToastService, useValue: { info: vi.fn(), success: vi.fn(), error: vi.fn() } },
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } },
                 {
@@ -450,18 +471,14 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
                     AgentDetailComponent,
                     DetailHeaderComponent,
                     AppSvgIconComponent,
-                    OverlayModule,
-                    CdkTrapFocus,
                     HasPermissionDirective,
                     MatTooltip,
                 ],
                 providers: [
                     realStore ? AgentsPageStore : { provide: AgentsPageStore, useValue: stubStore },
-                    {
-                        provide: StorageTreeFacade,
-                        useValue: { init: () => undefined, selectedFile: signal(null), selectedItems: signal([]) },
-                    },
                     { provide: SurfaceCatalogsStore, useValue: {} },
+                    { provide: ExplorerToolsStore, useValue: toolsStub() },
+                    { provide: ExplorerToolActionsService, useValue: {} },
                 ],
                 schemas: [CUSTOM_ELEMENTS_SCHEMA],
             },

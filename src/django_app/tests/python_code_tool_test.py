@@ -2,11 +2,10 @@
 
 import pytest
 
-from tables.models import PythonCode, PythonCodeTool, PythonCodeToolConfig
-from tables.services.copy_services.python_code_tool_copy_service import (
-    PythonCodeToolCopyService,
-)
+from tables.models import PythonCode
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.services.copy_services.python_code_tool_copy_service import PythonCodeToolCopyService
 
 
 @pytest.fixture
@@ -33,20 +32,19 @@ def test_a_created_tool_stores_its_description_without_control_characters_and_ca
 
 
 @pytest.mark.django_db
-def test_a_copy_keeps_the_storage_switch_and_cleans_a_legacy_description():
+def test_a_copy_cleans_a_legacy_description():
     tool = PythonCodeTool.objects.create(
         name="SourceTool",
         # Created past the serializer, like a row stored before descriptions were cleaned.
         description="control\x1bchars\x07here",
         variables=[],
         python_code=PythonCode.objects.create(code="def main(): pass"),
-        use_storage=True,
     )
 
     copied = PythonCodeToolCopyService().copy(tool)
 
     copied.refresh_from_db()
-    assert (copied.use_storage, copied.description) == (True, "controlcharshere")
+    assert copied.description == "controlcharshere"
 
 
 VARIABLES = [

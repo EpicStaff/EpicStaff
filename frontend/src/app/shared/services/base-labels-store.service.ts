@@ -73,7 +73,15 @@ export abstract class BaseLabelsStore implements LabelsStore, StorageService {
         return this.api.patchLabel(id, patchData).pipe(
             tap((updatedLabel) => {
                 const current = this.labelsSignal();
-                this.labelsSignal.set(current.map((l) => (l.id === id ? updatedLabel : l)));
+                const oldPath = current.find((l) => l.id === id)?.full_path ?? label.full_path;
+                const descendants = this.withDescendants(id);
+                this.labelsSignal.set(
+                    current.map((l) => {
+                        if (l.id === id) return updatedLabel;
+                        if (!descendants.has(l.id)) return l;
+                        return { ...l, full_path: updatedLabel.full_path + l.full_path.slice(oldPath.length) };
+                    })
+                );
             })
         );
     }
@@ -88,21 +96,10 @@ export abstract class BaseLabelsStore implements LabelsStore, StorageService {
     }
 
     public deleteLabel(id: number): Observable<void> {
-        const label = this.labelsSignal().find((l) => l.id === id);
-        const cascadePrefix = label ? label.full_path + '/' : null;
-
         return this.api.deleteLabel(id).pipe(
             tap(() => {
-                const current = this.labelsSignal();
-                const deletedIds = new Set<number>([id]);
-                if (cascadePrefix) {
-                    current.forEach((l) => {
-                        if (l.full_path.startsWith(cascadePrefix)) {
-                            deletedIds.add(l.id);
-                        }
-                    });
-                }
-                this.labelsSignal.set(current.filter((l) => !deletedIds.has(l.id)));
+                const deletedIds = this.withDescendants(id);
+                this.labelsSignal.update((labels) => labels.filter((l) => !deletedIds.has(l.id)));
                 const activeFilter = this.activeLabelFilterSignal();
                 if (typeof activeFilter === 'number' && deletedIds.has(activeFilter)) {
                     this.activeLabelFilterSignal.set('all');
@@ -119,5 +116,17 @@ export abstract class BaseLabelsStore implements LabelsStore, StorageService {
         this.labelsSignal.set([]);
         this.labelsLoaded.set(false);
         this.activeLabelFilterSignal.set('all');
+    }
+
+    /** The label's id and those of its child labels, at any depth. */
+    private withDescendants(id: number): Set<number> {
+        const ids = new Set<number>([id]);
+        // Iterating a Set also visits the ids added on the way.
+        for (const parentId of ids) {
+            for (const label of this.labelsSignal()) {
+                if (label.parent === parentId) ids.add(label.id);
+            }
+        }
+        return ids;
     }
 }

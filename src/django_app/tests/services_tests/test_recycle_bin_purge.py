@@ -17,8 +17,6 @@ from tables.models import (
     DocumentMetadata,
     Graph,
     PythonCode,
-    PythonCodeTool,
-    PythonCodeToolConfig,
     SourceCollection,
     StorageFile,
     TaskNode,
@@ -32,6 +30,7 @@ from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tests.rbac_cross_org_fixtures import acme, beta  # noqa: F401  -- fixtures
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 from tests.knowledge_content import stored_document_content
+from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 KNOWLEDGE_DELETE = "tables.clients.KnowledgeClient.delete"
 

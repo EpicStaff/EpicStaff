@@ -1,19 +1,20 @@
 from django.db.models import Q
 from rbac.authorship import resolve_author
+from tools.models import McpTool
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.mcp_tools import McpToolImportSerializer
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import (
-    attach_tool_labels,
+    attach_labels,
     compared_values,
     create_filters,
     ensure_unique_identifier,
     filter_by_name_or_renamed_copy,
     import_values,
 )
-from tables.models import McpTool
+from tables.models import Label
 
 # Scalar fields compared for reuse, next to the rename-aware name match. An
 # explicit allowlist, not every exported key: legacy files carry
@@ -75,7 +76,7 @@ class McpToolStrategy(EntityImportExportStrategy):
         mcp_tool = serializer.save(created_by=resolve_author(kwargs.get("user")))
 
         if import_labels and labels_data:
-            attach_tool_labels(mcp_tool, id_mapper, labels_data)
+            attach_labels(mcp_tool, id_mapper, labels_data, Label.Scope.TOOL)
 
         return mcp_tool
 

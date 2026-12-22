@@ -21,6 +21,8 @@
         <span class="header__label">{{ label() }}</span>
     </button>
     <span class="header__actions">
+        <!-- Section-specific header actions, e.g. a filter button. -->
+        <ng-content />
         @if (showAdd()) {
             <button
                 *appHasPermission="[resource(), ActionCode.Create]"
@@ -28,6 +30,7 @@
                 class="header__action"
                 aria-label="Add"
                 matTooltip="Add"
+                [attr.data-tour]="addTourAnchor()"
                 (click)="onAdd($event)"
             >
                 <app-svg-icon

@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import F
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -42,6 +43,7 @@ from storage_credentials.clients.minio_admin_client import StorageAdminGateway
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
     OrgStorageCredentialMissingError,
+    StorageCredentialError,
     TemporaryCredentialIssueError,
 )
 from storage_credentials.models import TemporaryStorageAccount
@@ -61,14 +63,17 @@ class SessionStorageCredentials:
 
     Attributes:
         default: The account for code with no storage grant of its own (an agent's python
-            tool). None when no such code needs storage.
+            tool). None when no such code needs storage, or when it could not be issued.
         by_grant: The account of each `storage_account_key` (grant and flow) used by a
             storage-using node or code slot. Several keys may share one account when they
             allow the same actions on the same files.
+        default_failure: Why the default account could not be issued, in words for the
+            user. None when it was issued or not needed.
     """
 
     default: StorageCredentials | None = None
     by_grant: dict[str, StorageCredentials] = field(default_factory=dict)
+    default_failure: str | None = None
 
 
 @dataclass(frozen=True)
@@ -115,16 +120,23 @@ class SessionCredentialService:
         persisted in TemporaryStorageAccount.
 
         Entries that end up with the same actions on the same paths share one account.
-        The accounts are minted concurrently. Nothing here reads who started the run.
+        The accounts of the grants are minted concurrently. Nothing here reads who started
+        the run.
+
+        A grant's account must be issued, or the session does not start. The default one is
+        best-effort: whether a tool touches files at all is unknown here, so when it can't
+        be issued the code without a grant runs without storage (its storage fields in
+        `session_data` are cleared) and `default_failure` says why.
 
         Returns:
             The accounts; empty when no node needs storage.
 
         Raises:
-            CredentialScopeValidationError: If the collected scope is missing,
-            malformed, or escapes the org's own prefix.
-            OrgStorageCredentialMissingError: If the org has no stored storage credential.
-            TemporaryCredentialIssueError: If minting or DB persistence fails.
+            CredentialScopeValidationError: If a grant's scope is missing, malformed, or
+            escapes the org's own prefix.
+            OrgStorageCredentialMissingError: If a grant needs an account and the org has no
+            stored storage credential.
+            TemporaryCredentialIssueError: If minting or persisting a grant's account fails.
             Failure here propagates and stops the session startup.
         """
         needs_storage, union_allowed_paths, node_declared_org_prefix = collect_storage_demand(
@@ -143,30 +155,54 @@ class SessionCredentialService:
         )
         demand = collect_storage_grant_demand(session_data)
         keys_by_request: dict[_AccountRequest, list[str]] = defaultdict(list)
-        # Every action for ungranted tool code is an accepted risk. See `_visit_tools` in
-        # storage_demand_collector.py.
-        default_request = _AccountRequest(frozenset(StorageAction), demand.ungranted_paths)
-        if demand.has_ungranted:
-            keys_by_request[default_request] = []
         for key, (grant, paths) in sorted(demand.accounts.items()):
             keys_by_request[_AccountRequest(grant.actions, paths)].append(key)
-        requests = list(keys_by_request)
-        credentials = self._mint_accounts(
-            requests=requests,
-            org_id=org.id,
-            fk_field="session",
-            fk_value=session_orm,
-            owner_label=f"session {session_orm.id}",
-            own_paths=[f"sessions/{session_orm.id}/"],
-        )
-        credentials_by_request = dict(zip(requests, credentials, strict=True))
+
+        def mint(requests: list[_AccountRequest]) -> list[StorageCredentials]:
+            return self._mint_accounts(
+                requests=requests,
+                org_id=org.id,
+                fk_field="session",
+                fk_value=session_orm,
+                owner_label=f"session {session_orm.id}",
+                own_paths=[f"sessions/{session_orm.id}/"],
+            )
+
+        credentials_by_request: dict[_AccountRequest, StorageCredentials] = {}
+        if keys_by_request:
+            requests = list(keys_by_request)
+            credentials_by_request = dict(zip(requests, mint(requests), strict=True))
+
+        default = None
+        default_failure = None
+        if demand.has_ungranted:
+            # Every action for ungranted tool code is an accepted risk. See `_visit_tools`
+            # in storage_demand_collector.py.
+            default_request = _AccountRequest(frozenset(StorageAction), demand.ungranted_paths)
+            default = credentials_by_request.get(default_request)
+            if default is None:
+                # A mint of its own, after the others: one failed mint undoes every account
+                # of its call, and the grants' accounts must outlive this one's failure.
+                try:
+                    default = mint([default_request])[0]
+                except StorageCredentialError as error:
+                    logger.warning(
+                        "Session {} starts with its agents' tools without storage: {}",
+                        session_orm.id,
+                        error,
+                    )
+                    default_failure = str(error)
+                    for code in demand.ungranted_code:
+                        code.drop_storage()
+
         return SessionStorageCredentials(
-            default=credentials_by_request[default_request] if demand.has_ungranted else None,
+            default=default,
             by_grant={
                 key: credentials_by_request[request]
                 for request, keys in keys_by_request.items()
                 for key in keys
             },
+            default_failure=default_failure,
         )
 
     def issue_for_test_run(
@@ -265,14 +301,14 @@ class SessionCredentialService:
         and is persisted with its own actions and folders.
 
         Not best-effort: any failure here -- minting or persisting -- raises
-        `TemporaryCredentialIssueError`, and the caller's own execution does not
-        proceed. A service account that did mint before a DB-write failure has no row,
-        so it is revoked at once (`_revoke_unpersisted`); if that revoke fails too, the
-        backend still ends it after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`. When one of
-        several concurrent mints fails, the ones that succeeded are revoked at once. A
-        persisted account is revoked when its run ends (`revoke_for_*`) or when its owner
-        is deleted (`revoke_access_key`, from the `pre_delete` receiver in
-        `storage_credentials.signals`).
+        `TemporaryCredentialIssueError` and leaves no account of this call; whether the
+        execution goes on without storage is the caller's decision. A service account that
+        did mint before a DB-write failure has no row, so it is revoked at once
+        (`_revoke_unpersisted`); if that revoke fails too, the backend still ends it after
+        `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`. When one of several concurrent mints fails,
+        the ones that succeeded are revoked at once. A persisted account is revoked when its
+        run ends (`revoke_for_*`) or when its owner is deleted (`revoke_access_key`, from the
+        `pre_delete` receiver in `storage_credentials.signals`).
 
         `allowed_paths` are namespaced under the prefix of the org named by
         `org_id` -- the org whose credentials do the minting -- never under a
@@ -388,8 +424,10 @@ class SessionCredentialService:
                     )
                 )
             # One INSERT: it either persists every row or none, so a failure leaves every
-            # minted account for `_revoke_unpersisted`.
-            TemporaryStorageAccount.objects.bulk_create(rows)
+            # minted account for `_revoke_unpersisted`. The savepoint keeps a failure from
+            # aborting a transaction the caller runs in and goes on with.
+            with transaction.atomic():
+                TemporaryStorageAccount.objects.bulk_create(rows)
             persisted_keys.update(row.access_key for row in rows)
             logger.info(
                 "Persisted {} temporary storage account(s) for {}", len(credentials), owner_label

@@ -30,7 +30,7 @@ type DocMode = 'preview' | 'markdown';
 export class AgentDocPreviewComponent {
     private readonly permissionService = inject(PermissionsService);
 
-    /** Built by the page, which owns the group crumb shared with the agent and surface views. */
+    /** Built by the page, like the agent and surface views' crumbs. */
     crumbs = input.required<DetailCrumb[]>();
     agent = input.required<AgentDefinition>();
     instruction = input.required<AgentInstruction>();
@@ -42,8 +42,6 @@ export class AgentDocPreviewComponent {
     readonly toggleSidebar = output<void>();
     readonly openAgent = output<number>();
     readonly openAgentInstructions = output<number>();
-    /** Picked in the group crumb: moves the agent (a group id, or null for Ungrouped). */
-    readonly groupChange = output<number | null>();
 
     readonly mode = signal<DocMode>('preview');
     readonly draft = signal<string>('');

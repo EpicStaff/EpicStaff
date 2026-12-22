@@ -32,7 +32,6 @@ class MongoDBVectorSearchTool:
         database_name: str,
         collection_name: str,
         vector_index_name: str = "vector_index",
-        text_key: str = "text",
         embedding_key: str = "embedding",
         dimensions: int = 1536,
         embedding_model: str = "text-embedding-3-large",
@@ -44,7 +43,6 @@ class MongoDBVectorSearchTool:
         self.database_name = database_name
         self.collection_name = collection_name
         self.vector_index_name = vector_index_name
-        self.text_key = text_key
         self.embedding_key = embedding_key
         self.dimensions = dimensions
         self.embedding_model = embedding_model
@@ -61,14 +59,16 @@ class MongoDBVectorSearchTool:
         self._coll = self._client[self.database_name][self.collection_name]
 
     def _embed_texts(self, texts: List[str]) -> List[List[float]]:
-        return [
-            item.embedding
-            for item in self._openai_client.embeddings.create(
-                input=texts,
-                model=self.embedding_model,
-                dimensions=self.dimensions,
-            ).data
-        ]
+        # Only the text-embedding-3 models take a vector size; older ones refuse it.
+        size = (
+            {"dimensions": self.dimensions}
+            if self.embedding_model.startswith("text-embedding-3")
+            else {}
+        )
+        response = self._openai_client.embeddings.create(
+            input=texts, model=self.embedding_model, **size
+        )
+        return [item.embedding for item in response.data]
 
     def run(self) -> str:
         from bson import json_util
@@ -101,7 +101,6 @@ def main(
     database_name: str,
     collection_name: str,
     vector_index_name: str = "vector_index",
-    text_key: str = "text",
     embedding_key: str = "embedding",
     dimensions: int = 1536,
     embedding_model: str = "text-embedding-3-large",
@@ -116,7 +115,6 @@ def main(
             database_name=database_name,
             collection_name=collection_name,
             vector_index_name=vector_index_name,
-            text_key=text_key,
             embedding_key=embedding_key,
             dimensions=dimensions,
             embedding_model=embedding_model,

@@ -7,7 +7,7 @@ import pytest
 from tests.fixtures import *  # noqa: F401,F403
 
 from rbac.models import Organization
-from tables.models import Graph, AgentNode, AgentNodeTask, TaskNode, McpTool, StorageFile, SourceCollection
+from tables.models import Graph, AgentNode, AgentNodeTask, TaskNode, StorageFile, SourceCollection
 from agents.models import (
     AgentDefinition,
     Surface,
@@ -28,6 +28,7 @@ from tables.import_export.services.export_service import ExportService
 from tables.import_export.services.import_service import ImportService
 from tables.import_export.registry import entity_registry
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from tools.models import McpTool
 
 
 @pytest.fixture
