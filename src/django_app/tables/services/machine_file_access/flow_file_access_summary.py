@@ -21,7 +21,6 @@ from tables.services.machine_file_access.file_access_resolution import (
     storage_limits,
 )
 from tables.services.machine_file_access.flow_files import (
-    FLOW_FILE_ACTIONS,
     NODE_FILE_ACCESS_SLOTS,
     FlowFilesOfRun,
     flow_file_actions,
@@ -38,11 +37,6 @@ from tables.services.machine_file_access.flow_node_file_access import (
 from tables.services.machine_file_access.node_lock import NodeFileAccessLock
 from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS
 from tables.services.machine_file_access.stored_rows import StoredSurfaceRowsOfNodes
-
-# A flow file action code, by the flag of a `FileAccessRow` it is (the two share one order).
-_ACTION_OF_FLAG: dict[str, str] = dict(
-    zip((flag.field_name for flag in FILE_ACCESS_FLAGS), FLOW_FILE_ACTIONS, strict=True)
-)
 
 
 class FlowFileAccessSummary:
@@ -157,9 +151,11 @@ class FlowFileAccessSummary:
                         )
                     },
                     "actions": flow_file_actions(permissions),
-                    "entity_actions_allowed": [
-                        action for flag, action in _ACTION_OF_FLAG.items() if flag in held_flags
-                    ],
+                    "entity_actions_allowed": action_codes(
+                        flag.storage_action
+                        for flag in FILE_ACCESS_FLAGS
+                        if flag.field_name in held_flags
+                    ),
                     "used_by": ordered_node_references(
                         node_references[key] for key in used_by[file_id]
                     ),
@@ -257,7 +253,9 @@ def _surface_file_requests(
             "reference_names": {"storage_file": path},
             "requested_actions": action_codes(requested),
             "given_actions": action_codes(requested & allowed_at_or_inside(given, path)),
-            "affected_by_hidden": differs_at_or_inside(given, shown, path, requested),
+            "affected_by_hidden": differs_at_or_inside(
+                given, shown, path, requested, allowed_only=True
+            ),
         }
         for path, requested in asked
     ]

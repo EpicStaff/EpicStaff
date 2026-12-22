@@ -190,31 +190,49 @@ def enforced(access: ResolvedAccess) -> ResolvedAccess:
     }
 
 
+def allowed_at(access: ResolvedAccess, path: str) -> frozenset[StorageAction]:
+    """The actions `access` allows on `path`, read from its own item or the nearest folder above."""
+    return _allowed(path, _values_at(access, path))
+
+
 def allowed_at_or_inside(access: ResolvedAccess, path: str) -> frozenset[StorageAction]:
     """The actions `access` allows on `path` or, for a folder, on anything inside it."""
-    return _allowed(path, _values_at(access, path)).union(
+    return allowed_at(access, path).union(
         *(allowed_actions(item) for other, item in access.items() if _covers(path, other))
     )
 
 
 def differs_at_or_inside(
-    first: ResolvedAccess, second: ResolvedAccess, path: str, actions: Iterable[StorageAction]
+    first: ResolvedAccess,
+    second: ResolvedAccess,
+    path: str,
+    actions: Iterable[StorageAction],
+    *,
+    allowed_only: bool = False,
 ) -> bool:
     """Whether two results give any of `actions` differently on `path` or, for a folder, on anything inside it.
 
     Compares a result over every row with one over the rows a reader can view: a
     difference means rows they cannot see change what they are shown.
+
+    Args:
+        allowed_only: Compare only whether each action is allowed, for a reader shown
+            what is given; else every value, deny and unset told apart.
     """
     actions = list(actions)
     paths = {
         path,
         *(other for access in (first, second) for other in access if _covers(path, other)),
     }
-    return any(
-        _values_at(first, other)[action] != _values_at(second, other)[action]
-        for other in paths
-        for action in actions
-    )
+
+    def shown_at(access: ResolvedAccess, other: str) -> list:
+        if allowed_only:
+            allowed = allowed_at(access, other)
+            return [action in allowed for action in actions]
+        values = _values_at(access, other)
+        return [values[action] for action in actions]
+
+    return any(shown_at(first, other) != shown_at(second, other) for other in paths)
 
 
 StorageLimitKind = Literal["names_visible_in_listing", "closed_inside_open"]

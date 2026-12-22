@@ -201,7 +201,7 @@ def _closed_by_a_hidden_subfolder_row(acme, viewer_role, flow):
     SurfaceStorageItem.objects.create(surface=surface, storage_file=q1, can_view=ALLOW)
     _flow_files_row(flow, folder, READ)
     _flow_files_row(flow, private, 0)
-    return surface, q1, private
+    return [surface], q1, private
 
 
 def _closed_inside_the_asked_folder(hidden):
@@ -215,9 +215,25 @@ def _closed_inside_the_asked_folder(hidden):
         SurfaceStorageItem.objects.create(surface=surface, storage_file=folder, can_view=ALLOW)
         _flow_files_row(flow, folder, READ)
         _flow_files_row(flow, salaries, 0)
-        return surface, folder, salaries if hidden else None
+        return [surface], folder, salaries if hidden else None
 
     return build
+
+
+def _a_hidden_deny_on_a_file_the_flow_already_closes(acme, viewer_role, flow):
+    # The flow gives View on "finance/" and closes "finance/x.txt" by a row the caller can
+    # view; a surface hidden from them (its owner agent they cannot view) also denies View
+    # on x.txt. A deny where nothing is allowed anyway changes nothing the agent gets.
+    folder, closed = store(acme, "finance/", "finance/x.txt")
+    shown = Surface.objects.create(org=acme, name="Finance")
+    SurfaceStorageItem.objects.create(surface=shown, storage_file=folder, can_view=ALLOW)
+    hidden = Surface.objects.create(
+        org=acme, name="Clerk files", owner_agent=AgentDefinition.objects.create(org=acme, name="Clerk")
+    )
+    SurfaceStorageItem.objects.create(surface=hidden, storage_file=closed, can_view=DENY)
+    _flow_files_row(flow, folder, READ)
+    _flow_files_row(flow, closed, 0)
+    return [shown, hidden], folder, None
 
 
 @pytest.mark.django_db
@@ -242,13 +258,20 @@ def _closed_inside_the_asked_folder(hidden):
             False,
             id="control-the-closing-row-is-viewable",
         ),
+        pytest.param(
+            _a_hidden_deny_on_a_file_the_flow_already_closes,
+            {"read"},
+            False,
+            id="hidden-deny-changes-nothing-allowed",
+        ),
     ],
 )
 def test_a_hidden_flow_files_row_is_told_as_affecting_a_request_never_as_given(
     viewer_client, viewer_role, acme, flow, build, given, affected_by_hidden
 ):
-    surface, asked, hidden = build(acme, viewer_role, flow)
-    node = _agent_node_listing(flow, surface)
+    surfaces, asked, hidden = build(acme, viewer_role, flow)
+    node = AgentNode.objects.create(graph=flow, node_name="analyst")
+    node.surface_list.set(surfaces)
 
     response = _summary(viewer_client, flow)
 
@@ -527,6 +550,66 @@ def test_a_change_only_a_hidden_surface_feels_is_told_without_names(viewer_clien
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json() == {"nodes": [], "has_hidden_changes": True}
+
+
+@pytest.mark.django_db
+def test_a_hidden_surface_repeating_a_told_gain_is_no_hidden_change(viewer_client, acme, flow):
+    # The shown surface Docs allows View on "docs/"; Clerk's surface, hidden from the caller,
+    # allows View on "docs/a.txt", a file they may view. Adding View on "docs/" to the flow
+    # opens a.txt along with the folder: the told gain on "docs/" already says so.
+    docs, inside = store(acme, "docs/", "docs/a.txt")
+    shown = Surface.objects.create(org=acme, name="Docs")
+    SurfaceStorageItem.objects.create(surface=shown, storage_file=docs, can_view=ALLOW)
+    hidden = Surface.objects.create(
+        org=acme, name="Clerk files", owner_agent=AgentDefinition.objects.create(org=acme, name="Clerk")
+    )
+    SurfaceStorageItem.objects.create(surface=hidden, storage_file=inside, can_view=ALLOW)
+    node = AgentNode.objects.create(graph=flow, node_name="analyst")
+    node.surface_list.set([shown, hidden])
+
+    response = _preview(viewer_client, flow, (docs, ["read"]))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json() == {
+        "nodes": [
+            {
+                "node_type": "agent_node",
+                "id": node.pk,
+                "node_name": "analyst",
+                "gained": [
+                    {"storage_file": docs.pk, "reference_names": {"storage_file": "docs/"}, "actions": ["read"]}
+                ],
+                "lost": [],
+            }
+        ],
+        "has_hidden_changes": False,
+    }
+
+
+@pytest.mark.django_db
+def test_a_gain_a_hidden_surface_moves_off_the_shown_folder_is_a_hidden_change(
+    viewer_client, acme, flow
+):
+    # The shown surface Docs allows View on "docs/"; Clerk's surface, hidden from the
+    # caller, denies View on "docs/" and allows it on "docs/a.txt", a file they may view.
+    # Adding View on "docs/" to the flow opens a.txt only: the caller's own view of the
+    # surfaces predicts a gain on "docs/" that does not happen.
+    docs, inside = store(acme, "docs/", "docs/a.txt")
+    shown = Surface.objects.create(org=acme, name="Docs")
+    SurfaceStorageItem.objects.create(surface=shown, storage_file=docs, can_view=ALLOW)
+    hidden = Surface.objects.create(
+        org=acme, name="Clerk files", owner_agent=AgentDefinition.objects.create(org=acme, name="Clerk")
+    )
+    SurfaceStorageItem.objects.create(surface=hidden, storage_file=docs, can_view=DENY)
+    SurfaceStorageItem.objects.create(surface=hidden, storage_file=inside, can_view=ALLOW)
+    node = AgentNode.objects.create(graph=flow, node_name="analyst")
+    node.surface_list.set([shown, hidden])
+
+    response = _preview(viewer_client, flow, (docs, ["read"]))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["has_hidden_changes"] is True
+    assert "Clerk" not in response.content.decode()
 
 
 @pytest.mark.django_db

@@ -136,11 +136,11 @@ class FlowFileSave:
         Raises:
             FlowFilesChangeDeniedError: The saver lacks one of them; nothing is written.
         """
-        rows_before, rows_after = self.access_rows(rows_data)
-        self._ceiling.assert_may_change_flow_files(before=rows_before, after=rows_after)
-
         after = self._written(rows_data)
         viewable = self._viewable(self._stored)
+        rows_before, rows_after = self._access_rows(after, viewable)
+        self._ceiling.assert_may_change_flow_files(before=rows_before, after=rows_after)
+
         before = {
             file_id: row.permissions for file_id, row in self._stored.items() if file_id in viewable
         }
@@ -181,8 +181,12 @@ class FlowFileSave:
         the saver cannot view, as stored (a save never writes those). Rows of files the
         saver cannot view are included, as the ceiling judges them and a run reads them.
         """
-        written = self._written(rows_data)
-        viewable = self._viewable(self._stored)
+        return self._access_rows(self._written(rows_data), self._viewable(self._stored))
+
+    def _access_rows(
+        self, written: Mapping[int, int], viewable: Mapping[int, tuple[str, str]]
+    ) -> tuple[list[FileAccessRow], list[FileAccessRow]]:
+        """`access_rows` of the bitmasks a save writes (`_written`) and the files the saver can view."""
         return (
             [row.access_row for row in self._stored.values()],
             [

@@ -11,6 +11,7 @@ from tables.services.machine_file_access.errors import FLOW_FILES_KEY
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     allowed_actions,
+    allowed_at,
     enforced,
     newly_allowed,
     resolve_list,
@@ -39,8 +40,10 @@ class FlowFileAccessPreview:
 
     A change is told (`gained`, `lost`) only on a file the reader can view, and only when
     the same comparison made on the surfaces they are shown and the rows they can view
-    finds it too. Any other change, of any node, sets `has_hidden_changes`, with nothing
-    named or counted. A node with nothing told is left out.
+    finds it too, on a row they see. `has_hidden_changes` is set when, for some node, the
+    two comparisons disagree on a file the reader can view (each read with inheritance),
+    or the true one changes a file they cannot view; nothing is named or counted. A node
+    with nothing told is left out.
 
     Editing time only: nothing is written. A constant number of queries, whatever the
     number of nodes and rows.
@@ -83,16 +86,22 @@ class FlowFileAccessPreview:
         nodes = []
         has_hidden_changes = False
         for node in access.nodes:
-            gained, lost = _changes(
-                access.machines(node, flow_before), access.machines(node, flow_after)
-            )
-            shown_gained, shown_lost = _changes(
-                access.machines(node, shown_before, shown=True),
-                access.machines(node, shown_after, shown=True),
-            )
-            told_gained = {change for change in gained & shown_gained if access.viewable(change[0])}
-            told_lost = {change for change in lost & shown_lost if access.viewable(change[0])}
-            has_hidden_changes |= told_gained != gained or told_lost != lost
+            told_gained: set[_PathAction] = set()
+            told_lost: set[_PathAction] = set()
+            for (gained, lost), (shown_gained, shown_lost) in zip(
+                _changes(access.machines(node, flow_before), access.machines(node, flow_after)),
+                _changes(
+                    access.machines(node, shown_before, shown=True),
+                    access.machines(node, shown_after, shown=True),
+                ),
+                strict=True,
+            ):
+                for change, shown_change, told in (
+                    (gained, shown_gained, told_gained),
+                    (lost, shown_lost, told_lost),
+                ):
+                    told |= _told_pairs(access, change, shown_change)
+                    has_hidden_changes |= _has_unseen_changes(access, change, shown_change)
             if told_gained or told_lost:
                 nodes.append(
                     {
@@ -106,15 +115,43 @@ class FlowFileAccessPreview:
 
 def _changes(
     befores: list[ResolvedAccess], afters: list[ResolvedAccess]
-) -> tuple[set[_PathAction], set[_PathAction]]:
-    """What a node's machines newly get, and what they no longer get, as `(path, action)` pairs."""
-    gained: set[_PathAction] = set()
-    lost: set[_PathAction] = set()
+) -> list[tuple[ResolvedAccess, ResolvedAccess]]:
+    """Per machine of a node, what it newly gets and what it no longer gets: allow there, unset elsewhere."""
+    changes = []
     for before, after in zip(befores, afters, strict=True):
         before, after = enforced(before), enforced(after)
-        gained |= _allowed_pairs(newly_allowed(before, after))
-        lost |= _allowed_pairs(newly_allowed(after, before))
-    return gained, lost
+        changes.append((newly_allowed(before, after), newly_allowed(after, before)))
+    return changes
+
+
+def _told_pairs(
+    access: FlowNodeFileAccess, change: ResolvedAccess, shown_change: ResolvedAccess
+) -> set[_PathAction]:
+    """The changed `(path, action)` pairs to tell: on a viewable path a row the reader sees names, found by both."""
+    return {
+        pair
+        for pair in _allowed_pairs(change) & _allowed_pairs(shown_change)
+        if access.viewable(pair[0])
+    }
+
+
+def _has_unseen_changes(
+    access: FlowNodeFileAccess, change: ResolvedAccess, shown_change: ResolvedAccess
+) -> bool:
+    """Whether the change differs from what the reader's view of it tells.
+
+    On every path either change names: on a path the reader can view, the two must allow
+    the same actions, each read with inheritance (`allowed_at`); on any other path, the
+    change must allow nothing. So a hidden row that only repeats a change told on a
+    folder above it is no hidden change, and a told folder change that hidden access
+    takes back is one.
+    """
+    return any(
+        allowed_at(change, path) != allowed_at(shown_change, path)
+        if access.viewable(path)
+        else bool(allowed_at(change, path))
+        for path in change.keys() | shown_change.keys()
+    )
 
 
 def _allowed_pairs(access: ResolvedAccess) -> set[_PathAction]:
