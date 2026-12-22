@@ -3,8 +3,10 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { NodeType } from '@shared/models';
-import { throwError } from 'rxjs';
+import { SecretsStorageService } from '@shared/services';
+import { Observable, of, Subject, throwError } from 'rxjs';
 
+import { GraphContentDto, PartialImportResponse } from '../../features/flows/models/graph.model';
 import { FlowCopyImportFacadeService } from '../../features/flows/services/flow-copy-import-facade.service';
 import { ConfigService } from '../../services/config';
 import { ToastService } from '../../services/notifications';
@@ -165,5 +167,126 @@ describe('FlowImportExportService — importing', () => {
         ]);
         expect(onImported).not.toHaveBeenCalled();
         vi.restoreAllMocks();
+    });
+});
+
+describe('FlowImportExportService — secrets a node import created or left unbound', () => {
+    const CONTENT = { python_node_list: [] } as unknown as GraphContentDto;
+    const RESPONSE_WITH_SECRETS = {
+        content: CONTENT,
+        // The paste response keeps entity types, the Secret entry among them, inside `summary`.
+        summary: {
+            Secret: {
+                total: 2,
+                created: { count: 1, items: [{ id: 11, name: 'OPENAI_KEY' }] },
+                reused: { count: 1, items: [{ id: 5, name: 'GITHUB_TOKEN' }] },
+            },
+        },
+        missing_secrets: [
+            {
+                entity_type: 'PythonNode',
+                name: 'Fetch',
+                field: 'python_code',
+                secret_name: 'SLACK_TOKEN',
+                reason: 'not_found',
+            },
+        ],
+    } as PartialImportResponse;
+
+    /** Every toast in the order shown, by kind; a warning keeps its text so the secrets warning can be told apart. */
+    let toasts: string[];
+    let secretsReload: Subject<void>;
+
+    function importNodes(response: PartialImportResponse, onImported: (content: GraphContentDto) => boolean): void {
+        toasts = [];
+        secretsReload = new Subject<void>();
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                FlowImportExportService,
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                {
+                    provide: ToastService,
+                    useValue: {
+                        success: () => toasts.push('success'),
+                        warning: (message: string) => toasts.push(`warning: ${message}`),
+                        error: () => toasts.push('error'),
+                    },
+                },
+                { provide: FlowSelectionManagerService, useValue: { selectedNodeIds: signal<string[]>([]) } },
+                {
+                    provide: FlowCopyImportFacadeService,
+                    useValue: { partialImport: (): Observable<PartialImportResponse> => of(response) },
+                },
+                { provide: SecretsStorageService, useValue: { reloadIfLoaded: () => secretsReload } },
+            ],
+        });
+        const fileInput = document.createElement('input');
+        vi.spyOn(document, 'createElement').mockReturnValue(fileInput);
+        vi.spyOn(fileInput, 'click').mockImplementation(() => undefined);
+
+        TestBed.inject(FlowImportExportService).onImportNodes(FLOW_ID, onImported);
+        Object.defineProperty(fileInput, 'files', { value: [new File(['{}'], 'nodes.json')] });
+        fileInput.dispatchEvent(new Event('change'));
+    }
+
+    function finishSecretsReload(): void {
+        secretsReload.next();
+        secretsReload.complete();
+    }
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('hands the nodes to the canvas only once the secrets list has reloaded, then warns after the success toast', () => {
+        const onImported = vi.fn(() => true);
+        importNodes(RESPONSE_WITH_SECRETS, onImported);
+
+        expect(onImported).not.toHaveBeenCalled();
+        expect(toasts).toEqual([]);
+
+        finishSecretsReload();
+
+        expect(onImported.mock.calls).toEqual([[CONTENT]]);
+        expect(toasts).toHaveLength(2);
+        expect(toasts[0]).toBe('success');
+        expect(toasts[1]).toContain('OPENAI_KEY');
+        expect(toasts[1]).toContain('SLACK_TOKEN');
+        expect(toasts[1]).not.toContain('GITHUB_TOKEN');
+    });
+
+    it('warns about the secrets after the discarded toast when the editor was busy', () => {
+        importNodes(RESPONSE_WITH_SECRETS, () => false);
+        finishSecretsReload();
+
+        expect(toasts).toHaveLength(2);
+        expect(toasts[0]).toMatch(/^warning: /);
+        expect(toasts[0]).not.toContain('OPENAI_KEY');
+        expect(toasts[1]).toContain('OPENAI_KEY');
+    });
+
+    it.each([
+        { response: 'carries no secrets', value: { content: CONTENT } },
+        {
+            // A reused secret already holds its value: no reload to wait for, nothing to warn about.
+            response: 'only reused secrets',
+            value: {
+                content: CONTENT,
+                summary: {
+                    Secret: {
+                        total: 1,
+                        created: { count: 0, items: [] },
+                        reused: { count: 1, items: [{ id: 5, name: 'GITHUB_TOKEN' }] },
+                    },
+                },
+                missing_secrets: [],
+            },
+        },
+    ])('shows only the success toast, at once, when the response $response', ({ value }) => {
+        const onImported = vi.fn(() => true);
+        importNodes(value as PartialImportResponse, onImported);
+
+        expect(onImported.mock.calls).toEqual([[CONTENT]]);
+        expect(toasts).toEqual(['success']);
     });
 });

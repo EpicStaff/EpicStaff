@@ -12,6 +12,7 @@ import {
     ReviewExpression,
     ReviewItem,
     ReviewPythonCode,
+    SecretOutcomes,
     toFileNodeId,
 } from '../../../../core/models/review-item.model';
 import {
@@ -26,6 +27,8 @@ import {
 interface CodeField {
     label: string | null;
     code: ReviewPythonCode;
+    /** The org secrets this field's code reads, by name. */
+    secretNames: string[];
 }
 
 interface ToolEntry {
@@ -138,6 +141,7 @@ function toFlowReviewNode(key: string, name: string, backendNodeType: string, fi
         fieldKeys: fields.map((_, index) => `${key}::${index}`),
         codes: fields.map((field) => field.code),
         fieldLabels: fields.map((field) => field.label),
+        fieldSecretNames: fields.map((field) => field.secretNames),
     };
 }
 
@@ -150,6 +154,9 @@ export class ReviewSessionStore {
     public readonly reviewedNodeKeys = signal<Set<string>>(new Set());
     private readonly viewedKeys = signal<Set<string>>(new Set());
     public reviewableEntries: ReviewableEntry[] = [];
+    /** What the import would do with each secret name the file's code declares; null when the caller may not know. */
+    private readonly secretOutcomesState = signal<SecretOutcomes | null>(null);
+    public readonly secretOutcomes = this.secretOutcomesState.asReadonly();
     public readonly currentReviewIndex = signal(0);
     /** An MCP tool or a config the user opened: shown for information, never counted as reviewed. */
     private readonly activeDetailsEntry = signal<McpReviewableEntry | ConfigReviewableEntry | null>(null);
@@ -167,7 +174,8 @@ export class ReviewSessionStore {
         return this.reviewableEntries.filter((entry) => !reviewed.has(entry.fieldKey)).length;
     });
 
-    public init(reviewItems: ReviewItem[], allFlowNodes: FlowNodesByFile): void {
+    public init(reviewItems: ReviewItem[], allFlowNodes: FlowNodesByFile, secretOutcomes: SecretOutcomes | null): void {
+        this.secretOutcomesState.set(secretOutcomes);
         this.flowNodesByFlow = this.buildFlowNodesByKey(reviewItems, allFlowNodes);
         this.tools = reviewItems.flatMap((item, index) =>
             item.kind === 'python_code_tool' || item.kind === 'mcp_tool' ? [{ item, fieldKey: `tool::${index}` }] : []
@@ -196,7 +204,14 @@ export class ReviewSessionStore {
         const entries: ReviewableEntry[] = [];
         for (const { item, fieldKey } of this.tools) {
             if (item.kind !== 'python_code_tool') continue;
-            entries.push({ kind: 'code', title: item.name, fieldKey, code: item.python_code, codeTabs: [] });
+            entries.push({
+                kind: 'code',
+                title: item.name,
+                fieldKey,
+                code: item.python_code,
+                codeTabs: [],
+                secretNames: item.secret_names ?? [],
+            });
         }
         for (const nodes of this.flowNodesByFlow.values()) {
             for (const node of nodes) {
@@ -205,7 +220,14 @@ export class ReviewSessionStore {
                     .filter((tab): tab is CodeTab => tab !== null);
 
                 node.fieldKeys.forEach((fieldKey, i) => {
-                    entries.push({ kind: 'code', title: node.name, fieldKey, code: node.codes[i], codeTabs });
+                    entries.push({
+                        kind: 'code',
+                        title: node.name,
+                        fieldKey,
+                        code: node.codes[i],
+                        codeTabs,
+                        secretNames: node.fieldSecretNames[i],
+                    });
                 });
             }
         }
@@ -220,12 +242,28 @@ export class ReviewSessionStore {
         const reviewedNodesByKey = new Map<string, ReviewedFileNode[]>();
         reviewItems.forEach((item, index) => {
             if (item.kind !== 'flow_node') return;
+            const namesByField = item.secret_names ?? {};
             const fields: CodeField[] = [];
-            if (item.python_code) fields.push({ label: null, code: item.python_code });
-            if (item.pre_python_code) fields.push({ label: 'Pre-computation', code: item.pre_python_code });
-            if (item.post_python_code) fields.push({ label: 'Post-computation', code: item.post_python_code });
+            if (item.python_code) {
+                fields.push({ label: null, code: item.python_code, secretNames: namesByField.python_code ?? [] });
+            }
+            if (item.pre_python_code) {
+                fields.push({
+                    label: 'Pre-computation',
+                    code: item.pre_python_code,
+                    secretNames: namesByField.pre_python_code ?? [],
+                });
+            }
+            if (item.post_python_code) {
+                fields.push({
+                    label: 'Post-computation',
+                    code: item.post_python_code,
+                    secretNames: namesByField.post_python_code ?? [],
+                });
+            }
+            // Expressions are no code field that declares secrets.
             if (item.expressions?.length) {
-                fields.push({ label: 'Expressions', code: expressionsCode(item.expressions) });
+                fields.push({ label: 'Expressions', code: expressionsCode(item.expressions), secretNames: [] });
             }
             const key = flowNodeKey(item.flow_name, item.node_type, toFileNodeId(item.node_id), item.node_name);
             const reviewed: ReviewedFileNode = { item, fields, rowKey: `review-item::${index}` };

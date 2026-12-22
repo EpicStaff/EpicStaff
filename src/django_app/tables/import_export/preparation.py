@@ -12,6 +12,7 @@ from src.shared.models import InvalidInputTypeError
 from tables.import_export.constants import (
     MAX_BORROWED_SURFACE_COPIES,
     MAX_BORROWED_SURFACE_COPY_BYTES,
+    SECRET_NAMES_KEY,
     UNSUPPORTED_ENTITY_TYPES,
 )
 from tables.import_export.default_model_choices import SOURCE_DEFAULT_LLM_CONFIG_KEY
@@ -199,6 +200,9 @@ _REFERENCE_FIELDS = (
     "data_type",
     SOURCE_DEFAULT_LLM_CONFIG_KEY,
 )
+# Read before the transaction opens (the secrets:USE gate), so a value of another
+# shape is refused here rather than taken for no names.
+_STRING_LIST_FIELDS = (SECRET_NAMES_KEY,)
 # A 400 lists this many shape errors at most; its body is stored on a TransferJob too.
 _MAX_SHAPE_ERRORS = 20
 
@@ -214,7 +218,8 @@ def _shape_errors(export_data: dict) -> list[str]:
 
     Every entity-type key and every flow's `nodes` must hold a list of objects,
     and the fields of each entry, and of the objects nested in it, must have the
-    shape the module-level field rules name (null allowed for all but the lists).
+    shape the module-level field rules name (null allowed for all but the lists and
+    `_STRING_LIST_FIELDS`).
     Other fields are left to the import serializers. Past `_MAX_SHAPE_ERRORS`, the
     rest are counted in one closing line.
     """
@@ -274,7 +279,14 @@ def _field_errors(label: str, entry: dict) -> list[str]:
     for field_name in _REFERENCE_FIELDS:
         if isinstance(entry.get(field_name), (dict, list)):
             errors.append(f"{label}: {field_name} must not be an object or a list.")
+    for field_name in _STRING_LIST_FIELDS:
+        if field_name in entry and not _is_string_list(entry[field_name]):
+            errors.append(f"{label}: {field_name} must be a list of strings.")
     return errors
+
+
+def _is_string_list(value) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
 def _args_schema_errors(label: str, args_schema: dict) -> list[str]:

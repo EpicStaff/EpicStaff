@@ -1,3 +1,5 @@
+@use '../../../../../styles/validation-message';
+
 .import-review-dialog {
     display: flex;
     flex-direction: column;
@@ -82,5 +84,26 @@
         display: flex;
         flex-direction: column;
         gap: 2rem;
+    }
+
+    // Drawn as the review's notes and warnings are: the MCP tool note and the config warning of the navigator.
+    // The names come from the imported file: a long one must not overflow the dialog.
+    .secrets-general-note {
+        margin: 0;
+        overflow-wrap: anywhere;
+        font-size: var(--text-body-size);
+        font-weight: var(--text-body-weight);
+        line-height: var(--text-body-line-height);
+        color: var(--text-secondary-60);
+    }
+
+    .secrets-placeholder-warning {
+        @include validation-message.item;
+        margin: 0;
+        padding: 0.5rem;
+        overflow-wrap: anywhere;
+        font-size: var(--text-body-size);
+        font-weight: var(--text-body-weight);
+        line-height: var(--text-body-line-height);
     }
 }

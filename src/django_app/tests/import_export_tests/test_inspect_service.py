@@ -457,7 +457,7 @@ class TestInspectServiceMalformedEntries:
         ],
     )
     def test_a_malformed_entry_gives_no_item_and_does_not_raise(self, data):
-        assert InspectService().inspect(data) == {"review_items": []}
+        assert InspectService().inspect(data)["review_items"] == []
 
     def test_a_malformed_entry_does_not_hide_a_valid_one(self):
         code = {"code": "def main(): ...", "entrypoint": "main"}

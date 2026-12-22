@@ -127,7 +127,8 @@ class CodeWithSecretsRequiresSecretsUsePermissionError(CustomAPIExeption):
     """Raised when a caller without USE on secrets would copy or restore code that reads secrets.
 
     Covers copying a flow or tool, restoring a flow version or creating a flow from
-    one, and restoring a recycle-bin item that brings such code back: the result is the
+    one, restoring a recycle-bin item that brings such code back, and importing a file
+    whose code names secrets (`python_code.secret_names`): the result is the
     caller's own code, which reads the secrets for them. The message names no action,
     as the bulk recycle-bin restore shows it verbatim. Editing such code is a 400 field
     error of the save instead, so a client can tell the two apart.

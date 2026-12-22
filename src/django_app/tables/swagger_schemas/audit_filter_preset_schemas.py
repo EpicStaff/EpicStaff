@@ -11,7 +11,7 @@ from tables.serializers.transfer_job_serializers import (
     ExportJobCreateSerializer,
 )
 from tables.swagger_schemas.common_schemas import (
-    FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
+    FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
     UNAUTHORIZED_401_RESPONSE,
 )
 
@@ -21,6 +21,9 @@ _PRESET_EXAMPLE = {
     "filter_body": {"query": 'status = "failed"'},
 }
 _EXPORTED_PRESET_EXAMPLE = {**_PRESET_EXAMPLE, "domain": AuditPresetDomain.SESSIONS.value}
+# Every import answers `missing_secrets`; a preset carries no code, so it stays empty and
+# no `Secret` entry appears.
+_NO_SECRET_OUTCOME = {"missing_secrets": []}
 
 AUDIT_FILTER_PRESET_DOMAIN = {
     "parameters": [
@@ -125,10 +128,10 @@ AUDIT_FILTER_PRESET_IMPORT = {
         "preset is created private (My Presets) for the caller, even if the file "
         "carries `is_shared`; a name the caller already uses for one of their own "
         "presets (private or shared) is auto-numbered like `copy` (`My Filter (2)`). "
-        "Colleagues' names do not count. Same raw "
-        "`IDMapper.get_detailed_summary()` shape `GraphViewSet.partial_import` "
-        "returns, keyed by entity type (`AuditFilterPreset`, since presets "
-        "are always a single-entity-type import)."
+        "Colleagues' names do not count. The response is the summary every import "
+        "returns: keyed by entity type (`AuditFilterPreset`, since presets are always a "
+        "single-entity-type import), plus `missing_secrets`, which is always empty here "
+        "because a preset carries no code (for the same reason no `Secret` entry appears)."
     ),
     "request": {
         "multipart/form-data": {
@@ -144,7 +147,8 @@ AUDIT_FILTER_PRESET_IMPORT = {
             response=OpenApiTypes.OBJECT,
             description=(
                 "Import summary, keyed by entity type, plus `skipped`: the file's entries left out "
-                "(`{entity_type, entity_id, name, reason}`), empty for a preset file."
+                "(`{entity_type, entity_id, name, reason}`), empty for a preset file, and "
+                "`missing_secrets` (always empty)."
             ),
             examples=[
                 OpenApiExample(
@@ -155,6 +159,7 @@ AUDIT_FILTER_PRESET_IMPORT = {
                             "created": {"count": 1, "items": [_EXPORTED_PRESET_EXAMPLE]},
                             "reused": {"count": 0, "items": []},
                         },
+                        **_NO_SECRET_OUTCOME,
                     },
                     response_only=True,
                 ),
@@ -169,6 +174,7 @@ AUDIT_FILTER_PRESET_IMPORT = {
                             },
                             "reused": {"count": 0, "items": []},
                         },
+                        **_NO_SECRET_OUTCOME,
                     },
                     response_only=True,
                 ),
@@ -181,7 +187,8 @@ AUDIT_FILTER_PRESET_IMPORT = {
             )
         ),
         401: UNAUTHORIZED_401_RESPONSE,
-        # Refused when the file carries a flow with trigger nodes and the caller lacks Use.
-        403: FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
+        # The import runs the same gates as every other import: trigger nodes need USE on
+        # flows and code naming secrets needs USE on secrets.
+        403: FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
     },
 }

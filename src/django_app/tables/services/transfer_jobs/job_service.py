@@ -124,7 +124,8 @@ class TransferJobService:
 
         Raises:
             InvalidArchiveError, ValidationError,
-            FlowWithTriggerNodesRequiresUsePermissionError: See `check_job_archive`.
+            FlowWithTriggerNodesRequiresUsePermissionError,
+            CodeWithSecretsRequiresSecretsUsePermissionError: See `check_job_archive`.
             TooManyTransferJobsError: `user` or `org_id` is at its unfinished-job limit.
         """
         check_job_archive(archive_path, main_entity=entity_type, user=user, org_id=org_id)

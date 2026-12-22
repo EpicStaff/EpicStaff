@@ -23,31 +23,31 @@ export class SecretsStorageService implements StorageService {
     // secrets fields mounting at once) fires one duplicate GET /secrets/ per concurrent caller
     // before the first response lands.
     private pendingRequest$: Observable<Secret[]> | null = null;
+    // Only the latest request fills the lists: an older one still in flight may predate a change on the server.
+    private latestRequestId = 0;
 
     getSecrets(forceRefresh = false): Observable<Secret[]> {
         if (this.secretsLoaded() && !forceRefresh) {
             return of(this.secretsSignal());
         }
+        return this.pendingRequest$ ?? this.requestSecrets();
+    }
 
-        if (!this.pendingRequest$) {
-            const live$ = this.secretsApiService.getSecrets().pipe(
-                // A member/viewer has no access to this endpoint at all — that's a permanent,
-                // by-design restriction (see SKIP_FORBIDDEN_RELOAD on this request), not a
-                // failure worth surfacing as an error toast to every secrets consumer.
-                // Cache it as "loaded, zero secrets" instead of rethrowing.
-                catchError((err: HttpErrorResponse) => (err.status === 403 ? of([]) : throwError(() => err)))
-            );
-            // Only names a binned secret a picker still holds: a failure must never break the live list.
-            const binned$ = this.secretsApiService.getBinnedSecrets().pipe(catchError(() => of([])));
-            this.pendingRequest$ = forkJoin([live$, binned$]).pipe(
-                tap(([, binned]) => this.binnedSignal.set(binned)),
-                map(([secrets]) => secrets),
-                tap((secrets) => this.createSecretsInCache(secrets)),
-                finalize(() => (this.pendingRequest$ = null)),
-                shareReplay({ bufferSize: 1, refCount: false })
-            );
-        }
-        return this.pendingRequest$;
+    /**
+     * Reloads the lists when they are loaded, e.g. after an import created secrets, and emits once the reload is
+     * done. It starts at once, whether or not anyone subscribes, and does not join a request already in flight: that
+     * one was sent before the change. The current lists stay until it lands, and stay as they are when it fails.
+     * Nothing is loaded when nobody has loaded the lists yet: the first reader gets them fresh.
+     */
+    reloadIfLoaded(): Observable<void> {
+        if (!this.secretsLoaded()) return of(undefined);
+        const reload$ = this.requestSecrets().pipe(
+            map(() => undefined),
+            catchError(() => of(undefined)),
+            shareReplay({ bufferSize: 1, refCount: false })
+        );
+        reload$.subscribe();
+        return reload$;
     }
 
     createSecret(dto: CreateSecretRequest): Observable<Secret> {
@@ -104,6 +104,34 @@ export class SecretsStorageService implements StorageService {
         return this.secretsSignal()
             .filter((secret) => selected.has(secret.id))
             .map((secret) => secret.name);
+    }
+
+    /** Fetches both lists as the new shared in-flight request; its answer fills the lists unless a newer one was sent. */
+    private requestSecrets(): Observable<Secret[]> {
+        const requestId = ++this.latestRequestId;
+        const live$ = this.secretsApiService.getSecrets().pipe(
+            // A member/viewer has no access to this endpoint at all — that's a permanent,
+            // by-design restriction (see SKIP_FORBIDDEN_RELOAD on this request), not a
+            // failure worth surfacing as an error toast to every secrets consumer.
+            // Cache it as "loaded, zero secrets" instead of rethrowing.
+            catchError((err: HttpErrorResponse) => (err.status === 403 ? of([]) : throwError(() => err)))
+        );
+        // Only names a binned secret a picker still holds: a failure must never break the live list.
+        const binned$ = this.secretsApiService.getBinnedSecrets().pipe(catchError(() => of([])));
+        const request$: Observable<Secret[]> = forkJoin([live$, binned$]).pipe(
+            tap(([secrets, binned]) => {
+                if (requestId !== this.latestRequestId) return;
+                this.binnedSignal.set(binned);
+                this.createSecretsInCache(secrets);
+            }),
+            map(([secrets]) => secrets),
+            finalize(() => {
+                if (this.pendingRequest$ === request$) this.pendingRequest$ = null;
+            }),
+            shareReplay({ bufferSize: 1, refCount: false })
+        );
+        this.pendingRequest$ = request$;
+        return request$;
     }
 
     private createOrUpdateSecretInCache(updated: Secret): void {

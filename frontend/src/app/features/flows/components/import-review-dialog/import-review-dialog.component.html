@@ -31,6 +31,23 @@
                 (tabClick)="onTabClick($event)"
             />
 
+            @if (secretsGeneralNote) {
+                <p
+                    class="secrets-general-note"
+                    data-test="review-secrets-general-note"
+                >
+                    {{ secretsGeneralNote }}
+                </p>
+            }
+            @if (secretsPlaceholderWarning) {
+                <p
+                    class="secrets-placeholder-warning"
+                    data-test="review-secrets-placeholder-warning"
+                >
+                    {{ secretsPlaceholderWarning }}
+                </p>
+            }
+
             <div class="entity-lists-section">
                 @for (entityType of visibleEntityTypes; track entityType) {
                     <app-entity-group

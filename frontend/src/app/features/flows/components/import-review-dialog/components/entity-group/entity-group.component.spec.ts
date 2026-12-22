@@ -36,7 +36,7 @@ describe('EntityGroupComponent', () => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         TestBed.configureTestingModule({ imports: [EntityGroupComponent], providers: [ReviewSessionStore] });
         store = TestBed.inject(ReviewSessionStore);
-        store.init(reviewItems, flowNodes);
+        store.init(reviewItems, flowNodes, null);
         fixture = TestBed.createComponent(EntityGroupComponent);
         fixture.componentRef.setInput('entityType', entityType);
         fixture.componentRef.setInput(

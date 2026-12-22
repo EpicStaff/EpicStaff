@@ -652,6 +652,143 @@ def test_a_person_restoring_a_version_still_rebinds_the_org_secret(acme, org_sec
     assert list(reader.python_code.secrets.values_list("pk", flat=True)) == [org_secret.pk]
 
 
+# ---- an import binds a plugin's code to its own secrets only, and creates none ----
+
+
+def test_a_plugin_s_import_binds_only_its_own_secrets_and_creates_none(client, acme, org_secret, own_secret):
+    graph = Graph.objects.create(name="Imported by a plugin", org=acme, metadata={"nodes": [], "edges": []})
+    StartNode.objects.create(graph=graph, variables={})
+    PythonNode.objects.create(
+        graph=graph,
+        node_name="reader",
+        python_code=PythonCode.objects.create(code="def main(**kwargs):\n    return None\n", entrypoint="main"),
+    )
+    export_data = ExportService(entity_registry).export_entities(
+        EntityType.GRAPH, [graph.pk], org_id=acme.pk, policy=UNRESTRICTED_EXPORT_POLICY
+    ).data
+    [node] = [node for node in export_data[EntityType.GRAPH][0]["nodes"] if node["node_type"] == "PythonNode"]
+    node["python_code"]["secret_names"] = sorted([own_secret.name, ORG_SECRET_NAME, "MISSING_KEY"])
+
+    response = client.post(
+        reverse("graphs-import-entity"),
+        {"file": data_to_json_file(data=export_data, filename="flow.json")},
+        format="multipart",
+    )
+
+    assert response.status_code == 200, response.content
+    imported_id = response.json()[EntityType.GRAPH]["created"]["items"][0]["id"]
+    reader = Graph.objects.get(pk=imported_id).python_node_list.get()
+    assert list(reader.python_code.secrets.values_list("pk", flat=True)) == [own_secret.pk]
+    assert sorted(response.json()["missing_secrets"], key=lambda entry: entry["secret_name"]) == [
+        {
+            "entity_type": "PythonNode",
+            "name": "reader",
+            "field": "python_code",
+            "secret_name": ORG_SECRET_NAME,
+            "reason": "not_referenceable",
+        },
+        {
+            "entity_type": "PythonNode",
+            "name": "reader",
+            "field": "python_code",
+            "secret_name": "MISSING_KEY",
+            "reason": "not_found",
+        },
+    ]
+    # Only the plugin's own secret was bound; nothing was created.
+    assert response.json()["Secret"] == {
+        "total": 1,
+        "created": {"count": 0, "items": []},
+        "reused": {"count": 1, "items": [{"id": own_secret.pk, "name": own_secret.name}]},
+    }
+    assert "created_secrets" not in response.json()
+    assert not Secret.all_objects.filter(org=acme, name="MISSING_KEY").exists()
+
+
+def test_a_plugin_s_import_review_tells_it_creates_nothing_and_which_names_it_may_not_bind(
+    client, acme, org_secret, own_secret
+):
+    graph = Graph.objects.create(name="Reviewed by a plugin", org=acme, metadata={"nodes": [], "edges": []})
+    StartNode.objects.create(graph=graph, variables={})
+    PythonNode.objects.create(
+        graph=graph,
+        node_name="reader",
+        python_code=PythonCode.objects.create(code="def main(**kwargs):\n    return None\n", entrypoint="main"),
+    )
+    export_data = ExportService(entity_registry).export_entities(
+        EntityType.GRAPH, [graph.pk], org_id=acme.pk, policy=UNRESTRICTED_EXPORT_POLICY
+    ).data
+    [node] = [node for node in export_data[EntityType.GRAPH][0]["nodes"] if node["node_type"] == "PythonNode"]
+    node["python_code"]["secret_names"] = sorted([own_secret.name, ORG_SECRET_NAME, "MISSING_KEY"])
+    secrets_before = Secret.all_objects.count()
+
+    response = client.post(
+        reverse("graphs-inspect-import"),
+        {"file": data_to_json_file(data=export_data, filename="flow.json")},
+        format="multipart",
+    )
+
+    assert response.status_code == 200, response.content
+    # A plugin's service account never creates a placeholder, even holding secrets:CREATE.
+    assert response.json()["creates_missing_secrets"] is False
+    assert response.json()["secret_outcomes"] == {
+        own_secret.name: "bound",
+        ORG_SECRET_NAME: "not_referenceable",
+        "MISSING_KEY": "not_found",
+    }
+    assert Secret.all_objects.count() == secrets_before
+
+
+_NO_SECRETS_READ_ACCESS = [
+    {**entry, "actions": ["create", "use"]} if entry["resource_type"] == "secrets" else entry
+    for entry in ACCESS
+]
+
+
+def test_a_plugin_without_secrets_read_is_told_an_org_secret_is_not_found(
+    weather_backend, service_account_key, acme, org_secret
+):
+    """Without secrets:READ the plugin may not list the organization's secrets, so the import
+    must not confirm that a live secret it did not create exists."""
+    plugin = weather_backend(access=_NO_SECRETS_READ_ACCESS)
+    client = service_account_client(service_account_key(plugin, acme), acme)
+    graph = Graph.objects.create(name="Imported by a plugin", org=acme, metadata={"nodes": [], "edges": []})
+    StartNode.objects.create(graph=graph, variables={})
+    PythonNode.objects.create(
+        graph=graph,
+        node_name="reader",
+        python_code=PythonCode.objects.create(code="def main(**kwargs):\n    return None\n", entrypoint="main"),
+    )
+    export_data = ExportService(entity_registry).export_entities(
+        EntityType.GRAPH, [graph.pk], org_id=acme.pk, policy=UNRESTRICTED_EXPORT_POLICY
+    ).data
+    [node] = [node for node in export_data[EntityType.GRAPH][0]["nodes"] if node["node_type"] == "PythonNode"]
+    node["python_code"]["secret_names"] = [ORG_SECRET_NAME]
+
+    response = client.post(
+        reverse("graphs-import-entity"),
+        {"file": data_to_json_file(data=export_data, filename="flow.json")},
+        format="multipart",
+    )
+
+    assert response.status_code == 200, response.content
+    imported_id = response.json()[EntityType.GRAPH]["created"]["items"][0]["id"]
+    reader = Graph.objects.get(pk=imported_id).python_node_list.get()
+    assert not reader.python_code.secrets.exists()
+    assert response.json()["missing_secrets"] == [
+        {
+            "entity_type": "PythonNode",
+            "name": "reader",
+            "field": "python_code",
+            "secret_name": ORG_SECRET_NAME,
+            "reason": "not_found",
+        }
+    ]
+    assert "Secret" not in response.json()
+    assert "created_secrets" not in response.json()
+    assert list(Secret.all_objects.filter(org=acme, name=ORG_SECRET_NAME)) == [org_secret]
+
+
 # ---- copying or restoring code that declares secrets needs secrets:USE, a plugin's too ----
 
 _NO_SECRETS_USE_ACCESS = [

@@ -78,16 +78,28 @@ class EntityImportExportStrategy(ABC):
 
         settings_kwargs = vars(settings) if settings is not None else {}
         create_kwargs = {**settings_kwargs, **kwargs}
+        existing = self.find_reused(data, id_mapper, is_main=is_main, org_id=kwargs.get("org_id"))
+        if existing:
+            return existing
+        return self.create_entity(data, id_mapper, **create_kwargs)
+
+    def find_reused(
+        self, data: dict, id_mapper: IDMapper, *, is_main: bool, org_id: int | None
+    ) -> Any | None:
+        """Return the existing row an import reuses for this entry, or None when it creates one.
+
+        The one reuse rule: the file's main entity is always created unless
+        `reuse_when_main`, any other entry is reused when `find_existing` matches it.
+        Writes nothing, so the import review (`secret_review`) asks it too rather than
+        keeping a second copy of the rule.
+
+        Args:
+            id_mapper: Where the entries this one depends on landed (or, for the review,
+                would land): `find_existing` matches some types on those rows.
+        """
         if is_main and not self.reuse_when_main:
-            instance = self.create_entity(data, id_mapper, **create_kwargs)
-        else:
-            existing = self.find_existing(data, id_mapper, org_id=kwargs.get("org_id"))
-            if existing:
-                return existing
-
-            instance = self.create_entity(data, id_mapper, **create_kwargs)
-
-        return instance
+            return None
+        return self.find_existing(data, id_mapper, org_id=org_id)
 
     def find_existing(
         self, data: dict, id_mapper: IDMapper, org_id: int | None = None

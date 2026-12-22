@@ -67,7 +67,11 @@ def test_file_with_deleted_realtime_types_imports_as_if_they_were_absent(
         org_id=beta.id,
     )
 
-    assert set(summary) == {"OpenAIRealtimeConfig", "skipped"}
+    # Besides the entity types, every import result lists the file's skipped entries and
+    # the secret names it left unbound; this file has no code, so no name is left unbound
+    # and no Secret entry appears.
+    assert set(summary) == {"OpenAIRealtimeConfig", "skipped", "missing_secrets"}
+    assert summary["missing_secrets"] == []
     assert summary["OpenAIRealtimeConfig"]["created"]["count"] == 1
     assert list(
         OpenAIRealtimeConfig.objects.filter(org=beta).values_list("custom_name", "model_name")

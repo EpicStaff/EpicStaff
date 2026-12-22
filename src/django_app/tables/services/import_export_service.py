@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from typing import Any, BinaryIO
 
 from django.conf import settings as django_settings
+from rbac.access.effective import EffectivePermissions
 from rbac.access.resolver import PermissionResolver
 from rest_framework.exceptions import ValidationError
 from tables.exceptions import UseImportJobError
@@ -17,10 +18,13 @@ from tables.import_export.constants import ARCHIVE_IMPORT_VERSION, MAIN_ENTITY_K
 from tables.import_export.enums import EntityType
 from tables.import_export.preparation import convert_to_current_version
 from tables.import_export.registry import entity_registry
+from tables.import_export.secret_names import any_declares_secrets, export_entries
 from tables.import_export.services.import_service import ImportService, ImportSettings
 from tables.import_export.services.inspect_service import InspectService
+from tables.import_export.services.secret_review import review_declared_secrets
 from tables.import_export.version_conversions.base import file_version
 from tables.import_export.version_conversions.exceptions import UnsupportedImportVersionError
+from tables.services.secrets.secret_code_inspector import secret_code_access
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 from tables.validators.run_refusal_validator import assert_no_run_refusals_in_export
 from tables.validators.top_level_node_list_validator import assert_no_top_level_node_lists
@@ -76,10 +80,13 @@ class ViewSetImportExportService:
 
         A `.zip` stays open while the import runs, so strategies read the files it
         carries (custom library wheels). `strategy_kwargs` reach every strategy's
-        `import_entity` as keyword arguments.
+        `import_entity` as keyword arguments. Besides the summary's per-type keys, a
+        `Secret` entry (when the import created or bound a secret) and `missing_secrets`
+        report how the code's secret names were bound (see
+        `SecretDeclarationBinder.outcome`).
 
         Returns:
-            The import summary (see `IDMapper.get_detailed_summary`) plus `skipped`: one
+            The import summary (see `IDMapper.get_import_summary`) plus `skipped`: one
             `{"entity_type", "entity_id", "name", "reason"}` per entry of the file left
             out as unsupported or switched off (see `leave_out_skipped_entities`), empty
             when none. `skipped` is not an entity type.
@@ -103,7 +110,11 @@ class ViewSetImportExportService:
                 archive=archive,
                 **strategy_kwargs,
             )
-        return {**id_mapper.get_detailed_summary(registry), "skipped": id_mapper.skipped}
+        return {
+            **id_mapper.get_import_summary(registry),
+            "skipped": id_mapper.skipped,
+            "missing_secrets": id_mapper.secret_binder.missing_secrets(),
+        }
 
     def import_archive(
         self,
@@ -120,7 +131,9 @@ class ViewSetImportExportService:
         Used by the import job, which owns the file and deletes it afterwards. Besides
         the summary's per-type keys, `skipped` lists the file's entries left out as
         unsupported or because their feature is switched off (see
-        `leave_out_skipped_entities`), empty when none.
+        `leave_out_skipped_entities`), empty when none, and a `Secret` entry (when the
+        import created or bound a secret) and `missing_secrets` report how the code's
+        secret names were bound (see `SecretDeclarationBinder.outcome`).
         `actor` is who the import's user-action records name (see `ImportService.import_data`).
 
         Raises:
@@ -140,18 +153,41 @@ class ViewSetImportExportService:
                 archive=archive,
                 actor=actor,
             )
-        return {**id_mapper.get_detailed_summary(registry), "skipped": id_mapper.skipped}
+        return {
+            **id_mapper.get_import_summary(registry),
+            "skipped": id_mapper.skipped,
+            "missing_secrets": id_mapper.secret_binder.missing_secrets(),
+        }
 
-    def inspect_entity(self, file, org_id: int | None = None) -> dict:
+    def inspect_entity(
+        self,
+        file,
+        *,
+        org_id: int | None = None,
+        user,
+        effective_permissions: EffectivePermissions,
+    ) -> dict:
         """Review a `.json` export or the `export.json` of a `.zip` one.
 
-        Only the envelope is read; the files an archive carries are not.
+        Only the envelope is read; the files an archive carries are not. Besides the
+        file's `review_items`, the review tells what an import by `user` into `org_id`
+        would do with the secret names the file's code declares (`creates_missing_secrets`
+        and `secret_outcomes`, see `review_declared_secrets`).
+
+        Args:
+            effective_permissions: `user`'s permissions in `org_id`, already resolved by
+                the caller (the request's, see `resolve_request_permissions`).
 
         Raises:
             InvalidArchiveError: See `read_import_envelope`.
         """
         data = self._validate_envelope(read_import_envelope(file), self.entity_type)
-        return InspectService().inspect(data, org_id=org_id)
+        return {
+            **InspectService().inspect(data, org_id=org_id),
+            **review_declared_secrets(
+                data, org_id=org_id, user=user, effective_permissions=effective_permissions
+            ),
+        }
 
 
 def read_import_envelope(file):
@@ -262,25 +298,33 @@ def _opened_upload_archive(file) -> Iterator[ImportArchive]:
 def check_job_archive(path: str, *, main_entity, user, org_id: int) -> None:
     """Refuse an archive an import job would refuse up front, before the job is created.
 
-    Applies every archive cap, the version and main-entity checks, the refusal of
-    node lists outside a flow, the flows:USE check for trigger nodes and the check
-    for flows crew would refuse to run, so a caller learns of these at once instead
-    of from a failed job. The import job runs them all again on the stored archive.
+    Applies every archive cap, the version, shape and main-entity checks, the refusal
+    of node lists outside a flow, the flows:USE check for trigger nodes, the secrets:USE
+    check for code naming secrets and the check for flows crew would refuse to run, so a
+    caller learns of these at once instead of from a failed job. The import job runs
+    them all again on the stored archive.
 
     Raises:
         InvalidArchiveError: The archive is unsafe or unreadable.
         ValidationError: Its main entity is not `main_entity`, its version is not a
-            whole number, it is older than archives (`use_sync_import`), it holds a
-            node list outside a flow, or it holds a flow crew would refuse to run.
+            whole number, it is older than archives (`use_sync_import`), it is
+            malformed (see `convert_to_current_version`), it holds a node list outside
+            a flow, or it holds a flow crew would refuse to run.
         FlowWithTriggerNodesRequiresUsePermissionError: It holds a trigger node and
             `user` lacks USE on flows in `org_id`.
+        CodeWithSecretsRequiresSecretsUsePermissionError: Its code names a secret and
+            `user` lacks USE on secrets in `org_id`.
     """
     with ImportArchive.open(path) as archive:
+        # Shape-checked too (convert_to_current_version), so the gates below read only
+        # entries of the shape an export writes.
         data = _read_job_envelope(archive, main_entity)
     # The same checks ImportService.import_data runs before it writes anything.
     assert_no_top_level_node_lists(data)
     if TriggerNodeInspector.has_any_in_export(data):
         trigger_node_access.assert_user_may_recreate(user, org_id)
+    if any_declares_secrets(export_entries(data)):
+        secret_code_access.assert_user_may_recreate(user, org_id)
     assert_no_run_refusals_in_export(data)
 
 

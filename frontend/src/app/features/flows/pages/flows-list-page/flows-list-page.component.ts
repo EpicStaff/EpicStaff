@@ -71,10 +71,18 @@ import {
 
 import { ImportFlowRequestOptions, ImportResult } from '../../../../core/models/import-result.model';
 import {
+    importSecretsReport,
+    importSecretsWarning,
+    SECRETS_WARNING_DURATION_MS,
+} from '../../../../core/models/import-secrets-report.util';
+import {
     FlowNodesByFile,
     hasReviewableItems,
     ImportReviewDialogCloseResult,
+    ImportReviewDialogData,
     InspectedImport,
+    InspectedSecrets,
+    inspectedSecrets,
     ReviewItem,
     toFileNodeId,
 } from '../../../../core/models/review-item.model';
@@ -84,6 +92,7 @@ import {
     IMPORT_WITHOUT_SUMMARY_MESSAGE,
     TransferJobsService,
 } from '../../../../core/services/transfer-jobs.service';
+import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ListPreferencesService } from '../../../../services/list-preferences.service';
 import { ListSortMemoryService } from '../../../../services/list-sort-memory.service';
@@ -169,6 +178,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     private readonly listSortMemory = inject(ListSortMemoryService);
     private readonly listPreferences = inject(ListPreferencesService);
     private readonly flowFilterPresetsApi = inject(FlowFilterPresetsApiService);
+    private readonly permissionsService = inject(PermissionsService);
 
     public importOptionsOpen = signal(false);
     /**
@@ -556,7 +566,11 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
             switchMap(
                 (inspection): Observable<InspectedImport> =>
                     hasReviewableItems(inspection.review_items)
-                        ? of({ kind: 'review', reviewItems: inspection.review_items })
+                        ? of({
+                              kind: 'review',
+                              reviewItems: inspection.review_items,
+                              secrets: inspectedSecrets(inspection),
+                          })
                         : // A refusal over trigger nodes is explained by the facade and emits nothing: no toast here.
                           importFn().pipe(
                               map((result): InspectedImport => ({ kind: 'imported', result })),
@@ -566,7 +580,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
             switchMap((inspected) => {
                 if (inspected.kind === 'imported') return of(inspected.result);
                 endImporting();
-                return this._reviewAndImport(inspected.reviewItems, fileData, importFn);
+                return this._reviewAndImport(inspected.reviewItems, inspected.secrets, fileData, importFn);
             }),
             map((result) => ({ result, fileData }))
         );
@@ -575,25 +589,30 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     /** Emits the import's result once the review dialog has imported the file; nothing when the user cancels. */
     private _reviewAndImport(
         reviewItems: ReviewItem[],
+        secrets: InspectedSecrets,
         fileData: ImportFileData,
         importFn: () => Observable<ImportResult | null>
     ): Observable<ImportResult | null> {
-        const reviewRef = this.dialog.open<ImportReviewDialogCloseResult>(ImportReviewDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            // On the dialog itself, not its first button: Enter imports from there.
-            autoFocus: 'dialog',
-            data: {
-                importResult: buildPreviewImportResult(fileData, {
-                    isRealtimeEnabled: this.configService.isRealtimeEnabled,
-                }),
-                reviewItems,
-                allFlowNodes: this._extractFlowNodesFromFile(fileData),
-                // On a refusal over trigger nodes nothing is emitted, so the review dialog stays open.
-                // The dialog's Import button reads "Importing…" while this runs.
-                importFn,
-            },
-        });
+        const reviewRef = this.dialog.open<ImportReviewDialogCloseResult, ImportReviewDialogData>(
+            ImportReviewDialogComponent,
+            {
+                width: 'calc(100vw - 2rem)',
+                height: 'calc(100vh - 2rem)',
+                // On the dialog itself, not its first button: Enter imports from there.
+                autoFocus: 'dialog',
+                data: {
+                    importResult: buildPreviewImportResult(fileData, {
+                        isRealtimeEnabled: this.configService.isRealtimeEnabled,
+                    }),
+                    reviewItems,
+                    ...secrets,
+                    allFlowNodes: this._extractFlowNodesFromFile(fileData),
+                    // On a refusal over trigger nodes nothing is emitted, so the review dialog stays open.
+                    // The dialog's Import button reads "Importing…" while this runs.
+                    importFn,
+                },
+            }
+        );
 
         return reviewRef.closed.pipe(
             switchMap((closeResult) =>
@@ -629,6 +648,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
                 data: { importResult: enrichImportResult(result, fileData) },
             });
             this.importedEntityStorages.invalidateImported(result);
+            this._warnAboutSecrets(result);
         } else {
             this.toastService.warning(IMPORT_WITHOUT_SUMMARY_MESSAGE);
         }
@@ -636,6 +656,20 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
         this.labelsStorage.setActiveLabelFilter('all');
         this.flowStorageService.getFlows(true).pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         this.labelsStorage.loadLabels(true).pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+    }
+
+    /**
+     * The result dialog lists the secrets as entities; the placeholders the import created and the names it left
+     * unbound need the user's action, so they are told in a warning as well. Reused secrets need nothing.
+     */
+    private _warnAboutSecrets(result: ImportResult): void {
+        const warning = importSecretsWarning(
+            importSecretsReport(result),
+            this.permissionsService.canEnterSecretValues()
+        );
+        if (warning) {
+            this.toastService.warning(warning, SECRETS_WARNING_DURATION_MS, undefined, { fullText: true });
+        }
     }
 
     private static readonly EXCLUDED_NODE_TYPES = new Set(['StartNode', 'EndNode']);

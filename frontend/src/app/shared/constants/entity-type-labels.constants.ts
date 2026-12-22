@@ -26,6 +26,7 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
     OpenAIRealtimeConfig: 'OpenAI Realtime Model Configuration',
     Project: 'Project (legacy)',
     PythonCodeTool: 'Python Code Tool',
+    Secret: 'Secret',
     SourceCollection: 'Knowledge Collection',
     Surface: 'Surface',
     // The name older export files give decision model configs.

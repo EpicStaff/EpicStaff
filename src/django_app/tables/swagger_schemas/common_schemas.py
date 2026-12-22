@@ -130,10 +130,11 @@ CODE_WITH_SECRETS_403_RESPONSE = OpenApiResponse(
 FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE = OpenApiResponse(
     response=OpenApiTypes.OBJECT,
     description=(
-        "The flow or snapshot holds a trigger node (webhook, Telegram, schedule) and the "
-        "caller lacks USE on flows, or its code declares a secret (existing or not) and the "
-        "caller lacks USE on secrets; nothing was written. Also returned as the standard "
-        "`permission_denied` 403 when the caller lacks the endpoint's own permission."
+        "The flow, file or snapshot holds a trigger node (webhook, Telegram, schedule) and "
+        "the caller lacks USE on flows, or its code declares a secret (existing or not; in "
+        "a file, any `python_code.secret_names`) and the caller lacks USE on secrets; "
+        "nothing was written. Also returned as the standard `permission_denied` 403 when "
+        "the caller lacks the endpoint's own permission."
     ),
     examples=[*FLOW_WITH_TRIGGER_NODES_403_RESPONSE.examples, _CODE_WITH_SECRETS_403_EXAMPLE],
 )

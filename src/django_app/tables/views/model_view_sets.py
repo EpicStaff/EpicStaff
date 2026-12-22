@@ -275,7 +275,6 @@ from tables.swagger_schemas.bulk_delete_schemas import (
     GRAPH_VERSION_BULK_DELETE_POST,
 )
 from tables.swagger_schemas.common_schemas import (
-    FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
     FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
 )
 from tables.swagger_schemas.graph_copy_schemas import GRAPH_COPY_POST
@@ -766,9 +765,20 @@ class GraphViewSet(
         request={"multipart/form-data": ImportRequestSerializer},
         responses={
             200: OpenApiResponse(
-                description="Import summary by entity type, plus `skipped`: the file's entries left out"
+                description=(
+                    "Import summary by entity type, plus `skipped`: the file's entries left "
+                    "out. Its `Secret` entry "
+                    "(`total`, `created`, `reused`, items `{id, name}`) lists the placeholder "
+                    "secrets created for secret names the organization lacked and the "
+                    "existing secrets the imported code was bound to; it is absent when "
+                    "neither happened. Beside it, `missing_secrets` (`{entity_type, "
+                    "name, field, secret_name, reason}` per name left unbound; reason "
+                    "`not_found`, `in_recycle_bin`, `invalid_name` or `not_referenceable`; "
+                    "without secrets:READ, `in_recycle_bin` and `not_referenceable` are "
+                    "reported as `not_found`)."
+                )
             ),
-            403: FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
+            403: FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
         },
     )
     @action(detail=False, methods=["post"], url_path="import")
@@ -820,8 +830,9 @@ class GraphViewSet(
         return Response(
             {
                 "content": result.content,
-                "summary": result.id_mapper.get_detailed_summary(entity_registry),
+                "summary": result.summary(),
                 "skipped": result.id_mapper.skipped,
+                "missing_secrets": result.missing_secrets(),
             },
             status=status.HTTP_200_OK,
         )

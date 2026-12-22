@@ -1,6 +1,8 @@
 from drf_spectacular.utils import OpenApiResponse
 
-from tables.swagger_schemas.common_schemas import FLOW_WITH_TRIGGER_NODES_403_RESPONSE
+from tables.swagger_schemas.common_schemas import (
+    FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
+)
 
 PARTIAL_IMPORT_SWAGGER = {
     "description": (
@@ -21,16 +23,21 @@ PARTIAL_IMPORT_SWAGGER = {
             description=(
                 "`content`: the file's nodes and edges in the `GET /graphs/{id}/` shape, NOT written "
                 "to the flow (the client adds them and the flow save persists them). "
-                "`summary`: dependencies keyed by entity type. "
+                "`summary`: dependencies keyed by entity type, plus a `Secret` entry "
+                "(`total`, `created`, `reused`, items `{id, name}`) when the code's secret "
+                "names created a placeholder secret or were bound to an existing one; a "
+                "placeholder secret stays even if the content is discarded. "
                 "`skipped`: the file's entries left out, each `{entity_type, entity_id, name, "
                 "reason}`; `reason` is `unsupported` (a CrewAI-era entity or node) or "
-                "`disabled` (its feature is switched off)."
+                "`disabled` (its feature is switched off). "
+                "`missing_secrets`, beside `summary`: the names left unbound, as in the flow "
+                "import response."
             )
         ),
         400: OpenApiResponse(
             description="Unreadable file, or `use_import_job`: a `.zip` carrying knowledge "
             "collections."
         ),
-        403: FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
+        403: FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
     },
 }

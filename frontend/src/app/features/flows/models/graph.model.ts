@@ -1,6 +1,7 @@
 import { AuthorshipFields, UserSummary } from '@shared/models';
 import { StorageGrant } from '@shared/utils';
 
+import { MissingImportSecret } from '../../../core/models/import-result.model';
 import { AgentNode } from '../../../visual-programming/core/models/agent-node.model';
 import { GetAudioToTextNodeRequest } from '../../../visual-programming/core/models/audio-to-text.model';
 import { GetClassificationDecisionTableNodeRequest } from '../../../visual-programming/core/models/classification-decision-table-node.model';
@@ -94,7 +95,10 @@ export type GraphContentDto = Pick<GraphDto, Extract<keyof GraphDto, `${string}_
  */
 export interface PartialImportResponse {
     content: GraphContentDto;
+    /** Per entity type, as an import result; its `Secret` entry lists the secrets the paste created and reused. */
     summary: Record<string, unknown>;
+    /** Secret names its code reads that the paste left unbound; absent from older servers. */
+    missing_secrets?: MissingImportSecret[];
 }
 
 export interface CreateGraphDtoRequest {

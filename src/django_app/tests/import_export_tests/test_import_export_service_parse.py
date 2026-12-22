@@ -1,7 +1,8 @@
 """Reading and checking an export file, through ViewSetImportExportService.inspect_entity().
 
 All cases are DB-free: inspect_entity reads and checks the envelope, then InspectService.inspect,
-neither of which touches the ORM.
+neither of which touches the ORM; the caller holds no secrets permission, so the secret review
+reads nothing either.
 """
 
 import io
@@ -10,13 +11,18 @@ import json
 import pytest
 from rest_framework.exceptions import ValidationError
 
+from rbac.access.effective import EffectivePermissions
 from tables.import_export.constants import IMPORT_VERSION
 from tables.import_export.enums import EntityType
 from tables.services.import_export_service import ViewSetImportExportService
 
 
-def _file(raw: bytes) -> io.BytesIO:
-    return io.BytesIO(raw)
+# A caller with no secrets permission: the review answers without reading which secrets exist.
+NO_PERMISSIONS = EffectivePermissions(is_superadmin=False, role=None, by_resource={})
+
+
+def _inspect(service: ViewSetImportExportService, raw: bytes) -> dict:
+    return service.inspect_entity(io.BytesIO(raw), user=None, effective_permissions=NO_PERMISSIONS)
 
 
 def _tool_file(**envelope) -> bytes:
@@ -57,11 +63,11 @@ def service():
 )
 def test_a_file_with_a_bad_envelope_is_refused(service, raw):
     with pytest.raises(ValidationError):
-        service.inspect_entity(_file(raw))
+        _inspect(service, raw)
 
 
 def test_a_file_without_a_version_is_read_as_version_one(service):
-    assert service.inspect_entity(_file(_tool_file())) == {"review_items": []}
+    assert _inspect(service, _tool_file())["review_items"] == []
 
 
 def test_a_version_5_model_endpoint_is_shown_on_its_config():
@@ -85,7 +91,7 @@ def test_a_version_5_model_endpoint_is_shown_on_its_config():
         }
     ).encode()
 
-    result = ViewSetImportExportService(EntityType.AGENT).inspect_entity(_file(payload))
+    result = _inspect(ViewSetImportExportService(EntityType.AGENT), payload)
 
     [item] = result["review_items"]
     assert item["kind"] == "llm_config"

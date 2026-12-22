@@ -34,6 +34,11 @@ export class ReviewNavigatorComponent {
         return code.libraries.split(/\s+/).filter(Boolean);
     }
 
+    /** The secrets the code reads, by name; what the import will do with each is shown in the dialog's Secret list. */
+    public secretNamesText(entry: CodeReviewableEntry): string {
+        return entry.secretNames.join(', ');
+    }
+
     public openFileDetails(entry: CodeReviewableEntry): void {
         this.dialog.open<void, CodeFileDetailsDialogData>(
             CodeFileDetailsDialogComponent,

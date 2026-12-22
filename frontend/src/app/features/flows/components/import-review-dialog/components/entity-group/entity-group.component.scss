@@ -102,6 +102,13 @@
             word-break: break-word;
         }
 
+        // The go-to button after a binned secret's name sits on the name's line.
+        .item-go-to {
+            display: inline-flex;
+            margin-left: 8px;
+            vertical-align: middle;
+        }
+
         .item-transport {
             margin-left: 4px;
             font-size: var(--text-body-medium-size);

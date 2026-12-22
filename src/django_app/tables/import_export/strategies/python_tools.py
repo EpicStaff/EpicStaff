@@ -14,6 +14,7 @@ from tables.import_export.utils import (
     attach_tool_labels,
     compared_values,
     create_filters,
+    create_imported_python_code,
     ensure_unique_identifier,
     filter_by_name_or_renamed_copy,
     import_values,
@@ -22,6 +23,7 @@ from tables.import_export.utils import (
 )
 from tables.models import PythonCode, PythonCodeTool, User
 from tables.serializers.utils.description_sanitizer import sanitize_description
+from tables.services.secrets.declaration_binder import SecretBindingOwner
 
 # Scalar fields compared for reuse, next to the rename-aware name match,
 # get_org_scope_q and python_code_key. An explicit allowlist, not every
@@ -103,7 +105,13 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
                 existing_names=existing_names,
             )
 
-        python_code = self._create_python_code(python_code_data, id_mapper)
+        python_code = create_imported_python_code(
+            python_code_data,
+            id_mapper,
+            owner=SecretBindingOwner(
+                entity_type=self.entity_type.value, name=data.get("name"), field="python_code"
+            ),
+        )
 
         serializer = self.serializer_class(
             data={
@@ -193,13 +201,6 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
             "execution_timeout": PythonCode._meta.get_field("execution_timeout").get_default(),
             **serializer.validated_data,
         }
-
-    def _create_python_code(self, python_code_data: dict, id_mapper: IDMapper) -> PythonCode:
-        serializer = PythonCodeImportSerializer(
-            data=remap_python_code_venv(python_code_data, id_mapper)
-        )
-        serializer.is_valid(raise_exception=True)
-        return serializer.save()
 
     def _create_python_tool_config(
         self, tool: PythonCodeTool, python_tool_config_data: dict, org_id, *, author: User | None

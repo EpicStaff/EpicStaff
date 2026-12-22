@@ -51,18 +51,80 @@ const ELEVENLABS_CONFIG_LEFT_OUT: SkippedImportEntry = {
     reason: 'disabled',
 };
 
+/** An import result carrying only the server's report on the secrets the import's code names. */
+const NOTHING_ABOUT_SECRETS: ImportResult = {};
+
+const SECRET_LEFT_UNBOUND = {
+    entity_type: 'PythonNode',
+    name: 'Fetch',
+    field: 'python_code',
+    secret_name: 'SLACK_TOKEN',
+    reason: 'not_found' as const,
+};
+
+const SECRETS_LEFT_UNBOUND: ImportResult = { missing_secrets: [SECRET_LEFT_UNBOUND] };
+
+/** The import created OPENAI_KEY with a placeholder value and bound the existing GITHUB_TOKEN and JIRA_TOKEN. */
+const SECRETS_CREATED_AND_REUSED: ImportResult = {
+    Secret: {
+        total: 3,
+        created: { count: 1, items: [{ id: 11, name: 'OPENAI_KEY' }] },
+        reused: {
+            count: 2,
+            items: [
+                { id: 5, name: 'GITHUB_TOKEN' },
+                { id: 6, name: 'JIRA_TOKEN' },
+            ],
+        },
+    },
+};
+
+function importedFlowsAndTools(): ImportResult {
+    return {
+        Flow: {
+            total: 2,
+            created: { count: 1, items: [{ id: 1, name: 'Billing' }] },
+            reused: { count: 1, items: [{ id: 2, name: 'Support' }] },
+        },
+        PythonCodeTool: {
+            total: 3,
+            created: {
+                count: 3,
+                items: [
+                    { id: 3, name: 'Writer' },
+                    { id: 4, name: 'Editor' },
+                    { id: 5, name: 'Reviewer' },
+                ],
+            },
+            reused: { count: 0, items: [] },
+        },
+    };
+}
+
+function normalizedText(element: Element | null): string {
+    return (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
+}
+
 function legacyEntry(entityType: string, entityId: number): SkippedImportEntry {
     return { entity_type: entityType, entity_id: entityId, name: null, reason: 'unsupported' };
 }
 
 describe('ImportResultDialogComponent', () => {
     it.each([
-        { skippedEntries: 'none', skipped: undefined, skippedCounts: null },
-        { skippedEntries: 'an empty list', skipped: [], skippedCounts: null },
+        { skippedEntries: 'none', skipped: undefined, skippedCounts: null, secrets: NOTHING_ABOUT_SECRETS },
+        { skippedEntries: 'an empty list', skipped: [], skippedCounts: null, secrets: NOTHING_ABOUT_SECRETS },
+        // A name left unbound is no entity: it changes no count.
+        {
+            skippedEntries: 'none, but secret names left unbound,',
+            skipped: undefined,
+            skippedCounts: null,
+            secrets: SECRETS_LEFT_UNBOUND,
+        },
         {
             skippedEntries: 'a voice config',
             skipped: [VOICE_CONFIG_LEFT_OUT],
             skippedCounts: ['1 OpenAI Realtime Model Configuration'],
+            secrets: NOTHING_ABOUT_SECRETS,
         },
         {
             skippedEntries: 'voice configs of two types',
@@ -72,30 +134,12 @@ describe('ImportResultDialogComponent', () => {
                 { ...ELEVENLABS_CONFIG_LEFT_OUT, entity_id: 10, name: 'Front desk' },
             ],
             skippedCounts: ['2 ElevenLabs Realtime Model Configuration', '1 OpenAI Realtime Model Configuration'],
+            secrets: NOTHING_ABOUT_SECRETS,
         },
     ])(
         'counts and lists only the imported entities when the server reports $skippedEntries skipped',
-        ({ skipped, skippedCounts }) => {
-            const host = render({
-                Flow: {
-                    total: 2,
-                    created: { count: 1, items: [{ id: 1, name: 'Billing' }] },
-                    reused: { count: 1, items: [{ id: 2, name: 'Support' }] },
-                },
-                PythonCodeTool: {
-                    total: 3,
-                    created: {
-                        count: 3,
-                        items: [
-                            { id: 3, name: 'Writer' },
-                            { id: 4, name: 'Editor' },
-                            { id: 5, name: 'Reviewer' },
-                        ],
-                    },
-                    reused: { count: 0, items: [] },
-                },
-                skipped,
-            });
+        ({ skipped, skippedCounts, secrets }) => {
+            const host = render({ ...importedFlowsAndTools(), skipped, ...secrets });
 
             expect(text(host, '.summary-title .summary-count')).toBe('5');
             expect(text(host, '.created-count')).toBe('4');
@@ -113,6 +157,52 @@ describe('ImportResultDialogComponent', () => {
             }
         }
     );
+
+    /** The card in the Import Summary row whose label is `label`. */
+    function summaryCard(host: HTMLElement, label: string): Element | undefined {
+        return Array.from(host.querySelectorAll('.summary-list .summary-item')).find(
+            (card) => normalizedText(card.querySelector('.summary-label')).replace(/^\d+\s*/, '') === label
+        );
+    }
+
+    /** The items listed under the entity group titled `label`, each with its created or reused badge. */
+    function groupItems(host: HTMLElement, label: string): { name: string; status: string }[] {
+        const group = Array.from(host.querySelectorAll('.entity-group')).find((candidate) =>
+            normalizedText(candidate.querySelector('.entity-type-title')).startsWith(label)
+        );
+        return Array.from(group?.querySelectorAll('.entity-item') ?? []).map((item) => ({
+            name: normalizedText(item.querySelector('.item-name')),
+            status: item.querySelector('.status-badge')?.classList.contains('status-created') ? 'created' : 'reused',
+        }));
+    }
+
+    it('shows the secrets as a card counted in the totals, listing the created and the reused ones', () => {
+        const host = render({ ...importedFlowsAndTools(), ...SECRETS_CREATED_AND_REUSED });
+
+        expect(text(host, '.summary-title .summary-count')).toBe('8');
+        expect(text(host, '.created-count')).toBe('5');
+        expect(text(host, '.reused-count')).toBe('3');
+        const card = summaryCard(host, 'Secret');
+        expect(card).toBeDefined();
+        expect(normalizedText(card!.querySelector('.summary-count'))).toBe('3');
+        expect(groupItems(host, 'Secret')).toEqual([
+            { name: 'OPENAI_KEY', status: 'created' },
+            { name: 'GITHUB_TOKEN', status: 'reused' },
+            { name: 'JIRA_TOKEN', status: 'reused' },
+        ]);
+    });
+
+    it.each([
+        {
+            report: 'secrets created and reused, and names left unbound',
+            secrets: { ...SECRETS_CREATED_AND_REUSED, ...SECRETS_LEFT_UNBOUND },
+        },
+        { report: 'names left unbound', secrets: SECRETS_LEFT_UNBOUND },
+    ])('shows no name left unbound anywhere when the server reports $report: the toast tells them', ({ secrets }) => {
+        const host = render({ ...importedFlowsAndTools(), ...secrets });
+
+        expect(host.textContent).not.toContain('SLACK_TOKEN');
+    });
 
     it.each([
         {
