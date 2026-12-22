@@ -10,6 +10,10 @@
         height: 100%;
         overflow: auto;
         scrollbar-gutter: stable;
+
+        &--no-gutter {
+            scrollbar-gutter: auto;
+        }
     }
 
     &__content {
