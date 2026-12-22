@@ -1,0 +1,519 @@
+{
+  "main_entity": "Flow",
+  "version": 7,
+  "Flow": [
+    {
+      "id": 1,
+      "uuid": "86c46076-dae7-5d37-aebb-2dd04f53206e",
+      "name": "Online store support",
+      "description": "An LLM sorts customer messages, and each kind gets its own path: an agent tracks the parcel with a tool, Python applies the return policy, and complaints go to a person.",
+      "metadata": {},
+      "time_to_live": 3600,
+      "enable_persistent_variables": false,
+      "epicchat_enabled": false,
+      "org": 1,
+      "nodes": [
+        {
+          "node_type": "StartNode",
+          "id": 1,
+          "uuid": "ab035207-b1b1-55e7-a666-b693de499487",
+          "metadata": {
+            "position": {
+              "x": 0,
+              "y": 300
+            }
+          },
+          "variables": {
+            "chat_history": [],
+            "user_message": "Hi! Where is my order 10432? I ordered it last week.",
+            "reply": "",
+            "request_human": false
+          }
+        },
+        {
+          "node_type": "PythonNode",
+          "id": 2,
+          "uuid": "7e375e3b-32ca-5665-bcfe-a3882a6e7230",
+          "metadata": {
+            "position": {
+              "x": 320,
+              "y": 300
+            }
+          },
+          "node_name": "Find the order",
+          "node_number": 1,
+          "input_map": {
+            "message": "variables.user_message",
+            "history": "variables.chat_history"
+          },
+          "output_variable_path": "variables.order",
+          "python_code": {
+            "code": "import re\nfrom datetime import date, timedelta\n\n# Demo orders. In your own flow, replace this table with a call to your shop's order system.\nORDERS = {\n    \"10432\": {\"item\": \"Wireless headphones\", \"price\": 89.0, \"status\": \"shipped\",\n              \"tracking_number\": \"EP104320001\", \"delivered_days_ago\": None, \"final_sale\": False},\n    \"10419\": {\"item\": \"Running shoes\", \"price\": 120.0, \"status\": \"delivered\",\n              \"tracking_number\": \"EP104190001\", \"delivered_days_ago\": 12, \"final_sale\": False},\n    \"10388\": {\"item\": \"Winter jacket\", \"price\": 210.0, \"status\": \"delivered\",\n              \"tracking_number\": \"EP103880001\", \"delivered_days_ago\": 45, \"final_sale\": False},\n    \"10450\": {\"item\": \"Gift card\", \"price\": 50.0, \"status\": \"processing\",\n              \"tracking_number\": None, \"delivered_days_ago\": None, \"final_sale\": True},\n}\n\nORDER_NUMBER = re.compile(r\"\\b\\d{5}\\b\")\n\n\ndef find_order_number(message, history):\n    # The current message first, then the earlier messages, newest first:\n    # in a chat the customer may have given the number a few messages ago.\n    texts = [message] + [entry.get(\"content\") or \"\" for entry in reversed(history or [])]\n    for text in texts:\n        match = ORDER_NUMBER.search(text or \"\")\n        if match:\n            return match.group(0)\n    return None\n\n\ndef main(message, history):\n    order_id = find_order_number(message, history)\n    if order_id is None:\n        return None\n    order = ORDERS.get(order_id)\n    if order is None:\n        return {\"order_id\": order_id, \"found\": False}\n    delivered_on = None\n    if order[\"delivered_days_ago\"] is not None:\n        delivered_on = (date.today() - timedelta(days=order[\"delivered_days_ago\"])).isoformat()\n    return {\"order_id\": order_id, \"found\": True, **order, \"delivered_on\": delivered_on}\n",
+            "entrypoint": "main",
+            "venv": null,
+            "global_kwargs": {}
+          },
+          "test_input": {}
+        },
+        {
+          "node_type": "ClassificationDecisionTableNode",
+          "id": 3,
+          "uuid": "71ad01c3-cc49-588f-b8a2-f0385bce5e13",
+          "metadata": {
+            "position": {
+              "x": 720,
+              "y": 300
+            }
+          },
+          "node_name": "What does the customer want?",
+          "node_number": 2,
+          "pre_python_code": null,
+          "pre_input_map": {},
+          "pre_output_variable_path": null,
+          "post_python_code": null,
+          "post_input_map": {},
+          "post_output_variable_path": null,
+          "default_llm_config": null,
+          "fallback_llm_config": null,
+          "use_default_llm_config": true,
+          "default_next_node_id": 8,
+          "next_error_node_id": null,
+          "sections": [],
+          "prompt_configs": [
+            {
+              "id": 1,
+              "prompt_key": "classify",
+              "prompt_text": "Classify the message a customer sent to an online store.\n\nCategories:\n- order_status: asks where an order is, when it arrives or how its delivery goes.\n- return: wants to return an item or get money back.\n- complaint: is unhappy with an item, the service or the courier.\n- other: anything else, such as a question about shipping, payment or opening hours.\n\nEarlier messages of the conversation, oldest first (empty outside a chat):\n{chat_history}\n\nThe customer's message:\n{user_message}",
+              "llm_config": null,
+              "kind": "llm",
+              "decision_config": null,
+              "questions": {},
+              "input_map": {},
+              "output_schema": {
+                "type": "object",
+                "properties": {
+                  "intent": {
+                    "type": "string",
+                    "enum": [
+                      "order_status",
+                      "return",
+                      "complaint",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "intent"
+                ],
+                "additionalProperties": false
+              },
+              "result_variable": "classification",
+              "variable_mappings": {
+                "intent": "intent"
+              }
+            }
+          ],
+          "condition_groups": [
+            {
+              "group_name": "Classify the message",
+              "order": 0,
+              "expression": null,
+              "prompt": 1,
+              "manipulation": null,
+              "continue_flag": true,
+              "next_node_id": null,
+              "dock_visible": true,
+              "field_expressions": {},
+              "field_manipulations": {},
+              "route_code": null,
+              "section": null,
+              "metadata": {}
+            },
+            {
+              "group_name": "Order status",
+              "order": 1,
+              "expression": null,
+              "prompt": null,
+              "manipulation": null,
+              "continue_flag": false,
+              "next_node_id": 4,
+              "dock_visible": true,
+              "field_expressions": {
+                "intent": "\"order_status\""
+              },
+              "field_manipulations": {},
+              "route_code": "ORDER_STATUS",
+              "section": null,
+              "metadata": {}
+            },
+            {
+              "group_name": "Return",
+              "order": 2,
+              "expression": null,
+              "prompt": null,
+              "manipulation": null,
+              "continue_flag": false,
+              "next_node_id": 5,
+              "dock_visible": true,
+              "field_expressions": {
+                "intent": "\"return\""
+              },
+              "field_manipulations": {},
+              "route_code": "RETURN",
+              "section": null,
+              "metadata": {}
+            },
+            {
+              "group_name": "Complaint",
+              "order": 3,
+              "expression": null,
+              "prompt": null,
+              "manipulation": null,
+              "continue_flag": false,
+              "next_node_id": 7,
+              "dock_visible": true,
+              "field_expressions": {
+                "intent": "\"complaint\""
+              },
+              "field_manipulations": {
+                "request_human": "True"
+              },
+              "route_code": "COMPLAINT",
+              "section": null,
+              "metadata": {}
+            }
+          ]
+        },
+        {
+          "node_type": "AgentNode",
+          "id": 4,
+          "uuid": "d616c585-d827-5f82-8d02-1a299cc05240",
+          "metadata": {
+            "position": {
+              "x": 1240,
+              "y": 160
+            }
+          },
+          "node_name": "Answer about the order",
+          "node_number": 3,
+          "input_map": {
+            "message": "variables.user_message",
+            "order": "variables.order"
+          },
+          "output_variable_path": "variables.reply",
+          "agent_definition": 1,
+          "surface_list": [],
+          "inline_surface": {
+            "instructions": "",
+            "tools": {
+              "PythonCodeTool": [
+                {
+                  "python_tool_id": 1,
+                  "mode": "allow",
+                  "name": "",
+                  "description": "",
+                  "settings": {}
+                }
+              ],
+              "MCPTool": []
+            },
+            "knowledge": []
+          },
+          "tasks": [
+            {
+              "id": 4,
+              "name": "Answer about the order",
+              "order": 0,
+              "instructions": "A customer asks about an order.\n\nThe customer's message:\n{message}\n\nThe order record from the shop (None when the conversation has no order number):\n{order}\n\nWrite a short answer in the language of the customer's message:\n- No order record: ask for the five-digit order number.\n- \"found\" is false: say that no order has this number and ask the customer to check it.\n- The order has a tracking number: call the track_parcel tool and say where the parcel is now and what happens next.\n- Otherwise: give the status from the order record.\n\nUse only facts from the order record and the tool.",
+              "output_schema": {},
+              "context_tasks": []
+            }
+          ]
+        },
+        {
+          "node_type": "PythonNode",
+          "id": 5,
+          "uuid": "a3d7ea6f-9de2-59b4-a968-57532ed2d219",
+          "metadata": {
+            "position": {
+              "x": 1240,
+              "y": 400
+            }
+          },
+          "node_name": "Apply the return policy",
+          "node_number": 4,
+          "input_map": {
+            "order": "variables.order"
+          },
+          "output_variable_path": "variables.return_decision",
+          "python_code": {
+            "code": "from datetime import date, timedelta\n\nRETURN_WINDOW_DAYS = 30\n\n\ndef main(order):\n    if not order:\n        return {\"decision\": \"ask_for_order_number\"}\n    if not order[\"found\"]:\n        return {\"decision\": \"order_not_found\", \"order_id\": order[\"order_id\"]}\n    if order[\"final_sale\"]:\n        return {\"decision\": \"refused\", \"item\": order[\"item\"],\n                \"reason\": \"Final-sale items, such as gift cards, cannot be returned.\"}\n    if order[\"status\"] != \"delivered\":\n        return {\"decision\": \"refused\", \"item\": order[\"item\"],\n                \"reason\": \"The order is not delivered yet. It can be returned after delivery.\"}\n    days = order[\"delivered_days_ago\"]\n    if days > RETURN_WINDOW_DAYS:\n        return {\"decision\": \"refused\", \"item\": order[\"item\"],\n                \"reason\": f\"It was delivered {days} days ago, and items can be returned \"\n                          f\"within {RETURN_WINDOW_DAYS} days of delivery.\"}\n    return {\n        \"decision\": \"accepted\",\n        \"item\": order[\"item\"],\n        \"refund_amount_eur\": order[\"price\"],\n        \"send_back_by\": (date.today() + timedelta(days=RETURN_WINDOW_DAYS - days)).isoformat(),\n    }\n",
+            "entrypoint": "main",
+            "venv": null,
+            "global_kwargs": {}
+          },
+          "test_input": {}
+        },
+        {
+          "node_type": "AgentNode",
+          "id": 6,
+          "uuid": "92c40ff6-8aa2-5762-9cb2-9001f19d571b",
+          "metadata": {
+            "position": {
+              "x": 1620,
+              "y": 400
+            }
+          },
+          "node_name": "Answer about the return",
+          "node_number": 5,
+          "input_map": {
+            "message": "variables.user_message",
+            "decision": "variables.return_decision"
+          },
+          "output_variable_path": "variables.reply",
+          "agent_definition": 1,
+          "surface_list": [],
+          "inline_surface": {
+            "instructions": "",
+            "tools": {
+              "PythonCodeTool": [],
+              "MCPTool": []
+            },
+            "knowledge": []
+          },
+          "tasks": [
+            {
+              "id": 6,
+              "name": "Explain the return decision",
+              "order": 0,
+              "instructions": "A customer wants to return an item. The shop's return policy has already decided. Your job is only to tell the customer.\n\nThe customer's message:\n{message}\n\nThe decision of the return policy:\n{decision}\n\nWrite a short answer in the language of the customer's message:\n- ask_for_order_number: ask for the five-digit order number.\n- order_not_found: say that no order has this number and ask the customer to check it.\n- refused: say that the item cannot be returned and give the reason.\n- accepted: confirm the return, give the refund amount in euros and the last day to send the item back.\n\nNever change the decision.",
+              "output_schema": {},
+              "context_tasks": []
+            }
+          ]
+        },
+        {
+          "node_type": "AgentNode",
+          "id": 7,
+          "uuid": "a38b1be6-9ac2-5301-8284-396b11ec424d",
+          "metadata": {
+            "position": {
+              "x": 1240,
+              "y": 580
+            }
+          },
+          "node_name": "Apologize and hand over",
+          "node_number": 6,
+          "input_map": {
+            "message": "variables.user_message"
+          },
+          "output_variable_path": "variables.reply",
+          "agent_definition": 1,
+          "surface_list": [],
+          "inline_surface": {
+            "instructions": "",
+            "tools": {
+              "PythonCodeTool": [],
+              "MCPTool": []
+            },
+            "knowledge": []
+          },
+          "tasks": [
+            {
+              "id": 7,
+              "name": "Apologize and hand over",
+              "order": 0,
+              "instructions": "A customer is unhappy.\n\nThe customer's message:\n{message}\n\nWrite a short answer in the language of the customer's message. Apologize, say in one sentence what went wrong as you understood it, and say that a colleague from the support team will take over this conversation. Do not promise a refund, a discount or any other compensation.",
+              "output_schema": {},
+              "context_tasks": []
+            }
+          ]
+        },
+        {
+          "node_type": "AgentNode",
+          "id": 8,
+          "uuid": "1c7d7c81-23eb-5b16-808b-f80312d67c3d",
+          "metadata": {
+            "position": {
+              "x": 1240,
+              "y": 760
+            }
+          },
+          "node_name": "Answer other questions",
+          "node_number": 7,
+          "input_map": {
+            "message": "variables.user_message"
+          },
+          "output_variable_path": "variables.reply",
+          "agent_definition": 1,
+          "surface_list": [],
+          "inline_surface": {
+            "instructions": "",
+            "tools": {
+              "PythonCodeTool": [],
+              "MCPTool": []
+            },
+            "knowledge": []
+          },
+          "tasks": [
+            {
+              "id": 8,
+              "name": "Answer from the store facts",
+              "order": 0,
+              "instructions": "Answer the customer's question in the language of their message. Use only the store facts below. If the facts do not answer the question, say so and offer to pass it to a colleague.\n\nStore facts:\n- We ship to all EU countries and the United Kingdom. Delivery takes 2 to 5 working days.\n- Shipping is free for orders over 50 euros. Otherwise it costs 4.95 euros.\n- Items can be returned within 30 days of delivery, except gift cards and other final-sale items.\n- We accept cards, PayPal and iDEAL.\n- Support answers on working days from 9:00 to 18:00 CET.\n\nThe customer's message:\n{message}",
+              "output_schema": {},
+              "context_tasks": []
+            }
+          ]
+        },
+        {
+          "node_type": "EndNode",
+          "id": 9,
+          "uuid": "9815e220-b4a2-5d61-b562-686a2770aec6",
+          "metadata": {
+            "position": {
+              "x": 2000,
+              "y": 460
+            }
+          },
+          "output_map": {
+            "reply": "variables.reply",
+            "request_human": "variables.request_human"
+          }
+        },
+        {
+          "node_type": "GraphNote",
+          "id": 10,
+          "uuid": "3dba17c4-7aa9-58ce-9fc2-9995ea5fd590",
+          "metadata": {
+            "position": {
+              "x": 0,
+              "y": 520
+            },
+            "size": {
+              "width": 640,
+              "height": 540
+            }
+          },
+          "content": "How this flow works\n\nA plain LLM would guess an order's status and decide a refund on its own. This flow lets the LLM do only what it does well, understand and write, and takes the facts and the decisions from code and data.\n\n1. \"Find the order\" (Python) finds a five-digit order number in the message, or in earlier chat messages, and reads the order from a demo order table.\n2. \"What does the customer want?\" (Classification Decision Table) asks the LLM to sort the message into order_status, return, complaint or other, then sends the flow down the matching route.\n3. order_status: the agent \"Answer about the order\" calls the track_parcel tool when the order has a tracking number.\n4. return: \"Apply the return policy\" (Python) decides by the 30-day rule. The agent \"Answer about the return\" only explains the decision.\n5. complaint: the table sets \"request_human\" to true, and the agent apologizes. In a chat desk that allows hand-offs, a person takes over.\n6. other: the agent answers from the store facts in its task.\n\nEnd returns \"reply\" and \"request_human\". After Run, open the Session panel to see each step: the order record, the route the table chose, the tool call and the reply.\n\nThe agents run on your organization's default AI model (\"Use Default\"), and so does the table's prompt. Change them in the nodes, or in Settings > AI Models."
+        },
+        {
+          "node_type": "GraphNote",
+          "id": 11,
+          "uuid": "e45d1ad3-de10-55ee-8b68-93d571f0cbe7",
+          "metadata": {
+            "position": {
+              "x": 720,
+              "y": 840
+            },
+            "size": {
+              "width": 480,
+              "height": 440
+            }
+          },
+          "content": "Try these messages\n\nReplace \"user_message\" in Start and click Run, or click \"Save and try in chat\" on the example page and chat with the flow.\n\n- Where is my order 10432? (shipped: the agent calls track_parcel)\n- I want to return my running shoes, order 10419. (delivered 12 days ago: the return is accepted)\n- Can I return order 10388? (delivered 45 days ago: the return is refused)\n- Can I return the gift card from order 10450? (final sale: refused)\n- The courier threw my parcel over the fence and the box is crushed! (complaint: a person takes over)\n- Do you ship to Canada? (other: the store facts do not say, so the agent offers a colleague)\n\nThe orders and the parcel tracking are demo data inside the \"Find the order\" node and the track_parcel tool. Connect your own order system and carrier there."
+        }
+      ],
+      "edge_list": [
+        {
+          "id": 1,
+          "start_node_id": 1,
+          "end_node_id": 2,
+          "metadata": {}
+        },
+        {
+          "id": 2,
+          "start_node_id": 2,
+          "end_node_id": 3,
+          "metadata": {}
+        },
+        {
+          "id": 3,
+          "start_node_id": 5,
+          "end_node_id": 6,
+          "metadata": {}
+        },
+        {
+          "id": 4,
+          "start_node_id": 4,
+          "end_node_id": 9,
+          "metadata": {}
+        },
+        {
+          "id": 5,
+          "start_node_id": 6,
+          "end_node_id": 9,
+          "metadata": {}
+        },
+        {
+          "id": 6,
+          "start_node_id": 7,
+          "end_node_id": 9,
+          "metadata": {}
+        },
+        {
+          "id": 7,
+          "start_node_id": 8,
+          "end_node_id": 9,
+          "metadata": {}
+        }
+      ],
+      "labels": []
+    }
+  ],
+  "AgentDefinition": [
+    {
+      "id": 1,
+      "name": "Store support assistant",
+      "description": "Answers the customers of an online store from the facts it is given.",
+      "instruction_list": [
+        {
+          "name": "Role.md",
+          "content": "You answer the customers of an online store. Write briefly and politely, in the language of the customer's message. Use only the facts you are given and the results of your tools. Never invent an order detail, a date, a price or a rule."
+        }
+      ],
+      "metadata": {},
+      "llm_config": null,
+      "fallback_llm_config": null,
+      "use_default_llm_config": true,
+      "max_iter": 15,
+      "max_rpm": 30,
+      "max_execution_time": 600,
+      "max_retry_limit": 3,
+      "default_temperature": null,
+      "max_tool_calls": 15,
+      "tool_timeout": 300,
+      "max_consecutive_failures": 3,
+      "schema_max_retries": 2,
+      "owned_surfaces": [],
+      "default_surfaces": []
+    }
+  ],
+  "PythonCodeTool": [
+    {
+      "id": 1,
+      "name": "track_parcel",
+      "description": "Returns the tracking events of a parcel, newest last. Demo data: it knows only the parcels of the example orders.",
+      "variables": [
+        {
+          "name": "tracking_number",
+          "type": "string",
+          "description": "The tracking number from the order record, such as EP104320001.",
+          "input_type": "agent_input",
+          "required": true
+        }
+      ],
+      "python_code": {
+        "code": "from datetime import date, timedelta\n\n# Demo tracking events. In your own flow, replace this table with a call to your carrier's API.\nEVENTS = {\n    \"EP104320001\": [\n        (3, \"Picked up from the warehouse\", \"Rotterdam\"),\n        (2, \"Arrived at the sorting centre\", \"Utrecht\"),\n        (0, \"Out for delivery\", \"Amsterdam\"),\n    ],\n    \"EP104190001\": [\n        (15, \"Picked up from the warehouse\", \"Rotterdam\"),\n        (12, \"Delivered to the customer\", \"Haarlem\"),\n    ],\n    \"EP103880001\": [\n        (48, \"Picked up from the warehouse\", \"Rotterdam\"),\n        (45, \"Delivered to the customer\", \"Leiden\"),\n    ],\n}\n\n\ndef main(tracking_number):\n    tracking_number = (tracking_number or \"\").strip().upper()\n    events = EVENTS.get(tracking_number)\n    if events is None:\n        return {\"found\": False, \"tracking_number\": tracking_number}\n    return {\n        \"found\": True,\n        \"tracking_number\": tracking_number,\n        \"events\": [\n            {\"date\": (date.today() - timedelta(days=days_ago)).isoformat(), \"event\": event, \"place\": place}\n            for days_ago, event, place in events\n        ],\n    }\n",
+        "entrypoint": "main",
+        "venv": null,
+        "global_kwargs": {}
+      },
+      "built_in": false,
+      "use_storage": false,
+      "python_code_tool_config": [],
+      "labels": [],
+      "org": 1
+    }
+  ]
+}
