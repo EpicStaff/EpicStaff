@@ -1,15 +1,17 @@
-import { HttpErrorResponse } from '@angular/common/http';
-import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
+import { CUSTOM_ELEMENTS_SCHEMA, EnvironmentProviders, Provider, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
 import { By } from '@angular/platform-browser';
 import { JsonEditorComponent } from '@shared/components';
 import { ChatSendKey } from '@shared/models';
 import { MonacoEditorModule } from 'ngx-monaco-editor-v2';
-import { of, Subject, throwError } from 'rxjs';
+import { NEVER, of, Subject, throwError } from 'rxjs';
 
 import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token';
 import { ProfileService } from '../../../../services/auth/profile.service';
+import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import { ChatConversation, ChatOperatorMessage, ChatSendResult } from '../../models/chat.model';
 import { ChatApiService } from '../../services/chat-api.service';
@@ -54,87 +56,92 @@ const row = (overrides: Partial<ChatConversation> = {}): ChatConversation => ({
     ...overrides,
 });
 
+let fixture: ComponentFixture<ChatThreadComposerComponent>;
+const readyEpoch = signal(0);
+const conversationActions = { refresh: vi.fn() };
+// The signed-in user; `chat_send_key` is the one preference the composer reads.
+const currentUser = signal<{ id: number; preferences: { general: { chat_send_key?: ChatSendKey } } }>({
+    id: 3,
+    preferences: { general: {} },
+});
+
+const host = (): HTMLElement => fixture.nativeElement;
+const input = (): HTMLTextAreaElement => host().querySelector('textarea') as HTMLTextAreaElement;
+const roleButtons = () => Array.from(host().querySelectorAll<HTMLButtonElement>('.composer__role'));
+
+function setInputs(inputs: Record<string, unknown>): void {
+    Object.entries(inputs).forEach(([name, value]) => fixture.componentRef.setInput(name, value));
+    fixture.detectChanges();
+}
+
+const draft = (): string => input().value;
+
+function type(value: string): void {
+    input().value = value;
+    input().dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+}
+
+const sendButton = (): HTMLButtonElement => host().querySelector('.composer__send') as HTMLButtonElement;
+const takeOverButton = (): HTMLButtonElement | null =>
+    host().querySelector<HTMLButtonElement>('.composer__take-over-button');
+
+function openExtraData(): void {
+    (host().querySelector('.composer__extra-toggle') as HTMLButtonElement).click();
+    fixture.detectChanges();
+}
+
+/** Typing in the editor: Monaco does not run in jsdom, so its change output is emitted as the editor would. */
+function typeExtraData(value: string): void {
+    const editor = fixture.debugElement.query(By.directive(JsonEditorComponent))
+        .componentInstance as JsonEditorComponent;
+    editor.onJsonChange(value);
+    fixture.detectChanges();
+}
+
+function pressEnter(): void {
+    press({ key: 'Enter' });
+}
+
+/** A keydown in the message field; returns whether the composer kept the field from handling it. */
+function press(init: KeyboardEventInit): boolean {
+    const event = new KeyboardEvent('keydown', { ...init, cancelable: true });
+    input().dispatchEvent(event);
+    fixture.detectChanges();
+    return event.defaultPrevented;
+}
+
+/** The composer on the given chat API; the rest of the page is stubbed. */
+function createComposer(chatApiProviders: (Provider | EnvironmentProviders)[]): void {
+    vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+    vi.clearAllMocks();
+    currentUser.set({ id: 3, preferences: { general: {} } });
+    TestBed.configureTestingModule({
+        imports: [ChatThreadComposerComponent],
+        providers: [
+            ...chatApiProviders,
+            { provide: ChatInboxStreamService, useValue: { readyEpoch } },
+            { provide: ToastService, useValue: { error: vi.fn() } },
+            { provide: ChatConversationActionsService, useValue: conversationActions },
+            { provide: ProfileService, useValue: { currentUserSignal: currentUser } },
+            { provide: PLATFORM_IS_MAC, useValue: false },
+        ],
+    });
+    // Monaco does not run in jsdom: as in the editor's own spec, its host renders as an unknown element.
+    TestBed.overrideComponent(JsonEditorComponent, {
+        remove: { imports: [MonacoEditorModule, FormsModule] },
+        add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+    });
+    fixture = TestBed.createComponent(ChatThreadComposerComponent);
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
 describe('ChatThreadComposerComponent', () => {
-    let fixture: ComponentFixture<ChatThreadComposerComponent>;
-    const readyEpoch = signal(0);
-    const chatApi = { sendAsVisitor: vi.fn(), reply: vi.fn() };
-    const conversationActions = { refresh: vi.fn() };
-    // The signed-in user; `chat_send_key` is the one preference the composer reads.
-    const currentUser = signal<{ id: number; preferences: { general: { chat_send_key?: ChatSendKey } } }>({
-        id: 3,
-        preferences: { general: {} },
-    });
+    // The desk's limits never arrive here: before they do, the composer leaves every check to the server.
+    const chatApi = { sendAsVisitor: vi.fn(), reply: vi.fn(), getVisitorConversation: vi.fn(() => NEVER) };
 
-    const host = (): HTMLElement => fixture.nativeElement;
-    const input = (): HTMLTextAreaElement => host().querySelector('textarea') as HTMLTextAreaElement;
-    const roleButtons = () => Array.from(host().querySelectorAll<HTMLButtonElement>('.composer__role'));
-
-    function setInputs(inputs: Record<string, unknown>): void {
-        Object.entries(inputs).forEach(([name, value]) => fixture.componentRef.setInput(name, value));
-        fixture.detectChanges();
-    }
-
-    const draft = (): string => input().value;
-
-    function type(value: string): void {
-        input().value = value;
-        input().dispatchEvent(new Event('input'));
-        fixture.detectChanges();
-    }
-
-    const sendButton = (): HTMLButtonElement => host().querySelector('.composer__send') as HTMLButtonElement;
-    const takeOverButton = (): HTMLButtonElement | null =>
-        host().querySelector<HTMLButtonElement>('.composer__take-over-button');
-
-    function openExtraData(): void {
-        (host().querySelector('.composer__extra-toggle') as HTMLButtonElement).click();
-        fixture.detectChanges();
-    }
-
-    /** Typing in the editor: Monaco does not run in jsdom, so its change output is emitted as the editor would. */
-    function typeExtraData(value: string): void {
-        const editor = fixture.debugElement.query(By.directive(JsonEditorComponent))
-            .componentInstance as JsonEditorComponent;
-        editor.onJsonChange(value);
-        fixture.detectChanges();
-    }
-
-    function pressEnter(): void {
-        press({ key: 'Enter' });
-    }
-
-    /** A keydown in the message field; returns whether the composer kept the field from handling it. */
-    function press(init: KeyboardEventInit): boolean {
-        const event = new KeyboardEvent('keydown', { ...init, cancelable: true });
-        input().dispatchEvent(event);
-        fixture.detectChanges();
-        return event.defaultPrevented;
-    }
-
-    beforeEach(() => {
-        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        vi.clearAllMocks();
-        currentUser.set({ id: 3, preferences: { general: {} } });
-        TestBed.configureTestingModule({
-            imports: [ChatThreadComposerComponent],
-            providers: [
-                { provide: ChatApiService, useValue: chatApi },
-                { provide: ChatInboxStreamService, useValue: { readyEpoch } },
-                { provide: ToastService, useValue: { error: vi.fn() } },
-                { provide: ChatConversationActionsService, useValue: conversationActions },
-                { provide: ProfileService, useValue: { currentUserSignal: currentUser } },
-                { provide: PLATFORM_IS_MAC, useValue: false },
-            ],
-        });
-        // Monaco does not run in jsdom: as in the editor's own spec, its host renders as an unknown element.
-        TestBed.overrideComponent(JsonEditorComponent, {
-            remove: { imports: [MonacoEditorModule, FormsModule] },
-            add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
-        });
-        fixture = TestBed.createComponent(ChatThreadComposerComponent);
-    });
-
-    afterEach(() => vi.unstubAllGlobals());
+    beforeEach(() => createComposer([{ provide: ChatApiService, useValue: chatApi }]));
 
     it('sends a visitor message with its extra data on the public path', () => {
         chatApi.sendAsVisitor.mockReturnValue(of({ message_id: 'm-1', state: 'forwarded_to_operator' }));
@@ -340,5 +347,119 @@ describe('ChatThreadComposerComponent', () => {
             pressEnter();
             expect(conversationActions.refresh).not.toHaveBeenCalled();
         });
+    });
+});
+
+// The real chat API against HttpTestingController: what reaches the chat service is what is pinned.
+describe('ChatThreadComposerComponent, writing as the visitor within the desk limits', () => {
+    const MESSAGES_URL = '/chat/public/v1/conversations/c-1/messages';
+    let http: HttpTestingController;
+
+    /** The open conversation's state, read as its visitor: where the composer learns the desk limits. */
+    function limitsRequest(): TestRequest {
+        const request = http.expectOne({ method: 'GET', url: '/chat/public/v1/conversations/c-1' });
+        expect(request.request.headers.get('Authorization')).toBe('Bearer vt-1');
+        return request;
+    }
+
+    /** The state as the chat service returns it; the composer reads the two limits only. */
+    const conversationState = (limits: { max_message_length?: number; extra_data_max_bytes?: number }) => ({
+        mode: 'bot',
+        state: 'idle',
+        status: 'open',
+        close_reason: null,
+        closed_at: null,
+        bot_display_name: 'Assistant',
+        operator_display_name: 'Support',
+        capabilities: ['stop'],
+        action_max_bytes: 4096,
+        max_message_length: 1000,
+        extra_data_max_bytes: 1000,
+        ...limits,
+    });
+
+    /** Answers the read; the composer takes the answer up a moment later, so the next step waits for it. */
+    async function answerLimitsRead(answer: (request: TestRequest) => void): Promise<void> {
+        answer(limitsRequest());
+        await fixture.whenStable();
+        fixture.detectChanges();
+    }
+
+    const deskAllows = (limits: { max_message_length?: number; extra_data_max_bytes?: number }) =>
+        answerLimitsRead((request) => request.flush(conversationState(limits)));
+
+    /** The bodies of the visitor messages POSTed so far, each answered as accepted. */
+    function sentMessages(): unknown[] {
+        return http.match({ method: 'POST', url: MESSAGES_URL }).map((request) => {
+            request.flush({ message_id: 'm-1', state: 'processing' });
+            return request.request.body;
+        });
+    }
+
+    beforeEach(() => {
+        createComposer([
+            provideHttpClient(),
+            provideHttpClientTesting(),
+            { provide: ConfigService, useValue: { chatApiUrl: '/chat/' } },
+        ]);
+        http = TestBed.inject(HttpTestingController);
+        setInputs({ conversation: row(), visitorToken: 'vt-1' });
+    });
+
+    afterEach(() => http.verify());
+
+    it.each<{ case: string; draft: string; sent: object[] }>([
+        // Counted in characters as the server counts them: an emoji is one, not two UTF-16 units.
+        { case: 'sends five emoji', draft: '😀😀😀😀😀', sent: [{ content: '😀😀😀😀😀' }] },
+        { case: 'sends nothing for six emoji', draft: '😀😀😀😀😀😀', sent: [] },
+        { case: 'sends nothing for six letters', draft: 'abcdef', sent: [] },
+    ])('on a desk that allows 5 characters, $case', async ({ draft, sent }) => {
+        await deskAllows({ max_message_length: 5 });
+        type(draft);
+        pressEnter();
+        expect(sentMessages()).toEqual(sent);
+    });
+
+    it.each<{ case: string; extraData: string; sent: object[] }>([
+        {
+            // Measured as the server measures it: compact JSON, so the spaces typed do not count.
+            case: 'sends 10 bytes of compact JSON typed with spaces',
+            extraData: '{ "a": "bc" }',
+            sent: [{ content: 'hello', chat_extra_data: { a: 'bc' } }],
+        },
+        { case: 'refuses 10 characters that are 12 UTF-8 bytes', extraData: '{"a":"éé"}', sent: [] },
+        { case: 'refuses 20 bytes', extraData: '{"key":"long value"}', sent: [] },
+    ])('on a desk that allows 10 bytes of extra data, $case', async ({ extraData, sent }) => {
+        await deskAllows({ extra_data_max_bytes: 10 });
+        openExtraData();
+        typeExtraData(extraData);
+        type('hello');
+        pressEnter();
+        expect(sentMessages()).toEqual(sent);
+        // A refusal is said where invalid extra data is, never silent.
+        expect(host().querySelector('[role="alert"]') !== null).toBe(sent.length === 0);
+    });
+
+    it('leaves the length to the server when the desk limits cannot be read', async () => {
+        await answerLimitsRead((request) =>
+            request.flush({ detail: 'Server error.' }, { status: 500, statusText: 'Internal Server Error' })
+        );
+        // Longer than any desk allows.
+        const longDraft = 'a'.repeat(100_001);
+        type(longDraft);
+        pressEnter();
+        expect(sentMessages()).toEqual([{ content: longDraft }]);
+    });
+
+    it("holds an operator reply to no desk limit: the limits are the widget visitor's", async () => {
+        await deskAllows({ max_message_length: 5 });
+        setInputs({ conversation: row({ mode: 'human', assigned_operator_id: 3 }), isClaimedByMe: true });
+        roleButtons()[1].click();
+        fixture.detectChanges();
+        type('abcdef');
+        pressEnter();
+        const reply = http.expectOne({ method: 'POST', url: '/chat/operator/v1/conversations/c-1/messages' });
+        expect(reply.request.body).toEqual({ content: 'abcdef' });
+        reply.flush({ id: 'm-2', role: 'operator', content: 'abcdef' });
     });
 });

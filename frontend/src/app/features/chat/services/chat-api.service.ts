@@ -24,6 +24,7 @@ import {
     ChatSnippet,
     ChatTestConversation,
     ChatTicket,
+    ChatVisitorConversationState,
     ChatVisitorMessageExtras,
 } from '../models/chat.model';
 
@@ -208,6 +209,14 @@ export class ChatApiService {
         return this.http.post<ChatSendResult>(
             `${this.publicUrl}conversations/${conversationId}/messages`,
             body,
+            this.asVisitor(visitorToken)
+        );
+    }
+
+    /** The conversation's state as the widget reads it on load, with the desk's limits on a visitor message. */
+    getVisitorConversation(conversationId: string, visitorToken: string): Observable<ChatVisitorConversationState> {
+        return this.http.get<ChatVisitorConversationState>(
+            `${this.publicUrl}conversations/${conversationId}`,
             this.asVisitor(visitorToken)
         );
     }

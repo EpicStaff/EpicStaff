@@ -117,6 +117,8 @@ describe('ChatPageComponent and the URL', () => {
         getConversations: vi.fn((params: ConversationListParams) => respond(params)),
         getMessages: vi.fn(() => of([] as ChatOperatorMessage[])),
         issueVisitorToken: vi.fn(() => NEVER),
+        // Answered, so a test chat's composer settles; no spec here sends a message.
+        getVisitorConversation: vi.fn(() => of({ max_message_length: 4000, extra_data_max_bytes: 8192 })),
         createTestConversation: vi.fn(),
         // By default the server does not know the id either.
         getConversation: vi.fn(

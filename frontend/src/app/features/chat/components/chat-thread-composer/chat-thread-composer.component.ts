@@ -1,3 +1,4 @@
+import { DecimalPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     afterRenderEffect,
@@ -14,7 +15,7 @@ import {
     untracked,
     viewChild,
 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { rxResource, takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import {
@@ -71,12 +72,25 @@ let nextComposerId = 0;
 
 const EXTRA_DATA_ERROR = 'Extra data must be a JSON object, e.g. {"plan": "pro"}.';
 
-/** The widget's `chat_extra_data`: empty is none; anything but a JSON object is refused before it is sent. */
-function parseExtraData(text: string): { value: Record<string, unknown> | null; error: string | null } {
+/**
+ * The widget's `chat_extra_data`: empty is none; anything but a JSON object, or one over the desk's limit when it is
+ * known, is refused before it is sent. Measured as the server measures it, compact JSON in UTF-8 bytes, except float
+ * formatting (the server still decides).
+ */
+function parseExtraData(
+    text: string,
+    maxBytes: number | undefined
+): { value: Record<string, unknown> | null; error: string | null } {
     if (!text.trim()) return { value: null, error: null };
     try {
         const parsed: unknown = JSON.parse(text);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            if (maxBytes !== undefined) {
+                const size = new TextEncoder().encode(JSON.stringify(parsed)).length;
+                if (size > maxBytes) {
+                    return { value: null, error: `Extra data is ${size} bytes; at most ${maxBytes} are accepted.` };
+                }
+            }
             return { value: parsed as Record<string, unknown>, error: null };
         }
     } catch {
@@ -97,7 +111,14 @@ const ROLES: { id: ChatComposerRole; label: string; icon: string }[] = [
  */
 @Component({
     selector: 'app-chat-thread-composer',
-    imports: [ReactiveFormsModule, MatTooltip, AppSvgIconComponent, HintMessageComponent, JsonEditorComponent],
+    imports: [
+        DecimalPipe,
+        ReactiveFormsModule,
+        MatTooltip,
+        AppSvgIconComponent,
+        HintMessageComponent,
+        JsonEditorComponent,
+    ],
     templateUrl: './chat-thread-composer.component.html',
     styleUrls: ['./chat-thread-composer.component.scss'],
 })
@@ -140,6 +161,28 @@ export class ChatThreadComposerComponent {
     readonly isAwaitingRun = signal(false);
     readonly isProcessing = computed(() => this.conversation().state === 'processing' || this.isAwaitingRun());
     readonly isVisitor = computed(() => this.role() === 'visitor');
+    // Read once per conversation and visitor token, as the widget reads them on load. A new conversation drops the
+    // value and any read in flight, so a switch never applies another desk's limits.
+    private readonly deskLimitsResource = rxResource({
+        params: () => {
+            const token = this.canWriteAsVisitor() ? this.visitorToken() : undefined;
+            return token ? { conversationId: this.conversationId(), token } : undefined;
+        },
+        stream: ({ params }) => this.chatApi.getVisitorConversation(params.conversationId, params.token),
+    });
+    // What a visitor message is held to here. None until read, when unreadable, and for the operator: the server decides.
+    private readonly deskLimits = computed(() =>
+        this.isVisitor() && this.deskLimitsResource.hasValue() ? this.deskLimitsResource.value() : null
+    );
+    // In code points, as the server's len() counts: an emoji is one character, not two UTF-16 units.
+    protected readonly messageCounter = computed(() => {
+        const limits = this.deskLimits();
+        return limits ? { count: [...this.messageText()].length, max: limits.max_message_length } : null;
+    });
+    protected readonly isMessageTooLong = computed(() => {
+        const counter = this.messageCounter();
+        return !!counter && counter.count > counter.max;
+    });
     // Writing as the operator on a conversation the user does not hold: the field gives way to a call to take it.
     readonly takeOverNote = computed<TakeOverNote | null>(() => {
         if (this.isVisitor() || this.isClaimedByMe()) return null;
@@ -161,10 +204,12 @@ export class ChatThreadComposerComponent {
     readonly isExtraDataOpen = signal(false);
     // The extra-data error waits for a blur or a send attempt, so it is not announced on every keystroke.
     readonly isExtraDataTouched = signal(false);
-    readonly extraData = computed(() => parseExtraData(this.extraDataText()));
-    // The message input stays usable while the JSON is wrong; only sending is blocked.
+    readonly extraData = computed(() => parseExtraData(this.extraDataText(), this.deskLimits()?.extra_data_max_bytes));
+    // The message input stays usable while the JSON is wrong or a field is over its limit; only sending is blocked.
     readonly extraDataError = computed(() => (this.isExtraDataTouched() ? this.extraData().error : null));
-    readonly canSubmit = computed(() => this.canSend() && !(this.isVisitor() && this.extraData().error));
+    readonly canSubmit = computed(
+        () => this.canSend() && !(this.isVisitor() && this.extraData().error) && !this.isMessageTooLong()
+    );
     // With Enter sending, the hint names the way to a new line; with Ctrl+Enter sending, the way to send.
     protected readonly shortcutHint = computed<ShortcutHint>(() => {
         const sendKey = this.userPreferences.chatSendKey();
@@ -199,6 +244,7 @@ export class ChatThreadComposerComponent {
     private readonly composerId = nextComposerId++;
     protected readonly visitorUnavailableId = `chat-composer-visitor-unavailable-${this.composerId}`;
     protected readonly message = new FormControl('', { nonNullable: true, validators: [Validators.required] });
+    protected readonly messageTooLongId = `chat-composer-message-too-long-${this.composerId}`;
     protected readonly extraDataId = `chat-composer-extra-data-${this.composerId}`;
     protected readonly extraDataEditorOptions = {
         ...JSON_EDITOR_OPTIONS,
@@ -215,6 +261,8 @@ export class ChatThreadComposerComponent {
     private readonly destroyRef = inject(DestroyRef);
     private readonly userPreferences = inject(UserPreferencesService);
     private readonly isMac = inject(PLATFORM_IS_MAC);
+    // The draft as a signal, for the counter; declared after the control it reads.
+    private readonly messageText = toSignal(this.message.valueChanges, { initialValue: this.message.value });
     // Driven by the control, not by keystrokes: a paste, a send's reset and a conversation switch re-fit it too.
     private readonly fitOnValue = this.message.valueChanges
         .pipe(takeUntilDestroyed())

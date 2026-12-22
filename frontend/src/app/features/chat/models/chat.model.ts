@@ -297,6 +297,13 @@ export interface ChatSendResult {
     state: ChatSendState;
 }
 
+// A conversation's state as its visitor reads it (public), typed only as far as it is read: the desk's limits on a
+// visitor message. `content` is counted in characters; `chat_extra_data` in bytes of compact UTF-8 JSON.
+export interface ChatVisitorConversationState {
+    max_message_length: number;
+    extra_data_max_bytes: number;
+}
+
 export interface ChatTicket {
     ticket: string;
     expires_in: number;

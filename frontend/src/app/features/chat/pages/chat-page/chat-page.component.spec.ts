@@ -166,6 +166,8 @@ describe('ChatPageComponent', () => {
         // Selecting a test conversation fetches its visitor token: by default the request has not answered yet.
         issueVisitorToken: vi.fn((): Observable<{ visitor_token: string }> => NEVER),
         sendAsVisitor: vi.fn(),
+        // The desk's limits never arrive, so the composer checks nothing on the client.
+        getVisitorConversation: vi.fn(() => NEVER),
         claim: vi.fn(),
         release: vi.fn(),
         close: vi.fn(),
