@@ -97,6 +97,9 @@ export type ChatBindingInput = Pick<
 // PATCH body: only the keys that changed; the server applies `exclude_unset`.
 export type ChatBindingPatch = Partial<ChatBindingInput>;
 
+// POST body: a name and a flow at least; the server's defaults stand for every key left out.
+export type ChatBindingCreate = Pick<ChatBindingInput, 'name' | 'graph_id'> & ChatBindingPatch;
+
 // What a deployment caps: the token budgets and the inactivity durations.
 type ChatBindingCapped = Pick<
     ChatBinding,

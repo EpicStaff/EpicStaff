@@ -18,7 +18,7 @@
           "id": 1,
           "uuid": "db437745-a123-4913-af7b-9af4be362075",
           "metadata": {"position": {"x": 0, "y": 0}},
-          "variables": {"text": ""}
+          "variables": {"chat_history": [], "user_message": "Our city library has opened a new reading room on the second floor of the main building. The room has forty seats, free Wi-Fi and a power socket at every desk, and it stays open until ten in the evening on weekdays. Visitors can book a desk online up to a week in advance, while half of the seats are kept for walk-ins. The library also lends laptops for use inside the building: a reader shows their library card and takes a laptop for up to three hours. The project took eight months and was paid for by the city budget and a grant from a local foundation. In the first week more than six hundred people used the room, and the library plans to add a zone for group work in the spring."}
         },
         {
           "node_type": "AgentNode",
@@ -27,8 +27,8 @@
           "metadata": {"position": {"x": 320, "y": 0}},
           "node_name": "Summarize",
           "node_number": 1,
-          "input_map": {"text": "variables.text"},
-          "output_variable_path": "variables.summary",
+          "input_map": {"text": "variables.user_message"},
+          "output_variable_path": "variables.reply",
           "agent_definition": 1,
           "surface_list": [],
           "inline_surface": null,
@@ -48,14 +48,14 @@
           "id": 3,
           "uuid": "58bd45b0-1d80-4472-83de-afbb213b273a",
           "metadata": {"position": {"x": 850, "y": 0}},
-          "output_map": {"context": "variables"}
+          "output_map": {"reply": "variables.reply"}
         },
         {
           "node_type": "GraphNote",
           "id": 4,
           "uuid": "93466be2-060e-4c74-ad65-e8111856a0ce",
-          "metadata": {"position": {"x": 0, "y": 200}, "size": {"width": 560, "height": 260}},
-          "content": "How this flow works\n\n1. Start holds the variable \"text\": the text to summarize. Run asks for it.\n2. The agent node \"Summarize\" reads it, writes a summary of three to five sentences and stores it in \"summary\".\n3. End returns the variables, the summary among them.\n\nThe agent runs on your organization's default AI model (\"Use Default\"). Change it in the agent node, or in Settings > AI Models."
+          "metadata": {"position": {"x": 0, "y": 200}, "size": {"width": 560, "height": 420}},
+          "content": "How this flow works\n\n1. Start holds two variables. \"user_message\" is the text to summarize; it comes with a sample text. \"chat_history\" holds the earlier messages of a chat; this flow does not use it.\n2. The agent node \"Summarize\" reads \"user_message\", writes a summary of three to five sentences and stores it in \"reply\".\n3. End returns \"reply\". After Run, read it in the Session panel under \"Flow finished\" > Final Output.\n\nTo summarize your own text, open your saved flow, replace \"user_message\" under Domain and click Run. If Conversations are on in your EpicStaff, click \"Save and try in chat\" on the example page instead and send your text as a chat message: the chat fills \"user_message\" and \"chat_history\" and shows \"reply\".\n\nThe agent runs on your organization's default AI model (\"Use Default\"). Change it in the agent node, or in Settings > AI Models."
         }
       ],
       "edge_list": [

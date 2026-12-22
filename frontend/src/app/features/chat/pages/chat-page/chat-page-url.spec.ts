@@ -361,4 +361,33 @@ describe('ChatPageComponent and the URL', () => {
         expect(toast.error).toHaveBeenCalled();
         expect(location.path()).toBe('/chat-bindings/b-2');
     });
+
+    it('starts one test chat on the desk it was opened on to try a flow, once that desk is known, and none on coming back to it', async () => {
+        const created = row('t-1', {
+            binding_id: 'd1',
+            is_test: true,
+            last_message_at: null,
+            last_message_preview: '',
+        });
+        chatApi.createTestConversation.mockReturnValue(of({ visitor_token: 'vt-1', conversation: created }));
+        // The desk was created a moment ago: the list the page holds lacks it, and the fresh list it asks for is late.
+        const desks$ = new Subject<ChatBinding[]>();
+        chatApi.getBindings.mockReturnValueOnce(desks$);
+
+        await TestBed.inject(Router).navigateByUrl('/chat-bindings/d1', { state: { startTestChat: true } });
+        await settle();
+        expect(chatApi.createTestConversation).not.toHaveBeenCalled();
+
+        desks$.next([...DESKS, { ...binding, id: 'd1', name: 'Summarize a text', graph_id: 12 }]);
+        await settle();
+        expect(chatApi.createTestConversation).toHaveBeenCalledTimes(1);
+        expect(chatApi.createTestConversation).toHaveBeenCalledWith('d1');
+        expect(page().selected()?.id).toBe('t-1');
+
+        // Away and back through history: the page opens again on the same history entry.
+        await open('/agents');
+        await historyMove(() => location.back());
+        expect(location.path()).toMatch(/^\/chat-bindings\/d1/);
+        expect(chatApi.createTestConversation).toHaveBeenCalledTimes(1);
+    });
 });

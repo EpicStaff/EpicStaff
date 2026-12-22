@@ -7,7 +7,7 @@ import { SKIP_FORBIDDEN_RELOAD } from '../../../core/interceptors/skip-forbidden
 import { ConfigService } from '../../../services/config';
 import {
     ChatBinding,
-    ChatBindingInput,
+    ChatBindingCreate,
     ChatBindingLimits,
     ChatBindingPatch,
     ChatBindingWithSecret,
@@ -74,7 +74,7 @@ export class ChatApiService {
     }
 
     /** A save whose flow fails the contract still succeeds: it returns the binding paused, with its errors. */
-    createBinding(body: ChatBindingInput): Observable<ChatBindingWithSecret> {
+    createBinding(body: ChatBindingCreate): Observable<ChatBindingWithSecret> {
         return this.http.post<ChatBindingWithSecret>(`${this.operatorUrl}bindings`, body);
     }
 

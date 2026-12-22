@@ -63,9 +63,37 @@
     white-space: nowrap;
 }
 
-.save-button {
-    flex-shrink: 0;
+.header-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-width: 0;
     margin-left: auto;
+
+    app-button {
+        flex-shrink: 0;
+    }
+}
+
+// Wraps, as the names in it are the point of the line, but at most to two lines: a name can be 255 characters and
+// the header's height is fixed. The whole line is in its tooltip.
+.try-status {
+    display: -webkit-box;
+    max-width: 22rem;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    color: var(--color-text-secondary);
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+
+    // Primary text, underlined: accent text at this size is below AA contrast on the header.
+    a {
+        color: var(--color-text-primary);
+        text-decoration: underline;
+    }
 }
 
 .body {

@@ -23,14 +23,49 @@
             {{ view.example.name }}
         </h1>
         <span class="read-only-tag text-body-small">Read-only example</span>
-        <app-button
-            class="save-button"
-            [disabled]="saveRefusal() !== null"
-            [tooltip]="saveRefusal() ?? ''"
-            (click)="onSaveAsFlow()"
-        >
-            Save as flow
-        </app-button>
+        <div class="header-actions">
+            @if (chatTryOffer(); as offer) {
+                <p
+                    class="try-status text-body-small"
+                    appTooltipOnOverflow
+                    [matTooltip]="offer.text"
+                >
+                    {{ offer.before }}<a [routerLink]="['/flows', offer.state.flow.id]">{{ offer.state.flow.name }}</a
+                    >{{ offer.after }}
+                </p>
+                <app-button
+                    [disabled]="isTrying()"
+                    (click)="onTryExisting(offer.state)"
+                >
+                    {{ offer.action }}
+                </app-button>
+                <app-button
+                    type="outline-primary"
+                    [disabled]="isTrying()"
+                    [tooltip]="saveAndTryTooltip"
+                    (click)="onSaveAndTry()"
+                >
+                    Save a fresh copy and try
+                </app-button>
+            } @else if (chatTryState()) {
+                <app-button
+                    [disabled]="isTrying()"
+                    [tooltip]="saveAndTryTooltip"
+                    (click)="onSaveAndTry()"
+                >
+                    Save and try in chat
+                </app-button>
+            }
+            <!-- The try in chat, once shown, is the page's main action; until then this one is. -->
+            <app-button
+                [type]="chatTryState() !== null ? 'outline-primary' : 'primary'"
+                [disabled]="saveRefusal() !== null"
+                [tooltip]="saveRefusal() ?? ''"
+                (click)="onSaveAsFlow()"
+            >
+                Save as flow
+            </app-button>
+        </div>
     }
 </header>
 
