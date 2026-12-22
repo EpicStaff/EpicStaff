@@ -34,7 +34,10 @@ class NaiveSearchOrchestrator(AbstractSearchOrchestrator):
             }
         )
         embedder = build_embedder(
-            embedding_config.provider, secrets.embedding_api_key, embedding_config
+            embedding_config.provider,
+            secrets.embedding_api_key,
+            embedding_config,
+            self.spend_meter,
         )
         embedding = await embedder.embed(command.query)
 

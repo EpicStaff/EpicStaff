@@ -20,13 +20,13 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
-    min-width: 28px;
-    min-height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    min-width: var(--control-height-sm);
+    min-height: var(--control-height-sm);
     border: none;
     background-color: transparent;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     padding: 0;
     color: var(--fog-alpha-60);
     cursor: pointer;

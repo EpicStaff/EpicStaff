@@ -28,13 +28,22 @@ def editor(admin_acme, acme):
     return org_client(admin_acme, acme)
 
 
-def _run(client, graph):
-    return client.post("/api/run-session/", {"graph_id": graph.id, "variables": {}}, format="json")
+@pytest.fixture
+def run(django_capture_on_commit_callbacks):
+    """Start `graph` over the API; crew hears of it once the request's transaction commits."""
+
+    def start(client, graph):
+        with django_capture_on_commit_callbacks(execute=True):
+            return client.post(
+                "/api/run-session/", {"graph_id": graph.id, "variables": {}}, format="json"
+            )
+
+    return start
 
 
 @pytest.mark.django_db
 def test_inline_subflow_with_a_human_node_errors_the_session_and_publishes_nothing(
-    editor, acme, admin_acme, redis_client_mock
+    editor, run, acme, admin_acme, redis_client_mock
 ):
     child, child_start = flow_with_start(acme, "Approval child")
     human_node = add_human_node(editor, child, approver_user_ids=[admin_acme.id])
@@ -46,7 +55,7 @@ def test_inline_subflow_with_a_human_node_errors_the_session_and_publishes_nothi
     )
     connect(parent, parent_start.id, subflow_node.id)
 
-    _run(editor, parent)
+    run(editor, parent)
 
     session = Session.objects.get(graph=parent)
     assert session.status == Session.SessionStatus.ERROR
@@ -56,7 +65,7 @@ def test_inline_subflow_with_a_human_node_errors_the_session_and_publishes_nothi
 
 @pytest.mark.django_db
 def test_crew_receives_the_node_with_runtime_route_names_and_no_approvers(
-    editor, acme, admin_acme, redis_client_mock, org_storage
+    editor, run, acme, admin_acme, redis_client_mock, org_storage
 ):
     org_storage(acme)
     graph, start = flow_with_start(acme, "Refunds")
@@ -71,7 +80,7 @@ def test_crew_receives_the_node_with_runtime_route_names_and_no_approvers(
     )
     connect(graph, start.id, human_node["id"])
 
-    response = _run(editor, graph)
+    response = run(editor, graph)
 
     assert response.status_code == 201, response.content
     (payload,) = published_session_payloads(redis_client_mock)
@@ -112,6 +121,7 @@ def _deactivate(approver, acme):
 )
 def test_crew_is_told_whether_the_node_has_an_active_approver(
     editor,
+    run,
     acme,
     member_only,
     redis_client_mock,
@@ -128,7 +138,7 @@ def test_crew_is_told_whether_the_node_has_an_active_approver(
     connect(graph, start.id, human_node["id"])
     after_save(member_only, acme)
 
-    response = _run(editor, graph)
+    response = run(editor, graph)
 
     assert response.status_code == 201, response.content
     (payload,) = published_session_payloads(redis_client_mock)
@@ -163,7 +173,7 @@ def test_crew_is_told_whether_the_node_has_an_active_approver(
     ],
 )
 def test_crew_receives_the_form_and_the_answered_route_by_runtime_name(
-    editor, acme, admin_acme, redis_client_mock, org_storage, form, expected_form
+    editor, run, acme, admin_acme, redis_client_mock, org_storage, form, expected_form
 ):
     org_storage(acme)
     graph, start = flow_with_start(acme, "Refunds")
@@ -177,7 +187,7 @@ def test_crew_receives_the_form_and_the_answered_route_by_runtime_name(
     )
     connect(graph, start.id, human_node["id"])
 
-    response = _run(editor, graph)
+    response = run(editor, graph)
 
     assert response.status_code == 201, response.content
     (payload,) = published_session_payloads(redis_client_mock)

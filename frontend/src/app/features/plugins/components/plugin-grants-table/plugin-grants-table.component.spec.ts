@@ -7,9 +7,15 @@ import type { Mock } from 'vitest';
 import { ApiGetRequest } from '../../../../core/models/api-request.model';
 import { ToastService } from '../../../../services/notifications';
 import { PluginGrant, PluginOrgRemovedJob, PluginState } from '../../models/plugin-admin.model';
+import { PluginSuspendPreview } from '../../models/plugin-suspend-preview.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
-import { buildOrgRemovedJob, buildPluginGrant, buildUpgradeHook } from '../../testing/plugin-fixtures';
+import {
+    buildOrgRemovedJob,
+    buildPluginGrant,
+    buildSuspendPreview,
+    buildUpgradeHook,
+} from '../../testing/plugin-fixtures';
 import { PluginGrantPurgeTarget } from '../plugin-purge-dialog/plugin-purge-dialog.component';
 import { PluginSuspendDialogData } from '../plugin-suspend-dialog/plugin-suspend-dialog.component';
 import { PLUGIN_GRANTS_POLL_MS, PluginGrantsTableComponent } from './plugin-grants-table.component';
@@ -118,8 +124,10 @@ describe('PluginGrantsTableComponent', () => {
         retryHook: Mock<(identifier: string, grantId: number) => Observable<PluginGrant>>;
         resumeGrant: Mock<(identifier: string, grantId: number) => Observable<PluginGrant>>;
         retryOrgRemovedJob: Mock<(identifier: string, jobId: number) => Observable<PluginOrgRemovedJob>>;
+        getSuspendPreview: (identifier: string, grantId: number) => Observable<PluginSuspendPreview>;
+        suspendGrant: (identifier: string, grantId: number) => Observable<PluginGrant>;
     };
-    let openSuspend: Mock<(data: PluginSuspendDialogData) => Observable<PluginGrant | undefined>>;
+    let openSuspend: Mock<(data: PluginSuspendDialogData<PluginGrant>) => Observable<PluginGrant | undefined>>;
     let openGrantPurge: Mock<(data: PluginGrantPurgeTarget) => Observable<PluginGrant | undefined>>;
     let confirm: Mock<(options: ConfirmationDialogData) => Observable<boolean | 'close'>>;
     let toast: { success: Mock; warning: Mock; error: Mock };
@@ -180,6 +188,15 @@ describe('PluginGrantsTableComponent', () => {
             retryOrgRemovedJob: vi.fn(() =>
                 of(buildOrgRemovedJob({ next_attempt_at: null, allowed_actions: ['skip'] }))
             ),
+            // Answers only for the grant asked about, so a request for another grant fails.
+            getSuspendPreview: (identifier, grantId) =>
+                identifier === 'weather' && grantId === ACTIVE.id
+                    ? of(buildSuspendPreview({ grant: { id: grantId, state: 'active' } }))
+                    : throwError(() => new Error(`no preview for ${identifier}/${grantId}`)),
+            suspendGrant: (identifier, grantId) =>
+                identifier === 'weather' && grantId === ACTIVE.id
+                    ? of({ ...ACTIVE, state: 'suspended' as const })
+                    : throwError(() => new Error(`no grant ${identifier}/${grantId}`)),
         };
         openSuspend = vi.fn(() => of<PluginGrant | undefined>(undefined));
         openGrantPurge = vi.fn(() => of<PluginGrant | undefined>(undefined));
@@ -450,7 +467,15 @@ describe('PluginGrantsTableComponent', () => {
         actionButton('Acme', 'Suspend…')!.click();
         refresh();
 
-        expect(openSuspend).toHaveBeenCalledWith({ identifier: 'weather', pluginName: 'Weather', grant: ACTIVE });
+        const data = openSuspend.mock.calls[0][0];
+        expect([data.kind, data.pluginName, data.organizationName]).toEqual(['suspend', 'Weather', 'Acme']);
+        // The dialog asks the admin endpoints about the grant of the row clicked.
+        let preview: PluginSuspendPreview | undefined;
+        let answer: PluginGrant | undefined;
+        data.loadPreview().subscribe((value) => (preview = value));
+        data.suspend().subscribe((value) => (answer = value));
+        expect(preview?.grant.id).toBe(ACTIVE.id);
+        expect(answer).toEqual({ ...ACTIVE, state: 'suspended' });
         expect(changes).toBe(1);
         expect(storage.listGrants).toHaveBeenCalledTimes(2);
         expect(actionLabels('Acme')).toEqual(['Resume']);

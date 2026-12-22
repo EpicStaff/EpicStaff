@@ -26,6 +26,7 @@ from infrastructure.naive.embedders import build_embedder
 from infrastructure.token_estimation import qualified_model_name
 from infrastructure.usage_cost import embedding_cost
 from loguru import logger
+from src.shared.spend import SpendLimitReached
 
 
 class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
@@ -99,8 +100,9 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
                 if not indexed_chunks:
                     raise ChunksNotIndexedError(document_id=document.id, rag_id=rag.id)
 
-            # An unreachable storage fails every document alike: the run fails instead.
-            except (RepositoryError, ContentStorageUnavailableError):
+            # An unreachable storage fails every document alike, and a reached spend limit
+            # refuses every later embedding: the run fails instead.
+            except (RepositoryError, ContentStorageUnavailableError, SpendLimitReached):
                 raise
 
             except Exception as e:
@@ -128,6 +130,8 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
         logger.info("Finished indexing in RAG(id={}, status={})", rag.id, rag.status.value)
 
     async def on_cancel(self, command: RunIndex):
+        if self.state.get("finished"):
+            return
         if (
             document := self.state.get("processing_document")
         ) is not None and document.status == DocumentStatusEnum.PROCESSING:
@@ -143,6 +147,8 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             await self._record_usage(rag.id)
 
     async def on_error(self, command: RunIndex, error: Exception):
+        if self.state.get("finished"):
+            return
         if (
             document := self.state.get("processing_document")
         ) is not None and document.status == DocumentStatusEnum.PROCESSING:
@@ -180,7 +186,10 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             embedding_config.provider, embedding_config.model
         )
         return build_embedder(
-            embedding_config.provider, command.embedding_api_key, embedding_config
+            embedding_config.provider,
+            command.embedding_api_key,
+            embedding_config,
+            self.spend_meter,
         )
 
     async def _get_documents_under_uow(self, rag_id: int, ids: frozenset[int]) -> list[Document]:
@@ -257,5 +266,15 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
             if not has_outdated:
                 rag.outdated_reasons.clear()
 
+            # COMPLETED and PARTIAL both leave at least one freshly indexed document a run
+            # can search; NEW (every indexed doc removed) and FAILED (every submitted doc
+            # failed) leave no new index, so the earlier stamp, if any, stays. FAILED /
+            # CANCELLED runs that trip before this block are handled by on_error / on_cancel.
+            if rag.status in (IndexStatusEnum.COMPLETED, IndexStatusEnum.PARTIAL):
+                rag.processed_at = utcnow()
+
             await self.uow.naive_rag_repo.update_rag(rag=rag)
             await self.uow.commit()
+            # The run is finished: a cancel or error from here on (closing the unit of
+            # work) must not relabel the RAG.
+            self.state["finished"] = True

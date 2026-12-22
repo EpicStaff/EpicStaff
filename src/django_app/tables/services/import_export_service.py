@@ -1,5 +1,7 @@
 import json
-from typing import BinaryIO
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, BinaryIO
 
 from django.conf import settings as django_settings
 from rbac.access.resolver import PermissionResolver
@@ -37,7 +39,7 @@ def ensure_job_import_version(envelope: dict) -> None:
     `archive_required`, because only an archive holds the collection's files.
 
     Raises:
-        ValidationError: {"code": "use_sync_import"} for a version before archives;
+        ValidationError: `use_sync_import` for a version before archives;
             the synchronous import's message for a version that is not a whole number.
     """
     try:
@@ -46,10 +48,7 @@ def ensure_job_import_version(envelope: dict) -> None:
         raise ValidationError(str(error)) from error
     if version < ARCHIVE_IMPORT_VERSION:
         raise ValidationError(
-            {
-                "code": "use_sync_import",
-                "detail": "This export is older than archives; import it directly.",
-            }
+            "This export is older than archives; import it directly.", code="use_sync_import"
         )
 
 
@@ -76,7 +75,15 @@ class ViewSetImportExportService:
     ):
         """Import a `.json` export, or a `.zip` one that carries no knowledge collection.
 
-        `strategy_kwargs` reach every strategy's `import_entity` as keyword arguments.
+        A `.zip` stays open while the import runs, so strategies read the files it
+        carries (custom library wheels). `strategy_kwargs` reach every strategy's
+        `import_entity` as keyword arguments.
+
+        Returns:
+            The import summary (see `IDMapper.get_detailed_summary`) plus `skipped`: one
+            `{"entity_type", "entity_id", "name", "reason"}` per entry of the file left
+            out as unsupported or switched off (see `leave_out_skipped_entities`), empty
+            when none. `skipped` is not an entity type.
 
         Raises:
             UseImportJobError: The `.zip` is an export of this entity carrying
@@ -84,23 +91,20 @@ class ViewSetImportExportService:
             InvalidArchiveError, ValidationError: See `read_import_envelope`; also a
                 file exporting another entity.
         """
-        data = self._validate_envelope(
-            read_sync_import_envelope(file, main_entity=self.entity_type), self.entity_type
-        )
-
-        effective_permissions = PermissionResolver().resolve(user=user, org_id=org_id)
-        id_mapper, registry = self.import_service.import_data(
-            data,
-            self.entity_type,
-            settings=settings,
-            org_id=org_id,
-            user=user,
-            effective_permissions=effective_permissions,
-            **strategy_kwargs,
-        )
-        summary = id_mapper.get_detailed_summary(registry)
-
-        return summary
+        with opened_sync_import(file, main_entity=self.entity_type) as (envelope, archive):
+            data = self._validate_envelope(envelope, self.entity_type)
+            effective_permissions = PermissionResolver().resolve(user=user, org_id=org_id)
+            id_mapper, registry = self.import_service.import_data(
+                data,
+                self.entity_type,
+                settings=settings,
+                org_id=org_id,
+                user=user,
+                effective_permissions=effective_permissions,
+                archive=archive,
+                **strategy_kwargs,
+            )
+        return {**id_mapper.get_detailed_summary(registry), "skipped": id_mapper.skipped}
 
     def import_archive(
         self,
@@ -114,7 +118,10 @@ class ViewSetImportExportService:
     ) -> dict:
         """Import the export archive at `path`; returns the import summary.
 
-        Used by the import job, which owns the file and deletes it afterwards.
+        Used by the import job, which owns the file and deletes it afterwards. Besides
+        the summary's per-type keys, `skipped` lists the file's entries left out as
+        unsupported or because their feature is switched off (see
+        `leave_out_skipped_entities`), empty when none.
         `actor` is who the import's user-action records name (see `ImportService.import_data`).
 
         Raises:
@@ -134,7 +141,7 @@ class ViewSetImportExportService:
                 archive=archive,
                 actor=actor,
             )
-        return id_mapper.get_detailed_summary(registry)
+        return {**id_mapper.get_detailed_summary(registry), "skipped": id_mapper.skipped}
 
     def inspect_entity(self, file, org_id: int | None = None) -> dict:
         """Review a `.json` export or the `export.json` of a `.zip` one.
@@ -165,12 +172,19 @@ def read_import_envelope(file):
     return _load_json(file)
 
 
-def read_sync_import_envelope(file, *, main_entity: EntityType | None = None):
-    """Like `read_import_envelope`, for an import that runs within the request.
+@contextmanager
+def opened_sync_import(
+    file, *, main_entity: EntityType | None = None
+) -> Iterator[tuple[Any, ImportArchive | None]]:
+    """Give the envelope of an upload for an import that runs within the request.
 
-    Such an import cannot read a knowledge collection's files out of an archive,
-    so a `.zip` carrying collections is refused: it is imported as a job. A plain
-    JSON carrying one is refused later by the import itself (`archive_required`).
+    Yields `(envelope, archive)`: for a `.zip` the archive stays open until the block
+    ends, so the import can read the files it carries; for a `.json` it is None. The
+    envelope is yielded as parsed: the caller checks its shape.
+
+    Such an import cannot restore a knowledge collection, so a `.zip` carrying
+    collections is refused: it is imported as a job. A plain JSON carrying one is
+    refused later by the import itself (`archive_required`).
 
     Args:
         main_entity: The entity the import takes, when it takes only one. A `.zip`
@@ -183,13 +197,15 @@ def read_sync_import_envelope(file, *, main_entity: EntityType | None = None):
         InvalidArchiveError: See `read_import_envelope`.
     """
     if not _is_archive(file):
-        return _load_json(file)
-    envelope = _read_archive_envelope(file)
-    if isinstance(envelope, dict) and envelope.get(EntityType.SOURCE_COLLECTION):
-        if main_entity is not None:
-            _check_main_entity(envelope, main_entity)
-        raise UseImportJobError(envelope.get(MAIN_ENTITY_KEY))
-    return envelope
+        yield _load_json(file), None
+        return
+    with _opened_upload_archive(file) as archive:
+        envelope = archive.envelope()
+        if isinstance(envelope, dict) and envelope.get(EntityType.SOURCE_COLLECTION):
+            if main_entity is not None:
+                _check_main_entity(envelope, main_entity)
+            raise UseImportJobError(envelope.get(MAIN_ENTITY_KEY))
+        yield envelope, archive
 
 
 def _check_main_entity(data, main_entity) -> None:
@@ -220,6 +236,18 @@ def _load_json(file):
 
 
 def _read_archive_envelope(file):
+    with _opened_upload_archive(file) as archive:
+        return archive.envelope()
+
+
+@contextmanager
+def _opened_upload_archive(file) -> Iterator[ImportArchive]:
+    """Open an uploaded `.zip` after copying it to disk; delete the copy afterwards.
+
+    Raises:
+        InvalidArchiveError: The upload is larger than `MAX_KNOWLEDGE_ARCHIVE_SIZE`
+            (checked before it is copied), or `ImportArchive` refuses it.
+    """
     max_size = django_settings.MAX_KNOWLEDGE_ARCHIVE_SIZE
     size = getattr(file, "size", None)
     if size is not None and size > max_size:
@@ -229,7 +257,7 @@ def _read_archive_envelope(file):
         temporary_archive(lambda copy: _copy_at_most(file, copy, max_size)) as path,
         ImportArchive.open(path) as archive,
     ):
-        return archive.envelope()
+        yield archive
 
 
 def check_job_archive(path: str, *, main_entity, user, org_id: int) -> None:

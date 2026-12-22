@@ -80,7 +80,7 @@
         gap: 0.5rem;
         min-width: 0;
         // As tall as the ⋮, so the card does not change height when it shows.
-        min-height: 1.5rem;
+        min-height: var(--control-height-sm);
     }
 
     // Shown while the card is hovered or holds the focus, and while its menu is open.
@@ -88,11 +88,11 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 1.5rem;
-        height: 1.5rem;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         padding: 0;
         border: none;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         background: transparent;
         color: var(--color-ks-transparent-text-80);
         cursor: pointer;

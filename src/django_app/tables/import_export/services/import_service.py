@@ -2,7 +2,7 @@ from collections import defaultdict, deque
 
 from django.db import transaction
 from loguru import logger
-from proxies.sandbox.services import VenvService
+from proxies.sandbox.services import CustomLibraryService, VenvService
 from rbac.authorship import record_last_edits
 from rbac.models import LastEditTrackedModel
 from rbac.models.enums import Permission
@@ -18,7 +18,7 @@ from tables.import_export.default_model_choices import resolve_default_model_cho
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
-from tables.import_export.preparation import prepare_import_data
+from tables.import_export.preparation import leave_out_skipped_entities, prepare_import_data
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.strategies.source_collection import remove_restored_graph_indexes
@@ -52,6 +52,9 @@ class ImportService:
         checks (CREATE on each new resource, and USE for trigger nodes) are skipped.
         `strategy_kwargs` reach every strategy's `import_entity` as keyword arguments.
 
+        Entries of an unsupported or switched-off entity type are not created; the
+        returned IDMapper's `skipped` lists them.
+
         Each main entity the file creates is recorded as a `created` user action by name
         (`updated` for one written over an existing row); dependencies it pulls in and
         entities it reuses are not. An import that creates nothing records nothing.
@@ -69,6 +72,7 @@ class ImportService:
         denied_resources = set()
         assert_no_top_level_node_lists(export_data)
         export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
+        export_data, id_mapper.skipped = leave_out_skipped_entities(export_data, self.registry)
         # A trigger node in the file is live once created, so the whole import needs
         # flows:USE; refused here, before the transaction opens, so nothing is written.
         if effective_permissions is not None and TriggerNodeInspector.has_any_in_export(
@@ -85,6 +89,8 @@ class ImportService:
         # Venvs are created in the sandbox service, which the transaction does not
         # cover; a rollback has to undo them by hand.
         created_venv_ids: list[int] = []
+        # Custom libraries too; removed after the venvs that install them.
+        created_custom_library_ids: list[str] = []
         # Graph indexes are restored in the knowledge service, outside the transaction.
         created_graph_rag_ids: list[int] = []
         # Document files are written to object storage, outside the transaction.
@@ -121,6 +127,7 @@ class ImportService:
                             effective_permissions=effective_permissions,
                             created_resources=created_resources,
                             created_venv_ids=created_venv_ids,
+                            created_custom_library_ids=created_custom_library_ids,
                             created_graph_rag_ids=created_graph_rag_ids,
                             created_object_keys=created_object_keys,
                             archive=archive,
@@ -136,12 +143,11 @@ class ImportService:
                 record_last_edits(created_resources, user)
         except Exception as error:
             VenvService().remove_upstream(created_venv_ids)
+            CustomLibraryService().remove_upstream(created_custom_library_ids)
             remove_restored_graph_indexes(created_graph_rag_ids)
             DocumentContentStorage.delete(created_object_keys)
             if isinstance(error, ArchiveLimitExceeded):
-                raise InvalidArchiveError(
-                    {"code": "invalid_archive", "detail": str(error)}
-                ) from error
+                raise InvalidArchiveError(str(error), code="invalid_archive") from error
             raise
 
         return id_mapper, self.registry
@@ -194,7 +200,12 @@ class ImportService:
         kwargs["user"] = user
 
         instance = strategy.import_entity(
-            entity_data, id_mapper, is_main, settings=settings, **kwargs
+            entity_data,
+            id_mapper,
+            is_main,
+            settings=settings,
+            effective_permissions=effective_permissions,
+            **kwargs,
         )
         if instance is None:
             return denied
@@ -214,6 +225,7 @@ class ImportService:
                 ),
                 org_id=org_id,
                 target=instance,
+                target_description=strategy.describe_target(instance),
                 actor=actor,
             )
         return denied

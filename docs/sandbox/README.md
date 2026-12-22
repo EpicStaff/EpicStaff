@@ -59,7 +59,7 @@ flowchart LR
     P -. "GET /executions/{id}<br/>every 30 s" .-> R
 ```
 
-- **Intake** ([0003](adr/0003-intake-admission-by-predicted-queue-wait.md), [0006](adr/0006-held-jobs-cap-and-hold-deadline.md)) decides whether a job may wait in line at all. A refused job gets 503 with `Retry-After`, and the producer retries with backoff.
+- **Intake** ([0003](adr/0003-intake-admission-by-predicted-queue-wait.md), [0006](adr/0006-held-jobs-cap-and-hold-deadline.md)) decides whether a job may wait in line at all. Besides the global caps it caps what each organization has accepted (held, queued or running), keyed by the opaque `scope` the producer sets from the org id it trusts, so one organization cannot fill the global caps. The job queue serves organizations in turn, so one organization's backlog delays another's job by at most one job per other organization waiting, not by the whole backlog, and the queue-wait prediction counts only the jobs that would really run first. The per-organization cap limits what an organization has accepted, not what it runs: the worker's run slots are shared, so one organization's long-running jobs can hold every slot until they finish, and other organizations get 503 meanwhile. To keep a slot for other organizations, set `SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION` below the worker's run floor (`SANDBOX_MIN_CONCURRENT_EXECUTIONS`, or the CPUs the worker container may use when that is 0); the default of 50 is above the floor on most hosts. A refused job gets 503 with `Retry-After`, and the producer retries with backoff.
 - **The run gate** ([0004](adr/0004-run-gate-on-measured-cpu-and-memory.md)) decides when a queued job may start.
 - **The registry** ([0002](adr/0002-execution-registry-and-status-endpoint.md)) knows every accepted job until 60 s after its result is published. A producer that is still waiting when the registry no longer knows its job treats the job as lost.
 
@@ -132,6 +132,7 @@ All are set in `src/env.yaml`, which generates `src/.env.example`.
 | `SANDBOX_QUEUE_TIMEOUT` | 120s | sandbox_new, sandbox_worker, crew, agent, realtime | How long a job may wait in the run queue (enforced by the manager's sweeper and on the worker's pull); the intake prediction limit; the producers' 503 retry budget |
 | `SANDBOX_MAX_ACCEPTED_EXECUTIONS` | 1000 | sandbox_new | Queued or running executions accepted at once (set from the benchmark) |
 | `SANDBOX_MAX_HELD_EXECUTIONS` | 100 | sandbox_new | Executions waiting for a venv build |
+| `SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION` | 50 | sandbox_new | Held, queued or running executions accepted at once from one organization; keep it below `SANDBOX_MAX_HELD_EXECUTIONS`, and below the run floor to keep a run slot for other organizations (run slots are not capped per organization) |
 | `SANDBOX_HOLD_TIMEOUT` | 30m | sandbox_new | How long an execution may wait for its venv build |
 | `SANDBOX_MIN_CONCURRENT_EXECUTIONS` | 0 | sandbox_worker | Run floor; 0 means the CPUs the container may use |
 | `SANDBOX_MAX_CONCURRENT_EXECUTIONS` | 256 | sandbox_worker | Hard cap on running executions |
@@ -144,6 +145,7 @@ All are set in `src/env.yaml`, which generates `src/.env.example`.
 
 - **Exactly one manager process and one worker process.** The run queue, the execution registry and held jobs live in the manager's memory. `entrypoint.sh` runs uvicorn with `--workers 1`, and the worker container runs one pull loop; never add replicas of either without first replacing this state (see [0001](adr/0001-http-intake-and-pubsub-results.md), [0010](adr/0010-split-manager-and-worker-containers.md)).
 - **No process-local value crosses the seam.** The manager and the worker are separate containers, so messages in `common/contracts.py` carry no process-local values. The queue time travels as `queued_at`, a wall-clock timestamp, never as a monotonic reading ([0005](adr/0005-queue-deadlines-owned-by-the-sandbox.md)).
+- **No custom-library source build runs as root, or sees another organization's venvs.** A custom library's source archive is built as `sandboxbuild`, in a Landlock jail that lets it read only the system's interpreter and toolchain, `/etc` and its own workspace (never the venvs directory or the shared uv cache), behind the build egress firewall; a manager running as root that could not set this up refuses every source build rather than building unconfined. The sdists a venv install builds from PyPI are not covered: they still build as root.
 - **Secrets stay in RAM.** Job payloads carry plaintext secrets and storage credentials. They are never written to Redis or disk, and logs carry ids and exception types only.
 
 ## Layers

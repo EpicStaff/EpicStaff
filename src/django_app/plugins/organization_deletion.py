@@ -33,13 +33,15 @@ class PluginsOrganizationDeletion:
         return {"plugins.PluginGrant": "plugin_grants"}
 
     def excluded_resource_labels(self) -> frozenset[str]:
-        # Details of a grant or of a resource, both already reported.
+        # Details of a grant or of a resource, both already reported; and members' requests
+        # for plugins, notification bookkeeping deleted with the organization.
         return frozenset(
             {
                 "plugins.PluginRolePermission",
                 "plugins.PluginServiceAccount",
                 "plugins.PluginServiceAccountKey",
                 "plugins.PluginOwnedResource",
+                "plugins.PluginRequest",
             }
         )
 

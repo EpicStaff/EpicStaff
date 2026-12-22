@@ -11,6 +11,7 @@ from services.graph.custom_message_writer import CustomSessionMessageWriter
 from services.graph.events import StopEvent
 from services.graph.exceptions import InvalidStatePathError, PublicError, StopSession
 from src.shared.bench_log import BENCH_LEVEL
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from utils import map_variables_to_input, set_output_variables
 from utils.node_label import display_name
 from utils.state_path import split_state_path
@@ -263,9 +264,12 @@ class BaseNode(ABC):
                 node_type=type(self).__name__,
                 ok=False,
             )
-            # A stop isn't a failure: the session ends as stopped, so no error card. An
-            # interrupt isn't one either: the session pauses for a decision.
-            if not isinstance(e, (StopSession, GraphInterrupt)):
+            # A stop isn't a failure, and neither is a refused LLM call: the session ends
+            # as stopped, so no error card. An interrupt isn't one either: the session
+            # pauses for a decision.
+            if not isinstance(
+                e, (StopSession, TokenBudgetReached, SpendLimitReached, GraphInterrupt)
+            ):
                 self.add_error_message(writer=writer, error=e, execution_order=execution_order)
             raise
 

@@ -1,54 +1,7 @@
 .code-file-details-dialog {
-    width: 560px;
-    max-width: calc(100vw - 48px);
-    max-height: calc(100vh - 48px);
-    display: flex;
-    flex-direction: column;
-    background: var(--color-background-body);
-    border: 1px solid var(--color-flow-card-bg);
-    border-radius: 10px;
-    color: var(--color-text-primary);
-    overflow: hidden;
-
-    &__header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 16px 24px;
-        border-bottom: 1px solid var(--color-flow-card-bg);
-        flex-shrink: 0;
-    }
-
-    &__title {
-        margin: 0;
-        font-size: var(--text-h3-size);
-        font-weight: var(--text-h3-weight);
-        line-height: 130%;
-        letter-spacing: 0;
-    }
-
-    &__close {
-        width: 40px;
-        height: 40px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        border: none;
-        background: transparent;
-        color: var(--color-text-primary);
-        cursor: pointer;
-        border-radius: 4px;
-
-        &:is(:hover, :focus-visible) {
-            background: var(--transparent-white-8);
-        }
-    }
-
     &__content {
         display: flex;
         flex-direction: column;
-        padding: 20px;
-        min-height: 0;
     }
 
     &__section {
@@ -73,7 +26,6 @@
         font-size: var(--text-body-bold-size);
         font-weight: var(--text-body-bold-weight);
         line-height: var(--text-body-bold-line-height);
-        letter-spacing: 0;
         text-transform: uppercase;
     }
 
@@ -103,7 +55,6 @@
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
         line-height: var(--text-body-line-height);
-        letter-spacing: 0;
     }
 
     &__empty {
@@ -111,6 +62,5 @@
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
         line-height: var(--text-body-line-height);
-        letter-spacing: 0;
     }
 }

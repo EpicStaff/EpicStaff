@@ -7,7 +7,7 @@ import json
 import zipfile
 from pathlib import Path
 
-from conftest import ICON_SVG, SAMPLE_MANIFEST
+from plugin_fixtures import ICON_SVG, SAMPLE_MANIFEST
 from epicstaff_plugin.package_layout import PackageFile, build_contents
 
 INDEX_HTML = b"<!doctype html><title>Weather</title>"

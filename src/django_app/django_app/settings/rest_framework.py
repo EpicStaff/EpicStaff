@@ -35,5 +35,6 @@ REST_FRAMEWORK = {
         "token_refresh": env.str("DJANGO_TOKEN_REFRESH_THROTTLE_RATE"),
         "notify_email": env.str("DJANGO_NOTIFY_EMAIL_THROTTLE_RATE"),
         "transfer_job_create": env.str("DJANGO_TRANSFER_JOB_CREATE_THROTTLE_RATE"),
+        "run_python_code": env.str("DJANGO_RUN_PYTHON_CODE_THROTTLE_RATE"),
     },
 }

@@ -3,8 +3,9 @@ import { flowUrl } from '@shared/utils';
 
 import type { PermissionsService } from '../../../services/auth/permissions.service';
 import { RECYCLE_BIN_TABS } from '../../recycle-bin/constants/recycle-bin-tabs.constants';
-import { RecycleBinSourceKey } from '../../recycle-bin/models/recycle-bin.model';
+import { CanFunction, RecycleBinSourceKey } from '../../recycle-bin/models/recycle-bin.model';
 import { hasKindSwitch } from '../../recycle-bin/utils/recycle-bin-query.util';
+import { isRecycleBinTabVisible } from '../../recycle-bin/utils/visible-recycle-bin-tabs.util';
 import { AuditUserAction } from '../models/audit-user-action.models';
 
 // The flow nodes as the backend records them, limited to those the flow page opens a panel for by `?nodeId=`: a start
@@ -30,6 +31,7 @@ const FLOW_NODE_TYPES = [
 // The recycle-bin source a binned target of each recorded type lands in.
 const RECYCLE_BIN_SOURCE_BY_TYPE = new Map<string, RecycleBinSourceKey>([
     ['flow', 'flow'],
+    ['flow version', 'flow_version'],
     ['agent', 'agent'],
     ['surface', 'surface'],
     ['custom tool', 'python_tool'],
@@ -47,16 +49,22 @@ const RECYCLE_BIN_SOURCE_BY_TYPE = new Map<string, RecycleBinSourceKey>([
 const LLM_LIBRARY_CONFIG_TYPES = new Map([
     ['LLM config', 'llm'],
     ['embedding config', 'embedding'],
-    ['System One config', 'system-one'],
+    ['decision model config', 'decision'],
+    // The label of events recorded before the rename to decision models.
+    ['System One config', 'decision'],
+]);
+// The voice ones: the LLM library shows them only while voice is on.
+const LLM_LIBRARY_VOICE_CONFIG_TYPES = new Map([
     ['OpenAI voice config', 'openai-voice'],
     ['ElevenLabs voice config', 'elevenlabs-voice'],
     ['Gemini voice config', 'gemini-voice'],
 ]);
 
-// What the linked pages' route guards read: the viewer's permissions and whether the chat service runs.
+// What the linked pages' route guards read: the viewer's permissions and whether the chat and voice services run.
 export interface PageAccess {
     permissions: Pick<PermissionsService, 'can' | 'canAny' | 'canInAnyOrg'>;
     isChatEnabled: boolean;
+    isRealtimeEnabled: boolean;
 }
 
 // The check a page's route guard makes. A settings or workspace tab's own check implies its parent's (settingsGuard,
@@ -84,6 +92,10 @@ const secretsPage: PageGuard = ({ permissions }) =>
 // chatEnabledGuard, then permissionGuard
 const chatPage: PageGuard = ({ permissions, isChatEnabled }) =>
     isChatEnabled && permissions.can(ResourceCode.Chats, ActionCode.Read);
+// realtimeEnabledGuard, then permissionGuard
+const voicePage: PageGuard = (access) => access.isRealtimeEnabled && readable(ResourceCode.Voice)(access);
+// the LLM library while voice is on: it shows no voice configs otherwise
+const voiceConfigPage: PageGuard = (access) => access.isRealtimeEnabled && readable(ResourceCode.LlmConfigs)(access);
 
 // the storage page ignores a folder's trailing slash
 const storageLink = (path: string): PageLink => ({
@@ -136,7 +148,7 @@ const PAGE_BY_ID = new Map<string, (id: string) => PageLink>([
         'webhook trigger',
         (id) => ({ url: `/settings/webhook-triggers?triggerId=${id}`, guard: readable(ResourceCode.Webhooks) }),
     ],
-    ['voice channel', (id) => ({ url: `/settings/voice?channelId=${id}`, guard: readable(ResourceCode.Voice) })],
+    ['voice channel', (id) => ({ url: `/settings/voice?channelId=${id}`, guard: voicePage })],
     // one per org, so the page needs no id
     ['default LLMs', () => ({ url: '/settings/default-llms', guard: readable(ResourceCode.LlmConfigs) })],
     ...[...LLM_LIBRARY_CONFIG_TYPES].map(([type, configType]): [string, (id: string) => PageLink] => [
@@ -145,6 +157,10 @@ const PAGE_BY_ID = new Map<string, (id: string) => PageLink>([
             url: `/settings/llm-library?configType=${configType}&configId=${id}`,
             guard: readable(ResourceCode.LlmConfigs),
         }),
+    ]),
+    ...[...LLM_LIBRARY_VOICE_CONFIG_TYPES].map(([type, configType]): [string, (id: string) => PageLink] => [
+        type,
+        (id) => ({ url: `/settings/llm-library?configType=${configType}&configId=${id}`, guard: voiceConfigPage }),
     ]),
 ]);
 
@@ -211,7 +227,7 @@ const PAGE_BY_PARENT = new Map<string, ChildPage>([
             parentType: 'voice channel',
             link: (channelId) => ({
                 url: `/settings/voice?channelId=${channelId}`,
-                guard: readable(ResourceCode.Voice),
+                guard: voicePage,
             }),
         },
     ],
@@ -278,7 +294,8 @@ export function userActionTargetUrl(event: AuditUserAction, access: PageAccess):
 function recycleBinUrl({ target_type, target_name }: AuditUserAction, access: PageAccess): string | null {
     const source = RECYCLE_BIN_SOURCE_BY_TYPE.get(target_type ?? '');
     const tab = RECYCLE_BIN_TABS.find((candidate) => source !== undefined && candidate.sources.includes(source));
-    if (source === undefined || tab === undefined || !access.permissions.can(tab.resource, ActionCode.Read)) {
+    const can: CanFunction = (resource, action) => access.permissions.can(resource, action);
+    if (source === undefined || tab === undefined || !isRecycleBinTabVisible(tab, can, access.isRealtimeEnabled)) {
         return null;
     }
     // The bin searches a stored file or folder by its own name, not its path; a folder's path ends with `/`.

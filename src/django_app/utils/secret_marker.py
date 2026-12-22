@@ -17,3 +17,7 @@ django_app against an independent one.
 # ECMA-262 compatible, as a JSON Schema `pattern` must be. One line, so the consumers'
 # copies can stay byte-identical to it.
 SECRET_MARKER_PATTERN = r"epicstaff_secret\(\s*((?!epicstaff_secret\()[^)\s](?:(?:(?!epicstaff_secret\()[^)])*[^)\s])?)\s*\)"
+
+# The literal text every match of SECRET_MARKER_PATTERN starts with. Only for narrowing a
+# database query to the rows that may hold a marker; the pattern decides what one is.
+SECRET_MARKER_PREFIX = "epicstaff_secret("

@@ -92,8 +92,9 @@
             background: var(--red-580);
             color: var(--white);
             border: none;
-            padding: 6px 16px;
-            border-radius: 6px;
+            height: var(--control-height-md);
+            padding: 0 16px;
+            border-radius: var(--radius-lg);
             font-size: 0.95em;
             font-weight: 500;
             cursor: pointer;
@@ -231,9 +232,9 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
-        border-radius: 6px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        border-radius: var(--radius-sm);
         background: color-mix(in srgb, var(--accent-color) 15%, transparent);
         color: var(--accent-color);
         flex-shrink: 0;
@@ -275,10 +276,10 @@
         background: var(--accent-color);
         border: none;
         color: var(--white);
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         padding: 0;
-        border-radius: 6px;
+        border-radius: var(--radius-sm);
         display: flex;
         align-items: center;
         justify-content: center;

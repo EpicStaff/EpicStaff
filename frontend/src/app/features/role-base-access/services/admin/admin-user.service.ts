@@ -7,10 +7,10 @@ import {
     ResourceCode,
     UserDeleteReport,
 } from '@shared/models';
-import { Observable } from 'rxjs';
+import { EMPTY, expand, map, Observable, reduce } from 'rxjs';
 
 import { withCrossOrgPermission } from '../../../../core/http/permission-context';
-import { ApiGetRequest } from '../../../../core/models/api-request.model';
+import { ApiGetRequest, LIST_ALL_PAGE_SIZE } from '../../../../core/models/api-request.model';
 import { ConfigService } from '../../../../services/config';
 
 export interface ListAdminUsersParams {
@@ -57,6 +57,18 @@ export class AdminUserService {
                 { count: 0, next: null, previous: null, results: [] }
             ),
         });
+    }
+
+    /** Every user the caller can read with `params`: all pages of `getUsers`, one after another. */
+    getAllUsers(params: ListAdminUsersParams = {}): Observable<AdminCreateUserResponse[]> {
+        const fetchPage = (page: number) =>
+            this.getUsers({ ...params, page, pageSize: LIST_ALL_PAGE_SIZE }).pipe(
+                map((response) => ({ page, response }))
+            );
+        return fetchPage(1).pipe(
+            expand(({ page, response }) => (response.next ? fetchPage(page + 1) : EMPTY)),
+            reduce((users, { response }) => [...users, ...response.results], [] as AdminCreateUserResponse[])
+        );
     }
 
     grantSuperadmin(userId: number): Observable<void> {

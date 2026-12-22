@@ -31,6 +31,11 @@
                                     : 'storage-add-files-button'
                             "
                             [leftIcon]="'plus'"
+                            [attr.data-tour]="
+                                isKnowledgeSourcesActive()
+                                    ? CREATE_KNOWLEDGE_TOUR_ANCHORS.headerCreateCollectionButton
+                                    : null
+                            "
                             (click)="btn.action()"
                         >
                             {{ btn.label }}

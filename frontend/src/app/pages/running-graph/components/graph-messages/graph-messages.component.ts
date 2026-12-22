@@ -50,7 +50,6 @@ import { ApprovalMessageComponent } from './components/approval-message/approval
 import { ClassificationDtMessageComponent } from './components/classification-dt-message/classification-dt-message.component';
 import { ErrorMessageComponent } from './components/error-message/error-message.component';
 import { ExtractedChunksMessageComponent } from './components/extracted-chunks/extracted-chunks-message.component';
-import { FindingsMessageComponent } from './components/findings-message/findings-message.component';
 import { FinishMessageComponent } from './components/finish-message/finish-message.component';
 import { KeyValueMessageComponent } from './components/key-value-message/key-value-message.component';
 import { LlmMessageComponent } from './components/llm-message/llm-message.component';
@@ -97,7 +96,6 @@ const RENDERABLE_MESSAGE_TYPES: ReadonlySet<string> = new Set([
     MessageType.CONDITION_GROUP,
     MessageType.CONDITION_GROUP_MANIPULATION,
     MessageType.CLASSIFICATION_PROMPT,
-    MessageType.FINDINGS,
     MessageType.KEY_VALUE,
     MessageType.APPROVAL_REQUESTED,
     MessageType.APPROVAL_DECIDED,
@@ -170,7 +168,6 @@ const WAITING_POLL_INTERVAL_MS = 5000;
         ErrorMessageComponent,
         RunTransitionComponent,
         ExtractedChunksMessageComponent,
-        FindingsMessageComponent,
         KeyValueMessageComponent,
         ClassificationDtMessageComponent,
         WarningMessagesComponent,
@@ -882,7 +879,6 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
             case MessageType.SUBGRAPH_START:
             case MessageType.SUBGRAPH_FINISH:
             case MessageType.SUBGRAPH_DISPATCH:
-            case MessageType.FINDINGS:
             case MessageType.KEY_VALUE:
             case MessageType.APPROVAL_REQUESTED:
             case MessageType.APPROVAL_DECIDED:

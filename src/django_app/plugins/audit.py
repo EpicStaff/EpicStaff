@@ -2,11 +2,15 @@
 
 Every line names the acting user by e-mail and id. `utils.logger` keeps only the first 200
 characters of a message, so a package's SHA-256 (64 hex digits) goes on a second line of its
-own, tied to the first by the package id. Nothing secret and no file content is ever logged.
+own, tied to the first by the package id; a market source's key fingerprints and its URL go on
+lines of their own the same way. Nothing secret and no file content is ever logged.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
+from enum import StrEnum
 
+from epicstaff_plugin.signing import PublicKey
 from utils.logger import logger
 
 from plugins.models import PluginGrant, PluginPackage
@@ -55,15 +59,62 @@ def log_package_action(action: str, actor, package: PackageFacts, **details: obj
     )
 
 
-def log_grant(actor, grant: PluginGrant) -> None:
+class GrantChannel(StrEnum):
+    """Where a grant was made: the SuperAdmin's plugin admin, or the Store by someone acting in
+    the organization."""
+
+    ADMIN = "admin"
+    ORGANIZATION = "organization"
+
+
+def log_grant(actor, grant: PluginGrant, via: GrantChannel = GrantChannel.ADMIN) -> None:
     logger.info(
         "PluginGrantService.grant actor={actor} plugin={identifier} grant={grant_id} "
-        "org={org_id} org_name={org_name!r}",
+        "org={org_id} org_name={org_name!r} via={via}",
         actor=actor_label(actor),
         identifier=grant.plugin.identifier,
         grant_id=grant.pk,
         org_id=grant.org_id,
         org_name=grant.org.name,
+        via=via.value,
+    )
+
+
+def log_plugin_requested(
+    *,
+    requester_id: int,
+    org_id: int,
+    identifier: str,
+    source_id: int | None,
+    recipients: int,
+    delivered: int,
+    notified: bool,
+) -> None:
+    """Log a member's request to add a plugin: ids and counts, never an address."""
+    logger.info(
+        "plugins.request.recorded requester={requester_id} org={org_id} plugin={identifier} "
+        "source={source_id} recipients={recipients} delivered={delivered} notified={notified}",
+        requester_id=requester_id,
+        org_id=org_id,
+        identifier=identifier,
+        source_id=source_id,
+        recipients=recipients,
+        delivered=delivered,
+        notified=notified,
+    )
+
+
+def log_plugin_request_refused(
+    *, requester_id: int, org_id: int, identifier: str, code: str
+) -> None:
+    """Log a refused request to add a plugin, by its error code; never an address."""
+    logger.info(
+        "plugins.request.refused requester={requester_id} org={org_id} plugin={identifier} "
+        "code={code}",
+        requester_id=requester_id,
+        org_id=org_id,
+        identifier=identifier,
+        code=code,
     )
 
 
@@ -423,16 +474,24 @@ def log_housekeeping(counts: dict[str, int]) -> None:
 
 
 def log_upgrade_started(
-    actor, *, identifier: str, from_version: str, to_version: str, replaced: str | None
+    actor,
+    *,
+    identifier: str,
+    from_version: str,
+    to_version: str,
+    replaced: str | None,
+    automatic: bool,
 ) -> None:
+    """Log an upgrade's start; `automatic` when the market sync started it by itself."""
     logger.info(
         "plugins.upgrade.started actor={actor} plugin={identifier} from={from_version} "
-        "to={to_version} replaced={replaced}",
+        "to={to_version} replaced={replaced} automatic={automatic}",
         actor=actor_label(actor),
         identifier=identifier,
         from_version=from_version,
         to_version=to_version,
         replaced=replaced or "none",
+        automatic=str(automatic).lower(),
     )
 
 
@@ -591,3 +650,472 @@ def log_plugin_host_unverified(*, host: str, reason: str) -> None:
 
 def log_development_host_unresolved(host: str) -> None:
     logger.warning("plugins.development.host_unresolved host={host}", host=host)
+
+
+# Market sources: three lines per decision, so neither the fingerprint (51 characters) nor the
+# URL pushes the actor out of the logger's 200 characters. The URL lines are audit records,
+# which the logger never cuts: a market URL is at most 2048 characters (MarketUrl), and a sync
+# failure's message at most MAX_SYNC_ERROR_MESSAGE_LENGTH. A preview saves no source, so its
+# lines are tied by the key id instead.
+_audit_logger = logger.bind(audit=True)
+
+
+def log_market_source_previewed(
+    actor,
+    *,
+    url: str,
+    key: PublicKey,
+    read_token: bool,
+    internal_network: bool,
+    ca_certificates: int,
+) -> None:
+    """Log a preview; `read_token` says whether one was sent with it, never what it was, and
+    `ca_certificates` how many CA certificates were trusted for it."""
+    logger.info(
+        "plugins.market.source_previewed actor={actor} key_id={key_id} read_token={read_token} "
+        "internal_network={internal_network} ca_certificates={ca_certificates}",
+        actor=actor_label(actor),
+        key_id=key.display_id,
+        read_token=str(read_token).lower(),
+        internal_network=str(internal_network).lower(),
+        ca_certificates=ca_certificates,
+    )
+    logger.info(
+        "plugins.market.source_previewed key_id={key_id} fingerprint={fingerprint}",
+        key_id=key.display_id,
+        fingerprint=key.fingerprint,
+    )
+    _audit_logger.info(
+        "plugins.market.source_previewed key_id={key_id} url={url}", key_id=key.display_id, url=url
+    )
+
+
+def log_market_source_added(
+    actor, *, source_id: int, name: str, url: str, key: PublicKey, read_token: bool
+) -> None:
+    """Log a source's addition; `read_token` says whether one was stored with it, never what it
+    was."""
+    logger.info(
+        "plugins.market.source_added actor={actor} source={source_id} name={name!r} "
+        "read_token={read_token}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        name=name,
+        read_token=str(read_token).lower(),
+    )
+    _log_market_source_keys("source_added", source_id, [key])
+    _log_market_source_url("source_added", source_id, url)
+
+
+def log_market_source_removed(
+    actor, *, source_id: int, name: str, url: str, keys: Iterable[PublicKey], bound_plugins: int
+) -> None:
+    """Log a source's removal; `bound_plugins` counts the plugins installed from it, which keep
+    running and keep its URL."""
+    logger.info(
+        "plugins.market.source_removed actor={actor} source={source_id} name={name!r} "
+        "bound_plugins={bound_plugins}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        name=name,
+        bound_plugins=bound_plugins,
+    )
+    _log_market_source_keys("source_removed", source_id, keys)
+    _log_market_source_url("source_removed", source_id, url)
+
+
+def log_market_sync(
+    actor,
+    *,
+    source_id: int,
+    trigger: str,
+    failure_code: str | None = None,
+    failure_message: str | None = None,
+    index_sequence: int | None = None,
+    listings: int | None = None,
+    skipped_entry_count: int | None = None,
+    previous_name: str | None = None,
+    name: str | None = None,
+) -> None:
+    """Log one sync of a market source: its outcome, as a warning when it was refused, and a
+    change of the market's name that the verified files brought.
+
+    `trigger` is `scheduled` or `requested` (Sync now, or the source's addition); a sync the
+    background job runs logs the actor as `system`. `skipped_entry_count` counts the index
+    entries a successful sync left out as unreadable.
+    """
+    if failure_code is None:
+        logger.info(
+            "plugins.market.synced actor={actor} source={source_id} trigger={trigger} "
+            "index_sequence={sequence} listings={listings} "
+            "skipped_entry_count={skipped_entry_count}",
+            actor=actor_label(actor),
+            source_id=source_id,
+            trigger=trigger,
+            sequence=index_sequence,
+            listings=listings,
+            skipped_entry_count=skipped_entry_count,
+        )
+        if previous_name != name:
+            _audit_logger.info(
+                "plugins.market.renamed source={source_id} from={previous_name!r} to={name!r}",
+                source_id=source_id,
+                previous_name=previous_name,
+                name=name,
+            )
+        return
+    logger.warning(
+        "plugins.market.sync_failed actor={actor} source={source_id} trigger={trigger} code={code}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        trigger=trigger,
+        code=failure_code,
+    )
+    _audit_logger.warning(
+        "plugins.market.sync_failed source={source_id} message={message}",
+        source_id=source_id,
+        message=failure_message,
+    )
+
+
+def log_market_sync_requested(actor, *, source_id: int, queued: bool) -> None:
+    """Log a sync asked for by a SuperAdmin (Sync now, or adding the source); `queued` false: a
+    sync of the source was already queued or running, so nothing was added."""
+    logger.info(
+        "plugins.market.sync_requested actor={actor} source={source_id} queued={queued}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        queued=str(queued).lower(),
+    )
+
+
+def log_market_stale_alert(*, source_id: int, expires_at: str, recipients: int, sent: bool) -> None:
+    """Log the stale-source email: how many Superadmins it went to, never who."""
+    logger.info(
+        "plugins.market.stale_alert source={source_id} expires_at={expires_at} "
+        "recipients={recipients} sent={sent}",
+        source_id=source_id,
+        expires_at=expires_at,
+        recipients=recipients,
+        sent=str(sent).lower(),
+    )
+
+
+def log_market_install(
+    actor,
+    *,
+    source_id: int,
+    plugin: str,
+    version: str,
+    package_id: int,
+    index_sequence: int | None,
+    sha256: str,
+    url: str,
+    upgrade_from: str | None,
+    trigger: str,
+) -> None:
+    """Log a package downloaded from a market source and put up for review: who, from which
+    source and index, which package, the installed version it would upgrade (`none` for a
+    first install), and whether a Superadmin asked for it (`manual`) or the sync updates the
+    plugin by itself (`automatic`); then its SHA-256, then the URL it was downloaded from."""
+    logger.info(
+        "plugins.market.installed actor={actor} source={source_id} plugin={plugin} "
+        "version={version} upgrade_from={upgrade_from} package={package_id} "
+        "index_sequence={index_sequence} trigger={trigger}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        plugin=plugin,
+        version=version,
+        upgrade_from=upgrade_from or "none",
+        package_id=package_id,
+        index_sequence=index_sequence,
+        trigger=trigger,
+    )
+    logger.info(
+        "plugins.market.installed package={package_id} sha256={sha256}",
+        package_id=package_id,
+        sha256=sha256,
+    )
+    _audit_logger.info(
+        "plugins.market.installed package={package_id} url={url}", package_id=package_id, url=url
+    )
+
+
+def log_market_install_refused(
+    actor, *, source_id: int, plugin: str, version: str, code: str, message: str
+) -> None:
+    """Log a refused install from the Store as a warning: a refusal after the download can mean
+    the market was tampered with. The message, which may quote the market's URLs, goes on an
+    audit line of its own, which the logger never cuts."""
+    logger.warning(
+        "plugins.market.install_refused actor={actor} source={source_id} plugin={plugin!r} "
+        "version={version!r} code={code}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        plugin=plugin,
+        version=version,
+        code=code,
+    )
+    _audit_logger.warning(
+        "plugins.market.install_refused source={source_id} plugin={plugin!r} code={code} "
+        "message={message}",
+        source_id=source_id,
+        plugin=plugin,
+        code=code,
+        message=message,
+    )
+
+
+def log_market_revocation_found(
+    *, source_id: int, plugin: str, version: str, notice_id: int
+) -> None:
+    """Log a revocation of the version an installed plugin runs, found (or renewed) by a sync.
+
+    Never the reason: it is the market's text, kept on the notice.
+    """
+    logger.warning(
+        "plugins.market.revocation_found source={source_id} plugin={plugin} version={version} "
+        "notice={notice_id}",
+        source_id=source_id,
+        plugin=plugin,
+        version=version,
+        notice_id=notice_id,
+    )
+
+
+def log_market_revocation_withdrawn(*, source_id: int, plugin: str, version: str) -> None:
+    """Log a revocation the market dropped while the plugin still runs the version."""
+    logger.info(
+        "plugins.market.revocation_withdrawn source={source_id} plugin={plugin} version={version}",
+        source_id=source_id,
+        plugin=plugin,
+        version=version,
+    )
+
+
+def log_market_revocation_alert(
+    *, source_id: int, notices: int, recipients: int, sent: bool
+) -> None:
+    """Log the revoked-plugin email of one sync: how many notices it named and how many
+    Superadmins it went to, never who."""
+    logger.info(
+        "plugins.market.revocation_alert source={source_id} notices={notices} "
+        "recipients={recipients} sent={sent}",
+        source_id=source_id,
+        notices=notices,
+        recipients=recipients,
+        sent=str(sent).lower(),
+    )
+
+
+def log_market_update_policy_changed(actor, *, source_id: int, policy: str, previous: str) -> None:
+    logger.info(
+        "plugins.market.update_policy_changed actor={actor} source={source_id} policy={policy} "
+        "was={previous}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        policy=policy,
+        previous=previous,
+    )
+
+
+def log_market_beta_changed(actor, *, source_id: int, include: bool, previous: bool) -> None:
+    """Log a Superadmin opting a source in to its beta versions, or out, with the previous
+    setting, also when it does not change."""
+    logger.info(
+        "plugins.market.beta_changed actor={actor} source={source_id} include_beta={include} "
+        "was={previous}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        include=str(include).lower(),
+        previous=str(previous).lower(),
+    )
+
+
+def log_market_read_token_changed(actor, *, source_id: int, change: str) -> None:
+    """Log a source's read token `set`, `replaced` or `removed`: never its text, its last
+    characters or its ciphertext."""
+    logger.info(
+        "plugins.market.read_token_changed actor={actor} source={source_id} change={change}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        change=change,
+    )
+
+
+def log_market_internal_network_changed(
+    actor, *, source_id: int, internal_network: bool, previous: bool, url: str
+) -> None:
+    """Log a source marked as on the internal network, or no longer; `url` on a line of its
+    own, so the log names the address the access was given to."""
+    logger.info(
+        "plugins.market.internal_network_changed actor={actor} source={source_id} "
+        "internal_network={internal_network} was={previous}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        internal_network=str(internal_network).lower(),
+        previous=str(previous).lower(),
+    )
+    _log_market_source_url("internal_network_changed", source_id, url)
+
+
+def log_market_internal_ca_changed(
+    actor, *, source_id: int, fingerprints: list[str], previous: list[str]
+) -> None:
+    """Log a source's CA certificates set, replaced or removed: how many, then the SHA-256
+    fingerprint of each one added and each one removed on a line of its own; never the
+    certificates."""
+    logger.info(
+        "plugins.market.internal_ca_changed actor={actor} source={source_id} "
+        "certificates={count} was={previous}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        count=len(fingerprints),
+        previous=len(previous),
+    )
+    for change, changed in (
+        ("added", [fingerprint for fingerprint in fingerprints if fingerprint not in previous]),
+        ("removed", [fingerprint for fingerprint in previous if fingerprint not in fingerprints]),
+    ):
+        for fingerprint in changed:
+            logger.info(
+                "plugins.market.internal_ca_changed source={source_id} {change}={fingerprint}",
+                source_id=source_id,
+                change=change,
+                fingerprint=fingerprint,
+            )
+
+
+def log_market_key_proposed(*, source_id: int, key: PublicKey, endorsed_by: PublicKey) -> None:
+    """Log a key a verified market.json lists that the source has not pinned, first seen now;
+    `endorsed_by` is the pinned key that signed that market.json."""
+    logger.warning(
+        "plugins.market.key_proposed source={source_id} key_id={key_id} fingerprint={fingerprint} "
+        "endorsed_by={endorsed_by}",
+        source_id=source_id,
+        key_id=key.display_id,
+        fingerprint=key.fingerprint,
+        endorsed_by=endorsed_by.display_id,
+    )
+
+
+def log_market_key_proposal_withdrawn(*, source_id: int, key: PublicKey) -> None:
+    """Log a proposed key the market's market.json no longer lists; it was never trusted."""
+    logger.info(
+        "plugins.market.key_proposal_withdrawn source={source_id} key_id={key_id} "
+        "fingerprint={fingerprint}",
+        source_id=source_id,
+        key_id=key.display_id,
+        fingerprint=key.fingerprint,
+    )
+
+
+def log_market_key_confirmed(actor, *, source_id: int, key: PublicKey) -> None:
+    """Log a Superadmin pinning a key the market proposed."""
+    logger.info(
+        "plugins.market.key_confirmed actor={actor} source={source_id} key_id={key_id}",
+        actor=actor_label(actor),
+        source_id=source_id,
+        key_id=key.display_id,
+    )
+    _log_market_source_keys("key_confirmed", source_id, [key])
+
+
+def log_market_key_retired(*, source_id: int, key: PublicKey) -> None:
+    """Log a pinned key deleted because a newer pinned key's market.json no longer lists it."""
+    logger.info(
+        "plugins.market.key_retired source={source_id} key_id={key_id} fingerprint={fingerprint}",
+        source_id=source_id,
+        key_id=key.display_id,
+        fingerprint=key.fingerprint,
+    )
+
+
+def log_market_key_proposal_alert(
+    *, source_id: int, keys: int, recipients: int, sent: bool
+) -> None:
+    """Log the new-key email of one sync: how many keys it named and how many Superadmins it
+    went to, never who."""
+    logger.info(
+        "plugins.market.key_proposal_alert source={source_id} keys={keys} "
+        "recipients={recipients} sent={sent}",
+        source_id=source_id,
+        keys=keys,
+        recipients=recipients,
+        sent=str(sent).lower(),
+    )
+
+
+class AutomaticUpdateLogOutcome(StrEnum):
+    """What the system did about a release by itself, as `log_market_automatic_update` says it.
+
+    `held` and `failed` are also recorded (`AutomaticUpdateOutcome`); the others only logged.
+    """
+
+    STARTED = "started"
+    HELD = "held"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    SKIPPED = "skipped"
+
+
+def log_market_automatic_update(
+    *,
+    source_id: int | None,
+    plugin: str,
+    version: str,
+    outcome: AutomaticUpdateLogOutcome,
+    reasons: Iterable[str] = (),
+    code: str | None = None,
+) -> None:
+    """Log what the system did about a release of a plugin's bound source by itself: `started`
+    the upgrade, `held` it for review (`reasons`, the blocker codes), `failed` (`code`, the
+    refusal's API code or `unexpected`), `cancelled` its own failed upgrade, or `skipped` it
+    because a person took over. Always as the system, `automatic=true`."""
+    details = f" reasons={','.join(reasons)}" if outcome == AutomaticUpdateLogOutcome.HELD else ""
+    if code is not None:
+        details += f" code={code}"
+    warning = outcome in (AutomaticUpdateLogOutcome.FAILED, AutomaticUpdateLogOutcome.CANCELLED)
+    logger.log(
+        "WARNING" if warning else "INFO",
+        "plugins.market.automatic_update actor={actor} source={source_id} plugin={plugin} "
+        "version={version} outcome={outcome}{details} automatic=true",
+        actor=actor_label(None),
+        source_id=source_id if source_id is not None else "none",
+        plugin=plugin,
+        version=version,
+        outcome=str(outcome),
+        details=details,
+    )
+
+
+def log_market_automatic_update_alert(*, attempts: int, recipients: int, sent: bool) -> None:
+    """Log one email about failed automatic updates: how many it named and how many Superadmins
+    it went to, never who."""
+    logger.info(
+        "plugins.market.automatic_update_alert attempts={attempts} recipients={recipients} "
+        "sent={sent}",
+        attempts=attempts,
+        recipients=recipients,
+        sent=str(sent).lower(),
+    )
+
+
+def _log_market_source_keys(event: str, source_id: int, keys: Iterable[PublicKey]) -> None:
+    for key in keys:
+        logger.info(
+            "plugins.market.{event} source={source_id} key_id={key_id} fingerprint={fingerprint}",
+            event=event,
+            source_id=source_id,
+            key_id=key.display_id,
+            fingerprint=key.fingerprint,
+        )
+
+
+def _log_market_source_url(event: str, source_id: int, url: str) -> None:
+    _audit_logger.info(
+        "plugins.market.{event} source={source_id} url={url}",
+        event=event,
+        source_id=source_id,
+        url=url,
+    )

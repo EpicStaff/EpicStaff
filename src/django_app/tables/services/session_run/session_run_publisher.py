@@ -1,11 +1,24 @@
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import redis
 from src.shared.models import ResumeData, SessionData
 from tables.models import Session, StartNode
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import RunAdmission, assert_still_admitted
+
+if TYPE_CHECKING:
+    from storage_credentials.services.session_credential_service import (
+        SessionStorageCredentials,
+    )
+
+
+@dataclass(frozen=True)
+class PreparedRun:
+    session: Session
+    session_data: SessionData
+    storage_accounts: "SessionStorageCredentials"
 
 
 @dataclass(frozen=True)
@@ -30,6 +43,10 @@ class SessionRunPublisher:
     admission and status re-checks and the publish. The caller owns the checks before
     them (run admission, declared secrets) and what happens to the session when a step
     raises or no crew instance received it.
+
+    A start prepares in its caller's transaction and sends after that transaction
+    commits (crew looks the session row up at once); a resume does both at once with
+    `publish`.
     """
 
     def __init__(
@@ -51,12 +68,7 @@ class SessionRunPublisher:
         token_budget: int | None,
         resume: ResumeData | None = None,
     ) -> PublishedRun:
-        """Publish `session` to crew; with `resume`, crew continues it from its checkpoint.
-
-        `session.graph` must be loaded with its `org`: issuing storage accounts reads it.
-        The storage accounts issued here are revoked again when crew does not get the
-        session: the status re-check refuses it, Redis fails, or no crew instance
-        received it. An admission refusal leaves them to the caller.
+        """Prepare `session`, then send it to crew; with `resume`, crew continues it.
 
         Raises:
             RunAdmissionRefusedError: Admission was withdrawn while the session was built;
@@ -64,6 +76,28 @@ class SessionRunPublisher:
             SessionLeftPendingError: The session is no longer `pending`; nothing is
                 published.
             redis.RedisError: The publish failed.
+        """
+        prepared = self.prepare(
+            session,
+            start_node=start_node,
+            run_type=run_type,
+            token_budget=token_budget,
+            resume=resume,
+        )
+        return self.send(prepared, admission=admission)
+
+    def prepare(
+        self,
+        session: Session,
+        *,
+        start_node: StartNode | None,
+        run_type: str,
+        token_budget: int | None,
+        resume: ResumeData | None = None,
+    ) -> PreparedRun:
+        """Build the `SessionData` of `session` and issue its storage accounts.
+
+        `session.graph` must be loaded with its `org`: issuing storage accounts reads it.
         """
         session_data = self._build_session_data(
             session=session,
@@ -82,20 +116,43 @@ class SessionRunPublisher:
             session_orm=session,
             org=session.graph.org,
         )
+        return PreparedRun(
+            session=session, session_data=session_data, storage_accounts=storage_accounts
+        )
 
+    def send(self, prepared: PreparedRun, *, admission: RunAdmission) -> PublishedRun:
+        """Publish a prepared session to crew.
+
+        The storage accounts `prepare` issued are revoked again when crew does not get
+        the session: the status re-check refuses it, Redis fails, or no crew instance
+        received it. An admission refusal leaves them to the caller.
+
+        Raises:
+            RunAdmissionRefusedError: Admission was withdrawn since it was granted;
+                nothing is published.
+            SessionLeftPendingError: The session is no longer `pending`; nothing is
+                published.
+            redis.RedisError: The publish failed.
+        """
+        from storage_credentials.services.session_credential_service import (
+            session_credential_service,
+        )
+
+        session = prepared.session
+        storage_accounts = prepared.storage_accounts
         # Again just before crew hears of the session: a suspension that committed
         # while it was being built must not reach crew.
         assert_still_admitted(admission)
         try:
-            # A stop of a resume, which Django ends alone, may have committed while the
-            # session was built; crew must not start it again.
+            # A stop, which Django ends alone while the session is pending, may have
+            # committed while the session was built; crew must not start it.
             current_status = (
                 Session.objects.filter(pk=session.pk).values_list("status", flat=True).first()
             )
             if current_status != Session.SessionStatus.PENDING:
                 raise SessionLeftPendingError(current_status)
             received_count = self._redis_service.publish_session_data(
-                session_data=session_data,
+                session_data=prepared.session_data,
                 org_id=session.graph.org_id,
                 storage_credentials=storage_accounts.default,
                 storage_credentials_by_grant=storage_accounts.by_grant,
@@ -105,4 +162,4 @@ class SessionRunPublisher:
             raise
         if received_count == 0:
             session_credential_service.revoke_issued_session_accounts(session.pk, storage_accounts)
-        return PublishedRun(session_data=session_data, received_count=received_count)
+        return PublishedRun(session_data=prepared.session_data, received_count=received_count)

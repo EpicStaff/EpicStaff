@@ -3,7 +3,7 @@ import io
 
 from ai_models.models import LLMConfig
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
-from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND
+from src.shared.models.decision_models import DECISION_PROMPT_KIND
 from utils.graph_utils import node_label
 
 from tables.import_export.export_tabular_projections._csv_helpers import (
@@ -91,11 +91,11 @@ def _collect_llm_configs(
 def _prompt_columns(prompt, default_llm_label: str) -> tuple[str, str]:
     if prompt is None:
         return "", ""
-    if prompt.kind == SYSTEM_ONE_PROMPT_KIND:
-        config = prompt.system_one_config
+    if prompt.kind == DECISION_PROMPT_KIND:
+        config = prompt.decision_config
         return ", ".join(
             prompt.questions
-        ), f"System One: {config.custom_name if config else '(no config)'}"
+        ), f"Decision model: {config.custom_name if config else '(no config)'}"
     # A prompt without an own LLM runs on the table's Default LLM.
     if prompt.llm_config is None:
         return prompt.prompt_text, default_llm_label
@@ -130,7 +130,7 @@ def rule_row(
 def export_condition_groups_csv(node: ClassificationDecisionTableNode) -> io.StringIO:
     groups = list(
         node.condition_groups.select_related(
-            "prompt__llm_config__model", "prompt__system_one_config"
+            "prompt__llm_config__model", "prompt__decision_config"
         ).order_by("order")
     )
     node_names = _node_labels(

@@ -99,8 +99,7 @@
     <div
         class="interactive-node-body"
         [class.is-blocked-llm]="hasMissingAgentLlm || hasMissingAgent"
-        [class.has-summary-tab]="keyValueSummaryValue"
-        [class.has-delete-chip]="hasDeleteChip"
+        [class.has-delete-chip]="hasDeleteChip()"
         [class.has-key-value-accent]="keyValueStripeColor"
         [style.--key-value-accent]="keyValueStripeColor"
         appClickOrDrag
@@ -147,6 +146,21 @@
                     @if (isNumberedNode) {
                         <div class="node-number-line">#{{ node.nodeNumber }}</div>
                     }
+                    @if (keyValueSummaryValue) {
+                        <div
+                            class="key-value-caption"
+                            aria-hidden="true"
+                            [matTooltip]="keyValueSummaryValue.full"
+                            matTooltipPosition="above"
+                        >
+                            @for (part of keyValueSummaryValue.captionParts; track $index) {
+                                @if (!$first) {
+                                    <span class="summary-separator">/</span>
+                                }
+                                <span>{{ part }}</span>
+                            }
+                        </div>
+                    }
                 </div>
                 @if (node.type === NodeType.SUBGRAPH && !isBlockedSubgraph && getSelectedFlowUrl()) {
                     <div
@@ -164,6 +178,7 @@
                 @if (headerWarning; as warning) {
                     <div
                         class="node-badge"
+                        [class.node-badge--until-hover]="isHeaderWarningDeferred"
                         [class.blocked-badge]="warning.kind === 'blocked'"
                         [class.llm-warning-badge]="warning.kind === 'warning'"
                         tabindex="0"
@@ -182,9 +197,9 @@
                 }
             </div>
             <!-- Action bar above the node box, hover/selected-only: a Key-Value node's summary tab at left, unpack and delete chips at right -->
-            @if (keyValueSummaryValue || hasDeleteChip) {
+            @if (keyValueSummaryValue || hasDeleteChip()) {
                 <div class="node-action-bar">
-                    @if (keyValueSummaryValue) {
+                    <!-- @if (keyValueSummaryValue) {
                         <div
                             class="key-value-summary-tab"
                             [matTooltip]="keyValueSummaryValue.full"
@@ -201,7 +216,7 @@
                                 }
                             </span>
                         </div>
-                    }
+                    } -->
                     @if (node.type === NodeType.SUBGRAPH && !isReadOnly()) {
                         <div
                             class="actions"
@@ -230,7 +245,7 @@
                         </div>
                     }
                     <!-- Stops mousedown/mouseup/click so it never bubbles into appClickOrDrag's actualClick (mouseup) and opens the panel. -->
-                    @if (hasDeleteChip) {
+                    @if (hasDeleteChip()) {
                         <div
                             class="actions"
                             (mousedown)="$event.stopPropagation()"
@@ -290,7 +305,7 @@
     }
 }
 <!-- Table-style roots draw their outline as an inset box-shadow (no header row), so they get their own action bar here instead of inside .interactive-node-body. -->
-@if (drawsOwnPorts && hasDeleteChip) {
+@if (drawsOwnPorts && hasDeleteChip()) {
     <div class="node-action-bar node-action-bar--table">
         <div
             class="actions"

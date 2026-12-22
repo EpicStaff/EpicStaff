@@ -17,9 +17,11 @@ from es_plugins.uid_range import UidRange
 from tests.helpers import SYSTEM_PYTHON
 
 PLUGIN_UID = 20041
-# Stops every other process of its UID it may signal, over and over.
+# Stops every other process of its UID it may signal, over and over: once fd 3 (see
+# `spawn_stoppers`) reports end of file, so it stops no sibling the test is still starting.
 STOPPER = """
 import os, signal
+os.read(3, 1)
 while True:
     try:
         os.kill(-1, signal.SIGSTOP)
@@ -65,18 +67,29 @@ def kill_everything_of_the_uid() -> tuple[int, ...] | None:
 
 
 def spawn_stoppers(count: int) -> list[int]:
-    return [
-        spawn_process(
-            SpawnSpec(
-                uid=PLUGIN_UID,
-                gid=PLUGIN_UID,
-                argv=[SYSTEM_PYTHON, "-I", "-c", STOPPER],
-                environment={},
-                working_directory=Path("/"),
+    """Start `count` STOPPERs, none stopping before the last has started.
+
+    Each one's fd 3 is the read end of a pipe that is closed here only after the last spawn: a
+    sibling stopped between its user switch and its execve would never finish starting.
+    """
+    barrier_read, barrier_write = os.pipe()
+    try:
+        return [
+            spawn_process(
+                SpawnSpec(
+                    uid=PLUGIN_UID,
+                    gid=PLUGIN_UID,
+                    argv=[SYSTEM_PYTHON, "-I", "-c", STOPPER],
+                    environment={},
+                    working_directory=Path("/"),
+                    listen_descriptor=barrier_read,
+                )
             )
-        )
-        for _ in range(count)
-    ]
+            for _ in range(count)
+        ]
+    finally:
+        os.close(barrier_read)
+        os.close(barrier_write)
 
 
 @pytest.mark.root
@@ -117,10 +130,11 @@ def test_a_helper_still_running_at_its_deadline_is_given_up():
 def test_plugin_processes_that_stop_every_process_of_their_uid_are_killed_in_one_round():
     outcomes = []
     for _ in range(3):
-        stoppers = spawn_stoppers(4)
+        stoppers = []
         try:
-            time.sleep(0.3)
             with interrupted_after(20):
+                stoppers = spawn_stoppers(4)
+                time.sleep(0.3)
                 outcomes.append(kill_uid(PLUGIN_UID, ProcessTable(), reap=reap_children, timeout_seconds=3))
         finally:
             left = kill_everything_of_the_uid()

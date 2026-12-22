@@ -39,6 +39,7 @@ import { CanComponentDeactivate } from '../../../../core/guards/unsaved-changes.
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../services/recycle-bin';
+import { CreateAgentTourActions } from '../../../create-agent-tour/create-agent-tour-actions.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../create-agent-tour/create-agent-tour-anchors';
 import { StorageItem } from '../../../files/models/storage.models';
 import { StoragePreviewComponent } from '../../../files/pages/files-list-page/components/storage-page/components/storage-preview/storage-preview.component';
@@ -56,11 +57,7 @@ import {
 import { BranchTreeNode } from '../../models/tree-node.model';
 import { AgentSaveResult, AgentsPageStore } from '../../services/agents-page-store.service';
 import { SurfaceCatalogsStore } from '../../services/surface-catalogs-store.service';
-import {
-    buildDeleteAgentDialog,
-    buildDeleteSurfaceDialog,
-    DELETE_CONFIRM_DIALOG_WIDTH,
-} from '../../utils/delete-confirmation.util';
+import { buildDeleteAgentDialog, buildDeleteSurfaceDialog } from '../../utils/delete-confirmation.util';
 import { AgentDetailComponent, AgentSavePayload } from './components/agent-detail/agent-detail.component';
 import { AgentDocPreviewComponent } from './components/agent-doc-preview/agent-doc-preview.component';
 import { DetailCrumb, DetailHeaderComponent } from './components/detail-header/detail-header.component';
@@ -122,6 +119,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
     private readonly permissions: PermissionsService = inject(PermissionsService);
     private readonly authorshipDetailsDialog = inject(AuthorshipDetailsDialogService);
     private readonly toast: ToastService = inject(ToastService);
+    private readonly createAgentTourActions = inject(CreateAgentTourActions);
     private readonly destroyRef = inject(DestroyRef);
 
     protected readonly ResourceCode = ResourceCode;
@@ -267,6 +265,14 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
 
     constructor() {
         this.storageFacade.init({ watchRefreshTick: false });
+
+        // Register with the Create Agent tour so starting it abandons any draft the user had opened before — the tour's
+        // `add-agent` step opens a fresh one, and operating on an existing draft would corrupt state (two Name fields,
+        // second Create agent click rejected). A no-op when no draft is open, which is the normal case.
+        const unregisterDraftDiscarder = this.createAgentTourActions.registerDraftDiscarder(() => {
+            if (this.store.isDraftingAgent()) this.store.cancelDraft();
+        });
+        this.destroyRef.onDestroy(unregisterDraftDiscarder);
 
         effect(() => {
             const file = this.storageFacade.selectedFile();
@@ -423,7 +429,6 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
                 max_iter: payload.max_iter,
                 max_rpm: payload.max_rpm,
                 max_execution_time: payload.max_execution_time,
-                prompt_caching_enabled: payload.prompt_caching_enabled,
                 max_retry_limit: payload.max_retry_limit,
                 default_temperature: payload.default_temperature,
                 max_tool_calls: payload.max_tool_calls,
@@ -697,16 +702,12 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         const verb = agentCount + surfaceCount === 1 ? 'stays' : 'stay';
         const outcome = members ? `Its ${members} ${verb}, just without a group.` : 'The group is empty.';
         this.confirmationDialog
-            .confirm(
-                {
-                    title: 'Ungroup',
-                    message: `Remove the <strong>${escapeHtml(group.name)}</strong> group? ${outcome}`,
-                    confirmText: 'Ungroup',
-                    type: 'danger',
-                    isShownBorder: true,
-                },
-                { width: DELETE_CONFIRM_DIALOG_WIDTH }
-            )
+            .confirm({
+                title: 'Ungroup',
+                message: `Remove the <strong>${escapeHtml(group.name)}</strong> group? ${outcome}`,
+                confirmText: 'Ungroup',
+                type: 'danger',
+            })
             .subscribe((result) => {
                 if (result === true) this.store.deleteGroup(groupId);
             });
@@ -772,9 +773,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
         const usage = { agents: 0, flows: 0, chats: 0 };
         const dialog = buildDeleteAgentDialog(usage, ownedSurfaceCount, this.recycleBinSettings.retentionDays());
 
-        return this.confirmationDialog
-            .confirm(dialog, { width: DELETE_CONFIRM_DIALOG_WIDTH })
-            .pipe(map((result) => result === true));
+        return this.confirmationDialog.confirm(dialog).pipe(map((result) => result === true));
     }
 
     private confirmDeleteSurface(surfaceId: number): Observable<boolean> {
@@ -800,9 +799,7 @@ export class AgentDefinitionsPageComponent implements OnInit, CanComponentDeacti
                     shared,
                     this.recycleBinSettings.retentionDays()
                 );
-                return this.confirmationDialog
-                    .confirm(dialog, { width: DELETE_CONFIRM_DIALOG_WIDTH })
-                    .pipe(map((result) => result === true));
+                return this.confirmationDialog.confirm(dialog).pipe(map((result) => result === true));
             }),
             finalize(() => this.surfaceDeletesInFlight.delete(surfaceId))
         );

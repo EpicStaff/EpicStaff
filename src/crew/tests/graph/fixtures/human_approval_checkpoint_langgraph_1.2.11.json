@@ -85,7 +85,6 @@
     "checkpoint_format": "langgraph-jsonplus/1",
     "langgraph_version": "1.2.11",
     "envelope": {
-      "tokens_used": 0,
       "remembered_outputs": []
     }
   }

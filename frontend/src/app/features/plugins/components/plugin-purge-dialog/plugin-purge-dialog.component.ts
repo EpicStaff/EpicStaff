@@ -2,8 +2,7 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent, LoadingSpinnerComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent, LoadingSpinnerComponent } from '@shared/components';
 import { formatFileSize } from '@shared/utils';
 import { filter, finalize, map, Observable } from 'rxjs';
 
@@ -44,9 +43,6 @@ export type PluginPurgeDialogData =
 export type PluginPurgeDialogResult =
     | { scope: 'grant'; grant: PluginGrant }
     | { scope: 'plugin'; plugin: PluginDetail };
-
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const PLUGIN_PURGE_DIALOG_TITLE_ID = 'plugin-purge-dialog-title';
 
 /** Under the organization's flows that use what a grant's deletion removes. */
 export const PLUGIN_PURGE_FLOWS_HINT =
@@ -110,12 +106,11 @@ interface PluginPurgeView {
 @Component({
     selector: 'app-plugin-purge-dialog',
     imports: [
-        MatTooltip,
-        AppSvgIconComponent,
         ButtonComponent,
         LoadingSpinnerComponent,
         PluginPreviewSectionComponent,
         ReactiveFormsModule,
+        DialogShellComponent,
     ],
     templateUrl: './plugin-purge-dialog.component.html',
     styleUrl: './plugin-purge-dialog.component.scss',
@@ -149,7 +144,6 @@ export class PluginPurgeDialogComponent implements OnInit {
 
     protected readonly phraseControl = new FormControl('', { nonNullable: true });
     protected readonly data = inject<PluginPurgeDialogData>(DIALOG_DATA);
-    protected readonly titleId = PLUGIN_PURGE_DIALOG_TITLE_ID;
 
     private readonly typedPhrase = toSignal(this.phraseControl.valueChanges, { initialValue: '' });
     private readonly dialogRef = inject<DialogRef<PluginPurgeDialogResult>>(DialogRef);

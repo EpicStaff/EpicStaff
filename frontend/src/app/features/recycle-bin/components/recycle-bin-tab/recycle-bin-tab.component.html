@@ -24,6 +24,7 @@
             @if (canRestore()) {
                 <app-button
                     class="bin-toolbar__restore-selected"
+                    data-test="recycle-bin-restore-selected-button"
                     type="outline-primary"
                     leftIcon="refresh"
                     [ariaDisabled]="bulkBusy()"
@@ -58,6 +59,7 @@
     [page]="page()"
     [showKind]="showKind()"
     [countLabel]="countLabel()"
+    [contentGroups]="contentGroups()"
     [countFilter]="countFilter()"
     [selectable]="selectable()"
     [selectedKeys]="selectedKeys()"

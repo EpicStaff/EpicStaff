@@ -24,6 +24,7 @@ import { TooltipLastKeyboardDispatcher } from './core/services/tooltip-last-keyb
 import { provideAgentDefinitionsStorages } from './features/agent-definitions/agent-definitions.providers';
 import { provideAuditStorages } from './features/audit/audit.providers';
 import { provideChatStorages } from './features/chat/chat.providers';
+import { provideConfigureModelsStorages } from './features/configure-models/configure-models.providers';
 import { provideFlowsStorages } from './features/flows/flows.providers';
 import { provideKeyValueTablesStorages } from './features/key-value-tables/key-value-tables.providers';
 import { provideKnowledgeSourcesStorages } from './features/knowledge-sources/knowledge-sources.providers';
@@ -93,6 +94,7 @@ export const appConfig: ApplicationConfig = {
         ...provideFlowsStorages(),
         ...provideToolsStorages(),
         ...provideAgentDefinitionsStorages(),
+        ...provideConfigureModelsStorages(),
         ...provideKnowledgeSourcesStorages(),
         ...provideKeyValueTablesStorages(),
         ...provideChatStorages(),

@@ -19,13 +19,15 @@ import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { AppIconComponent, WarningNoteComponent } from '@shared/components';
 import { DEFAULT_ENTITY_ICON, ENTITY_ICONS, ENTITY_TYPE_LABELS } from '@shared/constants';
-import { getImportEntityResult, getImportEntityResults } from '@shared/utils';
 
 import {
     EntityTypeResult,
+    importEntityResult,
+    importEntityResults,
     ImportResult,
     ImportResultDialogData,
     ImportResultItem,
+    SkippedImportReason,
 } from '../../../../core/models/import-result.model';
 
 @Component({
@@ -62,21 +64,17 @@ export class ImportResultDialogComponent implements AfterViewInit {
 
     private readonly ENTITY_TYPE_ORDER = [
         'Flow',
-        'Project',
-        'Agent',
         'MCPTool',
         'PythonCodeTool',
         'LLMModel',
         'LLMConfig',
         'SourceCollection',
-        'RealtimeModel',
-        'RealtimeConfig',
     ];
 
     // Computed signals for dynamic UI
     public totalItemsCount = computed(() => {
         let total = 0;
-        getImportEntityResults(this.importResult).forEach(([key, result]) => {
+        importEntityResults(this.importResult).forEach(([key, result]) => {
             if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.total;
         });
         return total;
@@ -84,7 +82,7 @@ export class ImportResultDialogComponent implements AfterViewInit {
 
     public totalCreatedCount = computed(() => {
         let total = 0;
-        getImportEntityResults(this.importResult).forEach(([key, result]) => {
+        importEntityResults(this.importResult).forEach(([key, result]) => {
             if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.created.count;
         });
         return total;
@@ -92,7 +90,7 @@ export class ImportResultDialogComponent implements AfterViewInit {
 
     public totalReusedCount = computed(() => {
         let total = 0;
-        getImportEntityResults(this.importResult).forEach(([key, result]) => {
+        importEntityResults(this.importResult).forEach(([key, result]) => {
             if (!this.HIDDEN_ENTITY_TYPES.has(key)) total += result.reused.count;
         });
         return total;
@@ -102,9 +100,9 @@ export class ImportResultDialogComponent implements AfterViewInit {
     public allReused = computed(() => this.totalCreatedCount() === 0 && this.totalReusedCount() > 0);
 
     public entityTypes = computed(() => {
-        const keys = getImportEntityResults(this.importResult)
-            .map(([entityType]) => entityType)
-            .filter((entityType) => !this.HIDDEN_ENTITY_TYPES.has(entityType));
+        const keys = importEntityResults(this.importResult)
+            .map(([key]) => key)
+            .filter((k) => !this.HIDDEN_ENTITY_TYPES.has(k));
         return keys.sort((a, b) => {
             const ai = this.ENTITY_TYPE_ORDER.indexOf(a);
             const bi = this.ENTITY_TYPE_ORDER.indexOf(b);
@@ -118,6 +116,18 @@ export class ImportResultDialogComponent implements AfterViewInit {
     public visibleEntityTypes = computed(() => {
         return this.entityTypes().filter((et) => this.getEntityTypeCount(et) > 0);
     });
+
+    /**
+     * What the server left out of the import because the feature is off on it (voice is off), as
+     * "<count> <entity type>" per type in file order; null when it left nothing out for that reason.
+     */
+    public skippedSummary = computed<string | null>(() => this.summarizeSkipped('disabled'));
+
+    /**
+     * What the server left out because it no longer imports that kind of entry (legacy CrewAI-era entities), in the
+     * same format as {@link skippedSummary}; null when it left nothing out for that reason.
+     */
+    public unsupportedSummary = computed<string | null>(() => this.summarizeSkipped('unsupported'));
 
     constructor(
         public dialogRef: DialogRef<void>,
@@ -138,7 +148,7 @@ export class ImportResultDialogComponent implements AfterViewInit {
      */
     public getIconColorForEntityType(entityType: string): string {
         if (entityType === 'PythonCodeTool') return '#FFCF3F';
-        const grayTypes = ['Flow', 'Project'];
+        const grayTypes = ['Flow'];
 
         return grayTypes.includes(entityType) ? 'var(--gray-400)' : 'var(--accent-color)';
     }
@@ -161,14 +171,14 @@ export class ImportResultDialogComponent implements AfterViewInit {
      * Get total count for entity type
      */
     public getEntityTypeCount(entityType: string): number {
-        return this.getEntityTypeResult(entityType)?.total || 0;
+        return importEntityResult(this.importResult, entityType)?.total || 0;
     }
 
     /**
      * Get entity type result
      */
     public getEntityTypeResult(entityType: string): EntityTypeResult | undefined {
-        return getImportEntityResult(this.importResult, entityType);
+        return importEntityResult(this.importResult, entityType);
     }
 
     /**
@@ -309,17 +319,6 @@ export class ImportResultDialogComponent implements AfterViewInit {
             { field: 'time_to_live', label: 'TTL (s)' },
             { field: 'persistent_variables', label: 'Persistent Vars' },
         ],
-        Project: [
-            { field: 'description', label: 'Description' },
-            { field: 'process', label: 'Process' },
-            { field: 'memory', label: 'Memory' },
-            { field: 'max_rpm', label: 'Max RPM' },
-            { field: 'planning', label: 'Planning' },
-        ],
-        Agent: [
-            { field: 'goal', label: 'Goal' },
-            { field: 'backstory', label: 'Backstory' },
-        ],
         LLMModel: [
             { field: 'provider_name', label: 'Provider' },
             { field: 'predefined', label: 'Predefined' },
@@ -332,11 +331,6 @@ export class ImportResultDialogComponent implements AfterViewInit {
         ],
         PythonCodeTool: [{ field: 'description', label: 'Description' }],
         MCPTool: [{ field: 'description', label: 'Description' }],
-        RealtimeModel: [
-            { field: 'provider_name', label: 'Provider' },
-            { field: 'is_custom', label: 'Custom' },
-        ],
-        RealtimeConfig: [{ field: 'custom_name', label: 'Model Configuration Name' }],
     };
 
     public getEntityFields(entityType: string, item: ImportResultItem): { label: string; value: string }[] {
@@ -360,5 +354,17 @@ export class ImportResultDialogComponent implements AfterViewInit {
      */
     public closeDialog(): void {
         this.dialogRef.close();
+    }
+
+    private summarizeSkipped(reason: SkippedImportReason): string | null {
+        const countByType = new Map<string, number>();
+        for (const entry of this.importResult.skipped ?? []) {
+            if (entry.reason !== reason) continue;
+            countByType.set(entry.entity_type, (countByType.get(entry.entity_type) ?? 0) + 1);
+        }
+        if (countByType.size === 0) return null;
+        return [...countByType]
+            .map(([entityType, count]) => `${count} ${this.getEntityTypeLabel(entityType)}`)
+            .join(', ');
     }
 }

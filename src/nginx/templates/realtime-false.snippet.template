@@ -1,0 +1,9 @@
+# REALTIME_ENABLED=false: /realtime/ and /voice/ are a plain 404 instead of falling through to
+# the SPA's location /. ^~ keeps /voice/stream, and every regex location, out of the way.
+location ^~ /realtime/ {
+    return 404;
+}
+
+location ^~ /voice/ {
+    return 404;
+}

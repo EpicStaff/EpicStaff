@@ -297,7 +297,11 @@ async def test_the_init_scripts_memberships_of_plugins_admin_are_not_self_grante
     )
 
     # INHERIT, granted by the superuser: the drop's check counts only grants of its own.
-    assert rows == [("pg_signal_backend", "postgres", True), ("pg_use_reserved_connections", "postgres", True)]
+    assert rows == [
+        ("pg_read_all_stats", "postgres", True),
+        ("pg_signal_backend", "postgres", True),
+        ("pg_use_reserved_connections", "postgres", True),
+    ]
 
 
 async def test_a_database_its_owner_made_a_template_is_dropped_all_the_same(plugin_databases):

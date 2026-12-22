@@ -1,4 +1,4 @@
-"""Who created and who deleted each bin entry: the first two detail lines on every tab."""
+"""Who created and who deleted each bin entry: the first detail lines on every tab."""
 
 import datetime
 from collections import defaultdict
@@ -8,6 +8,7 @@ from typing import NamedTuple
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Model, Q
 from rbac.authorship import user_summaries_by_id
+from rbac.authorship.policy import has_author_field
 from rbac.models import ResourceLastEdit
 from tables.services.recycle_bin.presentation import BinDetail
 
@@ -36,6 +37,9 @@ def authorship_details(
 ) -> dict[int, list[BinDetail]]:
     """The "Created by" and "Deleted by" lines of each entry, keyed by entry id.
 
+    A model without an author field (a flow version) gets only the "Deleted by" line:
+    an empty "Created by" would read as an unknown author.
+
     Two queries, whatever the number of entries. The deleter is the last edit
     recorded at the entry's deletion time (move_to_recycle_bin writes it there); a
     last edit from before the deletion is an editor, not the deleter, so an entry
@@ -55,17 +59,25 @@ def authorship_details(
     summaries = user_summaries_by_id(
         [*(entry.author_id for entry in entries.values()), *deleter_ids.values()], request
     )
-    return {
-        entry_id: [
-            BinDetail(label=CREATED_BY_LABEL, value=summaries.get(entry.author_id), format="user"),
+    shows_author = has_author_field(model)
+    details: dict[int, list[BinDetail]] = {}
+    for entry_id, entry in entries.items():
+        lines = []
+        if shows_author:
+            lines.append(
+                BinDetail(
+                    label=CREATED_BY_LABEL, value=summaries.get(entry.author_id), format="user"
+                )
+            )
+        lines.append(
             BinDetail(
                 label=DELETED_BY_LABEL,
                 value=summaries.get(deleter_ids.get(entry_id)),
                 format="user",
-            ),
-        ]
-        for entry_id, entry in entries.items()
-    }
+            )
+        )
+        details[entry_id] = lines
+    return details
 
 
 def _deleter_ids(

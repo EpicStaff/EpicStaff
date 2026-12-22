@@ -269,6 +269,7 @@ def copy_schedule_trigger_node(
         is_active=False,
         current_runs=0,
         next_run_date_time=None,
+        missed_run_at=None,
     )
 
 
@@ -371,7 +372,7 @@ def copy_classification_decision_table_node(
                 prompt_text=pc.prompt_text,
                 llm_config_id=pc.llm_config_id,
                 kind=pc.kind,
-                system_one_config_id=pc.system_one_config_id,
+                decision_config_id=pc.decision_config_id,
                 questions=pc.questions,
                 input_map=pc.input_map,
                 output_schema=pc.output_schema,

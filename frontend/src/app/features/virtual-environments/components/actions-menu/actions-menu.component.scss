@@ -1,0 +1,73 @@
+@use '../../../../../styles/menu-panel' as *;
+
+// A flex item in the card's actions and in the list's toolbar: it keeps its size instead of wrapping.
+:host {
+    display: inline-flex;
+    flex-shrink: 0;
+}
+
+.actions-menu__card-trigger {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-ks-transparent-text-60);
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible),
+    &.active {
+        color: var(--color-text-primary);
+        background-color: var(--color-ghost-btn-hover);
+    }
+}
+
+.actions-menu__bulk-trigger {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.75rem;
+    height: var(--control-height-sm);
+    padding: 0 0.5rem;
+    background: transparent;
+    border: 1px solid var(--color-input-border);
+    border-radius: var(--radius-sm);
+    color: var(--color-text-primary);
+    font-size: 0.75rem;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 0.15s ease;
+
+    &:is(:hover, :focus-visible),
+    &.active {
+        border-color: var(--accent-color);
+    }
+}
+
+.actions-menu__chevron {
+    color: var(--color-text-secondary);
+    transition: transform 0.15s ease;
+
+    &.open {
+        transform: rotate(180deg);
+    }
+}
+
+.actions-menu__panel {
+    @include menu-panel();
+}
+
+.actions-menu__item {
+    @include menu-item();
+    justify-content: flex-start;
+
+    // The hover look and the ring, drawn inside: the items sit tight in the panel.
+    &:focus-visible {
+        background: var(--transparent-white-8);
+        outline-offset: -2px;
+    }
+}

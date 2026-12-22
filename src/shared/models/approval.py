@@ -44,9 +44,12 @@ class Decision(BaseModel):
 
 
 class CrewEnvelope(BaseModel):
-    """Run state crew keeps outside the LangGraph checkpoint, carried across a pause."""
+    """Run state crew keeps outside the LangGraph checkpoint, carried across a pause.
 
-    tokens_used: int = Field(ge=0)
+    The session's token total is not here: it lives in the spend ledger's Redis hash, which
+    Django restores before a resume.
+    """
+
     remembered_outputs: list[str] = []
 
     model_config = ConfigDict(from_attributes=True)

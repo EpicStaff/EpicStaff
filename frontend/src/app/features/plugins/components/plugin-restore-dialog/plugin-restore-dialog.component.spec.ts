@@ -32,7 +32,7 @@ describe('PluginRestoreDialogComponent', () => {
     const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
 
     function restoreButton(): HTMLButtonElement {
-        return Array.from(element.querySelectorAll<HTMLButtonElement>('.dialog__footer button')).find(
+        return Array.from(element.querySelectorAll<HTMLButtonElement>('footer button')).find(
             (button) => button.textContent?.trim() === 'Restore'
         )!;
     }

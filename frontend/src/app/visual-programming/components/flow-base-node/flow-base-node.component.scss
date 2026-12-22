@@ -50,9 +50,9 @@
     }
 
     .action-button {
-        width: 28px;
-        height: 28px;
-        border-radius: 6px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        border-radius: var(--radius-sm);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -162,7 +162,6 @@
                 gap: 6px;
                 font-size: 1rem;
                 font-weight: 500;
-                letter-spacing: 0.5px;
                 color: inherit;
                 min-width: 0;
 
@@ -184,6 +183,21 @@
                 }
             }
 
+            .key-value-caption {
+                font-size: var(--text-caption-size);
+                font-weight: var(--text-caption-weight);
+                line-height: var(--text-caption-line-height);
+                color: var(--gray-204);
+                white-space: nowrap;
+                overflow: hidden;
+                text-overflow: ellipsis;
+
+                .summary-separator {
+                    color: var(--color-text-tertiary);
+                    margin: 0 4px;
+                }
+            }
+
             // One badge, or one chip standing in for several: kept whole at the right of the header, cut with an
             // ellipsis (the tooltip has the full text) once it passes the share of the row the name leaves it.
             .node-badge {
@@ -198,6 +212,10 @@
                 white-space: nowrap;
                 overflow: hidden;
                 text-overflow: ellipsis;
+            }
+
+            .node-badge--until-hover {
+                @include mixins.node-actions-hidden;
             }
 
             .blocked-badge {
@@ -283,13 +301,6 @@
             margin-top: 1rem;
         }
 
-        // The corner under the summary tab squares while the tab shows, and re-rounds only once
-        // the tab has faded out.
-        &.has-summary-tab {
-            transition: border-top-left-radius 0s linear
-                (mixins.$node-actions-hide-delay + mixins.$node-actions-fade-duration);
-        }
-
         &.is-blocked-llm {
             box-shadow: 0 0 0 1px var(--color-error);
         }
@@ -341,15 +352,14 @@
             @include mixins.node-title-with-number-shown;
         }
 
+        .interactive-node-body .header .node-badge--until-hover {
+            @include mixins.node-actions-shown;
+        }
+
         // Only while shown, so the hidden tab is no hit zone; the pointer is what lets its title appear.
         // As deep as the rule that sets pointer-events: none, so :hover wins.
         .interactive-node-body .node-action-bar .key-value-summary-tab {
             pointer-events: auto;
-        }
-
-        .interactive-node-body.has-summary-tab {
-            border-top-left-radius: 0;
-            transition-delay: 0s;
         }
     }
 
@@ -393,9 +403,8 @@
             pointer-events: auto;
         }
 
-        .interactive-node-body.has-summary-tab {
-            border-top-left-radius: 0;
-            transition-delay: 0s;
+        .interactive-node-body .header .node-badge--until-hover {
+            @include mixins.node-actions-shown;
         }
     }
 

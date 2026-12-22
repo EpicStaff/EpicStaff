@@ -20,6 +20,9 @@ class IDMapper:
     def __init__(self):
         self._mappings: dict[str, dict[int, EntityMapping]] = defaultdict(dict)
         self._warnings: list[str] = []
+        # The file's entries an import left out, as unsupported or switched off, with
+        # their reason (`preparation.leave_out_skipped_entities`), in file order.
+        self.skipped: list[dict] = []
 
     def add_warning(self, warning: str) -> None:
         """Record something the import changed or dropped; the import answer lists it."""

@@ -2,7 +2,6 @@ from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 
-from tables.models.base_models import CrewSessionMessage
 from tables.models.graph_models import GraphOrganizationUser
 
 
@@ -127,28 +126,6 @@ class Session(models.Model):
                 condition=Q(status__in=["run", "pending"]),
             ),
         ]
-
-
-class UserSessionMessage(CrewSessionMessage):
-    text = models.TextField()
-
-
-class AgentSessionMessage(CrewSessionMessage):
-    agent = models.ForeignKey("Agent", on_delete=models.SET_NULL, null=True, default=None)
-    thought = models.TextField(blank=True, default="")
-    tool = models.TextField(blank=True, default=None, null=True)
-    tool_input = models.TextField(blank=True, default=None, null=True)
-    text = models.TextField(blank=True, default="")
-    result = models.TextField(blank=True, default="")
-
-
-class TaskSessionMessage(CrewSessionMessage):
-    task = models.ForeignKey("Task", on_delete=models.SET_NULL, null=True, default=None)
-    description = models.TextField(blank=True, default="")
-    name = models.TextField(blank=True, default="")
-    expected_output = models.TextField(blank=True, default="")
-    raw = models.TextField(blank=True, default="")
-    agent = models.TextField(blank=True, default="")
 
 
 class SessionWarningMessage(models.Model):

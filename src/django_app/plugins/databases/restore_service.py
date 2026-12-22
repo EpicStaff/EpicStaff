@@ -94,7 +94,8 @@ class PluginRestoreService:
         Checked in this order before anything is written: the plugin exists, the backup is one
         of its database's that the node still holds (404), the plugin allows a restore now and
         this backup can be restored (409), the body's `verification_phrase` is exactly
-        `restore-<identifier>` (400).
+        `restore-<identifier>` (400). A person restoring takes the upgrade over: it is no longer
+        `automatic`, so the automatic update's follow-up never cancels it.
 
         Raises:
             PluginNotFoundError: No such plugin.
@@ -122,6 +123,9 @@ class PluginRestoreService:
                 raise RestoreNotAllowedError()
             phrase = HardDeleteValidationService().extract_verification_phrase(request_data)
             assert_restore_phrase(phrase, restore_phrase(identifier))
+            if upgrade.automatic:
+                upgrade.automatic = False
+                upgrade.save(update_fields=["automatic", "updated_at"])
             restore = PluginDatabaseRestore.objects.create(
                 plugin_database=database,
                 upgrade=upgrade,

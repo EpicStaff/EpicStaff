@@ -1,6 +1,6 @@
-import { DatePipe } from '@angular/common';
 import { Component, computed, input } from '@angular/core';
 import { Spinner2Component } from '@shared/components';
+import { UserDatePipe } from '@shared/pipes';
 
 import {
     PluginDetail,
@@ -63,13 +63,14 @@ const STAGE_ACTIVITIES: Readonly<Record<PluginUpgradeStage, string>> = {
  * - deleting: how far the deletion has come (organizations left, data removals waiting and failed, the plugin node);
  * - an open upgrade: preparing while the plugin keeps running, upgrading while it is offline (the node's step, for
  *   how long), or failed (while doing what, why, and whether the database already holds the new version's changes);
- *   and its latest restore while it is the latest news;
+ *   that EpicStaff started it by itself, when the market source updates automatically; and its latest restore while
+ *   it is the latest news;
  * - after an upgrade, the organizations still upgrading and those whose upgrade failed;
  * - a refresh that failed, so the progress shown may be old.
  */
 @Component({
     selector: 'app-plugin-lifecycle-banner',
-    imports: [DatePipe, Spinner2Component],
+    imports: [UserDatePipe, Spinner2Component],
     templateUrl: './plugin-lifecycle-banner.component.html',
     styleUrl: './plugin-lifecycle-banner.component.scss',
 })
@@ -162,8 +163,35 @@ function upgradeLines(plugin: PluginDetail): BannerLine[] {
             });
         }
     }
+    if (upgrade.automatic) lines.push(automaticLine(plugin, upgrade));
     if (restore) lines.push(restoreLine(restore, version));
     return lines;
+}
+
+/**
+ * An upgrade the market source's automatic update policy started. EpicStaff cancels a failed one by itself within a
+ * few minutes, unless the server refuses the cancel, which the plugin's allowed actions tell. An automatic update adds
+ * no backend and no migration, so the cancel is refused only once a person started a restore of the upgrade (it runs,
+ * or failed after changing the database); then EpicStaff leaves the upgrade to a SuperAdmin.
+ */
+function automaticLine(plugin: PluginDetail, upgrade: PluginUpgrade): BannerLine {
+    return { tone: 'progress', text: automaticLineText(plugin, upgrade), detail: null, elapsed: null, working: false };
+}
+
+function automaticLineText(plugin: PluginDetail, upgrade: PluginUpgrade): string {
+    if (!upgrade.failed) {
+        return 'Started automatically: the market source updates this plugin when a version asks for nothing new.';
+    }
+    if (plugin.allowed_actions.includes('cancel_upgrade')) {
+        return (
+            `Started automatically. EpicStaff cancels it by itself within a few minutes, and ${upgrade.from_version} ` +
+            'runs again.'
+        );
+    }
+    return (
+        'Started automatically. A restore of it was started, so EpicStaff does not cancel it by itself and leaves it ' +
+        'to a SuperAdmin.'
+    );
 }
 
 /** Preparing while the plugin keeps running, or upgrading while it is offline (or while it gets its first backend). */

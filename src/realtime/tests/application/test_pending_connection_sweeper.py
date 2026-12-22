@@ -35,9 +35,9 @@ def clock(monkeypatch):
 
 
 @pytest.fixture
-def repository():
-    """A fresh repository per test; it is a singleton, so the instance cache is cleared."""
-    SingletonMeta._instances.pop(ConnectionRepository, None)
+def repository(monkeypatch):
+    """A fresh repository per test; the app's registered singleton is restored after it."""
+    monkeypatch.delitem(SingletonMeta._instances, ConnectionRepository, raising=False)
     yield ConnectionRepository(max_connections_per_org=2, max_connections=10, ttl_seconds=5)
     SingletonMeta._instances.pop(ConnectionRepository, None)
 

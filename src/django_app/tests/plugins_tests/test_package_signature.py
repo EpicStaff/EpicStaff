@@ -3,9 +3,11 @@
 import base64
 
 import pytest
-from epicstaff_plugin.signing import generate_secret_key, sign_package
+from epicstaff_plugin.signing import TrustedKey, generate_secret_key, sign_package
 from plugins.exceptions import InvalidPluginError, InvalidSignatureError
 from plugins.models import SignatureStatus, Trust
+from plugins.packages.package_reader import read_uploaded_package
+from plugins.packages.signature_verifier import judge_package_signature
 
 from tests.plugins_tests.conftest import upload_file
 from tests.plugins_tests.package_builder import (
@@ -116,3 +118,38 @@ def test_the_upload_api_answers_invalid_signature(plugins_enabled, package_store
 
     assert response.status_code == 400
     assert response.json()["errors"][0]["code"] == "invalid_signature"
+
+
+def _archive(data):
+    return read_uploaded_package(upload_file(data))
+
+
+def test_a_judgement_names_the_key_that_verified_among_those_given():
+    first, second = generate_secret_key(), generate_secret_key()
+    keys = [TrustedKey("first", first.public_key), TrustedKey("second", second.public_key)]
+
+    judgement = judge_package_signature(_archive(build_package(signed_with=second)), keys)
+
+    assert (judgement.verdict.trust, judgement.verdict.key_name) == ("trusted", "second")
+    assert judgement.signer_public_key == second.public_key.to_text()
+
+
+@pytest.mark.parametrize("signed", [True, False], ids=["unknown key", "unsigned"])
+def test_an_untrusted_judgement_names_no_public_key(signed):
+    known = generate_secret_key()
+    data = build_package(signed_with=generate_secret_key() if signed else None)
+
+    judgement = judge_package_signature(_archive(data), [TrustedKey("known", known.public_key)])
+
+    assert judgement.verdict.trust == "untrusted"
+    assert judgement.signer_public_key is None
+
+
+def test_the_same_package_is_judged_only_by_the_keys_given():
+    market_key, release_key = generate_secret_key(), generate_secret_key()
+    archive = _archive(build_package(signed_with=market_key))
+
+    by_market = judge_package_signature(archive, [TrustedKey("market", market_key.public_key)])
+    by_release = judge_package_signature(archive, [TrustedKey("release", release_key.public_key)])
+
+    assert (by_market.verdict.trust, by_release.verdict.trust) == ("trusted", "untrusted")

@@ -26,6 +26,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { CreateAgentTourActions } from '../../../create-agent-tour/create-agent-tour-actions.service';
 import { StorageTreeFacade } from '../../../files/services/storage-tree-facade.service';
 import { AgentDefinition } from '../../models/agent-definition.model';
 import { Surface } from '../../models/surface.model';
@@ -55,7 +56,6 @@ const AGENT: AgentDefinition = {
     max_iter: 20,
     max_rpm: 10,
     max_execution_time: 60,
-    prompt_caching_enabled: true,
     max_retry_limit: 2,
     default_temperature: 0.7,
     max_tool_calls: 15,
@@ -381,12 +381,22 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
         instruction_list: [{ name: 'Screening', content: 'Screen incoming CVs.' }],
     };
 
-    // jsdom has no Element.scrollTo, which opening an agent calls to scroll its editor up.
+    // jsdom has no Element.scrollTo, which opening an agent calls to scroll its editor up, and no ResizeObserver,
+    // which the unsaved-changes dialog's buttons use to collapse their labels.
     beforeEach(() => {
         Element.prototype.scrollTo = () => undefined;
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                observe(): void {}
+                unobserve(): void {}
+                disconnect(): void {}
+            }
+        );
     });
     afterEach(() => {
         Reflect.deleteProperty(Element.prototype, 'scrollTo');
+        vi.unstubAllGlobals();
     });
 
     /**
@@ -512,16 +522,16 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
 
     function dialogText(overlay: HTMLElement): { title: string; message: string; buttons: string[] } {
         return {
-            title: overlay.querySelector('.dialog-title')?.textContent?.trim() ?? '',
+            title: overlay.querySelector('h2.dialog-shell__title')?.textContent?.trim() ?? '',
             message: overlay.querySelector('.dialog-message')?.textContent?.trim() ?? '',
-            buttons: Array.from(overlay.querySelectorAll('.dialog-actions button')).map(
+            buttons: Array.from(overlay.querySelectorAll('footer button')).map(
                 (button) => button.textContent?.trim() ?? ''
             ),
         };
     }
 
     async function choose(fixture: PageFixture, overlay: HTMLElement, label: string): Promise<void> {
-        const button = Array.from(overlay.querySelectorAll<HTMLButtonElement>('.dialog-actions button')).find(
+        const button = Array.from(overlay.querySelectorAll<HTMLButtonElement>('footer button')).find(
             (candidate) => candidate.textContent?.trim() === label
         );
         button!.click();
@@ -1079,5 +1089,25 @@ describe('AgentDefinitionsPageComponent leaving unsaved agent edits', () => {
 
         expect(descriptionInput(fixture).value).toBe('');
         expect(fixture.componentInstance.canDeactivate()).toBe(true);
+    });
+});
+
+describe('AgentDefinitionsPageComponent Create Agent tour draft discarder', () => {
+    it('cancels an in-progress draft when the tour fires its draft discarder, and does nothing without one', () => {
+        const { fixture } = render(true);
+        const store = fixture.debugElement.injector.get(AgentsPageStore);
+        const cancelDraft = vi.fn();
+        Object.assign(store, { cancelDraft });
+        const tourActions = TestBed.inject(CreateAgentTourActions);
+
+        // `render(true)` passes permission grants, not drafting state; the stub store's `isDraftingAgent` defaults
+        // to false, so no draft is open and the tour's call must be a no-op.
+        tourActions.discardDraftAgent();
+        expect(cancelDraft).not.toHaveBeenCalled();
+
+        (store.isDraftingAgent as WritableSignal<boolean>).set(true);
+        tourActions.discardDraftAgent();
+
+        expect(cancelDraft).toHaveBeenCalledTimes(1);
     });
 });

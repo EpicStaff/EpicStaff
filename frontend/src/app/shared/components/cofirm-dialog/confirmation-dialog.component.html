@@ -1,53 +1,15 @@
-<div
+<app-dialog-shell
     class="dialog-container"
     data-test="confirm-dialog"
-    [ngClass]="data.type || 'info'"
+    [class.info]="type === 'info'"
+    [class.warning]="type === 'warning'"
+    [class.danger]="type === 'danger'"
     [class.raised]="data.appearance === 'raised'"
+    [dialogTitle]="data.title"
+    [icon]="icon"
     (appEnterSubmit)="onEnterSubmit()"
     [appEnterSubmitDisabled]="isConfirmBlocked()"
 >
-    <div
-        class="dialog-header"
-        [class.has-border]="data.isShownBorder"
-    >
-        <div class="dialog-title-row">
-            <span class="dialog-icon">
-                @if (data.type === 'danger') {
-                    <app-svg-icon
-                        icon="warning"
-                        width="20.8px"
-                        height="18.29px"
-                    />
-                }
-                @if (data.type === 'warning') {
-                    <app-svg-icon
-                        icon="alert-circle"
-                        size="1.25rem"
-                    />
-                }
-                @if (!data.type || data.type === 'info') {
-                    <app-svg-icon
-                        icon="info-circle"
-                        size="1.25rem"
-                    />
-                }
-            </span>
-            <h2
-                class="dialog-title"
-                [attr.id]="titleId"
-            >
-                {{ data.title }}
-            </h2>
-        </div>
-        <app-icon-button
-            icon="x"
-            size="2rem"
-            ariaLabel="Close"
-            tooltip="Close"
-            (click)="onClose()"
-            class="close-button"
-        ></app-icon-button>
-    </div>
     <p
         class="dialog-message"
         [innerHTML]="data.message"
@@ -83,7 +45,7 @@
                         @for (item of breakdown.items; track item.label) {
                             <li class="breakdown-item">
                                 <span class="breakdown-item-label">{{ item.label }}</span>
-                                <span class="breakdown-item-count">{{ item.count }}</span>
+                                <span class="breakdown-item-count">{{ item.value ?? item.count }}</span>
                             </li>
                         }
                     </ul>
@@ -143,26 +105,25 @@
         </label>
     }
 
-    <div class="dialog-actions">
-        <button
-            type="button"
-            class="button cancel-button"
-            data-test="confirm-dialog-cancel-button"
-            (click)="onCancel()"
+    <app-button
+        dialogFooter="cancel"
+        class="cancel-button"
+        data-test="confirm-dialog-cancel-button"
+        [type]="cancelButtonType"
+        (click)="onCancel()"
+    >
+        {{ data.cancelText || 'Cancel' }}
+    </app-button>
+    @if (!data.hideConfirm) {
+        <app-button
+            dialogFooter
+            class="confirm-button"
+            data-test="confirm-dialog-confirm-button"
+            [type]="confirmButtonType"
+            [disabled]="isConfirmBlocked()"
+            (click)="onConfirm()"
         >
-            {{ data.cancelText || 'Cancel' }}
-        </button>
-        @if (!data.hideConfirm) {
-            <button
-                type="button"
-                class="button confirm-button"
-                data-test="confirm-dialog-confirm-button"
-                [ngClass]="data.type || 'info'"
-                [disabled]="isConfirmBlocked()"
-                (click)="onConfirm()"
-            >
-                {{ data.confirmText || 'Confirm' }}
-            </button>
-        }
-    </div>
-</div>
+            {{ data.confirmText || 'Confirm' }}
+        </app-button>
+    }
+</app-dialog-shell>

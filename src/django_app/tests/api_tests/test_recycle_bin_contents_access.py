@@ -24,13 +24,12 @@ from rbac.models.enums import Permission, ResourceType
 from tables.models import (
     Graph,
     PythonCode,
-    RealtimeAgentDefinition,
-    RealtimeChannel,
     SourceCollection,
     StorageFile,
     WebhookTrigger,
     WebhookTriggerNode,
 )
+from realtime.models import RealtimeAgentDefinition, RealtimeChannel
 from tables.services.recycle_bin.presentation import NO_ACCESS, bin_presentations
 from tests.api_tests.recycle_bin_cases import AGENTS_URL, FLOWS_URL, SURFACES_URL, make_mcp_tool, make_python_tool
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -179,6 +178,13 @@ class TestSurfaceTab:
             assert contents["contents"] == [{"name": "Docs", "kind": "knowledge_source"}]
             assert contents["hidden_contents"] == expected_hidden
             assert contents["contents_total"] == 4
+        # Per kind, named and hidden alike, in the tab's content order.
+        assert entry["contents_counts"] == [
+            {"kind": "python_tool", "count": 1},
+            {"kind": "mcp_tool", "count": 1},
+            {"kind": "knowledge_source", "count": 1},
+            {"kind": "file", "count": 1},
+        ]
         assert "Search tool" not in str(entry) + str(show_all)
         assert "Web MCP" not in str(entry) + str(show_all)
 

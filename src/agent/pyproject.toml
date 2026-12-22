@@ -11,15 +11,17 @@ dependencies = [
     "fastmcp==4.1.6",
     "foundation[cryptographer]",
     "jsonschema==4.26.0",
-    "litellm==1.108.12",
+    "litellm==1.108.31",
     "loguru==0.7.3",
     "mcp==2.3.0",
     "pydantic==2.13.4",
     "redis==5.3.1",
+    "referencing==0.37.0",
 ]
 
 [dependency-groups]
 dev = [
+    "fakeredis==2.32.0",
     "pytest-asyncio==1.4.0",
     "pytest==9.0.3",
 ]

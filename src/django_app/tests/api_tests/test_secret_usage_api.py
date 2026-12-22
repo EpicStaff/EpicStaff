@@ -13,13 +13,13 @@ from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from rest_framework.test import APIClient
 from tables.models import McpTool, PythonCode
-from ai_models.models import LLMConfig, LLMModel
+from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     Graph,
     PythonNode,
 )
-from tables.services.secrets import secret_service
+from tables.services.secrets import secret_service, secret_usage_service
 
 DECLARING_CODE = 'def main(**kwargs):\n    return get_secret("USAGE_KEY")\n'
 
@@ -121,6 +121,35 @@ class TestUsageCount:
         assert row["usage_count"] == {"readable": 3, "hidden": 0}
         assert len(_unions(captured)) == 1
 
+    def test_list_query_count_does_not_grow_with_marker_usage(self, admin_client, org):
+        """Markers are matched by name in Python, so a per-secret or per-config query
+        would slip in unnoticed; the list must cost the same for 1 or 5 of each."""
+
+        def add_secret_used_by_marker(index):
+            secret_service.create(text=f"sk-m{index}", org=org, name=f"MARKER_KEY_{index}")
+            _marker_config(
+                org=org,
+                name=f"marker cfg {index}",
+                extra_headers={"X-Auth": f"Bearer epicstaff_secret(MARKER_KEY_{index})"},
+            )
+
+        def list_queries():
+            with CaptureQueriesContext(connection) as captured:
+                resp = admin_client.get("/api/secrets/")
+            assert resp.status_code == 200, resp.content
+            assert all(
+                row["usage_count"] == {"readable": 1, "hidden": 0} for row in _results(resp)
+            )
+            return len(captured.captured_queries)
+
+        add_secret_used_by_marker(0)
+        admin_client.get("/api/secrets/")  # warm per-request caches out of the measurement
+        with_one = list_queries()
+        for index in range(1, 5):
+            add_secret_used_by_marker(index)
+
+        assert list_queries() == with_one
+
     def test_retrieve_reports_counts_with_one_usage_sweep(self, admin_client, org, used_secret):
         for index in range(5):
             secret_service.create(text=f"sk-r{index}", org=org, name=f"R_KEY_{index}")
@@ -131,6 +160,138 @@ class TestUsageCount:
         assert resp.status_code == 200, resp.content
         assert resp.data["usage_count"] == {"readable": 3, "hidden": 0}
         assert len(_unions(captured)) == 1
+
+
+def _marker_config(*, org, model_class=LLMConfig, name="marker cfg", **fields):
+    """An LLM or embedding config in `org` with the given fields."""
+    if model_class is LLMConfig:
+        model = LLMModel.objects.create(name=f"model {name}", llm_provider=None, org=org)
+    else:
+        model = EmbeddingModel.objects.create(name=f"model {name}", org=org)
+    return model_class.objects.create(custom_name=name, model=model, org=org, **fields)
+
+
+#: A header value naming the `secret` fixture by marker.
+MARKER = "Bearer epicstaff_secret(USAGE_KEY)"
+
+
+def _list_count(client, secret_id):
+    rows = _results(client.get("/api/secrets/"))
+    return next(row for row in rows if row["id"] == secret_id)["usage_count"]
+
+
+@pytest.mark.django_db
+class TestMarkerUsage:
+    """A config naming the secret in an `epicstaff_secret(<name>)` marker uses it: a run
+    resolves the marker, so deleting the secret would break the config. The list count
+    and the detail must say so, and agree."""
+
+    @pytest.mark.parametrize(
+        "model_class, field, expected_type",
+        [
+            (LLMConfig, "extra_headers", "llm_config"),
+            (LLMConfig, "connection", "llm_config"),
+            (EmbeddingConfig, "extra_headers", "embedding_config"),
+            (EmbeddingConfig, "connection", "embedding_config"),
+        ],
+    )
+    def test_a_marker_in_a_config_field_is_usage(
+        self, admin_client, org, secret, model_class, field, expected_type
+    ):
+        config = _marker_config(
+            org=org, model_class=model_class, **{field: {"X-Auth": MARKER}}
+        )
+
+        resp = admin_client.get(f"/api/secrets/{secret.pk}/usage/")
+
+        assert resp.status_code == 200, resp.content
+        assert resp.data["categories"] == [
+            {
+                "key": "llm_configs",
+                "items": [{"id": config.pk, "name": "marker cfg", "type": expected_type}],
+            }
+        ]
+        assert (resp.data["readable_total"], resp.data["hidden_total"]) == (1, 0)
+        assert _list_count(admin_client, secret.pk) == {"readable": 1, "hidden": 0}
+
+    @pytest.mark.parametrize(
+        "by_api_key, marker_fields",
+        [
+            (True, ("extra_headers",)),
+            (False, ("extra_headers", "connection")),
+            (True, ("extra_headers", "connection")),
+        ],
+        ids=["api-key-and-header", "header-and-connection", "api-key-and-both"],
+    )
+    def test_a_config_using_the_secret_several_ways_is_one_usage(
+        self, admin_client, org, secret, by_api_key, marker_fields
+    ):
+        config = _marker_config(
+            org=org,
+            api_key_secret=secret if by_api_key else None,
+            **{field: {"X-Auth": MARKER} for field in marker_fields},
+        )
+
+        resp = admin_client.get(f"/api/secrets/{secret.pk}/usage/")
+
+        assert resp.status_code == 200, resp.content
+        assert resp.data["categories"] == [
+            {
+                "key": "llm_configs",
+                "items": [{"id": config.pk, "name": "marker cfg", "type": "llm_config"}],
+            }
+        ]
+        assert resp.data["readable_total"] == 1
+        assert _list_count(admin_client, secret.pk) == {"readable": 1, "hidden": 0}
+
+    def test_a_marker_in_another_org_does_not_use_a_namesake(
+        self, admin_client, org, other_org, secret
+    ):
+        """A marker binds by name inside its own organization only."""
+        foreign = secret_service.create(text="sk-foreign", org=other_org, name="USAGE_KEY")
+        _marker_config(org=other_org, name="foreign cfg", extra_headers={"X-Auth": MARKER})
+
+        resp = admin_client.get(f"/api/secrets/{secret.pk}/usage/")
+
+        assert resp.status_code == 200, resp.content
+        assert resp.data["categories"] == []
+        assert (resp.data["readable_total"], resp.data["hidden_total"]) == (0, 0)
+        assert _list_count(admin_client, secret.pk) == {"readable": 0, "hidden": 0}
+        # The foreign config does use the secret of its own organization.
+        assert secret_usage_service.totals(
+            org_id=other_org.id, secret_ids={foreign.pk}
+        ) == {foreign.pk: 1}
+
+    @pytest.mark.parametrize(
+        "bad_headers",
+        [
+            {"X-Auth": "Bearer epicstaff_secret(MISSING_KEY)"},
+            ["epicstaff_secret(USAGE_KEY)"],
+            "epicstaff_secret(USAGE_KEY)",
+            # The resolver reads markers from values only, never from keys.
+            {"epicstaff_secret(USAGE_KEY)": "value"},
+            {"X-Auth": "epicstaff_secret( )"},
+        ],
+        ids=["unknown-name", "json-list", "json-string", "marker-in-key", "empty-marker"],
+    )
+    def test_a_config_without_a_valid_marker_is_not_usage_and_does_not_fail(
+        self, admin_client, org, secret, bad_headers
+    ):
+        """Rows stored before header validation may hold any JSON; the sweep must skip
+        them and still count the valid marker next to them."""
+        _marker_config(org=org, name="bad cfg", extra_headers=bad_headers)
+        good = _marker_config(org=org, name="good cfg", extra_headers={"X-Auth": MARKER})
+
+        resp = admin_client.get(f"/api/secrets/{secret.pk}/usage/")
+
+        assert resp.status_code == 200, resp.content
+        assert resp.data["categories"] == [
+            {
+                "key": "llm_configs",
+                "items": [{"id": good.pk, "name": "good cfg", "type": "llm_config"}],
+            }
+        ]
+        assert _list_count(admin_client, secret.pk) == {"readable": 1, "hidden": 0}
 
 
 @pytest.mark.django_db
@@ -218,10 +379,10 @@ class TestUsageDetailEndpoint:
         ]
 
         assert resp.data["categories"][1]["items"] == [
-            {"name": "api tool", "type": "mcp_tool"}
+            {"id": McpTool.objects.get(name="api tool").pk, "name": "api tool", "type": "mcp_tool"}
         ]
         assert resp.data["categories"][2]["items"] == [
-            {"name": "api cfg", "type": "llm_config"}
+            {"id": LLMConfig.objects.get(custom_name="api cfg").pk, "name": "api cfg", "type": "llm_config"}
         ]
 
     def test_another_orgs_secret_is_404_not_403(self, admin_client, other_org):

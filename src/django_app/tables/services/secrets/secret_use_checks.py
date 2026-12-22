@@ -10,7 +10,7 @@ The LLM and embedding config and model checks lock the model rows they read
 (`select_for_update`), so they must run inside the transaction that saves the write.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from ai_models.repository import CatalogRepository
@@ -80,72 +80,41 @@ def check_embedding_model_write(actor: SecretActor | None, instance, data: dict)
     )
 
 
-def check_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a change of a RealtimeConfig's API-key secret."""
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
+def check_decision_config_write(actor: SecretActor | None, instance, data: dict) -> None:
+    """Gate a DecisionConfig write: its API-key secret, and its base URL and provider while it has one.
 
-
-def check_realtime_transcription_config_write(
-    actor: SecretActor | None, instance, data: dict
-) -> None:
-    """Gate a change of a RealtimeTranscriptionConfig's API-key secret."""
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-
-
-def check_openai_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate an OpenAIRealtimeConfig write: its two API-key secrets and its `base_url`.
-
-    The realtime service sends the realtime key and the transcription key to the
-    config's `base_url` alike, so either one makes the `base_url` a destination
-    of a secret.
+    The provider and the connection's endpoint fields decide where the key goes, so
+    changing either on a config that keeps a key needs secrets:USE, reported under that
+    field. A pinned-org principal never sets an endpoint field, key or not. Choosing an
+    LLM config is not a secret use, as for agents.
     """
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-    _check_secret_reference(actor, instance, data, attribute="transcription_api_key_secret")
-    current_base_url = _persisted_value(instance, "base_url")
-    secret_use_service.check_destination(
-        actor,
-        field_path=("base_url",),
-        carries_secret=_references_secret_after_write(instance, data, "api_key_secret")
-        or _references_secret_after_write(instance, data, "transcription_api_key_secret"),
-        current=current_base_url,
-        incoming=data.get("base_url", current_base_url),
+    current_provider = _persisted_value(instance, "provider")
+    incoming_provider = data.get("provider", current_provider)
+    current_connection = _persisted_value(instance, "connection") or {}
+    incoming_connection = data.get("connection", current_connection)
+    endpoint_names = _endpoint_field_names(
+        (current_provider, incoming_provider), current_connection, incoming_connection
+    )
+    _refuse_endpoint_change_by_principal(
+        actor, endpoint_names, current_connection, incoming_connection
     )
 
-
-def check_elevenlabs_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a change of an ElevenLabsRealtimeConfig's API-key secret.
-
-    The config has no destination field: the realtime service always calls ElevenLabs.
-    """
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-
-
-def check_gemini_realtime_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a change of a GeminiRealtimeConfig's API-key secret.
-
-    The config has no destination field: the realtime service always calls Gemini.
-    """
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-
-
-def check_system_one_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a change of a SystemOneConfig's API-key secret.
-
-    The config has no destination field: the TypeSafe and OpenAI endpoints are constants.
-    Choosing an LLM config is not a secret use, as for agents.
-    """
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-
-
-def check_twilio_channel_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a change of a TwilioChannel's auth-token secret.
-
-    The channel has no destination field: the stored token verifies the signature of
-    Twilio's inbound requests and is sent only to Twilio's API (webhook setup and the
-    phone-number ownership check, also run when another channel claims its number or
-    when it is restored), whose host is a constant.
-    """
-    _check_secret_reference(actor, instance, data, attribute="auth_token_secret")
+    check_secret_reference(actor, instance, data, attribute="api_key_secret")
+    carries_secret = references_secret_after_write(instance, data, "api_key_secret")
+    _check_endpoints(
+        actor,
+        endpoint_names,
+        current_connection,
+        incoming_connection,
+        carries_secret=carries_secret,
+    )
+    secret_use_service.check_destination(
+        actor,
+        field_path=("provider",),
+        carries_secret=carries_secret,
+        current=current_provider,
+        incoming=incoming_provider,
+    )
 
 
 def check_mcp_tool_write(actor: SecretActor | None, instance, data: dict) -> None:
@@ -154,12 +123,12 @@ def check_mcp_tool_write(actor: SecretActor | None, instance, data: dict) -> Non
     The agent service opens the MCP client on `transport` and sends the auth
     secret with every request to it, so `transport` is the secret's destination.
     """
-    _check_secret_reference(actor, instance, data, attribute="auth_secret")
+    check_secret_reference(actor, instance, data, attribute="auth_secret")
     current_transport = _persisted_value(instance, "transport")
     secret_use_service.check_destination(
         actor,
         field_path=("transport",),
-        carries_secret=_references_secret_after_write(instance, data, "auth_secret"),
+        carries_secret=references_secret_after_write(instance, data, "auth_secret"),
         current=current_transport,
         incoming=data.get("transport", current_transport),
     )
@@ -187,7 +156,7 @@ def check_telegram_trigger_node_write(actor: SecretActor | None, instance, data:
     The node has no destination field: the bot key is only ever sent to the
     Telegram Bot API at its fixed host.
     """
-    _check_secret_reference(actor, instance, data, attribute="telegram_bot_api_key_secret")
+    check_secret_reference(actor, instance, data, attribute="telegram_bot_api_key_secret")
 
 
 def check_python_code_write(
@@ -486,14 +455,14 @@ def _check_model_config_write(
     current_connection = _persisted_value(instance, "connection") or {}
     incoming_connection = data.get("connection", current_connection)
     endpoint_names = _endpoint_field_names(
-        instance, data, current_connection, incoming_connection, provider_field=provider_field
+        _provider_names(instance, data, provider_field), current_connection, incoming_connection
     )
     _refuse_endpoint_change_by_principal(
         actor, endpoint_names, current_connection, incoming_connection
     )
 
-    _check_secret_reference(actor, instance, data, attribute="api_key_secret")
-    carries_secret = _references_secret_after_write(instance, data, "api_key_secret")
+    check_secret_reference(actor, instance, data, attribute="api_key_secret")
+    carries_secret = references_secret_after_write(instance, data, "api_key_secret")
     for field_name in _MODEL_CONFIG_MARKER_FIELDS:
         current_value = _persisted_value(instance, field_name)
         incoming_value = data.get(field_name, current_value)
@@ -505,16 +474,13 @@ def _check_model_config_write(
         )
         carries_secret = carries_secret or bool(extract_secret_marker_names(incoming_value))
 
-    # Checked one field at a time so the denial names the field the caller changed.
-    for name in endpoint_names:
-        secret_use_service.check_destination(
-            actor,
-            field_path=("connection", name),
-            carries_secret=carries_secret,
-            current=current_connection.get(name),
-            incoming=incoming_connection.get(name),
-        )
-
+    _check_endpoints(
+        actor,
+        endpoint_names,
+        current_connection,
+        incoming_connection,
+        carries_secret=carries_secret,
+    )
     _check_model_switch(
         actor,
         instance,
@@ -726,9 +692,14 @@ def _any_config_of_model_carries_secret(config_class: type[models.Model], model_
     )
 
 
-def _endpoint_field_names(
-    instance, data: dict, *connections: dict, provider_field: str
-) -> list[str]:
+def _provider_names(instance, data: dict, provider_field: str) -> list[str | None]:
+    """The provider names of a config's model before and after the write, None where there is none."""
+    models_of_config = (_persisted_value(instance, "model"), data.get("model"))
+    providers = (getattr(model, provider_field, None) for model in models_of_config)
+    return [provider.name if provider is not None else None for provider in providers]
+
+
+def _endpoint_field_names(provider_names: Iterable[str | None], *connections: dict) -> list[str]:
     """The keys of `connections` that decide where the config's requests go.
 
     A key counts when the catalog marks it an endpoint for the config's provider
@@ -738,15 +709,33 @@ def _endpoint_field_names(
     """
     repository = CatalogRepository.default()
     declared, endpoints = set(), set()
-    for model in (_persisted_value(instance, "model"), data.get("model")):
-        provider = getattr(model, provider_field, None) if model is not None else None
-        provider_spec = repository.provider(provider.name) if provider is not None else None
+    for provider_name in provider_names:
+        provider_spec = repository.provider(provider_name) if provider_name else None
         for field in provider_spec.connection_fields if provider_spec else ():
             declared.add(field.name)
             if field.endpoint:
                 endpoints.add(field.name)
     keys = set().union(*connections)
     return sorted(name for name in keys if name in endpoints or name not in declared)
+
+
+def _check_endpoints(
+    actor: SecretActor | None,
+    endpoint_names: list[str],
+    current: dict,
+    incoming: dict,
+    *,
+    carries_secret: bool,
+) -> None:
+    # Checked one field at a time so the denial names the field the caller changed.
+    for name in endpoint_names:
+        secret_use_service.check_destination(
+            actor,
+            field_path=("connection", name),
+            carries_secret=carries_secret,
+            current=current.get(name),
+            incoming=incoming.get(name),
+        )
 
 
 def _refuse_endpoint_change_by_principal(
@@ -769,10 +758,14 @@ def _refuse_endpoint_change_by_principal(
         raise ModelEndpointNotSettableError(fields=changed)
 
 
-def _check_secret_reference(
+def check_secret_reference(
     actor: SecretActor | None, instance, data: dict, *, attribute: str
 ) -> None:
-    """Gate a change of the secret FK `attribute`, reported under its API field `<attribute>_id`."""
+    """Gate a change of the secret FK `attribute`, reported under its API field `<attribute>_id`.
+
+    The building block of a check for an entity whose secret is a plain FK; other apps
+    write theirs with it.
+    """
     field_name = f"{attribute}_id"
     current_secret_id = _persisted_value(instance, field_name)
     secret_use_service.check_references(
@@ -783,7 +776,8 @@ def _check_secret_reference(
     )
 
 
-def _references_secret_after_write(instance, data: dict, attribute: str) -> bool:
+def references_secret_after_write(instance, data: dict, attribute: str) -> bool:
+    """Whether the secret FK `attribute` points at a secret once `data` is written."""
     if attribute in data:
         return data[attribute] is not None
     return _persisted_value(instance, f"{attribute}_id") is not None

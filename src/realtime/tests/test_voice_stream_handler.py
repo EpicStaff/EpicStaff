@@ -196,25 +196,22 @@ async def test_stream_token_is_single_use(channel_with_agent, unreachable_django
 
 
 # ---------------------------------------------------------------------------
-# Legacy `realtime_agent` alone has no usable destination — Django's
-# `InitRealtimeSerializer` dropped `agent_id` entirely, so a channel still
-# pointing only at the removed legacy staff agent must fail fast at the
-# front door instead of reaching Django's init-realtime with a payload it
-# no longer accepts.
+# A channel without a `realtime_agent_definition` has no destination, so it
+# must fail fast at the front door instead of reaching Django's init-realtime.
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_voice_stream_channel_route_rejects_legacy_only_channel_without_calling_django(
+async def test_voice_stream_channel_route_rejects_channel_without_agent_definition_without_calling_django(
     monkeypatch,
 ):
-    """A channel bound only to the removed legacy staff agent (no
-    `realtime_agent_definition`) must be rejected before the WebSocket is
-    even accepted, and must never reach Django's init-realtime call."""
+    """A channel with no `realtime_agent_definition` must be rejected before
+    the WebSocket is even accepted, and must never reach Django's
+    init-realtime call."""
     from api.main import voice_stream_channel
 
     async def fake_resolve(channel_token):
-        return None, {"realtime_agent": 42, "realtime_agent_definition": None}
+        return None, {"realtime_agent_definition": None}
 
     monkeypatch.setattr("api.main._resolve_channel_agent", fake_resolve)
 

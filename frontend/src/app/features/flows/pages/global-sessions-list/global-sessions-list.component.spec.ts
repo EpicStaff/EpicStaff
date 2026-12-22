@@ -1,5 +1,6 @@
 import { HttpRequest, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { GraphSessionStatus } from '@shared/models';
@@ -58,6 +59,8 @@ describe('GlobalSessionsListComponent bulk delete', () => {
                     provide: ProfileService,
                     useValue: {
                         reloadCurrentUser: () => throwError(() => new Error('offline')),
+                        // Nobody signed in: dates show in the browser's zone.
+                        currentUserSignal: signal(null),
                     } as unknown as ProfileService,
                 },
             ],
@@ -104,8 +107,9 @@ describe('GlobalSessionsListComponent bulk delete', () => {
         fixture.detectChanges();
     }
 
+    /** The native button a user presses; a click on the `app-button` host fires even while it is disabled. */
     function clickDialogButton(selector: '.confirm-button' | '.cancel-button'): void {
-        document.querySelector<HTMLButtonElement>(`.dialog-container ${selector}`)!.click();
+        document.querySelector<HTMLButtonElement>(`.dialog-container ${selector} button`)!.click();
         fixture.detectChanges();
     }
 

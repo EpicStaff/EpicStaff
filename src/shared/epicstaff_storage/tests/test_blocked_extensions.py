@@ -14,6 +14,9 @@ BLOCKED_NAMES = [
     "a.exe.sh",
     "lib.dylib",
     "app.jar",
+    "tool.exe.",
+    "tool.exe ",
+    "tool.exe. .",
 ]
 
 WRITE_TARGETS = [
@@ -48,7 +51,7 @@ def test_edit_line_on_an_existing_blocked_file_is_refused(storage, fake_client):
     assert fake_client.objects["old.sh"]["Body"] == b"echo hi"
 
 
-@pytest.mark.parametrize("name", ["notes.exe.txt", "exe", "shell.sh.md", "archive.zip", "a.EXEC"])
+@pytest.mark.parametrize("name", ["notes.exe.txt", "exe", "shell.sh.md", "archive.zip", "a.EXEC", "notes.txt."])
 def test_names_whose_last_extension_is_not_blocked_are_written(storage, fake_client, name):
     storage.write(name, "x")
 

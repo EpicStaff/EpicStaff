@@ -118,15 +118,17 @@ jobs:
 
       # :latest is what every push to main publishes (build-and-push.yml).
       # Third-party images in the compose file (redis, opensearch, ...) are not
-      # ours to ship, so only ghcr.io/epicstaff images are checked.
+      # ours to ship, so only ghcr.io/epicstaff images are checked: the compose
+      # file names their registry ${IMAGE_REGISTRY:?}, published at ghcr.io/epicstaff.
       - name: Scan the published images
         env:
           TRIVY_USERNAME: ${{ github.actor }}
           TRIVY_PASSWORD: ${{ github.token }}
         run: |
           set -euo pipefail
-          images=$(grep -ohE '^\s*image:\s*ghcr\.io/epicstaff/[a-z0-9_-]+' src/docker-compose.yaml | awk '{print $2}' | sort -u)
-          [ -n "$images" ] || { echo "::error::No ghcr.io/epicstaff images found in src/docker-compose.yaml"; exit 1; }
+          images=$(grep -ohE '^\s*image:\s*\$\{IMAGE_REGISTRY:\?\}/[a-z0-9_-]+' src/docker-compose.yaml \
+            | sed 's|.*}/|ghcr.io/epicstaff/|' | sort -u)
+          [ -n "$images" ] || { echo "::error::No \${IMAGE_REGISTRY:?} images found in src/docker-compose.yaml"; exit 1; }
           mkdir image-reports
           for image in $images; do
             trivy image --quiet --scanners license --pkg-types os --format json \

@@ -14,6 +14,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.exceptions import ValidationError
 
 from tables.constants.upload_limits import UploadLimits
+from tables.serializers.storage_serializers import StorageRenameSerializer
 from tables.validators.file_upload_validator import FileValidator
 
 
@@ -54,8 +55,12 @@ def _tar_with(entries, mode="w"):
         ("run.sh", True),
         ("data.rar", True),
         ("data.7z", True),
+        ("tool.exe.", True),
+        ("tool.exe ", True),
+        ("data.rar.", True),
         ("notes.txt", False),
         ("archive.zip", False),
+        ("Report v1.", False),
     ],
 )
 def test_validate_name_refuses_executables_and_unsupported_archives(filename, rejected):
@@ -68,7 +73,11 @@ def test_validate_name_refuses_executables_and_unsupported_archives(filename, re
 
 @pytest.mark.parametrize(
     ("archive_name", "build", "executable"),
-    [("bundle.zip", _zip_with, "evil.sh"), ("bundle.tar", _tar_with, "evil.bat")],
+    [
+        ("bundle.zip", _zip_with, "evil.sh"),
+        ("bundle.tar", _tar_with, "evil.bat"),
+        ("bundle.zip", _zip_with, "evil.exe."),
+    ],
 )
 def test_an_archive_is_refused_naming_only_its_executable_members(archive_name, build, executable):
     content = build([("ok.txt", b"safe"), (executable, b"@echo off")])
@@ -88,6 +97,20 @@ def test_one_rejection_reports_every_offending_file():
 
     assert "a.exe" in str(error.value)
     assert ".rar" in str(error.value)
+
+
+def test_unsupported_archive_with_trailing_dot_is_named_by_its_extension():
+    with pytest.raises(ValidationError) as error:
+        FileValidator().validate([SimpleUploadedFile("data.rar.", b"x")])
+
+    assert "'.rar'" in str(error.value)
+
+
+def test_rename_to_an_executable_name_with_trailing_dot_is_refused_naming_the_extension():
+    serializer = StorageRenameSerializer(data={"from_path": "docs/a.txt", "to_path": "tool.exe."})
+
+    assert not serializer.is_valid()
+    assert "'.exe'" in str(serializer.errors["to_path"])
 
 
 @pytest.mark.parametrize(

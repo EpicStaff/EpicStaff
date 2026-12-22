@@ -16,6 +16,7 @@ const INFO: SystemInfo = {
     git_sha: SHA,
     commit_date: '2026-11-24T08:00:00Z',
     import_version: 6,
+    timezone: 'UTC',
     features: { chats: true, plugins: false, session_audit: true, user_audit: false },
 };
 const FRONTEND: FrontendBuild = { gitSha: SHA, commitDate: '2026-11-24T08:00:00Z' };
@@ -62,7 +63,7 @@ describe('AboutDialogComponent', () => {
     });
 
     function footerButton(label: string): HTMLButtonElement {
-        const found = Array.from(element.querySelectorAll<HTMLButtonElement>('.dialog__actions button')).find(
+        const found = Array.from(element.querySelectorAll<HTMLButtonElement>('footer button')).find(
             (button) => button.textContent!.trim() === label
         );
         if (!found) {

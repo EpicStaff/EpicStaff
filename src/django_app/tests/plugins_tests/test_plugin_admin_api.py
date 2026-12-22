@@ -378,6 +378,13 @@ def test_the_list_is_sorted_by_name_and_summarises_each_plugin(superadmin_client
     assert (zebra_summary["purge_after"], zebra_summary["needs_attention"]) == (None, False)
     assert zebra_summary["upgrade"] is None
     assert zebra_summary["development"] is None
+    assert (
+        zebra_summary["market_source"],
+        zebra_summary["market_update"],
+        zebra_summary["market_revocation"],
+        zebra_summary["market_deprecation"],
+        zebra_summary["market_listed"],
+    ) == (None, None, None, None, None)
 
 
 def test_the_detail_of_a_plugin_waiting_for_review(superadmin_client):

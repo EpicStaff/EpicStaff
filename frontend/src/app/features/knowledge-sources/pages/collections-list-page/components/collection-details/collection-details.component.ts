@@ -17,6 +17,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
     ConfirmationDialogService,
+    dialogShellConfig,
     DragDropAreaComponent,
     SelectComponent,
     SelectItem,
@@ -32,6 +33,7 @@ import { TransferExportService } from '../../../../../../core/services/transfer-
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../../../services/recycle-bin';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { CopyCollectionFilesDialogComponent } from '../../../../components/copy-collection-files-dialog/copy-collection-files-dialog.component';
 import { CreateCollectionDialogComponent } from '../../../../components/create-collection-dialog/create-collection-dialog.component';
 import { NewCollectionDropZoneComponent } from '../../../../components/new-collection-drop-zone/new-collection-drop-zone.component';
@@ -45,6 +47,7 @@ import { CollectionsStorageService } from '../../../../services/collections-stor
 import { DocumentsApiService } from '../../../../services/documents-api.service';
 import { DocumentsStorageService } from '../../../../services/documents-storage.service';
 import { FileListService } from '../../../../services/files-list.service';
+import { UploadLimitsStorageService } from '../../../../services/upload-limits-storage.service';
 import { CollectionBasicsComponent } from './collection-basics/collection-basics.component';
 import { CollectionFilesComponent } from './collection-files/collection-files.component';
 import { CollectionRagsComponent } from './collection-rags/collection-rags.component';
@@ -84,6 +87,7 @@ export class CollectionDetailsComponent {
     private transferExport = inject(TransferExportService);
     private dialog = inject(Dialog);
     private destroyRef = inject(DestroyRef);
+    private readonly uploadLimitsStorage = inject(UploadLimitsStorageService);
 
     private readonly createRagButton = viewChild<ElementRef<HTMLButtonElement>>('createRagButton');
 
@@ -109,6 +113,8 @@ export class CollectionDetailsComponent {
         ALL_FILE_TYPES_ITEM,
         ...this.fileTypes().map((fileType) => ({ name: `.${fileType}`, value: fileType })),
     ]);
+    /** One-line size-cap hint for the drop area; null when the limits are unknown. */
+    protected readonly uploadLimitsHint = this.uploadLimitsStorage.knowledgeUploadLimitHint;
 
     constructor() {
         effect(() => {
@@ -233,14 +239,19 @@ export class CollectionDetailsComponent {
         if (!this.permissionsService.can(ResourceCode.KnowledgeSources, ActionCode.Create)) return;
         const collectionId = this.fullCollection()?.collection_id;
         if (!collectionId) return;
+        const maxFileBytes = this.uploadLimitsStorage.maxKnowledgeFileBytes();
         // 1: filter duplicates by file name
         const filteredByName = this.fileListService.filterDuplicatesByName(files, this.documents());
         // 2: transform File[] to DisplayedListDocument[]
-        const transformed = this.fileListService.transformFilesToDisplayedDocuments(filteredByName, collectionId);
+        const transformed = this.fileListService.transformFilesToDisplayedDocuments(
+            filteredByName,
+            collectionId,
+            maxFileBytes
+        );
         // 3: display both valid and invalid files
         this.documents.update((d) => [...d, ...transformed]);
         // 4: filter valid files for upload to backend
-        const toUpload = this.fileListService.filterValidFiles(filteredByName);
+        const toUpload = this.fileListService.filterValidFiles(filteredByName, maxFileBytes);
         if (!toUpload.length) {
             return;
         }
@@ -265,13 +276,16 @@ export class CollectionDetailsComponent {
             .documents()
             .filter((d) => d.source_collection === collection.collection_id);
 
-        this.dialog.open(CopyCollectionFilesDialogComponent, {
-            data: {
-                sourceCollectionId: collection.collection_id,
-                documents,
-                allCollections: this.collectionsStorageService.collections(),
-            },
-        });
+        this.dialog.open(
+            CopyCollectionFilesDialogComponent,
+            dialogShellConfig({
+                data: {
+                    sourceCollectionId: collection.collection_id,
+                    documents,
+                    allCollections: this.collectionsStorageService.collections(),
+                },
+            })
+        );
     }
 
     onFilePreview(id: number): void {
@@ -350,4 +364,5 @@ export class CollectionDetailsComponent {
     protected readonly FILE_TYPES = FILE_TYPES;
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }

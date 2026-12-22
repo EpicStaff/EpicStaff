@@ -413,7 +413,7 @@ def _paused(session, status):
         encrypted_data="encrypted checkpoint",
         checkpoint_format="langgraph-jsonplus/1",
         langgraph_version="1.2.11",
-        crew_envelope={"tokens_used": 0, "remembered_outputs": []},
+        crew_envelope={"remembered_outputs": []},
         interrupt_id="interrupt-1",
     )
     return request

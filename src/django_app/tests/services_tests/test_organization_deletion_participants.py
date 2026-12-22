@@ -79,59 +79,6 @@ def extra_participant(monkeypatch):
 
 
 @pytest.mark.django_db
-def test_task_referencing_two_organizations_survives_deleting_one_of_them(actor, acme, beta):
-    from tables.models.crew_models import Agent, Crew, Task
-
-    acme_crew = Crew.objects.create(org=acme, name="acme-crew")
-    beta_agent = Agent.objects.create(org=beta, role="r", goal="g", backstory="b")
-    shared_task = Task.objects.create(
-        crew=acme_crew, agent=beta_agent, name="shared", instructions="i", expected_output="e"
-    )
-    acme_only_task = Task.objects.create(
-        crew=acme_crew, agent=None, name="acme-only", instructions="i", expected_output="e"
-    )
-
-    service = OrganizationManagementService()
-    preview = service.preview_delete(actor=actor, org_id=acme.pk)
-    actual = service.delete_organization(
-        actor=actor, org_id=acme.pk, verification_phrase=f"delete-{acme.name}"
-    )
-
-    assert preview.affected_resources.get("tasks") == 1
-    assert actual.affected_resources.get("tasks") == 1
-    assert not Task.objects.filter(pk=acme_only_task.pk).exists()
-    shared_task.refresh_from_db()
-    assert shared_task.crew_id is None
-    assert shared_task.agent_id == beta_agent.pk
-
-
-@pytest.mark.django_db
-def test_template_agent_referencing_two_organizations_survives_deleting_one_of_them(
-    actor, acme, beta
-):
-    from tables.models.crew_models import TemplateAgent
-    from ai_models.models import LLMConfig
-
-    acme_config = LLMConfig.objects.create(custom_name="acme-llm", org=acme)
-    beta_config = LLMConfig.objects.create(custom_name="beta-llm", org=beta)
-    shared_template = TemplateAgent.objects.create(
-        role="r", goal="g", backstory="b", llm_config=acme_config, fcm_llm_config=beta_config
-    )
-    acme_only_template = TemplateAgent.objects.create(
-        role="r", goal="g", backstory="b", llm_config=acme_config
-    )
-
-    OrganizationManagementService().delete_organization(
-        actor=actor, org_id=acme.pk, verification_phrase=f"delete-{acme.name}"
-    )
-
-    assert not TemplateAgent.objects.filter(pk=acme_only_template.pk).exists()
-    shared_template.refresh_from_db()
-    assert shared_template.llm_config_id is None
-    assert shared_template.fcm_llm_config_id == beta_config.pk
-
-
-@pytest.mark.django_db
 def test_agent_definitions_with_a_fallback_config_survive_deleting_the_org_that_owns_the_fallback(
     actor, acme, beta
 ):
@@ -163,7 +110,7 @@ def test_agent_definitions_with_a_fallback_config_survive_deleting_the_org_that_
 def test_realtime_agent_chat_referencing_two_organizations_survives_deleting_one_of_them(
     actor, acme, beta
 ):
-    from tables.models.realtime_models import (
+    from realtime.models import (
         ElevenLabsRealtimeConfig,
         OpenAIRealtimeConfig,
         RealtimeAgentChat,
@@ -193,23 +140,12 @@ def test_realtime_agent_chat_referencing_two_organizations_survives_deleting_one
 
 @pytest.mark.django_db
 def test_preview_counts_equal_real_delete_counts_with_the_participant_in_place(actor, acme, beta):
-    from tables.models.crew_models import Agent, Crew, Task, TemplateAgent
     from tables.models.knowledge_models.collection_models import (
         DocumentMetadata,
         SourceCollection,
     )
-    from ai_models.models import LLMConfig
-    from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentChat
+    from realtime.models import OpenAIRealtimeConfig, RealtimeAgentChat
 
-    crew = Crew.objects.create(org=acme, name="c")
-    agent = Agent.objects.create(org=acme, role="r", goal="g", backstory="b")
-    beta_agent = Agent.objects.create(org=beta, role="r", goal="g", backstory="b")
-    Task.objects.create(crew=crew, agent=agent, name="t", instructions="i", expected_output="e")
-    Task.objects.create(
-        crew=crew, agent=beta_agent, name="shared", instructions="i", expected_output="e"
-    )
-    llm_config = LLMConfig.objects.create(custom_name="acme-llm", org=acme)
-    TemplateAgent.objects.create(role="r", goal="g", backstory="b", llm_config=llm_config)
     openai_config = OpenAIRealtimeConfig.objects.create(org=acme, custom_name="acme-openai")
     RealtimeAgentChat.objects.create(connection_key="k", openai_config=openai_config)
     collection = SourceCollection.objects.create(org=acme, collection_name="acme-docs")
@@ -225,8 +161,6 @@ def test_preview_counts_equal_real_delete_counts_with_the_participant_in_place(a
     )
 
     assert preview.affected_resources == actual.affected_resources
-    assert actual.affected_resources["tasks"] == 1
-    assert actual.affected_resources["template_agents"] == 1
     assert actual.affected_resources["realtime_agent_chats"] == 1
     assert actual.affected_resources["knowledge_collections"] == 1
     assert actual.affected_resources["knowledge_documents"] == 2
@@ -255,10 +189,9 @@ def test_a_failing_participant_cleanup_is_contained_after_commit(
 def test_a_failing_participant_sweep_rolls_back_the_whole_delete(
     actor, acme, beta, extra_participant
 ):
-    from tables.models.crew_models import Crew, Task
+    from tables.models.knowledge_models.collection_models import SourceCollection
 
-    crew = Crew.objects.create(org=acme, name="c")
-    task = Task.objects.create(crew=crew, name="t", instructions="i", expected_output="e")
+    collection = SourceCollection.objects.create(org=acme, collection_name="acme-docs")
     extra_participant(_FailingSweepParticipant())
 
     with pytest.raises(RuntimeError, match="sweep exploded"):
@@ -267,7 +200,7 @@ def test_a_failing_participant_sweep_rolls_back_the_whole_delete(
         )
 
     assert Organization.objects.filter(pk=acme.pk).exists()
-    assert Task.objects.filter(pk=task.pk).exists()
+    assert SourceCollection.objects.filter(pk=collection.pk).exists()
 
 
 @pytest.mark.django_db

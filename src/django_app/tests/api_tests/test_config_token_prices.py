@@ -1,5 +1,5 @@
 """Per-config token prices on LLM configs: stored as given, non-negative, and set
-together."""
+together; the optional cache prices only on top of both base prices."""
 
 import pytest
 from django.db import IntegrityError, transaction
@@ -159,3 +159,57 @@ def test_database_rejects_a_half_priced_llm_config(acme):
         LLMConfig.objects.create(custom_name="orm-half-priced", org=acme, input_cost_per_token=0.1)
 
     assert not LLMConfig.objects.filter(custom_name="orm-half-priced").exists()
+
+
+CACHE_PRICE_FIELDS = ("cache_read_cost_per_token", "cache_write_cost_per_token")
+
+
+@pytest.mark.django_db
+def test_cache_prices_are_stored_on_a_priced_config(client, acme):
+    config = LLMConfig.objects.create(
+        custom_name="cache-priced",
+        org=acme,
+        input_cost_per_token=0.000001,
+        output_cost_per_token=0.000002,
+    )
+
+    response = client.patch(
+        f"{LLM_CONFIGS}{config.pk}/",
+        {"cache_read_cost_per_token": 0.0000001, "cache_write_cost_per_token": 0.00000125},
+        format="json",
+    )
+
+    assert response.status_code == 200, response.data
+    fetched = client.get(f"{LLM_CONFIGS}{config.pk}/").json()
+    # Compared as numbers: the field may be served as a JSON number or a decimal string.
+    assert {field: float(fetched.get(field) or 0) for field in CACHE_PRICE_FIELDS} == {
+        "cache_read_cost_per_token": 0.0000001,
+        "cache_write_cost_per_token": 0.00000125,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("cache_field", CACHE_PRICE_FIELDS)
+def test_cache_price_without_both_base_prices_is_rejected(client, acme, cache_field):
+    config = LLMConfig.objects.create(custom_name="cache-unpriced", org=acme)
+
+    response = client.patch(f"{LLM_CONFIGS}{config.pk}/", {cache_field: 0.0000001}, format="json")
+
+    assert response.status_code == 400
+    assert cache_field in _error_message(response)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("cache_field", CACHE_PRICE_FIELDS)
+def test_negative_cache_price_is_rejected(client, acme, cache_field):
+    config = LLMConfig.objects.create(
+        custom_name="cache-negative",
+        org=acme,
+        input_cost_per_token=0.000001,
+        output_cost_per_token=0.000002,
+    )
+
+    response = client.patch(f"{LLM_CONFIGS}{config.pk}/", {cache_field: -0.0000001}, format="json")
+
+    assert response.status_code == 400
+    assert cache_field in _error_message(response)

@@ -23,7 +23,6 @@ from tables.graph_versioning.constants import (
     _DEPENDENCY_MODELS,
     _EXCLUDED_GRAPH_SCALARS,
     _GRANT_MODEL_BY_NODE_TYPE,
-    _ORG_CHECKED_DEPENDENCY_TYPES,
     _VENV_CODE_FIELDS_BY_NODE_TYPE,
 )
 from tables.graph_versioning.handlers import HANDLER_REGISTRY, _MissingSets
@@ -126,9 +125,9 @@ class GraphVersioningManager:
         code that reads the secrets it declares, in a flow they can then edit and run.
         So the caller needs secrets:USE to restore a version whose code declares any
         secret, even one purged or binned since: it can come back later, and the code
-        reads it again. The restore and create-graph endpoints refuse one without it
-        before anything is written (`GraphVersionViewSet._check_secret_code_may_be_recreated`,
-        through `SecretCodeAccess`), so a person reaching here may re-link every declaration; a declaration whose
+        reads it again. The restore and create-graph endpoints, and a recycle-bin restore
+        that makes a new flow, refuse one without it before anything is written
+        (`recreate_access.assert_user_may_create_flow_from`, through `SecretCodeAccess`), so a person reaching here may re-link every declaration; a declaration whose
         secret is gone links nothing and is warned about. A Telegram trigger's bot token is
         not gated: it is only ever sent to Telegram's fixed host, and editing the node
         keeps it without the permission.
@@ -736,8 +735,9 @@ class GraphVersioningManager:
 
         Args:
             dependencies: Recorded dependency ids, keyed by ``EntityType.value``.
-            org_id: Organization the restore happens in — a venv binding or System One
-                config outside it reads as missing.
+            org_id: Organization the restore happens in. A dependency this organization
+                cannot see reads as missing, the same as a deleted one, so a restore never
+                links another organization's row or reveals that it exists.
         """
         available_deps: dict[str, list[int]] = {}
         missing_deps: dict[str, list[int]] = {}
@@ -752,11 +752,7 @@ class GraphVersioningManager:
                 missing_deps[entity_type_value] = []
                 continue
 
-            candidates = model.objects.filter(id__in=ids)
-
-            if entity_type_value in _ORG_CHECKED_DEPENDENCY_TYPES:
-                candidates = candidates.filter(org_visible_q(model, org_id))
-
+            candidates = model.objects.filter(org_visible_q(model, org_id), id__in=ids)
             existing_ids = set(candidates.values_list("id", flat=True))
 
             available_deps[entity_type_value] = [i for i in ids if i in existing_ids]
@@ -977,10 +973,10 @@ class GraphVersioningManager:
                 )
         return warnings
 
-    def _clean_system_one_config_refs(
+    def _clean_decision_config_refs(
         self, snapshot_nodes: list[dict], allowed_config_ids: set
     ) -> list[dict]:
-        """Null any CDT prompt's System One config that isn't in ``allowed_config_ids``
+        """Null any CDT prompt's decision model config that isn't in ``allowed_config_ids``
         (deleted or of another organization). The entry keeps its kind and questions; like
         an entry whose config was deleted, a run fails on it until a config is chosen."""
         warnings: list[dict] = []
@@ -989,18 +985,18 @@ class GraphVersioningManager:
             if node.get("node_type") != NodeType.CLASSIFICATION_DECISION_TABLE_NODE:
                 continue
             for prompt in node.get("prompt_configs") or []:
-                config_id = prompt.get("system_one_config")
+                config_id = prompt.get("decision_config")
                 if config_id is None or config_id in allowed_config_ids:
                     continue
-                prompt["system_one_config"] = None
+                prompt["decision_config"] = None
                 warnings.append(
                     {
-                        "type": "system_one_config_ref_cleared",
+                        "type": "decision_config_ref_cleared",
                         "node_name": node.get("node_name") or node.get("node_type"),
                         "node_id": node.get("id"),
                         "prompt_key": prompt.get("prompt_key"),
                         "missing_id": config_id,
-                        "reason": "System One config not found or not in org",
+                        "reason": "Decision model config not found or not in org",
                     }
                 )
 
@@ -1202,10 +1198,11 @@ class GraphVersioningManager:
             missing: Recorded dependency ids that no longer resolve, keyed by
                 ``EntityType.value``.
             available: Recorded dependency ids that still resolve for this
-                organization, keyed the same way. Venv and System One config references
-                are checked against this rather than against ``missing``: a snapshot can
-                name one that its recorded dependencies never listed, and it is cleared
-                unless ``resolve_venv_availability`` (venvs only) added it here.
+                organization, keyed the same way. Venv and decision model config references
+                are checked against this rather than against ``missing``, because a
+                snapshot can name one that its recorded dependencies never listed; such a
+                reference is cleared unless ``resolve_venv_availability`` (venvs only)
+                added it here.
         """
         filtered_snapshot = deepcopy(snapshot)
         warnings: list[dict] = []
@@ -1232,9 +1229,9 @@ class GraphVersioningManager:
         )
 
         warnings.extend(
-            self._clean_system_one_config_refs(
+            self._clean_decision_config_refs(
                 filtered_snapshot["nodes"],
-                set(available.get(EntityType.SYSTEM_ONE_CONFIG.value, [])),
+                set(available.get(EntityType.DECISION_CONFIG.value, [])),
             )
         )
 

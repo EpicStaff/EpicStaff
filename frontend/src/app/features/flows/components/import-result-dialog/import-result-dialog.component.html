@@ -70,6 +70,22 @@
                         {{ totalItemsCount() }}
                     </span>
                 </h3>
+                @if (skippedSummary(); as skipped) {
+                    <p
+                        class="skipped-note text-body-small"
+                        data-test="import-result-skipped"
+                    >
+                        Not imported (voice is off on this server): {{ skipped }}
+                    </p>
+                }
+                @if (unsupportedSummary(); as unsupported) {
+                    <p
+                        class="skipped-note text-body-small"
+                        data-test="import-result-unsupported"
+                    >
+                        Not imported (no longer supported): {{ unsupported }}
+                    </p>
+                }
                 <div class="viewing-totals">
                     <div class="viewing-total-item">
                         <app-icon

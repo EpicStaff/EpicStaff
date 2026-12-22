@@ -21,9 +21,9 @@
     }
 
     &__add-btn {
-        height: 40px;
-        width: 40px;
-        border-radius: 8px;
+        height: var(--control-height-md);
+        width: var(--control-height-md);
+        border-radius: var(--radius-lg);
         background-color: var(--accent-color);
         color: var(--white);
         cursor: pointer;

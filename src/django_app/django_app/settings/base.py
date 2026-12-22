@@ -26,6 +26,9 @@ INSTALLED_APPS = [
     "dashboard",
     "ai_models",
     "agents",
+    # Before "plugins": PluginsConfig.ready() reads the recycle-bin registry into cached
+    # ownable_models() and owned_purge_order(), so the voice channel bin must be registered.
+    "realtime",
     "plugins",
     "proxies",
     "rest_framework",
@@ -106,6 +109,10 @@ SESSION_CALLBACK_ALLOWED_HOSTS = parse_callback_hosts(
 CHAT_ENABLED = env.bool("CHAT_ENABLED")
 CHAT_UPSTREAM_URL = env.str("CHAT_UPSTREAM_URL")
 CHAT_INTERNAL_API_KEY = env.secret("CHAT_INTERNAL_API_KEY")
+# Exposes voice: the realtime app's URLs and the `voice` resource in the permission catalog. The
+# realtime app stays installed while it is off, so its tables and data are kept; the realtime
+# service itself is a separate container under the realtime compose profile.
+REALTIME_ENABLED = env.bool("REALTIME_ENABLED")
 
 # Off: litellm's model map is the one bundled with the pinned litellm release, and the web
 # server makes no request to GitHub (ai_models/utils/litellm_model_info.py).

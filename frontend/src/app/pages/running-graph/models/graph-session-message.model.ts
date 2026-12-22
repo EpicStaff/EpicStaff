@@ -27,7 +27,6 @@ export enum MessageType {
     CONDITION_GROUP = 'condition_group',
     CLASSIFICATION_PROMPT = 'classification_prompt',
     CONDITION_GROUP_MANIPULATION = 'condition_group_manipulation',
-    FINDINGS = 'findings',
     TASK_NODE_STREAM = 'task_node_stream',
     AGENT_NODE_STREAM = 'agent_node_stream',
     KEY_VALUE = 'key_value',
@@ -35,12 +34,22 @@ export enum MessageType {
     APPROVAL_DECIDED = 'approval_decided',
 }
 
-export type FinishStopReason = 'completed' | 'schema_satisfied' | 'max_iter_reached';
+export type FinishStopReason =
+    | 'completed'
+    | 'schema_satisfied'
+    | 'max_iter_reached'
+    | 'max_tool_calls_reached'
+    | 'max_consecutive_failures'
+    | 'timeout'
+    | 'llm_error'
+    | 'spend_limit_reached'
+    | 'token_budget_reached';
 
 export interface FinishOutputTokenUsage {
     prompt_tokens: number;
     completion_tokens: number;
     total_tokens: number;
+    cache_write_prompt_tokens?: number;
 }
 
 export interface FinishOutput {
@@ -49,6 +58,8 @@ export interface FinishOutput {
     iterations?: number;
     tool_invocations?: number;
     token_usage?: FinishOutputTokenUsage;
+    /** TaskNode/AgentNode only: the schema-validated result when the task had an output schema, else null. */
+    structured_output?: unknown;
     [key: string]: unknown;
 }
 
@@ -221,7 +232,7 @@ export interface ClassificationPromptMessageData {
     usage: ClassificationTokenUsage;
     provider?: string | null;
     model_version?: string | null;
-    // The LLM config that answered; null or absent for System One and for sessions from before it was sent.
+    // The LLM config that answered; null or absent for a decision model and for sessions from before it was sent.
     llm_config?: ClassificationLlmRef | null;
     // Set only when the node's fallback LLM (`llm_config`) answered after the primary failed.
     fallback?: { primary: ClassificationLlmRef; error_type: string } | null;
@@ -239,28 +250,6 @@ export interface ConditionGroupManipulationMessageData {
     state: Record<string, Record<string, unknown>>;
     changed_variables: Record<string, unknown>;
     message_type: MessageType.CONDITION_GROUP_MANIPULATION;
-}
-
-export type FindingSeverity = 'info' | 'low' | 'medium' | 'high' | 'critical';
-
-export interface Finding {
-    title: string;
-    severity: FindingSeverity;
-    category: string | null;
-    file: string | null;
-    line: number | null;
-    detail: string | null;
-}
-
-export interface FindingsMessageData {
-    title: string | null;
-    summary: string | null;
-    findings: Finding[];
-    total_submitted: number;
-    total_returned: number;
-    truncated: boolean;
-    message: string;
-    message_type: MessageType.FINDINGS;
 }
 
 export type KeyValueMessageMode = KeyValueMode;
@@ -353,7 +342,7 @@ export interface NodeStreamTaskFinishData {
     task: NodeStreamTaskRef;
     message: string;
     iterations?: number;
-    stop_reason?: string;
+    stop_reason?: FinishStopReason;
     token_usage?: Record<string, number>;
     tool_invocations?: number;
     truncated?: boolean;
@@ -411,7 +400,6 @@ export type MessageData =
     | ConditionGroupMessageData
     | ClassificationPromptMessageData
     | ConditionGroupManipulationMessageData
-    | FindingsMessageData
     | TaskNodeStreamMessageData
     | AgentNodeStreamMessageData
     | KeyValueMessageData

@@ -76,13 +76,11 @@ function render(data: WebhookTriggerDialogData): Setup {
 }
 
 function buttons(host: HTMLElement): string[] {
-    return Array.from(host.querySelectorAll('.dialog__footer app-button'), (button) =>
-        (button.textContent ?? '').trim()
-    );
+    return Array.from(host.querySelectorAll('footer app-button'), (button) => (button.textContent ?? '').trim());
 }
 
 function clickButton(host: HTMLElement, label: string): void {
-    const button = Array.from(host.querySelectorAll<HTMLElement>('.dialog__footer app-button')).find(
+    const button = Array.from(host.querySelectorAll<HTMLElement>('footer app-button')).find(
         (element) => (element.textContent ?? '').trim() === label
     );
     button!.querySelector('button')!.click();

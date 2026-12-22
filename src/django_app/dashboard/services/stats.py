@@ -29,6 +29,8 @@ PERIOD_GROUPS = {"day": F("day"), "month": TruncMonth("day"), "year": TruncYear(
 
 RUN_TYPE_FILTERS = {"all": {}, "live": {"is_test": False}, "test": {"is_test": True}}
 
+MAX_PERIODS = 1000
+
 FLOWS_PREVIEW = 8
 FLOW_ORDERINGS = ("runs", "success_rate", "avg_seconds", "total", "cost_usd")
 SOURCE_ORDERINGS = ("sessions", "total", "cost_usd")
@@ -73,8 +75,16 @@ def period_stats(
     ]
 
 
-def flow_totals(org_id: int, first: date, last: date, run_type: str = "all") -> QuerySet:
-    rows = _rows(org_id, first, last, run_type)
+def source_filter(source_kind: str, source_ref: str) -> Q:
+    if source_kind == SessionPrincipal.ActionKind.TRIGGER:
+        return Q(source_kind=source_kind, trigger_type=source_ref)
+    return Q(source_kind=source_kind, source_ref=source_ref)
+
+
+def flow_totals(
+    org_id: int, first: date, last: date, run_type: str = "all", source: Q = Q()
+) -> QuerySet:
+    rows = _rows(org_id, first, last, run_type).filter(source)
     latest_name = rows.filter(graph_id=OuterRef("graph_id")).order_by("-day").values("graph_name")
     completed = Coalesce(Sum("session_count", filter=Q(status=Session.SessionStatus.END)), 0)
     return (
@@ -93,10 +103,15 @@ def flow_totals(org_id: int, first: date, last: date, run_type: str = "all") -> 
 
 
 def flow_rows(
-    flows: list[dict], org_id: int, first: date, last: date, run_type: str = "all"
+    flows: list[dict],
+    org_id: int,
+    first: date,
+    last: date,
+    run_type: str = "all",
+    source: Q = Q(),
 ) -> list[dict]:
     histograms = {flow["graph_id"]: [0] * DURATION_BUCKET_COUNT for flow in flows}
-    rows = _rows(org_id, first, last, run_type).filter(graph_id__in=histograms)
+    rows = _rows(org_id, first, last, run_type).filter(source, graph_id__in=histograms)
     for row in rows.values("graph_id", "duration_histogram"):
         histogram = histograms[row["graph_id"]]
         histograms[row["graph_id"]] = [
@@ -199,16 +214,23 @@ def _percentile_seconds(histogram: list[int], share: float) -> int:
     return upper_bounds[-1]
 
 
-def _period_starts(first: date, last: date, group: str) -> Iterator[date]:
+def period_count(first: date, last: date, group: str) -> int:
+    """Number of calendar periods of `group` that the range first..last touches."""
+    if group == "day":
+        return (last - first).days + 1
     if group == "month":
-        first = first.replace(day=1)
-    if group == "year":
-        first = first.replace(month=1, day=1)
-    while first <= last:
-        yield first
+        return (last.year - first.year) * 12 + last.month - first.month + 1
+    return last.year - first.year + 1
+
+
+def _period_starts(first: date, last: date, group: str) -> Iterator[date]:
+    # Each start is derived from its index: stepping from one start to the next would
+    # compute a date after the last period, which overflows past date.max.
+    for index in range(period_count(first, last, group)):
         if group == "day":
-            first += timedelta(days=1)
+            yield first + timedelta(days=index)
         elif group == "month":
-            first = (first + timedelta(days=32)).replace(day=1)
+            year, month_index = divmod(first.year * 12 + first.month - 1 + index, 12)
+            yield date(year, month_index + 1, 1)
         else:
-            first = first.replace(year=first.year + 1)
+            yield date(first.year + index, 1, 1)

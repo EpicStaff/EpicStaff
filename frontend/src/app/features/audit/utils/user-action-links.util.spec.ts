@@ -32,7 +32,13 @@ function pageAccess({
     can = allowAll,
     canInAnyOrg = allowAll,
     isChatEnabled = true,
-}: { can?: CanFunction; canInAnyOrg?: CanFunction; isChatEnabled?: boolean } = {}): PageAccess {
+    isRealtimeEnabled = true,
+}: {
+    can?: CanFunction;
+    canInAnyOrg?: CanFunction;
+    isChatEnabled?: boolean;
+    isRealtimeEnabled?: boolean;
+} = {}): PageAccess {
     return {
         permissions: {
             can,
@@ -40,6 +46,7 @@ function pageAccess({
             canInAnyOrg,
         },
         isChatEnabled,
+        isRealtimeEnabled,
     };
 }
 
@@ -82,6 +89,11 @@ describe('userActionTargetUrl', () => {
             'an embedding config, in its LLM library dialog',
             { target_type: 'embedding config', target_id: '2' },
             '/settings/llm-library?configType=embedding&configId=2',
+        ],
+        [
+            'a decision model config recorded before the rename, by its old label',
+            { target_type: 'System One config', target_id: '5' },
+            '/settings/llm-library?configType=decision&configId=5',
         ],
         [
             'a secret, searched by its name',
@@ -143,6 +155,7 @@ describe('userActionTargetUrl of a target moved to the recycle bin', () => {
         // the bin searches a stored item by its own name, not its path
         ['storage file', 'reports/Q1 summary.pdf', '/recycle-bin/files?search=Q1%20summary.pdf'],
         ['storage folder', 'reports/archive/', '/recycle-bin/files?search=archive'],
+        ['flow version', 'Before launch', '/recycle-bin/flow-versions?search=Before%20launch'],
         ['flow', null, '/recycle-bin/flows'],
     ])('links a binned %s named %s to its tab', (type, name, expected) => {
         expect(userActionTargetUrl(binned(type, name), openEverything)).toBe(expected);
@@ -177,6 +190,49 @@ describe('a page the viewer may not open', () => {
     it('links no desk while the chat service is off, whatever the access to chats', () => {
         const desk = { ...baseAction, target_type: 'desk', target_id: 'desk-1' };
         expect(userActionTargetUrl(desk, pageAccess({ isChatEnabled: false }))).toBeNull();
+    });
+
+    // realtimeEnabledGuard: the voice pages and the Voice channels bin tab are gone while voice is off
+    it.each<[string, AuditUserAction, (event: AuditUserAction, access: PageAccess) => string | null, string]>([
+        [
+            'a voice channel',
+            { ...baseAction, target_type: 'voice channel', target_id: '22', target_name: 'Support line' },
+            userActionTargetUrl,
+            '/settings/voice?channelId=22',
+        ],
+        [
+            "a channel's Twilio settings",
+            {
+                ...baseAction,
+                target_type: 'Twilio settings',
+                target_id: '60',
+                parent_type: 'voice channel',
+                parent_id: '22',
+            },
+            userActionTargetUrl,
+            '/settings/voice?channelId=22',
+        ],
+        [
+            'a binned voice channel',
+            {
+                ...baseAction,
+                action: 'moved_to_recycle_bin',
+                target_type: 'voice channel',
+                target_id: '22',
+                target_name: 'Support line',
+            },
+            userActionTargetUrl,
+            '/recycle-bin/voice-channels?search=Support%20line',
+        ],
+        [
+            'a voice channel parent',
+            { ...baseAction, parent_type: 'voice channel', parent_id: '22', parent_name: 'Support line' },
+            userActionParentUrl,
+            '/settings/voice?channelId=22',
+        ],
+    ])('links %s only while voice is on', (_case, event, link, expected) => {
+        expect(link(event, pageAccess({ isRealtimeEnabled: true }))).toBe(expected);
+        expect(link(event, pageAccess({ isRealtimeEnabled: false }))).toBeNull();
     });
 
     // secretsPermissionGuard: read or create access

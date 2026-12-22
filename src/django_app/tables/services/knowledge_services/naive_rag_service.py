@@ -40,6 +40,7 @@ from tables.services.knowledge_services.collection_last_edit import (
     record_collection_edits,
     record_rag_change,
 )
+from tables.services.knowledge_services.embedding_change_service import EmbeddingChangeService
 from user_audit.recorder import record_user_action
 
 # The fields of a document config that decide how its document is chunked.
@@ -168,30 +169,8 @@ class NaiveRagService:
         collection: SourceCollection,
         embedding_config: EmbeddingConfig,
     ) -> NaiveRag:
-        updated_fields = set()
-        embedding_provider_changed = (
-            rag.embedder is None
-            or rag.embedder.model.embedding_provider != embedding_config.model.embedding_provider
-        )
-
-        if rag.embedder is None or rag.embedder.pk != embedding_config.pk:
-            if embedding_provider_changed:
-                rag.add_outdated_reason(
-                    code="changed_embedding_config",
-                    detail="Embedding config was changed.",
-                )
-                rag.rag_status = rag.NaiveRagStatus.OUTDATED
-                updated_fields.update(["rag_status", "outdated_reasons"])
-            rag.embedder = embedding_config
-            updated_fields.add("embedder")
-
-        if updated_fields:
-            rag.save(update_fields=updated_fields)
-
-        if embedding_provider_changed:
-            rag.naive_rag_configs.filter(
-                status=NaiveRagDocumentConfig.NaiveRagDocumentStatus.COMPLETED
-            ).update(status=NaiveRagDocumentConfig.NaiveRagDocumentStatus.OUTDATED)
+        if rag.embedder_id != embedding_config.pk:
+            rag = EmbeddingChangeService.switch_embedder(rag, embedding_config)
 
         logger.info(
             "Updated NaiveRag {} for collection {}",

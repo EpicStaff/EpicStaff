@@ -3,13 +3,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     # Import-time only, for static type checkers. Runtime code never hits
     # this branch — every function below spells the annotation as the
-    # string "EpicStaffStorage" so it is never evaluated eagerly. This
-    # module must NOT use `from __future__ import annotations`: the sandbox
-    # (`src/sandbox/dynamic_venv_executor_chain.py` ExecuteCodeHandler.wrap_code)
-    # prepends its own `import sys` / `import json` / try-block header before
-    # this file's body when assembling the executed `code.py`, and a
-    # `from __future__` import is only legal as the first statement in a
-    # module — prepending anything ahead of it is a SyntaxError at exec time.
+    # string "EpicStaffStorage" so it is never evaluated eagerly.
     from epicstaff_storage import EpicStaffStorage
 
 # =====================================================================

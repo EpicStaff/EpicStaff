@@ -50,9 +50,21 @@ export class OverviewComponent {
             isPermitted: () => this.permissionsService.canInAnyOrg(ResourceCode.ApiKeys, ActionCode.Read),
         },
         {
+            routerLink: 'spending-limits',
+            iconClass: 'ti ti-coin',
+            label: 'Spending Limits',
+            isPermitted: () => this.permissionsService.can(ResourceCode.Organizations, ActionCode.Update),
+        },
+        {
             routerLink: 'plugins',
             iconClass: 'ti ti-puzzle',
             label: 'Plugins',
+            isPermitted: () => this.configService.isPluginsEnabled && this.permissionsService.isSuperadmin,
+        },
+        {
+            routerLink: 'plugin-market',
+            iconClass: 'ti ti-building-store',
+            label: 'Plugin market',
             isPermitted: () => this.configService.isPluginsEnabled && this.permissionsService.isSuperadmin,
         },
     ];

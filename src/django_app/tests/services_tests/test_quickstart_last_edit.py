@@ -4,9 +4,8 @@ from django.utils import timezone
 
 from rbac.identity.api_keys.principals import SystemServicePrincipal
 from rbac.models import ResourceLastEdit
-from ai_models.models import Provider
-from tables.models.llm_models import SystemOneConfig
-from tables.models.realtime_models import GeminiRealtimeConfig, OpenAIRealtimeConfig
+from ai_models.models import Provider, DecisionConfig
+from realtime.models import GeminiRealtimeConfig, OpenAIRealtimeConfig
 from tables.services.quickstart_service import QuickstartService
 from tests.ai_models_tests.builtin_models import seed_builtin_models
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
@@ -33,12 +32,12 @@ def test_quickstart_records_acting_user_on_created_configs(openai_provider, acme
 
     assert result["success"], result
     realtime_config = OpenAIRealtimeConfig.objects.get(org=acme)
-    system_one_config = SystemOneConfig.objects.get(org=acme)
+    decision_config = DecisionConfig.objects.get(org=acme)
     for config in (
         result["llm_config"],
         result["embedding_config"],
         realtime_config,
-        system_one_config,
+        decision_config,
     ):
         last_edit = _last_edit_of(config)
         assert last_edit.edited_by_id == admin_acme.id
@@ -65,12 +64,12 @@ def test_quickstart_by_system_principal_records_time_without_editor(openai_provi
 
     assert result["success"], result
     realtime_config = OpenAIRealtimeConfig.objects.get(org=acme)
-    system_one_config = SystemOneConfig.objects.get(org=acme)
+    decision_config = DecisionConfig.objects.get(org=acme)
     for config in (
         result["llm_config"],
         result["embedding_config"],
         realtime_config,
-        system_one_config,
+        decision_config,
     ):
         last_edit = _last_edit_of(config)
         assert last_edit.edited_by_id is None

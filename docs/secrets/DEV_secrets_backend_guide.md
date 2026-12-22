@@ -87,8 +87,6 @@ Two reference styles, and the distinction matters throughout the codebase:
 |---|---|
 | `LLMConfig` | `api_key_secret` |
 | `EmbeddingConfig` | `api_key_secret` |
-| `RealtimeConfig` | `api_key_secret` |
-| `RealtimeTranscriptionConfig` | `api_key_secret` |
 | `OpenAIRealtimeConfig` | `api_key_secret`, `transcription_api_key_secret` |
 | `ElevenLabsRealtimeConfig` | `api_key_secret` |
 | `GeminiRealtimeConfig` | `api_key_secret` |
@@ -97,7 +95,7 @@ Two reference styles, and the distinction matters throughout the codebase:
 | `TwilioChannel` | `auth_token_secret` |
 | `WebhookTriggerAuth` | `secret` |
 
-> This table is illustrative. `USAGE_SOURCES` ([secret_usage.md](secret_usage.md) §1) is the
+> This table is illustrative. `usage_sources()` ([secret_usage.md](secret_usage.md) §1) is the
 > authoritative, test-pinned registry of every reference site — if the two disagree, that one
 > is right.
 
@@ -437,7 +435,7 @@ All paths are relative to `src/django_app/` unless stated otherwise.
 | `secrets:USE` per endpoint family | `tests/api_tests/test_secret_use_fk_fields.py`, `test_secret_use_bulk_save.py`, `test_secret_use_webhook_trigger_auth.py`, `test_secret_use_permission_plumbing.py`, `test_config_extra_headers_secret_use.py`, `test_config_connection_secret_use.py`, `tests/import_export_tests/test_config_marker_import_secret_use.py` |
 | `secrets:USE` destination (`connection` endpoints, `base_url`, MCP `transport`) | `tests/api_tests/test_secret_use_destination.py` |
 | Version round trip | `tests/graph_versioning_tests/test_secret_declarations.py`, `tests/api_tests/test_graph_version_secret_declarations.py` |
-| Sandbox delivery and scrubbing | `src/sandbox/tests/chain_tests/test_execute_code_handler_env.py`, `test_secret_scrubber.py` |
+| Sandbox delivery and scrubbing | `src/sandbox_new/tests/worker/infrastructure/test_prepare_workspace_step.py`, `src/sandbox_new/tests/worker/application/test_execution_orchestrator.py`, `src/agent/tests/shared/test_secret_scrubber.py` |
 
-The two sandbox suites live under `src/sandbox`, not `src/django_app`, and need a different
-pytest invocation — see [sandbox_secrets.md](sandbox_secrets.md) §"Running the tests".
+The sandbox and scrubber suites live under `src/sandbox_new` and `src/agent`, not
+`src/django_app`, and need a different pytest invocation — see [sandbox_secrets.md](sandbox_secrets.md) §"Running the tests".

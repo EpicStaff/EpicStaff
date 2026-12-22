@@ -75,6 +75,12 @@
                             <span class="next-run-label">Next run:</span>
                             <span class="next-run-value">{{ formattedNextRun() }}</span>
                         </div>
+                        @if (formattedMissedRun(); as missedRun) {
+                            <app-warning-note class="missed-run-note">
+                                Scheduled run on {{ missedRun }} was missed — the scheduler service was unavailable. The
+                                schedule was switched off.
+                            </app-warning-note>
+                        }
 
                         <!-- Timezone -->
                         <div class="field-col-full">
@@ -178,13 +184,19 @@
                                     >
                                         <div class="weekday-row">
                                             @for (wd of weekdays; track wd.value) {
-                                                <app-round-button
-                                                    [label]="wd.label"
-                                                    [selected]="repeatDays().includes(wd.value)"
-                                                    [tooltip]="wd.tooltip"
+                                                <button
+                                                    type="button"
+                                                    class="weekday-button"
+                                                    [class.weekday-button--selected]="repeatDays().includes(wd.value)"
                                                     [disabled]="isReadOnly()"
+                                                    [attr.aria-pressed]="repeatDays().includes(wd.value)"
+                                                    [attr.aria-label]="wd.tooltip"
+                                                    [matTooltip]="wd.tooltip"
+                                                    matTooltipPosition="above"
                                                     (click)="toggleDay(wd.value)"
-                                                />
+                                                >
+                                                    {{ wd.label }}
+                                                </button>
                                             }
                                         </div>
                                     </app-diff-field-mark>

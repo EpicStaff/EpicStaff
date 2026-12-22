@@ -99,18 +99,19 @@ def submitted_task(sandbox_intake: RecordingSandboxIntake) -> dict:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("org_id", "code_globals", "caller_globals", "expected_globals"),
+    ("org_id", "code_globals", "caller_globals", "expected_globals", "expected_scope"),
     [
-        (42, {}, None, {"org_id": 42}),
-        (None, {}, None, {}),
-        (7, {"graph_id": 3, "api_key": "key"}, {"session_id": 11}, {"graph_id": 3, "api_key": "key", "session_id": 11, "org_id": 7}),
-        # The resolved org always wins: tools send it as X-Organization-Id to Django.
-        (7, {"org_id": 999}, {"org_id": 998}, {"org_id": 7}),
+        (42, {}, None, {"org_id": 42}, "42"),
+        (None, {}, None, {}, None),
+        (7, {"graph_id": 3, "api_key": "key"}, {"session_id": 11}, {"graph_id": 3, "api_key": "key", "session_id": 11, "org_id": 7}, "7"),
+        # The resolved org always wins: tools send it as X-Organization-Id to Django,
+        # and the sandbox counts the execution against that organization's share.
+        (7, {"org_id": 999}, {"org_id": 998}, {"org_id": 7}, "7"),
     ],
     ids=["org", "no-org", "kept-globals", "org-cannot-be-spoofed"],
 )
 async def test_code_task_carries_the_org_into_the_sandbox(
-    executor, sandbox_intake, org_id, code_globals, caller_globals, expected_globals
+    executor, sandbox_intake, org_id, code_globals, caller_globals, expected_globals, expected_scope
 ):
     python_code_data = build_python_code_data(org_id=org_id, global_kwargs=code_globals)
 
@@ -118,6 +119,7 @@ async def test_code_task_carries_the_org_into_the_sandbox(
 
     task = submitted_task(sandbox_intake)
     assert (task["global_kwargs"], task["func_kwargs"]) == (expected_globals, {"query": "hello"})
+    assert task["scope"] == expected_scope
     assert result["result_data"] == "ok"
 
 
@@ -146,6 +148,7 @@ async def test_submitted_body_is_the_intake_contract(executor, sandbox_intake):
         "storage_credentials": None,
         "timeout": None,
         "reply_to_crew_channel": False,
+        "scope": None,
     }
 
 

@@ -77,6 +77,7 @@ def test_a_path_its_own_org_took_comes_back_with_a_dash_number_and_without_the_o
         "name": "orders-2",
         "renamed_from": "orders",
         "links_restored": True,
+        "created_flow": None,
     }
     assert trigger.legacy_path_route is False
     # Renamed by the restore, it is still the same trigger with the same URL id.

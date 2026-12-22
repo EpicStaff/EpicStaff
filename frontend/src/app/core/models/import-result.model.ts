@@ -9,23 +9,6 @@ export interface FlowImportResultItem extends ImportResultItem {
     persistent_variables?: boolean | null;
 }
 
-export interface ProjectImportResultItem extends ImportResultItem {
-    description?: string | null;
-    process?: string | null;
-    memory?: boolean | null;
-    max_rpm?: number | null;
-    planning?: boolean | null;
-}
-
-export interface AgentImportResultItem extends ImportResultItem {
-    goal?: string | null;
-    backstory?: string | null;
-    max_iter?: number | null;
-    memory?: boolean | null;
-    allow_delegation?: boolean | null;
-    allow_code_execution?: boolean | null;
-}
-
 export interface LLMModelImportResultItem extends ImportResultItem {
     provider_name?: string | null;
     predefined?: boolean | null;
@@ -49,15 +32,6 @@ export interface MCPToolImportResultItem extends ImportResultItem {
     transport?: string | null;
 }
 
-export interface RealtimeModelImportResultItem extends ImportResultItem {
-    provider_name?: string | null;
-    is_custom?: boolean | null;
-}
-
-export interface RealtimeConfigImportResultItem extends ImportResultItem {
-    custom_name?: string | null;
-}
-
 export interface EntityTypeResult<T extends ImportResultItem = ImportResultItem> {
     total: number;
     created: {
@@ -70,20 +44,47 @@ export interface EntityTypeResult<T extends ImportResultItem = ImportResultItem>
     };
 }
 
+/** Why the import left a file entry out. */
+export type SkippedImportReason = 'disabled' | 'unsupported';
+
+/**
+ * A file entry the import left out: `disabled` when its feature is off on this server (voice configs without voice),
+ * `unsupported` when the server no longer imports that kind of entry (legacy CrewAI-era entities).
+ */
+export interface SkippedImportEntry {
+    entity_type: string;
+    /** The entry's id in the file; the file is untrusted, so it may be missing. */
+    entity_id: number | string | null;
+    name: string | null;
+    reason: SkippedImportReason;
+}
+
 export interface ImportResult {
     Flow?: EntityTypeResult<FlowImportResultItem>;
-    Project?: EntityTypeResult<ProjectImportResultItem>;
-    Agent?: EntityTypeResult<AgentImportResultItem>;
     LLMModel?: EntityTypeResult<LLMModelImportResultItem>;
     LLMConfig?: EntityTypeResult<LLMConfigImportResultItem>;
     PythonCodeTool?: EntityTypeResult<PythonCodeToolImportResultItem>;
     MCPTool?: EntityTypeResult<MCPToolImportResultItem>;
-    RealtimeModel?: EntityTypeResult<RealtimeModelImportResultItem>;
-    RealtimeConfig?: EntityTypeResult<RealtimeConfigImportResultItem>;
-    /** What the import changed or dropped on the way (e.g. an approver who is not a member here), in words. */
+    /** Not an entity type: read the entity types through {@link importEntityResults} / {@link importEntityResult}. */
+    skipped?: SkippedImportEntry[];
+    /** Not an entity type: what the import changed or dropped on the way (e.g. an approver who is not a member here), in words. */
     warnings?: string[];
-    /** Every other key is an entity type; read them through `getImportEntityResults` / `getImportEntityResult`. */
-    [key: string]: EntityTypeResult | string[] | undefined;
+    [entityType: string]: EntityTypeResult | SkippedImportEntry[] | string[] | undefined;
+}
+
+function isEntityTypeResult(value: ImportResult[string]): value is EntityTypeResult {
+    return value !== undefined && !Array.isArray(value);
+}
+
+/** The per-entity-type summaries of an import result, without the keys that are not entity types (`skipped`, `warnings`). */
+export function importEntityResults(result: ImportResult): [string, EntityTypeResult][] {
+    return Object.entries(result).filter((entry): entry is [string, EntityTypeResult] => isEntityTypeResult(entry[1]));
+}
+
+/** The summary of one entity type; undefined when the result has none, or the key is not an entity type. */
+export function importEntityResult(result: ImportResult, entityType: string): EntityTypeResult | undefined {
+    const value = result[entityType];
+    return isEntityTypeResult(value) ? value : undefined;
 }
 
 export interface ImportFlowRequestOptions {

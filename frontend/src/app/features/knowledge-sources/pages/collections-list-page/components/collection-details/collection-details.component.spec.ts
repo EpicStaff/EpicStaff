@@ -12,6 +12,7 @@ import { CollectionDocument, DisplayedListDocument } from '../../../../models/do
 import { CollectionsStorageService } from '../../../../services/collections-storage.service';
 import { DocumentsApiService } from '../../../../services/documents-api.service';
 import { DocumentsStorageService } from '../../../../services/documents-storage.service';
+import { UploadLimitsStorageService } from '../../../../services/upload-limits-storage.service';
 import { CollectionBasicsComponent } from './collection-basics/collection-basics.component';
 import { CollectionDetailsComponent } from './collection-details.component';
 import { CollectionRagsComponent } from './collection-rags/collection-rags.component';
@@ -93,6 +94,10 @@ function renderPage(): Page {
             { provide: ToastService, useValue: { success: vi.fn(), error: vi.fn() } },
             { provide: ConfirmationDialogService, useValue: {} },
             { provide: DocumentsApiService, useValue: {} },
+            {
+                provide: UploadLimitsStorageService,
+                useValue: { knowledgeUploadLimitHint: signal(null), maxKnowledgeFileBytes: signal(null) },
+            },
             {
                 provide: TransferExportService,
                 useValue: { exportingCollectionIds: exportingIds, exportCollections },

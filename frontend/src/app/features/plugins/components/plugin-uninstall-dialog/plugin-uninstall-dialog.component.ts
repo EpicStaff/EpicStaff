@@ -1,9 +1,8 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { DatePipe } from '@angular/common';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent, LoadingSpinnerComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent, LoadingSpinnerComponent } from '@shared/components';
+import { UserDatePipe } from '@shared/pipes';
 import { filter, finalize } from 'rxjs';
 
 import { PluginDetail } from '../../models/plugin-admin.model';
@@ -23,9 +22,6 @@ export interface PluginUninstallDialogData {
     pluginName: string;
 }
 
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const PLUGIN_UNINSTALL_DIALOG_TITLE_ID = 'plugin-uninstall-dialog-title';
-
 /** The preview as the dialog's sections show it. */
 interface UninstallPreviewView {
     organizations: PluginPreviewListView;
@@ -43,12 +39,11 @@ interface UninstallPreviewView {
 @Component({
     selector: 'app-plugin-uninstall-dialog',
     imports: [
-        MatTooltip,
-        AppSvgIconComponent,
         ButtonComponent,
-        DatePipe,
+        UserDatePipe,
         LoadingSpinnerComponent,
         PluginPreviewSectionComponent,
+        DialogShellComponent,
     ],
     templateUrl: './plugin-uninstall-dialog.component.html',
     styleUrl: './plugin-uninstall-dialog.component.scss',
@@ -68,9 +63,9 @@ export class PluginUninstallDialogComponent implements OnInit {
     );
 
     protected readonly data = inject<PluginUninstallDialogData>(DIALOG_DATA);
+    protected readonly title = `Uninstall ${this.data.pluginName}`;
     protected readonly ownedHeading = `What ${this.data.pluginName} owns in all organizations`;
     protected readonly organizationsEmptyText = `None. ${this.data.pluginName} is not granted to any organization.`;
-    protected readonly titleId = PLUGIN_UNINSTALL_DIALOG_TITLE_ID;
 
     private readonly dialogRef = inject<DialogRef<PluginDetail>>(DialogRef);
     private readonly storage = inject(PluginsAdminStorageService);

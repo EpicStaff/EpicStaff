@@ -111,6 +111,7 @@ class GraphVersioningService:
 
         return GraphVersion.objects.create(
             graph=graph,
+            org_id=graph.org_id,
             name=name,
             description=description,
             snapshot=snapshot,

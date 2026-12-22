@@ -1,43 +1,8 @@
 .key-value-dialog {
-    background-color: var(--color-modals-background);
-    border-radius: 12px;
-    width: 480px;
-    max-width: 100%;
-    color: var(--color-text-primary);
-
-    &__header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 20px 24px;
-        border-bottom: 1px solid var(--color-divider-regular);
-    }
-
-    &__title {
-        font-size: var(--text-h3-size);
-        font-weight: var(--text-h3-weight);
-        color: var(--color-text-primary);
-    }
-
-    &__close-btn {
-        display: inline-flex;
-        padding: 0;
-        border: none;
-        border-radius: 4px;
-        background: none;
-        cursor: pointer;
-        color: var(--color-text-primary);
-
-        &:is(:hover, :focus-visible) {
-            opacity: 0.8;
-        }
-    }
-
     &__form {
         display: flex;
         flex-direction: column;
         gap: 16px;
-        padding: 24px;
     }
 
     &__error-message {
@@ -50,12 +15,5 @@
             margin: 0;
             font-size: 0.875rem;
         }
-    }
-
-    &__actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 12px;
-        padding: 20px 24px;
     }
 }

@@ -114,6 +114,19 @@ def test_a_failed_first_migration_then_a_failed_restore_leaves_only_restore_and_
     _assert_only_restore_and_purge(superadmin_client, newer("0.8.0"))
 
 
+@pytest.mark.parametrize("later_step", ["verify", "backup", "close"])
+def test_a_later_restore_failing_before_recreating_does_not_hide_an_earlier_one_that_changed_the_database(
+    first_migration_failed, weather, newer, superadmin_client, node_client, later_step
+):
+    damaging = _restore(superadmin_client, first_migration_failed)
+    _restore_ends(node_client, weather, damaging, state="failed", step="recreate")
+    later = _restore(superadmin_client, first_migration_failed)
+
+    _restore_ends(node_client, weather, later, state="failed", step=later_step)
+
+    _assert_only_restore_and_purge(superadmin_client, newer("0.8.0"))
+
+
 def test_another_restore_can_still_be_asked_for_and_its_success_brings_the_rules_back(
     first_migration_failed, weather, superadmin_client, node_client
 ):

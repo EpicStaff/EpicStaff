@@ -14,9 +14,11 @@ from dashboard.models import (
 from dashboard.services.schedule import next_build_at
 from dashboard.services.stats import (
     FLOW_ORDERINGS,
+    MAX_PERIODS,
     PERIOD_GROUPS,
     RUN_TYPE_FILTERS,
     SOURCE_ORDERINGS,
+    period_count,
 )
 
 ACTIVE_TRIGGERS_PREVIEW = 7
@@ -144,12 +146,25 @@ class DashboardPeriodQuerySerializer(serializers.Serializer):
 class DashboardStatsQuerySerializer(DashboardPeriodQuerySerializer):
     group = serializers.ChoiceField(choices=list(PERIOD_GROUPS))
 
+    def validate(self, data):
+        data = super().validate(data)
+        if period_count(data["from"], data["to"], data["group"]) > MAX_PERIODS:
+            raise serializers.ValidationError(
+                {
+                    "from": f"The range has more than {MAX_PERIODS} periods. "
+                    "Choose a shorter range or, if possible, a larger group."
+                }
+            )
+        return data
+
 
 class DashboardFlowsQuerySerializer(DashboardPeriodQuerySerializer):
     ordering = serializers.ChoiceField(
         choices=[prefix + key for key in FLOW_ORDERINGS for prefix in ("", "-")], default="-runs"
     )
     graph_id = serializers.ListField(child=serializers.IntegerField(), required=False)
+    source_kind = serializers.CharField(required=False)
+    source_ref = serializers.CharField(required=False, allow_blank=True, default="")
 
 
 class DashboardSourcesQuerySerializer(DashboardPeriodQuerySerializer):
@@ -159,6 +174,7 @@ class DashboardSourcesQuerySerializer(DashboardPeriodQuerySerializer):
     source_kind = serializers.ListField(
         child=serializers.ChoiceField(choices=SessionPrincipal.ActionKind.choices), required=False
     )
+    graph_id = serializers.ListField(child=serializers.IntegerField(), required=False)
 
 
 class DashboardActiveTriggersQuerySerializer(serializers.Serializer):

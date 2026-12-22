@@ -13,10 +13,15 @@ from tables.serializers.graph_bulk_save_serializers import EdgeBulkSerializer
 from tables.services.approvals.waiting_sessions import WaitingSessionsGuard
 from tables.services.graph_bulk_save_service.data_types import (
     BuildSaveableResult,
+    EdgeItemEnds,
     EdgeListValidationResult,
     NodeListValidationResult,
     NodeRef,
     ParsedNodeRef,
+)
+from tables.services.graph_bulk_save_service.edge_uniqueness_validator import (
+    EDGE_PAIR_CONFLICT_MESSAGE,
+    EdgeUniquenessValidator,
 )
 from tables.services.graph_bulk_save_service.node_uuid_validator import (
     TAKEN_UUID_MESSAGE,
@@ -27,7 +32,10 @@ from tables.services.graph_bulk_save_service.registry import (
     NODE_TYPE_REGISTRY,
     NodeTypeConfig,
 )
-from tables.services.graph_bulk_save_service.save_errors import BulkSaveErrors
+from tables.services.graph_bulk_save_service.save_errors import (
+    NON_FIELD_ERRORS_KEY,
+    BulkSaveErrors,
+)
 from tables.services.graph_bulk_save_service.saveables import (
     _EdgeSaveable,
     _NodeSaveable,
@@ -71,8 +79,8 @@ class GraphBulkSaveService:
     position (see `BulkSaveErrors`) if any entity fails validation. No DB writes
     happen in that case. An item error that can
     only be detected during Pass 2 (a node's nested child reference) is raised in
-    the same shape, and the whole transaction is rolled back. A node uuid constraint
-    violation at write time is raised the same way, so it is never a 500.
+    the same shape, and the whole transaction is rolled back. A node uuid or edge pair
+    constraint violation at write time is raised the same way, so it is never a 500.
 
     A node gets a last edit only when its own state changed (a move is not a node
     edit); the graph gets one when anything in it changed, moves included.
@@ -111,7 +119,7 @@ class GraphBulkSaveService:
                 any waits (`WaitingSessionsExistError`).
         """
         # Thread the request so node/edge serializers can org-scope their FK
-        # fields (e.g. CrewNode.crew_id, SubGraphNode.subgraph). Without it those
+        # fields (e.g. SubGraphNode.subgraph). Without it those
         # fields deny all pks rather than falling back to an unfiltered queryset.
         self._request = request
         expected_save_version = validated_input["save_version"]
@@ -180,6 +188,10 @@ class GraphBulkSaveService:
         )
         for index, problems in edge_result.errors:
             all_errors.add_item("edge_list", index, problems)
+        for index, message in EdgeUniquenessValidator().find_errors(
+            edge_result, validated_input, set(deleted_data.get("edge_ids") or [])
+        ):
+            all_errors.add_item("edge_list", index, message)
         if not edge_result.errors:
             edge_saveables.extend(edge_result.saveables)
             edge_refs_to_validate |= edge_result.real_node_ids
@@ -234,14 +246,20 @@ class GraphBulkSaveService:
                 expected_save_version,
             )
         except IntegrityError as error:
-            # Safety net: the save_version check already serialises writers, so
-            # no current writer gets here. StartNode and EndNode violate their
-            # older one-per-graph index first, which stays a plain IntegrityError.
-            if not NodeUuidValidator.is_uuid_conflict(error):
-                raise
-            # The atomic block rolls back every write of this request. Which node
-            # holds the uuid is not known here, so the error names none.
-            raise BulkSaveValidationError([TAKEN_UUID_MESSAGE]) from error
+            # Safety net. A node uuid conflict is not reachable by a current writer: the
+            # save_version check already serialises them. StartNode and EndNode violate
+            # their older one-per-graph index first, which stays a plain IntegrityError.
+            # An edge pair conflict is reachable: stored edges that swap ends fail
+            # when written one by one, which the pre-write check cannot see.
+            # The atomic block rolls back every write of this request. Which node or
+            # edge is at fault is not known here, so the error names none.
+            if NodeUuidValidator.is_uuid_conflict(error):
+                raise BulkSaveValidationError([TAKEN_UUID_MESSAGE]) from error
+            if EdgeUniquenessValidator.is_edge_pair_conflict(error):
+                raise BulkSaveValidationError(
+                    {"edge_list": {NON_FIELD_ERRORS_KEY: [EDGE_PAIR_CONFLICT_MESSAGE]}}
+                ) from error
+            raise
         return graph
 
     def _validate_node_list(
@@ -382,6 +400,9 @@ class GraphBulkSaveService:
         result = EdgeListValidationResult()
 
         db_map = {obj.id: obj for obj in model_class.objects.filter(graph=graph)}
+        result.stored_pairs_by_id = {
+            edge_id: (edge.start_node_id, edge.end_node_id) for edge_id, edge in db_map.items()
+        }
 
         for index, item_data in enumerate(incoming_list):
             item_data = dict(item_data)
@@ -415,6 +436,9 @@ class GraphBulkSaveService:
                 result.saveables.append(
                     _EdgeSaveable(s, start_parsed.ref, end_parsed.ref, instance=None)
                 )
+                result.valid_item_ends.append(
+                    EdgeItemEnds(index, start_parsed.ref, end_parsed.ref, edge_id=None)
+                )
             else:
                 db_instance = db_map.get(item_id)
                 if db_instance is None:
@@ -428,6 +452,9 @@ class GraphBulkSaveService:
                     continue
                 result.saveables.append(
                     _EdgeSaveable(s, start_parsed.ref, end_parsed.ref, instance=db_instance)
+                )
+                result.valid_item_ends.append(
+                    EdgeItemEnds(index, start_parsed.ref, end_parsed.ref, edge_id=item_id)
                 )
 
         return result

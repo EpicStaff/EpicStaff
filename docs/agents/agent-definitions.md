@@ -70,7 +70,6 @@ back to `DefaultAgentDefinitionConfig` (see §3). The other fields reject `null`
 | `max_iter` | `IntegerField` | 1..90 | 15 | Max reasoning iterations per task. |
 | `max_rpm` | `IntegerField` | 1..240 | 30 | LLM request rate cap (requests/minute). |
 | `max_execution_time` | `IntegerField` | 60..1800 | 600 | Wall-clock budget in seconds for a single agent run. Also drives the runtime dispatch timeout (see §9). |
-| `prompt_caching_enabled` | `BooleanField` | — | `False` | Send Anthropic prompt-cache markers so repeated prompt prefixes are billed at the cached rate. Off by default. The agent service sends the markers only to models that take them (Claude served by Anthropic, Bedrock, Vertex AI or Azure AI); other models get the request unchanged. Unless the primary or the fallback LLM config runs a model that takes markers, a create, update or import saves it as `False`, whatever was sent or stored; picking such a model again later leaves it off until the user turns it on. See *Prompt caching* in [agent-service.md](agent-service.md). |
 | `max_retry_limit` | `IntegerField` | 0..10 | 3 | Max retries on transient LLM/tool failures. |
 | `default_temperature` | `FloatField`, null | 0..2 | `None` | Sampling temperature when the LLMConfig itself leaves it unset. |
 | `max_tool_calls` | `IntegerField` | 1..300 | 15 | Max tool calls per loop iteration. |
@@ -100,7 +99,7 @@ Same file as `AgentDefinition`. A singleton (`pk=1`, `load()` classmethod does `
 
 Realtime (voice) settings live on a **separate** model, not on `AgentDefinition` itself:
 
-`RealtimeAgentDefinition` — [`src/django_app/tables/models/realtime_models.py`](../../src/django_app/tables/models/realtime_models.py)
+`RealtimeAgentDefinition` — [`src/django_app/realtime/models/realtime_models.py`](../../src/django_app/realtime/models/realtime_models.py)
 
 | Field | Type | Notes |
 |---|---|---|
@@ -110,10 +109,9 @@ Realtime (voice) settings live on a **separate** model, not on `AgentDefinition`
 | `language` | `CharField(2)`, null/blank | ISO-639-1 code. |
 | `voice_recognition_prompt` | `TextField`, null/blank | Guides transcription (e.g. "expect technology terms"). |
 | `voice` | `CharField(100)`, default `VoiceChoices.ALLOY` | |
-| `realtime_config` | FK → `RealtimeConfig`, `SET_NULL`, null | |
-| `realtime_transcription_config` | FK → `RealtimeTranscriptionConfig`, `SET_NULL`, null | |
-
-Note the legacy sibling `RealtimeAgent` (same file) is the equivalent OneToOne wired to the legacy `tables.Agent` instead — same field shape, different owner model.
+| `openai_config` | FK → `OpenAIRealtimeConfig`, `SET_NULL`, null | At most one of the three provider configs may be set (`clean()`). |
+| `elevenlabs_config` | FK → `ElevenLabsRealtimeConfig`, `SET_NULL`, null | |
+| `gemini_config` | FK → `GeminiRealtimeConfig`, `SET_NULL`, null | |
 
 ## 6. Serializers + viewset
 
@@ -163,8 +161,8 @@ Directory: [`src/django_app/tables/import_export/`](../../src/django_app/tables/
 
 ## 9. Runtime bridge — how a definition reaches execution
 
-1. **Pydantic contract** — `AgentDefinitionData` ([`src/shared/models/graph_nodes.py`](../../src/shared/models/graph_nodes.py), line 133, `model_config = ConfigDict(from_attributes=True)`) mirrors the Django execution-config fields (`max_iter`, `max_rpm`, `max_execution_time`, `prompt_caching_enabled`, `max_retry_limit`, `default_temperature`, `max_tool_calls`, `tool_timeout`, `max_consecutive_failures`, `schema_max_retries`) plus `llm_config_id`/`fallback_llm_config_id` and resolved `llm`/`fallback_llm` (`LLMData`). `llm_config_id` and `llm` are the config the run uses: the agent's own, or, with `use_default_llm_config`, the organization's current agent default (`AgentDefinition.resolve_llm_config`). `SessionManagerService.create_session_data` gives the session one `OrgDefaultModelResolver` ([`ai_models/services/org_default_model_resolver.py`](../../src/django_app/ai_models/services/org_default_model_resolver.py)) of the flow organization: it reads that organization's `DefaultModels` on first use only, so a session without an agent or Classification Decision Table on the default costs no extra query and one with any costs one. A subflow of another organization gets its own resolver, and an agent of another organization never takes the resolver's default. A missing default leaves the agent without a model, which fails the run exactly as an agent without `llm_config` does. `GraphData` carries `task_node_list: list[TaskNodeData]` and `agent_node_list: list[AgentNodeData]` (lines 276–277) — the crew-side halves of the cross-layer contract from §7.
-2. **`AgentTaskService._build_agent_spec`** ([`src/crew/services/agent_task_service.py`](../../src/crew/services/agent_task_service.py), line 207) builds an `AgentSpec` from the `AgentDefinitionData`: appends surface instructions to the base `instructions`, maps `llm`/`fallback_llm`/`max_iter`/`schema_max_retries`/`max_rpm`/`max_execution_time`/`prompt_caching_enabled`/`max_retry_limit`/`default_temperature`/`max_tool_calls`/`tool_timeout`/`max_consecutive_failures`, and attaches `tool_refs` / `collection_refs` / `s3_refs` (unique names / ids resolved from surfaces).
+1. **Pydantic contract** — `AgentDefinitionData` ([`src/shared/models/graph_nodes.py`](../../src/shared/models/graph_nodes.py), line 133, `model_config = ConfigDict(from_attributes=True)`) mirrors the Django execution-config fields (`max_iter`, `max_rpm`, `max_execution_time`, `max_retry_limit`, `default_temperature`, `max_tool_calls`, `tool_timeout`, `max_consecutive_failures`, `schema_max_retries`) plus `llm_config_id`/`fallback_llm_config_id` and resolved `llm`/`fallback_llm` (`LLMData`). `llm_config_id` and `llm` are the config the run uses: the agent's own, or, with `use_default_llm_config`, the organization's current agent default (`AgentDefinition.resolve_llm_config`). `SessionManagerService.create_session_data` gives the session one `OrgDefaultModelResolver` ([`ai_models/services/org_default_model_resolver.py`](../../src/django_app/ai_models/services/org_default_model_resolver.py)) of the flow organization: it reads that organization's `DefaultModels` on first use only, so a session without an agent or Classification Decision Table on the default costs no extra query and one with any costs one. A subflow of another organization gets its own resolver, and an agent of another organization never takes the resolver's default. A missing default leaves the agent without a model, which fails the run exactly as an agent without `llm_config` does. `GraphData` carries `task_node_list: list[TaskNodeData]` and `agent_node_list: list[AgentNodeData]` (lines 276–277) — the crew-side halves of the cross-layer contract from §7.
+2. **`AgentTaskService._build_agent_spec`** ([`src/crew/services/agent_task_service.py`](../../src/crew/services/agent_task_service.py), line 207) builds an `AgentSpec` from the `AgentDefinitionData`: appends surface instructions to the base `instructions`, maps `llm`/`fallback_llm`/`max_iter`/`schema_max_retries`/`max_rpm`/`max_execution_time`/`max_retry_limit`/`default_temperature`/`max_tool_calls`/`tool_timeout`/`max_consecutive_failures`, and attaches `tool_refs` / `collection_refs` / `s3_refs` (unique names / ids resolved from surfaces).
 3. **Dispatch** — the built `AgentSpec` is sent to the `src/agent` microservice over Redis Streams: request published to `agent.requests`, result awaited on the run's own stream `agent.results:<correlation_id>` (`agent.result` payload; non-success `stop_reason` values raise `AgentTaskError`). `max_execution_time` (multiplied by task count, plus a fixed buffer) drives the dispatch timeout (line 137).
 
 ## 10. Migrations
@@ -198,7 +196,6 @@ classDiagram
         +max_iter
         +max_rpm
         +max_execution_time
-        +prompt_caching_enabled
         +max_retry_limit
         +default_temperature nullable
         +max_tool_calls
@@ -233,8 +230,9 @@ classDiagram
         +stop_prompt
         +language
         +voice
-        +realtime_config FK nullable
-        +realtime_transcription_config FK nullable
+        +openai_config FK nullable
+        +elevenlabs_config FK nullable
+        +gemini_config FK nullable
     }
 
     class TaskNode {

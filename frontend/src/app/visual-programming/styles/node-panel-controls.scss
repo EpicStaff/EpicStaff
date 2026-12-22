@@ -16,13 +16,14 @@
 // Full-width "add a row" button under a list, e.g. the task node's "Add Input".
 // Full width comes from sitting in a column flex container.
 @mixin add-row-button {
+    height: var(--control-height-md);
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 6px 12px;
-    background: var(--color-action-btn-background);
+    background: transparent;
     border: 1px solid var(--color-divider-subtle);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     transition: background-color 0.2s;
     cursor: pointer;

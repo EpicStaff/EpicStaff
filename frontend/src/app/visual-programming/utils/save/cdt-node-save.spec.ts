@@ -1,4 +1,4 @@
-import { SystemOneQuestion } from '@shared/models';
+import { DecisionQuestion } from '@shared/models';
 
 import { TEST_EXECUTION_TIMEOUT_LIMITS } from '../../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { CdtExplanation, PromptConfig } from '../../core/models/classification-decision-table.model';
@@ -156,15 +156,15 @@ describe('classification decision table save', () => {
         ]);
     });
 
-    it('round-trips a System One entry unchanged, sends it whole when a question changes, and an LLM prompt as llm', () => {
-        const systemOneDto: GetClassificationDecisionTableNodeRequest = {
+    it('round-trips a decision model entry unchanged, sends it whole when a question changes, and an LLM prompt as llm', () => {
+        const decisionDto: GetClassificationDecisionTableNodeRequest = {
             ...DTO,
             prompt_configs: [
                 {
                     id: 3,
                     prompt_key: 'company_check',
-                    kind: 'system_one',
-                    system_one_config: 7,
+                    kind: 'decision',
+                    decision_config: 7,
                     questions: { is_engineering: { type: 'noul', instructions: 'Engineering?' } },
                     input_map: { company: 'variables.company' },
                     prompt_text: '',
@@ -175,8 +175,8 @@ describe('classification decision table save', () => {
                 },
             ],
         };
-        const before = mapClassificationDecisionTableNodeToModel(systemOneDto);
-        const reloaded = mapClassificationDecisionTableNodeToModel(systemOneDto);
+        const before = mapClassificationDecisionTableNodeToModel(decisionDto);
+        const reloaded = mapClassificationDecisionTableNodeToModel(decisionDto);
         expect(getNodeDiff(flow([before]), flow([reloaded])).classificationDecisionTableNodes.toUpdate).toEqual([]);
 
         const questions = { is_engineering: { type: 'noul' as const, instructions: 'Is it an engineering firm?' } };
@@ -196,14 +196,14 @@ describe('classification decision table save', () => {
         const sent = item['prompt_configs'] as Record<string, unknown>[];
 
         expect(sent.find((prompt) => prompt['prompt_key'] === 'company_check')).toMatchObject({
-            kind: 'system_one',
-            system_one_config: 7,
+            kind: 'decision',
+            decision_config: 7,
             questions,
             input_map: { company: 'variables.company' },
         });
         expect(sent.find((prompt) => prompt['prompt_key'] === 'classify')).toMatchObject({
             kind: 'llm',
-            system_one_config: null,
+            decision_config: null,
             questions: {},
             input_map: {},
         });
@@ -253,15 +253,15 @@ describe('classification decision table save: explanations and fallback LLM', ()
     });
 });
 
-describe('classification decision table load: System One questions', () => {
-    const SYSTEM_ONE_DTO: GetClassificationDecisionTableNodeRequest = {
+describe('classification decision table load: decision model questions', () => {
+    const DECISION_DTO: GetClassificationDecisionTableNodeRequest = {
         ...DTO,
         prompt_configs: [
             {
                 id: 3,
                 prompt_key: 'company_check',
-                kind: 'system_one',
-                system_one_config: 7,
+                kind: 'decision',
+                decision_config: 7,
                 questions: { is_engineering: { type: 'noul', instructions: 'Engineering?' } },
                 input_map: { company: 'variables.company' },
                 prompt_text: '',
@@ -275,10 +275,10 @@ describe('classification decision table load: System One questions', () => {
 
     it("loads questions and a choice question's options sorted by name, whatever order the server sent", () => {
         const node = mapClassificationDecisionTableNodeToModel({
-            ...SYSTEM_ONE_DTO,
+            ...DECISION_DTO,
             prompt_configs: [
                 {
-                    ...SYSTEM_ONE_DTO.prompt_configs[0],
+                    ...DECISION_DTO.prompt_configs[0],
                     questions: {
                         b: { type: 'noul', instructions: 'B?' },
                         a: { type: 'choice', instructions: 'A?', criteria: { zeta: 'last', alpha: 'first' } },
@@ -297,11 +297,11 @@ describe('classification decision table load: System One questions', () => {
     });
 
     it('loads a choice question that came back without criteria instead of failing the whole flow', () => {
-        const choiceWithoutCriteria = { type: 'choice', instructions: 'A?' } as unknown as SystemOneQuestion;
+        const choiceWithoutCriteria = { type: 'choice', instructions: 'A?' } as unknown as DecisionQuestion;
 
         const node = mapClassificationDecisionTableNodeToModel({
-            ...SYSTEM_ONE_DTO,
-            prompt_configs: [{ ...SYSTEM_ONE_DTO.prompt_configs[0], questions: { a: choiceWithoutCriteria } }],
+            ...DECISION_DTO,
+            prompt_configs: [{ ...DECISION_DTO.prompt_configs[0], questions: { a: choiceWithoutCriteria } }],
         });
 
         expect(node.data.table.prompts?.['company_check'].questions?.['a']).toMatchObject({ type: 'choice' });
@@ -309,10 +309,10 @@ describe('classification decision table load: System One questions', () => {
 
     it('keeps score levels in the order they were sent', () => {
         const node = mapClassificationDecisionTableNodeToModel({
-            ...SYSTEM_ONE_DTO,
+            ...DECISION_DTO,
             prompt_configs: [
                 {
-                    ...SYSTEM_ONE_DTO.prompt_configs[0],
+                    ...DECISION_DTO.prompt_configs[0],
                     questions: { fit: { type: 'score', instructions: 'Fit?', criteria: ['low', 'mid', 'high'] } },
                 },
             ],

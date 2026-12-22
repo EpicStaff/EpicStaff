@@ -9,7 +9,7 @@ from tables.import_export.services.partial_export_service import (
 from tables.models import PythonCode
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCodeTool, PythonCodeToolConfig
-from tables.models.session_models import Session
+from tables.models.session_models import Session, SessionTrigger
 from tables.serializers.naive_rag_serializers import DocumentConfigEstimateOverrideSerializer
 from tables.serializers.utils.bulk_ids import BULK_DELETE_MAX_IDS, BulkIdListField
 from tables.serializers.utils.list_fields import BoundedListField
@@ -131,11 +131,6 @@ class NotifyEmailSerializer(serializers.Serializer):
         required=False, default="EpicStaff notification", max_length=200
     )
     message = serializers.CharField(required=True, max_length=1000)
-
-
-class InitRealtimeSerializer(serializers.Serializer):
-    agent_definition_id = serializers.IntegerField(required=True)
-    config = serializers.DictField(required=False, default=dict)
 
 
 class BaseToolSerializer(serializers.Serializer):
@@ -364,11 +359,20 @@ class GraphNodesPartialExportSerializer(serializers.Serializer):
 
 class SessionExportAllSerializer(serializers.Serializer):
     graph_id = serializers.IntegerField(required=False, min_value=1)
-    graph_name = serializers.CharField(required=False)
+    graph_name = serializers.ListField(child=serializers.CharField(), required=False, min_length=1)
     status = serializers.ListField(
         child=serializers.ChoiceField(choices=Session.SessionStatus.choices),
         required=False,
+        min_length=1,
     )
+    trigger_type = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=SessionTrigger.TriggerType.choices,
+        ),
+        required=False,
+        min_length=1,
+    )
+    is_test_run = serializers.BooleanField(required=False)
     node_name = serializers.CharField(required=False)
     is_error_cause = serializers.BooleanField(required=False)
     id_search = serializers.CharField(
@@ -381,8 +385,10 @@ class SessionExportAllSerializer(serializers.Serializer):
     )
     created_at_after = serializers.DateTimeField(required=False)
     created_at_before = serializers.DateTimeField(required=False)
-    finished_at_after = serializers.DateTimeField(required=False)
-    finished_at_before = serializers.DateTimeField(required=False)
+    duration_lt = serializers.IntegerField(min_value=0, required=False)
+    duration_gt = serializers.IntegerField(min_value=0, required=False)
+    duration_lte = serializers.IntegerField(min_value=0, required=False)
+    duration_gte = serializers.IntegerField(min_value=0, required=False)
 
 
 class ImportRequestSerializer(serializers.Serializer):

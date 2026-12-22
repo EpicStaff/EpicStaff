@@ -193,7 +193,9 @@ class TestStorageBinApi:
         assert (file_details["Location"], file_details["Size"], file_details["Type"]) == ("/", 1, "TXT")
         assert entries[0]["contents"] == [{"name": "a.txt", "kind": "file"}]
         assert entries[0]["contents_total"] == 1
+        assert entries[0]["contents_counts"] == [{"kind": "file", "count": 1}]
         assert (entries[1]["contents"], entries[1]["contents_total"]) == ([], 0)
+        assert entries[1]["contents_counts"] == []
         assert [entry["name"] for entry in entries] == ["docs/", "old.txt"]
         assert entries[0]["item_type"] == "folder"
         assert entries[0]["days_left"] == 7
@@ -224,8 +226,8 @@ class TestStorageBinApi:
         assert response.status_code == 200, response.content
         assert response.json() == {
             "restored": [
-                {"id": folder.pk, "name": "docs/", "renamed_from": None, "links_restored": False},
-                {"id": loose.pk, "name": "notes.txt", "renamed_from": None, "links_restored": False},
+                {"id": folder.pk, "name": "docs/", "renamed_from": None, "links_restored": False, "created_flow": None},
+                {"id": loose.pk, "name": "notes.txt", "renamed_from": None, "links_restored": False, "created_flow": None},
             ],
             "failed": [],
         }

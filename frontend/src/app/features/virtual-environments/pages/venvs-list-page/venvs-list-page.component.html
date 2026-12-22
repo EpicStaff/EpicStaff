@@ -14,7 +14,47 @@
                 </h1>
             </div>
             <div class="header-actions">
-                @if (activeTab() === 'venvs') {
+                @if (activeTab() === 'venvs' && exporting()) {
+                    <app-button
+                        type="ghost"
+                        data-test="venvs-export-cancel-button"
+                        (click)="endSelection()"
+                    >
+                        Cancel
+                    </app-button>
+                    <app-button
+                        type="ghost"
+                        (click)="toggleSelectAll()"
+                    >
+                        {{ allSelected() ? 'Deselect all' : 'Select all' }}
+                    </app-button>
+                    <app-button
+                        type="primary"
+                        data-test="venvs-export-selected-button"
+                        [disabled]="selectedVenvIds().length === 0"
+                        (click)="exportSelected()"
+                    >
+                        Export {{ selectedVenvIds().length }} virtual environments
+                    </app-button>
+                } @else if (activeTab() === 'venvs') {
+                    <app-button
+                        *appHasPermission="[ResourceCode.Venvs, ActionCode.Create]"
+                        type="outline-primary"
+                        leftIcon="download"
+                        data-test="venvs-import-button"
+                        (click)="onImport()"
+                    >
+                        Import
+                    </app-button>
+                    <app-button
+                        *appHasPermission="[ResourceCode.Venvs, ActionCode.Export]"
+                        type="outline-primary"
+                        leftIcon="upload"
+                        data-test="venvs-export-button"
+                        (click)="startExport()"
+                    >
+                        Export
+                    </app-button>
                     <app-button
                         #createButton
                         *appHasPermission="[ResourceCode.Venvs, ActionCode.Create]"
@@ -24,7 +64,47 @@
                     >
                         Create virtual environment
                     </app-button>
+                } @else if (customLibrariesPage()?.exporting()) {
+                    <app-button
+                        type="ghost"
+                        data-test="custom-libraries-export-cancel-button"
+                        (click)="customLibrariesPage()?.endSelection()"
+                    >
+                        Cancel
+                    </app-button>
+                    <app-button
+                        type="ghost"
+                        (click)="customLibrariesPage()?.toggleSelectAll()"
+                    >
+                        {{ customLibrariesPage()?.allSelected() ? 'Deselect all' : 'Select all' }}
+                    </app-button>
+                    <app-button
+                        type="primary"
+                        data-test="custom-libraries-export-selected-button"
+                        [disabled]="!customLibrariesPage()?.selectedLibraryIds()?.length"
+                        (click)="customLibrariesPage()?.exportSelected()"
+                    >
+                        Export {{ customLibrariesPage()?.selectedLibraryIds()?.length ?? 0 }} custom libraries
+                    </app-button>
                 } @else {
+                    <app-button
+                        *appHasPermission="[ResourceCode.CustomLibraries, ActionCode.Create]"
+                        type="outline-primary"
+                        leftIcon="download"
+                        data-test="custom-libraries-import-button"
+                        (click)="onImport()"
+                    >
+                        Import
+                    </app-button>
+                    <app-button
+                        *appHasPermission="[ResourceCode.CustomLibraries, ActionCode.Export]"
+                        type="outline-primary"
+                        leftIcon="upload"
+                        data-test="custom-libraries-export-button"
+                        (click)="customLibrariesPage()?.startExport()"
+                    >
+                        Export
+                    </app-button>
                     <app-button
                         *appHasPermission="[ResourceCode.CustomLibraries, ActionCode.Create]"
                         type="primary"
@@ -58,6 +138,13 @@
             </div>
             @if (activeTab() === 'venvs') {
                 <div class="tabs-right">
+                    <app-actions-menu
+                        kind="bulk"
+                        data-test="venvs-bulk-actions"
+                        [items]="bulkActions()"
+                        (itemSelected)="onBulkAction($event)"
+                    />
+
                     <!-- Two buttons drawn as one: the clear button cannot sit inside the toggle. -->
                     <div
                         #filterTrigger="cdkOverlayOrigin"
@@ -169,6 +256,13 @@
                 </div>
             } @else {
                 <div class="tabs-right">
+                    <app-actions-menu
+                        kind="bulk"
+                        data-test="custom-libraries-bulk-actions"
+                        [items]="customLibrariesPage()?.bulkActions() ?? []"
+                        (itemSelected)="customLibrariesPage()?.onBulkAction($event)"
+                    />
+
                     <button
                         #librarySortTrigger="cdkOverlayOrigin"
                         cdkOverlayOrigin
@@ -264,9 +358,16 @@
                         [venv]="venv"
                         [canEdit]="canUpdate()"
                         [canDelete]="canDelete()"
+                        [canExport]="canExport()"
+                        [canSelect]="selectable()"
+                        [selectionMode]="selectionMode()"
+                        [selected]="selectedIds().has(venv.id)"
                         (editRequested)="onEdit(venv)"
                         (deleteRequested)="onDelete(venv)"
+                        (exportRequested)="exportOne(venv)"
                         (favoriteChange)="onFavoriteChange(venv, $event)"
+                        (selectedChange)="onSelectedChange(venv, $event)"
+                        (updateRequested)="onUpdateLibraries(venv, $event)"
                     />
                 }
             </div>

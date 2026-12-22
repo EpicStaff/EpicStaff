@@ -67,6 +67,7 @@ from plugins.lifecycle.upgrade_hooks import UpgradeHookService
 from plugins.models import (
     BackupReason,
     GrantState,
+    MarketSource,
     Plugin,
     PluginDatabase,
     PluginGrant,
@@ -113,12 +114,17 @@ def parse_upgrade_advance(raw: bytes) -> UpgradeAdvance:
 
 @dataclass(frozen=True)
 class ApprovalRequest:
-    """What the SuperAdmin approves a package with."""
+    """What the SuperAdmin approves a package with.
+
+    `automatic` is set only by the market sync's automatic update (`AutomaticMarketUpdates`),
+    never from a request: it marks the upgrade as started by the system.
+    """
 
     untrusted_acknowledged: bool = False
     access_growth_acknowledged: bool = False
     reviewed_against_package_id: int | None = None
     settings: dict | None = None
+    automatic: bool = False
 
 
 class PluginUpgradeService:
@@ -224,13 +230,14 @@ class PluginUpgradeService:
             adds_backend=adds_backend,
             access_growth_acknowledged=request.access_growth_acknowledged,
             untrusted_acknowledged=request.untrusted_acknowledged,
+            automatic=request.automatic,
             started_by=approved_by,
             started_at=now,
             # The node provisions the new backend's database at once: nothing to stop first.
             migrations_started_at=now if adds_backend else None,
             finished_at=now if stage == UpgradeStage.DONE else None,
         )
-        self._record_started(plugin, upgrade, approved_by, replaced_version=None)
+        self._record_started(plugin, upgrade, package, approved_by, replaced_version=None)
         if stage == UpgradeStage.DONE:
             self._complete(plugin, upgrade, now)
         return upgrade
@@ -247,7 +254,8 @@ class PluginUpgradeService:
 
         A plugin stopped for the upgrade stays stopped: from `migrating` it goes back to
         `maintenance`, so the node prepares the new target before it migrates again. An
-        upgrade that adds a backend stops nothing and stays `migrating`.
+        upgrade that adds a backend stops nothing and stays `migrating`. The upgrade is
+        `automatic` only if this approval is: a Superadmin's newer target makes it theirs.
         """
         previous = upgrade.to_package
         replaced_version = upgrade.to_version
@@ -258,19 +266,36 @@ class PluginUpgradeService:
         upgrade.step = None
         upgrade.access_growth_acknowledged = request.access_growth_acknowledged
         upgrade.untrusted_acknowledged = request.untrusted_acknowledged
+        upgrade.automatic = request.automatic
         if upgrade.stage == UpgradeStage.MIGRATING and not upgrade.adds_backend:
             upgrade.stage = UpgradeStage.MAINTENANCE
         upgrade.save()
         _bump_restart_generation(plugin)
         if previous is not None:
             self._delete_package(plugin.identifier, previous, discard_spa=True)
-        self._record_started(plugin, upgrade, approved_by, replaced_version=replaced_version)
+        self._record_started(
+            plugin, upgrade, package, approved_by, replaced_version=replaced_version
+        )
         return upgrade
 
     @staticmethod
     def _record_started(
-        plugin: Plugin, upgrade: PluginUpgrade, approved_by, *, replaced_version: str | None
+        plugin: Plugin,
+        upgrade: PluginUpgrade,
+        package: PluginPackage,
+        approved_by,
+        *,
+        replaced_version: str | None,
     ) -> None:
+        # An automatic upgrade's package always comes from the plugin's bound source, which the
+        # approval holds locked; its name is read only then.
+        market_source = (
+            MarketSource.objects.values_list("name", flat=True)
+            .filter(pk=package.market_source_id)
+            .first()
+            if upgrade.automatic
+            else None
+        )
         ActivityRecorder().plugin_upgrade_started(
             approved_by,
             plugin.identifier,
@@ -279,6 +304,8 @@ class PluginUpgradeService:
             access_growth_acknowledged=upgrade.access_growth_acknowledged,
             untrusted_acknowledged=upgrade.untrusted_acknowledged,
             replaced_version=replaced_version,
+            automatic=upgrade.automatic,
+            market_source=market_source,
         )
         transaction.on_commit(
             partial(
@@ -288,6 +315,7 @@ class PluginUpgradeService:
                 from_version=upgrade.from_version,
                 to_version=upgrade.to_version,
                 replaced=replaced_version,
+                automatic=upgrade.automatic,
             )
         )
 
@@ -608,8 +636,8 @@ class PluginUpgradeService:
         Raises:
             PluginNotFoundError: No such plugin.
             UpgradeNotCancellableError: No open upgrade, it adds a backend, a restore runs or
-                failed after changing the database, or the database holds a change of the new
-                version.
+                failed after changing the database with no successful restore since, or the
+                database holds a change of the new version.
         """
         with transaction.atomic():
             plugin = lock_existing_plugin(identifier)
@@ -655,10 +683,13 @@ class PluginUpgradeService:
     def retry(self, identifier: str, actor) -> Plugin:
         """Have the node run the failed stage of the open upgrade again.
 
+        A person retrying takes the upgrade over: it is no longer `automatic`, so a failure of
+        the retry is theirs and the automatic update's follow-up never cancels it.
+
         Raises:
             PluginNotFoundError: No such plugin.
             UpgradeNotRetryableError: No open upgrade has failed, or a restore runs or failed
-                after changing the database.
+                after changing the database with no successful restore since.
         """
         with transaction.atomic():
             plugin = lock_existing_plugin(identifier)
@@ -671,7 +702,10 @@ class PluginUpgradeService:
             upgrade.failed_at = None
             upgrade.last_error = None
             upgrade.step = None
-            upgrade.save(update_fields=["failed_at", "last_error", "step", "updated_at"])
+            upgrade.automatic = False
+            upgrade.save(
+                update_fields=["failed_at", "last_error", "step", "automatic", "updated_at"]
+            )
             _bump_restart_generation(plugin)
             ActivityRecorder().plugin_upgrade_retried(actor, identifier, upgrade.to_version)
             transaction.on_commit(

@@ -47,6 +47,8 @@ from tests.fakes import FakeJobDispatcher, FakeJobFailureSink
 # Small, so a test reaches either cap with a few reservations.
 MAX_ACCEPTED = 3
 MAX_HELD = 2
+# Below MAX_ACCEPTED, so one organization fills its share while the sandbox has room.
+MAX_ACCEPTED_PER_ORGANIZATION = 2
 QUEUE_TIMEOUT = 120.0
 HOLD_TIMEOUT = 1800.0
 
@@ -93,6 +95,7 @@ def runtime_state(
         lambda: MAX_ACCEPTED,
         max_accepted=MAX_ACCEPTED,
         max_held=MAX_HELD,
+        max_accepted_per_scope=MAX_ACCEPTED_PER_ORGANIZATION,
         queue_timeout=QUEUE_TIMEOUT,
     )
     build_job_orchestrator = partial(

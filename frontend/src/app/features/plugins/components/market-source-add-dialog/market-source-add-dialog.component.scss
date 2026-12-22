@@ -1,0 +1,170 @@
+@use '../plugin-dialog' as plugin-dialog;
+
+@include plugin-dialog.plugin-refusal(dialog__error);
+
+.add-source__lead {
+    margin: 0;
+    color: var(--color-text-secondary);
+}
+
+.add-source__field {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.add-source__label {
+    color: var(--color-text-primary);
+}
+
+.add-source__input {
+    height: var(--control-height-md);
+    padding: 0 12px;
+    border: 1px solid var(--color-input-border);
+    border-radius: var(--radius-lg);
+    background: var(--color-input-background);
+    color: var(--color-text-primary);
+
+    &:focus-visible {
+        outline: none;
+        border-color: var(--accent-color);
+    }
+}
+
+.add-source__facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 8px 16px;
+    margin: 0;
+}
+
+.add-source__term {
+    color: var(--color-text-secondary);
+}
+
+.add-source__value {
+    margin: 0;
+    color: var(--color-text-primary);
+    overflow-wrap: anywhere;
+}
+
+.add-source__description {
+    white-space: pre-line;
+}
+
+// The fingerprint is what the SuperAdmin compares: it stands apart, large and easy to read character by character.
+.add-source__key {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 16px;
+    border: 1px solid var(--accent-color);
+    border-radius: 8px;
+    background: var(--color-ghost-btn-hover);
+}
+
+.add-source__key-label {
+    color: var(--color-text-primary);
+}
+
+.add-source__fingerprint {
+    color: var(--color-text-primary);
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+
+.add-source__key-id {
+    color: var(--color-text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.add-source__explanation {
+    margin: 0;
+    color: var(--color-text-primary);
+}
+
+.add-source__private {
+    margin: 0;
+    color: var(--color-text-primary);
+}
+
+// Keys the market lists beside the signer: adding proposes them, so they are named before anything is trusted.
+.add-source__other-keys {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 16px;
+    border-radius: 8px;
+    background: var(--transparent-orange-8);
+}
+
+.add-source__other-keys-lead {
+    margin: 0;
+    color: var(--color-text-primary);
+}
+
+.add-source__other-keys-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.add-source__other-key {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    color: var(--color-text-secondary);
+    overflow-wrap: anywhere;
+}
+
+.add-source__other-key-fingerprint {
+    color: var(--color-text-primary);
+}
+
+.add-source__token-toggle {
+    align-self: flex-start;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent-color);
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+        text-decoration: underline;
+    }
+}
+
+.add-source__other-keys-title {
+    margin: 0;
+    color: var(--color-warning);
+}
+
+.add-source__network {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-divider-subtle);
+}
+
+.add-source__network-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--color-text-primary);
+    cursor: pointer;
+}
+
+.add-source__network-hint {
+    margin: 0;
+    color: var(--color-text-secondary);
+}
+
+.add-source__network-problem {
+    margin: 0;
+    color: var(--color-status-error);
+    overflow-wrap: anywhere;
+}

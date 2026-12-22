@@ -1,5 +1,7 @@
 import { ApiErrorDetail } from '@shared/models';
 
+import { MarketFailureCode } from './market.model';
+
 /** Every `code` the plugin endpoints answer with, and the generic ones the frontend may meet on them. */
 export type PluginErrorCode =
     | 'not_authenticated'
@@ -53,7 +55,24 @@ export type PluginErrorCode =
     | 'restore_not_allowed'
     | 'invalid_restore_phrase'
     | 'plugin_development_mode_off'
-    | 'throttled';
+    | 'throttled'
+    | 'market_listing_not_found'
+    | 'market_listing_changed'
+    | 'market_package_mismatch'
+    | 'market_package_untrusted'
+    | 'plugin_identifier_taken'
+    | 'market_source_removed'
+    | 'plugin_bound_to_market'
+    | 'market_release_revoked'
+    | 'market_index_expired'
+    | 'permission_escalation_denied'
+    | 'grant_suspended_by_superadmin'
+    | 'plugin_request_not_needed'
+    | 'plugin_request_too_soon'
+    | 'plugin_request_no_recipient'
+    | 'plugin_request_email_unavailable'
+    | 'plugin_request_not_delivered'
+    | MarketFailureCode;
 
 /** A plugin API failure as the UI shows it. */
 export interface PluginErrorView {

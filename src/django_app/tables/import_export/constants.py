@@ -2,7 +2,7 @@ import re
 
 from tables.import_export.enums import EntityType, NodeType
 
-IMPORT_VERSION = 7
+IMPORT_VERSION = 8
 # The first version an export can be a zip archive; an import job takes nothing older.
 ARCHIVE_IMPORT_VERSION = 6
 
@@ -33,9 +33,26 @@ OWNED_SURFACE_ENTRIES_KEY = "owned_surface_entries"
 
 NODE_ENTITY_TYPES = frozenset(EntityType(node_type) for node_type in NodeType)
 
-# Entities will be imported from top to bottom based on this list
+# The CrewAI-era types: their models and strategies are gone, but an old file can still
+# carry them, as top-level entries or (CREW_NODE) as a flow's nodes. An import leaves them
+# out and reports each as skipped with the reason "unsupported"
+# (`preparation.leave_out_skipped_entities`). The one list of what counts as unsupported.
+UNSUPPORTED_ENTITY_TYPES = frozenset(
+    {
+        EntityType.AGENT,
+        EntityType.AGENT_TAG,
+        EntityType.CREW,
+        EntityType.CREW_TAG,
+        EntityType.CREW_NODE,
+    }
+)
+
+# Entities will be imported from top to bottom based on this list.
+# The unsupported types stay listed so the order of the file's other types is unchanged.
 DEPENDENCY_ORDER = (
-    # First: the code entities below carry a venv id that must already be mapped.
+    # First: a venv installs custom libraries by name, so they must exist before it.
+    EntityType.CUSTOM_LIBRARY,
+    # Then: the code entities below carry a venv id that must already be mapped.
     EntityType.VENV,
     EntityType.LABEL,
     EntityType.AGENT_TAG,
@@ -46,14 +63,10 @@ DEPENDENCY_ORDER = (
     EntityType.EMBEDDING_MODEL_TAG,
     EntityType.LLM_MODEL,
     EntityType.LLM_CONFIG,
-    EntityType.SYSTEM_ONE_CONFIG,
+    EntityType.DECISION_CONFIG,
     EntityType.EMBEDDING_MODEL,
     EntityType.EMBEDDING_CONFIG,
     EntityType.SOURCE_COLLECTION,
-    EntityType.REALTIME_MODEL,
-    EntityType.REALTIME_CONFIG,
-    EntityType.REALTIME_TRANSCRIPTION_MODEL,
-    EntityType.REALTIME_TRANSCRIPTION_CONFIG,
     EntityType.OPENAI_REALTIME_CONFIG,
     EntityType.ELEVENLABS_REALTIME_CONFIG,
     EntityType.GEMINI_REALTIME_CONFIG,

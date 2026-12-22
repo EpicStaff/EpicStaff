@@ -1,4 +1,4 @@
-"""The development runtime file: what `epicstaff-plugin dev` runs a plugin's backend with.
+"""The development runtime file: what `epicstaff-store dev` runs a plugin's backend with.
 
 It is the runtime file the plugin node gets for the plugin's placement, built by the same
 `RuntimeFileBuilder`, except two fields: `service_accounts` holds development keys, for this

@@ -13,7 +13,7 @@ import {
     viewChild,
 } from '@angular/core';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { AppSvgIconComponent, RadioButtonComponent, SpinnerComponent } from '@shared/components';
+import { AppSvgIconComponent, dialogShellConfig, RadioButtonComponent, SpinnerComponent } from '@shared/components';
 import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 import { ExecutionTimeoutLimitsStorageService } from '@shared/services';
 import { filter, fromEvent } from 'rxjs';
@@ -310,10 +310,12 @@ export class FlowVersionPreviewComponent {
     }
 
     protected onShowWarnings(): void {
-        const dialogRef = this.dialog.open<number | undefined>(RestoreWarningsDialogComponent, {
-            width: '560px',
-            data: { warnings: this.warnings(), context: 'preview' } satisfies RestoreWarningsDialogData,
-        });
+        const dialogRef = this.dialog.open<number | undefined>(
+            RestoreWarningsDialogComponent,
+            dialogShellConfig({
+                data: { warnings: this.warnings(), context: 'preview' } satisfies RestoreWarningsDialogData,
+            })
+        );
 
         dialogRef.closed
             .pipe(

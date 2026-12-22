@@ -215,7 +215,7 @@ function answerListLoad(
 }
 
 function chooseBulkAction(fixture: ComponentFixture<ApiKeysTabComponent>, action: 'Revoke' | 'Delete'): void {
-    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[aria-label="Bulk actions"]')!.click();
+    (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!.click();
     fixture.detectChanges();
     const items = TestBed.inject(OverlayContainer)
         .getContainerElement()

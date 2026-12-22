@@ -9,14 +9,9 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { AppSvgIconComponent, HelpTooltipComponent, LlmModelSelectorComponent } from '@shared/components';
 import { EnterBlurDirective, HasPermissionDirective } from '@shared/directives';
-import { GetDefaultModelsResponse } from '@shared/models';
-import {
-    DefaultModelsStorageService,
-    FullLLMConfig,
-    FullLLMConfigService,
-    FullRealtimeConfigService,
-} from '@shared/services';
-import { Observable, of, Subject, throwError } from 'rxjs';
+import { ActionCode, GetDefaultModelsResponse, ResourceCode } from '@shared/models';
+import { DefaultModelsStorageService, FullLLMConfig, FullLLMConfigService } from '@shared/services';
+import { of } from 'rxjs';
 
 import { GuidedTourService } from '../../../../../../core/guided-tour';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
@@ -55,7 +50,6 @@ const AGENT: AgentDefinition = {
     max_iter: 20,
     max_rpm: 10,
     max_execution_time: 60,
-    prompt_caching_enabled: true,
     max_retry_limit: 2,
     default_temperature: 0.7,
     max_tool_calls: 15,
@@ -78,8 +72,6 @@ function defaultModels(agentDefault: number | null): GetDefaultModelsResponse {
         flow_assistant_llm_config: null,
         cdt_llm_config: null,
         embedding_config: null,
-        voice_llm_config: null,
-        transcription_llm_config: null,
     };
 }
 
@@ -90,11 +82,13 @@ function answerDefaultModels(agentDefault: number | null): void {
 /**
  * Renders the editor. `defaultsLoadedFirst` answers the organization's default models before the editor opens, as when
  * another page loaded them; without it the request stays open until a test answers it with `answerDefaultModels`.
+ * `existingAgents` seeds the sibling list the editor checks for duplicate names.
  */
 function render(
     agent: AgentDefinition | null,
     isCreating = false,
-    defaultsLoadedFirst?: { agentDefault: number | null }
+    defaultsLoadedFirst?: { agentDefault: number | null },
+    existingAgents: AgentDefinition[] = []
 ): {
     fixture: ComponentFixture<AgentDetailComponent>;
     saved: AgentSavePayload[];
@@ -108,11 +102,11 @@ function render(
                 provide: FullLLMConfigService,
                 useValue: { fullLLMConfigs: signal(CONFIGS), getFullLLMConfigs: () => of(CONFIGS) },
             },
-            { provide: FullRealtimeConfigService, useValue: {} },
             { provide: PermissionsService, useValue: { active: signal(null), can: () => true, canAny: () => true } },
             { provide: ToastService, useValue: {} },
             { provide: RealtimeAgentDefinitionsApiService, useValue: {} },
-            { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+            // Voice on, as these specs leave the voice settings alone either way.
+            { provide: ConfigService, useValue: { apiUrl: '/api/', isRealtimeEnabled: true } },
             // The editor reads GuidedTourService.activeTour() to suppress instruction side effects during the tour;
             // these specs never run a tour, so a signal(null) covers every read without pulling in the engine.
             { provide: GuidedTourService, useValue: { activeTour: signal(null) } },
@@ -139,6 +133,7 @@ function render(
     const fixture = TestBed.createComponent(AgentDetailComponent);
     fixture.componentRef.setInput('agent', agent);
     fixture.componentRef.setInput('isCreating', isCreating);
+    fixture.componentRef.setInput('existingAgents', existingAgents);
     fixture.detectChanges();
     const saved: AgentSavePayload[] = [];
     fixture.componentInstance.save.subscribe((payload) => saved.push(payload));
@@ -515,6 +510,96 @@ describe('AgentDetailComponent default agent model', () => {
     });
 });
 
+describe('AgentDetailComponent duplicate name', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    const SIBLING: AgentDefinition = { ...AGENT, id: 11, name: 'Alpha' };
+
+    function duplicateErrorText(fixture: ComponentFixture<AgentDetailComponent>): string | null {
+        const host = fixture.nativeElement as HTMLElement;
+        const errors = Array.from(host.querySelectorAll<HTMLElement>('.field__error'));
+        const match = errors.find((element) => element.textContent?.includes('This name is already used'));
+        return match?.textContent?.trim() ?? null;
+    }
+
+    it('flags a drafted name that case-insensitively matches an existing agent, blocks save and emits nothing', () => {
+        const { fixture, saved } = render(null, true, undefined, [SIBLING]);
+
+        typeName(fixture, 'alpha');
+
+        expect(duplicateErrorText(fixture)).toBe('This name is already used');
+        expect(fixture.componentInstance.canSave()).toBe(false);
+        expect(saved).toEqual([]);
+    });
+
+    it('does not count the edited agent against its own name', () => {
+        const self: AgentDefinition = { ...AGENT, id: SIBLING.id, name: 'Alpha' };
+        const { fixture } = render(self, false, undefined, [self]);
+
+        typeName(fixture, 'alpha');
+
+        expect(duplicateErrorText(fixture)).toBeNull();
+        expect(fixture.componentInstance.canSave()).toBe(true);
+    });
+
+    it('clears the error, allows save and emits one on blur for a unique drafted name', () => {
+        const { fixture, saved } = render(null, true, undefined, [SIBLING]);
+
+        typeName(fixture, 'Beta');
+
+        expect(duplicateErrorText(fixture)).toBeNull();
+        expect(fixture.componentInstance.canSave()).toBe(true);
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({ id: null, name: 'Beta' });
+    });
+
+    it('blocks save on the draft creation flow while the typed name is a duplicate', () => {
+        const { fixture } = render(null, true, undefined, [SIBLING]);
+
+        typeName(fixture, 'alpha');
+
+        expect(fixture.componentInstance.isCreating()).toBe(true);
+        expect(fixture.componentInstance.canSave()).toBe(false);
+    });
+
+    it('still autosaves an other-field edit on an existing agent with a duplicate name, carrying the saved name', () => {
+        const self: AgentDefinition = { ...AGENT, id: 3, name: 'Alpha', description: '' };
+        const beta: AgentDefinition = { ...AGENT, id: 11, name: 'Beta' };
+        const { fixture, saved } = render(self, false, undefined, [self, beta]);
+
+        typeName(fixture, 'beta');
+
+        // The duplicate name is still on the form, so the inline error shows and canSave stays true for existing agents.
+        expect(duplicateErrorText(fixture)).toBe('This name is already used');
+        expect(fixture.componentInstance.canSave()).toBe(true);
+        // The name blur alone changes nothing from the snapshot (the saved name is kept), so no emission from it.
+        expect(saved).toEqual([]);
+
+        const description = fixture.nativeElement.querySelector(
+            'textarea[aria-label="About this Agent"]'
+        ) as HTMLTextAreaElement;
+        description.value = 'edited description';
+        description.dispatchEvent(new Event('input'));
+        description.dispatchEvent(new Event('blur'));
+        fixture.detectChanges();
+
+        expect(saved).toHaveLength(1);
+        expect(saved[0]).toMatchObject({ id: self.id, name: 'Alpha', description: 'edited description' });
+    });
+
+    it('emits nothing on an existing agent when only the name is changed to a duplicate', () => {
+        const self: AgentDefinition = { ...AGENT, id: 3, name: 'Alpha' };
+        const beta: AgentDefinition = { ...AGENT, id: 11, name: 'Beta' };
+        const { fixture, saved } = render(self, false, undefined, [self, beta]);
+
+        typeName(fixture, 'beta');
+
+        expect(duplicateErrorText(fixture)).toBe('This name is already used');
+        expect(saved).toEqual([]);
+    });
+});
+
 /** Stands in for the LLM model selector, which loads every LLM configuration of the organization. */
 @Component({
     selector: 'app-llm-model-selector',
@@ -527,31 +612,14 @@ class LlmModelSelectorStubComponent implements ControlValueAccessor {
     readonly excludedConfigId = input<number | null>(null);
     readonly readonly = input(false);
 
-    private onChange: (configId: number | null) => void = () => {};
-
     writeValue(): void {}
 
-    registerOnChange(onChange: (configId: number | null) => void): void {
-        this.onChange = onChange;
-    }
+    registerOnChange(): void {}
 
     registerOnTouched(): void {}
-
-    /** What picking a config in the dropdown hands to the form. */
-    pick(configId: number | null): void {
-        this.onChange(configId);
-    }
 }
 
-describe('AgentDetailComponent prompt caching settings', () => {
-    /** Configs 1 and 2 run Claude, config 3 does not. */
-    const PROMPT_CACHE_CONFIGS = [
-        { id: 1, needs_prompt_cache_markers: true },
-        { id: 2, needs_prompt_cache_markers: true },
-        { id: 3, needs_prompt_cache_markers: false },
-        { id: 4, needs_prompt_cache_markers: false },
-    ] as FullLLMConfig[];
-
+describe('AgentDetailComponent additional settings', () => {
     const NO_VOICE: RealtimeAgentDefinition = {
         agent_definition: AGENT.id,
         openai_config: null,
@@ -564,7 +632,7 @@ describe('AgentDetailComponent prompt caching settings', () => {
         voice_recognition_prompt: null,
     };
 
-    /** What the user saved in the dialog: everything as stored, prompt caching switched off. */
+    /** What the user saved in the dialog: everything as stored. */
     const DIALOG_RESULT: AgentAdditionalSettingsResult = {
         openai_config: null,
         elevenlabs_config: null,
@@ -574,18 +642,30 @@ describe('AgentDetailComponent prompt caching settings', () => {
         max_rpm: AGENT.max_rpm,
         max_execution_time: AGENT.max_execution_time,
         max_retry_limit: AGENT.max_retry_limit,
-        prompt_caching_enabled: false,
         max_tool_calls: AGENT.max_tool_calls,
         tool_timeout: AGENT.tool_timeout,
         max_consecutive_failures: AGENT.max_consecutive_failures,
         schema_max_retries: AGENT.schema_max_retries,
     };
 
-    /** Shows the agent; the configs load only when Additional Settings asks for them, as with Basics collapsed. */
+    /**
+     * Shows the agent, its voice settings answered by `realtimeApi`. Voice is on unless `isRealtimeEnabled` says
+     * otherwise; `realtimeApi: 'http'` keeps the real voice API, so its requests reach `HttpTestingController`.
+     */
     function renderAgent(
         agent: AgentDefinition,
-        configs: Observable<FullLLMConfig[]> = of(PROMPT_CACHE_CONFIGS),
-        realtimeApi: Partial<RealtimeAgentDefinitionsApiService> = { getByAgentId: () => of(NO_VOICE) }
+        realtimeApi: Partial<RealtimeAgentDefinitionsApiService> | 'http' = { getByAgentId: () => of(NO_VOICE) },
+        {
+            isRealtimeEnabled = true,
+            dialogResult = DIALOG_RESULT,
+            can = (): boolean => true,
+            existingAgents = [],
+        }: {
+            isRealtimeEnabled?: boolean;
+            dialogResult?: AgentAdditionalSettingsResult;
+            can?: (resource: ResourceCode, action: ActionCode) => boolean;
+            existingAgents?: AgentDefinition[];
+        } = {}
     ): {
         fixture: ComponentFixture<AgentDetailComponent>;
         opened: AgentAdditionalSettingsData[];
@@ -596,20 +676,18 @@ describe('AgentDetailComponent prompt caching settings', () => {
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
-                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
-                {
-                    provide: FullLLMConfigService,
-                    useValue: { fullLLMConfigs: signal([]), getFullLLMConfigs: () => configs },
-                },
-                { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
-                { provide: ToastService, useValue: {} },
-                { provide: RealtimeAgentDefinitionsApiService, useValue: realtimeApi },
+                { provide: ConfigService, useValue: { apiUrl: '/api/', isRealtimeEnabled } },
+                { provide: PermissionsService, useValue: { can, canAny: () => true } },
+                { provide: ToastService, useValue: { error: () => {} } },
+                ...(realtimeApi === 'http'
+                    ? []
+                    : [{ provide: RealtimeAgentDefinitionsApiService, useValue: realtimeApi }]),
                 {
                     provide: Dialog,
                     useValue: {
                         open: (_component: unknown, config: { data: AgentAdditionalSettingsData }) => {
                             opened.push(config.data);
-                            return { closed: of(DIALOG_RESULT) };
+                            return { closed: of(dialogResult) };
                         },
                     },
                 },
@@ -629,6 +707,7 @@ describe('AgentDetailComponent prompt caching settings', () => {
         });
         const fixture = TestBed.createComponent(AgentDetailComponent);
         fixture.componentRef.setInput('agent', agent);
+        fixture.componentRef.setInput('existingAgents', existingAgents);
         fixture.detectChanges();
         const saved: AgentSavePayload[] = [];
         fixture.componentInstance.save.subscribe((payload) => saved.push(payload));
@@ -641,154 +720,92 @@ describe('AgentDetailComponent prompt caching settings', () => {
             .click();
     }
 
-    /** Answers the organization's defaults the editor requested when it opened; `'fails'` answers with an error. */
-    function answerAgentDefault(agentDefault: number | null | 'fails'): void {
-        if (agentDefault === 'fails') {
-            TestBed.inject(HttpTestingController)
-                .expectOne(DEFAULT_MODELS_URL)
-                .flush('boom', { status: 500, statusText: 'Server Error' });
-        } else {
-            answerDefaultModels(agentDefault);
-        }
-    }
-
-    /** Opens Additional Settings on an organization without a default agent model. */
-    function openSettings(
-        agent: AgentDefinition,
-        configs?: Observable<FullLLMConfig[]>
-    ): { opened: AgentAdditionalSettingsData[]; saved: AgentSavePayload[] } {
-        const { fixture, opened, saved } = renderAgent(agent, configs);
-        clickAdditionalSettings(fixture);
-        answerAgentDefault(null);
-        return { opened, saved };
-    }
-
-    /** Picks a config in the primary selector without saving the agent. */
-    function pickPrimary(fixture: ComponentFixture<AgentDetailComponent>, configId: number): void {
-        fixture.debugElement
-            .queryAll(By.directive(LlmModelSelectorStubComponent))
-            [PRIMARY].componentInstance.pick(configId);
-        fixture.detectChanges();
-    }
-
-    // `onDefault`: the agent follows the organization's default agent model (`agentDefault`) instead of its own.
-    it.each([
-        { case: 'a Claude primary', llm_config: 1, fallback_llm_config: 3, picked: null, available: true },
-        { case: 'a Claude fallback only', llm_config: 3, fallback_llm_config: 2, picked: null, available: true },
-        { case: 'no Claude config', llm_config: 3, fallback_llm_config: 4, picked: null, available: false },
-        { case: 'no config picked', llm_config: null, fallback_llm_config: null, picked: null, available: false },
-        { case: 'an unsaved Claude primary', llm_config: 3, fallback_llm_config: 3, picked: 1, available: true },
-        { case: 'an unsaved other primary', llm_config: 1, fallback_llm_config: 3, picked: 4, available: false },
-        { case: 'a Claude default', onDefault: true, agentDefault: 1, fallback_llm_config: 3, available: true },
-        {
-            case: 'an other default, no fallback',
-            onDefault: true,
-            agentDefault: 3,
-            fallback_llm_config: null,
-            available: false,
-        },
-        {
-            case: 'no default, a Claude fallback',
-            onDefault: true,
-            agentDefault: null,
-            fallback_llm_config: 2,
-            available: true,
-        },
-        {
-            case: 'no default, an other fallback',
-            onDefault: true,
-            agentDefault: null,
-            fallback_llm_config: 3,
-            available: false,
-        },
-        {
-            case: 'unknown default, a Claude fallback',
-            onDefault: true,
-            agentDefault: 'fails',
-            fallback_llm_config: 2,
-            available: true,
-        },
-    ] as {
-        case: string;
-        llm_config?: number | null;
-        fallback_llm_config: number | null;
-        picked?: number | null;
-        onDefault?: boolean;
-        agentDefault?: number | null | 'fails';
-        available: boolean;
-    }[])(
-        'offers prompt caching for $case: $available',
-        ({
-            llm_config = null,
-            fallback_llm_config,
-            picked = null,
-            onDefault = false,
-            agentDefault = null,
-            available,
-        }) => {
-            const { fixture, opened } = renderAgent({
-                ...AGENT,
-                llm_config,
-                use_default_llm_config: onDefault,
-                fallback_llm_config,
-            });
-
-            if (picked !== null) {
-                pickPrimary(fixture, picked);
-            }
-            clickAdditionalSettings(fixture);
-            answerAgentDefault(agentDefault);
-
-            expect(opened).toHaveLength(1);
-            expect(opened[0].promptCachingAvailable).toBe(available);
-        }
-    );
-
-    it('hands the stored setting to the dialog and saves what the dialog returns', () => {
-        const { opened, saved } = openSettings({ ...AGENT, prompt_caching_enabled: true });
-
-        expect(opened[0].prompt_caching_enabled).toBe(true);
-        expect(saved).toHaveLength(1);
-        expect(saved[0].prompt_caching_enabled).toBe(false);
-    });
-
     it('saves the agent without touching voice settings when the agent has none and no provider is picked', () => {
         const partialUpdate = vi.fn();
         const create = vi.fn();
-        const { fixture, saved } = renderAgent(AGENT, of(PROMPT_CACHE_CONFIGS), {
+        const { fixture, saved } = renderAgent(AGENT, {
             getByAgentId: () => of(null),
             partialUpdate,
             create,
         });
 
         clickAdditionalSettings(fixture);
-        answerAgentDefault(null);
 
         expect(partialUpdate).not.toHaveBeenCalled();
         expect(create).not.toHaveBeenCalled();
         expect(saved).toHaveLength(1);
     });
 
-    it('still opens the settings, without prompt caching, when the configs fail to load', () => {
-        const { opened } = openSettings(
-            AGENT,
-            throwError(() => new Error('configs unavailable'))
-        );
+    it('keeps the previously-saved name when the Additional Settings dialog saves on a duplicate typed name', () => {
+        const self: AgentDefinition = { ...AGENT, id: 3, name: 'Alpha' };
+        const beta: AgentDefinition = { ...AGENT, id: 11, name: 'Beta' };
+        const { fixture, saved } = renderAgent(self, undefined, { existingAgents: [self, beta] });
 
-        expect(opened).toHaveLength(1);
-        expect(opened[0].promptCachingAvailable).toBe(false);
+        // Set a duplicate name on the form without blurring the Name input — the dialog save path (`emitAgentSave()`)
+        // is the one under test, not the name-blur autosave.
+        fixture.componentInstance.form.controls.name.setValue('beta');
+        fixture.detectChanges();
+
+        clickAdditionalSettings(fixture);
+
+        expect(saved).toHaveLength(1);
+        expect(saved[0].name).toBe('Alpha');
     });
 
-    it('waits for the configs before opening the settings', () => {
-        const configs = new Subject<FullLLMConfig[]>();
-        const { opened } = openSettings({ ...AGENT, llm_config: 1, fallback_llm_config: 3 }, configs);
+    describe('voice settings and REALTIME_ENABLED', () => {
+        const VOICE_API = '/api/realtime-agent-definitions/';
 
-        expect(opened).toEqual([]);
+        function voiceRequests(): string[] {
+            return TestBed.inject(HttpTestingController)
+                .match((request) => request.url.startsWith(VOICE_API))
+                .map((request) => `${request.request.method} ${request.request.url}`);
+        }
 
-        configs.next(PROMPT_CACHE_CONFIGS);
-        configs.complete();
+        it('reads and writes the agent voice settings with voice on', () => {
+            const { fixture, saved } = renderAgent(AGENT, 'http', {
+                dialogResult: { ...DIALOG_RESULT, openai_config: 7 },
+            });
 
-        expect(opened).toHaveLength(1);
-        expect(opened[0].promptCachingAvailable).toBe(true);
+            clickAdditionalSettings(fixture);
+            const controller = TestBed.inject(HttpTestingController);
+            controller.expectOne(`${VOICE_API}${AGENT.id}/`).flush(null, { status: 404, statusText: 'Not Found' });
+            const create = controller.expectOne({ method: 'POST', url: VOICE_API });
+            expect(create.request.body).toMatchObject({ agent_definition: AGENT.id, openai_config: 7 });
+            create.flush({ ...NO_VOICE, openai_config: 7 });
+
+            expect(saved).toHaveLength(1);
+        });
+
+        it('neither reads nor writes the agent voice settings with voice off, and still saves the agent', () => {
+            const { fixture, opened, saved } = renderAgent(AGENT, 'http', {
+                isRealtimeEnabled: false,
+                dialogResult: { ...DIALOG_RESULT, openai_config: 7 },
+            });
+
+            clickAdditionalSettings(fixture);
+
+            expect(voiceRequests()).toEqual([]);
+            expect(opened).toHaveLength(1);
+            expect(saved).toHaveLength(1);
+            expect(saved[0]).toMatchObject({ id: AGENT.id });
+        });
+
+        it.each([
+            { isRealtimeEnabled: true, shown: false },
+            { isRealtimeEnabled: false, shown: true },
+        ])(
+            'shows Additional Settings without Voice read: $shown, when voice on is $isRealtimeEnabled',
+            ({ isRealtimeEnabled, shown }) => {
+                const { fixture } = renderAgent(AGENT, undefined, {
+                    isRealtimeEnabled,
+                    can: (resource) => resource !== ResourceCode.Voice,
+                });
+
+                const button = (fixture.nativeElement as HTMLElement).querySelector(
+                    '[aria-label="Additional Settings"]'
+                );
+                expect(button !== null).toBe(shown);
+            }
+        );
     });
 });

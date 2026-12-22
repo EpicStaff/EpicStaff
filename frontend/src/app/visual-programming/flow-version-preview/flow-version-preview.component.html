@@ -4,9 +4,9 @@
         [isOverlay]="false"
     ></app-spinner>
 } @else if (hasFailed()) {
-    <div class="preview-state preview-state--error">
+    <div class="preview-state preview-state--warning">
         <app-svg-icon
-            icon="alert-triangle"
+            icon="alert-circle"
             size="1.25rem"
         ></app-svg-icon>
         @if (hasDiffFailed()) {
@@ -34,7 +34,6 @@
             aria-label="Version view"
         >
             <app-radio-button
-                size="small"
                 [options]="viewOptions"
                 [value]="showChanges()"
                 (valueChange)="onShowChangesChange(!!$event)"
@@ -47,7 +46,7 @@
                 (click)="onShowWarnings()"
             >
                 <app-svg-icon
-                    icon="alert-triangle"
+                    icon="alert-circle"
                     size="1rem"
                 ></app-svg-icon>
                 {{ warnings().length }} {{ warnings().length === 1 ? 'warning' : 'warnings' }}

@@ -14,7 +14,6 @@ from tables.models.knowledge_models import (
     NaiveRagChunk,
     NaiveRagDocumentConfig,
     NaiveRagPreviewChunk,
-    NaiveRagSearchConfig,
 )
 from tables.serializers.knowledge_serializers import BaseRagTypeSerializer
 from tables.validators.finite_number_validator import validate_finite_number
@@ -46,7 +45,7 @@ class NaiveRagSerializer(serializers.ModelSerializer):
             "error_message",
             "created_at",
             "updated_at",
-            "indexed_at",
+            "processed_at",
         ]
         read_only_fields = fields
 
@@ -86,7 +85,6 @@ class DocumentConfigSerializer(serializers.ModelSerializer):
             "status",
             "outdated_reasons",
             "error_message",
-            "failed_at",
             "total_chunks",
             "total_embeddings",
             "created_at",
@@ -118,7 +116,6 @@ class DocumentConfigWithErrorsSerializer(serializers.ModelSerializer):
             "status",
             "outdated_reasons",
             "error_message",
-            "failed_at",
             "total_chunks",
             "total_embeddings",
             "created_at",
@@ -136,7 +133,6 @@ class DocumentConfigWithErrorsSerializer(serializers.ModelSerializer):
             "status",
             "outdated_reasons",
             "error_message",
-            "failed_at",
             "total_chunks",
             "total_embeddings",
             "created_at",
@@ -220,7 +216,7 @@ class NaiveRagDetailSerializer(serializers.ModelSerializer):
             "error_message",
             "created_at",
             "updated_at",
-            "indexed_at",
+            "processed_at",
         ]
         read_only_fields = fields
 
@@ -393,21 +389,9 @@ class NaiveRagLightSerializer(serializers.ModelSerializer):
             "rag_status",
             "collection_id",
             "created_at",
-            "indexed_at",
+            "processed_at",
         ]
         read_only_fields = fields
-
-
-class AssignRagSerializer(serializers.Serializer):
-    """Input serializer for assign-rag action."""
-
-    naive_rag_id = serializers.IntegerField(required=True)
-
-
-class NaiveRagSearchConfigSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = NaiveRagSearchConfig
-        fields = ["search_limit", "similarity_threshold", "is_suggested"]
 
 
 class NaiveSearchConfigInputSerializer(serializers.Serializer):

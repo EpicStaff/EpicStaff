@@ -15,11 +15,16 @@ THINKING_PARAMETER = "thinking"
 
 
 class ModelKind(StrEnum):
-    """What a model is used for. LiteLLM calls `LLM` mode "chat"; only the adapter knows."""
+    """What a model is used for. LiteLLM calls `LLM` mode "chat"; only the adapter knows.
+
+    A `DECISION` model answers typed questions about a state instead of chatting (System
+    One). A chat model that also does is in the catalog under both kinds.
+    """
 
     LLM = "llm"
     EMBEDDING = "embedding"
     TRANSCRIPTION = "transcription"
+    DECISION = "decision"
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +64,7 @@ class ConnectionFieldSpec:
     `endpoint` field decides where the config's requests, and the secrets they carry,
     go: a host, a region or deployment that picks one, or a project or compartment that
     picks whose account is called. Changing it on a config that carries a secret needs
-    secrets:USE.
+    secrets:USE. `required` applies to every kind, `required_for` to the kinds it names.
     """
 
     name: str
@@ -70,6 +75,10 @@ class ConnectionFieldSpec:
     secret: bool
     endpoint: bool
     litellm_argument: str
+    required_for: tuple[ModelKind, ...] = ()
+
+    def is_required(self, kind: ModelKind) -> bool:
+        return self.required or kind in self.required_for
 
 
 # What the config form calls the main secret of a provider whose registry entry names none.
@@ -88,7 +97,8 @@ class ProviderSpec:
     `aliases` are other names a database `Provider` row stores this provider under
     (e.g. `google_ai` for `gemini`). `main_secret_argument` is the LiteLLM argument the
     config's API-key secret is sent as; `main_secret_label` and `main_secret_help_text`
-    are what the config form calls that secret.
+    are what the config form calls that secret. `main_secret_required_for` are the kinds
+    that cannot run without it.
     """
 
     name: str
@@ -102,6 +112,14 @@ class ProviderSpec:
     main_secret_argument: str = "api_key"
     main_secret_label: str = DEFAULT_MAIN_SECRET_LABEL
     main_secret_help_text: str = DEFAULT_MAIN_SECRET_HELP_TEXT
+    main_secret_required_for: tuple[ModelKind, ...] = ()
+
+    def takes_custom_models(self, kind: ModelKind) -> bool:
+        """Return whether a `kind` config may name a model the catalog does not know.
+
+        Never for `DECISION`: an unknown decision model cannot run.
+        """
+        return self.custom_models and kind is not ModelKind.DECISION
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,11 +127,12 @@ class DefaultThinkingSpec:
     """How a model that thinks when no `thinking` setting is sent behaves.
 
     `default_effort` is the effort it then thinks at. `thinking_type_to_turn_off` is the
-    `thinking.type` that turns thinking off, because LiteLLM sends nothing for a stored
-    `reasoning_effort` "none" and the model would think anyway; None means thinking
-    cannot be turned off, so "none" is not offered. `provider_accepts_thinking` is False
-    where LiteLLM does not list `thinking` for the model's provider: "none" is then sent
-    as stored, since LiteLLM would drop `thinking` or refuse the call.
+    `thinking.type` a run sends for a stored `reasoning_effort` "none": the model thinks
+    unless told not to, and LiteLLM releases differ in what they send for "none". None
+    means thinking cannot be turned off, so "none" is not offered.
+    `provider_accepts_thinking` is False where LiteLLM does not list `thinking` for the
+    model's provider: "none" is then sent as stored, since LiteLLM would drop `thinking`
+    or refuse the call.
     """
 
     default_effort: str

@@ -83,9 +83,6 @@ MANAGER_GRANTS = ServiceRoleGrants(
         # Rows the retention job deletes with their session (SESSION_CHILD_TABLES in
         # src/shared/retention.py).
         TableGrant("tables_graphsessionmessage", (SELECT, DELETE)),
-        TableGrant("tables_usersessionmessage", (SELECT, DELETE)),
-        TableGrant("tables_agentsessionmessage", (SELECT, DELETE)),
-        TableGrant("tables_tasksessionmessage", (SELECT, DELETE)),
         TableGrant("tables_sessionwarningmessage", (SELECT, DELETE)),
         TableGrant("tables_sessionprincipal", (SELECT, DELETE)),
         TableGrant("tables_sessioncallback", (SELECT, DELETE)),

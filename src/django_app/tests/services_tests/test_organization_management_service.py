@@ -247,7 +247,7 @@ def test_org_delete_sweeps_conversation_recordings_and_purges_their_files(
 
     from django.core.files.uploadedfile import SimpleUploadedFile
 
-    from tables.models.realtime_models import (
+    from realtime.models import (
         ConversationRecording,
         OpenAIRealtimeConfig,
         RealtimeAgentChat,
@@ -416,7 +416,7 @@ def test_a_recording_that_cannot_be_deleted_refuses_the_delete(
     from django.core.files.uploadedfile import SimpleUploadedFile
 
     from tables.exceptions import OrganizationStoragePurgeError
-    from tables.models.realtime_models import (
+    from realtime.models import (
         ConversationRecording,
         OpenAIRealtimeConfig,
         RealtimeAgentChat,
@@ -529,30 +529,6 @@ def test_storage_purge_does_not_short_circuit_on_a_folder_marker(
 
 
 @pytest.mark.django_db
-def test_org_delete_clears_the_platform_default_config_cache(
-    actor, populated_org, _surviving_org, django_capture_on_commit_callbacks
-):
-    """Platform defaults pointing at the org's configs are nulled, and the process cache stops serving the dead row."""
-    from tables.models.crew_models import DefaultAgentConfig
-    from ai_models.models import LLMConfig
-
-    config = LLMConfig.objects.create(custom_name="doomed-llm", org=populated_org)
-    defaults = DefaultAgentConfig.load()
-    defaults.llm_config = config
-    defaults.save()
-    assert DefaultAgentConfig.load().llm_config_id == config.pk
-
-    with django_capture_on_commit_callbacks(execute=True):
-        OrganizationManagementService().delete_organization(
-            actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
-        )
-
-    assert not LLMConfig.objects.filter(pk=config.pk).exists()
-    assert DefaultAgentConfig.objects.get(pk=1).llm_config_id is None
-    assert DefaultAgentConfig.load().llm_config_id is None
-
-
-@pytest.mark.django_db
 def test_org_delete_cascades_the_orgs_default_models_row(
     actor, populated_org, _surviving_org, django_capture_on_commit_callbacks
 ):
@@ -575,3 +551,27 @@ def test_org_delete_cascades_the_orgs_default_models_row(
 
     assert not DefaultModels.objects.filter(pk=doomed_defaults.pk).exists()
     assert DefaultModels.objects.get(org=_surviving_org).agent_llm_config_id == surviving_config.pk
+
+
+@pytest.mark.django_db
+def test_org_delete_removes_its_spend_limits_from_redis(
+    actor, populated_org, _surviving_org, django_capture_on_commit_callbacks
+):
+    """A deleted org's limits copy in Redis goes too; another org's stays."""
+    from unittest.mock import patch
+
+    import fakeredis
+
+    from tables.services.redis_service import RedisService
+
+    redis = fakeredis.FakeRedis(server=fakeredis.FakeServer())
+    redis.hset(f"org:{populated_org.pk}:spend:limits", mapping={"day": "50.00"})
+    redis.hset(f"org:{_surviving_org.pk}:spend:limits", mapping={"day": "10.00"})
+
+    with patch.object(RedisService(), "_redis_client", redis), django_capture_on_commit_callbacks(execute=True):
+        OrganizationManagementService().delete_organization(
+            actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
+        )
+
+    assert not redis.exists(f"org:{populated_org.pk}:spend:limits")
+    assert redis.exists(f"org:{_surviving_org.pk}:spend:limits")

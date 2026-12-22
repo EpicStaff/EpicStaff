@@ -123,6 +123,7 @@ async def test_on_tool_call_publishes_live_envelope():
         "completion_tokens": 0,
         "total_tokens": 0,
         "cached_prompt_tokens": 0,
+        "cache_write_prompt_tokens": 0,
         "total_cost_usd": 0.0,
     }
     assert payload["task"] is None
@@ -470,6 +471,7 @@ async def test_on_chunk_without_usage_leaves_totals_zero():
         "completion_tokens": 0,
         "total_tokens": 0,
         "cached_prompt_tokens": 0,
+        "cache_write_prompt_tokens": 0,
         "total_cost_usd": 0.0,
     }
 
@@ -487,6 +489,7 @@ async def test_token_usage_on_tool_call_is_delta_since_last_live_event():
         "completion_tokens": 5,
         "total_tokens": 15,
         "cached_prompt_tokens": 0,
+        "cache_write_prompt_tokens": 0,
         "total_cost_usd": 0.0,
     }
 
@@ -501,6 +504,7 @@ async def test_token_usage_on_tool_call_is_delta_since_last_live_event():
         "completion_tokens": 8,
         "total_tokens": 28,
         "cached_prompt_tokens": 0,
+        "cache_write_prompt_tokens": 0,
         "total_cost_usd": 0.0,
     }
 
@@ -526,6 +530,7 @@ async def test_token_usage_on_tool_call_includes_cached_prompt_tokens_delta():
         "completion_tokens": 5,
         "total_tokens": 15,
         "cached_prompt_tokens": 4,
+        "cache_write_prompt_tokens": 0,
         "total_cost_usd": 0.0,
     }
 
@@ -550,6 +555,7 @@ async def test_token_usage_on_tool_call_includes_cached_prompt_tokens_delta():
         "completion_tokens": 8,
         "total_tokens": 28,
         "cached_prompt_tokens": 6,
+        "cache_write_prompt_tokens": 0,
         "total_cost_usd": 0.0,
     }
 
@@ -570,6 +576,7 @@ async def test_token_usage_on_tool_result_immediately_after_tool_call_is_zero():
         "completion_tokens": 5,
         "total_tokens": 15,
         "cached_prompt_tokens": 0,
+        "cache_write_prompt_tokens": 0,
         "total_cost_usd": 0.0,
     }
 
@@ -579,6 +586,7 @@ async def test_token_usage_on_tool_result_immediately_after_tool_call_is_zero():
         "completion_tokens": 0,
         "total_tokens": 0,
         "cached_prompt_tokens": 0,
+        "cache_write_prompt_tokens": 0,
         "total_cost_usd": 0.0,
     }
 
@@ -626,6 +634,7 @@ async def test_token_usage_delta_excludes_tokens_lost_to_failed_publish():
         "completion_tokens": 8,
         "total_tokens": 28,
         "cached_prompt_tokens": 0,
+        "cache_write_prompt_tokens": 0,
         "total_cost_usd": 0.0,
     }
 
@@ -704,6 +713,7 @@ async def test_on_task_finish_publishes_full_payload_shape():
             "completion_tokens": 5,
             "total_tokens": 15,
             "cached_prompt_tokens": 0,
+            "cache_write_prompt_tokens": 0,
             "total_cost_usd": 0.0,
         },
         "iterations": 2,
@@ -781,6 +791,7 @@ async def test_on_task_finish_consumes_token_delta_at_task_boundary():
         "completion_tokens": 2,
         "total_tokens": 5,
         "cached_prompt_tokens": 0,
+        "cache_write_prompt_tokens": 0,
         "total_cost_usd": 0.0,
     }
 
@@ -1053,6 +1064,7 @@ async def test_suppressed_knowledge_tool_step_does_not_consume_usage_delta():
         "completion_tokens": 13,
         "total_tokens": 43,
         "cached_prompt_tokens": 0,
+        "cache_write_prompt_tokens": 0,
         "total_cost_usd": 0.0,
     }
 

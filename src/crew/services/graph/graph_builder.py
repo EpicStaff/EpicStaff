@@ -59,6 +59,7 @@ class SessionGraphBuilder:
         key_value_client: KeyValueClient | None = None,
         subflow_dispatch_client: SubflowDispatchClient | None = None,
         resumed_checkpointer: InMemorySaver | None = None,
+        token_budget: int | None = None,
     ):
         """
         Initializes the SessionGraphBuilder with the required services and session details.
@@ -77,6 +78,8 @@ class SessionGraphBuilder:
                 uses to start its child flow as a separate session instead of waiting for it.
             resumed_checkpointer (InMemorySaver | None): A resumed session's checkpoint, loaded
                 by the caller with `load_checkpoint`. Required when the session data has `resume`.
+            token_budget (int | None): The session's resolved token budget, checked before every
+                LLM call crew makes itself (Classification Decision Table prompts). None means no budget.
         """
 
         self.session_id = session_id
@@ -88,6 +91,7 @@ class SessionGraphBuilder:
         self.subflow_dispatch_client = subflow_dispatch_client
         self.resumed_checkpointer = resumed_checkpointer
         self.secrets_cryptographer = secrets_cryptographer
+        self.token_budget = token_budget
         self.remembered_outputs_store = RememberedOutputsStore(redis_service=redis_service)
 
         self._graph_builder = StateGraph(State)
@@ -110,6 +114,7 @@ class SessionGraphBuilder:
         self,
         decision_table_node_data: DecisionTableNodeData,
         storage_credentials: StorageCredentials | None = None,
+        org_id: int | None = None,
     ) -> str:
         """
         Adds a decision table node to the graph builder.
@@ -127,6 +132,7 @@ class SessionGraphBuilder:
             run_code_execution_service=self.python_code_executor_service,
             storage_credentials=storage_credentials,
             redis_service=self.redis_service,
+            org_id=org_id,
         )
         subgraph: CompiledStateGraph = builder.build()
 
@@ -144,6 +150,7 @@ class SessionGraphBuilder:
         storage_credentials: StorageCredentials | None = None,
         storage_credentials_by_grant: dict[str, StorageCredentials] | None = None,
         graph_id: int | None = None,
+        org_id: int | None = None,
     ) -> str:
         subgraph_builder = StateGraph(State)
         builder = ClassificationDecisionTableNodeSubgraph(
@@ -156,6 +163,8 @@ class SessionGraphBuilder:
             storage_credentials=storage_credentials,
             storage_credentials_by_grant=storage_credentials_by_grant or {},
             graph_id=graph_id,
+            org_id=org_id,
+            token_budget=self.token_budget,
         )
         subgraph: CompiledStateGraph = builder.build()
 
@@ -344,6 +353,7 @@ class SessionGraphBuilder:
                 embedder_main_secret_argument=knowledge_node_data.embedder_main_secret_argument,
                 llm_main_secret_argument=knowledge_node_data.llm_main_secret_argument,
                 continue_on_search_error=knowledge_node_data.continue_on_search_error,
+                org_id=session_data.org_id,
             )
             self.add_node(knowledge_node)
 
@@ -397,6 +407,7 @@ class SessionGraphBuilder:
             self.add_decision_table_node(
                 decision_table_node_data=decision_table_node_data,
                 storage_credentials=session_data.storage_credentials,
+                org_id=session_data.org_id,
             )
         for ct_node_data in schema.classification_decision_table_node_list:
             self.add_classification_decision_table_node(
@@ -404,6 +415,7 @@ class SessionGraphBuilder:
                 storage_credentials=session_data.storage_credentials,
                 storage_credentials_by_grant=session_data.storage_credentials_by_grant,
                 graph_id=schema.graph_id,
+                org_id=session_data.org_id,
             )
 
         pending_resume = PendingResume(pending=session_data.resume is not None)

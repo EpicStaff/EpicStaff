@@ -36,8 +36,15 @@
         border-bottom-color: var(--text);
     }
 
+    // A Tabler glyph leaves a margin inside its em box, unlike the sprite icons that fill theirs: a larger glyph,
+    // centred in the sprite icons' 18px box, draws at their size without making the tab taller.
     &__icon-font {
-        font-size: 1.125rem;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
+        font-size: 1.375rem;
         line-height: 1;
         color: inherit;
     }

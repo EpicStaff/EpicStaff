@@ -27,7 +27,6 @@
     font-weight: 500;
     color: var(--color-text-secondary);
     text-transform: uppercase;
-    letter-spacing: 0.04em;
 }
 
 .close-btn {
@@ -38,8 +37,10 @@
     border: none;
     cursor: pointer;
     color: var(--color-text-secondary);
-    border-radius: 4px;
-    padding: 0.2rem;
+    border-radius: var(--radius-sm);
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
+    padding: 0;
     transition:
         color 0.15s ease,
         background-color 0.15s ease;
@@ -71,7 +72,8 @@
 
 .form-select {
     width: 100%;
-    padding: 4px 8px;
+    height: var(--control-height-sm);
+    padding: 0 8px;
     border: 1px solid var(--ep-color-border);
     border-radius: var(--ep-radius-sm);
     background-color: var(--ep-color-surface);
@@ -116,7 +118,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 6px 12px;
     border-radius: var(--ep-button-radius);
     font-size: var(--text-body-small-large-size);

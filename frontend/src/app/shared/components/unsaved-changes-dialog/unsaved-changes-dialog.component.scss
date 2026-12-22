@@ -1,223 +1,23 @@
-.dialog-container {
-    background: var(--color-modals-background);
-    border-radius: 8px;
-    border: 1px solid var(--color-divider-regular);
-    width: 485px;
-    max-width: 100%;
-    color: var(--color-text-primary);
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    gap: 0;
-}
-
-.dialog-container.neutral {
-    background: var(--color-ks-background);
-
-    .button {
-        height: 44px;
-        padding: 0 20px;
-    }
-}
-
-.dialog-divider {
-    height: 1px;
-    background: var(--color-divider-regular);
-    flex-shrink: 0;
-}
-
-.dialog-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 20px 24px;
-}
-
-.close-button {
-    margin-right: -8px;
-}
-
-.dialog-title {
-    font-size: var(--text-h4-size);
-    font-weight: var(--text-h4-weight);
-    margin: 0;
-    color: var(--color-text-primary);
-}
-
 .dialog-message {
-    font-size: 0.875rem;
-    color: var(--color-text-secondary);
     margin: 0;
-    padding: 20px 24px;
+    color: var(--color-text-secondary);
+    font-size: var(--text-body-size);
     line-height: 1.5;
-    word-wrap: break-word;
     overflow-wrap: break-word;
-    max-width: 100%;
 
     ::ng-deep strong {
         color: var(--color-text-primary);
         font-weight: 500;
-        word-wrap: break-word;
-        overflow-wrap: break-word;
-        max-width: 100%;
     }
 }
 
-.dialog-actions {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    padding: 16px 24px;
+// The colour of the title icon the shell shows for each type, as in the confirmation dialog.
+.dialog-container.danger {
+    --dialog-shell-icon-color: var(--color-error);
 }
-
-.dialog-actions .right-buttons {
-    display: flex;
-    gap: 8px;
+.dialog-container.warning {
+    --dialog-shell-icon-color: var(--color-ks-status-warning);
 }
-
-.button {
-    height: 40px;
-    padding: 0 24px;
-    border-radius: 8px;
-    font-size: var(--text-body-medium-size);
-    font-weight: var(--text-body-medium-weight);
-    cursor: pointer;
-    transition: all 0.2s ease;
-    border: none;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-
-    &:disabled {
-        cursor: not-allowed;
-        opacity: 0.7;
-    }
-
-    &.cancel-button {
-        background: transparent;
-        color: var(--accent-color);
-        border: 1px solid var(--accent-color);
-
-        &:is(:hover, :focus-visible):not(:disabled) {
-            background: var(--color-secondary-btn-background-hover);
-        }
-    }
-
-    &.dont-save-button {
-        background: transparent;
-        color: var(--color-error);
-        border: 1px solid var(--color-error);
-        padding: 0 16px;
-
-        &:is(:hover, :focus-visible):not(:disabled) {
-            background: var(--red-alpha-8-flat);
-        }
-
-        &.neutral {
-            color: var(--accent-color);
-            border-color: var(--accent-color);
-
-            &:hover:not(:disabled) {
-                background: var(--color-secondary-btn-background-hover);
-            }
-        }
-    }
-
-    &.save-button {
-        background: var(--accent-color);
-        color: var(--white);
-
-        &:is(:hover, :focus-visible):not(:disabled) {
-            background: var(--accent-color-hover);
-        }
-
-        &:active:not(:disabled) {
-            background: var(--accent-color-active);
-        }
-
-        &.danger {
-            background: var(--scarlet-500);
-            &:is(:hover, :focus-visible):not(:disabled) {
-                background: var(--scarlet-700);
-            }
-        }
-
-        &.warning {
-            background: var(--accent-color);
-            &:is(:hover, :focus-visible):not(:disabled) {
-                background: var(--accent-color-hover);
-            }
-            &:active:not(:disabled) {
-                background: var(--accent-color-active);
-            }
-        }
-    }
-}
-
-.loading-content {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-/* Small animation for dialog opening */
-:host {
-    animation: dialog-fade-in 0.2s ease-out;
-}
-
-@keyframes dialog-fade-in {
-    from {
-        opacity: 0;
-        transform: translateY(-20px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-.dialog-title-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 4px;
-}
-
-.dialog-icon {
-    display: flex;
-    align-items: center;
-    color: var(--accent-color);
-}
-
-.dialog-container.danger .dialog-icon {
-    color: var(--color-error);
-}
-.dialog-container.warning .dialog-icon {
-    color: var(--color-ks-status-warning);
-}
-.dialog-container.info .dialog-icon {
-    color: var(--accent-color);
-}
-
-.button.save-button.info {
-    background: var(--accent-color);
-    color: var(--white);
-}
-.button.save-button.info:hover:not(:disabled) {
-    background: var(--accent-color-hover);
-}
-.button.save-button.danger {
-    background: var(--scarlet-500);
-    color: var(--white);
-}
-.button.save-button.danger:hover:not(:disabled) {
-    background: var(--scarlet-700);
-}
-.button.save-button.warning {
-    background: var(--accent-color);
-    color: var(--white);
-}
-.button.save-button.warning:hover:not(:disabled) {
-    background: var(--accent-color-hover);
+.dialog-container.info {
+    --dialog-shell-icon-color: var(--accent-color);
 }

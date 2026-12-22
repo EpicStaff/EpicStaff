@@ -25,8 +25,12 @@ interface KindCount {
     total: number;
 }
 
-const KIND_LABELS: Record<ModelPolicyKind, string> = { llm: 'LLM', embedding: 'Embedding' };
-const KINDS: ModelPolicyKind[] = ['llm', 'embedding'];
+const KIND_LABELS: Record<ModelPolicyKind, string> = {
+    llm: 'LLM',
+    embedding: 'Embedding',
+    decision: 'Decision models',
+};
+const KINDS: ModelPolicyKind[] = ['llm', 'embedding', 'decision'];
 
 /**
  * The organization's allowed models in Edit Organization: how many models are enabled per kind, and the custom-models

@@ -4,11 +4,42 @@ from django.conf import settings
 from django.db import models
 from django.db.models import BooleanField, Count, Exists, ExpressionWrapper, OuterRef, Prefetch, Q
 from epicstaff_plugin.contracts.manifest import PluginManifest
+from epicstaff_plugin.contracts.market import BUILD_ORIGINS, CHANNELS, SOURCE_VISIBILITIES
 
 from plugins.models.enums import GrantState, PluginState, ReviewState, SignatureStatus, Trust
 
 # Large columns a plugin list never shows.
 PACKAGE_DETAIL_FIELDS = ("icon_bytes", "manifest")
+# Large columns of a market source that a plugin's source line never shows.
+MARKET_SOURCE_DETAIL_FIELDS = ("market_document", "skipped_entries", "revocations")
+# The longest market base URL (`MarketUrl`), kept with a package and a plugin.
+MAX_MARKET_SOURCE_URL_LENGTH = 2048
+SOURCE_VISIBILITY_CHOICES = [(visibility, visibility) for visibility in SOURCE_VISIBILITIES]
+BUILD_ORIGIN_CHOICES = [(origin, origin) for origin in BUILD_ORIGINS]
+CHANNEL_CHOICES = [(channel, channel) for channel in CHANNELS]
+# The longest declared repository URL the market protocol accepts (`HttpsUrl`).
+MAX_DECLARED_REPOSITORY_LENGTH = 2048
+
+
+def market_source_url_with_source() -> Q:
+    """The rule of a market binding: a row pointing at a source keeps its URL too."""
+    return Q(market_source__isnull=True) | Q(market_source_url__isnull=False)
+
+
+def declared_source_only_from_the_developer() -> Q:
+    """The market protocol's rule for a package's declared source: its repository and commit
+    come together, and only with a package the developer built."""
+    # `isnull=False` is not redundant: SQL compares NULL = 'developer' as unknown, and a CHECK
+    # passes on unknown, so a declared source with no build origin would be let through.
+    return Q(
+        market_declared_source_repository__isnull=True,
+        market_declared_source_commit__isnull=True,
+    ) | Q(
+        market_build_origin__isnull=False,
+        market_build_origin="developer",
+        market_declared_source_repository__isnull=False,
+        market_declared_source_commit__isnull=False,
+    )
 
 
 class PluginQuerySet(models.QuerySet):
@@ -20,7 +51,8 @@ class PluginQuerySet(models.QuerySet):
         be deleted yet, the open upgrade failed, or an organization's upgrade failed),
         `pending_packages` (a list holding the pending package, if any) and `open_upgrades`
         (a list holding the open upgrade, if any, with its packages). The current package
-        comes without its icon and manifest, the placement and the development target with it.
+        comes without its icon and manifest, the placement, the development target and the
+        market source it was installed from with it.
         """
         # Imported here: these modules import this one.
         from plugins.models.enums import PlacementRemovalState
@@ -62,13 +94,36 @@ class PluginQuerySet(models.QuerySet):
             output_field=BooleanField(),
         )
         return (
-            self.select_related("current_package", "placement", "development_target")
-            .defer(*(f"current_package__{field}" for field in PACKAGE_DETAIL_FIELDS))
+            self.with_upgrade_facts()
+            .select_related("placement", "development_target")
             .annotate(
                 grant_count=Count(
                     "grants", filter=Q(grants__state=GrantState.ACTIVE), distinct=True
                 ),
                 needs_attention=needs_attention,
+            )
+        )
+
+    def with_upgrade_facts(self, *, with_manifest: bool = False) -> "PluginQuerySet":
+        """Load what a plugin's upgrade and market update facts need, in three queries.
+
+        The current package (without its icon, and without its manifest unless
+        `with_manifest`), the market source it was installed from (without its large columns),
+        `pending_packages` (a list holding the pending package, if any) and `open_upgrades` (a
+        list holding the open upgrade, if any, with its packages): what
+        `market_updates.market_updates_for` and an organization's plugin state read.
+        """
+        # Imported here: these modules import this one.
+        from plugins.models.upgrade import OPEN_UPGRADE_STAGES, PluginUpgrade
+
+        deferred = ["current_package__icon_bytes"]
+        if not with_manifest:
+            deferred.append("current_package__manifest")
+        return (
+            self.select_related("current_package", "market_source")
+            .defer(
+                *deferred,
+                *(f"market_source__{field}" for field in MARKET_SOURCE_DETAIL_FIELDS),
             )
             .prefetch_related(
                 Prefetch(
@@ -100,6 +155,20 @@ class Plugin(models.Model):
     identifier = models.CharField(max_length=32, unique=True)
     name = models.CharField(max_length=64)
     description = models.CharField(max_length=500)
+    # The market source the plugin was installed from, copied from its first approved package;
+    # both None for a plugin installed from an upload. Removing the source clears the key and
+    # keeps the URL, so a plugin whose URL is set stays bound to its market (no upload can
+    # replace it) and still shows where it came from.
+    market_source = models.ForeignKey(
+        "plugins.MarketSource",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="installed_plugins",
+    )
+    market_source_url = models.CharField(
+        max_length=MAX_MARKET_SOURCE_URL_LENGTH, null=True, blank=True
+    )
     state = models.CharField(
         max_length=32, choices=PluginState.choices, default=PluginState.UPLOADED
     )
@@ -129,6 +198,12 @@ class Plugin(models.Model):
             # The grace-period sweep asks for uninstalled plugins whose time is up.
             models.Index(fields=["state", "purge_after"], name="plugins_plugin_state_purge"),
         ]
+        constraints = [
+            models.CheckConstraint(
+                condition=market_source_url_with_source(),
+                name="plugins_plugin_market_source_has_url",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.identifier
@@ -157,6 +232,42 @@ class PluginPackage(models.Model):
     # verdict was taken; set exactly when `trust` is trusted, so the plugin node checks the
     # signature with the key EpicStaff checked it with, whatever the trusted keys are today.
     signer_public_key = models.CharField(max_length=64, null=True, blank=True)
+    # Where the package came from: both None for an upload. A package downloaded from a market
+    # source is judged with that source's pinned keys only (`PackageProvenance`); removing the
+    # source clears the key and keeps the URL, and such a package can no longer be approved.
+    market_source = models.ForeignKey(
+        "plugins.MarketSource",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    market_source_url = models.CharField(
+        max_length=MAX_MARKET_SOURCE_URL_LENGTH, null=True, blank=True
+    )
+    # Whether the repository the version was built from could be read by anyone, as the
+    # market's listing said when the install began (by hand or by an automatic update):
+    # `private` means the source link cannot be checked, and the market's review is what
+    # the reviewer trusts. None for an upload, and for a listing that does not say.
+    market_source_visibility = models.CharField(
+        max_length=16, choices=SOURCE_VISIBILITY_CHOICES, null=True, blank=True
+    )
+    # Who built the package, as the market's listing said when the install began (by hand or
+    # by an automatic update): `market` built it from the version's source, `developer` built
+    # and uploaded it, and the market checked, reviewed and re-signed it. None for an upload,
+    # and for a listing that does not say.
+    market_build_origin = models.CharField(
+        max_length=16, choices=BUILD_ORIGIN_CHOICES, null=True, blank=True
+    )
+    # The repository and commit the developer says they built the package from. Declared by
+    # the developer, not verified: nobody fetched or built it. Only with a `developer` build.
+    market_declared_source_repository = models.URLField(
+        max_length=MAX_DECLARED_REPOSITORY_LENGTH, null=True, blank=True
+    )
+    market_declared_source_commit = models.CharField(max_length=64, null=True, blank=True)
+    # The channel the market's listing published the version on when the install began
+    # (`stable` or `beta`), so its review can say it is a beta. None for an upload.
+    market_channel = models.CharField(max_length=16, choices=CHANNEL_CHOICES, null=True, blank=True)
     review_state = models.CharField(
         max_length=16, choices=ReviewState.choices, default=ReviewState.PENDING
     )
@@ -186,6 +297,14 @@ class PluginPackage(models.Model):
                 fields=["plugin"],
                 condition=Q(review_state=ReviewState.PENDING),
                 name="plugins_package_one_pending_per_plugin",
+            ),
+            models.CheckConstraint(
+                condition=market_source_url_with_source(),
+                name="plugins_package_market_source_has_url",
+            ),
+            models.CheckConstraint(
+                condition=declared_source_only_from_the_developer(),
+                name="plugins_package_declared_source_by_developer",
             ),
         ]
 

@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { Overlay, OverlayModule, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import { NgClass, NgTemplateOutlet } from '@angular/common';
@@ -23,11 +23,12 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { deepEqual } from '@shared/utils';
+import { deepEqual, linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
+import { ButtonComponent } from '../buttons/button/button.component';
 import { TooltipComponent } from '../tooltip/tooltip.component';
 
 /**
@@ -95,6 +96,7 @@ let nextSelectId = 0;
         AppSvgIconComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
+        ButtonComponent,
     ],
     templateUrl: './select.component.html',
     styleUrls: ['./select.component.scss'],
@@ -130,7 +132,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     variant = input<SelectVariant>('default');
     /**
      * The list-page toolbar look, for both the trigger and the panel. `toolbar` makes the closed trigger hug-width and
-     * transparent, with the 10px radius and dim outline and the chevron in line 16px after the text; and it gives the
+     * transparent, with the dim outline and the chevron in line 16px after the text; and it gives the
      * open panel the bulk-select menu's frame (no height cap, the page background, the 8px radius, the elevated
      * shadow), its hover, and the picked option in the plain text colour. Its 40px row size applies only to the rows
      * of `variant="default"` at `mod="default"`: with `variant="boxed"` the panel takes the toolbar frame while its
@@ -183,10 +185,26 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
      */
     ariaLabelledby = input<string | null>(null);
     /**
+     * `data-tour` anchor placed on the trigger button itself. Use when a tour's `clicksTarget` must programmatically
+     * open the dropdown — `target.click()` runs on the anchor, and the trigger button carries the `(click)="toggle()"`
+     * handler.
+     */
+    triggerDataAnchor = input<string | null>(null);
+    /**
      * Stable `data-tour` anchor for the dropdown panel. The panel renders in a CDK overlay outside this host, so an
      * attribute on the host cannot reach it.
      */
     dropdownDataAnchor = input<string | null>(null);
+    /**
+     * The text of a button under the open list that empties the value (writes and emits `null`), for a picker whose
+     * empty value is not an option of its own. Disabled while nothing is picked. `null` (the default): no button.
+     */
+    clearLabel = input<string | null>(null);
+    /**
+     * Per-option `data-tour` anchor, returned per item. A tour can spotlight one specific option inside the open
+     * dropdown panel, so the shield punches a hole over just that option while covering the others.
+     */
+    optionDataAnchorFor = input<((item: SelectItem) => string | null) | null>(null);
 
     changed = output<unknown>();
     opened = output<void>();
@@ -241,12 +259,14 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     protected readonly hasVisibleItems = computed(() => this.groupedItems().some((group) => group.items.length > 0));
 
     protected readonly triggerId = `app-select-trigger-${nextSelectId++}`;
+    protected readonly dropdownId = inject(_IdGenerator).getId('app-select-dropdown-');
     protected readonly triggerLabelledBy = computed(() => {
         const labelId = this.ariaLabelledby();
         return labelId ? `${labelId} ${this.triggerId}` : null;
     });
     private controlDisabled = signal(false);
     isDisabled = computed(() => this.controlDisabled() || this.locked());
+    protected readonly hasValue = computed(() => this.selectedValue() !== null && this.selectedValue() !== undefined);
 
     selectedItem = computed(() => {
         const value = this.selectedValue();
@@ -357,11 +377,12 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
             positionStrategy,
             scrollStrategy: this.overlay.scrollStrategies.reposition(),
             hasBackdrop: !searchesInTrigger,
-            backdropClass: 'transparent-backdrop',
+            backdropClass: 'cdk-overlay-transparent-backdrop',
             panelClass: this.panelClass() || undefined,
             minWidth: triggerWidth,
             maxWidth: Math.max(triggerWidth, minWidth),
         });
+        linkOverlayToModalDialog(this.overlayRef, originElement);
 
         if (searchesInTrigger) {
             this.overlayRef
@@ -452,6 +473,18 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
         this.selectedValue.set(item.value);
         this.changed.emit(item.value);
         this.closeAfterPick();
+    }
+
+    /** Empties the value, as the `clearLabel` button under the list does. */
+    protected clear(): void {
+        if (this.isDisabled() || this.readonly() || !this.hasValue()) return;
+        this.onChange(null);
+        this.onTouched();
+        this.selectedValue.set(null);
+        this.changed.emit(null);
+        this.close();
+        // The panel and the button in it are gone; the focus goes back to the trigger it opened from.
+        this.triggerBtn()?.nativeElement.focus();
     }
 
     protected commitCustomValue() {

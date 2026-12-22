@@ -1,97 +1,79 @@
-<div
-    class="dialog"
+<app-dialog-shell
+    dialogTitle="Copy Files"
     (appEnterSubmit)="onCopy()"
     [appEnterSubmitDisabled]="!canCopy()"
 >
-    <div class="header">
-        <span class="title">Copy Files</span>
-        <button
-            type="button"
-            class="close"
-            aria-label="Close"
-            matTooltip="Close"
-            (click)="onClose()"
+    <div class="field">
+        <label class="label">Files to Copy</label>
+        <app-multi-select
+            #filesMultiSelect
+            searchPlaceholder="Search documents..."
+            checkboxPosition="left"
+            [items]="fileItems()"
+            [(selectedValues)]="selectedDocumentIds"
         >
-            <app-svg-icon
-                icon="x"
-                size="1.5rem"
-            />
-        </button>
-    </div>
-
-    <div class="body">
-        <div class="field">
-            <label class="label">Files to Copy</label>
-            <app-multi-select
-                #filesMultiSelect
-                searchPlaceholder="Search documents..."
-                checkboxPosition="left"
-                [items]="fileItems()"
-                [(selectedValues)]="selectedDocumentIds"
+            <!-- The dialog opens with the focus here: the first choice the form asks for. -->
+            <button
+                type="button"
+                cdkFocusInitial
+                [appMultiSelectTrigger]="filesMultiSelect"
+                class="ms-trigger"
+                [class.placeholder]="!selectedDocumentIds().length"
             >
-                <!-- The dialog opens with the focus here: the first choice the form asks for. -->
-                <button
-                    type="button"
-                    cdkFocusInitial
-                    [appMultiSelectTrigger]="filesMultiSelect"
-                    class="ms-trigger"
-                    [class.placeholder]="!selectedDocumentIds().length"
-                >
-                    <span class="text">
-                        {{
-                            selectedDocumentIds().length
-                                ? selectedDocumentIds().length + ' file(s) selected'
-                                : 'Select files...'
-                        }}
-                    </span>
-                    <app-svg-icon
-                        icon="chevron"
-                        size="16px"
-                    />
-                </button>
-            </app-multi-select>
-        </div>
+                <span class="text">
+                    {{
+                        selectedDocumentIds().length
+                            ? selectedDocumentIds().length + ' file(s) selected'
+                            : 'Select files...'
+                    }}
+                </span>
+                <app-svg-icon
+                    icon="chevron"
+                    size="16px"
+                />
+            </button>
+        </app-multi-select>
+    </div>
 
-        <div class="field">
-            <label class="label">Destination Collection(s)</label>
-            <app-multi-select
-                #collectionsMultiSelect
-                searchPlaceholder="Search collections..."
-                checkboxPosition="left"
-                [items]="collectionItems()"
-                [(selectedValues)]="selectedCollectionIds"
+    <div class="field">
+        <label class="label">Destination Collection(s)</label>
+        <app-multi-select
+            #collectionsMultiSelect
+            searchPlaceholder="Search collections..."
+            checkboxPosition="left"
+            [items]="collectionItems()"
+            [(selectedValues)]="selectedCollectionIds"
+        >
+            <button
+                type="button"
+                [appMultiSelectTrigger]="collectionsMultiSelect"
+                class="ms-trigger"
+                [class.placeholder]="!selectedCollectionIds().length"
             >
-                <button
-                    type="button"
-                    [appMultiSelectTrigger]="collectionsMultiSelect"
-                    class="ms-trigger"
-                    [class.placeholder]="!selectedCollectionIds().length"
-                >
-                    <span class="text">
-                        {{
-                            selectedCollectionIds().length
-                                ? selectedCollectionIds().length + ' collection(s) selected'
-                                : 'Select collections...'
-                        }}
-                    </span>
-                </button>
-            </app-multi-select>
-        </div>
+                <span class="text">
+                    {{
+                        selectedCollectionIds().length
+                            ? selectedCollectionIds().length + ' collection(s) selected'
+                            : 'Select collections...'
+                    }}
+                </span>
+            </button>
+        </app-multi-select>
     </div>
 
-    <div class="footer">
-        <app-button
-            type="outline-primary"
-            (click)="onClose()"
-        >
-            Cancel
-        </app-button>
-        <app-button
-            type="primary"
-            [disabled]="!canCopy()"
-            (click)="onCopy()"
-        >
-            Copy
-        </app-button>
-    </div>
-</div>
+    <app-button
+        dialogFooter="cancel"
+        type="outline-primary"
+        (click)="onClose()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogFooter
+        type="primary"
+        [disabled]="!canCopy()"
+        (click)="onCopy()"
+    >
+        Copy
+    </app-button>
+</app-dialog-shell>

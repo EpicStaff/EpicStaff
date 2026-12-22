@@ -30,6 +30,7 @@ import { GetGraphLightRequest, GraphDto } from '../../features/flows/models/grap
 import { PermissionRequirement, PermissionsService } from '../../services/auth/permissions.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { ToastService } from '../../services/notifications';
+import { provideLoadedExecutionTimeoutLimits } from '../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { NodePanelShellComponent } from '../components/node-panels/node-panel-shell/node-panel-shell.component';
 import { ScheduleTriggerNodePanelComponent } from '../components/node-panels/schedule-trigger-node-panel/schedule-trigger-node-panel.component';
 import { MouseTrackerDirective } from '../core/directives/mouse-tracker.directive';
@@ -160,6 +161,7 @@ function mount(
         providers: [
             provideHttpClient(),
             provideHttpClientTesting(),
+            provideLoadedExecutionTimeoutLimits(),
             { provide: FLOW_EDITOR_PREVIEW, useValue: isPreview },
             {
                 provide: PermissionsService,
@@ -397,8 +399,6 @@ describe('FlowGraphComponent', () => {
                     flow_assistant_llm_config: null,
                     cdt_llm_config: cdtDefault,
                     embedding_config: null,
-                    voice_llm_config: null,
-                    transcription_llm_config: null,
                 });
             }
 
@@ -459,8 +459,6 @@ describe('FlowGraphComponent', () => {
                         flow_assistant_llm_config: null,
                         cdt_llm_config: 6,
                         embedding_config: null,
-                        voice_llm_config: null,
-                        transcription_llm_config: null,
                     });
                     if (forcedReload) {
                         expect(storage.isDefaultModelsLoaded()).toBe(false);
@@ -507,6 +505,8 @@ describe('FlowGraphComponent', () => {
                     beforeCreate: () =>
                         TestBed.overrideProvider(ProfileService, {
                             useValue: {
+                                // Read for the flow settings: nobody signed in, so the defaults apply.
+                                currentUserSignal: signal(null),
                                 shortcutSettings: signal(SAVED_SHORTCUTS),
                                 updateShortcutSettings: () => EMPTY,
                             },
@@ -717,6 +717,7 @@ describe('FlowGraphComponent', () => {
                 providers: [
                     provideHttpClient(),
                     provideHttpClientTesting(),
+                    provideLoadedExecutionTimeoutLimits(),
                     { provide: Dialog, useValue: { open: vi.fn(), openDialogs: [] } },
                     NodeAuthorshipStore,
                 ],

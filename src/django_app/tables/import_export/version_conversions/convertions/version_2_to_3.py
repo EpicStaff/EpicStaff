@@ -14,8 +14,6 @@ from tables.models import McpTool, PythonCodeTool
 _GENERIC_CONFIG_ENTITY_TYPES = (
     EntityType.LLM_CONFIG,
     EntityType.EMBEDDING_CONFIG,
-    EntityType.REALTIME_CONFIG,
-    EntityType.REALTIME_TRANSCRIPTION_CONFIG,
 )
 
 

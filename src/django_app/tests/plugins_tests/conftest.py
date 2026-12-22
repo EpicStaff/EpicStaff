@@ -1,7 +1,9 @@
 import io
+import itertools
 import socket
 from importlib import import_module, reload
 
+import httpcore
 import pytest
 from django.conf import settings as django_settings
 from django.core.cache import cache
@@ -37,7 +39,10 @@ from rbac.models.enums import Permission, ResourceType
 from plugins.packages.package_store import PackageFileMissingError
 from plugins.packages.spa_publisher import SpaPublisher
 from rest_framework.test import APIClient
+from storage_credentials.services.org_credential_store import org_credential_store
+from storage_credentials.services.session_credential_service import session_credential_service
 
+from tests.plugins_tests.market_check_fakes import PassingMarketCheck
 from tests.plugins_tests.package_builder import GEOCODING_HOST, backend_manifest, build_package, sample_manifest
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -111,6 +116,17 @@ def fresh_process_caches():
     development_host.forget()
     cached_signing_key.clear()
     package_declared_access_bits.clear()
+
+
+@pytest.fixture(autouse=True)
+def market_check_in_process(monkeypatch):
+    """Check market files with `PassingMarketCheck` instead of a child process.
+
+    The real check starts a Python process per sync (a few hundred milliseconds) and needs
+    Linux to set its memory limit; test_market_isolated_check runs it for real.
+    """
+    monkeypatch.setattr("plugins.market.market_sync_service.IsolatedMarketCheck", PassingMarketCheck)
+    monkeypatch.setattr("plugins.market.market_source_service.IsolatedMarketCheck", PassingMarketCheck)
 
 
 @pytest.fixture
@@ -204,6 +220,24 @@ def make_custom_role():
         return role
 
     return _make
+
+
+@pytest.fixture
+def acme_file_storage(acme, monkeypatch):
+    """File storage set up for Acme, so its flows can run.
+
+    Every Python node gets a session storage account, so a run needs the organization's
+    stored storage credential. Only the storage backend call is faked; the credential
+    lookup and the account rows stay real, so their queries count in query budgets.
+    """
+    org_credential_store.save(org=acme, access_key="acme-access", secret_key="acme-secret")
+    # Access keys are unique per stored account.
+    account_numbers = itertools.count()
+
+    async def mint_temporary_service_account(org_creds, policy, expiration):
+        return f"temporary-access-{next(account_numbers)}", "temporary-secret"
+
+    monkeypatch.setattr(session_credential_service, "_mint_temporary_service_account", mint_temporary_service_account)
 
 
 ROLE_MANAGER_PERMISSIONS = {ResourceType.ROLES.value: ["create", "read", "update", "delete"]}
@@ -467,3 +501,49 @@ def development_host_unresolved(monkeypatch):
     monkeypatch.setattr(development_host, "_resolver", resolver)
     development_host.forget()
     return resolver
+
+
+class MarketHostNetwork:
+    """Stands in for DNS and the socket layer for the market hosts a test names, and only those.
+
+    `answer(host, *addresses)` makes `socket.getaddrinfo` resolve `host` to `addresses`; every
+    other name resolves as usual. A connection to one of those addresses is recorded in
+    `connections` and then refused, so reaching it proves the address check let it through and
+    nothing leaves the machine.
+    """
+
+    def __init__(self, real_resolver, real_connect):
+        self._real_resolver = real_resolver
+        self._real_connect = real_connect
+        self._answers: dict[str, tuple[str, ...]] = {}
+        self.connections: list[tuple[str, int]] = []
+
+    def answer(self, host: str, *addresses: str) -> None:
+        self._answers[host] = addresses
+
+    def resolve(self, host, port, family=0, type=0, proto=0, flags=0):
+        if host not in self._answers:
+            return self._real_resolver(host, port, family, type, proto, flags)
+        return [
+            (socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port))
+            for address in self._answers[host]
+        ]
+
+    def connect(self, backend, host, port, timeout=None, local_address=None, socket_options=None):
+        if not any(host in addresses for addresses in self._answers.values()):
+            return self._real_connect(backend, host, port, timeout, local_address, socket_options)
+        self.connections.append((host, port))
+        raise httpcore.ConnectError(f"the test network refused {host}")
+
+
+@pytest.fixture
+def market_host_network(monkeypatch):
+    """A `MarketHostNetwork` behind the real market transport (`market_transport`); the
+    original `connect_tcp` is kept for every other address."""
+    network = MarketHostNetwork(socket.getaddrinfo, httpcore.SyncBackend.connect_tcp)
+    monkeypatch.setattr(socket, "getaddrinfo", network.resolve)
+    # A function, not the bound method: set on the class, it is called with the backend first.
+    monkeypatch.setattr(
+        httpcore.SyncBackend, "connect_tcp", lambda backend, *args, **kwargs: network.connect(backend, *args, **kwargs)
+    )
+    return network

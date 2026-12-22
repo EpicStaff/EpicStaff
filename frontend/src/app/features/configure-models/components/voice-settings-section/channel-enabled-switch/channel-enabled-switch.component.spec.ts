@@ -20,7 +20,6 @@ function channel(isEnabled: boolean): RealtimeChannel {
         name: 'Support line',
         channel_type: 'twilio',
         token: 'token-8',
-        realtime_agent: null,
         realtime_agent_definition: null,
         is_enabled: isEnabled,
         created_by: null,
@@ -58,7 +57,7 @@ describe('ChannelEnabledSwitchComponent', () => {
 
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => {
-        overlay.querySelector<HTMLButtonElement>('.cancel-button')?.click();
+        overlay.querySelector<HTMLButtonElement>('.cancel-button button')?.click();
         fixture.destroy();
         httpMock.verify();
         vi.unstubAllGlobals();
@@ -75,8 +74,9 @@ describe('ChannelEnabledSwitchComponent', () => {
         fixture.detectChanges();
     }
 
+    /** The native button a user presses; a click on the `app-button` host fires even while it is disabled. */
     function clickDialogButton(selector: '.confirm-button' | '.cancel-button'): void {
-        overlay.querySelector<HTMLButtonElement>(selector)!.click();
+        overlay.querySelector<HTMLButtonElement>(`${selector} button`)!.click();
         fixture.detectChanges();
     }
 

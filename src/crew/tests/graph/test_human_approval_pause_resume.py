@@ -268,7 +268,7 @@ async def test_reaching_the_node_pauses_the_session_cleanly(make_service, redis_
     assert posted["message"] == "Approve the refund of order 7?"
     assert posted["checkpoint_format"] == CHECKPOINT_FORMAT
     assert isinstance(posted["checkpoint"], str) and posted["checkpoint"]
-    assert posted["envelope"] == {"tokens_used": 0, "remembered_outputs": []}
+    assert posted["envelope"] == {"remembered_outputs": []}
     messages = _types(_messages(redis_service))
     assert "approval_requested" in messages
     assert "error" not in messages
@@ -675,14 +675,14 @@ async def test_a_timeout_follows_the_timeout_route(
     assert "paid" not in variables
 
 
-async def test_budget_and_remembered_outputs_survive_the_pause(
+async def test_remembered_outputs_and_the_budget_survive_the_pause(
     make_service, redis_service, agent
 ):
     posted = await _paused(make_service, redis_service, _budget_flow(), token_budget=500)
-    assert posted["envelope"]["tokens_used"] == 300
     # The wait can outlast the remembered outputs' Redis TTL; the envelope carries them.
     await redis_service.aioredis_client.flushall()
     redis_service.aupdate_session_status.reset_mock()
+    agent.token_budget = None
 
     await _run(
         await make_service(Django()),
@@ -690,8 +690,9 @@ async def test_budget_and_remembered_outputs_survive_the_pause(
     )
 
     assert "Summary of the case" in agent.dispatched.instructions
-    # 300 tokens before the pause + 300 after > 500.
-    assert _statuses(redis_service)[-1]["status"] == "stop"
+    # The spend ledger enforces the budget; the resumed run's agent calls must carry it.
+    assert agent.token_budget == 500
+    assert _statuses(redis_service)[-1]["status"] == "end"
 
 
 def _renamed_human_node_flow() -> dict:

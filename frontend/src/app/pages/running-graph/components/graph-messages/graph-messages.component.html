@@ -216,9 +216,6 @@
                                             [message]="nestedEntry.message"
                                         ></app-extracted-chunks-message>
                                     }
-                                    @case (MessageType.FINDINGS) {
-                                        <app-findings-message [message]="nestedEntry.message"></app-findings-message>
-                                    }
                                     @case (MessageType.KEY_VALUE) {
                                         <app-key-value-message [message]="nestedEntry.message" />
                                     }
@@ -326,9 +323,6 @@
                         }
                         @case (MessageType.EXTRACTED_CHUNKS) {
                             <app-extracted-chunks-message [message]="entry.message"></app-extracted-chunks-message>
-                        }
-                        @case (MessageType.FINDINGS) {
-                            <app-findings-message [message]="entry.message"></app-findings-message>
                         }
                         @case (MessageType.KEY_VALUE) {
                             <app-key-value-message [message]="entry.message" />

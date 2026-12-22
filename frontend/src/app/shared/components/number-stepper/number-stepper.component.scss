@@ -10,7 +10,7 @@
         align-items: center;
         background: var(--color-input-background, #27272b);
         border: 1px solid var(--fog-alpha-16);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         overflow: hidden;
         transition: border-color 0.2s ease;
 
@@ -41,7 +41,8 @@
 
         // Size variants
         &--sm {
-            height: 2rem;
+            height: var(--control-height-sm);
+            border-radius: var(--radius-sm);
         }
 
         &--md {
@@ -49,7 +50,7 @@
         }
 
         &--lg {
-            height: 2.75rem;
+            height: var(--control-height-md);
         }
     }
 

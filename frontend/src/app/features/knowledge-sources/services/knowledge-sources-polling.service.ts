@@ -36,7 +36,10 @@ export class KnowledgeSourcesPollingService {
     // shared tick keeps refreshing its full details/document configs regardless of
     // the opener's own "selected collection" state.
     private activeCollectionId: number | null = null;
-    private trackedProcessing = new Map<number, { processedAt: string | null; failedAt: string | null }>();
+    private trackedProcessing = new Map<
+        number,
+        { processedAt: string | null; status: NaiveRagDocumentConfig['status'] }
+    >();
     private trackedGraphProcessing = new Set<number>();
 
     // timer + repeat: the next 5s countdown starts only after the previous refresh fully finished.
@@ -147,9 +150,9 @@ export class KnowledgeSourcesPollingService {
                     this.naiveRagDocumentsStorage.updateDocumentsFromConfigs(configsResponse.configs);
                     this.notifyCompletedIndexing(configsResponse.configs);
                 }
-                if (graphDocsResponse) {
+                if (graphRagId && graphDocsResponse) {
                     this.graphRagDocumentsStorage.updateDocuments(graphDocsResponse.documents);
-                    this.notifyGraphRagCompletedIndexing(graphDocsResponse.documents);
+                    this.notifyGraphRagCompletedIndexing(graphRagId, graphDocsResponse.documents);
                 }
             })
         );
@@ -166,7 +169,7 @@ export class KnowledgeSourcesPollingService {
                 if (!tracked) {
                     this.trackedProcessing.set(id, {
                         processedAt: config.processed_at,
-                        failedAt: config.failed_at,
+                        status: config.status,
                     });
                 }
                 continue;
@@ -175,19 +178,23 @@ export class KnowledgeSourcesPollingService {
             if (!tracked) continue;
             this.trackedProcessing.delete(id);
 
-            const cancelled = tracked.processedAt === config.processed_at && tracked.failedAt === config.failed_at;
+            const cancelled = tracked.processedAt === config.processed_at && tracked.status === config.status;
             if (cancelled) continue;
 
             if (config.status === 'failed') {
                 this.toastService.error(`Indexing ${config.file_name} failed: ${config.error_message}`);
-            } else {
+            } else if (config.status === 'completed') {
+                // Any other status means the run ended without indexing the document (e.g. the service restarted).
                 this.toastService.success(`Indexed: ${config.file_name}`);
             }
         }
     }
 
-    private notifyGraphRagCompletedIndexing(documents: GraphRagDocument[]): void {
+    // A run that fails as a whole (e.g. the knowledge service restarted) or is cancelled leaves its documents'
+    // statuses as they were, so the RAG's status tells how the run ended.
+    private notifyGraphRagCompletedIndexing(ragId: number, documents: GraphRagDocument[]): void {
         const processing = this.collectionsStorage.processingConfigIds();
+        const ragStatus = this.collectionsStorage.getRagStatus(ragId, 'graph');
 
         for (const doc of documents) {
             const id = doc.graph_rag_document_id;
@@ -201,9 +208,11 @@ export class KnowledgeSourcesPollingService {
             if (!wasTracked) continue;
             this.trackedGraphProcessing.delete(id);
 
-            if (doc.status === 'failed') {
+            if (ragStatus === 'cancelled') continue;
+
+            if (ragStatus === 'failed' || doc.status === 'failed') {
                 this.toastService.error(`Indexing ${doc.file_name} failed`);
-            } else {
+            } else if (ragStatus === 'completed' || doc.status === 'completed') {
                 this.toastService.success(`Indexed: ${doc.file_name}`);
             }
         }

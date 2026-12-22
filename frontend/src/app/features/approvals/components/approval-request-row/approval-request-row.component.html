@@ -19,7 +19,7 @@
                         data-testid="approval-time-left"
                         tone="waiting"
                         [label]="timeLeft()"
-                        [matTooltip]="'Times out ' + (request().expires_at | date: DATE_TIME_FORMAT_24H)"
+                        [matTooltip]="'Times out ' + (request().expires_at | userDate: DATE_TIME_FORMAT_24H)"
                     />
                 } @else if (outcome(); as outcome) {
                     <app-approval-status-badge
@@ -222,7 +222,7 @@
                             <span aria-hidden="true">·</span>
                             <time
                                 [attr.datetime]="decidedAt"
-                                [matTooltip]="decidedAt | date: DATE_TIME_FORMAT_24H"
+                                [matTooltip]="decidedAt | userDate: DATE_TIME_FORMAT_24H"
                                 >{{ decidedAgo() }}</time
                             >
                         }

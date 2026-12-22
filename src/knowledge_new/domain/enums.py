@@ -69,6 +69,8 @@ class KnowledgeErrorCode(StrEnum):
     DOCUMENT_CONTENT_MISSING = "document_content_missing"
     CONTENT_STORAGE_UNAVAILABLE = "content_storage_unavailable"
     ALL_DOCUMENTS_FAILED = "all_documents_failed"
+    SPEND_LIMIT_REACHED = "spend_limit_reached"
+    INDEXING_INTERRUPTED = "indexing_interrupted"
     UNEXPECTED_ERROR = "unexpected_error"
 
 
@@ -76,7 +78,6 @@ class IndexStatusEnum(StrEnum):
     NEW = "new"
     PROCESSING = "processing"
     COMPLETED = "completed"
-    WARNING = "warning"  # deprecated
     FAILED = "failed"
     CANCELLED = "cancelled"
     PARTIAL = "partial"

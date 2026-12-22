@@ -7,6 +7,7 @@ import {
     effect,
     ElementRef,
     Inject,
+    inject,
     input,
     NgZone,
     OnDestroy,
@@ -17,7 +18,9 @@ import {
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
+import { formatInZone } from '@shared/utils';
 
+import { UserPreferencesService } from '../../../../../services/auth/user-preferences.service';
 import { TerminalLogEntry } from './terminal-log.model';
 
 export type TerminalStatus = 'idle' | 'processing' | 'done' | 'error';
@@ -138,7 +141,8 @@ export type TerminalStatus = 'idle' | 'processing' | 'done' | 'error';
                 display: flex;
                 align-items: center;
                 justify-content: space-between;
-                padding: 0.25rem 0.75rem;
+                // No vertical padding: the 28px icon buttons set the row's height.
+                padding: 0 0.25rem 0 0.75rem;
                 border-bottom: 1px solid rgba(255, 255, 255, 0.05);
                 color: #8b949e;
                 font-size: 0.75rem;
@@ -200,8 +204,10 @@ export type TerminalStatus = 'idle' | 'processing' | 'done' | 'error';
                 border: none;
                 color: #8b949e;
                 cursor: pointer;
-                padding: 2px;
-                border-radius: 4px;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
+                padding: 0;
+                border-radius: var(--radius-sm);
 
                 &:hover {
                     color: #d4d4d4;
@@ -283,6 +289,7 @@ export class PythonTerminalComponent implements OnDestroy {
     private startHeight = 0;
     private unlistenPointerMove?: () => void;
     private unlistenPointerUp?: () => void;
+    private readonly displayZone = inject(UserPreferencesService).displayZone;
 
     constructor(
         private renderer: Renderer2,
@@ -300,10 +307,7 @@ export class PythonTerminalComponent implements OnDestroy {
     }
 
     formatTime(date: Date): string {
-        const h = String(date.getHours()).padStart(2, '0');
-        const m = String(date.getMinutes()).padStart(2, '0');
-        const s = String(date.getSeconds()).padStart(2, '0');
-        return `[${h}:${m}:${s}]`;
+        return `[${formatInZone(date, 'HH:mm:ss', 'en-US', this.displayZone())}]`;
     }
 
     onResizeStart(event: PointerEvent): void {

@@ -14,10 +14,18 @@ const AUDIT_ONLY: Grants = { [ResourceCode.Audit]: [ActionCode.Read] };
 
 describe('settings guards', () => {
     /** Runs `guard` for a role with `grants` (and nothing that opens another page, so the default is the profile). */
-    function run(guard: CanActivateFn, grants: Grants, isPluginsEnabled: boolean): string | true {
+    function run(
+        guard: CanActivateFn,
+        grants: Grants,
+        isPluginsEnabled: boolean,
+        isRealtimeEnabled = true
+    ): string | true {
         TestBed.resetTestingModule();
         TestBed.configureTestingModule({
-            providers: [provideHttpClient(), { provide: ConfigService, useValue: { isPluginsEnabled } }],
+            providers: [
+                provideHttpClient(),
+                { provide: ConfigService, useValue: { isPluginsEnabled, isRealtimeEnabled } },
+            ],
         });
         TestBed.inject(PermissionsService).setActivePermissions({
             org_id: 1,
@@ -47,6 +55,16 @@ describe('settings guards', () => {
         expect(run(settingsIndexGuard, AUDIT_ONLY, true)).toBe('/settings/plugin-activity');
         expect(run(settingsIndexGuard, AUDIT_ONLY, false)).toBe('/profile');
         expect(run(settingsIndexGuard, { ...AUDIT_ONLY, [ResourceCode.Secrets]: [ActionCode.Read] }, true)).toBe(
+            '/settings/secrets'
+        );
+    });
+
+    it('sends the Settings index to the Voice tab only while voice is on', () => {
+        const voiceOnly: Grants = { [ResourceCode.Voice]: [ActionCode.Read] };
+
+        expect(run(settingsIndexGuard, voiceOnly, false, true)).toBe('/settings/voice');
+        expect(run(settingsIndexGuard, voiceOnly, false, false)).toBe('/profile');
+        expect(run(settingsIndexGuard, { ...voiceOnly, [ResourceCode.Secrets]: [ActionCode.Read] }, false, false)).toBe(
             '/settings/secrets'
         );
     });

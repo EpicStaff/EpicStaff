@@ -6,7 +6,7 @@ class DefaultModels(OrgScopedModel):
     """Per-organization row that stores the default model configuration of each role.
 
     The AI Models page shows the agent, Flow Assistant, Classification Decision Table and
-    embedding defaults; voice and transcription are kept but not shown.
+    embedding defaults.
     """
 
     agent_llm_config = models.ForeignKey(
@@ -41,22 +41,6 @@ class DefaultModels(OrgScopedModel):
         default=None,
         related_name="default_models_embedding",
     )
-    voice_llm_config = models.ForeignKey(
-        "tables.RealtimeConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        default=None,
-        related_name="default_models_voice_llm",
-    )
-    transcription_llm_config = models.ForeignKey(
-        "tables.RealtimeTranscriptionConfig",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        default=None,
-        related_name="default_models_transcription_llm",
-    )
 
     class Meta(OrgScopedModel.Meta):
         db_table = "tables_defaultmodels"
@@ -68,8 +52,8 @@ class DefaultModels(OrgScopedModel):
     def load_for_org(cls, org_id: int) -> "DefaultModels":
         """Return the organization's default models row, creating an empty one on first access.
 
-        Not cached per process: the `DefaultBaseModel` class-keyed cache would
-        serve one organization's row to another.
+        Not cached per process: a process-level cache keyed by class would serve
+        one organization's row to another.
         """
         default_models, _ = cls.objects.get_or_create(org_id=org_id)
         return default_models

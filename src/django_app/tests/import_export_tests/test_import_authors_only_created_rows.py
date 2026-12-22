@@ -11,6 +11,8 @@ factory and stamps `created_by` on the rows it creates. Not walked here:
 - `Venv`: the environment itself lives in the sandbox service, so this walk cannot
   export or import one without it; its binding's authorship is covered in
   `test_venv_import_export.py`, where that service is faked;
+- `CustomLibrary`: the same, and it imports only from an archive; covered in
+  `test_custom_library_import.py`;
 - tag strategies: tag models record no author.
 
 Each case exports a source authored in `beta` and imports it into `acme`; org-scoped
@@ -34,12 +36,7 @@ from tables.import_export.services.import_service import ImportService
 from tables.import_export.strategies.nodes.node_maps import NODE_TYPE_TO_ENTITY_TYPE
 from tables.models import (
     Graph,
-    RealtimeConfig,
-    RealtimeModel,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
     StartNode,
-    SystemOneConfig,
     WebhookTrigger,
 )
 from ai_models.models import (
@@ -47,12 +44,13 @@ from ai_models.models import (
     EmbeddingModel,
     LLMConfig,
     LLMModel,
+    DecisionConfig,
 )
 from tables.models.audit_filter_preset_models import AuditFilterPreset
 from tables.models.label_models import Label
 from tables.models.mcp_models import McpTool
 from tables.models.python_models import PythonCode, PythonCodeTool, PythonCodeToolConfig
-from tables.models.realtime_models import (
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
@@ -65,7 +63,7 @@ NODE_ENTITY_TYPES = frozenset(NODE_TYPE_TO_ENTITY_TYPE.values())
 # build; its authorship is tested in test_source_collection_import.py.
 EXPORT_ONLY_ENTITY_TYPES = frozenset({EntityType.SESSION, EntityType.SOURCE_COLLECTION})
 # Needs the sandbox service to export or import at all; covered separately.
-OUT_OF_PROCESS_ENTITY_TYPES = frozenset({EntityType.VENV})
+OUT_OF_PROCESS_ENTITY_TYPES = frozenset({EntityType.VENV, EntityType.CUSTOM_LIBRARY})
 
 # Source factories take (org, author, provider) and return the row to export.
 SourceFactory = Callable[..., Model]
@@ -87,22 +85,6 @@ def _embedding_model(org, author, provider):
     )
 
 
-def _realtime_model(org, author, provider):
-    return RealtimeModel.objects.create(
-        name="imported-realtime", provider=provider, is_custom=True, org=org, created_by=author
-    )
-
-
-def _realtime_transcription_model(org, author, provider):
-    return RealtimeTranscriptionModel.objects.create(
-        name="imported-transcription",
-        provider=provider,
-        is_custom=True,
-        org=org,
-        created_by=author,
-    )
-
-
 def _llm_config(org, author, provider):
     return LLMConfig.objects.create(
         custom_name="imported-llm-config",
@@ -116,24 +98,6 @@ def _embedding_config(org, author, provider):
     return EmbeddingConfig.objects.create(
         custom_name="imported-embedding-config",
         model=_embedding_model(org, author, provider),
-        org=org,
-        created_by=author,
-    )
-
-
-def _realtime_config(org, author, provider):
-    return RealtimeConfig.objects.create(
-        custom_name="imported-realtime-config",
-        realtime_model=_realtime_model(org, author, provider),
-        org=org,
-        created_by=author,
-    )
-
-
-def _realtime_transcription_config(org, author, provider):
-    return RealtimeTranscriptionConfig.objects.create(
-        custom_name="imported-transcription-config",
-        realtime_transcription_model=_realtime_transcription_model(org, author, provider),
         org=org,
         created_by=author,
     )
@@ -160,9 +124,9 @@ def _gemini_realtime_config(org, author, provider):
     )
 
 
-def _system_one_config(org, author, provider):
-    return SystemOneConfig.objects.create(
-        custom_name="imported-system-one",
+def _decision_config(org, author, provider):
+    return DecisionConfig.objects.create(
+        custom_name="imported-decision-model",
         provider="typesafe",
         model_name="jev-1.14.0",
         org=org,
@@ -238,16 +202,12 @@ def _surface(org, author, provider):
 SOURCE_FACTORIES: dict[EntityType, SourceFactory] = {
     EntityType.LLM_MODEL: _llm_model,
     EntityType.EMBEDDING_MODEL: _embedding_model,
-    EntityType.REALTIME_MODEL: _realtime_model,
-    EntityType.REALTIME_TRANSCRIPTION_MODEL: _realtime_transcription_model,
     EntityType.LLM_CONFIG: _llm_config,
     EntityType.EMBEDDING_CONFIG: _embedding_config,
-    EntityType.REALTIME_CONFIG: _realtime_config,
-    EntityType.REALTIME_TRANSCRIPTION_CONFIG: _realtime_transcription_config,
     EntityType.OPENAI_REALTIME_CONFIG: _openai_realtime_config,
     EntityType.ELEVENLABS_REALTIME_CONFIG: _elevenlabs_realtime_config,
     EntityType.GEMINI_REALTIME_CONFIG: _gemini_realtime_config,
-    EntityType.SYSTEM_ONE_CONFIG: _system_one_config,
+    EntityType.DECISION_CONFIG: _decision_config,
     EntityType.PYTHON_CODE_TOOL: _python_code_tool,
     EntityType.MCP_TOOL: _mcp_tool,
     EntityType.WEBHOOK_TRIGGER: _webhook_trigger,
@@ -317,7 +277,6 @@ def test_fresh_import_authors_the_created_rows_with_the_importing_user(
     admin_acme,
     beta_author,
     openai_provider,
-    openai_realtime_builtin_model,
 ):
     model = _strategy_model(entity_type)
     assert model is not None, f"{entity_type}: strategy has no serializer_class.Meta.model"

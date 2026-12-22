@@ -22,7 +22,6 @@ class _StrictCharField(serializers.CharField):
 
 
 class CrewEnvelopeSerializer(serializers.Serializer):
-    tokens_used = serializers.IntegerField(min_value=0)
     remembered_outputs = serializers.ListField(
         child=serializers.CharField(allow_blank=True, trim_whitespace=False), default=list
     )

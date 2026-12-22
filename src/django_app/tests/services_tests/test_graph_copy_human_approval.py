@@ -292,7 +292,9 @@ def _row_counts() -> dict:
 
 
 def _new_flow_id(response) -> int:
-    """The id of the flow a copy or create-graph answer made."""
+    """The id of the flow a copy, create-graph or version bin restore answer made."""
+    if "created_flow" in response.data:
+        return response.data["created_flow"]["id"]
     return response.data.get("graph_id") or response.data["id"]
 
 
@@ -310,6 +312,18 @@ def _create_graph_from_version(flow: Graph):
 def _restore_from_the_bin(flow: Graph):
     flow.delete()
     return lambda client: client.post(f"/api/graphs/{flow.id}/restore/", format="json")
+
+
+def _restore_a_version_of_a_binned_flow(flow: Graph):
+    """Restoring a version whose flow stays in the bin makes a new flow from the snapshot.
+
+    The version is binned on its own first, so its batch holds no Human approval node: only
+    the snapshot carries the approvers.
+    """
+    version = GraphVersioningService().save_version(graph=flow, name="v1")
+    version.delete()
+    flow.delete()
+    return lambda client: client.post(f"/api/flow-versions-bin/{version.id}/restore/")
 
 
 @pytest.mark.django_db
@@ -330,6 +344,7 @@ def _restore_from_the_bin(flow: Graph):
         pytest.param(_copy, id="copy"),
         pytest.param(_create_graph_from_version, id="create-graph-from-version"),
         pytest.param(_restore_from_the_bin, id="recycle-bin-restore"),
+        pytest.param(_restore_a_version_of_a_binned_flow, id="version-bin-restore-new-flow"),
     ],
 )
 def test_bringing_back_a_flow_with_approvers_without_flows_use_or_member_view_is_refused(
@@ -358,6 +373,12 @@ def test_bringing_back_a_flow_with_approvers_without_flows_use_or_member_view_is
             id="create-graph-from-version",
         ),
         pytest.param(_restore_from_the_bin, status.HTTP_200_OK, False, id="recycle-bin-restore"),
+        pytest.param(
+            _restore_a_version_of_a_binned_flow,
+            status.HTTP_200_OK,
+            True,
+            id="version-bin-restore-new-flow",
+        ),
     ],
 )
 def test_bringing_back_a_flow_with_approvers_with_flows_use_keeps_the_approvers(

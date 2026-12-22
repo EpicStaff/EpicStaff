@@ -6,10 +6,7 @@
             class="icon"
         />
         Personal API Keys
-        <span class="count">
-            <span class="active">{{ activeCount() }}</span
-            ><span class="limit">/{{ MAX_PERSONAL_KEYS }} active in {{ activeOrgLabel() }}</span>
-        </span>
+        <span class="count"> {{ activeCount() }}/{{ MAX_PERSONAL_KEYS }} active in {{ activeOrgLabel() }} </span>
     </h3>
 
     <div class="toolbar-actions">
@@ -85,7 +82,7 @@
         appTableCell="created"
         let-row
     >
-        <span class="cell-text">{{ row['created'] | date: 'mediumDate' }}</span>
+        <span class="cell-text">{{ row['created'] | userDate: 'mediumDate' }}</span>
     </ng-template>
 
     <!-- EXPIRES -->

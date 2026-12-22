@@ -8,8 +8,9 @@ gated as FLOWS), and AUDIT_FILTER_PRESET (a personal saved search over audit dat
 an entry with the same search as the importer's own preset or any shared preset in
 their org is reused, otherwise a private preset is created for the importer with copy
 numbering; no role holds CREATE on AUDIT or USER_AUDIT, and its own import endpoint is
-gated on the read right of the preset's audit domain). Tags map to their parent resource; models and provider realtime
-configs map to LLM_CONFIGS.
+gated on the read right of the preset's audit domain). Tags map to their parent resource; models and provider voice
+configs map to LLM_CONFIGS. The voice config types are listed here although their strategies are
+registered by the `realtime` app: a type missing from this map would import unchecked.
 """
 
 from rbac.access.effective import EffectivePermissions
@@ -31,19 +32,16 @@ ENTITY_RESOURCE_MAP: dict[EntityType, ResourceType] = {
     EntityType.LABEL: ResourceType.FLOWS,
     EntityType.LLM_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.EMBEDDING_CONFIG: ResourceType.LLM_CONFIGS,
-    EntityType.REALTIME_CONFIG: ResourceType.LLM_CONFIGS,
-    EntityType.REALTIME_TRANSCRIPTION_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.OPENAI_REALTIME_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.ELEVENLABS_REALTIME_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.GEMINI_REALTIME_CONFIG: ResourceType.LLM_CONFIGS,
-    EntityType.SYSTEM_ONE_CONFIG: ResourceType.LLM_CONFIGS,
+    EntityType.DECISION_CONFIG: ResourceType.LLM_CONFIGS,
     EntityType.LLM_MODEL: ResourceType.LLM_CONFIGS,
     EntityType.EMBEDDING_MODEL: ResourceType.LLM_CONFIGS,
-    EntityType.REALTIME_MODEL: ResourceType.LLM_CONFIGS,
-    EntityType.REALTIME_TRANSCRIPTION_MODEL: ResourceType.LLM_CONFIGS,
     EntityType.LLM_CONFIG_TAG: ResourceType.LLM_CONFIGS,
     EntityType.LLM_MODEL_TAG: ResourceType.LLM_CONFIGS,
     EntityType.EMBEDDING_MODEL_TAG: ResourceType.LLM_CONFIGS,
+    EntityType.CUSTOM_LIBRARY: ResourceType.CUSTOM_LIBRARIES,
     EntityType.VENV: ResourceType.VENVS,
     EntityType.PYTHON_CODE_TOOL: ResourceType.TOOLS,
     EntityType.MCP_TOOL: ResourceType.TOOLS,
@@ -68,6 +66,11 @@ EXPORT_RESOURCE_MAP: dict[EntityType, ResourceType] = {
 # two collections; test_export_permission_entity_coverage enforces it.
 EXPORT_EXEMPT_TYPES: frozenset[EntityType] = frozenset(
     {
+        # The code of a flow or tool cannot run without its venv, so they travel with it
+        # whatever the caller's export right on venvs; a custom library a venv installs
+        # is refused for a caller who may not read it (`assert_custom_libraries_readable`).
+        EntityType.VENV,
+        EntityType.CUSTOM_LIBRARY,
         EntityType.AGENT,
         EntityType.AGENT_TAG,
         EntityType.SURFACE,
@@ -78,16 +81,12 @@ EXPORT_EXEMPT_TYPES: frozenset[EntityType] = frozenset(
         EntityType.LABEL,
         EntityType.LLM_CONFIG,
         EntityType.EMBEDDING_CONFIG,
-        EntityType.REALTIME_CONFIG,
-        EntityType.REALTIME_TRANSCRIPTION_CONFIG,
         EntityType.OPENAI_REALTIME_CONFIG,
         EntityType.ELEVENLABS_REALTIME_CONFIG,
         EntityType.GEMINI_REALTIME_CONFIG,
-        EntityType.SYSTEM_ONE_CONFIG,
+        EntityType.DECISION_CONFIG,
         EntityType.LLM_MODEL,
         EntityType.EMBEDDING_MODEL,
-        EntityType.REALTIME_MODEL,
-        EntityType.REALTIME_TRANSCRIPTION_MODEL,
         EntityType.LLM_CONFIG_TAG,
         EntityType.LLM_MODEL_TAG,
         EntityType.EMBEDDING_MODEL_TAG,
@@ -112,6 +111,10 @@ class ExportAccessPolicy:
         if resource is None:
             return True
         return self._effective_permissions.can(resource, Permission.EXPORT)
+
+    def can_read(self, resource: ResourceType) -> bool:
+        """Whether the caller may read `resource` in the organization."""
+        return self._effective_permissions.can(resource, Permission.READ)
 
     def can_reveal_names(self, entity_type: EntityType) -> bool:
         """Whether the caller may see the names of excluded entities of this type."""

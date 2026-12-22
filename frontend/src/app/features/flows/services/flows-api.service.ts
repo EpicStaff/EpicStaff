@@ -213,6 +213,12 @@ export class FlowsApiService {
         return this.http.get<{ parent_flow_ids: number[] }>(`${this.apiUrl}${graphId}/subflow-usage/`);
     }
 
+    getRunRefusal(graphId: number): Observable<string | null> {
+        return this.http
+            .get<{ run_refusal: string | null }>(`${this.apiUrl}${graphId}/run-check/`)
+            .pipe(map(({ run_refusal }) => run_refusal));
+    }
+
     /** Loads every page of a paginated flows list: the first page, then all remaining pages in parallel.
      *  Only the query string of `next` is used: its host and scheme come from the proxy-forwarded
      *  headers and can be wrong, so every page is requested at the original `url`. */

@@ -21,7 +21,7 @@ from tables.services.session_callbacks.sender import SessionCallbackSender
 CHECKPOINT = base64.b64encode(b"checkpoint tuples written by crew").decode()
 CHECKPOINT_FORMAT = "langgraph-jsonplus/1"
 LANGGRAPH_VERSION = "1.2.11"
-ENVELOPE = {"tokens_used": 120, "remembered_outputs": ["summary"]}
+ENVELOPE = {"remembered_outputs": ["summary"]}
 MESSAGE = "Approve the refund of 40 EUR?"
 OPTIONS = ["Refund in full", "Partial refund", "Store credit"]
 

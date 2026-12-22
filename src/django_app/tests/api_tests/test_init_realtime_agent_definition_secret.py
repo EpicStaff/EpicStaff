@@ -1,12 +1,11 @@
 """Regression guard for secret resolution on the AgentDefinition realtime path.
 
-The `agent_id` path resolves `rt_api_key_secret_id` -> a transport-sealed value
-through `SecretResolver` before publishing to `realtime_agents:schema`. The
-`agent_definition_id` path must behave identically: same carrier fields, same
-org-scoped resolution. Merging `main` (which still read the removed plaintext
-`RealtimeConfig.api_key` column) into the secrets branch broke exactly this
-path, so both halves are pinned here — the key reaches the payload, and it can
-only come from the agent's own realtime config.
+The `agent_definition_id` path resolves `rt_api_key_secret_id` -> a
+transport-sealed value through `SecretResolver` before publishing to
+`realtime_agents:schema`, with org-scoped resolution. Merging an older branch
+that still read a removed plaintext api-key column broke exactly this path, so
+both halves are pinned here — the key reaches the payload, and it can only come
+from the agent's own realtime config.
 
 `config` is a client-supplied `DictField`. Naming a Secret in it
 (`rt_api_key_secret_id`) is ignored, whether the Secret belongs to another
@@ -21,7 +20,7 @@ from rest_framework.test import APIClient
 
 from agents.models import AgentDefinition
 from rbac.models import Organization
-from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgentDefinition
+from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 from tables.services.secrets import secret_service
 from tests.fixtures import *  # noqa: F401,F403
 from tests.sealed_values import open_sealed

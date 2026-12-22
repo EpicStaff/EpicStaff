@@ -9,7 +9,7 @@ Sources: the only author texts crew renders through `src.shared.flow_templates`:
 - `TaskNode.instructions`
 - `AgentNodeTask.instructions`, reported on its agent node
 - `KnowledgeNode.query`
-- `ClassificationDecisionTablePrompt.prompt_text`, LLM prompts only: a System One prompt reaches
+- `ClassificationDecisionTablePrompt.prompt_text`, LLM prompts only: a decision model prompt reaches
   crew with an empty `prompt_text`. `ClassificationDecisionTableNode.prompts` is never sent to
   crew.
 

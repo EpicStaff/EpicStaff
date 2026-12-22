@@ -13,7 +13,7 @@ PAUSE_REQUEST = PauseRequest(
     checkpoint="Y2hlY2twb2ludA==",
     checkpoint_format="langgraph-jsonplus/1",
     langgraph_version="1.2.11",
-    envelope={"tokens_used": 0, "remembered_outputs": []},
+    envelope={"remembered_outputs": []},
 )
 
 

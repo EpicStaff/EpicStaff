@@ -3,6 +3,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from common.utils import utcnow
 from domain.enums import (
     DocumentStatusEnum,
     IndexStatusEnum,
@@ -27,6 +28,7 @@ from src.shared.models.knowledge_new import (
     SearchResponse,
     SearchUsage,
 )
+from src.shared.spend import SpendLimitReached
 
 __all__ = [
     "CancelRequest",
@@ -72,6 +74,8 @@ class IndexingFailure(ValueObject):
         """
         if isinstance(error, KnowledgeError):
             return cls(code=error.code, fields=error.fields)
+        if isinstance(error, SpendLimitReached):
+            return cls(code=KnowledgeErrorCode.SPEND_LIMIT_REACHED)
         return cls(code=KnowledgeErrorCode.UNEXPECTED_ERROR)
 
 
@@ -79,9 +83,10 @@ class Rag(Entity):
     """A RAG's indexing state.
 
     `failure` is the failure recorded in this run. `error_message` is the text already
-    stored for an earlier one, loaded as is: the domain only clears it. `indexed_at` is
-    when a run last finished building an index the RAG can show; a failed or cancelled
-    run keeps the earlier one.
+    stored for an earlier one, loaded as is: the domain only clears it. `processed_at`
+    is when the last successful indexing run finished; `None` if the RAG was never
+    successfully indexed. A failed or cancelled run leaves the earlier index, and its
+    stamp, in place: a graph RAG that has an index rebuilds it in its other slot.
     """
 
     status: IndexStatusEnum
@@ -90,7 +95,7 @@ class Rag(Entity):
     error_message: str | None = None
     outdated_reasons: dict[str, str] = Field(default_factory=dict)
     slot: SlotEnum | None = None
-    indexed_at: datetime | None = None
+    processed_at: datetime | None = None
 
     def finish_document(self, *ids: int):
         self.indexing_document_ids.difference_update(ids)
@@ -124,6 +129,17 @@ class Rag(Entity):
         self.status = IndexStatusEnum.CANCELLED
         self._clear_failure()
 
+    def mark_as_interrupted(self):
+        """End a run that a service restart cut short.
+
+        The run's claimed documents are released in every case. Only a PROCESSING RAG
+        becomes failed: a django_app edit can mark the RAG outdated during a run, and
+        that status must survive.
+        """
+        self.indexing_document_ids.clear()
+        if self.status == IndexStatusEnum.PROCESSING:
+            self.mark_as_failed(IndexingFailure(code=KnowledgeErrorCode.INDEXING_INTERRUPTED))
+
     def _clear_failure(self):
         self.failure = None
         self.error_message = None
@@ -155,6 +171,7 @@ class Document(Entity):
     indexed_chunks: list[IndexedChunk] = Field(default_factory=list)
     failure: IndexingFailure | None = None
     error_message: str | None = None
+    processed_at: datetime | None = None
 
     @computed_field
     def extension(self) -> str:
@@ -174,11 +191,16 @@ class Document(Entity):
         self.indexed_chunks = chunks
         self.last_indexing_config = self.config.model_copy(deep=True)
         self.indexed_content_hash = self.content_hash
+        self.processed_at = utcnow()
 
     def mark_as_failed(self, failure: IndexingFailure):
         self.status = DocumentStatusEnum.FAILED
         self.failure = failure
         self.error_message = None
+        # Stamp on failure too: `processed_at` is "when the last indexing run touched this
+        # document", regardless of outcome. Migration 0324 backfilled historical `failed_at`
+        # into `processed_at`; stamping here keeps fresh failures consistent with that.
+        self.processed_at = utcnow()
 
 
 class GraphDocument(Entity):

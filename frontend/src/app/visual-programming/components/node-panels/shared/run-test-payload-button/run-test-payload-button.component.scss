@@ -8,10 +8,10 @@
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    height: 32px;
+    height: var(--control-height-sm);
     padding: 0 0.75rem;
     border: 1px solid var(--accent-color);
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: var(--accent-color);
     font-size: var(--text-body-small-large-size);
@@ -23,7 +23,7 @@
         border-color 0.2s ease;
 
     &--icon-only {
-        width: 32px;
+        width: var(--control-height-sm);
         padding: 0;
     }
 

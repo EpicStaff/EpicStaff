@@ -1,5 +1,5 @@
 // eslint-disable-next-line simple-import-sort/imports
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { Overlay, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import {
@@ -24,6 +24,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { linkOverlayToModalDialog } from '@shared/utils';
 import { filter, Observable } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
@@ -134,6 +135,8 @@ export class SelectDropdownComponent {
     private readonly stickyMinHeight = signal(0);
 
     readonly isOpen = signal(false);
+    /** Id of the open panel, for the trigger's `aria-controls`. */
+    readonly panelId = inject(_IdGenerator).getId('select-dropdown-panel-');
     readonly search = signal('');
 
     // Draft selection for multiple mode (committed only on Save Changes).
@@ -270,6 +273,7 @@ export class SelectDropdownComponent {
                 minWidth: this.minPanelWidth() ?? undefined,
                 maxWidth: this.maxPanelWidth() ?? undefined,
             });
+            linkOverlayToModalDialog(this.overlayRef, triggerEl.nativeElement);
 
             this.overlayRef
                 .backdropClick()

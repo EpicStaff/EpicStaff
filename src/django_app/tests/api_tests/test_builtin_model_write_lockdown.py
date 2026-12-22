@@ -2,7 +2,6 @@ import pytest
 from rest_framework.test import APIClient
 
 from ai_models.models import EmbeddingModel, LLMModel, Provider
-from tables.models.llm_models import RealtimeModel, RealtimeTranscriptionModel
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 
@@ -84,26 +83,6 @@ def _builtins(provider, org_a):
                 name="mine-emb", embedding_provider=provider, is_custom=True, org=org_a
             ),
             {"is_visible": False},
-        ),
-        (
-            "realtime-models",
-            RealtimeModel.objects.create(
-                name="builtin-rt", provider=provider, is_custom=False
-            ),
-            RealtimeModel.objects.create(
-                name="mine-rt", provider=provider, is_custom=True, org=org_a
-            ),
-            {"name": "renamed-rt"},
-        ),
-        (
-            "realtime-transcription-models",
-            RealtimeTranscriptionModel.objects.create(
-                name="builtin-tr", provider=provider, is_custom=False
-            ),
-            RealtimeTranscriptionModel.objects.create(
-                name="mine-tr", provider=provider, is_custom=True, org=org_a
-            ),
-            {"name": "renamed-tr"},
         ),
     ]
 

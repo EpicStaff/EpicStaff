@@ -50,7 +50,7 @@ def test_venv_is_listed_opened_and_deleted_from_the_page(superadmin_page: Page, 
 
     card.hover()
     card.get_by_test_id("venv-card-delete-button").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
 
     expect(card).to_have_count(0)
     superadmin_client.get(f"/api/venvs/{venv['id']}/", expect=404)

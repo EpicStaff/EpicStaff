@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { Observable, shareReplay } from 'rxjs';
+import { Observable, retry, shareReplay } from 'rxjs';
 
 import { ConfigService } from '../../services/config';
 
@@ -23,11 +23,15 @@ export class RealtimeVoicesService {
 
     private voices$: Observable<RealtimeVoicesMap> | null = null;
 
+    /**
+     * The voice catalog by provider, loaded once and shared. A failed load is retried twice; when it still fails
+     * the error reaches the subscribers and the next call loads again.
+     */
     getVoices(): Observable<RealtimeVoicesMap> {
         if (!this.voices$) {
             this.voices$ = this.http
                 .get<RealtimeVoicesMap>(this.configService.apiUrl + 'realtime-voices/')
-                .pipe(shareReplay(1));
+                .pipe(retry({ count: 2, delay: 1000 }), shareReplay(1));
         }
         return this.voices$;
     }

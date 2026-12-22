@@ -112,7 +112,7 @@
                             <div class="fallback-llm-field">
                                 <app-tooltip
                                     label="Fallback LLM (all prompts)"
-                                    tooltipText="Used when an LLM prompt's model call fails (rate limit, timeout, provider or auth error). Not used by System One entries, or by prompts whose own LLM is this one."
+                                    tooltipText="Used when an LLM prompt's model call fails (rate limit, timeout, provider or auth error). Not used by decision model entries, or by prompts whose own LLM is this one."
                                     [labelId]="fallbackLlmLabelId"
                                 />
                                 <app-llm-model-selector
@@ -257,7 +257,6 @@
                                     [readonly]="!canEditSecrets() || preStorageGrantLock() !== null"
                                     [names]="preSecretNames()"
                                     [tooltipText]="preSecretsTooltip()"
-                                    panelWidth="346px"
                                     [diffField]="'pre_computation.secret_names'"
                                     (valueChange)="onPreSecretsChange($event)"
                                 />
@@ -362,7 +361,6 @@
                                     [readonly]="!canEditSecrets() || postStorageGrantLock() !== null"
                                     [names]="postSecretNames()"
                                     [tooltipText]="postSecretsTooltip()"
-                                    panelWidth="346px"
                                     [diffField]="'post_computation.secret_names'"
                                     (valueChange)="onPostSecretsChange($event)"
                                 />
@@ -470,8 +468,8 @@
                                     <app-button
                                         mod="small"
                                         leftIcon="plus"
-                                        (click)="addSystemOnePrompt()"
-                                        >System One</app-button
+                                        (click)="addDecisionModelPrompt()"
+                                        >Decision model</app-button
                                     >
                                 </div>
                             </div>
@@ -517,8 +515,8 @@
                                                         icon="play"
                                                         size="8px"
                                                     ></app-svg-icon>
-                                                    @if (prompt.kind === 'system_one') {
-                                                        <span class="prompt-kind-tag">S1</span>
+                                                    @if (prompt.kind === 'decision') {
+                                                        <span class="prompt-kind-tag">Decision</span>
                                                     }
                                                     <!-- The row's action for the keyboard; its click reaches the row's handler. -->
                                                     <button
@@ -576,8 +574,8 @@
                                                         </div>
                                                     </ng-template>
 
-                                                    @if (prompt.kind === 'system_one') {
-                                                        <app-cdt-system-one-entry
+                                                    @if (prompt.kind === 'decision') {
+                                                        <app-cdt-decision-model-entry
                                                             [prompt]="prompt"
                                                             [readOnly]="isReadOnly()"
                                                             (promptChange)="updatePromptFields(prompt.id, $event)"
@@ -588,7 +586,7 @@
                                                             >
                                                                 <ng-container *ngTemplateOutlet="promptName" />
                                                             </div>
-                                                        </app-cdt-system-one-entry>
+                                                        </app-cdt-decision-model-entry>
                                                     } @else {
                                                         <ng-container *ngTemplateOutlet="promptName" />
                                                         <div class="prompt-field">
@@ -762,8 +760,8 @@
                                             <span class="visually-hidden">Restore removes this prompt: </span>
                                             <div class="prompt-card-header">
                                                 <div class="prompt-card-title">
-                                                    @if (removed.isSystemOne) {
-                                                        <span class="prompt-kind-tag">S1</span>
+                                                    @if (removed.isDecisionModel) {
+                                                        <span class="prompt-kind-tag">Decision</span>
                                                     }
                                                     <span class="prompt-id">{{ removed.id }}</span>
                                                     @if (removed.resultVariable) {

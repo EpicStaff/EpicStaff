@@ -40,10 +40,10 @@
             align-items: center;
             justify-content: center;
             flex-shrink: 0;
-            width: 40px;
-            height: 40px;
+            width: var(--control-height-md);
+            height: var(--control-height-md);
             padding: 0;
-            border-radius: 50%;
+            border-radius: var(--radius-lg);
             border: 1px solid var(--accent-color);
             background: transparent;
             color: var(--accent-color);
@@ -61,12 +61,19 @@
         }
     }
 
+    .dialog-body {
+        display: flex;
+        flex: 1;
+        min-height: 0;
+    }
+
     .dialog-content {
         padding: 1.5rem 2.5rem 1rem;
         display: flex;
         flex-direction: column;
         flex: 1;
         min-height: 0;
+        min-width: 0;
         overflow-y: auto;
 
         .filter-controls {
@@ -83,13 +90,6 @@
                 align-items: center;
                 // both buttons size their label in em, so this scales them down together
                 font-size: 0.875rem;
-
-                // the shared button gets the same height as Delete Selected beside it
-                app-action-dropdown-button {
-                    ::ng-deep .adb {
-                        height: 35px;
-                    }
-                }
             }
         }
 
@@ -126,14 +126,9 @@
 .page-size-input {
     width: 160px;
 
-    // the shared input-number frames itself with 4px corners and the generic input border
-    ::ng-deep .input__wrapper {
-        border-radius: 8px;
-
-        // keep the red border of an out-of-range value
-        &:not(.input__wrapper--invalid) {
-            border-color: var(--color-ks-line);
-        }
+    // the shared input-number frames itself with the generic input border; keep the red border of an out-of-range value
+    ::ng-deep .input__wrapper:not(.input__wrapper--invalid) {
+        border-color: var(--color-ks-line);
     }
 }
 
@@ -164,9 +159,9 @@
     background: var(--red-580) !important;
     color: var(--white) !important;
     border: none;
-    height: 35px;
+    height: var(--control-height-md);
     padding: 0 14px;
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     font-size: 0.95em;
     font-weight: 500;
     cursor: pointer;
@@ -187,5 +182,164 @@
     &--hidden {
         visibility: hidden;
         pointer-events: none;
+    }
+}
+
+.panel-divider {
+    position: relative;
+    width: 8px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: default;
+    transition: background 0.15s;
+    z-index: 1;
+
+    &.panel-divider--open {
+        cursor: col-resize;
+
+        &:hover {
+            background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+        }
+    }
+}
+
+.panel-toggle-btn {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    transform: translateY(-50%);
+    width: 24px;
+    height: 56px;
+    background: var(--color-sidenav-background);
+    border: 1px solid var(--color-divider-regular);
+    border-right: none;
+    border-radius: 8px 0 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    color: var(--color-text-secondary);
+    box-shadow: -2px 0 6px var(--black-alpha-15);
+    transition:
+        background 0.15s,
+        border-color 0.15s,
+        color 0.15s;
+
+    &:is(:hover, :focus-visible) {
+        background: color-mix(in srgb, var(--accent-color) 18%, var(--color-sidenav-background));
+        border-color: var(--accent-color);
+        color: var(--color-text-primary);
+    }
+}
+
+.right-panel {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-width: 0;
+    overflow: hidden;
+    transition: width 0.3s ease;
+
+    &.right-panel--open {
+        padding: 1.5rem 2.5rem 1rem 1.25rem;
+        border-left: 1px solid var(--color-divider-regular);
+    }
+
+    .preview-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 12px;
+        margin-bottom: 4px;
+        border-bottom: 1px solid var(--color-divider-regular);
+        flex-shrink: 0;
+    }
+
+    .preview-header-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .preview-header-icon {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        border-radius: var(--radius-sm);
+        background: color-mix(in srgb, var(--accent-color) 15%, transparent);
+        color: var(--accent-color);
+        flex-shrink: 0;
+    }
+
+    .preview-header-title {
+        font-size: var(--text-body-medium-size);
+        font-weight: var(--text-body-medium-weight);
+        color: var(--color-text-primary);
+        white-space: nowrap;
+    }
+
+    .preview-header-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+    }
+
+    .preview-session-id-badge {
+        font-size: var(--text-body-small-large-size);
+        font-weight: var(--text-body-small-large-weight);
+        color: var(--accent-color);
+        background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+        border: 1px solid color-mix(in srgb, var(--accent-color) 30%, transparent);
+        padding: 2px 8px;
+        border-radius: 4px;
+        white-space: nowrap;
+    }
+
+    .preview-open-btn {
+        background: var(--accent-color);
+        border: none;
+        color: var(--white);
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        padding: 0;
+        border-radius: var(--radius-sm);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 0.18s;
+
+        &:is(:hover, :focus-visible) {
+            background: var(--accent-color-hover);
+        }
+    }
+
+    .preview-body {
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        padding: 5px;
+        --color-nodes-background: var(--slate-620-alpha-65);
+    }
+
+    .preview-empty {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.8125rem;
+        color: var(--color-text-secondary);
+        opacity: 0.5;
+        user-select: none;
     }
 }

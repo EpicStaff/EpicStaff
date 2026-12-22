@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 
 import pytest
@@ -7,7 +8,10 @@ from httpx import ASGITransport, AsyncClient
 
 from app.controllers.ingest_routes import build_ingest_router
 from app.domains.sessions.domain import SESSIONS
+from app.domains.sessions.index import SESSIONS_INDEX
+from app.repositories.opensearch_repository import OpenSearchAuditRepository
 from src.shared.models import SessionAuditEvent
+from tests._fakes import build_recording_opensearch_client
 
 API_KEY = "test-ingest-key"
 
@@ -149,3 +153,30 @@ async def test_ingest_keeps_each_events_retention_and_defaults_a_missing_one_to_
         ("evt-tiered", 90),
         ("evt-old-sender", 0),
     ]
+
+
+@pytest.mark.asyncio
+async def test_ingest_with_a_lone_surrogate_event_returns_200_for_the_whole_batch():
+    """JSON allows an escaped lone surrogate ("\\ud800") that UTF-8 cannot
+    encode. Sent to the real repository and OpenSearch client, it must not
+    turn the batch into a 500: every event is indexed, the bad character
+    stored as U+FFFD."""
+    opensearch_client, indexed_sources = build_recording_opensearch_client()
+    app = _build_app(OpenSearchAuditRepository(opensearch_client, SESSIONS_INDEX, SessionAuditEvent))
+    surrogate_event = dict(_make_event("evt-surrogate"), details={"text": "a\ud800b"})
+    # json.dumps escapes non-ASCII by default, so the body carries the six
+    # characters \ud800, exactly as a client serializer would send them.
+    body = json.dumps([_make_event("evt-1"), surrogate_event, _make_event("evt-3")])
+
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.post(
+            "/api/audit/sessions/events",
+            content=body,
+            headers={"X-API-Key": API_KEY, "Content-Type": "application/json"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.json() == {"received": 3}
+    assert set(indexed_sources) == {"evt-1", "evt-surrogate", "evt-3"}
+    assert indexed_sources["evt-surrogate"]["details"] == {"text": "a�b"}

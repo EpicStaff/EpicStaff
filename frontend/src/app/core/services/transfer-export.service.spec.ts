@@ -35,10 +35,12 @@ describe('TransferExportService', () => {
     let httpMock: HttpTestingController;
     let clicks: string[];
     let toastError: ReturnType<typeof vi.fn>;
+    let toastSuccess: ReturnType<typeof vi.fn>;
 
     beforeEach(() => {
         clicks = [];
         toastError = vi.fn();
+        toastSuccess = vi.fn();
         vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
             clicks.push(this.href);
         });
@@ -47,7 +49,7 @@ describe('TransferExportService', () => {
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } },
-                { provide: ToastService, useValue: { error: toastError, warning: vi.fn() } },
+                { provide: ToastService, useValue: { error: toastError, success: toastSuccess, warning: vi.fn() } },
             ],
         });
         service = TestBed.inject(TransferExportService);
@@ -77,6 +79,9 @@ describe('TransferExportService', () => {
 
         expect(clicks).toEqual([expect.stringContaining(DOWNLOAD_URL)]);
         expect(finished.map((job) => job.id)).toEqual(['job-1']);
+        expect(toastSuccess.mock.calls.map(([message]) => message)).toEqual([
+            'The export of "Handbook" is ready. Its archive is also in Exports and imports.',
+        ]);
     });
 
     it.each([

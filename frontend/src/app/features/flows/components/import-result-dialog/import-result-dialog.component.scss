@@ -101,10 +101,10 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            width: 40px;
-            height: 40px;
+            width: var(--control-height-md);
+            height: var(--control-height-md);
             margin-left: 1rem;
-            border-radius: 50%;
+            border-radius: var(--radius-lg);
             border: 1px solid var(--accent-color);
             background: transparent;
             color: var(--accent-color);
@@ -119,8 +119,9 @@
         .dialog-title {
             flex: 1;
             margin: 0;
-            font-size: 1.5rem;
-            font-weight: 500;
+            font-size: var(--text-h3-size);
+            font-weight: var(--text-h3-weight);
+            line-height: var(--text-h3-line-height);
             color: var(--color-text-primary);
         }
 
@@ -128,7 +129,10 @@
             background: none;
             border: none;
             cursor: pointer;
-            padding: 0.5rem;
+            width: var(--control-height-sm);
+            height: var(--control-height-sm);
+            padding: 0;
+            border-radius: var(--radius-sm);
             display: flex;
             align-items: center;
             justify-content: center;
@@ -197,13 +201,22 @@
         .summary-block {
             display: flex;
             flex-direction: row;
+            flex-wrap: wrap;
+            row-gap: 0.5rem;
+
+            // Follows the heading in reading order but shows on its own line under the heading and the totals.
+            .skipped-note {
+                order: 1;
+                flex-basis: 100%;
+                margin: 0;
+                color: var(--color-ks-transparent-text-60);
+            }
 
             .summary-title {
                 margin: 0;
                 font-size: 1.12rem;
                 font-weight: 500;
                 color: var(--color-text-primary);
-                letter-spacing: 0.5px;
                 flex: 1;
                 .summary-count {
                     font-weight: 500;
@@ -261,11 +274,11 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            width: 2.5rem;
-            height: 2.5rem;
+            width: var(--control-height-md);
+            height: var(--control-height-md);
             background: var(--color-input-background);
             border: none;
-            border-radius: 4px;
+            border-radius: var(--radius-lg);
             cursor: pointer;
             color: var(--color-text-primary);
             transition:
@@ -460,7 +473,6 @@
                 align-items: center;
                 gap: 0.5rem;
                 text-transform: uppercase;
-                letter-spacing: 0.4px;
 
                 .subgroup-count {
                     font-size: 0.8rem;
@@ -536,7 +548,6 @@
                 border-radius: 4px;
                 font-size: var(--text-body-small-size);
                 font-weight: var(--text-body-small-weight);
-                letter-spacing: 0.3px;
                 white-space: nowrap;
                 margin-right: calc(2rem + 1rem);
 
@@ -563,13 +574,13 @@
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                width: 2rem;
-                height: 2rem;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
                 background: none;
                 border: 1px solid var(--accent-color);
                 cursor: pointer;
                 color: var(--accent-color);
-                border-radius: 4px;
+                border-radius: var(--radius-sm);
                 transition: all 0.2s ease;
                 padding: 0;
 

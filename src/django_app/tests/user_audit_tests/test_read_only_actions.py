@@ -46,6 +46,8 @@ FALLBACK_RECORDED_ROUTES = frozenset(
     {
         "DELETE api/agent-definitions/<pk>/purge/",
         "POST api/agent-definitions/<pk>/restore/",
+        "DELETE api/flow-versions-bin/<pk>/purge/",
+        "POST api/flow-versions-bin/<pk>/restore/",
         "PUT api/classification-decision-table-node/<pk>/explanations/",
         "PUT api/documents/<pk>/content/",
         "DELETE api/graph-rag/<pk>/documents/<document_id>/",
@@ -89,6 +91,8 @@ HOOK_RECORDED_ROUTES = frozenset(
         # PurgeService record each item; RecycleBinEmptyView purges through them.
         "POST api/agent-definitions/recycle-bin/purge/",
         "POST api/agent-definitions/recycle-bin/restore/",
+        "POST api/flow-versions-bin/recycle-bin/purge/",
+        "POST api/flow-versions-bin/recycle-bin/restore/",
         "POST api/graphs/recycle-bin/purge/",
         "POST api/graphs/recycle-bin/restore/",
         "POST api/key-value-tables/recycle-bin/purge/",
@@ -119,7 +123,7 @@ HOOK_RECORDED_ROUTES = frozenset(
         "POST api/graphs/bulk-delete/",
         "POST api/llm-configs/bulk-delete/",
         "POST api/openai-realtime-configs/bulk-delete/",
-        "POST api/system-one-configs/bulk-delete/",
+        "POST api/decision-configs/bulk-delete/",
         # move_to_recycle_bin (DeleteService) records each binned row.
         "POST api/mcp-tools/bulk-delete/",
         "POST api/python-code-tool/bulk-delete/",
@@ -141,6 +145,8 @@ HOOK_RECORDED_ROUTES = frozenset(
         "POST api/graphs/import/",
         "POST api/mcp-tools/import/",
         "POST api/python-code-tool/import/",
+        "POST api/custom-libraries/import/",
+        "POST api/venvs/import/",
         # TransferJobService.remove_jobs records each export or import job it deletes.
         "POST api/transfer-jobs/clear/",
         # DocumentManagementService records each uploaded, copied or deleted document

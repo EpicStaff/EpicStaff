@@ -14,7 +14,7 @@ them coincide.
 import pytest
 from proxies.sandbox.models import SandboxVenvBinding
 from rbac.models import Organization
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import PermissionDenied
 
 from rbac.models.enums import Permission, ResourceType
 
@@ -26,7 +26,7 @@ from tables.import_export.services.export_service import ExportService
 from tables.import_export.services.import_service import ImportService
 from tables.models import PythonCode, PythonCodeTool
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
-from tests.import_export_tests.venv_fakes import upstream_venv
+from tests.import_export_tests.venv_fakes import upstream_library, upstream_venv, upstream_wheel
 
 
 @pytest.fixture
@@ -109,12 +109,13 @@ class TestExport:
 
         assert export_data[EntityType.VENV][0]["libs"] == [exported]
 
-    def test_an_environment_built_on_a_stored_package_is_not_written_out(
-        self, default_org, sandbox
+    def test_a_stored_library_is_exported_marked_custom(
+        self, default_org, sandbox, library_sandbox
     ):
-        """A custom library exists only for the organization that uploaded it, and the
-        file can carry its name but not the package. Exported anyway, that name would
-        be resolved against a package index on the other side."""
+        """Without the marking the importing side would resolve the name against a
+        package index, which may answer with someone else's package."""
+        upstream_library(library_sandbox, default_org, library_id=77)
+        upstream_wheel(library_sandbox, 77, "1.0", wheel_id=501)
         binding = upstream_venv(
             sandbox,
             default_org,
@@ -125,14 +126,12 @@ class TestExport:
             venv_id=4711,
         )
 
-        with pytest.raises(ValidationError) as refusal:
-            export_tool(tool_in(default_org, binding), default_org)
+        export_data = export_tool(tool_in(default_org, binding), default_org)
 
-        message = str(refusal.value.detail)
-        assert "scraper-venv" in message
-        assert "acme-core" in message
-        # The ordinary library of the same environment is nobody's business here.
-        assert "httpx" not in message
+        assert export_data[EntityType.VENV][0]["libs"] == [
+            {"name": "acme-core", "specification": ">=1.0", "is_custom": True},
+            {"name": "httpx", "specification": ">=0.28"},
+        ]
 
     def test_a_built_in_tools_environment_of_another_org_stays_out(
         self, default_org, target_org, sandbox

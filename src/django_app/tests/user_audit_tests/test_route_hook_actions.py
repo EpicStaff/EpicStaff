@@ -35,10 +35,7 @@ from tables.models.knowledge_models import (
     NaiveRag,
     NaiveRagDocumentConfig,
 )
-from tables.models.webhook_models import (
-    RealtimeChannel,
-    TwilioChannel,
-)
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.knowledge_services.graph_rag_service import GraphRagService
 from tables.services.secrets import secret_service
 from tables.services.storage_service.manager import StorageManager
@@ -690,7 +687,7 @@ def test_twilio_webhook_configuration_records_the_voice_channel_updated(
         auth_token_secret=secret_service.create(text="twilio", org=acme, name="TWILIO_TOKEN"),
     )
 
-    with patch("tables.services.twilio_service._twilio_request"):
+    with patch("realtime.services.twilio_service._twilio_request"):
         response = _send(
             admin_client,
             "post",

@@ -123,11 +123,12 @@ import { EmbeddingModelItemComponent } from './embedding-model-item/embedding-mo
                 justify-content: space-between;
                 background-color: var(--color-input-background);
                 border: 1px solid var(--color-input-border);
-                border-radius: 4px;
-                padding: 0.625rem 0.75rem;
+                border-radius: var(--radius-lg);
+                box-sizing: border-box;
+                height: var(--control-height-md);
+                padding: 0 0.75rem;
                 cursor: pointer;
                 transition: border-color 0.2s ease;
-                min-height: 42px;
             }
 
             .selected-model:hover {
@@ -220,8 +221,10 @@ import { EmbeddingModelItemComponent } from './embedding-model-item/embedding-mo
                 width: 100%;
                 background-color: var(--color-input-background);
                 border: 1px solid var(--color-input-border);
-                border-radius: 4px;
-                padding: 6px 10px;
+                border-radius: var(--radius-sm);
+                box-sizing: border-box;
+                height: var(--control-height-sm);
+                padding: 0 10px;
                 color: var(--color-text-primary);
                 font-size: 0.875rem;
                 outline: none;

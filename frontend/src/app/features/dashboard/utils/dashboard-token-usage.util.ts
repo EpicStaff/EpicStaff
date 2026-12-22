@@ -10,6 +10,7 @@ import {
 export interface DashboardTokenUsageRow {
     id: string;
     graphId?: number;
+    source?: { kind: string; ref: string };
     name: string;
     icon: string;
     kind: string;
@@ -44,6 +45,7 @@ export function sourceUsageRow(source: DashboardSourceStats): DashboardTokenUsag
     const trigger = source.source_kind === 'trigger' ? sessionTriggerType(source.source_ref) : null;
     return {
         id: `${source.source_kind}-${source.source_ref}`,
+        source: { kind: source.source_kind, ref: source.source_ref },
         name: trigger?.label ?? (source.source_name || source.source_ref || kind.label),
         icon: trigger?.icon ?? kind.icon,
         kind: kind.label,

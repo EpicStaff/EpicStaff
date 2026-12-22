@@ -1,0 +1,113 @@
+<app-dialog-shell
+    [dialogTitle]="title"
+    [closeDisabled]="isSubmitting()"
+    (appEnterSubmit)="confirm()"
+    [appEnterSubmitDisabled]="isSubmitting()"
+>
+    @if (data.release; as release) {
+        <p class="add__summary text-body">
+            <strong>{{ data.organizationName }} gets {{ data.pluginName }} {{ release.version }},</strong>
+            the version this EpicStaff runs. Here is what it may do there.
+        </p>
+
+        @if (release.warnings.length > 0) {
+            <section
+                class="add__warnings"
+                aria-labelledby="plugin-store-add-warnings-title"
+            >
+                <h3
+                    id="plugin-store-add-warnings-title"
+                    class="add__warnings-title text-body-bold"
+                >
+                    Review warnings
+                </h3>
+                <ul class="add__warnings-list">
+                    @for (warning of release.warnings; track warning.code + warning.message) {
+                        <li class="text-body">{{ warning.message }}</li>
+                    }
+                </ul>
+            </section>
+        }
+
+        <app-plugin-store-access-facts
+            [access]="release.access"
+            [outboundHosts]="release.outbound_hosts"
+            [usesDatabase]="release.uses_database"
+        />
+
+        <h3 class="add__subtitle text-body-medium">Permissions for people</h3>
+        @if (release.user_permissions.length > 0) {
+            <table class="add__table">
+                <thead>
+                    <tr>
+                        <th scope="col">Permission</th>
+                        <th scope="col">Org Admin</th>
+                        <th scope="col">Member</th>
+                        <th scope="col">Viewer</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (permission of release.user_permissions; track permission.action) {
+                        <tr>
+                            <th scope="row">
+                                <div class="add__permission">
+                                    <span>{{ permission.label }}</span>
+                                    @if (permission.description) {
+                                        <span class="add__permission-description text-body-small">{{
+                                            permission.description
+                                        }}</span>
+                                    }
+                                </div>
+                            </th>
+                            <td>{{ permission.defaults.org_admin ? 'Yes' : 'No' }}</td>
+                            <td>{{ permission.defaults.member ? 'Yes' : 'No' }}</td>
+                            <td>{{ permission.defaults.viewer ? 'Yes' : 'No' }}</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        } @else {
+            <p class="add__none text-body">None</p>
+        }
+    }
+    <p class="add__roles text-body">
+        Built-in roles get these defaults, which no organization can change.
+        @if (canEditRoles) {
+            Custom roles get no access until you set it in
+            <a
+                class="add__link"
+                [routerLink]="rolesUrl"
+                (click)="close()"
+                >Roles</a
+            >.
+        } @else {
+            Custom roles get no access until someone who can edit roles sets it in Roles.
+        }
+    </p>
+
+    @if (submitError(); as message) {
+        <div
+            class="dialog__error text-body"
+            role="alert"
+        >
+            {{ message }}
+        </div>
+    }
+
+    <app-button
+        dialogFooter="cancel"
+        type="outline-primary"
+        [disabled]="isSubmitting()"
+        (click)="close()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogFooter
+        type="primary"
+        [disabled]="isSubmitting()"
+        (click)="confirm()"
+    >
+        {{ isSubmitting() ? 'Adding…' : wording.confirmLabel }}
+    </app-button>
+</app-dialog-shell>

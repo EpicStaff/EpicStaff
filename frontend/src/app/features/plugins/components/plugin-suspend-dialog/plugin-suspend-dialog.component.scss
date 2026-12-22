@@ -1,6 +1,16 @@
 @use '../plugin-dialog' as plugin-dialog;
 
-@include plugin-dialog.plugin-dialog(600px);
+// The title icon: amber for an action to think twice about, as in the confirmation dialog.
+app-dialog-shell {
+    --dialog-shell-icon-color: var(--color-ks-status-warning);
+}
+
+// A preview that failed to load, with its Retry button.
+.dialog__load-error {
+    @include plugin-dialog.plugin-load-error;
+}
+
+@include plugin-dialog.plugin-refusal(dialog__error);
 
 .suspend__summary,
 .suspend__kept {

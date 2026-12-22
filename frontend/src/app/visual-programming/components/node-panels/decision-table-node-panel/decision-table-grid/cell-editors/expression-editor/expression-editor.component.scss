@@ -1,7 +1,7 @@
 .expression-editor-container {
     background-color: var(--graphite-878);
     border: 1px solid var(--accent-color);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     box-shadow:
         0 0 0 2px var(--purple-alpha-20),
         0 4px 16px var(--black-alpha-40);

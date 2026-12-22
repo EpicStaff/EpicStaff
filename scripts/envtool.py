@@ -115,6 +115,7 @@ FEATURES = (
     Feature(
         "Plugins", "PLUGINS_ENABLED", "plugins", ("es_plugins", "plugins_db", "plugins_egress"), ()
     ),
+    Feature("Voice", "REALTIME_ENABLED", "realtime", ("realtime",), ("REALTIME_LOG_LEVEL",)),
 )
 # Default none in every target: django_app, nginx, es_plugins and plugins_db refuse none while
 # plugins are on, so the wizard generates them even for local files.
@@ -212,8 +213,9 @@ SERVER_SIZES = {
     "large": "Large: 8 or more CPUs (Django as in the defaults)",
 }
 # crewdb has ~197 usable connections (max_connections=200 in docker-compose.yaml, less 3 for
-# superusers) and the other services take ~50; django_app holds up to DJANGO_SGI_WORKERS x
-# DJANGO_DB_POOL_MAX_SIZE + 8, so at pool 15 it fits 9 workers (test_envtool.py checks every size).
+# superusers), the other services take ~50 and django_jobs up to 16; django_app holds up to
+# DJANGO_SGI_WORKERS x DJANGO_DB_POOL_MAX_SIZE, so at pool 15 it fits 8 workers (test_envtool.py
+# checks every size).
 # chatdb is a separate Postgres with the default max_connections of 100 (6 workers max).
 # Under a burst each session costs Django ~0.11 CPU-seconds and the sandbox ~0.13, so Django
 # needs about 40% of the cores: 3 servers on 4-7 cores leave the sandbox, Postgres and crew room.
@@ -237,6 +239,7 @@ class MemoryLimit(NamedTuple):
 MEMORY_LIMITS = (
     MemoryLimit("CREW_MEMORY", ("crew",), 2048, 384, None),
     MemoryLimit("CREWDB_MEMORY", ("crewdb",), 2048, 384, None),
+    MemoryLimit("DJANGO_JOBS_MEMORY", ("django_jobs",), 2048, 768, None),
     MemoryLimit("SANDBOX_MEMORY", ("sandbox_new",), 1024, 256, None),
     MemoryLimit("SANDBOX_WORKER_MEMORY", ("sandbox_worker",), 2048, 512, None),
     MemoryLimit("KNOWLEDGE_MEMORY", ("knowledge_new",), 2048, 512, None),
@@ -248,7 +251,7 @@ MEMORY_LIMITS = (
 # Limit variable -> (worker variable, MiB per worker, base MiB, profile). Never scaled down:
 # below this the workers themselves run out of memory.
 WORKER_MEMORY = {
-    "DJANGO_MEMORY": ("DJANGO_SGI_WORKERS", 512, 1024, None),
+    "DJANGO_MEMORY": ("DJANGO_SGI_WORKERS", 512, 512, None),
     "CHAT_MEMORY": ("CHAT_WORKERS", 256, 512, "chat"),
 }
 # Compose service -> (memory MiB, pids, profile). Written in docker-compose.yaml, not in `.env`.
@@ -260,7 +263,7 @@ FIXED_LIMITS = {
     "volume-permissions": (64, 64, None),
     "webhook": (128, 128, None),
     "manager": (128, 128, None),
-    "realtime": (256, 256, None),
+    "realtime": (256, 256, "realtime"),
     "mailpit": (128, 64, "dev"),
     "auditor": (512, 256, "auditor"),
     "chatdb": (512, 512, "chat"),
@@ -1375,8 +1378,10 @@ def create_env_file(
             steps.append("Put the TLS certificate in src/nginx/certs (see docs/setup/ssl.md).")
         if serving_mode == "proxy-tls":
             steps += [
-                "If your load balancer adds X-Forwarded-For, set DJANGO_NUM_PROXIES=2 in the",
-                "file; otherwise login throttling treats every user as the balancer.",
+                "List your load balancer in NGINX_TRUSTED_PROXIES in the file. The load",
+                "balancer must set X-Forwarded-Proto and append the client's address to",
+                "X-Forwarded-For (docs/setup/ssl.md). Otherwise links are http:// and",
+                "every visitor shares one login rate limit.",
             ]
         plugins_parent = plugin_zone_parent(overrides.get("PLUGINS_HOST_TEMPLATE", ""))
         if enabled["PLUGINS_ENABLED"] and not plugins_parent.endswith(".localhost"):

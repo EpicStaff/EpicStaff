@@ -24,8 +24,7 @@ describe('ConfirmationDialogService', () => {
     it.each<[string, DialogResult | undefined, ConfirmationResult]>([
         ['confirmed', { action: 'confirm' }, true],
         ['cancelled', { action: 'cancel' }, false],
-        ['closed with its ×', { action: 'close' }, 'close'],
-        ['dismissed', undefined, 'close'],
+        ['dismissed with its ×, Esc or the backdrop', undefined, 'close'],
     ])('emits the answer of a dialog %s', (_case, result, expected) => {
         dialogResult = result;
         let answer: ConfirmationResult | undefined;
@@ -35,6 +34,14 @@ describe('ConfirmationDialogService', () => {
             .subscribe((value) => (answer = value));
 
         expect(answer).toBe(expected);
+    });
+
+    it('opens every confirmation with the shared 560px size and no panel class of its own', () => {
+        service().confirm({ title: 'Sure?', message: 'Sure?' }).subscribe();
+
+        const config = open.mock.calls[0][1];
+        expect(config.width).toBe('560px');
+        expect(config.panelClass).toBeUndefined();
     });
 
     it('escapes the item name in the recycle-bin prompt, truncating it before escaping', () => {

@@ -4,18 +4,23 @@ import json
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import fakeredis
 import pytest
 from django.conf import settings as django_settings
 from rest_framework import status
 from rest_framework.test import APIClient
+from src.shared.redis_keys.session_token_usage import session_token_usage_key
+from src.shared.spend import TokenBudgetReached
+from src.shared.spend import check as spend_check
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models import ApprovalRecipient, ApprovalRequest, HumanApprovalNode, Session, SessionCallback
+from tables.services.redis_service import RedisService
 from tests.human_approval_helpers import (
     CHECKPOINT,
     CHECKPOINT_FORMAT,
@@ -525,6 +530,69 @@ def test_a_listed_members_decision_resumes_the_same_session(
         "decided_by_display": "Mia Member",
     }
     assert datetime.fromisoformat(decided_at)
+
+
+@pytest.fixture
+def ledger_redis():
+    """A fake Redis behind RedisService that keeps what is written; crew listens (publish = 2)."""
+    fake = fakeredis.FakeRedis(server=fakeredis.FakeServer())
+    client = MagicMock(wraps=fake)
+    client.publish.return_value = 2
+    with patch.object(RedisService(), "_redis_client", client):
+        yield client
+
+
+USED_BEFORE_THE_PAUSE = {
+    "total_tokens": 5000,
+    "prompt_tokens": 4000,
+    "completion_tokens": 1000,
+    "successful_requests": 2,
+    "total_cost_usd": 0.5,
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("live_total", "expected_total"),
+    [
+        # The wait outlasted the hash's TTL: the stored total is put back.
+        pytest.param(None, 5000, id="expired-total-is-restored"),
+        # Still there: it is the newer count and is not replaced.
+        pytest.param(5200, 5200, id="live-total-is-kept"),
+    ],
+)
+def test_a_resume_keeps_the_tokens_used_before_the_pause_against_the_budget(
+    system_client,
+    acme,
+    admin_acme,
+    member_only,
+    ledger_redis,
+    django_capture_on_commit_callbacks,
+    live_total,
+    expected_total,
+):
+    graph, node = approval_flow(acme, admin_acme, "Refunds", [member_only])
+    session = waiting_session(system_client, graph, node)
+    Session.objects.filter(pk=session.pk).update(
+        token_budget=5000, token_usage=USED_BEFORE_THE_PAUSE
+    )
+    usage_key = session_token_usage_key(session.pk)
+    ledger_redis.delete(usage_key)
+    if live_total is not None:
+        ledger_redis.hset(usage_key, "total_tokens", live_total)
+    ledger_redis.publish.reset_mock()
+    me = org_client(member_only, acme)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        response = decide(me, request_id_of(me, session), "approved")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (payload,) = published_session_payloads(ledger_redis)
+    assert payload["token_budget"] == 5000
+    assert int(ledger_redis.hget(usage_key, "total_tokens")) == expected_total
+    # The first LLM call of the resumed run is refused by the spend ledger.
+    with pytest.raises(TokenBudgetReached):
+        spend_check(ledger_redis, org_id=None, session_id=session.pk, token_budget=5000)
 
 
 @pytest.mark.django_db

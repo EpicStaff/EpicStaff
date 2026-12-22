@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { ConnectedPosition, Overlay, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import { CommonModule } from '@angular/common';
@@ -28,7 +28,7 @@ import { FormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { LabelColor, LabelTreeNode } from '@shared/models';
 import { LABELS_STORE } from '@shared/services';
-import { extractHttpErrorMessage } from '@shared/utils';
+import { extractHttpErrorMessage, linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
@@ -120,6 +120,7 @@ export class LabelDropdownComponent implements OnInit {
     private readonly injector = inject(Injector);
 
     readonly isOpen = signal<boolean>(false);
+    protected readonly panelId = inject(_IdGenerator).getId('label-dropdown-panel-');
     readonly localCheckedIds = signal<Set<number>>(new Set());
     readonly localIndeterminateIds = signal<Set<number>>(new Set());
 
@@ -255,6 +256,7 @@ export class LabelDropdownComponent implements OnInit {
             hasBackdrop: true,
             backdropClass: 'cdk-overlay-transparent-backdrop',
         });
+        linkOverlayToModalDialog(this.overlayRef, originElement);
 
         this.overlayRef
             .backdropClick()

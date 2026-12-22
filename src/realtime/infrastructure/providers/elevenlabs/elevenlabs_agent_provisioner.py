@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 import httpx
 from domain.models.realtime_tool import RealtimeTool
 from loguru import logger
+from src.shared.realtime_voices import voice_ids
 from utils.singleton_meta import SingletonMeta
 
 from infrastructure.messaging.redis_service import RedisService
@@ -16,24 +17,42 @@ _HTTP_TIMEOUT = 30.0
 _CACHE_TTL = 3600  # 1 hour
 _LISTING_PAGE_SIZE = 100
 _TOOL_NAME_SEPARATOR = "__"
+# The TTS models used when the voice configuration names none.
 _TTS_MODEL_EN = "eleven_turbo_v2"
 _TTS_MODEL_MULTILINGUAL = "eleven_flash_v2_5"
+# The agent payload carries no language: the language is sent per conversation, as an
+# override when the conversation starts. The rule "a v2 model for English, a v2.5 model
+# for any other language" is kept from the earlier fixed choice of `_TTS_MODEL_EN` and
+# `_TTS_MODEL_MULTILINGUAL`; nothing in this repository documents where it comes from.
+# So a configured Turbo or Flash model is swapped for its counterpart of the same family
+# and the other version: the agent follows the version rule and keeps the user's Turbo
+# or Flash choice. Every other model is sent as configured.
+_ENGLISH_COUNTERPART = {
+    "eleven_turbo_v2_5": "eleven_turbo_v2",
+    "eleven_flash_v2_5": "eleven_flash_v2",
+}
+_MULTILINGUAL_COUNTERPART = {
+    english_model: multilingual_model
+    for multilingual_model, english_model in _ENGLISH_COUNTERPART.items()
+}
 # Part of the content hash. Change it whenever the agent payload changes shape without
 # its inputs changing, so agents cached under the previous shape are re-provisioned.
 _AGENT_PAYLOAD_SHAPE = "prompt.tool_ids"
-_OPENAI_VOICE_NAMES = {
-    "alloy",
-    "ash",
-    "ballad",
-    "coral",
-    "echo",
-    "fable",
-    "onyx",
-    "nova",
-    "sage",
-    "shimmer",
-    "verse",
-}
+_DEFAULT_VOICE_ID = "21m00Tcm4TlvDq8ikWAM"  # Rachel
+# Voice names of the other providers, lowercased. A definition switched to ElevenLabs
+# keeps the OpenAI or Gemini voice it held, and ElevenLabs rejects such a name as a
+# tts.voice_id, so these get the default voice. `fable`, `onyx` and `nova` are older
+# OpenAI voices, no longer in the catalog, that existing definitions may still hold.
+_NON_ELEVENLABS_VOICE_NAMES = frozenset(
+    voice.lower() for voice in voice_ids("openai") | voice_ids("gemini") | {"fable", "onyx", "nova"}
+)
+
+
+def _elevenlabs_voice_id(voice: str | None) -> str:
+    """Return `voice`, or the default voice when it is empty or another provider's voice."""
+    if not voice or voice.lower() in _NON_ELEVENLABS_VOICE_NAMES:
+        return _DEFAULT_VOICE_ID
+    return voice
 
 
 def remote_agent_name(org_id: int, rt_agent_definition_id: int) -> str:
@@ -44,6 +63,47 @@ def remote_agent_name(org_id: int, rt_agent_definition_id: int) -> str:
     organization and the configuration are both part of the name to rule that out.
     """
     return f"EpicStaff-org{org_id}-rtdef{rt_agent_definition_id}"
+
+
+def _is_english(language: str | None) -> bool:
+    """Return whether `language` is English: empty, or `en` in any case with any region.
+
+    `en`, `EN`, `en-US` and `en_GB` are all English.
+    """
+    language = (language or "").strip()
+    if not language:
+        return True
+    primary_subtag = language.replace("_", "-").split("-", 1)[0]
+    return primary_subtag.lower() == "en"
+
+
+def _resolve_tts_model(configured_model: str | None, language: str | None) -> str:
+    """Return the TTS model a remote agent speaking `language` is provisioned with.
+
+    The configured model is used unchanged, except a Turbo or Flash model of the
+    version that does not fit the language, which becomes its counterpart (see
+    `_ENGLISH_COUNTERPART`). Any other model goes to ElevenLabs as configured, and
+    ElevenLabs alone decides whether it accepts it.
+
+    Args:
+        configured_model: The voice configuration's model name. Empty picks the
+            default model for the language.
+        language: Language code of the conversation; see `_is_english`.
+    """
+    is_english = _is_english(language)
+    if not configured_model:
+        return _TTS_MODEL_EN if is_english else _TTS_MODEL_MULTILINGUAL
+    counterparts = _ENGLISH_COUNTERPART if is_english else _MULTILINGUAL_COUNTERPART
+    counterpart = counterparts.get(configured_model)
+    if counterpart is None:
+        return configured_model
+    logger.info(
+        "EL Provisioner: TTS model {!r} does not fit language {!r}, using its counterpart {!r}",
+        configured_model,
+        language,
+        counterpart,
+    )
+    return counterpart
 
 
 def _local_tool_name(rt_tool: RealtimeTool) -> str:
@@ -191,6 +251,7 @@ class ElevenLabsAgentProvisioner(metaclass=SingletonMeta):
         voice: str,
         rt_tools: list[RealtimeTool],
         llm_model: str,
+        tts_model: str,
         language: str | None = None,
         temperature: float | None = None,
     ) -> str:
@@ -203,7 +264,6 @@ class ElevenLabsAgentProvisioner(metaclass=SingletonMeta):
             f"{remote_tool_name(tool_prefix, t)}:{t.name}:{t.description}:{t.parameters.model_dump_json()}"
             for t in rt_tools
         )
-        tts_model = _TTS_MODEL_EN if not language or language == "en" else _TTS_MODEL_MULTILINGUAL
         raw = json.dumps(
             {
                 "instructions": instructions,
@@ -244,6 +304,7 @@ class ElevenLabsAgentProvisioner(metaclass=SingletonMeta):
         voice: str,
         rt_tools: list[RealtimeTool],
         llm_model: str,
+        tts_model: str | None = None,
         language: str | None = None,
         temperature: float | None = None,
     ) -> str:
@@ -252,16 +313,27 @@ class ElevenLabsAgentProvisioner(metaclass=SingletonMeta):
         Args:
             agent_name: The configuration's `remote_agent_name`.
             tool_prefix: The same configuration's `remote_tool_prefix`; names its tool records.
+            tts_model: The voice configuration's TTS model; empty picks the language's
+                default. Fitted to `language` by `_resolve_tts_model`, and the fitted model
+                is part of the cached content, so changing it re-provisions the agent.
             temperature: The agent LLM's temperature. None is left out of the payload, so a
                 new agent gets the ElevenLabs default and an existing one keeps its value.
         """
-        voice = voice or "21m00Tcm4TlvDq8ikWAM"  # default to Rachel if empty/None
+        voice = _elevenlabs_voice_id(voice)
+        tts_model = _resolve_tts_model(tts_model, language)
         logger.info(
-            f"EL Provisioner: get_or_create_agent | agent_name={agent_name!r} | voice_id={voice!r} | llm={llm_model!r} | language={language!r} | temperature={temperature!r}"
+            "EL Provisioner: get_or_create_agent | agent_name={!r} | voice_id={!r} | llm={!r}"
+            " | tts_model={!r} | language={!r} | temperature={!r}",
+            agent_name,
+            voice,
+            llm_model,
+            tts_model,
+            language,
+            temperature,
         )
         cache_key = self._cache_key(api_key, agent_name)
         content_hash = self._content_hash(
-            tool_prefix, instructions, voice, rt_tools, llm_model, language, temperature
+            tool_prefix, instructions, voice, rt_tools, llm_model, tts_model, language, temperature
         )
 
         cached_agent_id = await self._cached_agent_id(cache_key, content_hash)
@@ -284,7 +356,7 @@ class ElevenLabsAgentProvisioner(metaclass=SingletonMeta):
                 voice,
                 rt_tools,
                 llm_model,
-                language,
+                tts_model,
                 temperature,
             )
             redis = self.redis_service.aioredis_client
@@ -318,7 +390,7 @@ class ElevenLabsAgentProvisioner(metaclass=SingletonMeta):
         voice: str,
         rt_tools: list[RealtimeTool],
         llm_model: str,
-        language: str | None,
+        tts_model: str,
         temperature: float | None,
     ) -> tuple[str, bool]:
         """Create or update the remote agent.
@@ -338,7 +410,7 @@ class ElevenLabsAgentProvisioner(metaclass=SingletonMeta):
 
             existing_agent_id = await self._find_agent_id(client, headers, agent_name)
             agent_payload = self._build_agent_payload(
-                agent_name, instructions, voice, tool_ids, llm_model, language, temperature
+                agent_name, instructions, voice, tool_ids, llm_model, tts_model, temperature
             )
 
             if existing_agent_id:
@@ -377,7 +449,7 @@ class ElevenLabsAgentProvisioner(metaclass=SingletonMeta):
         voice: str,
         tool_ids: list[str],
         llm_model: str,
-        language: str | None = None,
+        tts_model: str,
         temperature: float | None = None,
     ) -> dict:
         """Build the agent payload for the ElevenLabs API.
@@ -390,10 +462,7 @@ class ElevenLabsAgentProvisioner(metaclass=SingletonMeta):
         An unset temperature is left out rather than sent as null: ElevenLabs reads
         `prompt.temperature: null` as "send no temperature to the LLM at all".
         """
-        default_voice_id = "21m00Tcm4TlvDq8ikWAM"  # Rachel
-        voice_id = voice if voice and voice.lower() not in _OPENAI_VOICE_NAMES else default_voice_id
-
-        tts_model = _TTS_MODEL_EN if not language or language == "en" else _TTS_MODEL_MULTILINGUAL
+        voice_id = _elevenlabs_voice_id(voice)
 
         prompt = {
             "prompt": instructions,

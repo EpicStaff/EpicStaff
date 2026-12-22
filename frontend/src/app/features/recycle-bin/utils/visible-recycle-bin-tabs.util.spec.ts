@@ -8,24 +8,25 @@ function canFrom(grants: [ResourceCode, ActionCode][]): CanFunction {
         grants.some(([grantedResource, grantedAction]) => grantedResource === resource && grantedAction === action);
 }
 
-function visibleKeys(can: CanFunction): string[] {
-    return visibleRecycleBinTabs(can).map((tab) => tab.key);
+function visibleKeys(can: CanFunction, isRealtimeEnabled = true): string[] {
+    return visibleRecycleBinTabs(can, isRealtimeEnabled).map((tab) => tab.key);
 }
 
 describe('visibleRecycleBinTabs', () => {
-    it.each([
-        [ResourceCode.Flows, 'flows'],
-        [ResourceCode.Agents, 'agents'],
-        [ResourceCode.Surfaces, 'surfaces'],
-        [ResourceCode.Tools, 'tools'],
-        [ResourceCode.Files, 'files'],
-        [ResourceCode.KnowledgeSources, 'knowledge-sources'],
-        [ResourceCode.KeyValueTables, 'key-value-tables'],
-        [ResourceCode.Secrets, 'secrets'],
-        [ResourceCode.Voice, 'voice-channels'],
-        [ResourceCode.Webhooks, 'webhook-triggers'],
-    ])('shows a tab only with READ on its resource (%s)', (resource, key) => {
-        expect(visibleKeys(canFrom([[resource, ActionCode.Read]]))).toEqual([key]);
+    it.each<[ResourceCode, string[]]>([
+        // Flow versions sit right after Flows and share its permission.
+        [ResourceCode.Flows, ['flows', 'flow-versions']],
+        [ResourceCode.Agents, ['agents']],
+        [ResourceCode.Surfaces, ['surfaces']],
+        [ResourceCode.Tools, ['tools']],
+        [ResourceCode.Files, ['files']],
+        [ResourceCode.KnowledgeSources, ['knowledge-sources']],
+        [ResourceCode.KeyValueTables, ['key-value-tables']],
+        [ResourceCode.Secrets, ['secrets']],
+        [ResourceCode.Voice, ['voice-channels']],
+        [ResourceCode.Webhooks, ['webhook-triggers']],
+    ])('shows tabs only with READ on their resource (%s)', (resource, keys) => {
+        expect(visibleKeys(canFrom([[resource, ActionCode.Read]]))).toEqual(keys);
         expect(
             visibleKeys(
                 canFrom([
@@ -34,5 +35,15 @@ describe('visibleRecycleBinTabs', () => {
                 ])
             )
         ).toEqual([]);
+    });
+
+    it('hides Voice channels while voice is off, whatever the access to voice', () => {
+        const can = canFrom([
+            [ResourceCode.Voice, ActionCode.Read],
+            [ResourceCode.Webhooks, ActionCode.Read],
+        ]);
+
+        expect(visibleKeys(can, true)).toEqual(['voice-channels', 'webhook-triggers']);
+        expect(visibleKeys(can, false)).toEqual(['webhook-triggers']);
     });
 });

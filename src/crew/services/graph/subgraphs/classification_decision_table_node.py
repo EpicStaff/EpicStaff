@@ -23,13 +23,16 @@ from src.crew.services.graph.events import StopEvent
 from src.crew.services.graph.session_audit_provider import emit_session_audit_event
 from src.crew.services.secret_decryption import (
     SecretDecryptionError,
+    decrypt_decision_config,
     decrypt_llm_data,
-    decrypt_system_one_config,
 )
+from src.shared.decision_models.adapter import DecisionModelError, evaluate
+from src.shared.decision_models.json_llm import run_json_llm
 from src.shared.flow_templates import RefusedPlaceholderError, render_template
 from src.shared.llm_fallback_triggers import FALLBACK_TRIGGERS
 from src.shared.models import PythonCodeData
 from src.shared.models.ai_providers import LLMData
+from src.shared.models.decision_models import DECISION_PROMPT_KIND, DECISION_QUESTIONS_ADAPTER
 from src.shared.models.graph_nodes import (
     ClassificationConditionGroupData,
     ClassificationDecisionTableNodeData,
@@ -37,12 +40,10 @@ from src.shared.models.graph_nodes import (
 )
 from src.shared.models.sessions import TokenUsage
 from src.shared.models.storage_scope import StorageCredentials
-from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SYSTEM_ONE_QUESTIONS_ADAPTER
 from src.shared.sandbox_answers import sandbox_failure
 from src.shared.sandbox_errors import SANDBOX_SERVER_ERROR_MESSAGE
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from src.shared.state_path import split_state_path_segments
-from src.shared.system_one.adapter import SystemOneError, evaluate
-from src.shared.system_one.json_llm import run_json_llm
 from utils.map_variables import MISSING, split_default, to_plain_data, walk_state_path
 from utils.set_output_variables import set_output_variables
 from utils.state_path import split_dynamic_key_path, split_state_path
@@ -173,6 +174,8 @@ class ClassificationDecisionTableNodeSubgraph:
         storage_credentials: StorageCredentials | None = None,
         storage_credentials_by_grant: dict[str, StorageCredentials] | None = None,
         graph_id: int | None = None,
+        org_id: int | None = None,
+        token_budget: int | None = None,
     ):
         self.node_data = node_data
         self._graph_builder = graph_builder
@@ -187,6 +190,23 @@ class ClassificationDecisionTableNodeSubgraph:
         self.storage_credentials = storage_credentials
         self.storage_credentials_by_grant = storage_credentials_by_grant or {}
         self.graph_id = graph_id
+        self.org_id = org_id
+        self.token_budget = token_budget
+
+    def _spend_scope(self) -> dict:
+        """The spend ledger arguments of this node's LLM calls.
+
+        Without an organisation only the session's token budget is checked; a node built
+        without a Redis service checks and records nothing.
+        """
+        if self.redis_service is None:
+            return {}
+        return {
+            "redis": self.redis_service.aioredis_client,
+            "org_id": self.org_id,
+            "session_id": self.session_id,
+            "token_budget": self.token_budget,
+        }
 
     async def _publish_message(self, graph_message: GraphMessage):
         """Add a GraphMessage directly to the graph message stream.
@@ -240,7 +260,7 @@ class ClassificationDecisionTableNodeSubgraph:
             entry = f"{label} input map entry '{name}'"
             path, has_default, default = split_default(mapped_path)
             # An unfilled editor row arrives as ''. With no segment the walk would return
-            # every root, so the whole state would go to the sandbox or System One provider.
+            # every root, so the whole state would go to the sandbox or decision model provider.
             if not split_state_path_segments(path):
                 raise ClassificationDecisionTableNodeError(f"{entry} has no variable path.")
             try:
@@ -409,6 +429,7 @@ class ClassificationDecisionTableNodeSubgraph:
             python_code_data=PythonCodeData(
                 code=_EVALUATE_UNTIL_MATCH_CODE,
                 entrypoint="main",
+                org_id=self.org_id,
             ),
             inputs={
                 "expressions": expressions,
@@ -472,6 +493,7 @@ def main(**kwargs) -> dict:
         python_code_data = PythonCodeData(
             code=code,
             entrypoint="main",
+            org_id=self.org_id,
         )
 
         variables_dict = state["variables"].model_dump()
@@ -535,25 +557,27 @@ def main(**kwargs) -> dict:
                     logger.debug("Mapped result.{} -> variables.{}", result_field, state_var)
         return result_var
 
-    async def _execute_system_one_prompt(
+    async def _execute_decision_model_prompt(
         self, prompt_id: str, prompt_config: PromptConfigData, state: State
     ) -> dict:
-        """Run a System One entry and store its answers under the result variable.
+        """Run a decision model entry and store its answers under the result variable.
 
         Every failure is raised as ClassificationDecisionTableNodeError with our own
         wording, so provider and validation text never reaches the session messages.
+        A spend-ledger refusal (TokenBudgetReached, SpendLimitReached) propagates unwrapped
+        and stops the session, as on the LLM prompt path.
         """
-        config = prompt_config.system_one_config
+        config = prompt_config.decision_config
         if config is None:
             raise ClassificationDecisionTableNodeError(
-                f'Prompt "{prompt_id}" has no System One config.'
+                f'Prompt "{prompt_id}" has no decision model config.'
             )
 
         try:
-            questions = SYSTEM_ONE_QUESTIONS_ADAPTER.validate_python(prompt_config.questions)
+            questions = DECISION_QUESTIONS_ADAPTER.validate_python(prompt_config.questions)
         except ValidationError:
             raise ClassificationDecisionTableNodeError(
-                f'Prompt "{prompt_id}" has no valid System One questions.'
+                f'Prompt "{prompt_id}" has no valid decision model questions.'
             ) from None
 
         state_sent = self._resolve_input_map(
@@ -563,15 +587,17 @@ def main(**kwargs) -> dict:
             raise ClassificationDecisionTableNodeError(f'Prompt "{prompt_id}" has no input values.')
 
         try:
-            decrypted_config = decrypt_system_one_config(config, self.secrets_cryptographer)
+            decrypted_config = decrypt_decision_config(config, self.secrets_cryptographer)
         except SecretDecryptionError as error:
             raise ClassificationDecisionTableNodeError(f'Prompt "{prompt_id}": {error}') from None
 
         try:
-            result, usage = await evaluate(decrypted_config, state_sent, questions)
-        except SystemOneError as error:
+            result, usage = await evaluate(
+                decrypted_config, state_sent, questions, **self._spend_scope()
+            )
+        except DecisionModelError as error:
             logger.opt(exception=error).error(
-                "System One call failed for prompt '{}' in node '{}'", prompt_id, self.node_name
+                "Decision model call failed for prompt '{}' in node '{}'", prompt_id, self.node_name
             )
             raise ClassificationDecisionTableNodeError(f'Prompt "{prompt_id}": {error}') from error
 
@@ -596,8 +622,8 @@ def main(**kwargs) -> dict:
             logger.warning(f"Prompt ID '{prompt_id}' not found in prompt library, skipping.")
             return {}
 
-        if prompt_config.kind == SYSTEM_ONE_PROMPT_KIND:
-            return await self._execute_system_one_prompt(prompt_id, prompt_config, state)
+        if prompt_config.kind == DECISION_PROMPT_KIND:
+            return await self._execute_decision_model_prompt(prompt_id, prompt_config, state)
 
         llm_data = prompt_config.llm_data
         if llm_data is None:
@@ -628,7 +654,11 @@ def main(**kwargs) -> dict:
                 prompt=rendered_prompt,
                 llm=decrypted_llm_data,
                 output_schema=prompt_config.output_schema,
+                **self._spend_scope(),
             )
+        except (TokenBudgetReached, SpendLimitReached):
+            # A refused call stops the session; it is not this node's error.
+            raise
         except FALLBACK_TRIGGERS as primary_error:
             result, usage = await self._run_prompt_on_fallback(
                 prompt_id, prompt_config, rendered_prompt, primary_error
@@ -730,7 +760,10 @@ def main(**kwargs) -> dict:
                 prompt=rendered_prompt,
                 llm=decrypted_fallback_llm,
                 output_schema=prompt_config.output_schema,
+                **self._spend_scope(),
             )
+        except (TokenBudgetReached, SpendLimitReached):
+            raise
         except Exception as fallback_error:
             failure = _prompt_llm_failure(prompt_id, fallback_error, fallback_llm.config.model)
             if failure is None:
@@ -951,7 +984,7 @@ def main(**kwargs) -> dict:
                         if prompt_result:
                             fallback_warning = None
                             prompt_kind = self.node_data.prompts[group.prompt_id].kind
-                            if prompt_kind != SYSTEM_ONE_PROMPT_KIND:
+                            if prompt_kind != DECISION_PROMPT_KIND:
                                 fallback_warning = pending_fallback_warning
                                 pending_fallback_warning = None
                             msg = self.custom_session_message_writer.add_classification_prompt_message(
@@ -1023,6 +1056,8 @@ def main(**kwargs) -> dict:
                     return await route_to_error_node(
                         state, writer, public_error=ErrorDetailSchema(code=e.code, detail=str(e))
                     )
+                except (TokenBudgetReached, SpendLimitReached):
+                    raise
                 # Raw text can name internal hosts or paths: it is logged, never streamed.
                 except Exception as e:
                     return await route_to_error_node(state, writer, public_error=None, error=e)

@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { FullLLMConfig, FullRealtimeConfig } from '@shared/services';
+import { FullLLMConfig } from '@shared/services';
 
 import { LlmModelItemComponent } from './llm-model-item.component';
 
@@ -14,14 +14,6 @@ const NEEDS_REVIEW = {
 
 const REVIEWED = { ...NEEDS_REVIEW, needs_review: false, review_reasons: [] } as FullLLMConfig;
 
-// Realtime configs carry no review state at all.
-const REALTIME = {
-    id: 3,
-    custom_name: 'Voice',
-    modelDetails: { name: 'gpt-realtime' },
-    providerDetails: null,
-} as unknown as FullRealtimeConfig;
-
 // jsdom has no ResizeObserver; the row's overflow tooltip only needs it to exist.
 class ResizeObserverStub {
     observe(): void {}
@@ -32,7 +24,7 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-function render(config: FullLLMConfig | FullRealtimeConfig): ComponentFixture<LlmModelItemComponent> {
+function render(config: FullLLMConfig): ComponentFixture<LlmModelItemComponent> {
     const fixture = TestBed.createComponent(LlmModelItemComponent);
     fixture.componentRef.setInput('config', config);
     fixture.detectChanges();
@@ -53,11 +45,8 @@ describe('LlmModelItemComponent review state', () => {
         expect(button.textContent).toContain('Setting "top_k" is no longer supported');
     });
 
-    it.each([
-        { case: 'an LLM config that needs no review', config: REVIEWED },
-        { case: 'a realtime config', config: REALTIME },
-    ])('does not flag $case', ({ config }) => {
-        const button = row(render(config));
+    it('does not flag an LLM config that needs no review', () => {
+        const button = row(render(REVIEWED));
 
         expect(button.querySelector('.review-icon')).toBeNull();
         expect(button.classList).not.toContain('needs-review');

@@ -20,18 +20,19 @@ Endpoint shapes are in [secrets_endpoints.md](secrets_endpoints.md).
 
 ## 1. The source registry
 
-`tables/services/secrets/usage_sources.py` — `USAGE_SOURCES`, currently **18**
-`UsageSource` entries (pinned by `test_registry_covers_every_declared_source` /
-`len(USAGE_SOURCES) == 18` — if this table and that count disagree, the count is right and
-this table is stale). One dataclass describes every place the platform can reference a
+`tables/services/secrets/usage_sources.py` — `usage_sources()`: `TABLES_USAGE_SOURCES` plus the
+sources other apps add from their `ready()` with `register_usage_sources` (the voice sources
+are `REALTIME_USAGE_SOURCES` in `realtime/services/secret_use.py`), currently **16**
+`UsageSource` entries in all (`test_every_secret_referencing_field_is_registered_or_exempt` fails
+when a model gains a `Secret` reference that is neither registered nor exempt — if this table
+and the registry disagree, the registry is right and this table is stale). One dataclass describes every place the platform can reference a
 `Secret`, so adding a reference site is a registry entry rather than a new query.
 
 | Model | Category | Shape | `code_field` | `rbac_resource_types` |
 |---|---|---|---|---|
 | `LLMConfig` | `llm_configs` | named | — | `{llm_configs}` |
+| `DecisionConfig` | `llm_configs` | named | — | `{llm_configs}` |
 | `EmbeddingConfig` | `llm_configs` | named | — | `{llm_configs}` |
-| `RealtimeConfig` | `llm_configs` | named | — | `{llm_configs}` |
-| `RealtimeTranscriptionConfig` | `llm_configs` | named | — | `{llm_configs}` |
 | `OpenAIRealtimeConfig` (`api_key_secret`) | `llm_configs` | named | — | `{llm_configs}` |
 | `OpenAIRealtimeConfig` (`transcription_api_key_secret`) | `llm_configs` | named | — | `{llm_configs}` |
 | `ElevenLabsRealtimeConfig` | `llm_configs` | named | — | `{llm_configs}` |
@@ -55,6 +56,12 @@ the validator is a hole in the allow-list.
 `org_path` is how each source reaches the org (`org_id`, `graph__org_id`, or `None` for
 hybrid resources like `PythonCodeTool` that must be scoped with `org_visible_queryset`
 because built-ins carry `org=NULL` and an `org_id` filter would hide them).
+
+`id_field` is the ORM path to the id a named source reports and counts by. It defaults to the
+row's own `pk`; a source whose name comes through a relation points it at that relation
+instead — `WebhookTriggerAuth` reports `trigger_id` (its name is `trigger__path`) and
+`TwilioChannel` reports `channel_id`, the parent `RealtimeChannel` (its name is
+`channel__name`). Flow sources ignore it: they are identified by graph.
 
 ---
 
@@ -127,7 +134,7 @@ evaluated per row.
 ```python
 first, *rest = [
     source.count_pairs(org_id=..., secret_ids=..., readability=source.readability(...))
-    for source in USAGE_SOURCES
+    for source in usage_sources()
 ]
 for secret_id, usage_key, is_readable in first.union(*rest):
     (readable_keys if is_readable else hidden_keys)[secret_id].add(usage_key)
@@ -140,10 +147,10 @@ source, and not even that for a caller holding `llm_configs:READ`, since its
 unconditional set matches first. Permission-awareness therefore costs nothing in query
 count — it is one extra column on a single `UNION`, not an extra pass.
 
-**The tie-break.** Non-flow `usage_key`s are built from a display **name**
-(`"<category>:<resource_type>:<name>"`), and names are not guaranteed unique. If one is visible to the caller and the other is not, that one key
-is produced as both readable and hidden. Rule: **a key present in both buckets counts once,
-as readable** —
+**The tie-break.** One resource can yield its key from several rows (a config using the
+secret by API-key FK and by `epicstaff_secret(...)` marker). Should those rows ever disagree
+on readability, that one key is produced as both readable and hidden. Rule: **a key present
+in both buckets counts once, as readable** —
 
 ```python
 hidden = len(hidden_keys[secret_id] - readable_keys[secret_id])
@@ -157,10 +164,15 @@ contested key.
 `_key_expression()` produces:
 
 - flows → `flows:<graph_id>` — **the graph, not the node**
-- everything else → `<category>:<resource_type>:<name>`
+- everything else → `<category>:<resource_type>:<id>`, the id from `id_field` (§1)
 
 So a secret used by three different nodes in one flow counts as **1** in whichever
-bucket the caller's flow access puts it in.
+bucket the caller's flow access puts it in. A standalone resource is keyed by id, not by
+name, because names are not unique for every model (voice configs, Twilio channels): two
+same-named configs using the secret are **2** usages. The marker sources build the same key
+in Python (`MarkerUsageSource._usage_key`), so a config using the secret by FK and by marker
+is still one key. The `openai_realtime_config` and `openai_realtime_transcription_config`
+sources are two resource types, so one voice config using the secret for both keys is 2.
 
 ### 2.6 Scoping, and why there are two entry points
 
@@ -247,8 +259,8 @@ instead of rendering it as "unused".
   "hidden_total": 1,
   "categories": [
     { "key": "flows", "items": [ { "id": 12, "name": "Payments flow", "nodes": [...] } ] },
-    { "key": "tools", "items": [ { "name": "Stripe refund", "type": "mcp_tool" } ] },
-    { "key": "llm_configs", "items": [ { "name": "gpt-4o prod", "type": "llm_config" } ] }
+    { "key": "tools", "items": [ { "id": 7, "name": "Stripe refund", "type": "mcp_tool" } ] },
+    { "key": "llm_configs", "items": [ { "id": 3, "name": "gpt-4o prod", "type": "llm_config" } ] }
   ]
 }
 ```
@@ -271,7 +283,7 @@ accepted rather than avoided.
 ### 3.1 `_collect` skips unreadable sources before querying, not after
 
 ```python
-for source in USAGE_SOURCES:
+for source in usage_sources():
     readability = source.readability(readable_types=readable_types, org_id=org_id)
     if readability == READABLE_NEVER:
         continue
@@ -283,17 +295,17 @@ conditional source's rows are filtered (`readable_scoped`, which applies the `Q`
 `.filter()`) before any name is fetched. Nothing readable-but-not-shown ever leaves the
 database — the omission in §3 happens at the query, not by discarding rows in Python.
 
-### 3.2 Two query shapes, not eighteen
+### 3.2 Two query shapes, not sixteen
 
 `_collect` groups sources by `detail_shape` and unions each group:
 
 | Shape | Sources | Columns |
 |---|---|---|
-| named | up to 13 (fewer when some are `READABLE_NEVER` for this caller) | `(secret_id, category, resource_type, name)` |
+| named | up to 11 (fewer when some are `READABLE_NEVER` for this caller) | `(secret_id, category, resource_type, resource_id, name)` |
 | node | 5 | `(secret_id, node_type, graph_id, graph_name, node_name, code_field)` |
 
 Sources within a shape already share a column list, so each group unions as-is — no NULL
-padding, which is why this beats one eighteen-branch union. Per-source constants
+padding, which is why this beats one sixteen-branch union. Per-source constants
 (`node_type`, `code_field`) are projected as columns so the assembler can tell which source a
 row came from.
 
@@ -306,7 +318,8 @@ row came from.
 
 SQL guarantees no row order from a `UNION`, so `_flow_items` and `_named_items` sort
 explicitly — flows by `(name, id)`, nodes by `(name, node_type, code_field)`, named items by
-name. Without this, two identical calls could return differently-ordered payloads.
+`(name, type, id)`. A named item is one distinct `(type, id)`: the FK and marker rows of one
+config collapse into it, while same-named resources stay separate items. Without this, two identical calls could return differently-ordered payloads.
 `TestSummaryIsDeterministic` covers it.
 
 ### 3.4 Why `summary()` costs a third query
@@ -426,7 +439,8 @@ step 5, and the RBAC guide section above.
 
 ## 7. Adding a source
 
-1. Append a `UsageSource` to `USAGE_SOURCES` with `model`, `secret_path`, `category`,
+1. Append a `UsageSource` to `TABLES_USAGE_SOURCES` (a model of another app: to that app's
+   sources, registered from its `ready()` with `register_usage_sources`) with `model`, `secret_path`, `category`,
    `org_path`, `name_field`, and — for flow nodes — `node_type` and `code_field`.
    A declaration site should instead be added to `PYTHON_CODE_SITES`, which generates its
    source automatically **and** brings the allow-list validator along.

@@ -4,6 +4,7 @@ import { NodeType } from '@shared/models';
 import { Subject } from 'rxjs';
 
 import { GraphDto } from '../../features/flows/models/graph.model';
+import { addVariableAtPath as mergeVariableAtPath } from '../core/helpers/create-variable.merge';
 import {
     arePortsCompatible,
     generatePortsForClassificationDecisionTableNode,
@@ -390,6 +391,33 @@ export class FlowService {
         if (orphanConnectionIds.length) {
             this.removeConnectionsInBatch(orphanConnectionIds);
         }
+    }
+
+    /**
+     * Creates `variables.<segments…> = value` on the Start node's `initialState`, auto-creating
+     * missing intermediate objects. Callers (today: the Input List's Create new variable form)
+     * must have validated the path first — see `create-variable.validator.ts`. Returns a typed
+     * failure when the flow has no Start node; `persistent_variables` is never touched.
+     */
+    public addVariableAtPath(
+        segments: string[],
+        value: unknown
+    ): { ok: true } | { ok: false; reason: 'no-start-node' } {
+        const startNode = this.nodes().find((node) => node.type === NodeType.START) as StartNodeModel | undefined;
+        if (!startNode) {
+            return { ok: false, reason: 'no-start-node' };
+        }
+        const currentState = (startNode.data?.initialState ?? {}) as Record<string, unknown>;
+        const nextState = mergeVariableAtPath(currentState, segments, value);
+        const updatedStartNode: StartNodeModel = {
+            ...startNode,
+            data: {
+                ...startNode.data,
+                initialState: nextState,
+            },
+        };
+        this.updateNode(updatedStartNode);
+        return { ok: true };
     }
 
     private pruneOrphanDecisionTableConnections(tableNode: NodeModel): void {

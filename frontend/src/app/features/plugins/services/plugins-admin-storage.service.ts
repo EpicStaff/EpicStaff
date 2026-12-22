@@ -287,6 +287,11 @@ function toSummary(plugin: PluginDetail): PluginSummary {
         needs_attention: plugin.needs_attention,
         upgrade: plugin.upgrade,
         development: plugin.development,
+        market_source: plugin.market_source,
+        market_update: plugin.market_update,
+        market_revocation: plugin.market_revocation,
+        market_deprecation: plugin.market_deprecation,
+        market_listed: plugin.market_listed,
     };
 }
 

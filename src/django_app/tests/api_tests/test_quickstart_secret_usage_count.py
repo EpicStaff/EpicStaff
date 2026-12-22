@@ -101,11 +101,11 @@ class TestABundleSecretReportsEveryConfigItBacks:
         # One name, five resources — exactly the collision the type key exists for.
         assert {item["name"] for item in items} == {"quickstart_openai"}
         assert sorted(item["type"] for item in items) == [
+            "decision_config",
             "embedding_config",
             "llm_config",
             "openai_realtime_config",
             "openai_realtime_transcription_config",
-            "system_one_config",
         ]
         # The list chip reached 1 by the same folding.
         assert (

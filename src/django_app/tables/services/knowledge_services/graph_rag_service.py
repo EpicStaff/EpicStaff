@@ -45,6 +45,7 @@ from tables.services.knowledge_services.collection_last_edit import (
     record_collection_edits,
     record_rag_change,
 )
+from tables.services.knowledge_services.embedding_change_service import EmbeddingChangeService
 from user_audit.recorder import record_user_action
 
 _INDEX_CLEANUP_TIMEOUT_SECONDS = 5.0
@@ -181,36 +182,12 @@ class GraphRagService:
         embedding_config: EmbeddingConfig,
         llm_config: LLMConfig,
     ) -> GraphRag:
-        updated_fields = set()
-        embedding_provider_changed = (
-            rag.embedder is None
-            or rag.embedder.model.embedding_provider != embedding_config.model.embedding_provider
-        )
+        if rag.embedder_id != embedding_config.pk:
+            rag = EmbeddingChangeService.switch_embedder(rag, embedding_config)
 
-        if rag.embedder is None or rag.embedder.pk != embedding_config.pk:
-            if embedding_provider_changed:
-                rag.rag_status = rag.GraphRagStatus.OUTDATED
-                rag.add_outdated_reason(
-                    "changed_embedding_config",
-                    "Embedding config was changed.",
-                )
-                updated_fields.update(["rag_status", "outdated_reasons"])
-            rag.embedder = embedding_config
-            updated_fields.add("embedder")
-
-        if rag.llm is None or rag.llm.pk != llm_config.pk:
+        if rag.llm_id != llm_config.pk:
             rag.llm = llm_config
-            updated_fields.add("llm")
-
-        rag.save(update_fields=updated_fields)
-
-        if embedding_provider_changed:
-            (
-                rag.graph_rag_documents.filter(
-                    ~Q(graph_rag_document_id__in=rag.indexing_document_config_ids),
-                    status=GraphRagDocument.Status.COMPLETED,
-                ).update(status=GraphRagDocument.Status.OUTDATED)
-            )
+            rag.save(update_fields=["llm"])
 
         logger.info(
             f"Updated GraphRag {rag.graph_rag_id} for collection {collection.collection_id}"

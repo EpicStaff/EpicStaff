@@ -24,7 +24,10 @@ from rbac.views.auth import (
 )
 from rbac.views.memberships import MembershipAdminViewSet
 from rbac.views.organization_retention import OrganizationRetentionAdminViewSet
-from rbac.views.organizations import OrganizationAdminViewSet, OrganizationSelfServiceViewSet
+from rbac.views.organizations import (
+    OrganizationAdminViewSet,
+    OrganizationSelfServiceViewSet,
+)
 from rbac.views.permissions import (
     MyOrgsPermissionsView,
     MyPermissionsView,
@@ -37,6 +40,7 @@ from rbac.views.profile import (
     ProfileTourCompleteView,
     ProfileView,
 )
+from rbac.views.profile_preferences import ProfilePreferenceSectionView
 from rbac.views.roles import RoleAdminViewSet
 from rbac.views.users import UserAdminViewSet
 
@@ -80,6 +84,11 @@ urlpatterns = [
         "api/profile/avatar/",
         ProfileAvatarView.as_view(),
         name="profile_avatar",
+    ),
+    path(
+        "api/profile/preferences/<str:section>/",
+        ProfilePreferenceSectionView.as_view(),
+        name="profile_preferences_section",
     ),
     path(
         "api/profile/tours/<str:tour_key>/complete/",

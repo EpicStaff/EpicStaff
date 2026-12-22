@@ -1,4 +1,3 @@
-import { DatePipe } from '@angular/common';
 import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
@@ -17,6 +16,7 @@ import {
     ServerErrorsRef,
     TooltipOnOverflowDirective,
 } from '@shared/directives';
+import { UserDatePipe } from '@shared/pipes';
 import { formatGroupedValue, getRelativeTime } from '@shared/utils';
 import { merge } from 'rxjs';
 
@@ -64,7 +64,7 @@ const FORM_LABELS: Record<ApprovalResponseType, string> = {
 @Component({
     selector: 'app-approval-request-row',
     imports: [
-        DatePipe,
+        UserDatePipe,
         ReactiveFormsModule,
         MatTooltip,
         ServerErrorsDirective,

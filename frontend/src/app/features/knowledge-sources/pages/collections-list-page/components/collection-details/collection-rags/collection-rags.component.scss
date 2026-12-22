@@ -26,7 +26,7 @@
     .item {
         padding: 0 0.5rem;
         overflow: hidden;
-        border-radius: 0.5rem;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--color-divider-subtle);
         cursor: pointer;
 
@@ -42,7 +42,7 @@
         display: flex;
         align-items: center;
         column-gap: 0.5rem;
-        min-height: calc(2.5rem - 2px);
+        min-height: calc(var(--control-height-md) - 2px);
     }
 
     .name {
@@ -157,7 +157,7 @@
             padding: 0;
             border: none;
             background: none;
-            border-radius: 50%;
+            border-radius: var(--radius-sm);
             cursor: pointer;
             &:is(:hover, :focus-visible) {
                 transition: 0.3s;

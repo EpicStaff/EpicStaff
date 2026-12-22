@@ -32,7 +32,7 @@
                 tooltip="Capabilities"
                 placeholder="All capabilities"
                 [iconOnly]="toolbarIcons().capabilities"
-                [items]="capabilities"
+                [items]="capabilities()"
                 (changed)="onSectionFilterChange($event)"
             />
         </div>
@@ -103,7 +103,7 @@
                 cdkMenu
                 class="add-menu"
             >
-                @for (option of addOptions; track option.key) {
+                @for (option of addOptions(); track option.key) {
                     <button
                         cdkMenuItem
                         type="button"

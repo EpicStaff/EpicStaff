@@ -2,7 +2,6 @@
 sockets besides the connections it accepted, is stopped and stays stopped."""
 
 import asyncio
-import io
 import os
 
 import pytest
@@ -204,7 +203,7 @@ async def watched(tmp_path):
         os.getuid(),
         launcher,
         health_checker,
-        LogCollector("weather", RotatingLogFile(tmp_path / "logs"), io.StringIO()),
+        LogCollector(RotatingLogFile(tmp_path / "logs")),
         lambda: None,
         listen_fd=listener.fileno(),
         policy=RestartPolicy(initial_delay=0.05),
