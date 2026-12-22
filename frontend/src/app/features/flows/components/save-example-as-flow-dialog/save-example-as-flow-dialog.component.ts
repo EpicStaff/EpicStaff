@@ -3,11 +3,10 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
 import { Router, RouterLink } from '@angular/router';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
+    DialogShellComponent,
     ErrorBannerComponent,
     HintMessageComponent,
     LabelDropdownComponent,
@@ -76,9 +75,8 @@ const RAG_TYPE_LABELS: Record<ExampleRagType, string> = { naive: 'Naive RAG', gr
         ReactiveFormsModule,
         FormsModule,
         RouterLink,
-        MatTooltip,
-        AppSvgIconComponent,
         ButtonComponent,
+        DialogShellComponent,
         ErrorBannerComponent,
         HintMessageComponent,
         LabelDropdownComponent,
@@ -218,14 +216,10 @@ export class SaveExampleAsFlowDialogComponent implements OnInit {
         if (body === null) return;
         this.saveError.set(null);
         this.isSaving.set(true);
-        this.dialogRef.disableClose = true;
         this.api
             .saveAsFlow(this.data.slug, body)
             .pipe(
-                finalize(() => {
-                    this.isSaving.set(false);
-                    this.dialogRef.disableClose = false;
-                }),
+                finalize(() => this.isSaving.set(false)),
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe({

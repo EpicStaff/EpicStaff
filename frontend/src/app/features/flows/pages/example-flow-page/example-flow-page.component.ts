@@ -4,7 +4,7 @@ import { Component, computed, DestroyRef, forwardRef, inject, input, signal, vie
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
-import { AppSvgIconComponent, ButtonComponent, SpinnerComponent } from '@shared/components';
+import { AppSvgIconComponent, ButtonComponent, dialogShellConfig, SpinnerComponent } from '@shared/components';
 import { ResizableSidebarDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { HttpStatus } from '@shared/models';
 import { SidebarWidthOptions, SidebarWidthService } from '@shared/services';
@@ -253,10 +253,10 @@ export class ExampleFlowPageComponent implements FlowEditorExample {
 
     protected onSaveAsFlow(): void {
         if (this.saveRefusal() !== null) return;
-        this.dialog.open(SaveExampleAsFlowDialogComponent, {
-            width: '560px',
-            data: { slug: this.slug() } satisfies SaveExampleAsFlowDialogData,
-        });
+        this.dialog.open(
+            SaveExampleAsFlowDialogComponent,
+            dialogShellConfig({ data: { slug: this.slug() } satisfies SaveExampleAsFlowDialogData })
+        );
     }
 
     /** Without a default model to save it with, the user picks one in the regular dialog, which saves it without a chat. */

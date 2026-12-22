@@ -1,49 +1,3 @@
-// Laid out as Create flow: a title with a close button, one column of fields, then Cancel and Save.
-.dialog-container {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    width: 560px;
-    max-width: 100%;
-    max-height: calc(100vh - 4rem);
-    box-sizing: border-box;
-    padding: 1.5rem;
-    background: var(--color-sidenav-background);
-    border-radius: 12px;
-    color: var(--color-text-primary);
-}
-
-.dialog-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
-
-.dialog-title {
-    margin: 0;
-    font-size: var(--text-h3-size);
-    font-weight: var(--text-h3-weight);
-    line-height: var(--text-h3-line-height);
-}
-
-.close-button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 4px;
-    margin-left: 10px;
-    background: none;
-    border: none;
-    border-radius: 4px;
-    color: var(--color-text-secondary);
-    cursor: pointer;
-
-    &:is(:hover, :focus-visible) {
-        background-color: var(--white-alpha-10);
-        color: var(--color-text-primary);
-    }
-}
-
 .dialog-subtitle {
     margin: 0;
     font-size: var(--text-body-size);
@@ -55,15 +9,6 @@
         font-weight: var(--text-body-medium-weight);
         color: var(--color-text-primary);
     }
-}
-
-// The fields scroll; the title and the buttons stay.
-.dialog-content {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    min-height: 0;
-    overflow-y: auto;
 }
 
 .form-group {
@@ -87,10 +32,11 @@
 .form-control {
     width: 100%;
     box-sizing: border-box;
-    padding: 0.525rem;
+    height: var(--control-height-md);
+    padding: 0 0.75rem;
     background-color: var(--color-input-background);
     border: 1px solid var(--color-input-border);
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
@@ -166,10 +112,4 @@
     line-height: var(--text-body-large-line-height);
     text-transform: var(--text-body-large-transform);
     color: var(--color-text-secondary);
-}
-
-.dialog-footer {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.75rem;
 }

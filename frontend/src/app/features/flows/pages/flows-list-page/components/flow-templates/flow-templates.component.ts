@@ -7,6 +7,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
 import {
     AppSvgIconComponent,
+    dialogShellConfig,
     FetchErrorStateComponent,
     LabelSidebarComponent,
     LoadingSpinnerComponent,
@@ -114,10 +115,10 @@ export class FlowTemplatesComponent implements OnInit {
     }
 
     protected saveAsFlow(example: ExampleFlowListItem): void {
-        this.dialog.open(SaveExampleAsFlowDialogComponent, {
-            width: '560px',
-            data: { slug: example.slug } satisfies SaveExampleAsFlowDialogData,
-        });
+        this.dialog.open(
+            SaveExampleAsFlowDialogComponent,
+            dialogShellConfig({ data: { slug: example.slug } satisfies SaveExampleAsFlowDialogData })
+        );
     }
 }
 
