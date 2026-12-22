@@ -17,43 +17,16 @@ from tables.import_export.serializers.configs import (
     EmbeddingConfigImportSerializer,
     LLMConfigImportSerializer,
 )
-from tables.import_export.strategies.base import EntityImportExportStrategy
+from tables.import_export.strategies.secret_use_checked import SecretUseCheckedStrategy
 from tables.import_export.utils import create_filters, ensure_unique_identifier
-from tables.services.secrets import SecretUseDeniedError
-from tables.services.secrets.exceptions import ModelEndpointNotSettableError
 from tables.services.secrets.secret_use_checks import (
-    SecretUseCheck,
     check_decision_config_write,
     check_embedding_config_write,
     check_llm_config_write,
 )
-from tables.services.secrets.secret_use_service import SecretActor
 
 
-class _SecretUseCheckedStrategy(EntityImportExportStrategy):
-    """A config strategy whose `create_entity` gates what it stores like an API write."""
-
-    # The API write path's Secret Use check of this config type, run on every config the
-    # import creates; None for a type whose import carries no secret and no endpoint.
-    secret_use_check: SecretUseCheck | None = None
-
-    def _check_secret_use(self, data: dict, *, user, org_id: int | None) -> None:
-        if self.secret_use_check is None:
-            return
-        # Import has no request to read the actor from. Without a user there is no
-        # one to hold secrets:USE, so a config with markers is denied.
-        actor = SecretActor(user=user, org_id=org_id) if user is not None else None
-        try:
-            # Import always creates the config, so every marker and endpoint in it is new.
-            self.secret_use_check(actor, None, data)
-        except (SecretUseDeniedError, ModelEndpointNotSettableError) as denial:
-            # Raised as a validation error, like every other rejection in this
-            # strategy, so a caller handling the strategy's errors sees one kind.
-            # It leaves the import's transaction, rolling it back.
-            raise ValidationError(denial.field_errors()) from denial
-
-
-class BaseConfigStrategy(_SecretUseCheckedStrategy):
+class BaseConfigStrategy(SecretUseCheckedStrategy):
     entity_type: EntityType
     model_entity_type: EntityType
     tag_entity: EntityType | None = None
@@ -286,7 +259,7 @@ class EmbeddingConfigStrategy(BaseCatalogConfigStrategy):
     secret_use_check = staticmethod(check_embedding_config_write)
 
 
-class BaseCustomNamedConfigStrategy(_SecretUseCheckedStrategy):
+class BaseCustomNamedConfigStrategy(SecretUseCheckedStrategy):
     """A config owned by one organization, named by `custom_name`, with no model row.
 
     Subclasses set `entity_type`, `config_model` and `serializer_class`. An import reuses

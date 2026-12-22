@@ -8,15 +8,19 @@ from tables.import_export.serializers.llm_models import (
     EmbeddingModelImportSerializer,
     LLMModelImportSerializer,
 )
-from tables.import_export.strategies.base import EntityImportExportStrategy
+from tables.import_export.strategies.secret_use_checked import SecretUseCheckedStrategy
 from tables.import_export.utils import (
     create_filters,
     ensure_unique_identifier,
     resolve_import_organization,
 )
+from tables.services.secrets.secret_use_checks import (
+    check_embedding_model_write,
+    check_llm_model_write,
+)
 
 
-class BaseProviderModelStrategy(EntityImportExportStrategy):
+class BaseProviderModelStrategy(SecretUseCheckedStrategy):
     model_class = None
     serializer_class = None
     tag_entity = None
@@ -49,6 +53,7 @@ class BaseProviderModelStrategy(EntityImportExportStrategy):
 
     def create_entity(self, data, id_mapper: IDMapper, **kwargs):
         organization = resolve_import_organization(kwargs.get("org_id"))
+        org_id = organization.id if organization is not None else None
         if "name" in data:
             existing_names = self.model_class.objects.filter(org=organization).values_list(
                 "name", flat=True
@@ -66,12 +71,13 @@ class BaseProviderModelStrategy(EntityImportExportStrategy):
                 **data,
                 "provider_id": provider.id,
                 "tags": tags_ids,
-                "org": organization.id if organization is not None else None,
+                "org": org_id,
                 "is_custom": True,
                 "predefined": False,
             }
         )
         serializer.is_valid(raise_exception=True)
+        self._check_secret_use(serializer.validated_data, user=kwargs.get("user"), org_id=org_id)
         return serializer.save(created_by=resolve_author(kwargs.get("user")))
 
     def export_entity(self, instance) -> dict:
@@ -107,6 +113,7 @@ class LLMModelStrategy(BaseProviderModelStrategy):
     model_class = LLMModel
     serializer_class = LLMModelImportSerializer
     provider_field = "llm_provider"
+    secret_use_check = staticmethod(check_llm_model_write)
     compared_fields = ("name", "predefined", "description", "is_visible", "is_custom", "org")
 
 
@@ -116,4 +123,5 @@ class EmbeddingModelStrategy(BaseProviderModelStrategy):
     model_class = EmbeddingModel
     serializer_class = EmbeddingModelImportSerializer
     provider_field = "embedding_provider"
+    secret_use_check = staticmethod(check_embedding_model_write)
     compared_fields = ("name", "predefined", "is_visible", "is_custom", "org")
