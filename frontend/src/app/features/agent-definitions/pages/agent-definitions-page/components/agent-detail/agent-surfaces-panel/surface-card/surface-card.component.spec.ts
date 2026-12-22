@@ -545,6 +545,19 @@ describe('SurfaceCardComponent file access rows', { timeout: DIALOG_TEST_TIMEOUT
 
         expect(sent).toEqual([]);
     });
+
+    it('"Remove all files" keeps a row holding a deny the reader could not clear, and drops the others', async () => {
+        // Dropping theory.txt's row would clear its Edit deny, which gives Edit; the reader holds View only there.
+        const deniedRow = storageItem(31, { can_view: 'allow', can_edit: 'deny' });
+        const { fixture, host, sent } = renderFiles([FOLDER_ROW, deniedRow]);
+
+        host.querySelector<HTMLButtonElement>('[aria-label="Remove all files"]')?.click();
+        await settle(fixture);
+        confirmationDialog()?.querySelector<HTMLElement>('[data-test="confirm-dialog-confirm-button"]')?.click();
+        await settle(fixture);
+
+        expect(sent).toEqual([{ storage_items: [deniedRow] }]);
+    });
 });
 
 describe('SurfaceCardComponent places', () => {

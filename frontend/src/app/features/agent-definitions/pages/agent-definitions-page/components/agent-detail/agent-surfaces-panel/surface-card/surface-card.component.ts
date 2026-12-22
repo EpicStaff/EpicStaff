@@ -1022,11 +1022,15 @@ export class SurfaceCardComponent {
         this.emitStorageChange();
     }
 
-    clearAllFiles(): void {
-        const removable = this.storageItems().filter((row) => row.storage_file !== null).length;
+    /** `kept`: the rows the reader may not remove (a hidden file, or a deny they could not clear); only those stay. */
+    clearAllFiles(kept: readonly SurfaceStorageItem[]): void {
+        const keptFiles = new Set(kept.map((row) => row.storage_file));
+        // Rows of files the reader can't see always stay: they are not the reader's to remove.
+        const stays = (row: SurfaceStorageItem): boolean =>
+            row.storage_file === null || keptFiles.has(row.storage_file);
+        const removable = this.storageItems().filter((row) => !stays(row)).length;
         this.confirmClearBundle('files', removable, () => {
-            // Rows of files the reader can't see stay: they are not the reader's to remove.
-            this.storageItems.update((rows) => rows.filter((row) => row.storage_file === null));
+            this.storageItems.update((rows) => rows.filter(stays));
             this.emitStorageChange();
         });
     }

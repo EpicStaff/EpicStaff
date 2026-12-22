@@ -38,6 +38,8 @@ export interface MachineFileAccessRow {
     can_delete: FileAccessState;
     /** `storage_file`: the file's name, given also when the reader can't see the file. */
     reference_names?: { storage_file?: string | null };
+    /** Read-only summaries: rows or surfaces the reader can't see change what this row shows. */
+    affected_by_hidden?: boolean;
 }
 
 /** A file or folder of the storage tree the rows are picked from (the storage `tree/` nodes). */
@@ -145,6 +147,7 @@ const COLUMNS: readonly FileAccessColumn[] = [
 
 const FOLDER_ROW_NOTE = 'Covers everything inside, now and later, except the rows below';
 const HIDDEN_DECIDER_NOTE = "from a folder you can't see";
+const AFFECTED_BY_HIDDEN_NOTE = "Affected by access you can't see";
 /** What Edit and Delete on a folder give. */
 const FOLDER_CELL_HINTS: Partial<Record<FileAccessAction, string>> = {
     edit: 'Change and add files anywhere inside',
@@ -212,8 +215,8 @@ export class MachineFileAccessListComponent {
     readonly rowsChange = output<MachineFileAccessRow[]>();
     /** The picker's "Add files to storage" button. */
     readonly addFiles = output<void>();
-    /** The "Remove all files" button; the host confirms, then drops every row it may. */
-    readonly removeAll = output<void>();
+    /** The "Remove all files" button, with the rows the reader may not remove; the host confirms, then keeps only those. */
+    readonly removeAll = output<MachineFileAccessRow[]>();
 
     protected readonly pickerOpen = signal<boolean>(false);
     /** The catalog's action labels (the role editor's words); without the catalog the action codes are shown. */
@@ -253,6 +256,7 @@ export class MachineFileAccessListComponent {
             const notes = [
                 ...(displayRow.kind === 'folder' ? [FOLDER_ROW_NOTE] : []),
                 ...(copiedFromPath ? [`Copied from ${copiedFromPath}`] : []),
+                ...(entry?.row.affected_by_hidden ? [AFFECTED_BY_HIDDEN_NOTE] : []),
             ];
             return { ...displayRow, notes };
         });
@@ -424,7 +428,11 @@ export class MachineFileAccessListComponent {
     protected onRemoveAll(event: MouseEvent): void {
         event.stopPropagation();
         if (this.readonly()) return;
-        this.removeAll.emit();
+        this.removeAll.emit(
+            this.listedRows()
+                .filter((entry) => !this.isRemovable(entry))
+                .map((entry) => entry.row)
+        );
     }
 
     protected toggleFolder(path: string, event: MouseEvent): void {
