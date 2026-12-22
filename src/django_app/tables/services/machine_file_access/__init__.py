@@ -1,24 +1,24 @@
 """Machine file access: what code-running machines may do to an organization's files.
 
 A flow holds its Flow files: rows of storage files and folders, each with the actions the
-flow may use. A code node slot, a File Extractor or an Audio node picks rows of its flow
-and gets their actions (a File Extractor or Audio node View alone). An agent or task node
-gets what its surfaces give it, capped by its flow's Flow files; an agent outside a flow
-gets what its surfaces give. A machine's storage credential is compiled from those rows
-and nothing else:
+flow may use. Only an allowed action gives anything. A code node slot, a File Extractor
+or an Audio node picks rows of its flow and gets the flow's resolved Flow files at and
+under them (a File Extractor or Audio node View alone). An agent or task node gets what
+its surfaces give it where its flow's Flow files allow too; an agent outside a flow gets
+what its surfaces give. One module resolves all of it, and a machine's storage credential
+is the entries of that result and nothing else:
 
 - `file_access_resolution`: rows resolved per item and action (nearest row decides, only
   allow gives), merged across surfaces, intersected with a flow, narrowed to picks, and
   turned into the entries a credential grants (`to_entries`).
-- `compiler`: rows into the entries a credential grants (`MachineFileAccessCompiler`).
-- `size`: the check that a machine's rows still fit in one credential.
+- `compiler`: the shapes the resolver reads and writes: a row (`FileAccessRow`), the
+  entries of one credential and their key (`CompiledFileAccess`), and how a path is
+  written as an entry.
+- `size`: the check that a list's resolved entries still fit in one credential.
 - `ceiling`: the delegation ceiling, a machine gets only the file actions its configurer
   holds (`MachineFileAccessCeiling`).
 - `flow_files`: a flow's Flow files rows, their action bitmask, the node fields
   picking them (`NODE_FILE_ACCESS_SLOTS`), and a run's read of them (`FlowFilesOfRun`).
-- `flow_cap`: the cap of an agent's surfaces by its flow's Flow files at run start
-  (`capped_by_flow_files`), and what an agent or task node gets in its flow as rows for
-  the flow's file access summary (`effective_rows`).
 - `flow_file_save`: saving a flow's whole list of Flow files with the flow
   (`FlowFileSave`).
 - `flow_file_pick_save`: saving the picks of a flow's nodes with each node

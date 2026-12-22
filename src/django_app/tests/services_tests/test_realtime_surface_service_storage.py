@@ -4,6 +4,8 @@ Coverage for RealtimeSurfaceService's file access resolution.
 These tests pin down, through resolve():
 - which surfaces count (default surfaces of place ALL or REALTIME, plus owned surfaces)
 - which granted files reach the tool (the allow-flag inclusion rule, own org only)
+- each surface resolved alone, then merged: a deny closes, an unset row gives way to
+  another surface's allow
 - the wiring into the resolved tool's PythonCodeToolData
 """
 
@@ -17,6 +19,7 @@ from agents.models.surface_models import SurfacePythonTool, SurfaceStorageItem, 
 from tables.models.graph_models import StorageFile
 from tables.models.python_models import PythonCode
 from rbac.models import Organization
+from src.shared.models.storage_scope import StorageAction
 from tables.services.converter_service import ConverterService
 from realtime.services.realtime_surface_service import RealtimeSurfaceService
 from tools.models import PythonCodeTool
@@ -115,3 +118,39 @@ def test_realtime_chat_uses_default_and_owned_surfaces(agent_definition, surface
     (resolved,) = resolution.tools
     assert resolved.data.python_code.storage_allowed_paths == expected_paths
     assert resolved.data.python_code.storage_access_key == resolution.storage_access.key
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("theory_view", "expected_entries"),
+    [
+        ("unset", [("general_folder/", {StorageAction.READ}, set())]),
+        (
+            "deny",
+            [
+                ("general_folder/", {StorageAction.READ}, set()),
+                ("general_folder/theory.txt", set(), {StorageAction.READ}),
+            ],
+        ),
+    ],
+    ids=["unset-leaves-the-other-surfaces-allow", "deny-closes-it"],
+)
+def test_realtime_chat_resolves_each_surface_alone_before_merging(
+    agent_definition, surface, org, theory_view, expected_entries
+):
+    folder = StorageFile.objects.create(
+        org=org, name="general_folder", path="general_folder/", item_type="folder"
+    )
+    theory = StorageFile.objects.create(org=org, name="theory.txt", path="general_folder/theory.txt")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=folder, can_view="allow")
+    owned = Surface.objects.create(
+        org=org, name="theory rows", instructions="", owner_agent=agent_definition
+    )
+    SurfaceStorageItem.objects.create(surface=owned, storage_file=theory, can_view=theory_view)
+
+    resolution = _resolve(agent_definition, surface, _python_tool(org, "realtime-per-surface-tool"))
+
+    assert [
+        (entry.path, entry.allowed_actions, entry.denied_actions)
+        for entry in resolution.storage_access.entries
+    ] == expected_entries

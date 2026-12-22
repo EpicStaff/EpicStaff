@@ -8,10 +8,7 @@ from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import RENDER_FOR_NO_PERSON_CONTEXT_KEY
 from src.shared.models import CombinedSurfaceData
 from tables.models.graph_models import AgentNode, TaskNode
-from tables.services.machine_file_access.rows import (
-    _show_only_viewable_files,
-    shown_surfaces_filter,
-)
+from tables.services.machine_file_access.rows import shown_surfaces_filter
 
 from agents.models.surface_models import AgentInlineSurface, InlineSurface
 from agents.serializers.inline_surface_serializers import (
@@ -84,15 +81,19 @@ class NodeSurfaceService:
     def _combined_surface_shown_to(node, resolver: EntityPermissionResolver) -> dict:
         """The node's combined surface as the principal may see it.
 
-        Without the surfaces of agents the principal cannot view; a file the principal
-        cannot view reads as a null `storage_file`.
+        Without the surfaces of agents the principal cannot view. `storage_items` holds
+        what the shown surfaces give together on each file (`combine_shown_to`); a file
+        the principal cannot view reads as a null `storage_file`.
         """
-        shown = node.surface_list.filter(shown_surfaces_filter(resolver))
-        combined = SurfaceCombineService.combine(
-            NodeSurfaceService._surface_dicts(node, surfaces=shown)
+        return SurfaceCombineService.combine_shown_to(
+            NodeSurfaceService._shown_surface_dicts(node, resolver), resolver
         )
-        _show_only_viewable_files(combined["storage_items"], resolver)
-        return combined
+
+    @staticmethod
+    def _shown_surface_dicts(node, resolver: EntityPermissionResolver) -> list[dict]:
+        """The node's surfaces without those of agents the principal cannot view, its own included."""
+        shown = node.surface_list.filter(shown_surfaces_filter(resolver))
+        return NodeSurfaceService._surface_dicts(node, surfaces=shown)
 
     @staticmethod
     def check_python_tool_names(node, *, _resolver: EntityPermissionResolver) -> None:

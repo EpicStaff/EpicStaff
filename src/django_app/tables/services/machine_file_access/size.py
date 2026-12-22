@@ -10,11 +10,13 @@ _LONGEST_ID = 9_999_999_999
 
 
 def assert_list_fits(access: CompiledFileAccess) -> None:
-    """Refuse a set of file access rows too long for one storage credential, when it is saved.
+    """Refuse the entries of one list too long for one storage credential, when the list is saved.
 
-    Measured as the credential of a run holding only these rows, with the longest own
-    folder a run has. A credential combining several sets that each fit can still be
-    too long; that run is refused when it starts (`build_temporary_policy`).
+    `access` is the list's resolved result as entries (`to_entries`), so a row closing an
+    item inside an open folder counts as the Deny it becomes. Measured as the credential
+    of a run holding only these entries, with the longest own folder a run has. A
+    credential combining several lists that each fit can still be too long; that run is
+    refused when it starts (`build_temporary_policy`).
 
     Raises:
         MachineFileAccessTooLargeError: The list does not fit.

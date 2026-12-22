@@ -7,7 +7,7 @@ from functools import cached_property
 from django.db.models import F, Model
 from tables.models import GraphStorageFilePermission
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
-from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
+from tables.services.machine_file_access.compiler import _entry_path
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     resolve_list,
@@ -115,7 +115,8 @@ class FlowFilePickSave:
 
         Raises:
             FlowFilePickDeniedError: The saver lacks an action a new pick gives the node.
-            MachineFileAccessTooLargeError: The slot's picks do not fit one credential.
+            MachineFileAccessTooLargeError: What the slot gets through its picks does not fit
+                one credential.
         """
         stored_row_ids = (
             set() if node is None else {row.pk for row in getattr(node, slot.pick_field).all()}
@@ -129,15 +130,16 @@ class FlowFilePickSave:
         after = set(file_ids) | kept_unseen
         added = after - stored
         if added:
+            picked_after = self._picked_access(slot, after)
             self._ceiling.assert_may_pick(
                 before=self._picked_access(slot, stored),
-                after=self._picked_access(slot, after),
+                after=picked_after,
                 picks={
                     _entry_path(path, item_type): item_type
                     for path, item_type, _ in (rows[file_id].columns for file_id in added)
                 },
             )
-            _assert_fits(self._access_rows(slot, after))
+            _assert_fits(picked_after)
         after_row_ids = {rows[file_id].row_id for file_id in after}
         return FlowFilePickChange(
             slot,
@@ -146,11 +148,6 @@ class FlowFilePickSave:
             removed_row_ids=frozenset(stored_row_ids - after_row_ids),
             row_ids_after=frozenset(after_row_ids),
         )
-
-    def _access_rows(
-        self, slot: NodeFileAccessSlot, file_ids: Iterable[int]
-    ) -> list[FileAccessRow]:
-        return [slot.access_row(*self._rows[file_id].columns) for file_id in sorted(file_ids)]
 
     def _picked_access(self, slot: NodeFileAccessSlot, file_ids: Iterable[int]) -> ResolvedAccess:
         """What the slot gets from the flow through picks of these files' rows."""

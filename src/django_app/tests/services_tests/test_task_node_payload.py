@@ -176,11 +176,12 @@ def wire_entrypoint(graph, task_node):
 class TestNodeSurfaceService:
     @pytest.mark.django_db
     def test_catalog_and_inline_conflicting_storage_deny_wins_instructions_ordered(
-        self, task_node, surface_a, storage_file
+        self, graph, task_node, surface_a, storage_file
     ):
         SurfaceStorageItem.objects.create(
             surface=surface_a, storage_file=storage_file, can_view="allow"
         )
+        flow_files_give(graph, storage_file, Permission.READ)
         task_node.surface_list.set([surface_a])
         inline_surface = InlineSurface.objects.create(
             task_node=task_node, instructions="inline instructions"
@@ -188,12 +189,14 @@ class TestNodeSurfaceService:
         InlineSurfaceStorageItem.objects.create(
             inline_surface=inline_surface, storage_file=storage_file, can_view="deny"
         )
+        wire_entrypoint(graph, task_node)
 
         combined = NodeSurfaceService.build_combined_surface(task_node)
+        task_data = graph_data_for_run(graph).task_node_list[0]
 
         assert combined["instructions"] == "be concise\n\ninline instructions"
-        items_by_id = {i["storage_file"]: i for i in combined["storage_items"]}
-        assert items_by_id[storage_file.pk]["can_view"] == "deny"
+        # The inline surface's deny closes the file the catalog surface allows.
+        assert task_data.s3_files == []
 
 class TestDefaultAgentDefinitionConfigSeededDefaults:
     @pytest.mark.django_db

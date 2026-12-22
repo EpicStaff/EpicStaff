@@ -1,23 +1,17 @@
 from __future__ import annotations
 
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
+from tables.services.machine_file_access.rows import resolved_storage_items_shown_to
 from tools.models import PythonCodeTool
 
 from agents.exceptions import SurfaceValidationError
-from agents.models.surface_models import StorageAccess, ToolMode
+from agents.models.surface_models import ToolMode
 from agents.validators.surface_validator import agent_tool_name
 
 _TOOL_MODE_PRECEDENCE: dict[str, int] = {
     ToolMode.DENY: 2,
     ToolMode.ALLOW: 1,
 }
-
-_STORAGE_ACCESS_PRECEDENCE: dict[str, int] = {
-    StorageAccess.DENY: 3,
-    StorageAccess.ALLOW: 2,
-    StorageAccess.UNSET: 1,
-}
-
-_STORAGE_FLAGS = ("can_list", "can_view", "can_edit", "can_delete")
 
 
 class SurfaceCombineService:
@@ -27,8 +21,24 @@ class SurfaceCombineService:
             "instructions": SurfaceCombineService._combine_instructions(surfaces),
             "python_tools": SurfaceCombineService.combine_python_tools(surfaces),
             "mcp_tools": SurfaceCombineService._combine_tools(surfaces, "mcp_tools", "mcp_tool"),
-            "storage_items": SurfaceCombineService._combine_storage(surfaces),
+            # Each surface's file rows stay its own: a surface is resolved alone before
+            # the surfaces merge (`resolve_surfaces`).
+            "storage_items_by_surface": [surface.get("storage_items", []) for surface in surfaces],
             "knowledge": SurfaceCombineService._combine_knowledge(surfaces),
+        }
+
+    @staticmethod
+    def combine_shown_to(surfaces: list[dict], resolver: EntityPermissionResolver) -> dict:
+        """Combine the surfaces as a reader is shown them.
+
+        `storage_items` holds what the surfaces give together on each file a row of them
+        names (`resolved_storage_items_shown_to`), in the shape of a surface's rows.
+        """
+        combined = SurfaceCombineService.combine(surfaces)
+        storage_items_by_surface = combined.pop("storage_items_by_surface")
+        return {
+            **combined,
+            "storage_items": resolved_storage_items_shown_to(storage_items_by_surface, resolver),
         }
 
     @staticmethod
@@ -109,28 +119,6 @@ class SurfaceCombineService:
             _connection({"python_tool": tool_id, "mode": ToolMode.DENY})
             for tool_id in sorted(denied_tool_ids)
         ]
-
-    @staticmethod
-    def _combine_storage(surfaces: list[dict]) -> list[dict]:
-        best: dict[int, dict[str, str]] = {}
-
-        for surface in surfaces:
-            for entry in surface.get("storage_items", []):
-                file_id = entry["storage_file"]
-
-                if file_id not in best:
-                    best[file_id] = dict.fromkeys(_STORAGE_FLAGS, StorageAccess.UNSET)
-
-                for flag in _STORAGE_FLAGS:
-                    incoming = entry.get(flag, StorageAccess.UNSET)
-                    current = best[file_id][flag]
-
-                    if _STORAGE_ACCESS_PRECEDENCE.get(incoming, 0) > _STORAGE_ACCESS_PRECEDENCE.get(
-                        current, 0
-                    ):
-                        best[file_id][flag] = incoming
-
-        return [{"storage_file": file_id, **flags} for file_id, flags in best.items()]
 
     @staticmethod
     def _combine_knowledge(surfaces: list[dict]) -> list[dict]:

@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from typing import NamedTuple
 
 from agents.models import AgentDefinition
+from agents.models.surface_models import StorageAccess
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from loguru import logger
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
@@ -23,7 +24,7 @@ from src.shared.models import (
     S3FileSpec,
     SearchConfigEntry,
 )
-from src.shared.models.storage_scope import StorageAccessEntry
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.knowledge_models.graphrag_models import GraphRag
@@ -31,12 +32,14 @@ from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.services.converter_service import ConverterService, secret_names_prefetch
 from tables.services.machine_file_access.compiler import (
     CompiledFileAccess,
-    MachineFileAccessCompiler,
     _entry_path,
-    _flag_value,
     register_storage_access,
 )
-from tables.services.machine_file_access.flow_cap import capped_by_flow_files
+from tables.services.machine_file_access.file_access_resolution import (
+    intersect,
+    resolve_surfaces,
+    to_entries,
+)
 from tables.services.machine_file_access.flow_files import FlowFilesOfRun
 from tables.services.machine_file_access.rows import _rows_naming_files
 from tables.services.rag_lookup_service import RagLookupService
@@ -122,31 +125,44 @@ class BaseNodePayloadService:
     ) -> _SurfaceResources:
         """Build the node's tools and file pool, all from its combined surface.
 
-        In a flow (`graph_id`) the surface's file rows are capped by the flow's Flow
-        files (`capped_by_flow_files`); outside one they are not. The node's python tools
-        that use storage run with exactly that file access (denies included), as one
+        Each surface's rows are resolved alone, then merged (`resolve_surfaces`); in a flow
+        (`graph_id`) the node gets that only where the flow's Flow files allow too
+        (`intersect`). Only rows of live files of the node's organization count. The
+        node's python tools that use storage run with exactly that file access, as one
         account; the node gets the key of that account, recorded in
         `storage_access_by_key`, only when one of its tools uses storage. The file pool
-        names what that access holds.
+        names what that access holds. Resolution runs in memory: the files of the
+        surfaces' rows and of the flow's rows are read in one query.
 
         Args:
             flow_files: The run's read of the flow's Flow files, shared by its nodes;
                 read for this node alone when omitted.
         """
-        # Only the node's own org's files: a row naming another org's file grants nothing.
-        storage_files_by_id = StorageFile.objects.filter(
-            pk__in=[entry.storage_file for entry in combined_surface.storage_items], org_id=org_id
-        ).in_bulk()
-        storage_access = MachineFileAccessCompiler().compile(
-            _rows_naming_files(
-                (entry.model_dump() for entry in combined_surface.storage_items),
-                storage_files_by_id,
-            )
-        )
         if flow_files is None and graph_id is not None:
             flow_files = FlowFilesOfRun(graph_id)
+        storage_items_by_surface = [
+            [item.model_dump() for item in items]
+            for items in combined_surface.storage_items_by_surface
+        ]
+        surface_file_ids = {
+            item["storage_file"] for items in storage_items_by_surface for item in items
+        }
+        # Without a surface row nothing is allowed, so no file is read. The flow's files
+        # are read with the surfaces' so the file pool names a Flow files row too.
+        flow_file_ids = (
+            set(flow_files.columns_by_file_id)
+            if surface_file_ids and flow_files is not None
+            else set()
+        )
+        storage_files_by_id = StorageFile.objects.filter(
+            pk__in=surface_file_ids | flow_file_ids, org_id=org_id
+        ).in_bulk()
+        access = resolve_surfaces(
+            _rows_naming_files(items, storage_files_by_id) for items in storage_items_by_surface
+        )
         if flow_files is not None:
-            storage_access = capped_by_flow_files(storage_access, flow_files.rows)
+            access = intersect(access, flow_files.access)
+        storage_access = to_entries(access)
         tools = self._build_tool_pool(
             combined_surface, graph_id, session_id, storage_access, org_id=org_id
         )
@@ -157,7 +173,7 @@ class BaseNodePayloadService:
         )
         return _SurfaceResources(
             tools=tools,
-            s3_files=self._build_s3_pool(storage_access, storage_files_by_id.values(), org_id),
+            s3_files=self._build_s3_pool(storage_access, storage_files_by_id.values()),
             storage_access_key=(
                 register_storage_access(storage_access, storage_access_by_key)
                 if tools_use_storage
@@ -220,30 +236,23 @@ class BaseNodePayloadService:
 
     @staticmethod
     def _build_s3_pool(
-        storage_access: CompiledFileAccess,
-        surface_files: Iterable[StorageFile],
-        org_id: int | None,
+        storage_access: CompiledFileAccess, storage_files: Iterable[StorageFile]
     ) -> list[S3FileSpec]:
-        """Describe to the agent each file and folder its file access names, deny-only ones included.
+        """Describe to the agent each file and folder its file access names, closed ones included.
 
         The list is the access the node's storage account enforces, so the agent is never
-        told of an action its credential refuses. A deny-only entry (a folder denied
-        inside an allowed one) is what lets the agent's manifest state the refusal there.
-        A surface folder its flow narrowed to a row inside it is listed as that row's
-        file or folder, read here in one query.
+        told of an action its credential refuses. An action an entry allows reads allow,
+        one it closes reads deny: a closed entry (a file or folder closed inside an allowed
+        folder) is what lets the agent's manifest state the refusal there.
+
+        Args:
+            storage_files: The files of the rows the access was resolved from; every
+                entry names one of them.
         """
         files_by_path = {
             _entry_path(storage_file.path, storage_file.item_type): storage_file
-            for storage_file in surface_files
+            for storage_file in storage_files
         }
-        row_paths = [
-            entry.path for entry in storage_access.entries if entry.path not in files_by_path
-        ]
-        if row_paths:
-            files_by_path.update(
-                (storage_file.path, storage_file)
-                for storage_file in StorageFile.objects.filter(org_id=org_id, path__in=row_paths)
-            )
         return [
             S3FileSpec(
                 id=storage_file.pk,
@@ -253,7 +262,7 @@ class BaseNodePayloadService:
                     "item_type": storage_file.item_type,
                     "size": storage_file.size,
                     "flags": {
-                        flag.field_name: _flag_value(entry, flag.storage_action)
+                        flag.field_name: _flag_of(entry, flag.storage_action)
                         for flag in FILE_ACCESS_FLAGS
                     },
                 },
@@ -438,3 +447,10 @@ class BaseNodePayloadService:
             )
 
         return entries
+
+
+def _flag_of(entry: StorageAccessEntry, action: StorageAction) -> str:
+    """The flag the agent is told for `action` on an entry's path: deny, allow or unset."""
+    if action in entry.denied_actions:
+        return StorageAccess.DENY.value
+    return (StorageAccess.ALLOW if action in entry.allowed_actions else StorageAccess.UNSET).value

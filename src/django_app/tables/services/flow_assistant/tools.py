@@ -21,6 +21,7 @@ import re
 from collections import Counter
 
 from agents.services.node_surface_service import NodeSurfaceService
+from agents.services.surface_combine_service import SurfaceCombineService
 from django.db.models import Count, F
 from django.utils.dateparse import parse_datetime
 from rbac.access.entity_permissions.registry import kind_for
@@ -1014,9 +1015,11 @@ def _resolve_surfaces_tools_and_knowledge(
     The surfaces of an agent the owner cannot view are left out, as the node's
     combine endpoint leaves them out.
     """
-    # Read as the caller sees it: a file they cannot view has a null id, which the run's
-    # payload model (`CombinedSurfaceData`) does not take; no file is read here.
-    combined_surface = NodeSurfaceService._combined_surface_shown_to(node, resolver)
+    # Read as the caller sees it, without the surfaces of agents they cannot view. Only
+    # the tools and knowledge are used, so the surfaces' file access is never resolved.
+    combined_surface = SurfaceCombineService.combine(
+        NodeSurfaceService._shown_surface_dicts(node, resolver)
+    )
 
     allowed_python_tool_ids = [
         entry["python_tool"]

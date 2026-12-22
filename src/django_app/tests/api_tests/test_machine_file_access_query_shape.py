@@ -1,7 +1,8 @@
 """The machine file access checks cost the same however large the folder or the save.
 
 A folder row is checked against everything inside the folder, and a flow save checks
-every node it carries; neither may read a row, or run a query, per item or per node.
+every node it carries; neither may read a row, or run a query, per item or per node. A
+session start resolves file access in memory on the rows it already reads.
 """
 
 import inspect
@@ -18,18 +19,30 @@ from agents.models.surface_models import (
     SurfaceStorageItem,
 )
 from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework import status
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, GraphStorageFilePermission, PythonCode
+from tables.models import Graph, GraphStorageFilePermission, PythonCode, StorageFile
 from tables.models.graph_models import AgentNode, PythonNode, TaskNode
 from tables.services.copy_services.graph_copy_service import GraphCopyService
 from tables.services.machine_file_access.ceiling import _ceiling_for_user
 from tables.services.machine_file_access.file_access_resolution import resolve_list
 from tests.entity_permission_fixtures import client_of, make_role, store
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tests.services_tests.test_run_rule_same_credentials import (  # noqa: F401
+    EVERY_FLOW_ACTION,
+    _chain,
+    _run,
+    _storage_settings,
+    _storage_task_node,
+    gateway,
+    published,
+)
+from tests.services_tests.test_run_rule_same_credentials import _flow_row as _run_flow_row
+from tests.services_tests.test_run_rule_same_credentials import _python_node as _run_python_node
 
 ALLOW = "allow"
 CODE = {"code": "def main(): return 1", "entrypoint": "main"}
@@ -219,3 +232,49 @@ def test_a_flow_copy_judges_every_nodes_rows_in_one_ceiling_pass(acme, files_edi
 
     assert _reads(one)
     assert len(_reads(ten)) == len(_reads(one)), _reads(ten)
+
+
+# The reads of file access rows a session start of the flow below costs.
+SESSION_START_FILE_ACCESS_READS = 7
+
+
+def _file_access_tables() -> list[str]:
+    return [
+        model._meta.db_table
+        for model in (
+            GraphStorageFilePermission,
+            StorageFile,
+            SurfaceStorageItem,
+            InlineSurfaceStorageItem,
+            AgentInlineSurfaceStorageItem,
+            PythonNode.graph_storage_file_permissions.through,
+        )
+    ]
+
+
+@pytest.mark.django_db
+def test_a_session_start_reads_no_more_file_access_rows_to_resolve_them(  # noqa: F811
+    acme, gateway, published
+):
+    flow = Graph.objects.create(name="session start reads", org=acme)
+    folder = _run_flow_row(flow, "general_folder/", EVERY_FLOW_ACTION)
+    _run_flow_row(flow, "general_folder/theory.txt", 0)
+    agent = _storage_task_node(
+        flow,
+        {"general_folder/": {"can_list": ALLOW, "can_view": ALLOW, "can_edit": ALLOW}},
+        acme,
+        inline_rows={"general_folder/": {"can_edit": "deny"}},
+    )
+    _chain(flow, agent, _run_python_node(flow, "code", [folder]))
+    tables = _file_access_tables()
+
+    with CaptureQueriesContext(connection) as captured:
+        _run(flow)
+
+    reads = [
+        query["sql"]
+        for query in captured.captured_queries
+        if query["sql"].lstrip().upper().startswith("SELECT")
+        and any(f'"{table}"' in query["sql"] for table in tables)
+    ]
+    assert len(reads) <= SESSION_START_FILE_ACCESS_READS, reads

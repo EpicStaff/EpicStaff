@@ -1,10 +1,13 @@
 """A run's storage credentials come from the flow's saved Flow files, picks and surfaces, and nothing else.
 
-Spec 8.3: a flow runs identically for every user with Run on it. A code node gets exactly
-the rows of Flow files it picks, a File Extractor only View of them, and an agent its
-surfaces capped by Flow files. Exercised through `run_session` with the real services and
-database; only the storage backend's admin API (FakeStorageGateway) and the publish to
-crew are replaced. The minted policy is what enforces the access, so it is what is asserted.
+Spec 8.3: a flow runs identically for every user with Run on it. Only an allowed action
+gives anything; in one list an item's own row decides, else the nearest folder row above
+it. A code node gets the flow's Flow files at and under the rows it picks, a File
+Extractor only View of them; an agent gets its surfaces, each resolved alone and merged
+(deny, then allow, else nothing), where the flow's Flow files allow too. Exercised through
+`run_session` with the real services and database; only the storage backend's admin API
+(FakeStorageGateway) and the publish to crew are replaced. The minted policy is what
+enforces the access, so it is what is asserted.
 """
 
 import json
@@ -15,6 +18,7 @@ import pytest
 
 from agents.models import Surface
 from django.test import TestCase
+from django.utils import timezone
 from agents.models.surface_models import (
     InlineSurface,
     InlineSurfaceStorageItem,
@@ -23,7 +27,7 @@ from agents.models.surface_models import (
     ToolMode,
 )
 from rbac.models.enums import Permission
-from src.shared.models.storage_scope import StorageAction
+from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from storage_credentials.models import TemporaryStorageAccount
 from tables.models import (
     Edge,
@@ -43,7 +47,7 @@ from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
 from tools.models import PythonCodeTool
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tests.services_tests.test_machine_file_access_compiler import _can
+from tests.machine_file_access_test_helpers import policy_allows as _can
 from tests.services_tests.test_run_code_storage_credentials import (
     GATEWAY_PATH,
     ORG_CREDENTIALS_PATH,
@@ -51,7 +55,8 @@ from tests.services_tests.test_run_code_storage_credentials import (
 )
 
 GET, PUT, DELETE, LIST = "s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"
-ALLOW, DENY = "allow", "deny"
+ALLOW, DENY, UNSET = "allow", "deny", "unset"
+SURFACE_FLAGS = ("can_list", "can_view", "can_edit", "can_delete")
 FLOW_LIST, FLOW_VIEW, FLOW_EDIT, FLOW_DELETE = (
     Permission.LIST,
     Permission.READ,
@@ -220,30 +225,6 @@ def test_code_node_gets_exactly_its_picked_rows_and_its_run_folder(acme, flow, g
 
 
 @pytest.mark.django_db
-def test_a_picked_folder_row_gives_its_actions_on_a_file_that_has_a_narrower_row(
-    acme, flow, gateway, published
-):
-    """Flow files have no deny: a file row with fewer actions takes nothing from its folder row."""
-    _chain(
-        flow,
-        _python_node(
-            flow,
-            "code",
-            [
-                _flow_row(flow, "inbox/", FLOW_VIEW | FLOW_EDIT),
-                _flow_row(flow, "inbox/a.txt", FLOW_VIEW),
-            ],
-        ),
-    )
-
-    _run(flow)
-
-    policy = _only_policy(gateway)
-    assert _can(policy, PUT, f"org_{acme.pk}/inbox/a.txt")
-    assert _can(policy, GET, f"org_{acme.pk}/inbox/a.txt")
-
-
-@pytest.mark.django_db
 def test_a_python_node_in_a_subflow_gets_the_rows_it_picks_in_the_subflow(acme, flow, gateway, published):
     subflow = Graph.objects.create(name="sub reads files", org=acme)
     _chain(subflow, _python_node(subflow, "sub code", [_flow_row(subflow, "archive/", FLOW_VIEW)]))
@@ -370,8 +351,101 @@ def test_inline_deny_row_narrows_the_agent_on_that_node(acme, flow, gateway, pub
     _run(flow)
 
     policy = _only_policy(gateway)
-    assert _actions(policy, "Allow", "reports/*", acme) == {GET}
-    assert _actions(policy, "Deny", "reports/*", acme) == {PUT}
+    assert _can(policy, GET, f"org_{acme.pk}/reports/q1.csv")
+    assert not _can(policy, PUT, f"org_{acme.pk}/reports/q1.csv")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("closed_file_flag", [UNSET, DENY])
+def test_a_surface_file_row_decides_its_file_and_nothing_of_the_folder_reaches_the_agent(
+    acme, flow, gateway, published, closed_file_flag
+):
+    """An unset row closes its file as a deny row does; only the allowed file reaches the agent."""
+    _flow_row(flow, "general_folder/", EVERY_FLOW_ACTION)
+    _chain(
+        flow,
+        _storage_task_node(
+            flow,
+            {
+                "general_folder/": {
+                    "can_list": UNSET,
+                    "can_view": UNSET,
+                    "can_edit": DENY,
+                    "can_delete": DENY,
+                },
+                "general_folder/final_DB_structure1.md": dict.fromkeys(
+                    SURFACE_FLAGS, closed_file_flag
+                ),
+                "general_folder/theory.txt": dict.fromkeys(SURFACE_FLAGS, ALLOW),
+            },
+            acme,
+        ),
+    )
+
+    _run(flow)
+
+    (call,) = published
+    task_data = call["session_data"].graph.task_node_list[0]
+    assert call["session_data"].storage_access_by_key[task_data.storage_access_key] == [
+        StorageAccessEntry(
+            path="general_folder/theory.txt",
+            allowed_actions={StorageAction.READ, StorageAction.WRITE, StorageAction.DELETE},
+            denied_actions=set(),
+        )
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("machine", ["agent", "code node picking the folder"])
+def test_a_flow_files_row_with_nothing_ticked_closes_its_file_inside_a_ticked_folder(
+    acme, flow, gateway, published, machine
+):
+    folder = _flow_row(flow, "general_folder/", FLOW_LIST | FLOW_VIEW)
+    _flow_row(flow, "general_folder/theory.txt", 0)
+    if machine == "agent":
+        node = _storage_task_node(
+            flow, {"general_folder/": dict.fromkeys(SURFACE_FLAGS, ALLOW)}, acme
+        )
+    else:
+        node = _python_node(flow, "code", [folder])
+    _chain(flow, node)
+
+    _run(flow)
+
+    policy = _only_policy(gateway)
+    assert not _can(policy, GET, f"org_{acme.pk}/general_folder/theory.txt")
+    assert _can(policy, GET, f"org_{acme.pk}/general_folder/notes.txt")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("binned_row_in", ["surface", "flow files"])
+def test_a_row_of_a_binned_folder_gives_nothing_to_a_live_file_at_its_path(
+    acme, flow, gateway, published, binned_row_in
+):
+    every_surface_flag = dict.fromkeys(SURFACE_FLAGS, ALLOW)
+    binned_folder = _file(acme, "docs/")
+    if binned_row_in == "surface":
+        task_node = _storage_task_node(flow, {"docs/": every_surface_flag}, acme)
+    else:
+        _flow_row(flow, "docs/", EVERY_FLOW_ACTION)
+    # The folder is in the recycle bin while a row still names it.
+    StorageFile.all_objects.filter(pk=binned_folder.pk).update(
+        active=False, soft_deleted_at=timezone.now()
+    )
+    _file(acme, "docs/")
+    _file(acme, "docs/new.txt")
+    if binned_row_in == "surface":
+        _flow_row(flow, "docs/", EVERY_FLOW_ACTION)
+    else:
+        task_node = _storage_task_node(flow, {"docs/new.txt": every_surface_flag}, acme)
+    _chain(flow, task_node)
+
+    _run(flow)
+
+    for created in gateway.created:
+        assert not _can(created["policy"], GET, f"org_{acme.pk}/docs/new.txt")
+    (call,) = published
+    assert call["session_data"].graph.task_node_list[0].s3_files == []
 
 
 @pytest.mark.django_db

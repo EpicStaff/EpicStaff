@@ -35,9 +35,10 @@ from storage_credentials.resource_names import org_storage_prefix
 from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
-from tables.services.machine_file_access.compiler import (
-    CompiledFileAccess,
-    MachineFileAccessCompiler,
+from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tables.services.machine_file_access.file_access_resolution import (
+    resolve_surfaces,
+    to_entries,
 )
 from tables.services.machine_file_access.rows import _rows_naming_files
 from tables.services.rag_lookup_service import RagLookupService
@@ -63,7 +64,7 @@ class RealtimeAgentSurfaceResolution:
     rag_llm_parameters: dict[str, Any] | None = None
     rag_embedder_main_secret_argument: str = "api_key"
     rag_llm_main_secret_argument: str = "api_key"
-    # What the chat's storage-using tools may reach: compiled from the same surfaces.
+    # What the chat's storage-using tools may reach: resolved from the same surfaces.
     storage_access: CompiledFileAccess = field(
         default_factory=lambda: CompiledFileAccess(entries=())
     )
@@ -104,14 +105,15 @@ class RealtimeSurfaceService:
         """Resolve the chat's tools, knowledge and file access from the agent's realtime surfaces.
 
         The surfaces are the agent's default surfaces placed for ALL or REALTIME, plus its
-        owned surfaces that have no default-surface row. Their file rows combine into the
-        one file access every storage-using tool of the chat runs with.
+        owned surfaces that have no default-surface row. Each surface's file rows are
+        resolved alone, then merged, into the one file access every storage-using tool of
+        the chat runs with.
         """
         combined_surface = self._build_combined_surface(agent_definition)
         org_id = agent_definition.org_id
 
-        storage_access = self._compile_storage_access(
-            combined_surface["storage_items"], org_id=org_id
+        storage_access = self._storage_access(
+            combined_surface["storage_items_by_surface"], org_id=org_id
         )
         tools = self._resolve_python_tools(
             combined_surface["python_tools"],
@@ -196,17 +198,22 @@ class RealtimeSurfaceService:
         return tools
 
     @staticmethod
-    def _compile_storage_access(
-        storage_item_entries: list[dict], org_id: int | None
+    def _storage_access(
+        storage_items_by_surface: list[list[dict]], org_id: int | None
     ) -> CompiledFileAccess:
-        """Compile the combined surface's file rows, deny rows included, of the agent's own org."""
-        if not storage_item_entries or org_id is None:
+        """Resolve each surface's file rows alone, then merge them (`resolve_surfaces`).
+
+        Only rows of live files of the agent's own org count. In memory, on one query of
+        the files the rows name; no rows, no query.
+        """
+        file_ids = {item["storage_file"] for items in storage_items_by_surface for item in items}
+        if not file_ids or org_id is None:
             return CompiledFileAccess(entries=())
-        files_by_id = StorageFile.objects.filter(
-            pk__in=[entry["storage_file"] for entry in storage_item_entries], org_id=org_id
-        ).in_bulk()
-        return MachineFileAccessCompiler().compile(
-            _rows_naming_files(storage_item_entries, files_by_id)
+        files_by_id = StorageFile.objects.filter(pk__in=file_ids, org_id=org_id).in_bulk()
+        return to_entries(
+            resolve_surfaces(
+                _rows_naming_files(items, files_by_id) for items in storage_items_by_surface
+            )
         )
 
     def _warn_on_mcp_tools(self, mcp_tool_entries: list[dict]) -> None:

@@ -155,7 +155,7 @@ def _assert_node_surfaces_may_change(
     """
     if after.same_as(before):
         return
-    _assert_fits(list(after.own_rows))
+    _assert_fits(resolve_list(after.own_rows))
     surface_ids = before.surface_ids | after.surface_ids
     surface_rows = rows_by_surface(surface_ids)
     tools = tools_by_surface(surface_ids)
@@ -231,8 +231,8 @@ def _assert_surface_rows_may_be_set(
     lists_giving_up_denies = []
     if "storage_items" in validated_data:
         rows = _rows_of_data(validated_data["storage_items"])
-        _assert_fits(rows)
         list_change = (resolve_list(stored), resolve_list(rows))
+        _assert_fits(list_change[1])
         changes.append(list_change)
         lists_giving_up_denies.append(list_change)
     tools = None

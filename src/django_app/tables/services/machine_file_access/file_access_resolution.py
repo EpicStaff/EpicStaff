@@ -37,7 +37,6 @@ from tables.services.machine_file_access.compiler import (
     CompiledFileAccess,
     FileAccessRow,
     _entry_path,
-    _without_covered_files,
 )
 
 RowValue = Literal["allow", "deny", "unset"]
@@ -162,6 +161,21 @@ def to_entries(access: ResolvedAccess) -> CompiledFileAccess:
         if entry.allowed_actions or entry.denied_actions:
             entries_by_path[path] = entry
     return CompiledFileAccess(entries=_without_covered_files(list(entries_by_path.values())))
+
+
+def _without_covered_files(entries: list[StorageAccessEntry]) -> tuple[StorageAccessEntry, ...]:
+    """Drop each file entry an entry of a folder above it already covers, to keep the policy small."""
+    folders = [entry for entry in entries if entry.path.endswith("/")]
+
+    def covered(file: StorageAccessEntry) -> bool:
+        return any(
+            file.path.startswith(folder.path)
+            and file.allowed_actions <= folder.allowed_actions
+            and file.denied_actions <= folder.denied_actions
+            for folder in folders
+        )
+
+    return tuple(entry for entry in entries if entry.path.endswith("/") or not covered(entry))
 
 
 def _covers(path: str, other: str) -> bool:

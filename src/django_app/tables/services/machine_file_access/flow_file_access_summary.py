@@ -18,11 +18,16 @@ from tables.services.machine_file_access.ceiling import (
     _paths_by_flag,
 )
 from tables.services.machine_file_access.compiler import (
+    CompiledFileAccess,
     FileAccessRow,
-    MachineFileAccessCompiler,
     _entry_path,
 )
-from tables.services.machine_file_access.flow_cap import effective_rows
+from tables.services.machine_file_access.file_access_resolution import (
+    intersect,
+    resolve_list,
+    resolve_surfaces,
+    to_entries,
+)
 from tables.services.machine_file_access.flow_files import (
     FLOW_FILE_ACTIONS,
     NODE_FILE_ACCESS_SLOTS,
@@ -87,8 +92,8 @@ class FlowFileAccessSummary:
     - A surface the reader may not see (none without surfaces READ, nor one whose owner
       agent they cannot view) asks for nothing here.
     - What the flow gives an agent is judged as its run judges it, all its surfaces
-      combined (a hidden deny takes away) and capped by the flow's rows, but only the rows
-      the reader can view count, and never more than its shown surfaces ask.
+      resolved and merged (a hidden deny takes away) where the flow's rows allow too, but
+      only the rows the reader can view count, and never more than its shown surfaces ask.
 
     A constant number of queries, whatever the number of nodes and rows: the rows once,
     the nodes once per node model, the picks once per pick field, the surfaces and their
@@ -231,10 +236,11 @@ class FlowFileAccessSummary:
         """Each agent or task node's `surface_file_requests`: its asked paths the reader can view, with what is given.
 
         An action is given when the node gets it on the asked path or on something inside
-        it, as its run gets it: all its surfaces combined (`StoredSurfaceRowsOfNodes.row_sets`)
-        and capped (`effective_rows`), but by the flow's rows the reader can view only.
+        it, as its run's credential reads it: all its surfaces resolved and merged
+        (`StoredSurfaceRowsOfNodes.row_sets`) where the flow allows too (`intersect`), but
+        by the flow's rows the reader can view only.
         """
-        flow_rows = [flow_file_access_row(*columns) for columns in viewable_rows]
+        flow = resolve_list(flow_file_access_row(*columns) for columns in viewable_rows)
         requests_by_node = {}
         for node in nodes:
             shown = [
@@ -244,8 +250,8 @@ class FlowFileAccessSummary:
             ]
             if not shown:
                 continue
-            given_allowed, given_denied = _paths_by_flag(
-                effective_rows(self._surface_rows.row_sets(node), flow_rows)
+            given_allowed, given_denied = _paths_by_flag_of_entries(
+                to_entries(intersect(resolve_surfaces(self._surface_rows.row_sets(node)), flow)),
             )
             requests_by_node[_key(node)] = [
                 {
@@ -312,7 +318,7 @@ def _asked_paths_of(shown_surface_rows: list[list[FileAccessRow]]) -> list[_Aske
     }
     allowed, denied = _paths_by_flag(chain(*shown_surface_rows))
     requested_by_path = {}
-    for entry in MachineFileAccessCompiler().compile_combined(shown_surface_rows).entries:
+    for entry in to_entries(resolve_surfaces(shown_surface_rows)).entries:
         if not entry.allowed_actions:
             continue
         requested = tuple(
@@ -332,6 +338,21 @@ def _asked_paths_of(shown_surface_rows: list[list[FileAccessRow]]) -> list[_Aske
             for broader, broader_requested in requested_by_path.items()
         )
     ]
+
+
+def _paths_by_flag_of_entries(
+    access: CompiledFileAccess,
+) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """The paths each flag is allowed on, and those it is closed on, by flag name, as a credential's entries hold them."""
+    allowed: dict[str, set[str]] = {}
+    denied: dict[str, set[str]] = {}
+    for entry in access.entries:
+        for flag in FILE_ACCESS_FLAGS:
+            if flag.storage_action in entry.allowed_actions:
+                allowed.setdefault(flag.field_name, set()).add(entry.path)
+            elif flag.storage_action in entry.denied_actions:
+                denied.setdefault(flag.field_name, set()).add(entry.path)
+    return allowed, denied
 
 
 def _reached_on(path: str, allowed: set[str], denied: set[str]) -> bool:

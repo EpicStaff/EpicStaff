@@ -22,15 +22,12 @@ from rbac.models.enums import BuiltInRole
 from tools.models import PythonCodeTool
 
 
-def surface(instructions="", python_tools=(), mcp_tools=(), storage_items=(), knowledge=()):
+def surface(instructions="", python_tools=(), mcp_tools=(), knowledge=()):
     return {
         "instructions": instructions,
         "python_tools": [{"python_tool": tool_id, "mode": mode} for tool_id, mode in python_tools],
         "mcp_tools": [{"mcp_tool": tool_id, "mode": mode} for tool_id, mode in mcp_tools],
-        "storage_items": [
-            {"storage_file": file_id, "can_list": "unset", "can_view": "unset", "can_edit": "unset", "can_delete": "unset", **flags}
-            for file_id, flags in storage_items
-        ],
+        "storage_items": [],
         "knowledge": [
             {
                 "collection": collection_id,
@@ -70,29 +67,6 @@ def test_mcp_tools_are_unioned_and_deny_wins(per_surface, expected):
     combined = SurfaceCombineService.combine([surface(mcp_tools=tools) for tools in per_surface])
 
     assert {tool["mcp_tool"]: tool["mode"] for tool in combined["mcp_tools"]} == expected
-
-
-@pytest.mark.parametrize(
-    ("per_surface", "expected"),
-    [
-        (
-            [
-                {"can_list": "allow", "can_view": "deny", "can_edit": "unset", "can_delete": "allow"},
-                {"can_list": "unset", "can_view": "allow", "can_edit": "allow", "can_delete": "deny"},
-            ],
-            {"can_list": "allow", "can_view": "deny", "can_edit": "allow", "can_delete": "deny"},
-        ),
-        # A surface that does not mention the file counts as unset for every flag.
-        ([{"can_edit": "allow"}, None], {"can_list": "unset", "can_view": "unset", "can_edit": "allow", "can_delete": "unset"}),
-    ],
-    ids=["each-flag-deny-then-allow-then-unset", "allow-beats-absent"],
-)
-def test_storage_flags_combine_per_flag_deny_then_allow_then_unset(per_surface, expected):
-    surfaces = [surface(storage_items=[(1, flags)] if flags is not None else []) for flags in per_surface]
-
-    (item,) = SurfaceCombineService.combine(surfaces)["storage_items"]
-
-    assert {flag: item[flag] for flag in expected} == expected
 
 
 NAIVE_A = {"naive_search_config": {"search_limit": 5, "similarity_threshold": "0.30"}}

@@ -87,9 +87,9 @@ from tables.models.webhook_models import (
 )
 from tables.services.machine_file_access.compiler import (
     CompiledFileAccess,
-    MachineFileAccessCompiler,
     register_storage_access,
 )
+from tables.services.machine_file_access.file_access_resolution import to_entries
 from tables.services.machine_file_access.flow_files import (
     NODE_FILE_ACCESS_SLOTS,
     FlowFilesOfRun,
@@ -694,7 +694,7 @@ class ConverterService(metaclass=SingletonMeta):
         flow_files: FlowFilesOfRun | None,
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None,
     ) -> PythonCodeData:
-        """Convert the code of `node`'s `code_field`; it runs with the rows of Flow files its slot picks."""
+        """Convert the code of `node`'s `code_field`; it runs with what its slot gets (`_picked_access`)."""
         org_id = self._org_id_for_graph(graph_id, org_id)
         access = _picked_access(node, slot_running(type(node), code_field), flow_files)
         return self.convert_python_code_to_pydantic(
@@ -729,7 +729,7 @@ class ConverterService(metaclass=SingletonMeta):
                 session, such as a test-mode run's own folder.
             org_id: `Graph.org_id` of `graph_id` when the caller already loaded
                 the graph row; read from the graph when omitted.
-            storage_access_by_key: Collects the node's compiled file access under its
+            storage_access_by_key: Collects the node's resolved file access under its
                 `storage_access_key`, for the session payload; omitted when the caller
                 does not need the entries.
             flow_files: The run's read of the flow's Flow files, shared by its nodes;
@@ -792,8 +792,9 @@ class ConverterService(metaclass=SingletonMeta):
         node's own config, or, while the node uses the organization default, the current
         Classification Decision Table default of the flow's organization (`org_id`), from
         `default_model_resolver`. A prompt left without an LLM fails in crew as before.
-        The pre and post code each run with the rows of Flow files their own slot picks;
-        `flow_files` is the run's read of them, read for this node alone when omitted.
+        The pre and post code each run with what their own slot gets from the flow's Flow
+        files (`_picked_access`); `flow_files` is the run's read of them, read for this
+        node alone when omitted.
 
         A decision model entry whose config cannot run refuses the conversion. Pass one
         `decision_config_review` for all nodes of a run, so the organization's limit is read once.
@@ -965,7 +966,7 @@ class ConverterService(metaclass=SingletonMeta):
                 session, such as a test-mode run's own folder.
             org_id: `Graph.org_id` of `graph_id` when the caller already loaded
                 the graph row; read from the graph when omitted.
-            storage_access_by_key: Collects the node's compiled file access under its
+            storage_access_by_key: Collects the node's resolved file access under its
                 `storage_access_key`, for the session payload; omitted when the caller
                 does not need the entries.
             flow_files: The run's read of the flow's Flow files, shared by its nodes;
@@ -1045,7 +1046,7 @@ class ConverterService(metaclass=SingletonMeta):
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
         flow_files: FlowFilesOfRun | None = None,
     ) -> FileExtractorNodeData:
-        """Convert the node into its run payload; it gets View alone of the rows of Flow files it picks."""
+        """Convert the node into its run payload; it gets View alone of what its picks give (`_picked_access`)."""
         org_id = self._org_id_for_graph(graph_id, org_id)
         (slot,) = NODE_FILE_ACCESS_SLOTS[FileExtractorNode]
         access = _picked_access(file_extractor_node, slot, flow_files)
@@ -1085,7 +1086,7 @@ class ConverterService(metaclass=SingletonMeta):
         storage_access_by_key: dict[str, list[StorageAccessEntry]] | None = None,
         flow_files: FlowFilesOfRun | None = None,
     ) -> AudioTranscriptionNodeData:
-        """Convert the node into its run payload; it gets View alone of the rows of Flow files it picks."""
+        """Convert the node into its run payload; it gets View alone of what its picks give (`_picked_access`)."""
         org_id = self._org_id_for_graph(graph_id, org_id)
         (slot,) = NODE_FILE_ACCESS_SLOTS[AudioTranscriptionNode]
         access = _picked_access(audio_transcription_node, slot, flow_files)
@@ -1139,13 +1140,14 @@ class ConverterService(metaclass=SingletonMeta):
         )
 
 
-_compiler = MachineFileAccessCompiler()
-
-
 def _picked_access(
     node: Model, slot: NodeFileAccessSlot, flow_files: FlowFilesOfRun | None
 ) -> CompiledFileAccess:
-    """The file access `node` gets from the rows of its flow's Flow files it picks through `slot`.
+    """The file access `node` gets through `slot`: its flow's resolved Flow files at and under the rows it picks.
+
+    The whole flow is resolved, then narrowed to the picks (`FlowFilesOfRun.picked_access`),
+    so a picked folder also gives what the rows inside it allow, a pick never opens what
+    the flow closes, and a view-only slot keeps View alone.
 
     Args:
         flow_files: The run's read of the flow's rows and picks; read for this node alone
@@ -1153,7 +1155,7 @@ def _picked_access(
     """
     if flow_files is None:
         flow_files = FlowFilesOfRun(node.graph_id)
-    return _compiler.compile(flow_files.rows_of(node, slot))
+    return to_entries(flow_files.picked_access(node, slot))
 
 
 def _own_paths(session_id: int | None, extra_paths: list[str] | None) -> list[str]:

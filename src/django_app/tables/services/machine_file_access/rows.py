@@ -14,20 +14,23 @@ from agents.models.surface_models import (
     ToolMode,
 )
 from django.db.models import Model, Q, QuerySet
-from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, FILE_ACCESS_FLAGS
 from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.entity_permission_mixins import _unowned_or_of_viewable_owner
 from tables.models import StorageFile
 from tables.models.graph_models import AgentNode, TaskNode
-from tables.services.machine_file_access.compiler import FileAccessRow, MachineFileAccessCompiler
-from tables.services.machine_file_access.file_access_resolution import ResolvedAccess, resolve_list
+from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
+from tables.services.machine_file_access.file_access_resolution import (
+    ResolvedAccess,
+    resolve_list,
+    resolve_surfaces,
+    to_entries,
+)
 
 _FLAG_NAMES = tuple(flag.field_name for flag in FILE_ACCESS_FLAGS)
 _ROW_COLUMNS = ("storage_file__path", "storage_file__item_type", *_FLAG_NAMES)
-
-_compiler = MachineFileAccessCompiler()
 
 # The rows of a task or agent node's own (inline) surface: its storage item model and the
 # path from a row to the node.
@@ -141,6 +144,49 @@ def _show_only_viewable_files(rows: Iterable[dict], resolver) -> None:
             row["storage_file"] = None
 
 
+def resolved_storage_items_shown_to(
+    storage_items_by_surface: Sequence[Sequence[Mapping]], resolver: EntityPermissionResolver
+) -> list[dict]:
+    """What surfaces give together on each file a row of them names, as a reader is shown it.
+
+    Each surface is resolved alone, then merged (`resolve_surfaces`), on the live files
+    of the reader's organization: a row of another file gives nothing and is left out.
+    Per file, in the order the rows first name it: `storage_file` and its four flags,
+    each allow, deny or unset after resolution. A file the reader cannot view reads as
+    a null `storage_file`. One query, which also holds the reader's actions on each
+    file; no rows, no query.
+
+    Args:
+        storage_items_by_surface: Each surface's rows as its read serializer renders them.
+    """
+    file_ids = list(
+        dict.fromkeys(item["storage_file"] for items in storage_items_by_surface for item in items)
+    )
+    if not file_ids:
+        return []
+    files_by_id = resolver.with_actions(kind_for(_FILE_KIND_CODE)).filter(pk__in=file_ids).in_bulk()
+    merged = resolve_surfaces(
+        _rows_naming_files(items, files_by_id) for items in storage_items_by_surface
+    )
+    return [
+        {
+            "storage_file": (
+                file_id
+                if getattr(file, _MASK_ANNOTATION) & Permission.READ == Permission.READ
+                else None
+            ),
+            **{
+                flag.field_name: merged[_entry_path(file.path, file.item_type)].values[
+                    flag.storage_action
+                ]
+                for flag in FILE_ACCESS_FLAGS
+            },
+        }
+        for file_id in file_ids
+        if (file := files_by_id.get(file_id)) is not None
+    ]
+
+
 def shown_surfaces_filter(resolver: EntityPermissionResolver) -> Q:
     """The filter for the shared surfaces whose content the principal may see: of no agent, or of one they can view."""
     return _unowned_or_of_viewable_owner(resolver, "agent", "owner_agent")
@@ -193,13 +239,17 @@ def shown_row_sets[Key: Hashable](
     }
 
 
-def _assert_fits(rows: list[FileAccessRow]) -> None:
-    """Refuse a list being saved that does not fit one credential (`assert_list_fits`)."""
+def _assert_fits(access: ResolvedAccess) -> None:
+    """Refuse a list being saved whose resolved result does not fit one credential (`assert_list_fits`).
+
+    Measured on the entries the result becomes (`to_entries`), so a row that closes an
+    item inside an open folder counts as the Deny it becomes.
+    """
     # NOTE: imported here: the size check reaches the converter, which reaches the
     # surface serializers, which import this package.
     from tables.services.machine_file_access.size import assert_list_fits
 
-    assert_list_fits(_compiler.compile(rows))
+    assert_list_fits(to_entries(access))
 
 
 def _surface_rows(

@@ -16,7 +16,6 @@ from rest_framework.response import Response
 from tables.services.checked_save_locks import lock_org_checked_saves
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
 from tables.services.machine_file_access.node_run_input_lock import NodeRunInputLock
-from tables.services.machine_file_access.rows import _show_only_viewable_files
 from tables.services.machine_file_access.surface_rows import _assert_surfaces_may_be_binned
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.secrets.secret_use_checks import check_surface_write
@@ -170,9 +169,8 @@ class SurfaceViewSet(
             surfaces_qs, many=True, context={**ctx, RENDER_FOR_NO_PERSON_CONTEXT_KEY: True}
         ).data
 
-        combined = SurfaceCombineService.combine(surface_dicts)
-        _show_only_viewable_files(
-            combined["storage_items"], EntityPermissionResolver.for_request(request)
+        combined = SurfaceCombineService.combine_shown_to(
+            surface_dicts, EntityPermissionResolver.for_request(request)
         )
         return Response(combined, status=status.HTTP_200_OK)
 

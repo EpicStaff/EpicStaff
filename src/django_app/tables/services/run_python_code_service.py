@@ -240,7 +240,8 @@ class RunPythonCodeService(metaclass=SingletonMeta):
             execution_id=execution_id,
             use_storage=resolved.use_storage,
             python_code_result=python_code_result,
-            # The rows of Flow files the slot picks, exactly as a real run gets them.
+            # What the slot gets from the flow's Flow files (`_picked_access`), exactly as
+            # a real run gets it.
             access=CompiledFileAccess(
                 entries=tuple(storage_access_by_key[python_code_data.storage_access_key])
             ),

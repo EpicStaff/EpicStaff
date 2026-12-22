@@ -32,8 +32,6 @@ FLOW_FILE_ACTIONS: tuple[str, ...] = ("list", "read", "update", "delete")
 
 _FLAG_BITS: tuple[int, ...] = tuple(actions_to_bitmask([action]) for action in FLOW_FILE_ACTIONS)
 
-_VIEW_PERMISSION: int = actions_to_bitmask(["read"])
-
 # The columns `flow_file_access_row` takes, for a query over `GraphStorageFilePermission`.
 FLOW_FILE_ROW_COLUMNS: tuple[str, ...] = (
     "storage_file__path",
@@ -60,7 +58,7 @@ def flow_file_permissions(actions: list[str]) -> int:
 
 
 def flow_file_access_row(path: str, item_type: str, permissions: int) -> FileAccessRow:
-    """A flow file row as the compiler and the ceiling read it: a set bit allows, a clear one is unset."""
+    """A flow file row as the resolver and the ceiling read it: a set bit allows, a clear one is unset."""
     return (
         path,
         item_type,
@@ -89,12 +87,6 @@ class NodeFileAccessSlot:
     pick_field: str
     code_fields: tuple[str, ...]
     view_only: bool
-
-    def access_row(self, path: str, item_type: str, permissions: int) -> FileAccessRow:
-        """A row of Flow files as this machine gets it by picking it: View alone when it only reads."""
-        if self.view_only:
-            permissions &= _VIEW_PERMISSION
-        return flow_file_access_row(path, item_type, permissions)
 
     def picked_access(
         self, flow: ResolvedAccess, picked: Iterable[tuple[str, str]]
@@ -222,8 +214,9 @@ class FlowFilesOfRun:
 
     The rows are read once, and the picks of each slot once for all the flow's nodes,
     each on first use: a flow of many nodes costs one query for its rows and one per
-    slot. Only rows of files of the flow's own organization are held: a row naming
-    another organization's file gives nothing.
+    slot. Only rows of live files of the flow's own organization are held: a row naming
+    another organization's file, or a file in the recycle bin, gives nothing, so a live
+    file at a binned file's path is decided by live rows alone.
     """
 
     def __init__(self, graph_id: int):
@@ -232,19 +225,21 @@ class FlowFilesOfRun:
 
     @cached_property
     def rows(self) -> list[FileAccessRow]:
-        """Every row of the flow: what caps the surfaces of its agent and task nodes."""
+        """Every row of the flow, as `access` resolves them."""
         return [flow_file_access_row(*columns) for _, columns in self._stored_by_row_id.values()]
 
     @cached_property
     def access(self) -> ResolvedAccess:
-        """Every row of the flow, resolved: what the flow allows on each item."""
+        """Every row of the flow, resolved: what the flow allows on each item.
+
+        What an agent or task node of the flow gets is its surfaces where this allows too
+        (`intersect`); a code node gets this at and under the rows it picks (`picked_access`).
+        """
         return resolve_list(self.rows)
 
     def picked_access(self, node: Model, slot: NodeFileAccessSlot) -> ResolvedAccess:
         """What `node` gets through `slot` from the flow (`NodeFileAccessSlot.picked_access`)."""
-        return slot.picked_access(
-            self.access, [(path, item_type) for path, item_type, *_ in self.rows_of(node, slot)]
-        )
+        return slot.picked_access(self.access, self.picked_items(node, slot))
 
     @cached_property
     def columns_by_file_id(self) -> dict[int, tuple[str, str, int]]:
@@ -254,10 +249,10 @@ class FlowFilesOfRun:
         """
         return dict(self._stored_by_row_id.values())
 
-    def rows_of(self, node: Model, slot: NodeFileAccessSlot) -> list[FileAccessRow]:
-        """The rows `node` picks through `slot`, as its machine gets them (`NodeFileAccessSlot.access_row`)."""
+    def picked_items(self, node: Model, slot: NodeFileAccessSlot) -> list[tuple[str, str]]:
+        """The (path, item type) of each live row `node` picks through `slot`."""
         return [
-            slot.access_row(*self._stored_by_row_id[row_id][1])
+            self._stored_by_row_id[row_id][1][:2]
             for row_id in self._picks_of(type(node), slot).get(node.pk, ())
             if row_id in self._stored_by_row_id
         ]
@@ -285,7 +280,9 @@ class FlowFilesOfRun:
         return {
             row_id: (storage_file_id, tuple(columns))
             for row_id, storage_file_id, *columns in GraphStorageFilePermission.objects.filter(
-                graph_id=self._graph_id, storage_file__org_id=F("graph__org_id")
+                graph_id=self._graph_id,
+                storage_file__org_id=F("graph__org_id"),
+                storage_file__active=True,
             ).values_list("pk", "storage_file_id", *FLOW_FILE_ROW_COLUMNS)
         }
 
