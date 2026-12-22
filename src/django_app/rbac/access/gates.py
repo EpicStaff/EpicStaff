@@ -59,8 +59,11 @@ class BaseRbacPermission(BasePermission):
         if getattr(request.user, "is_superadmin", False):
             return True
 
-        # Required action: per-view map > default map > deny.
-        action_map = getattr(view, "rbac_action_map", None) or DEFAULT_ACTION_MAP
+        # Required action: per-view map > default map > deny. Only a missing map
+        # falls back to the default; an empty map is valid and denies every action.
+        action_map = getattr(view, "rbac_action_map", None)
+        if action_map is None:
+            action_map = DEFAULT_ACTION_MAP
         action_name = getattr(view, "action", None)
         required = action_map.get(action_name) if action_name else None
         if required is None:
