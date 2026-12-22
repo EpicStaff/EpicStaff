@@ -87,7 +87,7 @@
                         </td>
                         <td class="active-triggers-card__muted">
                             @if (trigger.next_run_at) {
-                                {{ trigger.next_run_at | date: 'MMM d, HH:mm' }}
+                                {{ trigger.next_run_at | userDate: 'dd.MM.yyyy, HH:mm' }}
                             } @else {
                                 {{ getRelativeTime(trigger.last_event_at) }}
                             }

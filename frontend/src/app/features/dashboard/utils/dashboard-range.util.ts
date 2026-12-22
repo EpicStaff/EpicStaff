@@ -1,3 +1,5 @@
+import { formatDate } from '@angular/common';
+
 import { DashboardPeriodUnit } from '../models/dashboard-filters.model';
 
 export interface DashboardRange {
@@ -41,14 +43,7 @@ export function toPreviousRange(range: DashboardRange): DashboardRange {
 
 export function previousPeriodLabel(range: DashboardRange): string {
     const { from, to } = toPreviousRange(range);
-    const withYear = from.getUTCFullYear() !== todayUtc().getUTCFullYear();
-    const format = (date: Date) =>
-        date.toLocaleDateString('en-US', {
-            month: 'short',
-            day: 'numeric',
-            year: withYear ? 'numeric' : undefined,
-            timeZone: 'UTC',
-        });
+    const format = (date: Date) => formatDate(toIsoDate(date), 'dd.MM.yyyy', 'en-US');
     return from.getTime() === to.getTime() ? `vs ${format(from)}` : `vs ${format(from)} – ${format(to)}`;
 }
 
@@ -82,12 +77,12 @@ function todayUtc(): Date {
     return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 }
 
-const PERIOD_FORMATS: Record<DashboardPeriodUnit, Intl.DateTimeFormatOptions> = {
-    [DashboardPeriodUnit.Day]: { month: 'short', day: 'numeric' },
-    [DashboardPeriodUnit.Month]: { month: 'short', year: 'numeric' },
-    [DashboardPeriodUnit.Year]: { year: 'numeric' },
+const PERIOD_FORMATS: Record<DashboardPeriodUnit, string> = {
+    [DashboardPeriodUnit.Day]: 'dd.MM',
+    [DashboardPeriodUnit.Month]: 'MM.yyyy',
+    [DashboardPeriodUnit.Year]: 'yyyy',
 };
 
 export function formatPeriod(period: string, unit: DashboardPeriodUnit): string {
-    return new Date(period).toLocaleDateString('en-US', { ...PERIOD_FORMATS[unit], timeZone: 'UTC' });
+    return formatDate(period, PERIOD_FORMATS[unit], 'en-US');
 }
