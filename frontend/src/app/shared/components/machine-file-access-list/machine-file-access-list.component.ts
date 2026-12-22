@@ -18,6 +18,7 @@ import { catchError, EMPTY, map } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
+import { ConfirmationDialogData, ConfirmationDialogService } from '../cofirm-dialog';
 import { ErrorBannerComponent } from '../error-banner/error-banner.component';
 import { HiddenItemLockComponent } from '../hidden-item-lock/hidden-item-lock.component';
 import { SelectDropdownComponent } from '../select-dropdown/select-dropdown.component';
@@ -77,6 +78,17 @@ interface ListedRow {
     actions?: readonly ActionCode[];
 }
 
+/** A row placed in the storage tree: what decides the items below it. */
+interface PlacedRow {
+    path: string;
+    type: 'file' | 'folder';
+    hidden: boolean;
+    row: MachineFileAccessRow;
+}
+
+/** What decides an item without its own row: the nearest folder row above it, or a row the reader can't see. */
+type Decider = { kind: 'row'; folderPath: string; access: MachineFileAccessRow } | { kind: 'hidden-row' };
+
 interface FolderDisplayRow {
     kind: 'folder';
     path: string;
@@ -86,12 +98,17 @@ interface FolderDisplayRow {
     hasChildren: boolean;
     /** Absent on a folder shown only to nest the rows below it. */
     entry?: ListedRow;
+    /** On a folder without its own row: what decides it; null when nothing does. */
+    decider?: Decider | null;
+    /** The lines shown under the row. */
+    notes: string[];
 }
 
 interface FileDisplayRow {
     kind: 'file';
     entry: ListedRow;
     depth: number;
+    notes: string[];
 }
 
 type DisplayRow = FolderDisplayRow | FileDisplayRow;
@@ -111,15 +128,27 @@ const COLUMNS: readonly FileAccessColumn[] = [
     { action: 'delete', field: 'can_delete', label: 'Delete', icon: 'trash' },
 ];
 
+const FOLDER_ROW_NOTE = 'Covers everything inside, now and later, except the rows below';
+const HIDDEN_DECIDER_NOTE = "from a folder you can't see";
+/** What Edit and Delete on a folder give. */
+const FOLDER_CELL_HINTS: Partial<Record<FileAccessAction, string>> = {
+    edit: 'Change and add files anywhere inside',
+    delete: 'Delete files anywhere inside; files closed below stay',
+};
+
 /**
  * A machine's file access list: files and folders × List / View / Edit / Delete, each allow, deny or unset
- * (`states: 'allow-deny'`), or only allow or unset (`states: 'allow-only'`, where deny never appears).
- * A cell may only be set to allow when the reader holds the matching action on that file or folder
- * (list / view → View; edit → Edit, and Create on a folder; delete → Delete); otherwise the cell skips allow and
- * says what is missing. What lies inside a folder is judged by the backend on save. A row whose file the reader
- * can't see is locked: shown by name, never changed or removed, and sent back in every `rowsChange`.
- * A frozen cell (`frozenCellReason` gives a text) is never changed, shows its reason on hover, and keeps its row
- * from being removed while it is set.
+ * (`states: 'allow-deny'`), or only allow or unset (`states: 'allow-only'`, where deny never appears). Only an
+ * allow gives; List exists only on folders. An item's own row decides it; an item without one shows, greyed, what
+ * the nearest folder row above it decides.
+ * Giving needs the reader's matching action on the item (list / view → View; edit → Edit, and Create on a folder;
+ * delete → Delete): without it a cell can't be ticked, and a deny can't be cleared (it gives what it held back).
+ * Taking away is always possible; without the action the reader confirms first, as they could not undo it. The bulk
+ * controls change only cells the reader holds. What lies inside a folder is judged by the backend on save.
+ * A row added inside a folder starts as a copy of the folder row that decided it, so adding it changes nothing.
+ * A row whose file the reader can't see is locked: shown by name, never changed or removed, and sent back in every
+ * `rowsChange`. A frozen cell (`frozenCellReason` gives a text) is never changed, shows its reason on hover, and
+ * keeps its row from being removed while it is set.
  */
 @Component({
     selector: 'app-machine-file-access-list',
@@ -153,6 +182,11 @@ export class MachineFileAccessListComponent {
     readonly emptyText = input<string>('No files selected.');
     /** The backend's refusal of the last save, shown above the list. */
     readonly refusal = input<string | null>(null);
+    /**
+     * Tree paths (a folder's ending in "/") of items whose nearest deciding row is one the reader can't see: hidden
+     * rows have no path, so only the host knows. Such an item is told to be decided by a folder the reader can't see.
+     */
+    readonly pathsDecidedByHiddenRows = input<readonly string[]>([]);
     readonly rowsChange = output<MachineFileAccessRow[]>();
     /** The picker's "Add files to storage" button. */
     readonly addFiles = output<void>();
@@ -163,6 +197,8 @@ export class MachineFileAccessListComponent {
     /** The catalog's action labels (the role editor's words); without the catalog the action codes are shown. */
     private readonly actionLabels = signal<ReadonlyMap<ActionCode, string>>(new Map());
     private readonly collapsedFolderPaths = signal<ReadonlySet<string>>(new Set());
+    /** The rows added here, by file id: the path of the folder row each was copied from. */
+    private readonly copiedFromPaths = signal<ReadonlyMap<number, string>>(new Map());
 
     private readonly storageIndex = computed(() => indexTree(this.fileTree()));
     protected readonly pickerNodes = computed(() => this.storageIndex().nodes);
@@ -175,10 +211,30 @@ export class MachineFileAccessListComponent {
     protected readonly columns = computed<readonly FileAccessColumn[]>(() => {
         if (!this.readonly()) return COLUMNS;
         // Read-only, only the columns some row sets.
-        return COLUMNS.filter((column) => this.rows().some((row) => row[column.field] !== 'unset'));
+        return COLUMNS.filter((column) =>
+            this.listedRows().some((entry) => hasCell(entry, column) && entry.row[column.field] !== 'unset')
+        );
     });
 
-    protected readonly displayRows = computed(() => buildDisplayRows(this.listedRows(), this.collapsedFolderPaths()));
+    protected readonly displayRows = computed<DisplayRow[]>(() => {
+        const entries = this.listedRows();
+        const hiddenDecided = this.pathsDecidedByHiddenRows();
+        const copiedFrom = this.copiedFromPaths();
+        return buildDisplayRows(entries, this.collapsedFolderPaths()).map((displayRow) => {
+            const entry = displayRow.entry;
+            if (displayRow.kind === 'folder' && !entry) {
+                const decider = deciderOf(`${displayRow.path}/`, entries, hiddenDecided);
+                return { ...displayRow, decider, notes: decider ? [deciderNote(decider)] : [] };
+            }
+            const storageFile = entry?.row.storage_file ?? null;
+            const copiedFromPath = storageFile === null ? undefined : copiedFrom.get(storageFile);
+            const notes = [
+                ...(displayRow.kind === 'folder' ? [FOLDER_ROW_NOTE] : []),
+                ...(copiedFromPath ? [`Copied from ${copiedFromPath}`] : []),
+            ];
+            return { ...displayRow, notes };
+        });
+    });
 
     protected readonly pickedFileIds = computed<number[]>(() =>
         this.listedRows().flatMap((entry) =>
@@ -202,7 +258,8 @@ export class MachineFileAccessListComponent {
     /** Some cell says which of the reader's actions it misses: only then are the catalog's labels needed. */
     private readonly namesMissingActions = computed(() =>
         this.listedRows().some(
-            (entry) => !entry.hidden && COLUMNS.some((column) => this.missingActions(entry, column).length)
+            (entry) =>
+                !entry.hidden && COLUMNS.some((column) => hasCell(entry, column) && !this.mayAllow(entry, column))
         )
     );
 
@@ -225,11 +282,12 @@ export class MachineFileAccessListComponent {
 
     private catalogRequested = false;
     private readonly permissions = inject(PermissionsService);
+    private readonly confirmation = inject(ConfirmationDialogService);
     private readonly destroyRef = inject(DestroyRef);
 
     protected onPickerSelection(detail: { fileIds: unknown[]; folderIds: (string | number)[] }): void {
         if (this.readonly()) return;
-        const { known, folderIdByPath } = this.storageIndex();
+        const { folderIdByPath } = this.storageIndex();
         const kept = new Map(
             this.rows().flatMap((row) => (row.storage_file === null ? [] : [[row.storage_file, row] as const]))
         );
@@ -242,42 +300,58 @@ export class MachineFileAccessListComponent {
             const id = typeof raw === 'number' ? raw : folderIdByPath.get(trimSlash(String(raw)));
             if (id !== undefined) pickedIds.push(id);
         }
-        const picked = pickedIds.map((id) => kept.get(id) ?? this.newRow(id, known.get(id)));
         const pickedSet = new Set<number | null>(pickedIds);
         // Unpicking can't drop a hidden row or one with a frozen cell set.
-        const unremovable = this.listedRows()
-            .filter((entry) => !this.isRemovable(entry) && !pickedSet.has(entry.row.storage_file))
-            .map((entry) => entry.row);
-        this.rowsChange.emit([...picked, ...unremovable]);
-    }
-
-    protected toggleCell(entry: ListedRow, column: FileAccessColumn): void {
-        if (this.readonly() || !this.isChangeable(entry, column)) return;
-        const current = entry.row[column.field];
-        const next = nextState(current, this.mayAllow(entry, column), this.states());
-        if (next === current) return;
-        this.emitRows((row, index) => (index === entry.index ? { ...row, [column.field]: next } : row));
+        const unremovable = this.listedRows().filter(
+            (entry) => !this.isRemovable(entry) && !pickedSet.has(entry.row.storage_file)
+        );
+        const placed: PlacedRow[] = [
+            ...this.listedRows().filter((entry) => pickedSet.has(entry.row.storage_file)),
+            ...unremovable,
+        ];
+        const added = this.addedRows(
+            pickedIds.filter((id) => !kept.has(id)),
+            placed
+        );
+        const picked = pickedIds.flatMap((id) => {
+            const pickedRow = kept.get(id) ?? added.get(id);
+            return pickedRow ? [pickedRow] : [];
+        });
+        this.rowsChange.emit([...picked, ...unremovable.map((entry) => entry.row)]);
     }
 
     /**
-     * The column's state over the cells the reader may change: their common state; allow once every cell that may
-     * take allow has it (the others can't); unset when mixed.
+     * The reader holding the action cycles the cell freely. Without it they may only take away (allow → unset, unset →
+     * deny), each after confirming, as they could not undo it; a deny stays, as clearing it would give.
      */
+    protected toggleCell(entry: ListedRow, column: FileAccessColumn): void {
+        if (this.readonly() || !this.isEditable(entry, column)) return;
+        const current = entry.row[column.field];
+        if (this.mayAllow(entry, column)) {
+            this.setCell(entry, column, nextState(current, this.states()));
+            return;
+        }
+        const narrowed = narrowedState(current, this.states());
+        if (!narrowed) return;
+        this.confirmation
+            .confirm(narrowingQuestion(entry, column, narrowed))
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((result) => {
+                if (result === true) this.setCell(entry, column, narrowed);
+            });
+    }
+
+    /** The column's state over the cells the bulk controls change: their common state; unset when mixed. */
     protected columnState(column: FileAccessColumn): FileAccessState {
-        const changeable = this.listedRows().filter((entry) => this.isChangeable(entry, column));
+        const changeable = this.listedRows().filter((entry) => this.isBulkChangeable(entry, column));
         if (!changeable.length) return 'unset';
         const first = changeable[0].row[column.field];
-        if (changeable.every((entry) => entry.row[column.field] === first)) return first;
-        const allowable = changeable.filter((entry) => this.mayAllow(entry, column));
-        return allowable.length && allowable.every((entry) => entry.row[column.field] === 'allow') ? 'allow' : 'unset';
+        return changeable.every((entry) => entry.row[column.field] === first) ? first : 'unset';
     }
 
     protected toggleColumn(column: FileAccessColumn): void {
         if (this.readonly()) return;
-        const anyMayAllow = this.listedRows().some(
-            (entry) => this.isChangeable(entry, column) && this.mayAllow(entry, column)
-        );
-        this.setEverywhere([column], nextState(this.columnState(column), anyMayAllow, this.states()));
+        this.setEverywhere([column], nextState(this.columnState(column), this.states()));
     }
 
     protected clearAll(): void {
@@ -311,24 +385,37 @@ export class MachineFileAccessListComponent {
         });
     }
 
-    /** What the cell says: the file, the column, the state, and why it is frozen or can't allow. */
+    /** What the cell says: the file, the column, the state, and why it is frozen or what giving needs. */
     protected cellLabel(entry: ListedRow, column: FileAccessColumn): string {
-        const label = `${entry.name}, ${column.label}: ${entry.row[column.field]}`;
+        const state = entry.row[column.field];
+        const label = `${entry.name}, ${column.label}: ${state}`;
         const frozenReason = this.frozenReason(entry, column);
         if (frozenReason) return `${label}. ${frozenReason}`;
         const missing = this.missingActions(entry, column);
         if (entry.hidden || !missing.length) return label;
         const labels = this.actionLabels();
-        const missingLabels = missing.map((action) => labels.get(action) ?? action);
-        return `${label}. Allowing it needs your ${missingLabels.join(' and ')} on this ${entry.type}`;
+        const missingLabels = missing.map((action) => labels.get(action) ?? action).join(' and ');
+        const giving = state === 'deny' ? 'Clearing' : 'Allowing';
+        return `${label}. ${giving} it needs your ${missingLabels} on this ${entry.type}`;
+    }
+
+    /** The state a folder without its own row takes from the folder row deciding it; null when none shows. */
+    protected inheritedState(row: DisplayRow, column: FileAccessColumn): FileAccessState | null {
+        return row.kind === 'folder' && row.decider?.kind === 'row' ? row.decider.access[column.field] : null;
+    }
+
+    /** List exists only on folders: a file shows "–" in its place. A hidden row's type is unknown: it keeps the cell. */
+    protected hasCell(entry: ListedRow, column: FileAccessColumn): boolean {
+        return hasCell(entry, column);
     }
 
     protected columnLabel(column: FileAccessColumn): string {
         return `${column.label} for all files: ${this.columnState(column)}`;
     }
 
+    /** Greyed where the reader can't give: ticking the cell, or clearing its deny. An allow can always be taken away. */
     protected isGreyed(entry: ListedRow, column: FileAccessColumn): boolean {
-        return !entry.hidden && !this.mayAllow(entry, column);
+        return !entry.hidden && !this.mayAllow(entry, column) && entry.row[column.field] !== 'allow';
     }
 
     /** Why the cell is frozen; null when it is not. A hidden row is locked as a whole instead. */
@@ -337,10 +424,14 @@ export class MachineFileAccessListComponent {
         return this.frozenCellReason()?.(entry.row, column.action) ?? null;
     }
 
-    /** The hover text of the cell's wrapper: why it is frozen, else the host's hint; null for none. */
+    /** The hover text of the cell's wrapper: why it is frozen, else the host's hint, else what a folder's cell gives. */
     protected cellWrapperTooltip(entry: ListedRow, column: FileAccessColumn): string | null {
         if (entry.hidden) return null;
-        return this.frozenReason(entry, column) ?? this.cellHint()?.(entry.row, column.action) ?? null;
+        return (
+            this.frozenReason(entry, column) ??
+            this.cellHint()?.(entry.row, column.action) ??
+            (entry.type === 'folder' ? (FOLDER_CELL_HINTS[column.action] ?? null) : null)
+        );
     }
 
     /** A row is removable unless its file is hidden or removing it would clear a frozen cell. */
@@ -355,9 +446,14 @@ export class MachineFileAccessListComponent {
         return entry.hidden ? `hidden:${entry.index}` : `${row.kind}:${entry.row.storage_file}`;
     }
 
-    /** The cell is neither on a hidden row nor frozen; the list itself may still be read-only. */
-    private isChangeable(entry: ListedRow, column: FileAccessColumn): boolean {
-        return !entry.hidden && !this.frozenReason(entry, column);
+    /** The cell exists and is neither on a hidden row nor frozen; the list itself may still be read-only. */
+    private isEditable(entry: ListedRow, column: FileAccessColumn): boolean {
+        return !entry.hidden && hasCell(entry, column) && !this.frozenReason(entry, column);
+    }
+
+    /** The bulk controls change only cells the reader holds: they never take away or give what the reader lacks. */
+    private isBulkChangeable(entry: ListedRow, column: FileAccessColumn): boolean {
+        return this.isEditable(entry, column) && this.mayAllow(entry, column);
     }
 
     private mayAllow(entry: ListedRow, column: FileAccessColumn): boolean {
@@ -368,19 +464,43 @@ export class MachineFileAccessListComponent {
         return missingReaderActions(column.action, entry.type, entry.actions);
     }
 
-    private newRow(id: number, item: KnownItem | undefined): MachineFileAccessRow {
-        return newMachineFileAccessRow(id, item && { type: item.type, entity_actions_allowed: item.actions });
+    /**
+     * The rows of `ids`, new to the list: each a copy of the folder row deciding it among `placed` (with the rows
+     * added before it, outer folders first), noted as copied; closed when none does, or a hidden row does.
+     */
+    private addedRows(ids: readonly number[], placed: PlacedRow[]): Map<number, MachineFileAccessRow> {
+        const { known } = this.storageIndex();
+        const hiddenDecided = this.pathsDecidedByHiddenRows();
+        const copiedFrom = new Map(this.copiedFromPaths());
+        const added = new Map<number, MachineFileAccessRow>();
+        const depth = (id: number): number => known.get(id)?.path.length ?? 0;
+        for (const id of [...ids].sort((left, right) => depth(left) - depth(right))) {
+            const item = known.get(id);
+            const type = item?.type ?? 'file';
+            const decider = item ? deciderOf(item.path, placed, hiddenDecided) : null;
+            const row = copiedRow(id, type, decider?.kind === 'row' ? decider.access : null);
+            added.set(id, row);
+            if (decider?.kind === 'row') copiedFrom.set(id, decider.folderPath);
+            else copiedFrom.delete(id);
+            if (item) placed.push({ path: item.path, type, hidden: false, row });
+        }
+        this.copiedFromPaths.set(copiedFrom);
+        return added;
     }
 
-    /** Sets the columns of every cell the reader may change; an allow skips the cells that can't take it. */
+    private setCell(entry: ListedRow, column: FileAccessColumn, state: FileAccessState): void {
+        // By file, not position: a confirmation may answer after the rows changed.
+        this.emitRows((row) => (row.storage_file === entry.row.storage_file ? { ...row, [column.field]: state } : row));
+    }
+
+    /** Sets the columns of every cell the bulk controls may change. */
     private setEverywhere(columns: readonly FileAccessColumn[], state: FileAccessState): void {
         const entries = this.listedRows();
         this.emitRows((row, index) => {
             const entry = entries[index];
             const changed = { ...row };
             for (const column of columns) {
-                if (!this.isChangeable(entry, column)) continue;
-                if (state !== 'allow' || this.mayAllow(entry, column)) changed[column.field] = state;
+                if (this.isBulkChangeable(entry, column)) changed[column.field] = state;
             }
             return changed;
         });
@@ -392,12 +512,13 @@ export class MachineFileAccessListComponent {
 }
 
 /**
- * The row of a newly added file or folder: readable by the machine (List and View allowed where the reader holds
- * View on the item), nothing more.
+ * The row of a newly added item: a copy of `source`, the folder row deciding it, so adding it changes nothing (List
+ * only on a folder); closed when there is none.
  */
-export function newMachineFileAccessRow(
+function copiedRow(
     storageFile: number,
-    item: { type: 'file' | 'folder'; entity_actions_allowed?: readonly ActionCode[] } | undefined
+    type: 'file' | 'folder',
+    source: MachineFileAccessRow | null
 ): MachineFileAccessRow {
     const row: MachineFileAccessRow = {
         storage_file: storageFile,
@@ -407,11 +528,41 @@ export function newMachineFileAccessRow(
         can_delete: 'unset',
     };
     for (const column of COLUMNS) {
-        const readable = column.action === 'list' || column.action === 'view';
-        const missing = missingReaderActions(column.action, item?.type ?? 'file', item?.entity_actions_allowed);
-        if (readable && !missing.length) row[column.field] = 'allow';
+        if (source && (column.action !== 'list' || type === 'folder')) row[column.field] = source[column.field];
     }
     return row;
+}
+
+/**
+ * What decides the item at `path` (a folder's ending in "/") without its own row: the nearest visible folder row
+ * above it, unless the host says a row the reader can't see is nearer; null when nothing does.
+ */
+function deciderOf(path: string, rows: readonly PlacedRow[], hiddenDecidedPaths: readonly string[]): Decider | null {
+    let nearest: PlacedRow | undefined;
+    for (const candidate of rows) {
+        if (candidate.hidden || candidate.type !== 'folder' || !candidate.path) continue;
+        const folderPath = asFolderPath(candidate.path);
+        if (folderPath === path || !path.startsWith(folderPath)) continue;
+        if (!nearest || folderPath.length > asFolderPath(nearest.path).length) nearest = candidate;
+    }
+    const nearestLength = nearest ? asFolderPath(nearest.path).length : 0;
+    // The hidden row deciding `hiddenPath` sits at or above it: it is nearer than any visible row above that path.
+    const hiddenRowDecides = hiddenDecidedPaths.some(
+        (hiddenPath) =>
+            (hiddenPath === path || (hiddenPath.endsWith('/') && path.startsWith(hiddenPath))) &&
+            hiddenPath.length >= nearestLength
+    );
+    if (hiddenRowDecides) return { kind: 'hidden-row' };
+    return nearest ? { kind: 'row', folderPath: asFolderPath(nearest.path), access: nearest.row } : null;
+}
+
+function deciderNote(decider: Decider): string {
+    return decider.kind === 'row' ? `from ${decider.folderPath}` : HIDDEN_DECIDER_NOTE;
+}
+
+/** List exists only on folders. A hidden row's type is unknown: it keeps every cell. */
+function hasCell(entry: ListedRow, column: FileAccessColumn): boolean {
+    return entry.hidden || column.action !== 'list' || entry.type === 'folder';
 }
 
 /**
@@ -428,15 +579,41 @@ export function missingReaderActions(
     return neededActions(action, type).filter((needed) => !heldSet.has(needed));
 }
 
-/**
- * `allow-deny`: unset → allow → deny → unset; a cell that may not allow goes unset → deny → unset.
- * `allow-only`: unset ↔ allow; a cell that may not allow stays unset.
- */
-function nextState(current: FileAccessState, mayAllow: boolean, states: 'allow-deny' | 'allow-only'): FileAccessState {
-    if (states === 'allow-only') return current === 'unset' && mayAllow ? 'allow' : 'unset';
-    if (current === 'unset') return mayAllow ? 'allow' : 'deny';
+/** The next state of a cell the reader holds. `allow-deny`: unset → allow → deny → unset. `allow-only`: unset ↔ allow. */
+function nextState(current: FileAccessState, states: 'allow-deny' | 'allow-only'): FileAccessState {
+    if (states === 'allow-only') return current === 'unset' ? 'allow' : 'unset';
+    if (current === 'unset') return 'allow';
     if (current === 'allow') return 'deny';
     return 'unset';
+}
+
+/**
+ * The next state of a cell the reader lacks the action for: only a narrower one (allow → unset; unset → deny where
+ * deny exists); null when there is none, as clearing a deny would give.
+ */
+function narrowedState(current: FileAccessState, states: 'allow-deny' | 'allow-only'): FileAccessState | null {
+    if (current === 'allow') return 'unset';
+    if (current === 'unset' && states === 'allow-deny') return 'deny';
+    return null;
+}
+
+/** The question before narrowing a cell the reader could not give back. */
+function narrowingQuestion(
+    entry: ListedRow,
+    column: FileAccessColumn,
+    narrowed: FileAccessState
+): ConfirmationDialogData {
+    const path = entry.path || entry.name;
+    const deny = narrowed === 'deny';
+    return {
+        title: deny ? `Deny ${column.label} on ${path}?` : `Remove ${column.label} on ${path}?`,
+        message: deny
+            ? `You don't hold ${column.label} there, so you won't be able to clear this deny.`
+            : `You don't hold ${column.label} there, so you won't be able to give it back.`,
+        confirmText: deny ? 'Deny' : 'Remove',
+        cancelText: 'Cancel',
+        type: 'warning',
+    };
 }
 
 /** The reader's actions on an item that a machine's allow needs (spec: list / view → View; edit → Edit, + Create on a folder). */
@@ -465,6 +642,10 @@ function listRow(row: MachineFileAccessRow, index: number, known: ReadonlyMap<nu
 
 function trimSlash(path: string): string {
     return path.replace(/\/+$/, '');
+}
+
+function asFolderPath(path: string): string {
+    return `${trimSlash(path)}/`;
 }
 
 function indexTree(nodes: readonly MachineFileTreeNode[]): {
@@ -565,7 +746,7 @@ function buildDisplayRows(entries: readonly ListedRow[], collapsed: ReadonlySet<
     const flatten = (nodes: TreeNode[], depth: number): void => {
         for (const node of [...nodes].sort(compareNodes)) {
             if (node.type === 'file') {
-                if (node.entry) out.push({ kind: 'file', entry: node.entry, depth });
+                if (node.entry) out.push({ kind: 'file', entry: node.entry, depth, notes: [] });
                 continue;
             }
             const expanded = !collapsed.has(node.path);
@@ -577,13 +758,14 @@ function buildDisplayRows(entries: readonly ListedRow[], collapsed: ReadonlySet<
                 expanded,
                 hasChildren: node.children.length > 0,
                 entry: node.entry,
+                notes: [],
             });
             if (expanded) flatten(node.children, depth + 1);
         }
     };
     flatten(root, 0);
     for (const entry of entries) {
-        if (entry.hidden) out.push({ kind: 'file', entry, depth: 0 });
+        if (entry.hidden) out.push({ kind: 'file', entry, depth: 0, notes: [] });
     }
     return out;
 }

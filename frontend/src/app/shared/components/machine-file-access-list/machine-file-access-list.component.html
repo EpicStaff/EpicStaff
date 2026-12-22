@@ -181,38 +181,52 @@
             @for (column of columns(); track column.action) {
                 @let cellFrozenReason = row.entry ? frozenReason(row.entry, column) : null;
                 @let cellTooltip = row.entry ? cellWrapperTooltip(row.entry, column) : null;
-                <!-- A frozen cell's reason, or the host's hint, sits on the cell: a disabled button gets no mouse events. -->
+                <!-- A frozen cell's reason, or a hint, sits on the cell: a disabled button gets no mouse events. -->
                 <span
                     class="file-row__perm"
                     [class.file-row__perm--frozen]="!!cellFrozenReason"
                     [matTooltip]="cellTooltip"
                 >
                     @if (row.entry; as entry) {
-                        <button
-                            type="button"
-                            class="perm-cell"
-                            [class.perm-cell--allow]="entry.row[column.field] === 'allow'"
-                            [class.perm-cell--deny]="entry.row[column.field] === 'deny'"
-                            [class.perm-cell--greyed]="isGreyed(entry, column)"
-                            [attr.aria-label]="cellLabel(entry, column)"
-                            [attr.aria-description]="cellFrozenReason"
-                            [matTooltip]="cellLabel(entry, column)"
-                            [matTooltipDisabled]="!!cellTooltip"
-                            [disabled]="readonly() || entry.hidden || !!cellFrozenReason"
-                            (click)="toggleCell(entry, column)"
-                        >
-                            @if (entry.row[column.field] === 'allow') {
-                                <app-svg-icon
-                                    icon="checkbox-tick"
-                                    size="16px"
+                        @if (hasCell(entry, column)) {
+                            <button
+                                type="button"
+                                class="perm-cell"
+                                [class.perm-cell--allow]="entry.row[column.field] === 'allow'"
+                                [class.perm-cell--deny]="entry.row[column.field] === 'deny'"
+                                [class.perm-cell--greyed]="isGreyed(entry, column)"
+                                [attr.aria-label]="cellLabel(entry, column)"
+                                [attr.aria-description]="cellFrozenReason"
+                                [matTooltip]="cellLabel(entry, column)"
+                                [matTooltipDisabled]="!!cellTooltip"
+                                [disabled]="readonly() || entry.hidden || !!cellFrozenReason"
+                                (click)="toggleCell(entry, column)"
+                            >
+                                <ng-container
+                                    [ngTemplateOutlet]="stateIcon"
+                                    [ngTemplateOutletContext]="{ $implicit: entry.row[column.field] }"
                                 />
-                            } @else if (entry.row[column.field] === 'deny') {
-                                <app-svg-icon
-                                    icon="x-tight"
-                                    size="8px"
+                            </button>
+                        } @else {
+                            <span class="file-row__no-cell">–</span>
+                        }
+                    } @else if (row.kind === 'folder') {
+                        @let inherited = inheritedState(row, column);
+                        @if (inherited) {
+                            <!-- Inherited: shown, not changed here. -->
+                            <span
+                                class="perm-cell perm-cell--inherited"
+                                role="img"
+                                [class.perm-cell--allow]="inherited === 'allow'"
+                                [class.perm-cell--deny]="inherited === 'deny'"
+                                [attr.aria-label]="row.name + ', ' + column.label + ': ' + inherited"
+                            >
+                                <ng-container
+                                    [ngTemplateOutlet]="stateIcon"
+                                    [ngTemplateOutletContext]="{ $implicit: inherited }"
                                 />
-                            }
-                        </button>
+                            </span>
+                        }
                     }
                 </span>
             }
@@ -237,8 +251,29 @@
                     }
                 </span>
             }
+
+            @for (note of row.notes; track note) {
+                <span class="file-row__note">{{ note }}</span>
+            }
         </div>
     } @empty {
         <p class="file-table__empty">{{ emptyText() }}</p>
     }
 </div>
+
+<ng-template
+    #stateIcon
+    let-state
+>
+    @if (state === 'allow') {
+        <app-svg-icon
+            icon="checkbox-tick"
+            size="16px"
+        />
+    } @else if (state === 'deny') {
+        <app-svg-icon
+            icon="x-tight"
+            size="8px"
+        />
+    }
+</ng-template>

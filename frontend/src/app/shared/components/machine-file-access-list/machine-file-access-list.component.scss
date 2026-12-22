@@ -209,8 +209,9 @@ $remove-col: var(--control-height-sm);
 }
 
 .file-row {
-    height: 28px;
-    min-height: 28px;
+    // The first line holds the cells; notes take full-width lines under it.
+    grid-template-rows: 28px;
+    grid-auto-rows: auto;
 
     &--folder {
         border-bottom: 1px solid var(--graphite-750);
@@ -366,8 +367,28 @@ $remove-col: var(--control-height-sm);
     }
 }
 
-.perm-cell--greyed:not(.perm-cell--allow, .perm-cell--deny) {
+.perm-cell--greyed {
     opacity: 0.4;
+}
+
+// Taken from the folder row deciding it: shown, not changed here.
+.perm-cell--inherited {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.file-row__no-cell {
+    color: var(--color-text-secondary);
+}
+
+// Under the row, lined up with its name (chevron and gap before it).
+.file-row__note {
+    grid-column: 1 / -1;
+    padding: 0 0.5rem 0.25rem calc(var(--row-depth, 0) * 16px + 16px + 0.375rem);
+    color: var(--color-text-secondary);
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
 }
 
 .file-row__lock {

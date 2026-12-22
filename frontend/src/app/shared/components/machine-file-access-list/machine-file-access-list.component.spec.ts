@@ -1,7 +1,8 @@
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
-import { ActionCode, CatalogResponse, FileAccessAction } from '@shared/models';
+import { ActionCode, CatalogResponse } from '@shared/models';
 import { Observable, of, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
@@ -12,7 +13,8 @@ import {
     MachineFileTreeNode,
 } from './machine-file-access-list.component';
 
-const { Read, Update, Delete } = ActionCode;
+const { Read, Create, Update, Delete } = ActionCode;
+const ALL_ACTIONS = [Read, Create, Update, Delete];
 
 /** The action labels of the permissions catalog (the backend's `rbac/access/catalog.py`). */
 const CATALOG = {
@@ -25,6 +27,9 @@ const CATALOG = {
     resource_types: [],
 } as unknown as CatalogResponse;
 
+/** A cold compile of the confirmation dialog's import graph can pass Vitest's 5 s default on a busy machine. */
+const TEST_TIMEOUT_MS = 20_000;
+
 let catalogRequest: () => Observable<CatalogResponse>;
 
 beforeEach(() => {
@@ -34,7 +39,10 @@ beforeEach(() => {
     });
 });
 
-/** `report.csv` (View, Edit, Delete), `hr/` (View and Edit, no Create) and `notes.txt` (View only), all visible. */
+/**
+ * All visible. `report.csv` (View, Edit, Delete), `hr/` (View and Edit, no Create), `notes.txt` (View only);
+ * `finance/` and everything in it with every action, except `finance/budget.csv` (View only).
+ */
 const TREE: MachineFileTreeNode[] = [
     {
         id: 10,
@@ -46,6 +54,63 @@ const TREE: MachineFileTreeNode[] = [
     },
     { id: 12, name: 'report.csv', path: 'report.csv', type: 'file', entity_actions_allowed: [Read, Update, Delete] },
     { id: 13, name: 'notes.txt', path: 'notes.txt', type: 'file', entity_actions_allowed: [Read] },
+    {
+        id: 20,
+        name: 'finance',
+        path: 'finance/',
+        type: 'folder',
+        entity_actions_allowed: ALL_ACTIONS,
+        children: [
+            {
+                id: 21,
+                name: 'q1',
+                path: 'finance/q1/',
+                type: 'folder',
+                entity_actions_allowed: ALL_ACTIONS,
+                children: [
+                    {
+                        id: 26,
+                        name: 'summary.csv',
+                        path: 'finance/q1/summary.csv',
+                        type: 'file',
+                        entity_actions_allowed: ALL_ACTIONS,
+                    },
+                ],
+            },
+            {
+                id: 22,
+                name: 'budget.csv',
+                path: 'finance/budget.csv',
+                type: 'file',
+                entity_actions_allowed: [Read],
+            },
+            {
+                id: 23,
+                name: 'archive',
+                path: 'finance/archive/',
+                type: 'folder',
+                entity_actions_allowed: ALL_ACTIONS,
+                children: [
+                    {
+                        id: 24,
+                        name: '2020',
+                        path: 'finance/archive/2020/',
+                        type: 'folder',
+                        entity_actions_allowed: ALL_ACTIONS,
+                        children: [
+                            {
+                                id: 25,
+                                name: 'old.csv',
+                                path: 'finance/archive/2020/old.csv',
+                                type: 'file',
+                                entity_actions_allowed: ALL_ACTIONS,
+                            },
+                        ],
+                    },
+                ],
+            },
+        ],
+    },
 ];
 
 function row(storageFile: number | null, access: Partial<MachineFileAccessRow> = {}): MachineFileAccessRow {
@@ -74,9 +139,9 @@ function render(
     rows: MachineFileAccessRow[],
     inputs: Partial<{
         states: 'allow-deny' | 'allow-only';
-        frozenCellReason: (row: MachineFileAccessRow, action: FileAccessAction) => string | null;
         readonly: boolean;
         refusal: string;
+        pathsDecidedByHiddenRows: string[];
     }> = {}
 ): Rendered {
     const fixture = TestBed.createComponent(MachineFileAccessListComponent);
@@ -93,12 +158,41 @@ function render(
     return { fixture, host: fixture.nativeElement as HTMLElement, emitted };
 }
 
+const text = (element: Element | null): string => (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
+
 function cell(host: HTMLElement, name: string, column: string): HTMLButtonElement {
     const found = Array.from(host.querySelectorAll<HTMLButtonElement>('.perm-cell')).find((button) =>
         button.getAttribute('aria-label')?.startsWith(`${name}, ${column}:`)
     );
     if (!found) throw new Error(`no ${column} cell for ${name}`);
     return found;
+}
+
+/** The state a cell shows, its own or inherited: read from its label `<name>, <column>: <state>…`. */
+function shownState(host: HTMLElement, name: string, column: string): string {
+    const label = Array.from(host.querySelectorAll('[aria-label]'))
+        .map((element) => element.getAttribute('aria-label') ?? '')
+        .find((candidate) => candidate.startsWith(`${name}, ${column}:`));
+    const state = label && /: (allow|deny|unset)\b/.exec(label);
+    if (!state) throw new Error(`no ${column} state shown for ${name}`);
+    return state[1];
+}
+
+/** The row of a visible file or folder, by the name it shows. */
+function rowOf(host: HTMLElement, name: string): HTMLElement {
+    const found = Array.from(host.querySelectorAll<HTMLElement>('.file-row:not(.file-row--hidden)')).find(
+        (candidate) => text(candidate.querySelector('.file-row__name')) === name
+    );
+    if (!found) throw new Error(`no row ${name}`);
+    return found;
+}
+
+/** The hover texts on the element and on what holds it (a disabled button gets no mouse events). */
+function hoverTexts(fixture: ComponentFixture<MachineFileAccessListComponent>, element: Element): string[] {
+    return fixture.debugElement
+        .queryAll(By.directive(MatTooltip))
+        .filter((holder) => holder.nativeElement === element || holder.nativeElement.contains(element))
+        .map((holder) => holder.injector.get(MatTooltip).message);
 }
 
 function click(host: HTMLElement, selector: string): void {
@@ -115,7 +209,16 @@ function clickText(host: HTMLElement, text: string): void {
     button.click();
 }
 
-// jsdom has no ResizeObserver; the picker's overflow tooltip needs it to exist.
+function confirmationDialog(): HTMLElement | null {
+    return TestBed.inject(OverlayContainer).getContainerElement().querySelector<HTMLElement>('[role="dialog"]');
+}
+
+function pickerOf(fixture: ComponentFixture<MachineFileAccessListComponent>): SelectDropdownComponent {
+    return fixture.debugElement.query(By.directive(SelectDropdownComponent))
+        .componentInstance as SelectDropdownComponent;
+}
+
+// jsdom has no ResizeObserver; the picker's overflow tooltip and the confirmation dialog need it to exist.
 class ResizeObserverStub {
     observe(): void {}
     unobserve(): void {}
@@ -125,13 +228,14 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-describe('MachineFileAccessListComponent', () => {
-    it('cycles a cell the reader may allow through allow, deny and unset', () => {
+describe('MachineFileAccessListComponent', { timeout: TEST_TIMEOUT_MS }, () => {
+    it('cycles a cell the reader may allow through allow, deny and unset, asking nothing', () => {
         const { host, emitted } = render([row(12)]);
 
         for (let click = 0; click < 3; click++) cell(host, 'report.csv', 'Edit').click();
 
         expect(emitted.map((rows) => rows[0].can_edit)).toEqual(['allow', 'deny', 'unset']);
+        expect(confirmationDialog()).toBeNull();
     });
 
     it.each([
@@ -143,18 +247,17 @@ describe('MachineFileAccessListComponent', () => {
             missing: 'Delete on this file',
         },
         { case: 'Edit on a folder without Create', name: 'hr', column: 'Edit', missing: 'Create on this folder' },
-    ])('never allows $case and names what is missing; deny stays available', ({ name, column, missing }) => {
+    ])('greys ticking $case, names what is missing, and never allows it', ({ name, column, missing }) => {
         const { host, emitted } = render([row(13), row(10)]);
         const greyed = cell(host, name, column);
         expect(greyed.classList).toContain('perm-cell--greyed');
         expect(greyed.getAttribute('aria-label')).toBe(`${name}, ${column}: unset. Allowing it needs your ${missing}`);
 
         greyed.click();
-        cell(host, name, column).click();
 
         const field = column === 'Edit' ? 'can_edit' : 'can_delete';
         const index = name === 'hr' ? 1 : 0;
-        expect(emitted.map((rows) => rows[index][field])).toEqual(['deny', 'unset']);
+        expect(emitted.map((rows) => rows[index][field])).not.toContain('allow');
     });
 
     it('names what is missing by its action code when the permissions catalog is unavailable', () => {
@@ -166,12 +269,61 @@ describe('MachineFileAccessListComponent', () => {
         );
     });
 
-    it('turns an allow the reader could not give into deny, never back into allow', () => {
-        const { host, emitted } = render([row(13, { can_edit: 'allow' })]);
+    it.each(['allow-deny', 'allow-only'] as const)(
+        'in %s mode, unticks an allow the reader could not tick back only after they confirm',
+        async (states) => {
+            // The reader holds View on finance/budget.csv, not Edit.
+            const { fixture, host, emitted } = render([row(22, { can_edit: 'allow' })], { states });
+            const edit = cell(host, 'budget.csv', 'Edit');
+            expect(edit.disabled).toBe(false);
+            expect(edit.classList).not.toContain('perm-cell--greyed');
 
-        for (let click = 0; click < 3; click++) cell(host, 'notes.txt', 'Edit').click();
+            edit.click();
+            fixture.detectChanges();
+            await fixture.whenStable();
 
-        expect(emitted.map((rows) => rows[0].can_edit)).toEqual(['deny', 'unset', 'deny']);
+            const dialog = confirmationDialog();
+            expect(text(dialog)).toContain('Remove Edit on finance/budget.csv?');
+            expect(text(dialog)).toContain("You don't hold Edit there, so you won't be able to give it back.");
+            // Both editors autosave: nothing is sent while the question is open.
+            expect(emitted).toEqual([]);
+
+            dialog?.querySelector<HTMLElement>('[data-test="confirm-dialog-cancel-button"]')?.click();
+            fixture.detectChanges();
+            await fixture.whenStable();
+
+            expect(emitted).toEqual([]);
+            expect(shownState(host, 'budget.csv', 'Edit')).toBe('allow');
+
+            cell(host, 'budget.csv', 'Edit').click();
+            fixture.detectChanges();
+            await fixture.whenStable();
+            confirmationDialog()?.querySelector<HTMLElement>('[data-test="confirm-dialog-confirm-button"]')?.click();
+            fixture.detectChanges();
+            await fixture.whenStable();
+
+            expect(emitted).toHaveLength(1);
+            expect(emitted[0][0].can_edit).not.toBe('allow');
+        }
+    );
+
+    it.each([
+        { case: 'its cell is clicked', act: (host: HTMLElement) => cell(host, 'notes.txt', 'Edit').click() },
+        { case: '"Clear" is clicked', act: (host: HTMLElement) => clickText(host, 'Clear') },
+        {
+            case: 'its column is toggled',
+            act: (host: HTMLElement) => click(host, '[aria-label^="Edit for all files"]'),
+        },
+    ])('keeps a deny the reader could not clear when $case, asking nothing', ({ act }) => {
+        // Clearing a deny gives what it held back; the reader lacks Edit on notes.txt.
+        const { host, emitted } = render([row(13, { can_edit: 'deny' })]);
+        expect(cell(host, 'notes.txt', 'Edit').classList).toContain('perm-cell--greyed');
+
+        act(host);
+
+        expect(emitted.map((rows) => rows[0].can_edit).every((state) => state === 'deny')).toBe(true);
+        expect(shownState(host, 'notes.txt', 'Edit')).toBe('deny');
+        expect(confirmationDialog()).toBeNull();
     });
 
     it('"Select all" allows only what the reader may allow', () => {
@@ -179,31 +331,95 @@ describe('MachineFileAccessListComponent', () => {
 
         clickText(host, 'Select all');
 
-        expect(emitted[0]).toEqual([
-            row(13, { can_list: 'allow', can_view: 'allow' }),
-            row(12, { can_list: 'allow', can_view: 'allow', can_edit: 'allow', can_delete: 'allow' }),
+        expect(emitted[0].map((item) => [item.can_view, item.can_edit, item.can_delete])).toEqual([
+            ['allow', 'unset', 'unset'],
+            ['allow', 'allow', 'allow'],
         ]);
     });
 
-    it('denies a column on every row with the second header click when only some rows may allow it', () => {
-        const { host, emitted } = render([row(12), row(13)]);
+    it('tells what a folder row covers and what its Edit and Delete give; a file row has no List', () => {
+        const { fixture, host } = render([row(20), row(22)]);
+        const folder = rowOf(host, 'finance');
+        const file = rowOf(host, 'budget.csv');
 
-        click(host, '[aria-label^="Edit for all files"]');
-        click(host, '[aria-label^="Edit for all files"]');
+        expect(text(folder)).toContain('Covers everything inside, now and later, except the rows below');
+        expect(text(file)).not.toContain('Covers everything inside');
 
-        expect(emitted.map((rows) => rows.map((item) => item.can_edit))).toEqual([
-            ['allow', 'unset'],
-            ['deny', 'deny'],
-        ]);
+        expect(cell(host, 'finance', 'List').disabled).toBe(false);
+        expect(text(file)).toContain('–');
+        expect(file.querySelector('button.perm-cell[aria-label^="budget.csv, List:"]:not([disabled])')).toBeNull();
+
+        expect(hoverTexts(fixture, cell(host, 'finance', 'Edit'))).toContain('Change and add files anywhere inside');
+        expect(hoverTexts(fixture, cell(host, 'finance', 'Delete'))).toContain(
+            'Delete files anywhere inside; files closed below stay'
+        );
+        expect(hoverTexts(fixture, cell(host, 'budget.csv', 'Edit'))).not.toContain(
+            'Change and add files anywhere inside'
+        );
     });
 
-    it('cycles a column no row may allow through deny and unset', () => {
-        const { host, emitted } = render([row(13)]);
+    describe('inherited access', () => {
+        it("shows a folder without a row its nearest folder row's ticks; a row's own unset stays its own", () => {
+            const { host } = render([
+                row(20, { can_list: 'allow', can_view: 'allow' }),
+                // Closes finance/archive/ inside the open finance/.
+                row(23),
+                row(26),
+                row(25, { can_view: 'allow' }),
+            ]);
 
-        click(host, '[aria-label^="Edit for all files"]');
-        click(host, '[aria-label^="Edit for all files"]');
+            // finance/q1/ has no row: finance/ decides it.
+            expect(shownState(host, 'q1', 'View')).toBe('allow');
+            expect(text(rowOf(host, 'q1'))).toContain('from finance/');
+            expect(text(rowOf(host, 'q1'))).not.toContain('from finance/archive/');
+            // finance/archive/2020/ has no row: the nearer finance/archive/ decides it, not finance/.
+            expect(shownState(host, '2020', 'View')).toBe('unset');
+            expect(text(rowOf(host, '2020'))).toContain('from finance/archive/');
+            // finance/q1/summary.csv has its own row: its unset closes it, nothing is inherited.
+            expect(shownState(host, 'summary.csv', 'View')).toBe('unset');
+            expect(text(rowOf(host, 'summary.csv'))).not.toContain('from ');
+        });
 
-        expect(emitted.map((rows) => rows[0].can_edit)).toEqual(['deny', 'unset']);
+        it("names no folder when the nearest row deciding a folder is one the reader can't see", () => {
+            const { host } = render([row(20, { can_view: 'allow' }), HIDDEN_ROW, row(26)], {
+                pathsDecidedByHiddenRows: ['finance/q1/'],
+            });
+
+            expect(text(rowOf(host, 'q1'))).toContain("from a folder you can't see");
+            expect(text(rowOf(host, 'q1'))).not.toContain('from finance/');
+        });
+
+        it.each([
+            {
+                case: 'a copy of its folder row, with what the reader does not hold',
+                // The reader holds only View on finance/budget.csv.
+                storageFile: 22,
+                name: 'budget.csv',
+                copied: { can_view: 'allow', can_edit: 'allow', can_delete: 'deny' },
+                hint: 'Copied from finance/',
+            },
+            {
+                case: 'a copy of the nearest folder row, closed',
+                storageFile: 25,
+                name: 'old.csv',
+                copied: { can_view: 'unset', can_edit: 'unset', can_delete: 'unset' },
+                hint: 'Copied from finance/archive/',
+            },
+        ])('starts a row added inside a folder as $case', ({ storageFile, name, copied, hint }) => {
+            const { fixture, host, emitted } = render([
+                row(20, { can_list: 'allow', can_view: 'allow', can_edit: 'allow', can_delete: 'deny' }),
+                row(23),
+            ]);
+
+            pickerOf(fixture).selectionChangeDetailed.emit({
+                fileIds: [storageFile],
+                folderIds: ['finance', 'finance/archive'],
+            });
+
+            const added = emitted[0].find((item) => item.storage_file === storageFile);
+            expect(added).toMatchObject(copied);
+            expect(text(rowOf(host, name))).toContain(hint);
+        });
     });
 
     describe('a row of a file the reader cannot see', () => {
@@ -244,10 +460,8 @@ describe('MachineFileAccessListComponent', () => {
 
         it('is sent back unchanged when the picked files change', () => {
             const { fixture, emitted } = render([row(12), HIDDEN_ROW]);
-            const picker = fixture.debugElement.query(By.directive(SelectDropdownComponent))
-                .componentInstance as SelectDropdownComponent;
 
-            picker.selectionChangeDetailed.emit({ fileIds: [], folderIds: [] });
+            pickerOf(fixture).selectionChangeDetailed.emit({ fileIds: [], folderIds: [] });
 
             expect(emitted[0]).toEqual([HIDDEN_ROW]);
         });
@@ -302,78 +516,6 @@ describe('MachineFileAccessListComponent', () => {
             expect(sentStates).not.toContain('deny');
             expect(shownStates).toContain('allow');
             expect(shownStates).not.toContain('deny');
-        });
-    });
-
-    describe('a frozen cell', () => {
-        const FROZEN_REASON = 'Changing View needs your View on report.csv';
-        const frozenCellReason = (item: MachineFileAccessRow, action: FileAccessAction): string | null =>
-            item.storage_file === 12 && action === 'view' ? FROZEN_REASON : null;
-
-        it('is disabled and gives its reason on hover', () => {
-            const { fixture, host } = render([row(12)], { frozenCellReason, states: 'allow-only' });
-            const frozen = cell(host, 'report.csv', 'View');
-
-            // A disabled button gets no mouse events: the reason must sit on an element around it.
-            const hoverTexts = fixture.debugElement
-                .queryAll(By.directive(MatTooltip))
-                .filter((element) => element.nativeElement !== frozen && element.nativeElement.contains(frozen))
-                .map((element) => element.injector.get(MatTooltip).message);
-
-            expect(frozen.disabled).toBe(true);
-            expect(hoverTexts).toContain(FROZEN_REASON);
-            expect(cell(host, 'report.csv', 'Edit').disabled).toBe(false);
-        });
-
-        it.each([
-            {
-                case: 'it is clicked',
-                frozenState: 'allow' as const,
-                otherBefore: 'unset' as const,
-                otherAfter: 'unset' as const,
-                act: (host: HTMLElement) => cell(host, 'report.csv', 'View').click(),
-            },
-            {
-                case: 'its column is toggled',
-                frozenState: 'unset' as const,
-                otherBefore: 'unset' as const,
-                otherAfter: 'allow' as const,
-                act: (host: HTMLElement) => click(host, '[aria-label^="View for all files"]'),
-            },
-            {
-                case: '"Select all" is clicked',
-                frozenState: 'unset' as const,
-                otherBefore: 'unset' as const,
-                otherAfter: 'allow' as const,
-                act: (host: HTMLElement) => clickText(host, 'Select all'),
-            },
-            {
-                case: '"Clear" is clicked',
-                frozenState: 'allow' as const,
-                otherBefore: 'allow' as const,
-                otherAfter: 'unset' as const,
-                act: (host: HTMLElement) => clickText(host, 'Clear'),
-            },
-        ])('keeps its state when $case', ({ frozenState, otherBefore, otherAfter, act }) => {
-            const rows = [row(12, { can_view: frozenState }), row(13, { can_view: otherBefore })];
-            const { host, emitted } = render(rows, { frozenCellReason, states: 'allow-only' });
-
-            act(host);
-
-            const latest = emitted.at(-1) ?? rows;
-            expect(latest.map((item) => item.can_view)).toEqual([frozenState, otherAfter]);
-        });
-
-        it('keeps its row from being removed', () => {
-            const { host, emitted } = render([row(12, { can_view: 'allow' }), row(13)], {
-                frozenCellReason,
-                states: 'allow-only',
-            });
-            expect(host.querySelector('[aria-label="Remove notes.txt"]')).not.toBeNull();
-
-            host.querySelector<HTMLButtonElement>('[aria-label="Remove report.csv"]')?.click();
-
-            expect(emitted.every((rows) => rows.some((item) => item.storage_file === 12))).toBe(true);
         });
     });
 });
