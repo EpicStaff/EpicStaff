@@ -18,6 +18,7 @@ from tables.services.machine_file_access.compiler import (
     _row_of_entry,
     _without_covered_files,
 )
+from tables.services.machine_file_access.file_access_resolution import _covers
 
 
 def effective_rows(
@@ -92,8 +93,3 @@ def _narrower_path(path: str, other: str) -> str | None:
     if _covers(other, path):
         return path
     return other if _covers(path, other) else None
-
-
-def _covers(path: str, other: str) -> bool:
-    """Whether `path` is `other`, or a folder `other` lies in."""
-    return other == path or (path.endswith("/") and other.startswith(path))

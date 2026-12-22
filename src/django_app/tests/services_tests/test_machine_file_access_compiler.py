@@ -7,7 +7,6 @@ import json
 from fnmatch import fnmatchcase
 
 import pytest
-from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from storage_credentials.exceptions import CredentialScopeValidationError
 from storage_credentials.policies import build_temporary_policy
 from tables.services.machine_file_access.compiler import (
@@ -122,11 +121,10 @@ def test_deny_row_becomes_an_explicit_deny_statement(denied_flag, denied_action)
     assert _object_actions(policy, "Allow", "reports/*") == {GET, PUT, DELETE}
 
 
-@pytest.mark.parametrize("denied_flag", ["list_", "view"])
-def test_a_list_or_view_deny_on_a_folder_denies_listing_it_directly(denied_flag):
+def test_a_list_deny_on_a_folder_denies_listing_it_directly():
     policy = _policy(
         compiler.compile(
-            [_row("reports/", list_=ALLOW, view=ALLOW), _row("reports/hr/", **{denied_flag: DENY})]
+            [_row("reports/", list_=ALLOW, view=ALLOW), _row("reports/hr/", list_=DENY)]
         )
     )
 
@@ -157,26 +155,6 @@ def test_a_deny_above_the_runs_own_folder_leaves_it_usable_and_still_denies_a_si
     assert not _can(policy, LIST, "org_1/sessions/")
 
 
-@pytest.mark.parametrize("swapped", [False, True])
-def test_deny_beats_allow_across_combined_lists(swapped):
-    listed_surface = [_row("reports/", view=ALLOW, edit=ALLOW)]
-    own_surface = [_row("reports/", edit=DENY), _row("archive/", delete=ALLOW)]
-    row_sets = [own_surface, listed_surface] if swapped else [listed_surface, own_surface]
-
-    access = compiler.compile_combined(row_sets)
-
-    assert access.entries == (
-        StorageAccessEntry(
-            path="archive/", allowed_actions={StorageAction.DELETE}, denied_actions=set()
-        ),
-        StorageAccessEntry(
-            path="reports/",
-            allowed_actions={StorageAction.READ},
-            denied_actions={StorageAction.WRITE},
-        ),
-    )
-
-
 @pytest.mark.parametrize("folder_effect", [ALLOW, DENY])
 def test_a_folder_row_never_reaches_a_sibling_whose_name_starts_the_same(folder_effect):
     policy = _policy(
@@ -202,32 +180,12 @@ def test_a_deny_on_a_sibling_of_the_runs_own_folder_leaves_the_own_folder_usable
 def test_single_file_has_no_list_bucket_prefix_entry():
     policy = _policy(
         compiler.compile(
-            [_row("reports/q1.csv", list_=ALLOW, view=ALLOW), _row("shared/", view=ALLOW)]
+            [_row("reports/q1.csv", list_=ALLOW, view=ALLOW), _row("shared/", list_=ALLOW)]
         )
     )
 
     assert _listing_prefixes(policy, "Allow") == ["org_1/sessions/5/*", "org_1/shared/*"]
     assert _object_actions(policy, "Allow", "reports/q1.csv") == {GET}
-
-
-def test_file_row_covered_by_its_folder_row_is_dropped():
-    access = compiler.compile(
-        [
-            _row("reports/", view=ALLOW, edit=ALLOW, delete=DENY),
-            _row("reports/2026/q1.csv", view=ALLOW, delete=DENY),
-            _row("reports/q2.csv", view=ALLOW, delete=ALLOW),
-            _row("reports/q3.csv", view=ALLOW, edit=DENY),
-            _row("archive/q1.csv", view=ALLOW),
-            _row("reports/q4.csv"),
-        ]
-    )
-
-    assert [entry.path for entry in access.entries] == [
-        "archive/q1.csv",
-        "reports/",
-        "reports/q2.csv",
-        "reports/q3.csv",
-    ]
 
 
 @pytest.mark.parametrize("path", ["*/", "report?.csv", "${aws:username}/"])

@@ -7,6 +7,9 @@ gets what its surfaces give it, capped by its flow's Flow files; an agent outsid
 gets what its surfaces give. A machine's storage credential is compiled from those rows
 and nothing else:
 
+- `file_access_resolution`: rows resolved per item and action (nearest row decides, only
+  allow gives), merged across surfaces, intersected with a flow, narrowed to picks, and
+  turned into the entries a credential grants (`to_entries`).
 - `compiler`: rows into the entries a credential grants (`MachineFileAccessCompiler`).
 - `size`: the check that a machine's rows still fit in one credential.
 - `ceiling`: the delegation ceiling, a machine gets only the file actions its configurer
