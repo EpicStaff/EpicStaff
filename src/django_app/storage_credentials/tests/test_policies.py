@@ -143,23 +143,27 @@ def test_temporary_policy_accepts_a_bare_dollar_sign():
 
 
 @pytest.mark.parametrize(
-    ("actions", "object_actions", "readable"),
+    ("actions", "object_actions", "listed"),
     [
-        ({StorageAction.READ}, ["s3:GetObject"], True),
+        ({StorageAction.READ}, ["s3:GetObject"], False),
+        ({StorageAction.LIST}, [], True),
         (set(StorageAction), ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], True),
         ({StorageAction.WRITE}, ["s3:PutObject"], False),
     ],
-    ids=["read", "all", "write-only"],
+    ids=["view-does-not-list", "list-only", "all", "write-only"],
 )
-def test_shared_folders_get_exactly_the_actions_the_identity_holds(actions, object_actions, readable):
+def test_shared_folders_get_exactly_the_actions_the_identity_holds(actions, object_actions, listed):
     policy = _policy(shared={"reports/"}, actions=actions, own={"sessions/5/"})
 
-    shared_statement = next(
-        s for s in _object_statements(policy) if "arn:aws:s3:::bucket/org_1/reports/*" in s["Resource"]
-    )
-    assert shared_statement["Action"] == object_actions
-    # Listing follows read access: the own folder is always listable, the shared one only with READ.
-    expected_listing = ["org_1/reports/*", "org_1/sessions/5/*"] if readable else ["org_1/sessions/5/*"]
+    shared_object_actions = [
+        action
+        for statement in _object_statements(policy)
+        if "arn:aws:s3:::bucket/org_1/reports/*" in statement["Resource"]
+        for action in statement["Action"]
+    ]
+    assert shared_object_actions == object_actions
+    # The own folder is always listable; the shared one only with LIST.
+    expected_listing = ["org_1/reports/*", "org_1/sessions/5/*"] if listed else ["org_1/sessions/5/*"]
     assert _listing_prefixes(policy) == expected_listing
 
 

@@ -806,9 +806,7 @@ def _plan_account(
         ) from None
     allowed = [entry for entry in access.entries if entry.allowed_actions]
     return _PlannedAccount(
-        # LIST has no operation in the in-sandbox library: only the policy carries it.
-        shared_actions=frozenset().union(*(entry.allowed_actions for entry in allowed))
-        - {StorageAction.LIST},
+        shared_actions=frozenset().union(*(entry.allowed_actions for entry in allowed)),
         granted_folders=frozenset([*own_paths, *(entry.path for entry in allowed)]),
         policy=policy,
     )

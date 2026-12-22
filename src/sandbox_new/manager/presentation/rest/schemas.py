@@ -144,7 +144,7 @@ class StorageCredentialsSchema(Schema):
     access_key: str = Field(min_length=1, repr=False)
     secret_key: str = Field(min_length=1, repr=False)
     # The values of the producers' `StorageAction` (src/shared/models/storage_scope.py).
-    shared_actions: list[Literal["read", "write", "delete"]] | None = None
+    shared_actions: list[Literal["list", "read", "write", "delete"]] | None = None
     own_paths: list[str] = Field(default_factory=list)
 
     def to_domain(self) -> StorageCredentials:

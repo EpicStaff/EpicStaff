@@ -291,7 +291,7 @@ def test_submit_with_storage_carries_the_credential_scope_onto_the_job(
             "storage_org_prefix": "org1",
             "storage_credentials": {
                 **CREDENTIALS,
-                "shared_actions": ["read", "delete"],
+                "shared_actions": ["list", "read", "delete"],
                 "own_paths": ["sessions/7/"],
             },
         },
@@ -299,7 +299,7 @@ def test_submit_with_storage_carries_the_credential_scope_onto_the_job(
 
     assert response.status_code == status_codes.HTTP_202_ACCEPTED
     credentials = dispatcher.dispatched[0].storage_credentials
-    assert credentials.shared_actions == ["read", "delete"]
+    assert credentials.shared_actions == ["list", "read", "delete"]
     assert credentials.own_paths == ["sessions/7/"]
 
 

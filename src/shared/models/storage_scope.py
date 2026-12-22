@@ -60,9 +60,9 @@ class StorageCredentials(BaseModel):
 
     The union of the allowed actions of the account's entries, so `epicstaff_storage`
     can refuse an operation before calling storage. The check is coarse: the storage
-    policy is what enforces each path's own actions. Never holds LIST, which the
-    library has no operation for. None means the issuer did not narrow them, and the
-    library keeps its path-only checks.
+    policy is what enforces each path's own actions. LIST is what lets the library
+    list a folder; READ alone opens files by name. None means the issuer did not
+    narrow them, and the library keeps its path-only checks.
     """
 
     own_paths: list[str] = Field(default_factory=list)

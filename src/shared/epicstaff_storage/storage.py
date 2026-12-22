@@ -35,11 +35,13 @@ RESERVED_DIRECTORY = ".recycle-bin"
 # (a copy: this library can't import shared.models). Edit/append/insert have no entry
 # of their own: they read first and then write, so they hit "read" and "write".
 # A move needs READ on its source as well, because it copies before it deletes.
+# Listing a folder needs "list"; "read" opens files by name only. Deleting a folder
+# lists it first to find its files.
 _REQUIRED_ACTIONS: dict[str, tuple[str, ...]] = {
     "read": ("read",),
     "read_bytes": ("read",),
-    "list": ("read",),
-    "walk": ("read",),
+    "list": ("list",),
+    "walk": ("list",),
     "exists": ("read",),
     "info": ("read",),
     "as_local": ("read",),
@@ -50,6 +52,7 @@ _REQUIRED_ACTIONS: dict[str, tuple[str, ...]] = {
     "copy_dst": ("write",),
     "move_dst": ("write",),
     "delete": ("delete",),
+    "delete_folder": ("delete", "list"),
     "move": ("delete", "read"),
 }
 
@@ -65,6 +68,8 @@ _NO_STORAGE_ACCESS_MESSAGE = (
 _WRITE_TARGET_OPERATIONS = frozenset({"write", "write_bytes", "copy_dst", "move_dst"})
 
 _MISSING_PERMISSION_HINTS = {
+    "list": "listing a folder needs List on that folder",
+    "exists": "checking whether a file exists needs List on its folder",
     "read": "reading files needs the Files: Read permission",
     "write": "writing files needs the Files: Create and Files: Update permissions",
     "delete": "deleting files needs the Files: Delete permission",
@@ -185,6 +190,16 @@ def __check_allowed_actions(operation: str, path: str, normalized_path: str) -> 
                 f"Access denied: {operation} on '{path}' is not allowed for this run: "
                 f"{_MISSING_PERMISSION_HINTS[action]}."
             )
+
+
+def _may_list(path: str) -> bool:
+    """Whether the run's account may list storage at `path`; without it a missing key answers 403."""
+    allowed_actions = __get_allowed_actions()
+    return (
+        allowed_actions is None
+        or "list" in allowed_actions
+        or __is_path_allowed(_safe_relative_path(path), __get_own_paths())
+    )
 
 
 def check_storage_permission(operation: str, path: str) -> None:
@@ -450,6 +465,13 @@ class EpicStaffStorage:
                             return bool(response.get("Contents") or response.get("CommonPrefixes"))
                         except Exception:
                             return False
+                    # Storage answers a missing key with 403 to an account that may not
+                    # list it, the same as a closed one, so the answer stays a refusal.
+                    if code in ("AccessDenied", "403") and not _may_list(path):
+                        raise StoragePermissionError(
+                            f"Access denied: exists on '{path}' is not allowed for this run: "
+                            f"{_MISSING_PERMISSION_HINTS['exists']}."
+                        ) from error
             except ImportError:
                 pass
             self._handle_client_error(error, path)
@@ -509,7 +531,7 @@ class EpicStaffStorage:
         if normalized == "":
             raise ValueError(f"Refusing to delete root or empty path: '{path}'")
 
-        check_storage_permission("delete", path)
+        check_storage_permission("delete_folder", path)
         client = self._get_client()
         bucket = self._bucket_name()
         prefix = self._normalize_key(path).rstrip("/") + "/"

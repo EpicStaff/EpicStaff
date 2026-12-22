@@ -11,8 +11,9 @@ paths and operations.
 
 Each line states what the run's storage credentials enforce on that path, the
 way the storage policy applies the file access entries: a folder's flags reach
-everything inside it, a deny wins over any allow, viewing a folder also lists
-it, and a file has no "list" of its own (it is listed through its folder).
+everything inside it, a deny wins over any allow, only a folder's "list" lists
+it (viewing does not), and a file has no "list" of its own (it is listed through
+its folder).
 Permission verbs mean different things for a folder than for a file, so the
 legend renders a separate section per kind, each listing only the verbs
 actually allowed somewhere on specs of that kind.
@@ -33,13 +34,12 @@ _FOLDER_OPERATIONS = ("list", "view", "edit", "delete")
 # A file's "list" flag grants nothing: a file is listed through its folder.
 _FILE_OPERATIONS = ("view", "edit", "delete")
 
-# The flags that decide an operation. The storage policy lists a folder for its
-# "view" flag too, and refuses to list it when either flag is denied.
-_DECIDING_FLAGS = {
-    "list": ("can_list", "can_view"),
-    "view": ("can_view",),
-    "edit": ("can_edit",),
-    "delete": ("can_delete",),
+# The flag that decides each operation.
+_DECIDING_FLAG = {
+    "list": "can_list",
+    "view": "can_view",
+    "edit": "can_edit",
+    "delete": "can_delete",
 }
 
 _CHARACTER_ESCAPES = {"\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
@@ -63,7 +63,7 @@ _FILE_OPERATION_DESCRIPTIONS = {
 }
 
 _FOLDER_OPERATION_DESCRIPTIONS = {
-    "list": "list: enumerate the entries inside this folder",
+    "list": "list: see the names of every entry inside this folder, at any depth",
     "view": "view: read the contents of entries inside it",
     "edit": "edit: create or overwrite entries inside it",
     "delete": "delete: delete entries inside it",
@@ -256,11 +256,7 @@ def _effective_operations(spec: S3FileSpec, specs: list[S3FileSpec]) -> tuple[li
     denied = []
 
     for operation in _FOLDER_OPERATIONS if _is_folder(spec) else _FILE_OPERATIONS:
-        values = {
-            flags.get(flag_name)
-            for flags in covering_flags
-            for flag_name in _DECIDING_FLAGS[operation]
-        }
+        values = {flags.get(_DECIDING_FLAG[operation]) for flags in covering_flags}
 
         if "allow" in values and "deny" not in values:
             allowed.append(operation)

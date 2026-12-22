@@ -10,7 +10,7 @@ from epicstaff_storage import StoragePermissionError
 
 from conftest import allow_paths, restrict_actions
 
-ALL_ACTIONS = ("read", "write", "delete")
+ALL_ACTIONS = ("list", "read", "write", "delete")
 
 # (operation, call, actions it needs outside the run's own folders)
 OPERATIONS = [
@@ -18,8 +18,8 @@ OPERATIONS = [
     ("read_bytes", lambda s: s.read_bytes("docs/a.txt"), {"read"}),
     ("read_lines", lambda s: s.read_lines("docs/a.txt", 1), {"read"}),
     ("count_lines", lambda s: s.count_lines("docs/a.txt"), {"read"}),
-    ("list", lambda s: s.list("docs/"), {"read"}),
-    ("walk", lambda s: s.walk("docs/"), {"read"}),
+    ("list", lambda s: s.list("docs/"), {"list"}),
+    ("walk", lambda s: s.walk("docs/"), {"list"}),
     ("exists", lambda s: s.exists("docs/a.txt"), {"read"}),
     ("info", lambda s: s.info("docs/a.txt"), {"read"}),
     ("as_local", lambda s: s.as_local("docs/a.txt").__enter__(), {"read"}),
@@ -31,7 +31,7 @@ OPERATIONS = [
     ("edit_line", lambda s: s.edit_line("docs/a.txt", 1, "hello", "bye"), {"read", "write"}),
     ("insert_lines", lambda s: s.insert_lines("docs/a.txt", 1, "top"), {"read", "write"}),
     ("delete", lambda s: s.delete("docs/a.txt"), {"delete"}),
-    ("delete_folder", lambda s: s.delete_folder("docs/sub/"), {"delete"}),
+    ("delete_folder", lambda s: s.delete_folder("docs/sub/"), {"delete", "list"}),
     ("move", lambda s: s.move("docs/a.txt", "docs/moved.txt"), {"read", "write", "delete"}),
 ]
 

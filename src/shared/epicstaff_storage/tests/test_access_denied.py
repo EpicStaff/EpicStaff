@@ -7,6 +7,7 @@ no storage at all.
 import pytest
 
 from epicstaff_storage import EpicStaffStorage, StoragePermissionError
+from conftest import restrict_actions
 from fakes import make_client_error
 
 
@@ -36,6 +37,23 @@ def test_access_denied_becomes_a_permission_error_naming_path_and_storage_operat
     assert "docs/a.txt" in message
     assert storage_operation in message
     assert "Files permissions" in message
+
+
+def test_exists_refused_by_storage_without_list_raises_instead_of_answering_false(
+    monkeypatch, storage, fake_client
+):
+    # A create-if-absent tool reading False would overwrite a file it could not see.
+    restrict_actions(monkeypatch, ["read", "write"], own_paths=[])
+
+    def deny(**kwargs):
+        raise make_client_error("403", "HeadObject")
+
+    monkeypatch.setattr(fake_client, "head_object", deny)
+
+    with pytest.raises(StoragePermissionError) as exc_info:
+        storage.exists("docs/a.txt")
+
+    assert "docs/a.txt" in str(exc_info.value)
 
 
 def test_other_storage_errors_stay_runtime_errors(monkeypatch, storage, fake_client):

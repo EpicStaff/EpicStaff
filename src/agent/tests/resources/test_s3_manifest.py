@@ -208,8 +208,13 @@ FOLDER = "reports/"
     [
         pytest.param(
             [(FOLDER, {"item_type": "folder", "flags": _flags(can_view="allow")})],
-            [f"- {FOLDER} (folder) — may: list, view — may not: edit, delete"],
-            id="view-on-a-folder-also-lists-it",
+            [f"- {FOLDER} (folder) — may: view — may not: list, edit, delete"],
+            id="view-on-a-folder-does-not-list-it",
+        ),
+        pytest.param(
+            [(FOLDER, {"item_type": "folder", "flags": _flags(can_list="allow", can_view="deny")})],
+            [f"- {FOLDER} (folder) — may: list — may not: view, edit, delete"],
+            id="a-denied-view-does-not-stop-list",
         ),
         pytest.param(
             [(FOLDER, {"item_type": "folder", "flags": _flags(can_view="allow", can_list="deny")})],
@@ -233,7 +238,7 @@ FOLDER = "reports/"
                 (FILE, {"item_type": "file", "flags": _flags(can_delete="allow", can_edit="allow")}),
             ],
             [
-                "- reports (folder) — may: list, view — may not: edit, delete",
+                "- reports (folder) — may: view — may not: list, edit, delete",
                 f"- {FILE} (file) — may: view, edit — may not: delete",
             ],
             id="a-folder-deny-wins-over-a-file-allow-inside-it",

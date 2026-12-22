@@ -295,7 +295,7 @@ def test_nodes_picking_the_same_rows_share_one_account(acme, flow, gateway, publ
 
 
 @pytest.mark.django_db
-def test_a_list_only_row_starts_the_run_and_keeps_list_out_of_the_sandbox_actions(
+def test_a_list_only_row_starts_the_run_and_gives_the_sandbox_list(
     acme, flow, gateway, published
 ):
     _chain(flow, _python_node(flow, "code", [_flow_row(flow, "reports/", FLOW_LIST)]))
@@ -311,7 +311,7 @@ def test_a_list_only_row_starts_the_run_and_keeps_list_out_of_the_sandbox_action
     )
     (call,) = published
     (credentials,) = call["storage_credentials_by_access_key"].values()
-    assert credentials.shared_actions == []
+    assert credentials.shared_actions == [StorageAction.LIST]
 
 
 # ---- agents: their surfaces capped by Flow files ---------------------------------------

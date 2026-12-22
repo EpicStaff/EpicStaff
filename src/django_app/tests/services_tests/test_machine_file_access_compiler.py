@@ -121,15 +121,20 @@ def test_deny_row_becomes_an_explicit_deny_statement(denied_flag, denied_action)
     assert _object_actions(policy, "Allow", "reports/*") == {GET, PUT, DELETE}
 
 
-def test_a_list_deny_on_a_folder_denies_listing_it_directly():
+@pytest.mark.parametrize(
+    ("subfolder_flags", "subfolder_listable"),
+    [({"list_": DENY}, False), ({"list_": ALLOW, "view": DENY}, True)],
+    ids=["closed-list", "closed-view"],
+)
+def test_only_a_closed_list_on_a_folder_stops_listing_it_directly(subfolder_flags, subfolder_listable):
     policy = _policy(
         compiler.compile(
-            [_row("reports/", list_=ALLOW, view=ALLOW), _row("reports/hr/", list_=DENY)]
+            [_row("reports/", list_=ALLOW, view=ALLOW), _row("reports/hr/", **subfolder_flags)]
         )
     )
 
     for listed_prefix in ("org_1/reports/hr/", "org_1/reports/hr", "org_1/reports/hr/2026/"):
-        assert not _can(policy, LIST, listed_prefix)
+        assert _can(policy, LIST, listed_prefix) is subfolder_listable
     assert _can(policy, LIST, "org_1/reports/")
     assert _can(policy, LIST, "org_1/reports/finance/")
 

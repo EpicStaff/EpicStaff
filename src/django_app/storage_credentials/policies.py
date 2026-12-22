@@ -131,11 +131,11 @@ def build_temporary_policy(
     that places them under `org_prefix`, and it refuses any path that does not resolve
     to a key under it, or that lies in the org's recycle bin. `own_folders` are the run's
     own folders and get every action. Each entry of `access` gets exactly its actions, and
-    nothing is added: READ maps to s3:GetObject, plus ListBucket on a folder, so its files
-    can be found; LIST to ListBucket on a folder only; WRITE to s3:PutObject; DELETE to
-    s3:DeleteObject. A denied action becomes an explicit Deny on the entry's path, which
+    nothing is added: READ maps to s3:GetObject; LIST to ListBucket on a folder only;
+    WRITE to s3:PutObject; DELETE to s3:DeleteObject. READ alone opens files by name and
+    lists nothing. A denied action becomes an explicit Deny on the entry's path, which
     storage applies over any Allow, so it also wins over an entry of a folder above it;
-    READ or LIST denied on a folder also denies listing it. The run's own folders are the
+    LIST denied on a folder also denies listing it. The run's own folders are the
     exception: no deny narrows them (see `_without_denies_on_own_folders`). User code
     holds these credentials and can call S3 directly, so the policy is what enforces them.
 
@@ -249,11 +249,11 @@ def _is_folder(resource: str) -> bool:
 
 
 def _s3_actions(actions: frozenset[StorageAction], resource: str) -> frozenset[str]:
-    """The S3 actions of `actions` on one path; READ and LIST list a folder, never a file."""
+    """The S3 actions of `actions` on one path; only LIST lists, and only a folder."""
     s3_actions = {
         s3_action for action, s3_action in _S3_OBJECT_ACTIONS.items() if action in actions
     }
-    if _is_folder(resource) and actions & {StorageAction.LIST, StorageAction.READ}:
+    if _is_folder(resource) and StorageAction.LIST in actions:
         s3_actions.add(_LIST_BUCKET)
     return frozenset(s3_actions)
 
