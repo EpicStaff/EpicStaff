@@ -24,6 +24,7 @@ from tables.models.graph_models import AgentNode, TaskNode
 from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
+    differs_at_or_inside,
     resolve_list,
     resolve_surfaces,
     to_entries,
@@ -145,46 +146,72 @@ def _show_only_viewable_files(rows: Iterable[dict], resolver) -> None:
 
 
 def resolved_storage_items_shown_to(
-    storage_items_by_surface: Sequence[Sequence[Mapping]], resolver: EntityPermissionResolver
+    storage_items_by_surface: Sequence[Sequence[Mapping]],
+    resolver: EntityPermissionResolver,
+    *,
+    hidden_storage_items_by_surface: Sequence[Sequence[Mapping]] = (),
 ) -> list[dict]:
     """What surfaces give together on each file a row of them names, as a reader is shown it.
 
     Each surface is resolved alone, then merged (`resolve_surfaces`), on the live files
     of the reader's organization: a row of another file gives nothing and is left out.
-    Per file, in the order the rows first name it: `storage_file` and its four flags,
-    each allow, deny or unset after resolution. A file the reader cannot view reads as
-    a null `storage_file`. One query, which also holds the reader's actions on each
-    file; no rows, no query.
+    Per file a row of the shown surfaces names, in the order the rows first name it:
+    `storage_file` and its four flags, each allow, deny or unset after resolution over
+    every row of every surface, hidden ones included, and `affected_by_hidden`: whether
+    the hidden surfaces or rows of files the reader cannot view change a flag on the
+    file or, for a folder, on anything inside it (`differs_at_or_inside`). A file the
+    reader cannot view reads as a null `storage_file`. One query, which also holds the
+    reader's actions on each file; no shown rows, no query.
 
     Args:
-        storage_items_by_surface: Each surface's rows as its read serializer renders them.
+        storage_items_by_surface: Each shown surface's rows as its read serializer
+            renders them.
+        hidden_storage_items_by_surface: Each hidden surface's rows, in the same shape.
     """
     file_ids = list(
         dict.fromkeys(item["storage_file"] for items in storage_items_by_surface for item in items)
     )
     if not file_ids:
         return []
-    files_by_id = resolver.with_actions(kind_for(_FILE_KIND_CODE)).filter(pk__in=file_ids).in_bulk()
-    merged = resolve_surfaces(
-        _rows_naming_files(items, files_by_id) for items in storage_items_by_surface
+    hidden_file_ids = {
+        item["storage_file"] for items in hidden_storage_items_by_surface for item in items
+    }
+    files_by_id = (
+        resolver.with_actions(kind_for(_FILE_KIND_CODE))
+        .filter(pk__in=[*file_ids, *hidden_file_ids])
+        .in_bulk()
     )
-    return [
-        {
-            "storage_file": (
-                file_id
-                if getattr(file, _MASK_ANNOTATION) & Permission.READ == Permission.READ
-                else None
-            ),
-            **{
-                flag.field_name: merged[_entry_path(file.path, file.item_type)].values[
-                    flag.storage_action
-                ]
-                for flag in FILE_ACCESS_FLAGS
-            },
-        }
-        for file_id in file_ids
-        if (file := files_by_id.get(file_id)) is not None
-    ]
+    viewable_files_by_id = {
+        file_id: file
+        for file_id, file in files_by_id.items()
+        if getattr(file, _MASK_ANNOTATION) & Permission.READ == Permission.READ
+    }
+    merged = resolve_surfaces(
+        _rows_naming_files(items, files_by_id)
+        for items in [*storage_items_by_surface, *hidden_storage_items_by_surface]
+    )
+    shown = resolve_surfaces(
+        _rows_naming_files(items, viewable_files_by_id) for items in storage_items_by_surface
+    )
+    items = []
+    for file_id in file_ids:
+        file = files_by_id.get(file_id)
+        if file is None:
+            continue
+        path = _entry_path(file.path, file.item_type)
+        items.append(
+            {
+                "storage_file": file_id if file_id in viewable_files_by_id else None,
+                **{
+                    flag.field_name: merged[path].values[flag.storage_action]
+                    for flag in FILE_ACCESS_FLAGS
+                },
+                "affected_by_hidden": differs_at_or_inside(
+                    merged, shown, path, (flag.storage_action for flag in FILE_ACCESS_FLAGS)
+                ),
+            }
+        )
+    return items
 
 
 def shown_surfaces_filter(resolver: EntityPermissionResolver) -> Q:

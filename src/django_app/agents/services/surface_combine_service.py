@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from tables.services.machine_file_access.rows import resolved_storage_items_shown_to
 from tools.models import PythonCodeTool
@@ -28,17 +30,31 @@ class SurfaceCombineService:
         }
 
     @staticmethod
-    def combine_shown_to(surfaces: list[dict], resolver: EntityPermissionResolver) -> dict:
+    def combine_shown_to(
+        surfaces: list[dict],
+        resolver: EntityPermissionResolver,
+        *,
+        hidden_storage_items_by_surface: Sequence[Sequence[Mapping]] = (),
+    ) -> dict:
         """Combine the surfaces as a reader is shown them.
 
         `storage_items` holds what the surfaces give together on each file a row of them
         names (`resolved_storage_items_shown_to`), in the shape of a surface's rows.
+
+        Args:
+            hidden_storage_items_by_surface: The storage rows of more surfaces combined
+                with these that the reader may not see: they count in the values, add
+                no item, and are never named.
         """
         combined = SurfaceCombineService.combine(surfaces)
         storage_items_by_surface = combined.pop("storage_items_by_surface")
         return {
             **combined,
-            "storage_items": resolved_storage_items_shown_to(storage_items_by_surface, resolver),
+            "storage_items": resolved_storage_items_shown_to(
+                storage_items_by_surface,
+                resolver,
+                hidden_storage_items_by_surface=hidden_storage_items_by_surface,
+            ),
         }
 
     @staticmethod

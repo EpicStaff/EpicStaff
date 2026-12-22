@@ -56,13 +56,22 @@ GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER = {
         "access the node has: then a save may change only its position and connections, "
         "or delete it. `surface_file_requests` (agent and task nodes; empty for the "
         "others) holds, per file or folder the node's surfaces ask for, "
-        "`requested_actions` (denies applied) and `given_actions`: each requested action "
-        "the node gets in this flow on the requested path or on something inside it, empty "
-        "when the flow gives none of it. What the node gets is judged as its run judges "
-        "it, all its surfaces combined and capped by the flow's rows, but only the rows "
-        "the caller may view count. Only files the caller may view, and only surfaces the "
-        "caller may see: none without Surfaces View, nor one whose owner agent the caller "
-        "cannot view.\n\n"
+        "`requested_actions` (what the surfaces allow there, each surface resolved by its "
+        "nearest row, then merged), `given_actions` (each requested action the node gets "
+        "in this flow on the requested path or on something inside it, empty when the "
+        "flow gives none of it) and `affected_by_hidden`. What the node gets is judged as "
+        "its run's credential gives it: all its surfaces and every row of the flow. "
+        "`affected_by_hidden` is true when rows or surfaces the caller cannot see change "
+        "what is given on the path or inside it. Only files the caller may view, and "
+        "only surfaces the caller may see: none without Surfaces View, nor one whose "
+        "owner agent the caller cannot view.\n"
+        "- `access_notes`: per node, what storage cannot give as the rows resolve, on "
+        "paths the caller may view: `closed_inside_open` (an action allowed inside a "
+        "folder closed for it inside a folder open for it stays closed) and "
+        "`names_visible_in_listing` (List closed on a folder inside a listed folder: a "
+        "full listing of the outer folder still shows the names inside). "
+        "`agent_definition_id` is the node's agent, null for a code node or an agent the "
+        "caller cannot view.\n\n"
         "Nothing in the answer tells how many items the caller does not have access to. "
         "Needs View on the flow; a flow the caller cannot view answers like a missing one."
     ),
@@ -115,9 +124,35 @@ GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER = {
                                         "What the node's surfaces ask on the path."
                                     ),
                                     "given_actions": _actions(
-                                        "The requested actions the node gets on the path or on something inside it, judged on the rows the caller may view."
+                                        "The requested actions the node gets on the path or on something inside it."
+                                    ),
+                                    "affected_by_hidden": drf_serializers.BooleanField(
+                                        help_text="Rows or surfaces the caller cannot see change what is given here."
                                     ),
                                 },
+                            ),
+                        },
+                    ),
+                    "access_notes": inline_serializer(
+                        name="FlowStorageAccessSummaryAccessNote",
+                        many=True,
+                        fields={
+                            **_node_reference_fields(),
+                            "storage_file": drf_serializers.IntegerField(),
+                            "reference_names": _reference_names(
+                                "FlowStorageAccessSummaryNoteReferenceNames",
+                                "The path.",
+                                allow_null=False,
+                            ),
+                            "action": drf_serializers.CharField(
+                                help_text=f"The action storage cannot give as resolved. {_ACTIONS_HELP}"
+                            ),
+                            "kind": drf_serializers.ChoiceField(
+                                choices=["closed_inside_open", "names_visible_in_listing"]
+                            ),
+                            "agent_definition_id": drf_serializers.IntegerField(
+                                allow_null=True,
+                                help_text="The node's agent; null for a code node or an agent the caller cannot view.",
                             ),
                         },
                     ),
@@ -170,6 +205,7 @@ GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER = {
                                         "reference_names": {"storage_file": "finance/"},
                                         "requested_actions": ["read", "update"],
                                         "given_actions": ["read"],
+                                        "affected_by_hidden": False,
                                     }
                                 ],
                             },
@@ -181,11 +217,128 @@ GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER = {
                                 "surface_file_requests": [],
                             },
                         ],
+                        "access_notes": [
+                            {
+                                "node_type": "agent_node",
+                                "id": 9,
+                                "node_name": "Accountant",
+                                "storage_file": 40,
+                                "reference_names": {"storage_file": "finance/private/"},
+                                "action": "list",
+                                "kind": "names_visible_in_listing",
+                                "agent_definition_id": 3,
+                            }
+                        ],
                     },
                     response_only=True,
                     status_codes=["200"],
                 )
             ],
+        ),
+        404: OpenApiResponse(
+            description="No such flow, or one the caller cannot view, in the active organization."
+        ),
+    },
+}
+
+
+def _changes(name: str, help_text: str):
+    return inline_serializer(
+        name=name,
+        many=True,
+        fields={
+            "storage_file": drf_serializers.IntegerField(),
+            "reference_names": _reference_names(
+                f"{name}ReferenceNames", "The path.", allow_null=False
+            ),
+            "actions": _actions(help_text),
+        },
+    )
+
+
+GRAPH_STORAGE_ACCESS_PREVIEW_SWAGGER = {
+    "summary": "What storing an unsaved Flow files list would change for each node",
+    "description": (
+        "Reads `storage_file_permissions`, the flow's whole Flow files list in the shape the "
+        "flow's save takes it (`[{storage_file, actions}]`), and writes nothing. The list "
+        "is validated as the save validates it; rows of files the caller does not have "
+        "access to stay as stored.\n\n"
+        "- `nodes`: each node whose file access the list would change as the caller may be "
+        "told of it, with `gained` and `lost`: per file or folder, the actions the node "
+        "would newly get or no longer get, as its run's credential gives them (all its "
+        "surfaces, every row and pick; a pick of a dropped row goes with it). Only files "
+        "the caller may view, and only changes the surfaces the caller may see and the "
+        "rows they may view make too. A node with no such change is left out.\n"
+        "- `has_hidden_changes`: true when some node's change lies on files the caller "
+        "does not have access to, or comes only through rows or surfaces they cannot see. "
+        "Nothing tells which or how many.\n\n"
+        "Needs View on the flow; a flow the caller cannot view answers like a missing one."
+    ),
+    "request": inline_serializer(
+        name="FlowStorageAccessPreviewRequest",
+        fields={
+            "storage_file_permissions": inline_serializer(
+                name="FlowStorageAccessPreviewRow",
+                many=True,
+                fields={
+                    "storage_file": drf_serializers.IntegerField(),
+                    "actions": _actions("What the row would give."),
+                },
+            )
+        },
+    ),
+    "responses": {
+        200: OpenApiResponse(
+            response=inline_serializer(
+                name="FlowStorageAccessPreview",
+                fields={
+                    "nodes": inline_serializer(
+                        name="FlowStorageAccessPreviewNode",
+                        many=True,
+                        fields={
+                            **_node_reference_fields(),
+                            "gained": _changes(
+                                "FlowStorageAccessPreviewGained", "What the node would newly get."
+                            ),
+                            "lost": _changes(
+                                "FlowStorageAccessPreviewLost", "What the node would no longer get."
+                            ),
+                        },
+                    ),
+                    "has_hidden_changes": drf_serializers.BooleanField(),
+                },
+            ),
+            examples=[
+                OpenApiExample(
+                    "Removing a row that closed a file",
+                    value={
+                        "nodes": [
+                            {
+                                "node_type": "agent_node",
+                                "id": 9,
+                                "node_name": "Accountant",
+                                "gained": [
+                                    {
+                                        "storage_file": 12,
+                                        "reference_names": {"storage_file": "finance/salaries.csv"},
+                                        "actions": ["read"],
+                                    }
+                                ],
+                                "lost": [],
+                            }
+                        ],
+                        "has_hidden_changes": False,
+                    },
+                    response_only=True,
+                    status_codes=["200"],
+                )
+            ],
+        ),
+        400: OpenApiResponse(
+            description=(
+                "A problem the flow's save would refuse, by the row's position; a file the "
+                "caller does not have access to reads as one that does not exist."
+            )
         ),
         404: OpenApiResponse(
             description="No such flow, or one the caller cannot view, in the active organization."

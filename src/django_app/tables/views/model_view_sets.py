@@ -150,7 +150,10 @@ from tables.serializers.cdt_explain_serializers import (
     CdtExplanationsSaveRequestSerializer,
     CdtExplanationsSaveResponseSerializer,
 )
-from tables.serializers.graph_bulk_save_serializers import GraphBulkSaveInputSerializer
+from tables.serializers.graph_bulk_save_serializers import (
+    FlowFilesPreviewInputSerializer,
+    GraphBulkSaveInputSerializer,
+)
 from tables.serializers.model_serializers import (
     AgentNodeSerializer,
     AgentNodeTaskSerializer,
@@ -226,6 +229,7 @@ from tables.services.import_export_service import (
     opened_sync_import,
 )
 from tables.services.key_value_table_service import KeyValueTableService
+from tables.services.machine_file_access.flow_file_access_preview import FlowFileAccessPreview
 from tables.services.machine_file_access.flow_file_access_summary import FlowFileAccessSummary
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
@@ -263,6 +267,7 @@ from tables.swagger_schemas.graph_delete_by_uuid_schemas import (
     GRAPH_DELETE_BY_UUID_DELETE,
 )
 from tables.swagger_schemas.graph_storage_access_summary_schemas import (
+    GRAPH_STORAGE_ACCESS_PREVIEW_SWAGGER,
     GRAPH_STORAGE_ACCESS_SUMMARY_SWAGGER,
 )
 from tables.swagger_schemas.key_value_schemas import KEY_VALUE_TABLE_USAGE_GET
@@ -413,6 +418,7 @@ class GraphViewSet(
         "bulk_delete": Permission.DELETE,
         "subflow_usage": Permission.READ,
         "storage_access_summary": Permission.READ,
+        "storage_access_preview": Permission.READ,
         "run_check": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.FLOW
@@ -432,8 +438,8 @@ class GraphViewSet(
         self.import_export_service = ViewSetImportExportService(EntityType.GRAPH)
 
     def get_queryset(self):
-        if self.action == "storage_access_summary":
-            # The summary reads the nodes itself; the detail prefetches would go unused.
+        if self.action in ("storage_access_summary", "storage_access_preview"):
+            # Both read the nodes themselves; the detail prefetches would go unused.
             return super().get_queryset()
         return (
             super()
@@ -741,6 +747,16 @@ class GraphViewSet(
     def storage_access_summary(self, request, pk=None):
         summary = FlowFileAccessSummary(self.get_object(), self.get_entity_permission_resolver())
         return Response(summary.build())
+
+    @extend_schema(**GRAPH_STORAGE_ACCESS_PREVIEW_SWAGGER)
+    @action(detail=True, methods=["post"], url_path="storage-access-preview")
+    @reads_only
+    def storage_access_preview(self, request, pk=None):
+        graph = self.get_object()
+        body = FlowFilesPreviewInputSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        preview = FlowFileAccessPreview(graph, self.get_entity_permission_resolver())
+        return Response(preview.build(body.validated_data["storage_file_permissions"]))
 
     @extend_schema(**GRAPH_DELETE_BY_UUID_DELETE)
     @action(

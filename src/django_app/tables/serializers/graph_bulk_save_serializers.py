@@ -244,3 +244,12 @@ class GraphBulkSaveInputSerializer(serializers.Serializer):
                 child=serializers.DictField(), required=False, default=list
             )
         return fields
+
+
+class FlowFilesPreviewInputSerializer(serializers.Serializer):
+    """The unsaved Flow files list a preview reads, in the shape the bulk save takes it.
+
+    Its entries are validated as the save validates them (`FlowFileSave.validate`).
+    """
+
+    storage_file_permissions = serializers.ListField(child=serializers.DictField())

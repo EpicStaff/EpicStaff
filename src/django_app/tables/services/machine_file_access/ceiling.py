@@ -780,22 +780,6 @@ def _granted_of_each(accesses: Iterable[ResolvedAccess]) -> dict[str, _Granted]:
     return granted
 
 
-def _paths_by_flag(
-    rows: Iterable[FileAccessRow],
-) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    """The paths each flag is allowed on, and those it is denied on, by flag name, as `_entry_path` writes them."""
-    allowed: dict[str, set[str]] = {}
-    denied: dict[str, set[str]] = {}
-    for stored_path, item_type, *values in rows:
-        path = _entry_path(stored_path, item_type)
-        for flag, value in zip(FILE_ACCESS_FLAGS, values, strict=True):
-            if value == StorageAccess.ALLOW:
-                allowed.setdefault(flag.field_name, set()).add(path)
-            elif value == StorageAccess.DENY:
-                denied.setdefault(flag.field_name, set()).add(path)
-    return allowed, denied
-
-
 def _paths_by_flag_of(
     granted: Mapping[str, _Granted], shortfalls: Mapping[str, _Shortfall]
 ) -> dict[str, set[str]]:

@@ -1,79 +1,48 @@
 """What the flow editor cannot know itself about a saved flow's file access, for one reader."""
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
-from itertools import chain
+from collections.abc import Mapping
 
-from django.db.models import Model, Q
-from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, FILE_ACCESS_FLAGS
-from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
+from django.db.models import Model
+from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
+from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
-from rbac.models.enums import Permission
+from src.shared.models.storage_scope import StorageAction
 from tables.models import Graph
-from tables.services.graph_bulk_save_service.registry import NODE_TYPE_REGISTRY
-from tables.services.machine_file_access.ceiling import (
-    MachineFileAccessCeiling,
-    _covered,
-    _paths_by_flag,
-)
-from tables.services.machine_file_access.compiler import (
-    CompiledFileAccess,
-    FileAccessRow,
-    _entry_path,
-)
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling, _covered
+from tables.services.machine_file_access.compiler import _entry_path
 from tables.services.machine_file_access.file_access_resolution import (
-    intersect,
+    ResolvedAccess,
+    allowed_actions,
+    allowed_at_or_inside,
+    differs_at_or_inside,
+    enforced,
     resolve_list,
-    resolve_surfaces,
-    to_entries,
+    storage_limits,
 )
 from tables.services.machine_file_access.flow_files import (
     FLOW_FILE_ACTIONS,
     NODE_FILE_ACCESS_SLOTS,
     FlowFilesOfRun,
-    flow_file_access_row,
     flow_file_actions,
 )
+from tables.services.machine_file_access.flow_node_file_access import (
+    FlowNodeFileAccess,
+    NodeKey,
+    action_codes,
+    agent_definition_id,
+    node_key,
+    node_reference,
+    ordered_node_references,
+)
 from tables.services.machine_file_access.node_lock import NodeFileAccessLock
-from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS, surfaces_shown_to
+from tables.services.machine_file_access.rows import _INLINE_SURFACE_ROWS
 from tables.services.machine_file_access.stored_rows import StoredSurfaceRowsOfNodes
-
-# The summary's `node_type` of each node model: its graph relation without "_list"
-# (`python_node_list` -> `python_node`), the names the flow's save uses.
-_NODE_TYPES: dict[type[Model], str] = {
-    config.model_class: config.list_key.removesuffix("_list") for config in NODE_TYPE_REGISTRY
-}
 
 # A flow file action code, by the flag of a `FileAccessRow` it is (the two share one order).
 _ACTION_OF_FLAG: dict[str, str] = dict(
     zip((flag.field_name for flag in FILE_ACCESS_FLAGS), FLOW_FILE_ACTIONS, strict=True)
 )
-
-_NodeKey = tuple[type[Model], int]
-
-
-@dataclass(frozen=True)
-class _AskedPath:
-    """What the surfaces of an agent or task node the reader may see ask on one file or folder.
-
-    Attributes:
-        path: The file or folder as a credential writes it (a folder ends with "/").
-        stored_path: The path as `StorageFile` stores it.
-        requested_actions: What those surfaces ask on the path, denies applied.
-    """
-
-    path: str
-    stored_path: str
-    requested_actions: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class _ReaderFile:
-    """A storage file as the reader is told of it: its id only when they may view it."""
-
-    file_id: int | None
-    reference_name: str | None
 
 
 class FlowFileAccessSummary:
@@ -82,23 +51,28 @@ class FlowFileAccessSummary:
     Per row of the flow's Flow files: the actions the reader holds on it (a folder: on the
     folder and everything inside it), and the nodes using it. Per node with file access:
     whether the node lock holds it for the reader, and for an agent or task node, per file
-    or folder its surfaces ask for, what they ask and what the flow gives of it.
+    or folder its surfaces ask for, what they ask and what the flow gives of it. Access
+    notes: per node, what storage cannot give as the rows resolve (`storage_limits`).
 
-    Nothing tells where a file or a surface the reader may not see lies:
+    What a node gets is computed on everything, as its run gets it: all its surfaces and
+    every row of the flow. Nothing tells where a file or a surface the reader may not see
+    lies:
 
     - A file the reader cannot view is told by its name only, with no action held. Its
       row is used only by the nodes that picked it (a pick carries no path); no surface
-      request is told on it.
+      request or access note is told on it.
     - A surface the reader may not see (none without surfaces READ, nor one whose owner
-      agent they cannot view) asks for nothing here.
-    - What the flow gives an agent is judged as its run judges it, all its surfaces
-      resolved and merged (a hidden deny takes away) where the flow's rows allow too, but
-      only the rows the reader can view count, and never more than its shown surfaces ask.
+      agent they cannot view) asks for nothing here, and neither does a surface row of a
+      file they cannot view.
+    - Where rows or surfaces the reader cannot see change what a request is given, on the
+      requested path or inside it, the request is `affected_by_hidden`.
+    - An access note links the node's agent only when the reader may view that agent.
 
     A constant number of queries, whatever the number of nodes and rows: the rows once,
     the nodes once per node model, the picks once per pick field, the surfaces and their
     rows once (shared with the node lock), which surfaces the reader may see, the
-    reader's view of the files once, and the ceiling's queries for the rows and the lock.
+    reader's view of the files once, which agents of noted nodes they may view, and the
+    ceiling's queries for the rows and the lock.
 
     Args:
         resolver: The reader's actions in the flow's organization.
@@ -112,42 +86,48 @@ class FlowFileAccessSummary:
         self._surface_rows = StoredSurfaceRowsOfNodes()
 
     def build(self) -> dict:
-        """Return `{"storage_file_permissions": [...], "nodes": [...]}` (the endpoint's body)."""
-        nodes = self._nodes()
-        self._surface_rows.read(nodes)
+        """Return `{"storage_file_permissions", "nodes", "access_notes"}` (the endpoint's body)."""
+        access = FlowNodeFileAccess(
+            self._graph, self._resolver, self._flow_files, self._surface_rows
+        )
+        nodes = access.nodes
         lock = NodeFileAccessLock(self._ceiling, self._flow_files, self._surface_rows)
         for node in nodes:
             lock.expect(node)
         picked_file_ids = {
-            _key(node): [
+            node_key(node): [
                 file_id
                 for slot in NODE_FILE_ACCESS_SLOTS.get(type(node), ())
                 for file_id in self._flow_files.picked_file_ids(node, slot)
             ]
             for node in nodes
         }
-        asked_by_node = self._asked_paths(
-            [node for node in nodes if type(node) in _INLINE_SURFACE_ROWS]
-        )
+        machines = {
+            node_key(node): access.machines(node, self._flow_files.access) for node in nodes
+        }
+        shown_flow = resolve_list(access.shown_rows(self._flow_files.rows))
+        requests_by_node = {
+            node_key(node): requests
+            for node in nodes
+            if type(node) in _INLINE_SURFACE_ROWS
+            and (
+                requests := _surface_file_requests(
+                    access, node, machines[node_key(node)], shown_flow
+                )
+            )
+        }
         rows = self._flow_files.columns_by_file_id
-        files_by_id, file_ids_by_path = self._reader_files(
-            rows,
-            {asked.stored_path for asked_paths in asked_by_node.values() for asked in asked_paths},
-        )
         viewable_rows = {
             file_id: columns
             for file_id, columns in rows.items()
-            if files_by_id[file_id].file_id is not None
+            if access.files_by_id[file_id].file_id is not None
         }
-        requests_by_node = self._surface_file_requests(
-            nodes, asked_by_node, file_ids_by_path, viewable_rows.values()
-        )
         held = self._ceiling.flags_held_on(
             {path: item_type for path, item_type, _ in viewable_rows.values()}
         )
 
-        node_references = {_key(node): _node_reference(node) for node in nodes}
-        used_by: dict[int, list[_NodeKey]] = defaultdict(list)
+        node_references = {node_key(node): node_reference(node) for node in nodes}
+        used_by: dict[int, list[NodeKey]] = defaultdict(list)
         for key, file_ids in picked_file_ids.items():
             for file_id in dict.fromkeys(file_ids):
                 used_by[file_id].append(key)
@@ -164,7 +144,7 @@ class FlowFileAccessSummary:
 
         storage_file_permissions = []
         for file_id, (path, item_type, permissions) in rows.items():
-            shown = files_by_id[file_id]
+            shown = access.files_by_id[file_id]
             held_flags = held.get(path, frozenset()) if file_id in viewable_rows else frozenset()
             storage_file_permissions.append(
                 {
@@ -180,7 +160,7 @@ class FlowFileAccessSummary:
                     "entity_actions_allowed": [
                         action for flag, action in _ACTION_OF_FLAG.items() if flag in held_flags
                     ],
-                    "used_by": _ordered_references(
+                    "used_by": ordered_node_references(
                         node_references[key] for key in used_by[file_id]
                     ),
                 }
@@ -191,7 +171,7 @@ class FlowFileAccessSummary:
 
         summary_nodes = []
         for node in nodes:
-            key = _key(node)
+            key = node_key(node)
             requests = requests_by_node.get(key, [])
             is_locked = lock.is_locked(node)
             if picked_file_ids[key] or requests or is_locked:
@@ -204,185 +184,104 @@ class FlowFileAccessSummary:
                 )
         return {
             "storage_file_permissions": storage_file_permissions,
-            "nodes": _ordered_references(summary_nodes),
+            "nodes": ordered_node_references(summary_nodes),
+            "access_notes": self._access_notes(access, machines),
         }
 
-    def _nodes(self) -> list[Model]:
-        """The live nodes of the flow of every model with file access, one query per model."""
-        return [
-            node
-            for model in (*NODE_FILE_ACCESS_SLOTS, *_INLINE_SURFACE_ROWS)
-            for node in model._default_manager.filter(graph=self._graph).only("pk", "node_name")
-        ]
+    def _access_notes(
+        self, access: FlowNodeFileAccess, machines: Mapping[NodeKey, list[ResolvedAccess]]
+    ) -> list[dict]:
+        """Per node, what storage cannot give of what it gets, on paths the reader can view.
 
-    def _asked_paths(self, surface_nodes: list[Model]) -> dict[_NodeKey, list[_AskedPath]]:
-        """What the surfaces the reader is shown ask, per agent or task node, files hidden from them included.
-
-        Which surfaces those are: `StoredSurfaceRowsOfNodes.shown_row_sets`, one query for
-        all nodes.
+        The agent's id is told only when the reader may view the agent: one query for
+        every noted node; no note, no query.
         """
-        shown_row_sets = self._surface_rows.shown_row_sets(
-            surface_nodes, surfaces_shown_to(self._resolver)
-        )
-        return {key: _asked_paths_of(row_sets) for key, row_sets in shown_row_sets.items()}
-
-    def _surface_file_requests(
-        self,
-        nodes: list[Model],
-        asked_by_node: Mapping[_NodeKey, list[_AskedPath]],
-        file_ids_by_path: Mapping[str, int],
-        viewable_rows: Iterable[tuple[str, str, int]],
-    ) -> dict[_NodeKey, list[dict]]:
-        """Each agent or task node's `surface_file_requests`: its asked paths the reader can view, with what is given.
-
-        An action is given when the node gets it on the asked path or on something inside
-        it, as its run's credential reads it: all its surfaces resolved and merged
-        (`StoredSurfaceRowsOfNodes.row_sets`) where the flow allows too (`intersect`), but
-        by the flow's rows the reader can view only.
-        """
-        flow = resolve_list(flow_file_access_row(*columns) for columns in viewable_rows)
-        requests_by_node = {}
-        for node in nodes:
-            shown = [
-                asked
-                for asked in asked_by_node.get(_key(node), ())
-                if asked.stored_path in file_ids_by_path
-            ]
-            if not shown:
-                continue
-            given_allowed, given_denied = _paths_by_flag_of_entries(
-                to_entries(intersect(resolve_surfaces(self._surface_rows.row_sets(node)), flow)),
+        limits_by_node = {
+            node_key(node): list(
+                dict.fromkeys(
+                    limit
+                    for machine in machines[node_key(node)]
+                    for limit in storage_limits(machine)
+                    if access.viewable(limit.path)
+                )
             )
-            requests_by_node[_key(node)] = [
-                {
-                    "storage_file": file_ids_by_path[asked.stored_path],
-                    "reference_names": {"storage_file": asked.path},
-                    "requested_actions": list(asked.requested_actions),
-                    "given_actions": [
-                        action
-                        for flag, action in _ACTION_OF_FLAG.items()
-                        if action in asked.requested_actions
-                        and _reached_on_or_inside(
-                            asked.path,
-                            given_allowed.get(flag, set()),
-                            given_denied.get(flag, set()),
-                        )
-                    ],
-                }
-                for asked in shown
-            ]
-        return requests_by_node
-
-    def _reader_files(
-        self, rows: Mapping[int, tuple[str, str, int]], request_paths: set[str]
-    ) -> tuple[dict[int, _ReaderFile], dict[str, int]]:
-        """The rows' files as the reader is told of them, and the ids of the asked paths they may view.
-
-        One query over the organization's live files. A row whose file is not found (gone
-        since it was read) is told as a file nobody may view, with no name.
-
-        Returns:
-            Each row's file, by storage file id; and the id of each asked path (as stored)
-            whose file the reader may view.
-        """
-        if not rows and not request_paths:
-            return {}, {}
-        kind = kind_for(_FILE_KIND_CODE)
-        found = self._resolver.with_actions(kind).filter(
-            Q(pk__in=list(rows)) | Q(path__in=list(request_paths))
+            for node in access.nodes
+        }
+        noted = [node for node in access.nodes if limits_by_node[node_key(node)]]
+        viewable_agent_ids = self._resolver._viewable_ids(
+            kind_for("agent"), (agent_definition_id(node) for node in noted)
         )
-        files_by_id: dict[int, _ReaderFile] = dict.fromkeys(rows, _ReaderFile(None, None))
-        file_ids_by_path: dict[str, int] = {}
-        for file_id, path, name, mask in found.values_list(
-            "pk", "path", kind.name_field, _MASK_ANNOTATION
-        ):
-            viewable = mask & Permission.READ == Permission.READ
-            if file_id in files_by_id:
-                files_by_id[file_id] = _ReaderFile(file_id if viewable else None, name)
-            if viewable and path in request_paths:
-                file_ids_by_path[path] = file_id
-        return files_by_id, file_ids_by_path
+        return ordered_node_references(
+            {
+                **node_reference(node),
+                "storage_file": access.file_id(limit.path),
+                "reference_names": {"storage_file": limit.path},
+                "action": action_codes([limit.action])[0],
+                "kind": limit.kind,
+                "agent_definition_id": (
+                    agent_id
+                    if (agent_id := agent_definition_id(node)) in viewable_agent_ids
+                    else None
+                ),
+            }
+            for node in noted
+            for limit in limits_by_node[node_key(node)]
+        )
 
 
-def _asked_paths_of(shown_surface_rows: list[list[FileAccessRow]]) -> list[_AskedPath]:
-    """Per path a shown surface row allows something on, what the shown surfaces ask there.
+def _surface_file_requests(
+    access: FlowNodeFileAccess,
+    node: Model,
+    machines: list[ResolvedAccess],
+    shown_flow: ResolvedAccess,
+) -> list[dict]:
+    """An agent or task node's `surface_file_requests`: what its shown surfaces ask, and what it is given.
 
-    An action is asked on a path when a shown row on it or covering it allows it and no
-    shown row on it or covering it denies it, as the credential reads rows
-    (`_paths_by_flag`). A row that only denies asks for nothing of its own: it only takes
-    away from the paths it covers. A path covered by a broader asked path asking at least
-    the same actions adds nothing and is left out, as is a path left asking nothing.
+    What is asked is read from the surfaces the reader is shown, by the rows of files
+    they can view, resolved and merged. What is given is what the node gets on the
+    requested path or inside it, as its run's credential gives it (`enforced`), computed
+    on every surface and every row of the flow. It is `affected_by_hidden` when the same
+    computed on the shown surfaces and the rows the reader can view differs there.
     """
-    stored_paths = {
-        _entry_path(path, item_type): path for path, item_type, *_ in chain(*shown_surface_rows)
-    }
-    allowed, denied = _paths_by_flag(chain(*shown_surface_rows))
-    requested_by_path = {}
-    for entry in to_entries(resolve_surfaces(shown_surface_rows)).entries:
-        if not entry.allowed_actions:
-            continue
-        requested = tuple(
-            action
-            for flag, action in _ACTION_OF_FLAG.items()
-            if _reached_on(entry.path, allowed.get(flag, set()), denied.get(flag, set()))
-        )
-        if requested:
-            requested_by_path[entry.path] = requested
+    shown_surfaces = access.surfaces(node, shown=True)
+    asked = _asked(shown_surfaces)
+    if not asked:
+        return []
+    (machine,) = machines
+    given = enforced(machine)
+    (shown_machine,) = access.machines(node, shown_flow, shown=True)
+    shown = enforced(shown_machine)
     return [
-        _AskedPath(path, stored_paths[path], requested)
-        for path, requested in requested_by_path.items()
+        {
+            "storage_file": access.file_id(path),
+            "reference_names": {"storage_file": path},
+            "requested_actions": action_codes(requested),
+            "given_actions": action_codes(requested & allowed_at_or_inside(given, path)),
+            "affected_by_hidden": differs_at_or_inside(given, shown, path, requested),
+        }
+        for path, requested in asked
+    ]
+
+
+def _asked(surfaces: ResolvedAccess) -> list[tuple[str, frozenset[StorageAction]]]:
+    """Per path a row of the surfaces names, the actions they allow there, by path.
+
+    A path covered by a broader one allowing at least the same actions adds nothing and is
+    left out, as is a path allowing nothing (a row that only closes).
+    """
+    requested_by_path = {
+        path: requested for path, item in surfaces.items() if (requested := allowed_actions(item))
+    }
+    return [
+        (path, requested)
+        for path, requested in sorted(requested_by_path.items())
         if not any(
-            broader != path
-            and _covered(path, {broader})
-            and set(requested) <= set(broader_requested)
+            broader != path and _covered(path, {broader}) and requested <= broader_requested
             for broader, broader_requested in requested_by_path.items()
         )
     ]
 
 
-def _paths_by_flag_of_entries(
-    access: CompiledFileAccess,
-) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    """The paths each flag is allowed on, and those it is closed on, by flag name, as a credential's entries hold them."""
-    allowed: dict[str, set[str]] = {}
-    denied: dict[str, set[str]] = {}
-    for entry in access.entries:
-        for flag in FILE_ACCESS_FLAGS:
-            if flag.storage_action in entry.allowed_actions:
-                allowed.setdefault(flag.field_name, set()).add(entry.path)
-            elif flag.storage_action in entry.denied_actions:
-                denied.setdefault(flag.field_name, set()).add(entry.path)
-    return allowed, denied
-
-
-def _reached_on(path: str, allowed: set[str], denied: set[str]) -> bool:
-    return _covered(path, allowed) and not _covered(path, denied)
-
-
-def _reached_on_or_inside(path: str, allowed: set[str], denied: set[str]) -> bool:
-    # Reached somewhere inside `path` means reached on an allowed path inside it: a deny
-    # over that allowed path covers everything inside it too.
-    return any(
-        _reached_on(witness, allowed, denied)
-        for witness in (path, *(other for other in allowed if _covered(other, {path})))
-    )
-
-
 def _overlap(path: str, other: str) -> bool:
     """Whether one of two credential paths covers the other."""
     return _covered(path, {other}) or _covered(other, {path})
-
-
-def _key(node: Model) -> _NodeKey:
-    return type(node), node.pk
-
-
-def _node_reference(node: Model) -> dict:
-    return {"node_type": _NODE_TYPES[type(node)], "id": node.pk, "node_name": node.node_name}
-
-
-def _ordered_references(references: Iterable[dict]) -> list[dict]:
-    return sorted(
-        references,
-        key=lambda reference: (reference["node_type"], reference["node_name"], reference["id"]),
-    )

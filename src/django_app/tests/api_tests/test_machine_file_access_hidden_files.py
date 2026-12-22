@@ -8,6 +8,7 @@ pinned by `test_flow_files_save.py` and `test_flow_file_picks.py`.
 """
 
 import pytest
+from agents.models import AgentDefinition
 from agents.models.surface_models import (
     AgentInlineSurface,
     AgentInlineSurfaceStorageItem,
@@ -19,7 +20,7 @@ from agents.models.surface_models import (
 from django.urls import reverse
 from rest_framework import status
 
-from rbac.models import OrganizationUser
+from rbac.models import OrganizationUser, Role
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph
 from tables.models.graph_models import AgentNode, StartNode, TaskNode
@@ -30,6 +31,7 @@ EVERY_ACTION = int(
     Permission.READ | Permission.CREATE | Permission.UPDATE | Permission.DELETE | Permission.USE
 )
 ALLOW = "allow"
+DENY = "deny"
 
 
 @pytest.fixture
@@ -114,6 +116,69 @@ def test_combining_surfaces_shows_a_hidden_file_as_null(builder_client, acme, fi
     assert response.status_code == status.HTTP_200_OK, response.content
     shown_files = [row["storage_file"] for row in response.data["storage_items"]]
     assert sorted(shown_files, key=lambda file_id: file_id or 0) == [None, report.pk]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("folder_hidden", [True, False], ids=["hidden-folder-row", "control"])
+def test_a_combined_item_a_hidden_row_changes_is_told_as_affected_without_naming_it(
+    builder_client, acme, folder_hidden
+):
+    # "Quarter" allows View on "vault/q1.csv", a file the builder may view; "Vault" denies
+    # View on "vault/", which their own rule hides (hidden-folder-row) or not (control).
+    # Merged, the deny closes q1.csv; by the rows the builder can view alone, it is open.
+    vault, q1 = store(acme, "vault/", "vault/q1.csv")
+    if folder_hidden:
+        role = Role.objects.get(org=acme, name="Flow builder")
+        give_rule(role, vault, 0)
+        give_rule(role, q1, Permission.READ)
+    quarter = Surface.objects.create(org=acme, name="Quarter")
+    SurfaceStorageItem.objects.create(surface=quarter, storage_file=q1, can_view=ALLOW)
+    closing = Surface.objects.create(org=acme, name="Vault")
+    SurfaceStorageItem.objects.create(surface=closing, storage_file=vault, can_view=DENY)
+
+    response = builder_client.post(
+        reverse("surface-combine"), {"surface_ids": [quarter.pk, closing.pk]}, format="json"
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    items = response.json()["storage_items"]
+    (q1_item,) = [item for item in items if item["storage_file"] == q1.pk]
+    assert q1_item["can_view"] == DENY
+    assert q1_item["affected_by_hidden"] is folder_hidden
+    if folder_hidden:
+        assert vault.pk not in [item["storage_file"] for item in items]
+        assert '"vault' not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_a_nodes_combined_view_counts_a_hidden_surface_without_naming_it(
+    builder_client, acme, flow, files
+):
+    # The builder views no agent, so "Clerk files", owned by the agent Clerk, is hidden from
+    # them. It denies View on "report.csv", which the shown "Reports" allows, and allows View
+    # on "extra.txt", which no shown surface names.
+    _, report, _ = files
+    (extra,) = store(acme, "extra.txt")
+    shown = Surface.objects.create(org=acme, name="Reports")
+    SurfaceStorageItem.objects.create(surface=shown, storage_file=report, can_view=ALLOW)
+    hidden = Surface.objects.create(
+        org=acme, name="Clerk files", owner_agent=AgentDefinition.objects.create(org=acme, name="Clerk")
+    )
+    SurfaceStorageItem.objects.create(surface=hidden, storage_file=report, can_view=DENY)
+    SurfaceStorageItem.objects.create(surface=hidden, storage_file=extra, can_view=ALLOW)
+    node = AgentNode.objects.create(graph=flow, node_name="summarize")
+    node.surface_list.set([shown, hidden])
+
+    response = builder_client.get(f"/api/agentnodes/{node.pk}/combine/")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (item,) = response.json()["storage_items"]
+    assert (item["storage_file"], item["can_view"], item["affected_by_hidden"]) == (
+        report.pk,
+        DENY,
+        True,
+    )
+    assert "Clerk files" not in response.content.decode()
 
 
 @pytest.mark.django_db

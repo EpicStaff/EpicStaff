@@ -23,7 +23,12 @@ files are not inputs: callers pass live rows only.
 what is allowed on its path and not already given by an allowed entry above; it denies
 what is closed on its path while an allowed entry above would reach it. A Deny above
 beats an Allow below, so a file allowed inside a closed folder inside an open folder
-stays closed. List on a file gives nothing.
+stays closed. List on a file gives nothing. `enforced` reads a result as such a
+credential gives it, and `storage_limits` tells where the two differ, with a listing
+that shows the names inside a folder closed for List.
+
+Editors compare a result over every row with one over the rows a reader can view
+(`differs_at_or_inside`) to tell that access they cannot see changes what they are shown.
 """
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -52,14 +57,13 @@ class ResolvedItem:
     """What one file or folder resolves to, per action.
 
     `own_row` tells whether the item's own row decided (else a folder row above it, or
-    no row). `hidden` tells whether a row the reader cannot see decided the values.
+    no row).
     """
 
     path: str
     item_type: str
     values: Mapping[StorageAction, RowValue]
     own_row: bool
-    hidden: bool = False
 
 
 # Keyed by entry path: a folder's path ends with "/".
@@ -163,6 +167,113 @@ def to_entries(access: ResolvedAccess) -> CompiledFileAccess:
     return CompiledFileAccess(entries=_without_covered_files(list(entries_by_path.values())))
 
 
+def allowed_actions(item: ResolvedItem) -> frozenset[StorageAction]:
+    """The actions `item` allows; List only on a folder, as on a file it gives nothing."""
+    return _allowed(item.path, item.values)
+
+
+def _allowed(path: str, values: Mapping[StorageAction, RowValue]) -> frozenset[StorageAction]:
+    actions = _ACTIONS if path.endswith("/") else _FILE_ACTIONS
+    return frozenset(action for action in actions if values[action] == StorageAccess.ALLOW)
+
+
+def enforced(access: ResolvedAccess) -> ResolvedAccess:
+    """Return what a credential of `access` (`to_entries`) gives: an allow only where storage grants it.
+
+    An action allowed on an item inside a folder closed for it, itself inside a folder
+    open for it, stays closed (the Deny above beats the Allow below), and List on a file
+    gives nothing: both read as unset. Every other value is kept.
+    """
+    return {
+        path: _given_only(item, allowed_actions(item) - _closed_inside_open_above(access, path))
+        for path, item in access.items()
+    }
+
+
+def allowed_at_or_inside(access: ResolvedAccess, path: str) -> frozenset[StorageAction]:
+    """The actions `access` allows on `path` or, for a folder, on anything inside it."""
+    return _allowed(path, _values_at(access, path)).union(
+        *(allowed_actions(item) for other, item in access.items() if _covers(path, other))
+    )
+
+
+def differs_at_or_inside(
+    first: ResolvedAccess, second: ResolvedAccess, path: str, actions: Iterable[StorageAction]
+) -> bool:
+    """Whether two results give any of `actions` differently on `path` or, for a folder, on anything inside it.
+
+    Compares a result over every row with one over the rows a reader can view: a
+    difference means rows they cannot see change what they are shown.
+    """
+    actions = list(actions)
+    paths = {
+        path,
+        *(other for access in (first, second) for other in access if _covers(path, other)),
+    }
+    return any(
+        _values_at(first, other)[action] != _values_at(second, other)[action]
+        for other in paths
+        for action in actions
+    )
+
+
+StorageLimitKind = Literal["names_visible_in_listing", "closed_inside_open"]
+
+
+@dataclass(frozen=True)
+class StorageLimit:
+    """An action on an item that a storage credential cannot give as the rows resolve it.
+
+    - `closed_inside_open`: allowed on the item, which lies inside a folder closed for it
+      inside a folder open for it. The closed folder's Deny beats the item's Allow, so
+      the item stays closed.
+    - `names_visible_in_listing`: List is closed on the folder, but the nearest folder
+      above it is listed. Listing that folder in full still shows the names inside this
+      one; their content stays closed.
+    """
+
+    path: str
+    action: StorageAction
+    kind: StorageLimitKind
+
+
+def storage_limits(access: ResolvedAccess) -> list[StorageLimit]:
+    """Return what storage cannot give of `access` as resolved, by path, then action."""
+    limits = []
+    for path in sorted(access):
+        item = access[path]
+        blocked = allowed_actions(item) & _closed_inside_open_above(access, path)
+        limits.extend(
+            StorageLimit(path, action, "closed_inside_open")
+            for action in _ACTIONS
+            if action in blocked
+        )
+        if path.endswith("/") and item.values[StorageAction.LIST] != StorageAccess.ALLOW:
+            nearest = next((folder for folder in _folders_above(path) if folder in access), None)
+            if nearest is not None and _lists(access, nearest):
+                limits.append(StorageLimit(path, StorageAction.LIST, "names_visible_in_listing"))
+    return limits
+
+
+def _lists(access: ResolvedAccess, folder: str) -> bool:
+    """Whether a credential of `access` lets an agent list `folder`."""
+    return StorageAction.LIST in allowed_actions(access[folder]) - _closed_inside_open_above(
+        access, folder
+    )
+
+
+def _closed_inside_open_above(access: ResolvedAccess, path: str) -> frozenset[StorageAction]:
+    """The actions a folder above `path` closes while a folder above that one opens them."""
+    opened: set[StorageAction] = set()
+    closed: set[StorageAction] = set()
+    for folder in reversed(list(_folders_above(path))):
+        if folder in access:
+            allowed = allowed_actions(access[folder])
+            closed |= opened - allowed
+            opened |= allowed
+    return frozenset(closed)
+
+
 def _without_covered_files(entries: list[StorageAccessEntry]) -> tuple[StorageAccessEntry, ...]:
     """Drop each file entry an entry of a folder above it already covers, to keep the policy small."""
     folders = [entry for entry in entries if entry.path.endswith("/")]
@@ -191,21 +302,24 @@ def _folders_above(path: str) -> Iterator[str]:
 
 
 def _at(access: ResolvedAccess, path: str, item_type: str) -> ResolvedItem:
-    """Resolve `path` within one list: its own item, else the nearest folder item above it.
+    """Resolve `path` within one list: its own item, else the nearest folder item above it."""
+    if path in access:
+        return access[path]
+    return ResolvedItem(
+        path=path, item_type=item_type, values=_values_at(access, path), own_row=False
+    )
+
+
+def _values_at(access: ResolvedAccess, path: str) -> Mapping[StorageAction, RowValue]:
+    """The values `path` resolves to within one list.
 
     The nearest folder item above holds the values of the nearest folder row above, so a
     resolved list resolves further paths alone.
     """
     if path in access:
-        return access[path]
+        return access[path].values
     nearest = next((access[folder] for folder in _folders_above(path) if folder in access), None)
-    return ResolvedItem(
-        path=path,
-        item_type=item_type,
-        values=nearest.values if nearest else _NOTHING,
-        own_row=False,
-        hidden=nearest.hidden if nearest else False,
-    )
+    return nearest.values if nearest else _NOTHING
 
 
 def _combine(
@@ -224,7 +338,6 @@ def _combine(
                 for action in _ACTIONS
             },
             own_row=any(item.own_row for item in items),
-            hidden=any(item.hidden for item in items),
         )
     return combined
 
@@ -252,6 +365,19 @@ def _freed(values: list[RowValue]) -> RowValue:
     before, after = values
     freed = before == StorageAccess.DENY and after != StorageAccess.DENY
     return StorageAccess.ALLOW if freed else StorageAccess.UNSET
+
+
+def _given_only(item: ResolvedItem, given: frozenset[StorageAction]) -> ResolvedItem:
+    """`item` with each allow it does not give read as unset."""
+    return replace(
+        item,
+        values={
+            action: StorageAccess.UNSET
+            if value == StorageAccess.ALLOW and action not in given
+            else value
+            for action, value in item.values.items()
+        },
+    )
 
 
 def _view_only(item: ResolvedItem) -> ResolvedItem:

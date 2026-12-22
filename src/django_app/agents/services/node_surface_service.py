@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.authorship import RENDER_FOR_NO_PERSON_CONTEXT_KEY
@@ -10,7 +11,7 @@ from src.shared.models import CombinedSurfaceData
 from tables.models.graph_models import AgentNode, TaskNode
 from tables.services.machine_file_access.rows import shown_surfaces_filter
 
-from agents.models.surface_models import AgentInlineSurface, InlineSurface
+from agents.models.surface_models import AgentInlineSurface, InlineSurface, SurfaceStorageItem
 from agents.serializers.inline_surface_serializers import (
     AgentInlineSurfaceReadSerializer,
     InlineSurfaceReadSerializer,
@@ -19,6 +20,8 @@ from agents.serializers.surface_serializers import (
     SurfaceReadSerializer,
 )
 from agents.services.surface_combine_service import SurfaceCombineService, _with_name_withheld
+
+_STORAGE_FLAG_NAMES = tuple(flag.field_name for flag in FILE_ACCESS_FLAGS)
 
 
 @dataclass(frozen=True)
@@ -81,13 +84,34 @@ class NodeSurfaceService:
     def _combined_surface_shown_to(node, resolver: EntityPermissionResolver) -> dict:
         """The node's combined surface as the principal may see it.
 
-        Without the surfaces of agents the principal cannot view. `storage_items` holds
-        what the shown surfaces give together on each file (`combine_shown_to`); a file
-        the principal cannot view reads as a null `storage_file`.
+        Without the surfaces of agents the principal cannot view. `storage_items` holds,
+        on each file a row of the shown surfaces names, what the node gets from all its
+        surfaces, the hidden ones included (`combine_shown_to`): their deny closes what a
+        shown surface allows, and marks the item `affected_by_hidden`. A hidden surface
+        adds no item and is never named. A file the principal cannot view reads as a
+        null `storage_file`.
         """
         return SurfaceCombineService.combine_shown_to(
-            NodeSurfaceService._shown_surface_dicts(node, resolver), resolver
+            NodeSurfaceService._shown_surface_dicts(node, resolver),
+            resolver,
+            hidden_storage_items_by_surface=NodeSurfaceService._hidden_surface_storage_items(
+                node, resolver
+            ),
         )
+
+    @staticmethod
+    def _hidden_surface_storage_items(node, resolver: EntityPermissionResolver) -> list[list[dict]]:
+        """The storage rows of each of the node's surfaces the principal may not see, in one query.
+
+        Each row as a surface's read serializer renders it: `storage_file` and its flags.
+        """
+        shown_ids = node.surface_list.filter(shown_surfaces_filter(resolver)).values("pk")
+        rows_by_surface: dict[int, list[dict]] = {}
+        for row in SurfaceStorageItem.objects.filter(
+            surface__in=node.surface_list.exclude(pk__in=shown_ids)
+        ).values("surface_id", "storage_file", *_STORAGE_FLAG_NAMES):
+            rows_by_surface.setdefault(row.pop("surface_id"), []).append(row)
+        return list(rows_by_surface.values())
 
     @staticmethod
     def _shown_surface_dicts(node, resolver: EntityPermissionResolver) -> list[dict]:

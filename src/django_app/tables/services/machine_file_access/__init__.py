@@ -23,6 +23,10 @@ is the entries of that result and nothing else:
   (`FlowFileSave`).
 - `flow_file_pick_save`: saving the picks of a flow's nodes with each node
   (`FlowFilePickSave`).
+- `flow_file_access_summary`, `flow_file_access_preview`: what the flow editor is told of
+  a saved flow's file access, and of what an unsaved Flow files list would change, each
+  computed on everything and told only as one reader may see it; `flow_node_file_access`
+  holds the per-node reading both share.
 - `node_lock`: a node is read-only, but for its position and connections, for a person
   who lacks an action of the file access it has (`NodeFileAccessLock`).
 - `node_run_input_lock`: the node lock beyond the node: what a node runs on through its agent

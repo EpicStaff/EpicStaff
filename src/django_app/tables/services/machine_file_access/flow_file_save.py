@@ -136,22 +136,14 @@ class FlowFileSave:
         Raises:
             FlowFilesChangeDeniedError: The saver lacks one of them; nothing is written.
         """
-        entries = self._entries(rows_data)
-        viewable = self._viewable([*self._stored, *(entry.file_id for entry in entries)])
+        rows_before, rows_after = self.access_rows(rows_data)
+        self._ceiling.assert_may_change_flow_files(before=rows_before, after=rows_after)
+
+        after = self._written(rows_data)
+        viewable = self._viewable(self._stored)
         before = {
             file_id: row.permissions for file_id, row in self._stored.items() if file_id in viewable
         }
-        # Only rows of files the saver can view are written: the others stay as stored.
-        after = {entry.file_id: entry.permissions for entry in entries if entry.file_id in viewable}
-        unseen = [row for file_id, row in self._stored.items() if file_id not in viewable]
-        self._ceiling.assert_may_change_flow_files(
-            before=[row.access_row for row in self._stored.values()],
-            after=[
-                *(flow_file_access_row(*viewable[file_id], after[file_id]) for file_id in after),
-                *(row.access_row for row in unseen),
-            ],
-        )
-
         kept = before.keys() & after.keys()
         changes = FlowFileChanges(
             added=frozenset(after.keys() - before.keys()),
@@ -180,6 +172,38 @@ class FlowFileSave:
         )
         return changes
 
+    def access_rows(
+        self, rows_data: Sequence[Mapping]
+    ) -> tuple[list[FileAccessRow], list[FileAccessRow]]:
+        """Return the flow's rows before and after storing a list `validate` found no problem in.
+
+        Before: every stored row. After: the list's rows, and every stored row of a file
+        the saver cannot view, as stored (a save never writes those). Rows of files the
+        saver cannot view are included, as the ceiling judges them and a run reads them.
+        """
+        written = self._written(rows_data)
+        viewable = self._viewable(self._stored)
+        return (
+            [row.access_row for row in self._stored.values()],
+            [
+                *(
+                    flow_file_access_row(*viewable[file_id], permissions)
+                    for file_id, permissions in written.items()
+                ),
+                *(
+                    row.access_row
+                    for file_id, row in self._stored.items()
+                    if file_id not in viewable
+                ),
+            ],
+        )
+
+    def _written(self, rows_data: Sequence[Mapping]) -> dict[int, int]:
+        """The bitmask the save writes on each file, by id: only files the saver can view."""
+        entries = self._entries(rows_data)
+        viewable = self._viewable([*self._stored, *(entry.file_id for entry in entries)])
+        return {entry.file_id: entry.permissions for entry in entries if entry.file_id in viewable}
+
     def pickable_file_ids(self, rows_data: Sequence[Mapping] | None) -> set[int]:
         """Return the files a node of the flow may pick once the save is stored: its rows the saver can view.
 
@@ -189,22 +213,23 @@ class FlowFileSave:
         """
         if rows_data is None:
             return self._stored.keys() & self._viewable(self._stored).keys()
-        entries = self._entries(rows_data)
-        viewable = self._viewable([*self._stored, *(entry.file_id for entry in entries)])
-        return {entry.file_id for entry in entries if entry.file_id in viewable}
+        return set(self._written(rows_data))
 
     @cached_property
     def _stored(self) -> dict[int, _StoredRow]:
         """The flow's rows, by storage file id.
 
         Rows of files the saver cannot view included: the ceiling judges every row. A row
-        naming another organization's file gives the flow nothing and is left out, as the
-        flow's run leaves it out (`FlowFilesOfRun`).
+        naming another organization's file, or a file in the recycle bin, gives the flow
+        nothing and is left out, as the flow's run leaves it out (`FlowFilesOfRun`); the
+        save never writes it.
         """
         return {
             file_id: _StoredRow(row_id, permissions, flow_file_access_row(*columns))
             for file_id, row_id, permissions, *columns in GraphStorageFilePermission.objects.filter(
-                graph=self._graph, storage_file__org_id=F("graph__org_id")
+                graph=self._graph,
+                storage_file__org_id=F("graph__org_id"),
+                storage_file__active=True,
             ).values_list("storage_file_id", "pk", "permissions", *FLOW_FILE_ROW_COLUMNS)
         }
 

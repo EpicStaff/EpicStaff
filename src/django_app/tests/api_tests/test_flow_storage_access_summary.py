@@ -1,10 +1,19 @@
-"""GET /api/graphs/{id}/storage-access-summary/: what the flow editor cannot know itself.
+"""What the flow editor cannot know itself about a flow's file access.
 
-Per row of the flow's Flow files: the actions the caller may tick, untick or pick on it
-(`entity_actions_allowed`; a folder: on the folder and everything inside it). Per node with
-file access: whether it is locked for the caller and, for an agent or task node, what its
-surfaces ask and what the flow gives. A file the caller cannot view is named only, and a
-surface the caller may not see adds nothing.
+GET /api/graphs/{id}/storage-access-summary/: per row of the flow's Flow files, the actions
+the caller may tick, untick or pick on it (`entity_actions_allowed`; a folder: on the folder
+and everything inside it). Per node with file access: whether it is locked for the caller
+and, for an agent or task node, what its surfaces ask and what it gets, resolved over all
+rows; a request whose result rows or surfaces the caller cannot see change is marked
+`affected_by_hidden`. `access_notes`: what storage cannot express on paths the caller can
+view.
+
+POST /api/graphs/{id}/storage-access-preview/: what unsaved Flow files rows would change
+per node (`gained`, `lost`); a change only hidden rows or surfaces make is told as
+`has_hidden_changes`, never named.
+
+A file the caller cannot view is named only in its own row, and a surface the caller may
+not see adds nothing.
 """
 
 from types import SimpleNamespace
@@ -15,9 +24,11 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
-from rbac.models.enums import Permission
+from rbac.models import RolePermission
+from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import AgentNode, PythonNode
+from tables.services.machine_file_access.flow_files import flow_file_actions
 from tests.api_tests.test_flow_files_save import _row as _flow_files_row
 from tests.api_tests.test_flow_files_save import _saver_client, reports  # noqa: F401  -- fixture
 from tests.api_tests.test_machine_file_access_ceiling import (  # noqa: F401  -- fixtures
@@ -76,6 +87,19 @@ def _summary(client, flow):
     response = client.get(f"/api/graphs/{flow.pk}/storage-access-summary/")
     assert response.status_code == status.HTTP_200_OK, response.content
     return response
+
+
+def _preview(client, flow, *rows):
+    """POST the unsaved Flow files `(file, [actions])` per row to the preview."""
+    return client.post(
+        f"/api/graphs/{flow.pk}/storage-access-preview/",
+        {
+            "storage_file_permissions": [
+                {"storage_file": storage_file.pk, "actions": actions} for storage_file, actions in rows
+            ]
+        },
+        format="json",
+    )
 
 
 def _row_of(body, storage_file):
@@ -166,21 +190,78 @@ def test_a_hidden_row_lists_only_the_nodes_that_picked_it(viewer_client, flow, h
     assert row["used_by"] == [{"node_type": "python_node", "id": code.pk, "node_name": "code"}]
 
 
+def _closed_by_a_hidden_subfolder_row(acme, viewer_role, flow):
+    # The surface asks View on "finance/private/q1.csv", a file the caller may view; the
+    # flow gives View on "finance/" and closes "finance/private/" by a row the caller
+    # cannot see. Read by the rows the caller can view alone, q1.csv would be given.
+    folder, private, q1 = store(acme, "finance/", "finance/private/", "finance/private/q1.csv")
+    give_rule(viewer_role, private, 0)
+    give_rule(viewer_role, q1, READ)
+    surface = Surface.objects.create(org=acme, name="Quarter")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=q1, can_view=ALLOW)
+    _flow_files_row(flow, folder, READ)
+    _flow_files_row(flow, private, 0)
+    return surface, q1, private
+
+
+def _closed_inside_the_asked_folder(hidden):
+    def build(acme, viewer_role, flow):
+        # The surface asks View on "finance/"; the flow gives View on "finance/" and closes
+        # "finance/salaries.csv" by a row the caller can (control) or cannot see.
+        folder, salaries = store(acme, "finance/", "finance/salaries.csv")
+        if hidden:
+            give_rule(viewer_role, salaries, 0)
+        surface = Surface.objects.create(org=acme, name="Finance")
+        SurfaceStorageItem.objects.create(surface=surface, storage_file=folder, can_view=ALLOW)
+        _flow_files_row(flow, folder, READ)
+        _flow_files_row(flow, salaries, 0)
+        return surface, folder, salaries if hidden else None
+
+    return build
+
+
 @pytest.mark.django_db
-def test_a_hidden_row_does_not_change_what_an_agent_is_shown_as_given(viewer_client, acme, flow, hr):
-    # The flow's only row under "hr/" is the hidden "hr/salaries.csv"; the control flow has
-    # no row under "hr/". Both must read the same, or the caller learns a hidden file is there.
-    _flow_files_row(flow, hr.salaries, READ)
-    agent = _agent_node_listing(flow, hr.surface)
-    control_flow = Graph.objects.create(name="control", org=acme)
-    control_agent = _agent_node_listing(control_flow, hr.surface)
+@pytest.mark.parametrize(
+    ("build", "given", "affected_by_hidden"),
+    [
+        pytest.param(
+            _closed_by_a_hidden_subfolder_row,
+            set(),
+            True,
+            id="hidden-row-closes-the-asked-file",
+        ),
+        pytest.param(
+            _closed_inside_the_asked_folder(hidden=True),
+            {"read"},
+            True,
+            id="hidden-row-closes-a-file-inside-the-asked-folder",
+        ),
+        pytest.param(
+            _closed_inside_the_asked_folder(hidden=False),
+            {"read"},
+            False,
+            id="control-the-closing-row-is-viewable",
+        ),
+    ],
+)
+def test_a_hidden_flow_files_row_is_told_as_affecting_a_request_never_as_given(
+    viewer_client, viewer_role, acme, flow, build, given, affected_by_hidden
+):
+    surface, asked, hidden = build(acme, viewer_role, flow)
+    node = _agent_node_listing(flow, surface)
 
-    shown = _requests(_node_of(_summary(viewer_client, flow).json(), "agent_node", agent))
-    control = _requests(
-        _node_of(_summary(viewer_client, control_flow).json(), "agent_node", control_agent)
-    )
+    response = _summary(viewer_client, flow)
 
-    assert shown[hr.folder.pk] == control[hr.folder.pk] == ({"read"}, set())
+    body = response.json()
+    (request,) = _node_of(body, "agent_node", node)["surface_file_requests"]
+    assert request["storage_file"] == asked.pk
+    assert set(request["requested_actions"]) == {"read"}
+    assert set(request["given_actions"]) == given
+    assert request["affected_by_hidden"] is affected_by_hidden
+    if hidden is not None:
+        # Named only by its own row of the Flow files, as the flow's detail names it.
+        assert hidden.pk not in _integers(body)
+        assert response.content.decode().count(f'"{hidden.name}"') == 1
 
 
 # ---- nodes: the lock, and what agents ask and get -------------------------------------
@@ -310,13 +391,176 @@ def test_a_caller_without_surfaces_view_sees_no_surface_requests_and_no_agent_us
     assert {"node_type": "python_node", "id": code.pk, "node_name": "code"} in _row_of(body, reports)["used_by"]
 
 
+# ---- access notes: what storage cannot express ---------------------------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("subfolder_hidden", "agent_viewable"),
+    [
+        pytest.param(False, True, id="viewable"),
+        pytest.param(True, True, id="hidden"),
+        pytest.param(False, False, id="viewable-path-of-an-agent-the-caller-cannot-view"),
+    ],
+)
+def test_access_notes_tell_storage_limits_only_on_paths_the_caller_can_view(
+    viewer_client, viewer_role, acme, flow, subfolder_hidden, agent_viewable
+):
+    # The surface Docs gives List + View on "docs/"; the flow gives List + View on "docs/",
+    # closes "docs/private/" and gives View on "docs/private/keep.txt". The agent's full
+    # listing of "docs/" still shows the names inside "docs/private/", and keep.txt, open
+    # inside a closed folder inside an open one, stays closed in storage. The agent's page
+    # is linked only for a caller who may view the agent.
+    if agent_viewable:
+        RolePermission.objects.create(
+            role=viewer_role,
+            resource_type=ResourceType.AGENTS.value,
+            permissions=int(READ),
+            allowed_permissions=int(READ),
+        )
+    docs, private, keep = store(acme, "docs/", "docs/private/", "docs/private/keep.txt")
+    if subfolder_hidden:
+        give_rule(viewer_role, private, 0)
+    surface = Surface.objects.create(org=acme, name="Docs")
+    SurfaceStorageItem.objects.create(surface=surface, storage_file=docs, can_list=ALLOW, can_view=ALLOW)
+    _flow_files_row(flow, docs, LIST | READ)
+    _flow_files_row(flow, private, 0)
+    _flow_files_row(flow, keep, READ)
+    agent = AgentDefinition.objects.create(org=acme, name="Librarian")
+    node = AgentNode.objects.create(graph=flow, node_name="analyst", agent_definition=agent)
+    node.surface_list.set([surface])
+
+    notes = _summary(viewer_client, flow).json()["access_notes"]
+
+    node_reference = {"node_type": "agent_node", "id": node.pk, "node_name": "analyst"}
+    expected = [
+        {
+            **node_reference,
+            "storage_file": keep.pk,
+            "reference_names": {"storage_file": "docs/private/keep.txt"},
+            "action": "read",
+            "kind": "closed_inside_open",
+            "agent_definition_id": agent.pk if agent_viewable else None,
+        },
+        {
+            **node_reference,
+            "storage_file": private.pk,
+            "reference_names": {"storage_file": "docs/private/"},
+            "action": "list",
+            "kind": "names_visible_in_listing",
+            "agent_definition_id": agent.pk if agent_viewable else None,
+        },
+    ]
+    assert sorted(notes, key=lambda note: note["kind"]) == ([] if subfolder_hidden else expected)
+
+
+# ---- preview: what unsaved Flow files rows would change, per node --------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("folder_actions", "file_actions", "keeps_the_file_row", "change"),
+    [
+        pytest.param(READ, 0, False, "gained", id="removing-a-closing-row-opens-the-file"),
+        pytest.param(0, READ, False, "lost", id="removing-an-opening-row-closes-the-file"),
+        pytest.param(READ, 0, True, None, id="unchanged-rows-change-nothing"),
+    ],
+)
+def test_the_preview_tells_per_node_what_a_removed_row_gives_or_takes(
+    viewer_client, flow, finance, folder_actions, file_actions, keeps_the_file_row, change
+):
+    # Flow files: "finance/" and "finance/salaries.csv". The agent's surface Finance gives
+    # View + Edit on "finance/"; the code node picks the "finance/" row. The unsaved list
+    # drops the salaries.csv row: the file is decided by the folder row again.
+    folder_row = _flow_files_row(flow, finance.folder, folder_actions)
+    _flow_files_row(flow, finance.salaries, file_actions)
+    agent = _agent_node_listing(flow, finance.surface)
+    code = _python_node_picking(flow, folder_row, "code")
+    sent = [(finance.folder, flow_file_actions(folder_actions))]
+    if keeps_the_file_row:
+        sent.append((finance.salaries, flow_file_actions(file_actions)))
+
+    response = _preview(viewer_client, flow, *sent)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    salaries_read = [
+        {
+            "storage_file": finance.salaries.pk,
+            "reference_names": {"storage_file": "finance/salaries.csv"},
+            "actions": ["read"],
+        }
+    ]
+    expected_nodes = (
+        []
+        if change is None
+        else [
+            {
+                "node_type": node_type,
+                "id": node.pk,
+                "node_name": node.node_name,
+                "gained": salaries_read if change == "gained" else [],
+                "lost": salaries_read if change == "lost" else [],
+            }
+            for node_type, node in (("agent_node", agent), ("python_node", code))
+        ]
+    )
+    body = response.json()
+    assert body["has_hidden_changes"] is False
+    assert sorted(body["nodes"], key=lambda entry: entry["node_type"]) == expected_nodes
+
+
+@pytest.mark.django_db
+def test_a_change_only_a_hidden_surface_feels_is_told_without_names(viewer_client, acme, flow, finance):
+    # The caller's role views no agent, so the surface of the agent "Clerk", which gives View
+    # on "clerk/notes.txt", is hidden from them. The flow gives View on "clerk/" and closes
+    # notes.txt; dropping that row opens notes.txt to the agent through Clerk's surface only.
+    folder, notes = store(acme, "clerk/", "clerk/notes.txt")
+    clerk = AgentDefinition.objects.create(org=acme, name="Clerk")
+    owned = Surface.objects.create(org=acme, name="Clerk files", owner_agent=clerk)
+    SurfaceStorageItem.objects.create(surface=owned, storage_file=notes, can_view=ALLOW)
+    _flow_files_row(flow, folder, READ)
+    _flow_files_row(flow, notes, 0)
+    node = AgentNode.objects.create(graph=flow, node_name="analyst")
+    node.surface_list.set([finance.surface, owned])
+
+    response = _preview(viewer_client, flow, (folder, ["read"]))
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json() == {"nodes": [], "has_hidden_changes": True}
+
+
+@pytest.mark.django_db
+def test_the_preview_answers_a_file_the_caller_cannot_view_like_a_missing_one(viewer_client, flow, hr):
+    _agent_node_listing(flow, hr.surface)
+
+    refused = _preview(viewer_client, flow, (hr.salaries, ["read"]))
+    missing = _preview(viewer_client, flow, (SimpleNamespace(pk=MISSING_ID), ["read"]))
+
+    assert refused.status_code == missing.status_code
+    assert refused.json().keys() == missing.json().keys()
+    assert "salaries" not in refused.content.decode()
+
+
 # ---- access and cost ------------------------------------------------------------------
+
+
+def _summary_request(client, flow_id):
+    return client.get(f"/api/graphs/{flow_id}/storage-access-summary/")
+
+
+def _preview_request(client, flow_id):
+    return client.post(
+        f"/api/graphs/{flow_id}/storage-access-preview/",
+        {"storage_file_permissions": []},
+        format="json",
+    )
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("flow_of", ["hidden", "other organization"])
+@pytest.mark.parametrize("send", [_summary_request, _preview_request], ids=["summary", "preview"])
 def test_a_hidden_or_foreign_flow_answers_like_a_missing_one(
-    viewer_client, viewer_role, acme, beta, flow_of
+    viewer_client, viewer_role, acme, beta, flow_of, send
 ):
     if flow_of == "hidden":
         refused_flow = Graph.objects.create(name="Payroll", org=acme)
@@ -324,18 +568,22 @@ def test_a_hidden_or_foreign_flow_answers_like_a_missing_one(
     else:
         refused_flow = Graph.objects.create(name="Payroll", org=beta)
 
-    refused = viewer_client.get(f"/api/graphs/{refused_flow.pk}/storage-access-summary/")
-    missing = viewer_client.get(f"/api/graphs/{MISSING_ID}/storage-access-summary/")
+    refused = send(viewer_client, refused_flow.pk)
+    missing = send(viewer_client, MISSING_ID)
 
     assert refused.status_code == missing.status_code == status.HTTP_404_NOT_FOUND
     assert refused.json() == missing.json()
 
 
-def _queries_of_the_summary(client, acme, node_count):
-    """Half code nodes, each picking its own folder row; half agent nodes listing a surface."""
-    flow = Graph.objects.create(name=f"summary-{node_count}", org=acme)
-    folders = store(acme, *(f"summary-{node_count}-{index}/" for index in range(node_count)))
-    surface = Surface.objects.create(org=acme, name=f"Summary {node_count}")
+def _queries_of(client, acme, node_count, endpoint):
+    """Half code nodes, each picking its own folder row; half agent nodes of an agent listing a surface.
+
+    The preview is sent every row with Edit dropped, so every node loses something.
+    """
+    flow = Graph.objects.create(name=f"{endpoint}-{node_count}", org=acme)
+    folders = store(acme, *(f"{endpoint}-{node_count}-{index}/" for index in range(node_count)))
+    surface = Surface.objects.create(org=acme, name=f"{endpoint} {node_count}")
+    agent = AgentDefinition.objects.create(org=acme, name=f"{endpoint} {node_count}")
     for index, folder in enumerate(folders):
         row = _flow_files_row(flow, folder, READ | UPDATE)
         if index % 2:
@@ -344,16 +592,22 @@ def _queries_of_the_summary(client, acme, node_count):
             SurfaceStorageItem.objects.create(
                 surface=surface, storage_file=folder, can_view=ALLOW, can_edit=ALLOW
             )
-            AgentNode.objects.create(graph=flow, node_name=f"agent-{index}").surface_list.set([surface])
+            AgentNode.objects.create(
+                graph=flow, node_name=f"agent-{index}", agent_definition=agent
+            ).surface_list.set([surface])
     with CaptureQueriesContext(connection) as queries:
-        response = _summary(client, flow)
+        if endpoint == "summary":
+            response = _summary(client, flow)
+        else:
+            response = _preview(client, flow, *((folder, ["read"]) for folder in folders))
+    assert response.status_code == status.HTTP_200_OK, response.content
     assert len(response.json()["nodes"]) == node_count
-    assert len(response.json()["storage_file_permissions"]) == node_count
     return len(queries)
 
 
 @pytest.mark.django_db
-def test_the_query_count_does_not_grow_with_the_nodes_and_rows(editor_client, acme):
-    assert _queries_of_the_summary(editor_client, acme, 20) == _queries_of_the_summary(
-        editor_client, acme, 2
+@pytest.mark.parametrize("endpoint", ["summary", "preview"])
+def test_the_query_count_does_not_grow_with_the_nodes_and_rows(editor_client, acme, endpoint):
+    assert _queries_of(editor_client, acme, 20, endpoint) == _queries_of(
+        editor_client, acme, 2, endpoint
     )
