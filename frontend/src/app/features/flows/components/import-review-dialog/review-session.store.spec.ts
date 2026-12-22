@@ -78,14 +78,18 @@ describe('ReviewSessionStore', () => {
     });
 
     it('keeps two same-named nodes of one flow apart, each with its own code and review state', () => {
-        store.init([pythonReviewItem(1, 'def main(): return 1'), pythonReviewItem(2, 'def main(): return 2')], {
-            Orders: [
-                { id: 1, name: 'Fetch', node_type: 'PythonNode' },
-                { id: 2, name: 'Fetch', node_type: 'PythonNode' },
-                // Ids are unique per node type only: this table shares the first node's id and has no code.
-                { id: 1, name: 'Fetch', node_type: 'ClassificationDecisionTableNode' },
-            ],
-        });
+        store.init(
+            [pythonReviewItem(1, 'def main(): return 1'), pythonReviewItem(2, 'def main(): return 2')],
+            {
+                Orders: [
+                    { id: 1, name: 'Fetch', node_type: 'PythonNode' },
+                    { id: 2, name: 'Fetch', node_type: 'PythonNode' },
+                    // Ids are unique per node type only: this table shares the first node's id and has no code.
+                    { id: 1, name: 'Fetch', node_type: 'ClassificationDecisionTableNode' },
+                ],
+            },
+            null
+        );
 
         const [first, second, table] = store.flowNodes('Orders');
         expect(new Set([first.key, second.key, table.key]).size).toBe(3);
@@ -102,9 +106,13 @@ describe('ReviewSessionStore', () => {
         { file: 'no id', fileNodeId: null },
         { file: 'a string id the backend sent as null', fileNodeId: '7' },
     ])('matches a node by name when the file has $file', ({ fileNodeId }) => {
-        store.init([pythonReviewItem(null, 'def main(): return 1')], {
-            Orders: [{ id: fileNodeId as number | null, name: 'Fetch', node_type: 'PythonNode' }],
-        });
+        store.init(
+            [pythonReviewItem(null, 'def main(): return 1')],
+            {
+                Orders: [{ id: fileNodeId as number | null, name: 'Fetch', node_type: 'PythonNode' }],
+            },
+            null
+        );
 
         const nodes = store.flowNodes('Orders');
         expect(nodes).toHaveLength(1);
@@ -112,9 +120,13 @@ describe('ReviewSessionStore', () => {
     });
 
     it('still lists reviewed code that matches no node of the file', () => {
-        store.init([pythonReviewItem(9, 'def main(): return 9')], {
-            Orders: [{ id: 1, name: 'Fetch', node_type: 'PythonNode' }],
-        });
+        store.init(
+            [pythonReviewItem(9, 'def main(): return 9')],
+            {
+                Orders: [{ id: 1, name: 'Fetch', node_type: 'PythonNode' }],
+            },
+            null
+        );
 
         const nodes = store.flowNodes('Orders');
         expect(nodes.map((node) => [node.name, node.codeFieldCount])).toEqual([
@@ -143,9 +155,13 @@ describe('ReviewSessionStore', () => {
                 fileNodes: [{ id: 4, name: 'Fetch', node_type: 'PythonNode' }],
             },
         ])('keeps the code of each node reviewable on its own: $case', ({ items, fileNodes }) => {
-            store.init([pythonReviewItem(items[0], 'return 1'), pythonReviewItem(items[1], 'return 2')], {
-                Orders: fileNodes,
-            });
+            store.init(
+                [pythonReviewItem(items[0], 'return 1'), pythonReviewItem(items[1], 'return 2')],
+                {
+                    Orders: fileNodes,
+                },
+                null
+            );
 
             expect(store.reviewableEntries.map((entry) => (entry.kind === 'code' ? entry.code.code : null))).toEqual([
                 'return 1',
@@ -163,7 +179,7 @@ describe('ReviewSessionStore', () => {
 
     describe('tools', () => {
         it('gives same-named tools their own entries, each opened and reviewed through its own row', () => {
-            store.init([pythonTool('t', 'return 1'), pythonTool('t', 'return 2')], {});
+            store.init([pythonTool('t', 'return 1'), pythonTool('t', 'return 2')], {}, null);
 
             store.openEntityDetails('PythonCodeTool', 1);
             expect(currentCode()).toBe('return 2');
@@ -180,7 +196,7 @@ describe('ReviewSessionStore', () => {
         });
 
         it('resolves a row to the tool at its position among the tools of its own entity type', () => {
-            store.init([mcpTool('Search', 'https://mcp.example'), pythonTool('Search', 'return 1')], {});
+            store.init([mcpTool('Search', 'https://mcp.example'), pythonTool('Search', 'return 1')], {}, null);
 
             expect([store.hasPythonCode('PythonCodeTool', 0), store.isMcpTool('PythonCodeTool', 0)]).toEqual([
                 true,
@@ -199,7 +215,11 @@ describe('ReviewSessionStore', () => {
     describe('model configs', () => {
         it('summarises where a config row sends requests, matching the row by its position in the file', () => {
             // The file's first LLM config had nothing to show, so the backend listed only the second and third.
-            store.init([llmConfig(1), llmConfig(2, { model_name: 'https://evil.example/v1', model_is_url: true })], {});
+            store.init(
+                [llmConfig(1), llmConfig(2, { model_name: 'https://evil.example/v1', model_is_url: true })],
+                {},
+                null
+            );
 
             expect(store.hasConfigDetails('LLMConfig', 0)).toBe(false);
             expect(store.hasConfigDetails('EmbeddingConfig', 1)).toBe(false);
@@ -223,7 +243,8 @@ describe('ReviewSessionStore', () => {
                         base_url: 'wss://voice.example',
                     },
                 ],
-                {}
+                {},
+                null
             );
 
             expect(store.configSummary('OpenAIRealtimeConfig', 0)).toEqual({
@@ -247,7 +268,7 @@ describe('ReviewSessionStore', () => {
                 warns: false,
             },
         ])('warns about a config with $case', ({ config, warns }) => {
-            store.init([llmConfig(0, config)], {});
+            store.init([llmConfig(0, config)], {}, null);
 
             const entry = store.currentReviewEntry();
             expect(entry?.kind).toBe('config');
@@ -263,9 +284,13 @@ describe('ReviewSessionStore', () => {
 
         it('makes the expressions one code entry that blocks the import until reviewed', () => {
             // A tool first: opening the review marks the first entry reviewed.
-            store.init([pythonTool('t', 'return 1'), decisionTableItem(expressions)], {
-                Orders: [{ id: 3, name: 'Route', node_type: 'DecisionTableNode' }],
-            });
+            store.init(
+                [pythonTool('t', 'return 1'), decisionTableItem(expressions)],
+                {
+                    Orders: [{ id: 3, name: 'Route', node_type: 'DecisionTableNode' }],
+                },
+                null
+            );
 
             const [node] = store.flowNodes('Orders');
             expect(node.fieldLabels).toEqual(['Expressions']);
@@ -279,7 +304,7 @@ describe('ReviewSessionStore', () => {
         });
 
         it('adds the expressions after the pre-computation code, each reviewed on its own', () => {
-            store.init([decisionTableItem(expressions, { pre_python_code: code('def main(): pass') })], {});
+            store.init([decisionTableItem(expressions, { pre_python_code: code('def main(): pass') })], {}, null);
 
             const [node] = store.flowNodes('Orders');
             expect(node.fieldLabels).toEqual(['Pre-computation', 'Expressions']);
@@ -287,7 +312,7 @@ describe('ReviewSessionStore', () => {
         });
 
         it('keeps a multi-line label on its comment line, so it cannot pass for code', () => {
-            store.init([decisionTableItem([{ label: 'Is VIP\nimport os\r\n  now', code: 'True' }])], {});
+            store.init([decisionTableItem([{ label: 'Is VIP\nimport os\r\n  now', code: 'True' }])], {}, null);
 
             expect(store.flowNodes('Orders')[0].codes[0].code).toBe('# Is VIP import os now\nTrue');
         });

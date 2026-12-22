@@ -19,7 +19,10 @@ import { ImportResult } from '../../../../core/models/import-result.model';
 import {
     hasReviewableItems,
     ImportReviewDialogCloseResult,
+    ImportReviewDialogData,
     InspectedImport,
+    InspectedSecrets,
+    inspectedSecrets,
     ReviewItem,
 } from '../../../../core/models/review-item.model';
 import {
@@ -122,13 +125,17 @@ export class CollectionsImportComponent {
             switchMap(
                 (inspection): Observable<InspectedImport> =>
                     hasReviewableItems(inspection.review_items)
-                        ? of({ kind: 'review', reviewItems: inspection.review_items })
+                        ? of({
+                              kind: 'review',
+                              reviewItems: inspection.review_items,
+                              secrets: inspectedSecrets(inspection),
+                          })
                         : importFn().pipe(map((result): InspectedImport => ({ kind: 'imported', result })))
             ),
             switchMap((inspected) => {
                 if (inspected.kind === 'imported') return of(inspected.result);
                 endImporting();
-                return this.reviewAndImport(inspected.reviewItems, fileData, importFn);
+                return this.reviewAndImport(inspected.reviewItems, inspected.secrets, fileData, importFn);
             }),
             map((result) => ({ result, fileData }))
         );
@@ -137,22 +144,27 @@ export class CollectionsImportComponent {
     /** Emits the import's result once the review dialog has imported the archive; nothing when the user cancels. */
     private reviewAndImport(
         reviewItems: ReviewItem[],
+        secrets: InspectedSecrets,
         fileData: ImportFileData,
         importFn: () => Observable<ImportResult | null>
     ): Observable<ImportResult | null> {
-        const reviewRef = this.dialog.open<ImportReviewDialogCloseResult>(ImportReviewDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            // On the dialog itself, not its first button: Enter imports from there.
-            autoFocus: 'dialog',
-            data: {
-                importResult: buildPreviewImportResult(fileData, {
-                    isRealtimeEnabled: this.configService.isRealtimeEnabled,
-                }),
-                reviewItems,
-                importFn,
-            },
-        });
+        const reviewRef = this.dialog.open<ImportReviewDialogCloseResult, ImportReviewDialogData>(
+            ImportReviewDialogComponent,
+            {
+                width: 'calc(100vw - 2rem)',
+                height: 'calc(100vh - 2rem)',
+                // On the dialog itself, not its first button: Enter imports from there.
+                autoFocus: 'dialog',
+                data: {
+                    importResult: buildPreviewImportResult(fileData, {
+                        isRealtimeEnabled: this.configService.isRealtimeEnabled,
+                    }),
+                    reviewItems,
+                    ...secrets,
+                    importFn,
+                },
+            }
+        );
         // The dialog reports a failed import itself and stays open; a cancel imports nothing.
         return reviewRef.closed.pipe(
             switchMap((closeResult) =>

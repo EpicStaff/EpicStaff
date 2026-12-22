@@ -390,9 +390,11 @@ Four decisions worth knowing:
 
 - **Names, not ids.** Rotation is delete + recreate (`Secret.value` is `editable=False`, no
   update endpoint), so an id would dangle on every rotation while a name survives it.
-- **Import/export was left alone.** Its exclusion is correct — Secret PKs are meaningless in
-  another org — and `tests/import_export_tests/test_secret_export_exclusion.py` locks it in.
-  Versioning is same-graph, same-org, in-place, so it gets its own snapshot key instead.
+- **Its own snapshot key, not the export file's.** Import/export never carries a Secret PK
+  (`tests/import_export_tests/test_secret_export_exclusion.py` locks that in), and it carries
+  declarations by name with different rules (see "Import and export" below): live secrets
+  only, and a missing name may create a placeholder. Versioning is same-graph, same-org,
+  in-place, and re-links a secret in the recycle bin, so it keeps `secret_declarations`.
 - **Correlated through `node_mapper`.** The restore wipes and recreates nodes with fresh ids,
   so old snapshot ids mean nothing without remapping. (`BaseNode.node_name` has no unique
   constraint, so names are not a usable key here; node ids come from one shared sequence, so
@@ -405,6 +407,60 @@ Four decisions worth knowing:
 
 Snapshots saved before this existed have no `secret_declarations` key and restore exactly as
 they did, with nothing to re-link.
+
+### Import and export
+
+An export file carries the declarations of Python code by name, so an imported flow or tool
+does not come back refusing to run. The five code sites share one serializer
+(`PythonCodeImportSerializer`): the Python node, the Webhook Trigger node, the pre- and
+post-computation code of the Classification Decision Table node, and the custom tool.
+
+- **Export.** Each code entry has `secret_names`: the sorted names of the live secrets it
+  declares. Never an id or a value, and never a system secret or one in the recycle bin.
+- **Why not parse the code on import.** The declaration is an allow-list, so a computed name
+  (`get_secret(f"KEY_{env}")`) works at run time but is invisible to the parser, and parsing
+  would let the file decide which secrets a node may read without the gate below.
+- **Gate.** A bound secret hands the importer code that reads it. A file with any
+  `secret_names` needs `secrets:USE`; without it the import is refused with
+  `403 code_with_secrets_requires_secrets_use_permission` before anything is written. This
+  holds for a file import, an import job (at upload and when it runs) and pasted nodes. A file
+  with no names needs nothing.
+- **Binding.** Each name is resolved in the importing organization only:
+
+  | The organization has | Result |
+  |---|---|
+  | a live secret with that name | bound |
+  | none, and the importer has `secrets:CREATE` | a secret is created with a placeholder value and bound |
+  | none, and the importer lacks `secrets:CREATE` or is a plugin's service account | not bound, reason `not_found` |
+  | only a secret in the recycle bin | not bound, reason `in_recycle_bin` |
+  | a name `validate_secret_name` rejects | not bound, reason `invalid_name` |
+  | a secret a plugin's service account did not create | not bound, reason `not_referenceable` |
+
+  An importer without `secrets:READ` gets `not_found` in place of both `in_recycle_bin` and
+  `not_referenceable`, so names guessed in a file do not reveal which secrets exist.
+
+- **Result.** The import summary has a `Secret` entry, shaped like every other entity type
+  (`total`, `created`, `reused`, items carrying only `id` and `name`). `created` lists the
+  placeholder secrets the import created. `reused` lists, sorted by name and once each, the
+  secrets that already existed and that the import bound to at least one code, including a
+  secret another request created between the lookup and the placeholder insert. The entry is
+  absent when the import created and bound nothing. Beside it, `missing_secrets` is always
+  present (`entity_type`, `name`, `field`, `secret_name`, `reason`). Pasted nodes put the
+  `Secret` entry inside `summary` and `missing_secrets` beside `summary`. A created secret
+  holds the placeholder until someone enters the real value in the Secrets list; a flow that
+  runs before that sends the placeholder.
+- **Review.** The import review (`import/inspect/`) lists a flow node's names per code field
+  (`{"pre_python_code": [...], "post_python_code": [...]}`) and a tool's as one list. It also
+  answers `creates_missing_secrets` (whether this caller's import would create placeholders:
+  only with `secrets:USE` and `secrets:CREATE`, never for a plugin's service account) and
+  `secret_outcomes`: for every name the import would bind, what it would do with it right now
+  (`bound`, `created`, or one of the reasons above), decided by the same rules as the binding
+  and writing nothing. The names of a custom tool the import would reuse are left out, by the
+  same reuse rule as the import (see "Reused tools" below). `secret_outcomes` is `null` for a
+  caller without `secrets:READ` or `secrets:USE`. The review never refuses for a missing
+  secrets permission; the import does.
+- **Reused tools.** A custom tool the import reuses is not written, so it keeps the
+  declarations it has.
 
 ---
 

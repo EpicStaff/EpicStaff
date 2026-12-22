@@ -84,6 +84,19 @@ def _unrestricted_export_policy():
 UNRESTRICTED_EXPORT_POLICY = _unrestricted_export_policy()
 
 
+def id_mapper_without_secret_binding():
+    """An IDMapper for a test that runs a strategy saving Python code and is not about secrets.
+
+    Every caller of such a strategy has to choose a secret binder; `NoSecretBinding` saves
+    the code bound to no secret and creates none."""
+    from tables.import_export.id_mapper import IDMapper
+    from tables.services.secrets.declaration_binder import NoSecretBinding
+
+    id_mapper = IDMapper()
+    id_mapper.secret_binder = NoSecretBinding()
+    return id_mapper
+
+
 def streamed_chunks(response) -> list[bytes]:
     """The chunks of a streaming response, collected the way a server sends them.
 

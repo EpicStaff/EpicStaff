@@ -21,8 +21,11 @@ from tables.import_export.permissions import ENTITY_RESOURCE_MAP
 from tables.import_export.preparation import leave_out_disabled_entities, prepare_import_data
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.schemas import ImportSettings
+from tables.import_export.secret_names import any_declares_secrets, export_entries
 from tables.import_export.strategies.source_collection import remove_restored_graph_indexes
 from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
+from tables.services.secrets.declaration_binder import SecretDeclarationBinder
+from tables.services.secrets.secret_code_inspector import secret_code_access
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 from tables.validators.run_refusal_validator import assert_no_run_refusals_in_export
@@ -47,12 +50,19 @@ class ImportService:
     ):
         """Import `export_data` into `org_id`, `main_entity` being the file's main type.
 
-        `effective_permissions=None` means a trusted internal caller: both permission
-        checks (CREATE on each new resource, and USE for trigger nodes) are skipped.
+        `effective_permissions=None` means a trusted internal caller: the permission
+        checks (CREATE on each new resource, USE for trigger nodes, and USE on secrets
+        for code naming secrets) are skipped, and no placeholder secret is created.
         `strategy_kwargs` reach every strategy's `import_entity` as keyword arguments.
 
         Entries of a switched-off entity type are not created; the returned
         IDMapper's `skipped` lists them.
+
+        Each code's `secret_names` are bound to the organization's secrets of those names
+        by the returned IDMapper's `secret_binder`, which also lists the placeholder
+        secrets it created, the existing secrets it bound and the names it left unbound
+        (`SecretDeclarationBinder.outcome`). A
+        file naming any secret needs secrets:USE.
 
         Each main entity the file creates is recorded as a `created` user action by name
         (`updated` for one written over an existing row); dependencies it pulls in and
@@ -78,6 +88,13 @@ class ImportService:
             export_data
         ):
             trigger_node_access.assert_may_recreate(effective_permissions)
+        # Binding code to secrets hands it their values, so a file whose code names any
+        # secret needs secrets:USE; refused before the transaction too.
+        if effective_permissions is not None and any_declares_secrets(export_entries(export_data)):
+            secret_code_access.assert_may_import(effective_permissions)
+        id_mapper.secret_binder = SecretDeclarationBinder.for_import(
+            org_id=org_id, user=user, effective_permissions=effective_permissions, actor=actor
+        )
         # A flow crew would refuse to run is refused here, before anything is written.
         assert_no_run_refusals_in_export(export_data)
         created_resources: list[LastEditTrackedModel] = []
@@ -176,10 +193,7 @@ class ImportService:
     ):
         old_id = entity_data["id"]
 
-        existing = None
-        if not is_main or strategy.reuse_when_main:
-            existing = strategy.find_existing(entity_data, id_mapper, org_id=org_id)
-
+        existing = strategy.find_reused(entity_data, id_mapper, is_main=is_main, org_id=org_id)
         was_created = existing is None
 
         denied = set()

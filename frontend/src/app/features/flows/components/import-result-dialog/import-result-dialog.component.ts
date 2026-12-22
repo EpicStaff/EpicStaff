@@ -18,7 +18,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { Router } from '@angular/router';
 import { AppIconComponent } from '@shared/components';
-import { DEFAULT_ENTITY_ICON, ENTITY_ICONS, ENTITY_TYPE_LABELS } from '@shared/constants';
+import { DEFAULT_ENTITY_ICON, ENTITY_ICONS } from '@shared/constants';
 
 import {
     EntityTypeResult,
@@ -28,6 +28,7 @@ import {
     ImportResultDialogData,
     ImportResultItem,
 } from '../../../../core/models/import-result.model';
+import { importEntityTypeLabel } from '../../../../core/models/import-secrets-report.util';
 
 @Component({
     selector: 'app-import-result-dialog',
@@ -144,7 +145,7 @@ export class ImportResultDialogComponent implements AfterViewInit {
      * Get display name for entity type (e.g., "GRAPH" -> "Flow")
      */
     public getEntityTypeLabel(entityType: string): string {
-        return ENTITY_TYPE_LABELS[entityType] || entityType;
+        return importEntityTypeLabel(entityType);
     }
 
     /**

@@ -6,9 +6,13 @@ from tables.import_export.default_model_choices import unused_carried_llm_config
 from tables.import_export.enums import EntityType
 from tables.import_export.preparation import leave_out_disabled_entities
 from tables.import_export.registry import entity_registry
+from tables.import_export.secret_names import (
+    PYTHON_CODE_FIELDS,
+    code_secret_names,
+    declared_secret_names,
+)
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
 
-_CODE_KEYS = ("python_code", "pre_python_code", "post_python_code")
 _META_KEYS = frozenset({MAIN_ENTITY_KEY, "version"})
 
 
@@ -32,6 +36,7 @@ def _project_python_code_tools(entities: list, data: dict) -> list:
                 "python_code": entry.get("python_code"),
                 "variables": entry.get("variables"),
                 "use_storage": entry.get("use_storage"),
+                "secret_names": declared_secret_names(entry),
             }
         )
     return items
@@ -116,7 +121,7 @@ def _project_flow_nodes(graphs: list, data: dict) -> list:
         for node in nodes if isinstance(nodes, list) else []:
             if not isinstance(node, dict):
                 continue
-            code_fields = {key: node[key] for key in _CODE_KEYS if node.get(key)}
+            code_fields = {key: node[key] for key in PYTHON_CODE_FIELDS if node.get(key)}
             # Projected from any node carrying condition groups, whatever its
             # node_type says: a misspelled type must not hide code.
             expressions = _project_expressions(node.get("condition_groups"))
@@ -128,6 +133,11 @@ def _project_flow_nodes(graphs: list, data: dict) -> list:
                 "node_id": _file_id(node),
                 "node_name": node.get("node_name"),
                 "node_type": node.get("node_type"),
+                # Names only, per code field: which secrets each code would read.
+                "secret_names": {
+                    field: code_secret_names(python_code)
+                    for field, python_code in code_fields.items()
+                },
             }
             item.update(code_fields)
             if expressions:

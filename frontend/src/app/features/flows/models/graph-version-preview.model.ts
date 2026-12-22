@@ -85,6 +85,8 @@ export interface SnapshotPythonCode {
     global_kwargs?: Record<string, unknown>;
     /** Seconds; absent in versions saved before code had an execution timeout. */
     execution_timeout?: number;
+    /** The secret names the code reads; only newer versions carry it, and the diff reads the declarations elsewhere. */
+    secret_names?: string[];
 }
 
 export type SnapshotStartNode = SnapshotNodeOf<'StartNode', StartNode>;

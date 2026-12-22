@@ -9,6 +9,7 @@ import zipfile
 import pytest
 from rest_framework.exceptions import ValidationError
 
+from rbac.access.effective import EffectivePermissions
 from tables.import_export.archive import ENVELOPE_MEMBER, ExportArchiveWriter, InvalidArchiveError
 from tables.import_export.constants import IMPORT_VERSION, MAIN_ENTITY_KEY
 from tables.import_export.enums import EntityType
@@ -173,6 +174,15 @@ def test_import_archive_refuses_another_main_entity(
 
 # --- inspecting --------------------------------------------------------------------------
 
+# A caller with no secrets permission: the review answers without reading which secrets exist.
+NO_PERMISSIONS = EffectivePermissions(is_superadmin=False, role=None, by_resource={})
+
+
+def _inspect(service: ViewSetImportExportService, upload, org) -> dict:
+    return service.inspect_entity(
+        upload, org_id=org.id, user=None, effective_permissions=NO_PERMISSIONS
+    )
+
 
 @pytest.mark.django_db
 def test_inspect_reads_the_envelope_of_a_zip_like_the_json_itself(flow_service, default_org):
@@ -199,13 +209,11 @@ def test_inspect_reads_the_envelope_of_a_zip_like_the_json_itself(flow_service, 
         writer.add_bytes("knowledge/documents/1", b"never read")
     try:
         with open(writer.path, "rb") as upload:
-            from_zip = flow_service.inspect_entity(upload, org_id=default_org.id)
+            from_zip = _inspect(flow_service, upload, default_org)
     finally:
         os.unlink(writer.path)
 
-    from_json = flow_service.inspect_entity(
-        io.BytesIO(json.dumps(envelope).encode()), org_id=default_org.id
-    )
+    from_json = _inspect(flow_service, io.BytesIO(json.dumps(envelope).encode()), default_org)
     assert from_zip == from_json
     assert [item["node_id"] for item in from_zip["review_items"]] == [7]
 
@@ -219,7 +227,7 @@ def test_inspect_refuses_an_unsafe_zip(flow_service, default_org):
     upload.seek(0)
 
     with pytest.raises(InvalidArchiveError):
-        flow_service.inspect_entity(upload, org_id=default_org.id)
+        _inspect(flow_service, upload, default_org)
 
 
 class _UploadWithoutSize(io.RawIOBase):
@@ -282,9 +290,7 @@ def test_inspect_refuses_an_oversized_upload_before_copying_any_of_it(
     settings.MAX_KNOWLEDGE_ARCHIVE_SIZE = len(data)
 
     with pytest.raises(InvalidArchiveError):
-        flow_service.inspect_entity(
-            _UnreadableSizedUpload(data, size=len(data) + 1), org_id=default_org.id
-        )
+        _inspect(flow_service, _UnreadableSizedUpload(data, size=len(data) + 1), default_org)
 
 
 @pytest.mark.django_db
@@ -295,9 +301,7 @@ def test_inspect_refuses_an_upload_of_unknown_size_past_the_limit(
     settings.MAX_KNOWLEDGE_ARCHIVE_SIZE = len(data) - 1
 
     with pytest.raises(InvalidArchiveError):
-        flow_service.inspect_entity(
-            io.BufferedReader(_UploadWithoutSize(data)), org_id=default_org.id
-        )
+        _inspect(flow_service, io.BufferedReader(_UploadWithoutSize(data)), default_org)
 
 
 @pytest.mark.django_db
@@ -305,9 +309,7 @@ def test_inspect_takes_an_upload_exactly_at_the_limit(flow_service, default_org,
     data = _small_zip_upload()
     settings.MAX_KNOWLEDGE_ARCHIVE_SIZE = len(data)
 
-    assert flow_service.inspect_entity(_SizedUpload(data), org_id=default_org.id) == {
-        "review_items": []
-    }
+    assert _inspect(flow_service, _SizedUpload(data), default_org)["review_items"] == []
 
 
 class _SizedUpload(io.BytesIO):

@@ -81,6 +81,16 @@ describe('PermissionsService', () => {
         expect(serviceWith(grants, { isRealtimeEnabled }).canSeeVoiceSettings()).toBe(visible);
     });
 
+    it.each<[string, ActionCode[], boolean]>([
+        ['Read and Update', [ActionCode.Read, ActionCode.Update], true],
+        ['Read only', [ActionCode.Read], false],
+        ['Update only', [ActionCode.Update], false],
+        ['Read, Create and Use without Update', [ActionCode.Read, ActionCode.Create, ActionCode.Use], false],
+        ['nothing', [], false],
+    ])('lets a role with %s on secrets enter secret values', (_case, secretActions, canEnter) => {
+        expect(serviceWith({ [ResourceCode.Secrets]: secretActions }).canEnterSecretValues()).toBe(canEnter);
+    });
+
     it.each([
         { isRealtimeEnabled: true, settings: true },
         { isRealtimeEnabled: false, settings: false },

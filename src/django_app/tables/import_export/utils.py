@@ -1,6 +1,7 @@
 import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
@@ -9,10 +10,15 @@ from rbac.models import Organization
 from rest_framework.exceptions import ValidationError
 from utils.exception_handler import UNLABELLED_ERROR_KEYS
 
-from tables.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
+from tables.import_export.constants import OWNED_SURFACE_ENTRIES_KEY, SECRET_NAMES_KEY
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
+from tables.import_export.serializers.python_tools import PythonCodeImportSerializer
 from tables.models.label_models import Label
+
+if TYPE_CHECKING:
+    from tables.models import PythonCode
+    from tables.services.secrets.declaration_binder import SecretBindingOwner
 
 
 def raised_error_code(detail) -> str | None:
@@ -368,3 +374,37 @@ def remap_python_code_venv(python_code_data: dict | None, id_mapper: IDMapper) -
         **python_code_data,
         "venv": id_mapper.get(EntityType.VENV, python_code_data["venv"]),
     }
+
+
+def create_imported_python_code(
+    python_code_data: dict, id_mapper: IDMapper, *, owner: "SecretBindingOwner"
+) -> "PythonCode":
+    """Save one code object of the file and bind it to the secrets it names.
+
+    The one way every import strategy stores a PythonCode, so every code site binds
+    alike. The venv is remapped to this system's binding first (see
+    `remap_python_code_venv`). The secrets are bound by `id_mapper.secret_binder`: an
+    import's `SecretDeclarationBinder`, or `NoSecretBinding` where the caller re-links
+    the code's secrets itself (a version restore).
+
+    Raises:
+        ValidationError: The code object is invalid.
+        ValueError: The code names a venv the file does not carry.
+        RuntimeError: `id_mapper` has no `secret_binder`: the caller forgot to choose
+            one, and saving unbound code would silently drop the file's bindings.
+    """
+    secret_binder = id_mapper.secret_binder
+    if secret_binder is None:
+        raise RuntimeError(
+            "IDMapper.secret_binder is not set: give the import a SecretDeclarationBinder, "
+            "or NoSecretBinding when the caller re-links the code's secrets itself."
+        )
+    serializer = PythonCodeImportSerializer(
+        data=remap_python_code_venv(python_code_data, id_mapper)
+    )
+    serializer.is_valid(raise_exception=True)
+    python_code = serializer.save()
+    secret_binder.bind(
+        python_code, serializer.validated_data.get(SECRET_NAMES_KEY, []), owner=owner
+    )
+    return python_code

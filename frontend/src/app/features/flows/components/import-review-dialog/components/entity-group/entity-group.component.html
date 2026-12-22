@@ -1,6 +1,7 @@
 <div
     class="entity-group"
     [class.highlighted]="highlighted()"
+    [attr.data-test]="isSecretGroup() ? 'review-secrets-section' : null"
 >
     @if (!isSingleGroup()) {
         <h4 class="entity-type-title">
@@ -65,6 +66,7 @@
             [attr.tabindex]="isRowClickable(item, position) ? 0 : null"
             [attr.role]="isRowClickable(item, position) ? 'button' : null"
             [attr.aria-expanded]="isRowExpandable(item) ? isItemExpanded(status, item.id) : null"
+            [attr.data-test]="isSecretGroup() ? 'review-secret-row' : null"
             (click)="onRowClick(item, status, position)"
             (keydown)="onRowKeydown($event, item, status, position)"
         >
@@ -78,6 +80,18 @@
             }
             <span class="item-name">
                 {{ item.name }}
+                @if (secretRecycleBinUrl(item); as recycleBinUrl) {
+                    <app-go-to-button
+                        class="item-go-to"
+                        data-test="review-secret-recycle-bin-link"
+                        variant="icon"
+                        tone="accent"
+                        label="Open in recycle bin"
+                        target="_blank"
+                        [href]="recycleBinUrl"
+                        (click)="$event.stopPropagation()"
+                    />
+                }
                 @if (!store.hasPythonCode(entityType(), position) && toolTransport(item); as transport) {
                     <span class="item-transport">{{ transport }}</span>
                 } @else if (configSummary?.endpoint) {
@@ -102,6 +116,13 @@
                 <span class="status-no-code">No code</span>
             } @else if (configSummary?.secretNames.length) {
                 <span class="status-secrets">Uses secrets</span>
+            } @else if (secretOutcomePill(item); as pill) {
+                <app-review-status-badge
+                    data-test="review-secret-outcome"
+                    [reviewed]="pill.positive"
+                    [reviewedLabel]="pill.label"
+                    [notReviewedLabel]="pill.label"
+                ></app-review-status-badge>
             }
         </div>
         @if (hasFlowReviewNodes(item)) {

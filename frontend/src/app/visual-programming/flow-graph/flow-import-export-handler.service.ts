@@ -2,13 +2,22 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NodeType } from '@shared/models';
+import { ImportedEntityStoragesService } from '@shared/services';
 import { httpFailureReason } from '@shared/utils';
+import { map, switchMap } from 'rxjs';
 
+import {
+    importSecretsEntry,
+    importSecretsReport,
+    importSecretsWarning,
+    SECRETS_WARNING_DURATION_MS,
+} from '../../core/models/import-secrets-report.util';
 import { PartialExportRequest } from '../../core/services/import-export.service';
 import { TransferExportService } from '../../core/services/transfer-export.service';
 import { TransferJobsService } from '../../core/services/transfer-jobs.service';
-import { GraphContentDto } from '../../features/flows/models/graph.model';
+import { GraphContentDto, PartialImportResponse } from '../../features/flows/models/graph.model';
 import { FlowCopyImportFacadeService } from '../../features/flows/services/flow-copy-import-facade.service';
+import { PermissionsService } from '../../services/auth/permissions.service';
 import { ToastService } from '../../services/notifications';
 import { FlowService } from '../services/flow.service';
 import { FlowSelectionManagerService } from './flow-selection-manager.service';
@@ -31,6 +40,8 @@ export class FlowImportExportService {
     private readonly transferExport = inject(TransferExportService);
     private readonly flowCopyImportFacade = inject(FlowCopyImportFacadeService);
     private readonly toastService = inject(ToastService);
+    private readonly importedEntityStorages = inject(ImportedEntityStoragesService);
+    private readonly permissionsService = inject(PermissionsService);
     private readonly destroyRef = inject(DestroyRef);
 
     // ── Export: selected as JSON ────────────────────────────────────
@@ -109,6 +120,16 @@ export class FlowImportExportService {
     }
 
     // ── Private helpers ────────────────────────────────────────────
+
+    private warnAboutSecrets(response: PartialImportResponse): void {
+        const warning = importSecretsWarning(
+            importSecretsReport(response),
+            this.permissionsService.canEnterSecretValues()
+        );
+        if (warning) {
+            this.toastService.warning(warning, SECRETS_WARNING_DURATION_MS, 'bottom-right', { fullText: true });
+        }
+    }
 
     private triggerPartialExport(nodeIds: string[], currentFlowId: number): void {
         const body = this.buildPartialExportBody(nodeIds);
@@ -220,10 +241,18 @@ export class FlowImportExportService {
 
     private doPartialImport(file: File, currentFlowId: number, onImported: ImportedContentHandler): void {
         // Through the facade: the backend refuses a file with trigger nodes to a user without Flows:Use, and the
-        // facade explains that refusal (nothing is emitted then, so nothing below runs).
+        // facade explains that refusal (nothing is emitted then, so nothing below runs). The nodes reach the canvas
+        // only once the cached secrets list holds the secrets the paste created, so their secrets fields show them.
         this.flowCopyImportFacade
             .partialImport(currentFlowId, file)
-            .pipe(takeUntilDestroyed(this.destroyRef))
+            .pipe(
+                switchMap((response) =>
+                    this.importedEntityStorages
+                        .invalidateImported({ Secret: importSecretsEntry(response) })
+                        .pipe(map(() => response))
+                ),
+                takeUntilDestroyed(this.destroyRef)
+            )
             .subscribe({
                 next: (response) => {
                     if (onImported(response.content)) {
@@ -235,6 +264,8 @@ export class FlowImportExportService {
                             'bottom-right'
                         );
                     }
+                    // The server created and left out these secrets even when the editor discarded the nodes.
+                    this.warnAboutSecrets(response);
                 },
                 error: (err: HttpErrorResponse) =>
                     this.toastService.error(

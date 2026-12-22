@@ -1,5 +1,14 @@
+from __future__ import annotations
+
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tables.services.secrets.declaration_binder import (
+        NoSecretBinding,
+        SecretDeclarationBinder,
+    )
 
 
 @dataclass
@@ -15,11 +24,24 @@ class EntityMapping:
 
 
 class IDMapper:
+    """Where each entity of an import file landed, plus what the import reports beside it.
+
+    Attributes:
+        skipped: The file's entries the import left out because their feature is
+            switched off (`preparation.leave_out_disabled_entities`), in file order.
+        secret_binder: Binds each saved code object to the secrets its `secret_names`
+            name and collects what it created and left unbound. Every caller that runs
+            strategies saving PythonCode must choose one: the import services set a
+            `SecretDeclarationBinder`; a version restore and a flow created from a version
+            set `NoSecretBinding`, as they re-link the code's recorded secrets afterwards.
+            None means nobody chose, and `create_imported_python_code` refuses it rather
+            than silently dropping the file's bindings.
+    """
+
     def __init__(self):
         self._mappings: dict[str, dict[int, EntityMapping]] = defaultdict(dict)
-        # The file's entries an import left out because their feature is switched off
-        # (`preparation.leave_out_disabled_entities`), in file order.
         self.skipped: list[dict] = []
+        self.secret_binder: SecretDeclarationBinder | NoSecretBinding | None = None
 
     def map(
         self,
@@ -103,6 +125,14 @@ class IDMapper:
             }
 
         return summary
+
+    def get_import_summary(self, registry) -> dict:
+        """Return `get_detailed_summary` plus the `secret_binder`'s `Secret` entry, when it has one.
+
+        The secrets an import created or bound are listed like every other entity type;
+        the names it left unbound (`secret_binder.missing_secrets()`) are not part of it.
+        """
+        return {**self.get_detailed_summary(registry), **self.secret_binder.summary_entry()}
 
     def _serialize_entity(self, strategy, entity_id):
         instance = strategy.get_instance(entity_id)

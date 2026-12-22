@@ -48,7 +48,12 @@ export interface PythonCodeToolReviewItem {
     python_code: ReviewPythonCode;
     variables: unknown[];
     use_storage: boolean;
+    /** The org secrets the tool's code reads, by name, sorted. */
+    secret_names?: string[];
 }
+
+/** A flow node's fields that hold Python code which can read org secrets. */
+export type FlowNodeCodeField = 'python_code' | 'pre_python_code' | 'post_python_code';
 
 export interface McpToolReviewItem {
     kind: 'mcp_tool';
@@ -67,6 +72,12 @@ export interface FlowNodeReviewItem {
     pre_python_code?: ReviewPythonCode;
     post_python_code?: ReviewPythonCode;
     expressions?: ReviewExpression[];
+    /**
+     * The org secrets the node's code reads, by name, sorted, per code field the node carries: `python_code` for a
+     * Python or Webhook Trigger node, `pre_python_code` and `post_python_code` for a Classification Decision Table.
+     * Empty for a node with expressions only.
+     */
+    secret_names?: Partial<Record<FlowNodeCodeField, string[]>>;
 }
 
 /**
@@ -103,20 +114,54 @@ export type ReviewItem =
     | ModelConfigReviewItem
     | OpenAIRealtimeConfigReviewItem;
 
+/**
+ * What an import by the caller would do right now with a secret name the file's code declares: bind the live secret,
+ * create a placeholder for it, or leave it unbound for one of the reasons the import reports.
+ */
+export type SecretOutcome = 'bound' | 'created' | 'not_found' | 'in_recycle_bin' | 'invalid_name' | 'not_referenceable';
+
+/**
+ * Each secret name the file's code declares, with its {@link SecretOutcome}; a string, as a newer server may send an
+ * outcome this frontend does not know yet.
+ */
+export type SecretOutcomes = Record<string, string>;
+
 export interface InspectResult {
     review_items: ReviewItem[];
+    /**
+     * Every secret name the file's code declares, with what the import would do with it; `null` when the caller may
+     * not learn which secrets exist (no Read or no Use on Secrets).
+     */
+    secret_outcomes?: SecretOutcomes | null;
+    /** Whether the import would create a placeholder for a declared name that has no secret. */
+    creates_missing_secrets?: boolean;
+}
+
+/** What the inspection told about the secrets the file's code declares, as the review dialog takes it. */
+export interface InspectedSecrets {
+    secretOutcomes: SecretOutcomes | null;
+    createsMissingSecrets: boolean;
+}
+
+/** An inspection without the secrets keys tells nothing: no outcomes, and no placeholders promised. */
+export function inspectedSecrets(inspection: InspectResult): InspectedSecrets {
+    return {
+        secretOutcomes: inspection.secret_outcomes ?? null,
+        createsMissingSecrets: inspection.creates_missing_secrets ?? false,
+    };
 }
 
 /** An import after its inspection: imported straight away, or waiting for the user to review the code it carries. */
 export type InspectedImport =
     | { kind: 'imported'; result: ImportResult | null }
-    | { kind: 'review'; reviewItems: ReviewItem[] };
+    | { kind: 'review'; reviewItems: ReviewItem[]; secrets: InspectedSecrets };
 
 export function hasReviewableItems(reviewItems: ReviewItem[]): boolean {
     return reviewItems.length > 0;
 }
 
-export interface ImportReviewDialogData {
+/** The review dialog's input: the file's preview, the code to review and what the inspection told about its secrets. */
+export interface ImportReviewDialogData extends InspectedSecrets {
     importResult: ImportResult;
     reviewItems?: ReviewItem[];
     allFlowNodes?: FlowNodesByFile;

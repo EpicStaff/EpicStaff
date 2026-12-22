@@ -2,10 +2,8 @@ import { ActionCode, ResourceCode } from '@shared/models';
 import { flowUrl } from '@shared/utils';
 
 import type { PermissionsService } from '../../../services/auth/permissions.service';
-import { RECYCLE_BIN_TABS } from '../../recycle-bin/constants/recycle-bin-tabs.constants';
 import { CanFunction, RecycleBinSourceKey } from '../../recycle-bin/models/recycle-bin.model';
-import { hasKindSwitch } from '../../recycle-bin/utils/recycle-bin-query.util';
-import { isRecycleBinTabVisible } from '../../recycle-bin/utils/visible-recycle-bin-tabs.util';
+import { recycleBinSearchUrl } from '../../recycle-bin/utils/recycle-bin-link.util';
 import { AuditUserAction } from '../models/audit-user-action.models';
 
 // The flow nodes as the backend records them, limited to those the flow page opens a panel for by `?nodeId=`: a start
@@ -293,18 +291,13 @@ export function userActionTargetUrl(event: AuditUserAction, access: PageAccess):
 // The target's recycle-bin tab, searched to its name and switched to its bin on a tab with two (Tools).
 function recycleBinUrl({ target_type, target_name }: AuditUserAction, access: PageAccess): string | null {
     const source = RECYCLE_BIN_SOURCE_BY_TYPE.get(target_type ?? '');
-    const tab = RECYCLE_BIN_TABS.find((candidate) => source !== undefined && candidate.sources.includes(source));
-    const can: CanFunction = (resource, action) => access.permissions.can(resource, action);
-    if (source === undefined || tab === undefined || !isRecycleBinTabVisible(tab, can, access.isRealtimeEnabled)) {
+    if (source === undefined) {
         return null;
     }
+    const can: CanFunction = (resource, action) => access.permissions.can(resource, action);
     // The bin searches a stored file or folder by its own name, not its path; a folder's path ends with `/`.
     const searchText = source === 'storage' ? target_name?.split('/').filter(Boolean).at(-1) : target_name;
-    const query = [
-        searchText ? `search=${encodeURIComponent(searchText)}` : null,
-        hasKindSwitch(tab) ? `kind=${source}` : null,
-    ].filter((part) => part !== null);
-    return `/recycle-bin/${tab.key}${query.length > 0 ? `?${query.join('&')}` : ''}`;
+    return recycleBinSearchUrl(source, searchText ?? null, can, access.isRealtimeEnabled);
 }
 
 // a record names no grandparent, so a parent that is itself a node or a session gets no link

@@ -88,6 +88,18 @@ needs `secrets:USE` for the importing user, and a plugin credential may not set 
 of `connection`; a denial is a `400` that rolls the import back. Configs the import reuses are
 never written and are not checked.
 
+**Secrets declared by code.** Python code entries carry `secret_names`, the names of the secrets
+the code may read. A file with any name needs `secrets:USE` for the importing user
+(`403 code_with_secrets_requires_secrets_use_permission`, nothing written). Each name is bound to
+the importing organization's live secret of that name; a name with none creates a placeholder
+secret when the user has `secrets:CREATE`, and is otherwise reported in `missing_secrets`. The
+result's `Secret` entry, shaped like the other entity types, lists the placeholders created and
+the existing secrets bound; it is absent when there are none, while `missing_secrets` is always
+present. The import review answers, per name the import would bind, what it would do with it
+(`secret_outcomes`; a custom tool the import would reuse binds nothing, so its names are left
+out) and whether it would create placeholders (`creates_missing_secrets`). The
+rules are in [docs/secrets/secret_usage.md](../secrets/secret_usage.md), "Import and export".
+
 **Model catalog.** An LLM or embedding config's `parameters` and `connection` are fitted to its
 model before they are compared or stored (`BaseCatalogConfigStrategy`): settings the model does
 not take and connection fields its provider does not declare are dropped, values are kept as they

@@ -9,8 +9,9 @@ import { catchError } from 'rxjs/operators';
  *  would bring in trigger nodes (Webhook, Telegram, Schedule) for a user without Flows:Use; nothing is created. */
 export const FLOW_WITH_TRIGGER_NODES_REQUIRES_USE_PERMISSION = 'flow_with_trigger_nodes_requires_use_permission';
 
-/** The 403 the backend sends when a copy, version restore or new flow from a version would bring in Python code
- *  that reads secrets for a user without Secrets:Use; nothing is created. The trigger node refusal wins when both apply. */
+/** The 403 the backend sends when a copy, import, partial import, version restore or new flow from a version would
+ *  bring in Python code that reads secrets for a user without Secrets:Use; nothing is created. The trigger node
+ *  refusal wins when both apply. */
 export const CODE_WITH_SECRETS_REQUIRES_SECRETS_USE_PERMISSION = 'code_with_secrets_requires_secrets_use_permission';
 
 export const USE_PERMISSION_REQUIRED_TITLE = 'Use permission required';

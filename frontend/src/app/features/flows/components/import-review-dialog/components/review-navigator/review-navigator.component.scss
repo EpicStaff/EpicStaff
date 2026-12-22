@@ -211,6 +211,20 @@
     }
 }
 
+// Laid out like the header above it; the label and the value are drawn like a config's fields.
+.code-secret-names {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 0 12px;
+    flex-shrink: 0;
+
+    .mcp-field-value {
+        line-height: var(--text-body-medium-line-height);
+        word-break: break-word;
+    }
+}
+
 .code-editor-instance {
     flex: 1;
     min-height: 0;

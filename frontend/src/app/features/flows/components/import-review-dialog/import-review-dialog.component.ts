@@ -25,6 +25,12 @@ import { ImportSummaryTabsComponent } from './components/import-summary-tabs/imp
 import { ReviewNavigatorComponent } from './components/review-navigator/review-navigator.component';
 import { ReviewSessionStore } from './review-session.store';
 import { getEntityTypeResult, getTotalItemsCount, getVisibleEntityTypes } from './utils/entity-result.util';
+import {
+    reviewedSecretNames,
+    secretsGeneralNote,
+    secretsPlaceholderWarning,
+    withSecretsEntry,
+} from './utils/review-secrets.util';
 
 @Component({
     selector: 'app-import-review-dialog',
@@ -54,6 +60,10 @@ export class ImportReviewDialogComponent {
     public readonly totalItemsCount: number;
     public readonly isSingleGroup: boolean;
     public readonly nodeTypeLabels = FLOW_NODE_TYPE_LABELS;
+    /** Without the outcomes of the names the reviewed code declares: what the import does about a missing secret. */
+    public readonly secretsGeneralNote: string | null;
+    /** The secrets the import will create with a placeholder value; null when it creates none. */
+    public readonly secretsPlaceholderWarning: string | null;
 
     public readonly highlightedGroup = signal<string | null>(null);
     private highlightTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -64,11 +74,15 @@ export class ImportReviewDialogComponent {
         public dialogRef: DialogRef<ImportReviewDialogCloseResult>,
         @Inject(DIALOG_DATA) public data: ImportReviewDialogData
     ) {
-        this.importResult = data.importResult;
+        const reviewItems = data.reviewItems ?? [];
+        // The preview is read from the file's entities; the secrets come from the inspection of its code.
+        this.importResult = withSecretsEntry(data.importResult, reviewedSecretNames(reviewItems, data.secretOutcomes));
         this.visibleEntityTypes = getVisibleEntityTypes(this.importResult);
         this.totalItemsCount = getTotalItemsCount(this.importResult);
         this.isSingleGroup = this.visibleEntityTypes.length <= 1;
-        this.store.init(data.reviewItems ?? [], data.allFlowNodes ?? {});
+        this.secretsGeneralNote = secretsGeneralNote(reviewItems, data.secretOutcomes, data.createsMissingSecrets);
+        this.secretsPlaceholderWarning = secretsPlaceholderWarning(data.secretOutcomes);
+        this.store.init(reviewItems, data.allFlowNodes ?? {}, data.secretOutcomes);
     }
 
     public getEntityTypeResult(entityType: string): EntityTypeResult {

@@ -1,7 +1,7 @@
 from django.db import IntegrityError, transaction
 from drf_spectacular.utils import extend_schema
 from rbac.access.effective import EffectivePermissions
-from rbac.access.resolver import PermissionResolver
+from rbac.access.resolver import PermissionResolver, resolve_request_permissions
 from rbac.authorship import resolve_author
 from rbac.models import ApiKey
 from rest_framework import serializers, status
@@ -260,7 +260,13 @@ class ToolUsageActionsMixin:
 
 
 class InspectActionMixin:
-    """Adds a ``inspect_import`` action to an import-capable ViewSet."""
+    """Adds a ``inspect_import`` action to an import-capable ViewSet.
+
+    The review is the caller's: besides `review_items` it tells what an import by the
+    caller into the active org would do with the secret names the file's code declares
+    (see `ViewSetImportExportService.inspect_entity`). It needs no permission beyond the
+    action's own, and never refuses for a missing secrets right; the import does.
+    """
 
     @action(detail=False, methods=["post"], url_path="import/inspect")
     @reads_only
@@ -268,7 +274,10 @@ class InspectActionMixin:
         serializer = InspectImportRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         result = self.import_export_service.inspect_entity(
-            serializer.validated_data["file"], org_id=self.get_active_org_id()
+            serializer.validated_data["file"],
+            org_id=self.get_active_org_id(),
+            user=request.user,
+            effective_permissions=resolve_request_permissions(request),
         )
         return Response(result, status=status.HTTP_200_OK)
 

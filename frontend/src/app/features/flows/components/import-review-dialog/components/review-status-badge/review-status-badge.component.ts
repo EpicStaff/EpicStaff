@@ -11,11 +11,12 @@ import { AppSvgIconComponent } from '@shared/components';
 })
 export class ReviewStatusBadgeComponent {
     public readonly reviewed = input.required<boolean>();
+    public readonly reviewedLabel = input<string>('Reviewed');
     public readonly notReviewedLabel = input<string>('Needs review');
     public readonly clickable = input<boolean>(false);
     public readonly toggled = output<void>();
 
-    protected readonly label = computed(() => (this.reviewed() ? 'Reviewed' : this.notReviewedLabel()));
+    protected readonly label = computed(() => (this.reviewed() ? this.reviewedLabel() : this.notReviewedLabel()));
 
     public onToggle(event: Event): void {
         event.stopPropagation();

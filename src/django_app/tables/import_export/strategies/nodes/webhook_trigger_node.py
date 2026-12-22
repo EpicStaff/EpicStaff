@@ -2,13 +2,13 @@ from rbac.authorship import resolve_author
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
-from tables.import_export.serializers.python_tools import PythonCodeImportSerializer
 from tables.import_export.serializers.webhook_trigger_node import (
     WebhookTriggerNodeImportSerializer,
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
-from tables.import_export.utils import python_code_venv_ids, remap_python_code_venv
+from tables.import_export.utils import create_imported_python_code, python_code_venv_ids
 from tables.models import WebhookTrigger, WebhookTriggerNode
+from tables.services.secrets.declaration_binder import SecretBindingOwner
 
 
 class WebhookTriggerNodeStrategy(EntityImportExportStrategy):
@@ -47,11 +47,15 @@ class WebhookTriggerNodeStrategy(EntityImportExportStrategy):
         new_trigger_id = id_mapper.get_or_none(EntityType.WEBHOOK_TRIGGER, old_trigger_id)
         webhook_trigger = WebhookTrigger.objects.filter(id=new_trigger_id).first()
 
-        python_code_serializer = PythonCodeImportSerializer(
-            data=remap_python_code_venv(python_code_data, id_mapper)
+        python_code = create_imported_python_code(
+            python_code_data,
+            id_mapper,
+            owner=SecretBindingOwner(
+                entity_type=self.entity_type.value,
+                name=data.get("node_name"),
+                field="python_code",
+            ),
         )
-        python_code_serializer.is_valid(raise_exception=True)
-        python_code = python_code_serializer.save()
 
         serializer = self.serializer_class(
             data={

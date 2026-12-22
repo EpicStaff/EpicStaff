@@ -14,14 +14,14 @@ from tables.import_export.serializers.classification_decision_table_node import 
     ClassificationConditionGroupImportSerializer,
     ClassificationDecisionTableNodeImportSerializer,
 )
-from tables.import_export.serializers.python_tools import PythonCodeImportSerializer
 from tables.import_export.strategies.base import EntityImportExportStrategy
-from tables.import_export.utils import python_code_venv_ids, remap_python_code_venv
+from tables.import_export.utils import create_imported_python_code, python_code_venv_ids
 from tables.models import ClassificationDecisionTableNode, PythonCode
 from tables.models.graph_models import (
     ClassificationConditionGroupSection,
     ClassificationDecisionTablePrompt,
 )
+from tables.services.secrets.declaration_binder import SecretBindingOwner
 from tables.validators.decision_questions_validator import (
     validate_decision_questions,
     validate_input_map,
@@ -115,8 +115,8 @@ class ClassificationDecisionTableNodeStrategy(EntityImportExportStrategy):
         # ever gets code created here from the file's code body.
         data.pop("pre_python_code_id", None)
         data.pop("post_python_code_id", None)
-        pre_python_code = self._create_python_code(data.pop("pre_python_code", None), id_mapper)
-        post_python_code = self._create_python_code(data.pop("post_python_code", None), id_mapper)
+        pre_python_code = self._create_python_code(data, "pre_python_code", id_mapper)
+        post_python_code = self._create_python_code(data, "post_python_code", id_mapper)
 
         old_llm_config_id = data.pop("default_llm_config", None)
         data["default_llm_config"] = id_mapper.get_or_none(EntityType.LLM_CONFIG, old_llm_config_id)
@@ -209,13 +209,15 @@ class ClassificationDecisionTableNodeStrategy(EntityImportExportStrategy):
         except serializers.ValidationError as error:
             raise serializers.ValidationError({field: error.detail}) from error
 
-    def _create_python_code(
-        self, python_code_data: dict | None, id_mapper: IDMapper
-    ) -> PythonCode | None:
+    def _create_python_code(self, data: dict, field: str, id_mapper: IDMapper) -> PythonCode | None:
+        """Pop the node's code object `field` from `data` and save it, bound to its secrets."""
+        python_code_data = data.pop(field, None)
         if not python_code_data:
             return None
-        python_code_serializer = PythonCodeImportSerializer(
-            data=remap_python_code_venv(python_code_data, id_mapper)
+        return create_imported_python_code(
+            python_code_data,
+            id_mapper,
+            owner=SecretBindingOwner(
+                entity_type=self.entity_type.value, name=data.get("node_name"), field=field
+            ),
         )
-        python_code_serializer.is_valid(raise_exception=True)
-        return python_code_serializer.save()
