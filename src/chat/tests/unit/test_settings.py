@@ -70,7 +70,13 @@ LIFECYCLE_ENV = {
     "CHAT_CLOSE_AFTER_MAX": "30d",
 }
 
-ALL_ENV = {**REQUIRED, **DURATION_AND_RATE_ENV, **BUDGET_ENV, **LIFECYCLE_ENV}
+# The src/env.yaml defaults outside dev; pushes to a desk's bot.
+DELIVERY_ENV = {"CHAT_DELIVERY_ALLOW_PRIVATE_URLS": "false"}
+
+# The key the desks' bot keys are encrypted with.
+ENCRYPTION_ENV = {"CHAT_ENCRYPTION_KEY": "e" * 32}
+
+ALL_ENV = {**REQUIRED, **DURATION_AND_RATE_ENV, **BUDGET_ENV, **LIFECYCLE_ENV, **DELIVERY_ENV, **ENCRYPTION_ENV}
 
 
 @pytest.fixture
@@ -160,7 +166,7 @@ def test_every_setting_is_required_with_no_code_default(environ, name):
         load_settings(Env())
 
 
-@pytest.mark.parametrize("name", ["DJANGO_API_KEY", "CHAT_DB_PASSWORD", "CHAT_INTERNAL_API_KEY"])
+@pytest.mark.parametrize("name", ["DJANGO_API_KEY", "CHAT_DB_PASSWORD", "CHAT_INTERNAL_API_KEY", "CHAT_ENCRYPTION_KEY"])
 @pytest.mark.parametrize("value", ["", "   ", "none", "NONE"])
 def test_secrets_refuse_empty_or_none(load, name, value):
     with pytest.raises(EnvironmentBlankError, match=name):
@@ -375,3 +381,14 @@ def test_the_widget_integrity_is_space_separated_sri_hashes_or_nothing(load, val
 def test_startup_refuses_a_widget_integrity_that_is_not_sri_hashes(load, value):
     with pytest.raises(ValidationError, match="CHAT_WIDGET_INTEGRITY"):
         load(CHAT_WIDGET_INTEGRITY=value)
+
+
+def test_an_encryption_key_shorter_than_12_characters_is_refused(load):
+    with pytest.raises(ValidationError, match="CHAT_ENCRYPTION_KEY"):
+        load(CHAT_ENCRYPTION_KEY="k" * 11)
+    assert load(CHAT_ENCRYPTION_KEY="k" * 12).CHAT_ENCRYPTION_KEY == "k" * 12
+
+
+def test_private_delivery_urls_stay_refused_unless_the_flag_is_true(load):
+    assert load().CHAT_DELIVERY_ALLOW_PRIVATE_URLS is False
+    assert load(CHAT_DELIVERY_ALLOW_PRIVATE_URLS="true").CHAT_DELIVERY_ALLOW_PRIVATE_URLS is True

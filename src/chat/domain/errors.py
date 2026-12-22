@@ -7,6 +7,7 @@ __all__ = [
     "BudgetAboveCapError",
     "CallbackRejectedError",
     "ChatError",
+    "ClaimTimedOutError",
     "ClaimedByOtherError",
     "ContractFailedError",
     "ConversationClosedError",
@@ -17,7 +18,9 @@ __all__ = [
     "FlowStartError",
     "FlowUnavailableError",
     "ForbiddenError",
+    "InvalidBotKeyError",
     "InvalidCursorError",
+    "InvalidFieldError",
     "InvalidIdentityError",
     "InvalidInternalKeyError",
     "InvalidSearchError",
@@ -31,7 +34,9 @@ __all__ = [
     "RateLimitedError",
     "RunInProgressError",
     "RunNotFoundError",
+    "SenderNotAllowedError",
     "SessionMismatchError",
+    "UndecryptableError",
     "UnknownFlowError",
     "UnknownRunError",
     "UpstreamUnavailableError",
@@ -87,8 +92,28 @@ class InvalidInternalKeyError(ChatError):
     )
 
 
+class InvalidBotKeyError(ChatError):
+    """Every refusal of a bot's key, whatever the cause: no key, a wrong one, another desk's,
+    an unknown desk or a desk without a key. Always raised without a message, so every case
+    answers the same bytes and a caller learns nothing about which desks exist."""
+
+    code, status_code, default_message = (
+        "invalid_bot_key",
+        401,
+        "Missing or wrong bot key for this desk.",
+    )
+
+
 class ForbiddenError(ChatError):
     code, status_code, default_message = "forbidden", 403, "Missing permission."
+
+
+class SenderNotAllowedError(ChatError):
+    code, status_code, default_message = (
+        "sender_not_allowed",
+        403,
+        "This address may not call the desk's bot API.",
+    )
 
 
 class FlowForbiddenError(ChatError):
@@ -243,6 +268,17 @@ class DeskNameUnusableAsBotNameError(ChatError):
         )
 
 
+class InvalidFieldError(ChatError):
+    """A request field the service refuses for a reason the schema cannot see (it needs the
+    stored row, a lookup or the deployment's settings)."""
+
+    # `validation_error` on the field, so the desk dialog shows it under that field.
+    code, status_code = "validation_error", 400
+
+    def __init__(self, field: str, message: str):
+        super().__init__(message, field=field)
+
+
 class NullFieldsError(ChatError):
     """Fields a binding update set to null, which none of them may be."""
 
@@ -311,3 +347,12 @@ class RunNotFoundError(Exception):
 
 class NotMemberError(Exception):
     """Django refused the org header for this user."""
+
+
+class UndecryptableError(Exception):
+    """A stored value was encrypted with a key the service no longer holds, or is corrupt."""
+
+
+class ClaimTimedOutError(Exception):
+    """A delivery claim ran out of its time limit, waiting for its turn or claiming, and was
+    cancelled: its transaction is rolled back, so it leased nothing."""

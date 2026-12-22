@@ -2,13 +2,14 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from common.humanize import Rate
 from common.logging import error_summary
 from common.utils import client_network, new_id, utc_today, utcnow
 from domain.enums import (
+    Channel,
     CloseReason,
     IdentityMode,
     Mode,
@@ -24,6 +25,7 @@ from domain.errors import (
     FlowNotFoundError,
     FlowStartError,
     FlowUnavailableError,
+    InvalidBotKeyError,
     InvalidTokenError,
     MessageTooLongError,
     NotATestConversationError,
@@ -48,7 +50,7 @@ from application.ports import (
     AbstractRateLimiter,
     AbstractUnitOfWork,
 )
-from application.results import ApplyOutcome, EndResult, SubmitResult
+from application.results import ApplyOutcome, ApplyResult, EndResult, SubmitResult
 from application.tokens import (
     identity_subject,
     issue_visitor_token,
@@ -58,6 +60,7 @@ from application.tokens import (
 
 __all__ = [
     "ApplyOutcome",
+    "ApplyResult",
     "ConversationOrchestrator",
     "PublicLimits",
     "RunConfig",
@@ -184,20 +187,50 @@ def gate_active(binding: Binding, is_test: bool) -> None:
         raise BindingInactiveError()
 
 
+def gate_desk(binding: Binding, is_test: bool = False) -> None:
+    """Inactive → 410 (test conversations excepted), broken → 503: whether the desk takes messages."""
+    gate_active(binding, is_test)
+    if binding.broken_reason:
+        raise BindingBrokenError()  # the stored reason is for operators, not visitors
+
+
 def gate(binding: Binding, origin: str | None, is_test: bool) -> None:
     """Lifecycle step 2: inactive → 410, broken → 503, origin not allowed → 403.
 
     Test conversations skip the active and origin checks, so a flow can be tried before it goes live.
     """
-    gate_active(binding, is_test)
-    if binding.broken_reason:
-        raise BindingBrokenError()  # the stored reason is for operators, not visitors
+    gate_desk(binding, is_test)
     if is_test:
         return
     allowed = {_normalize_origin(item) for item in binding.allowed_origins}
     normalized = _normalize_origin(origin)
     if not normalized or normalized not in allowed:
         raise OriginNotAllowedError()
+
+
+def _message_content(binding: Binding, content: str, action: dict | None) -> str:
+    """The content to store: blank becomes "" on an action reply.
+
+    Raises:
+        MessageTooLongError: Blank without an action, or longer than the desk allows.
+    """
+    if not content.strip():
+        if action is None:
+            raise MessageTooLongError()
+        content = ""
+    if len(content) > binding.max_message_length:
+        raise MessageTooLongError()
+    return content
+
+
+@dataclass(frozen=True)
+class _Inbound:
+    """An end user's message, checked and not yet stored."""
+
+    content: str
+    action: dict | None
+    # Replaces the conversation's stored value once the message is stored; None keeps it.
+    chat_extra_data: dict | None
 
 
 def _total_tokens(session_id: int, token_usage: dict | None) -> int:
@@ -310,7 +343,7 @@ class ConversationOrchestrator:
         # Always locked: a lock waiting on a close re-checks `closed_at IS NULL` once the close
         # commits, so a device racing an end gets a new conversation, not the closed one.
         conversation = await uow.conversations.get_open_by_subject(
-            binding.id, subject, for_update=True
+            binding.id, subject, channel=Channel.WIDGET, for_update=True
         )
         if conversation is None:
             conversation = await self._add_conversation(
@@ -387,6 +420,7 @@ class ConversationOrchestrator:
         is_test: bool,
         is_signed: bool = False,
         chat_extra_data: dict | None = None,
+        channel: Channel = Channel.WIDGET,
     ) -> Conversation:
         """Insert a new conversation, numbered in this transaction: a rollback gives the number back.
 
@@ -414,6 +448,7 @@ class ConversationOrchestrator:
             last_message_preview="",
             handoff_reason="",
             created_at=utcnow(),
+            channel=channel,
             chat_extra_data=chat_extra_data,
             is_signed=is_signed,
         )
@@ -572,6 +607,7 @@ class ConversationOrchestrator:
             callback or the reconciler settles it.
 
         Raises:
+            RunInProgressError: A run is in flight; nothing is stored.
             ConversationClosedError: Closed before the message was stored, which then stores
                 nothing; or closed while its run was starting, which keeps the message and
                 stops the run.
@@ -584,68 +620,268 @@ class ConversationOrchestrator:
             gate(binding, origin, conversation.is_test)
             # Before the content checks and the rate limits: a closed conversation counts nothing.
             conversation.ensure_open()
-            if not content.strip():
-                if action is None:
-                    raise MessageTooLongError()
-                content = ""
-            if len(content) > binding.max_message_length:
-                raise MessageTooLongError()
+            inbound = _Inbound(_message_content(binding, content, action), action, chat_extra_data)
             await self._rate_limit(conversation, binding, client_ip)
             if conversation.mode != Mode.BOT:
-                return await self._forward_to_operator(
-                    uow, conversation, content, action, chat_extra_data
-                )
+                return await self._forward_to_operator(uow, conversation, inbound)
             if not await uow.conversations.claim_run_slot(conversation.id):
                 raise RunInProgressError()
             last_message_at = conversation.last_message_at
             await uow.commit()
+        return await self._run_claimed_slot(conversation_id, binding, last_message_at, inbound)
 
+    async def submit_from_bot(
+        self,
+        binding_id: UUID,
+        chat_user_id: str,
+        content: str,
+        *,
+        action: dict | None = None,
+        chat_extra_data: dict | None = None,
+    ) -> tuple[UUID, SubmitResult]:
+        """A message from the desk's own bot, for its user `chat_user_id`.
+
+        The caller has admitted the bot (`BotGate`). The user's open bot conversation on the
+        desk takes the message; without one a signed bot conversation is opened for them. Unlike
+        the widget, the message is stored as soon as it is taken, and a run in flight does not
+        refuse it: it waits (`queued_since`), and once the run's result is applied one more run
+        answers the newest message, with the others in its history (`start_queued_run`). Only
+        the conversation's own rate limit applies: every user of the bot calls from its address.
+
+        Returns:
+            The conversation id, and the stored message id with one of processing / queued /
+            forwarded_to_operator / budget_exhausted / stopped.
+
+        Raises:
+            InvalidBotKeyError: The desk was deleted since the bot was admitted.
+            BindingInactiveError, BindingBrokenError: The desk was paused or broke since then.
+            MessageTooLongError: Blank without an action, or longer than the desk allows.
+            RateLimitedError: Over the desk's messages per minute for this conversation.
+            FlowUnavailableError, BindingBrokenError: The run could not be started; the message
+                stays stored.
+        """
+        async with self._uow() as uow:
+            try:
+                binding, conversation, content = await self._bot_conversation(
+                    uow, binding_id, chat_user_id, content, action
+                )
+            except IntegrityError:
+                # Two first messages of one user raced to open their conversation; join the
+                # winner's. Its insert committed before this one failed, so the lookup finds it.
+                await uow.rollback()
+                binding, conversation, content = await self._bot_conversation(
+                    uow, binding_id, chat_user_id, content, action
+                )
+            inbound = _Inbound(content, action, chat_extra_data)
+            await self._rate_limit(conversation, binding, client_ip=None)
+            if conversation.mode != Mode.BOT:
+                return conversation.id, await self._forward_to_operator(uow, conversation, inbound)
+            emitter = Emitter(uow, self._fanout)
+            message = await self._store_user_message(uow, emitter, conversation, inbound)
+            if conversation.run_state != RunState.IDLE:
+                if conversation.queued_since is None:
+                    conversation.queued_since = message.created_at
+                await self._save(uow, emitter, conversation)
+                return conversation.id, SubmitResult(message.id, SubmitState.QUEUED)
+            await emitter.conversation_updated(conversation)
+            # Saved before the claim: the save writes every column, the run state included.
+            await uow.conversations.update(conversation)
+            # Idle under this transaction's row lock, so the claim cannot miss.
+            await uow.conversations.claim_run_slot(conversation.id)
+            last_message_at = conversation.last_message_at
+            await uow.commit()
+            await emitter.flush()
+        result = await self._run_claimed_slot(conversation.id, binding, last_message_at, None)
+        # The run answers the newest message, which may have come in since; the bot gets its own.
+        return conversation.id, SubmitResult(message.id, result.state)
+
+    async def end_from_bot(self, binding_id: UUID, chat_user_id: str) -> UUID | None:
+        """The bot's user starts over: close their open bot conversation (reason `ended`).
+
+        In any mode, also one an operator holds; a run in flight is stopped, its late callback
+        only counts tokens. Idempotent. The user's next message opens a new conversation.
+
+        Returns:
+            The closed conversation's id; None when the user had no open one.
+
+        Raises:
+            InvalidBotKeyError, BindingInactiveError, BindingBrokenError: As `submit_from_bot`.
+        """
+        async with self._uow() as uow:
+            binding = await self._bot_desk(uow, binding_id)
+            conversation = await uow.conversations.get_open_by_subject(
+                binding.id, chat_user_id, channel=Channel.BOT, for_update=True
+            )
+            if conversation is None:
+                return None
+            emitter = Emitter(uow, self._fanout)
+            _, session_to_stop = await close_conversation(
+                uow, emitter, conversation, CloseReason.ENDED, utcnow()
+            )
+            await uow.conversations.update(conversation)
+            await uow.commit()
+            await emitter.flush()
+        await stop_session(self._flows, session_to_stop)
+        return conversation.id
+
+    @staticmethod
+    async def _bot_desk(uow: AbstractUnitOfWork, binding_id: UUID) -> Binding:
+        """The desk, share-locked as `create` locks it, if it still takes the bot's messages."""
+        binding = await uow.bindings.get(binding_id, for_share=True)
+        if binding is None:
+            raise InvalidBotKeyError()
+        gate_desk(binding)
+        return binding
+
+    async def _bot_conversation(
+        self,
+        uow: AbstractUnitOfWork,
+        binding_id: UUID,
+        chat_user_id: str,
+        content: str,
+        action: dict | None,
+    ) -> tuple[Binding, Conversation, str]:
+        """The desk, the user's open bot conversation (locked; opened when they have none) and
+        the content to store. The checks come before the conversation, so a refused message
+        opens none.
+
+        Raises:
+            IntegrityError: Another message of the user opened the conversation first.
+        """
+        binding = await self._bot_desk(uow, binding_id)
+        content = _message_content(binding, content, action)
+        # Locked: a lock waiting on a close re-checks `closed_at IS NULL` once the close commits,
+        # so a message racing an end opens a new conversation, not the closed one.
+        conversation = await uow.conversations.get_open_by_subject(
+            binding.id, chat_user_id, channel=Channel.BOT, for_update=True
+        )
+        if conversation is None:
+            # Signed: the bot vouches for its user's id, so the flow gets it as `chat_user_id`.
+            conversation = await self._add_conversation(
+                uow, binding, chat_user_id, is_test=False, is_signed=True, channel=Channel.BOT
+            )
+        return binding, conversation, content
+
+    async def start_queued_run(self, conversation_id: UUID) -> bool:
+        """Start the run that answers a bot conversation's queued messages, if it still waits.
+
+        Called after the callback that applied a run's result is answered (`apply_run_result`
+        names the queue), and by the reconciler for a queue whose run never started (a lost
+        callback, a crash, a start that failed). The run answers the newest user message; the queued
+        ones before it are in its `chat_history`. A conversation that no longer waits (closed,
+        handed to a person, no queue, a run in flight) is left alone. On a paused or broken desk
+        the queue is dropped instead: the messages stay, and the user's next message runs with
+        them in its history.
+
+        Returns:
+            Whether a run was started (`processing`). A start Django refused posts its notice;
+            a queue the budget answered, or one handed off or stopped while the run started,
+            started none. All are False.
+        """
+        async with self._uow() as uow:
+            conversation = await uow.conversations.get(conversation_id, for_update=True)
+            if (
+                conversation is None
+                or conversation.queued_since is None
+                or conversation.run_state != RunState.IDLE
+            ):
+                return False
+            binding = await uow.bindings.get(conversation.binding_id)
+            try:
+                gate_desk(binding)
+            except (BindingInactiveError, BindingBrokenError):
+                conversation.queued_since = None
+                await uow.conversations.update(conversation)
+                await uow.commit()
+                return False
+            # `queued_since` is set only while the conversation is open and with the bot (a
+            # close and a hand-off clear it), so the idle slot is the bot's to take.
+            await uow.conversations.claim_run_slot(conversation.id)
+            last_message_at = conversation.last_message_at
+            await uow.commit()
+        try:
+            result = await self._run_claimed_slot(conversation_id, binding, last_message_at, None)
+        except (BindingBrokenError, FlowUnavailableError, ConversationClosedError) as error:
+            # Settled already: a refused start posted its notice and freed the slot.
+            logger.warning(
+                "Queued run of conversation {} did not start: {}", conversation_id, error.code
+            )
+            return False
+        return result.state == SubmitState.PROCESSING
+
+    async def _run_claimed_slot(
+        self,
+        conversation_id: UUID,
+        binding: Binding,
+        last_message_at: datetime | None,
+        inbound: _Inbound | None,
+    ) -> SubmitResult:
+        """Start a run in the slot the caller claimed and committed, and confirm it.
+
+        The one run start every path shares: the widget's message, the bot's, and a bot queue's
+        follow-up. `inbound` is the message the run answers, stored here; None answers the
+        newest user message already stored (the bot channel stores its messages when it takes
+        them). Every message stored before the run counts as answered: the bot queue
+        (`queued_since`) ends here.
+
+        Args:
+            last_message_at: The conversation's as the claim left it: a slot freed since then
+                with no message posted was freed by a stop, not by the reconciler's release.
+
+        Returns:
+            As `submit`: the answered message's id and its state.
+
+        Raises:
+            ConversationClosedError: Closed since the claim, which then stores nothing; or
+                closed while the run was starting, which keeps the message and stops the run.
+            FlowUnavailableError: The reconciler released the slot since the claim (nothing is
+                stored), or Django could not start the run.
+            BindingBrokenError: The flow is gone.
+        """
         # The slot is ours from here, unless something took it between the transactions: every
         # exit below releases it, and so do a take over, a stop, a close and the reconciler.
         async with self._uow() as uow:
             conversation = await uow.conversations.get(conversation_id, for_update=True)
             # Closed meanwhile: the close freed the slot.
             conversation.ensure_open()
-            # Taken over or stopped (either, waiting on phase one's row lock, always lands here
-            # first) or released by the reconciler: the slot is no longer as phase one left it.
+            # Taken over or stopped (either, waiting on the claim's row lock, always lands here
+            # first) or released by the reconciler: the slot is no longer as the claim left it.
             # Starting the run anyway would leave its id on an idle row, and its result would be
             # applied to a conversation an operator holds.
-            if (
-                conversation.run_state != RunState.STARTING
-                or conversation.active_run_id is not None
-            ):
-                if conversation.mode != Mode.BOT:
-                    return await self._forward_to_operator(
-                        uow, conversation, content, action, chat_extra_data
-                    )
-                # The visitor's stop freed the slot and posted nothing; the reconciler's release
-                # posts its notice, and names the run it may still hear from.
-                if (
-                    conversation.run_state == RunState.IDLE
-                    and conversation.late_reply_run_id is None
-                    and conversation.last_message_at == last_message_at
-                ):
-                    return await self._store_without_run(
-                        uow, conversation, content, action, chat_extra_data, SubmitState.STOPPED
-                    )
+            slot_kept = (
+                conversation.run_state == RunState.STARTING and conversation.active_run_id is None
+            )
+            # The visitor's stop freed the slot and posted nothing; the reconciler's release
+            # posts its notice, and names the run it may still hear from.
+            stopped = (
+                conversation.run_state == RunState.IDLE
+                and conversation.late_reply_run_id is None
+                and conversation.last_message_at == last_message_at
+            )
+            if not slot_kept and conversation.mode == Mode.BOT and not stopped:
                 raise FlowUnavailableError()
-            # Handed off meanwhile with the slot left alone: the late reply of a run released
-            # as unconfirmed asked for a human. The message is for a person now, not a run.
-            if conversation.mode != Mode.BOT:
-                self._release(conversation)
-                return await self._forward_to_operator(
-                    uow, conversation, content, action, chat_extra_data
-                )
             emitter = Emitter(uow, self._fanout)
+            message = await self._message_to_answer(uow, emitter, conversation, inbound)
+            if conversation.mode != Mode.BOT or not slot_kept:
+                # Handed off meanwhile with the slot left alone: the late reply of a run
+                # released as unconfirmed asked for a human. The message is for a person now.
+                if slot_kept:
+                    self._release(conversation)
+                state = (
+                    SubmitState.FORWARDED_TO_OPERATOR
+                    if conversation.mode != Mode.BOT
+                    else SubmitState.STOPPED
+                )
+                await self._save(uow, emitter, conversation)
+                return SubmitResult(message.id, state)
             today = utc_today()
             conversation.roll_usage_day(today)
+            # Answered from here on, by this run or by the budget's reply.
+            conversation.queued_since = None
             reason = budgets.exhausted_reason(
                 binding, conversation, await uow.usage.daily_tokens(binding.id, today)
             )
             if reason:
-                message = await self._store_user_message(
-                    uow, emitter, conversation, content, action, chat_extra_data
-                )
                 self._release(conversation)
                 handed_off = (
                     binding.on_budget_exhausted == OnBudgetExhausted.HANDOFF
@@ -657,14 +893,10 @@ class ConversationOrchestrator:
                     await store_message(
                         uow, emitter, conversation, Role.ASSISTANT, binding.budget_exhausted_message
                     )
-                await emitter.conversation_updated(conversation)
-                await uow.conversations.update(conversation)
-                await uow.commit()
-                await emitter.flush()
+                await self._save(uow, emitter, conversation)
                 return SubmitResult(message.id, SubmitState.BUDGET_EXHAUSTED)
-            history = await uow.messages.history(conversation.id, binding.history_window)
-            message = await self._store_user_message(
-                uow, emitter, conversation, content, action, chat_extra_data
+            history = await uow.messages.history(
+                conversation.id, binding.history_window, excluding=message.id
             )
             variables = run_variables(conversation, history, message)
             # The receipt is stored with the message, before Django is asked: a callback that beats
@@ -681,10 +913,7 @@ class ConversationOrchestrator:
             )
             conversation.active_run_id = run_id
             conversation.late_reply_run_id = None
-            await emitter.conversation_updated(conversation)
-            await uow.conversations.update(conversation)
-            await uow.commit()
-            await emitter.flush()
+            await self._save(uow, emitter, conversation)
 
         try:
             session_id = await self._flows.start_run(
@@ -765,61 +994,57 @@ class ConversationOrchestrator:
             return SubmitResult(message.id, SubmitState.STOPPED)
         return SubmitResult(message.id, SubmitState.PROCESSING)
 
-    async def _forward_to_operator(
+    async def _message_to_answer(
         self,
         uow: AbstractUnitOfWork,
+        emitter: Emitter,
         conversation: Conversation,
-        content: str,
-        action: dict | None,
-        chat_extra_data: dict | None,
-    ) -> SubmitResult:
-        """Store the visitor's message for the person who has the conversation, and commit."""
-        return await self._store_without_run(
-            uow, conversation, content, action, chat_extra_data, SubmitState.FORWARDED_TO_OPERATOR
-        )
+        inbound: _Inbound | None,
+    ) -> Message:
+        """Store `inbound`, or, without one, the newest user message already stored."""
+        if inbound is None:
+            return await uow.messages.latest_user_message(conversation.id)
+        return await self._store_user_message(uow, emitter, conversation, inbound)
 
-    async def _store_without_run(
-        self,
-        uow: AbstractUnitOfWork,
-        conversation: Conversation,
-        content: str,
-        action: dict | None,
-        chat_extra_data: dict | None,
-        state: SubmitState,
+    async def _forward_to_operator(
+        self, uow: AbstractUnitOfWork, conversation: Conversation, inbound: _Inbound
     ) -> SubmitResult:
-        """Store the visitor's message with no run started for it, and commit."""
+        """Store the end user's message for the person who has the conversation, and commit."""
         emitter = Emitter(uow, self._fanout)
-        message = await self._store_user_message(
-            uow, emitter, conversation, content, action, chat_extra_data
-        )
+        message = await self._store_user_message(uow, emitter, conversation, inbound)
+        await self._save(uow, emitter, conversation)
+        return SubmitResult(message.id, SubmitState.FORWARDED_TO_OPERATOR)
+
+    @staticmethod
+    async def _save(uow: AbstractUnitOfWork, emitter: Emitter, conversation: Conversation) -> None:
+        """Save the conversation, tell the inbox, commit and wake the streams."""
         await emitter.conversation_updated(conversation)
         await uow.conversations.update(conversation)
         await uow.commit()
         await emitter.flush()
-        return SubmitResult(message.id, state)
 
     @staticmethod
     async def _store_user_message(
-        uow: AbstractUnitOfWork,
-        emitter: Emitter,
-        conversation: Conversation,
-        content: str,
-        action: dict | None,
-        chat_extra_data: dict | None,
+        uow: AbstractUnitOfWork, emitter: Emitter, conversation: Conversation, inbound: _Inbound
     ) -> Message:
         # Replace, never merge: None keeps the stored value. The caller saves the conversation.
-        if chat_extra_data is not None:
-            conversation.chat_extra_data = _stored_extra_data(chat_extra_data)
-        return await store_message(uow, emitter, conversation, Role.USER, content, action=action)
+        if inbound.chat_extra_data is not None:
+            conversation.chat_extra_data = _stored_extra_data(inbound.chat_extra_data)
+        return await store_message(
+            uow, emitter, conversation, Role.USER, inbound.content, action=inbound.action
+        )
 
     async def _rate_limit(
-        self, conversation: Conversation, binding: Binding, client_ip: str
+        self, conversation: Conversation, binding: Binding, client_ip: str | None
     ) -> None:
+        """The conversation's messages per minute, and with `client_ip` the per-address limit too."""
         now = time.time()
-        for prefix, (limit, window) in (
-            (f"chat:rl:conv:{conversation.id}", Rate(binding.messages_per_minute, 60)),
-            (f"chat:rl:ip:{client_network(client_ip)}", self._config.ip_message_rate),
-        ):
+        buckets = [(f"chat:rl:conv:{conversation.id}", Rate(binding.messages_per_minute, 60))]
+        if client_ip is not None:
+            buckets.append(
+                (f"chat:rl:ip:{client_network(client_ip)}", self._config.ip_message_rate)
+            )
+        for prefix, (limit, window) in buckets:
             # Fixed windows: the bucket index in the key starts a fresh count each window.
             retry_after = await self._limiter.hit(f"{prefix}:{int(now // window)}", limit, window)
             if retry_after:
@@ -923,7 +1148,7 @@ class ConversationOrchestrator:
         token_usage: dict | None,
         *,
         final_usage: bool = True,
-    ) -> ApplyOutcome:
+    ) -> ApplyResult:
         """Lifecycle step 10, from the callback or the reconcile loop. Idempotent per run.
 
         The run's tokens always count against the budgets. Its result is applied when the run
@@ -931,6 +1156,12 @@ class ConversationOrchestrator:
         `late_reply_run_id` (released as an unconfirmed start, and the conversation has not
         moved on since): the reply then arrives late. Any other result is dropped, and so is
         every result on a closed conversation (closing frees the slot).
+
+        An applied result can leave a bot conversation with messages queued during the run
+        (a hand-off clears the queue). Their run is not started here: it would keep Django's
+        callback waiting on Django's own run-session call. The result names the conversation,
+        and the caller starts its run with `start_queued_run` once the result is committed;
+        the reconcile loop starts any queue a caller failed to.
 
         Args:
             final_usage: False when `token_usage` is a snapshot (the reconcile loop): the receipt
@@ -949,7 +1180,7 @@ class ConversationOrchestrator:
                     session_id,
                     status,
                 )
-                return ApplyOutcome.IGNORED
+                return ApplyResult(ApplyOutcome.IGNORED)
             # The conversation lock comes first, as on every path that writes a receipt.
             conversation = await uow.conversations.get(receipt.conversation_id, for_update=True)
             await self._bind_session(uow, receipt, session_id)
@@ -969,7 +1200,7 @@ class ConversationOrchestrator:
                     await uow.conversations.update(conversation)
                 await uow.commit()
                 await emitter.flush()
-                return ApplyOutcome.DUPLICATE
+                return ApplyResult(ApplyOutcome.DUPLICATE)
             binding = await uow.bindings.get(conversation.binding_id)
             conversation.count_tokens(tokens, today)
             await uow.usage.add_daily(binding.id, today, tokens)
@@ -997,7 +1228,7 @@ class ConversationOrchestrator:
                 await uow.conversations.update(conversation)
                 await uow.commit()
                 await emitter.flush()
-                return ApplyOutcome.IGNORED
+                return ApplyResult(ApplyOutcome.IGNORED)
             handoff_reason = None
             if status == "end":
                 parsed = parse_end_node_result(end_node_result)
@@ -1044,4 +1275,6 @@ class ConversationOrchestrator:
             await uow.conversations.update(conversation)
             await uow.commit()
             await emitter.flush()
-        return ApplyOutcome.APPLIED
+        # A hand-off has cleared the queue: those messages are a person's to answer.
+        queued = conversation.id if conversation.queued_since is not None else None
+        return ApplyResult(ApplyOutcome.APPLIED, queued_conversation_id=queued)

@@ -33,6 +33,13 @@ const desk = (id: string, name: string): ChatBinding => ({
     contract_errors: [],
     created_at: '',
     updated_at: '',
+    delivery_url: '',
+    messages_endpoint: `http://localhost/chat/server/v1/bindings/${id}/messages`,
+    bot_api_enabled: false,
+    bot_source_mode: 'any',
+    bot_allowed_source_cidrs: [],
+    delivery_failing_since: null,
+    delivery_last_error: '',
 });
 
 const DESKS = [desk('b-1', 'Support'), desk('b-2', 'Sales')];

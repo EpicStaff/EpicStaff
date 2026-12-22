@@ -20,9 +20,9 @@ TIMER_BATCH = 500
 class Reconciler:
     """Safety net behind the callback, and the clock of the desks' inactivity rules.
 
-    Releases unconfirmed starts, finishes stuck runs, stops runaway ones, prunes old rows, then
-    hands back visitors waiting past a desk's response time and closes idle Support
-    conversations.
+    Releases unconfirmed starts, finishes stuck runs, stops runaway ones, prunes old rows,
+    starts the run of a bot queue left without one, then hands back visitors waiting past a
+    desk's response time and closes idle Support conversations.
     """
 
     def __init__(
@@ -99,8 +99,27 @@ class Reconciler:
                     session_id,
                     error_summary(error),
                 )
+        await self._start_stuck_queues(now)
         await self._apply_inactivity_rules(now)
         return resolved
+
+    async def _start_stuck_queues(self, now: datetime) -> None:
+        # Read after the stuck runs are resolved: a result applied above leaves its queue to this
+        # read, which also finds the queues whose callback failed to start their run.
+        async with self._uow() as uow:
+            queued = await uow.conversations.idle_queues(now, self._timer_batch)
+        started = 0
+        for conversation_id in queued:
+            try:
+                started += await self._conversations.start_queued_run(conversation_id)
+            except Exception as error:  # one bad conversation must not stop the loop
+                logger.error(
+                    "Queued run of conversation {} failed: {}",
+                    conversation_id,
+                    error_summary(error),
+                )
+        if started:
+            logger.info("Started {} queued bot runs whose start was lost", started)
 
     async def _apply_inactivity_rules(self, now: datetime) -> None:
         # Hand-backs first, and close candidates read only afterwards: a hand-back posting a

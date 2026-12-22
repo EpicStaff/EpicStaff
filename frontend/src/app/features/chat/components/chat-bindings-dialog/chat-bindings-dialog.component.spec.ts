@@ -1,3 +1,4 @@
+import { Clipboard } from '@angular/cdk/clipboard';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -44,6 +45,13 @@ const binding = (overrides: Partial<ChatBinding>): ChatBinding => ({
     close_after_seconds: 86_400,
     token_budget_per_conversation: 200_000,
     daily_token_budget: 1_000_000,
+    delivery_url: '',
+    messages_endpoint: 'http://localhost/chat/server/v1/bindings/b-1/messages',
+    bot_api_enabled: false,
+    bot_source_mode: 'any',
+    bot_allowed_source_cidrs: [],
+    delivery_failing_since: null,
+    delivery_last_error: '',
     ...overrides,
 });
 
@@ -92,10 +100,14 @@ describe('ChatBindingsDialogComponent', () => {
         checkContract: vi.fn(),
         pauseBinding: vi.fn(),
         resumeBinding: vi.fn(),
+        createBotKey: vi.fn(),
+        deleteBotKey: vi.fn(),
     };
+    const clipboard = { copy: vi.fn<(text: string) => boolean>(() => true) };
     const permissions: { can: (resource: ResourceCode, action?: ActionCode) => boolean } = {
         can: (resource) => resource === ResourceCode.Chats,
     };
+    const everyChatsAction = permissions.can;
 
     const dialogData: ChatBindingsDialogData = { binding: null };
 
@@ -203,14 +215,21 @@ describe('ChatBindingsDialogComponent', () => {
                 { provide: FlowsApiService, useValue: { getGraphsLight: () => of([{ id: 5, name: 'Support flow' }]) } },
                 { provide: DialogRef, useValue: { close: vi.fn() } },
                 { provide: ConfirmationDialogService, useValue: { confirm: vi.fn(), confirmDelete: vi.fn() } },
-                { provide: ToastService, useValue: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } },
+                {
+                    provide: ToastService,
+                    useValue: { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() },
+                },
+                { provide: Clipboard, useValue: clipboard },
                 { provide: PermissionsService, useValue: permissions },
                 { provide: DIALOG_DATA, useValue: dialogData },
             ],
         });
     });
 
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        permissions.can = everyChatsAction;
+    });
 
     it('sends the origin rows as a list, trimmed and without the empty ones, and leaves unchanged ones out', () => {
         chatApi.updateBinding.mockReturnValue(of(binding({})));
@@ -668,6 +687,303 @@ describe('ChatBindingsDialogComponent', () => {
 
         expect(chatApi.createBinding).toHaveBeenCalledWith(
             expect.objectContaining({ token_budget_per_conversation: 50_000, daily_token_budget: 1_000_000 })
+        );
+    });
+
+    describe('the Bot API tab', () => {
+        const KEY = 'cbk_once-only-secret';
+
+        /** The open tab: its text (a copy field's value is text in it, masked or not) and the values its inputs hold. */
+        function shownInTab(): string {
+            const tab = (fixture.nativeElement as HTMLElement).querySelector('.bindings-dialog__tab:not([hidden])');
+            if (!tab) throw new Error('No open tab');
+            const values = Array.from(tab.querySelectorAll<HTMLInputElement>('input')).map((input) => input.value);
+            return [tab.textContent?.replace(/\s+/g, ' ') ?? '', ...values].join(' ');
+        }
+
+        function tabButton(label: string): HTMLButtonElement | undefined {
+            const host: HTMLElement = fixture.nativeElement;
+            return Array.from(
+                host.querySelectorAll<HTMLButtonElement>(
+                    '.bindings-dialog__tab:not([hidden]) button, .bindings-dialog__tab:not([hidden]) .segmented__option'
+                )
+            ).find((candidate) => candidate.textContent?.trim() === label);
+        }
+
+        function clickInTab(label: string): void {
+            const button = tabButton(label);
+            if (!button) throw new Error(`No ${label} button in the open tab`);
+            button.click();
+            fixture.detectChanges();
+        }
+
+        function senderRows(): HTMLInputElement[] {
+            const host: HTMLElement = fixture.nativeElement;
+            return Array.from(
+                host.querySelectorAll<HTMLInputElement>('.bindings-dialog__tab:not([hidden]) app-string-list input')
+            );
+        }
+
+        function openBotApi(edited: ChatBinding): ChatBindingsDialogComponent {
+            const component = open(edited);
+            showTab('Bot API');
+            return component;
+        }
+
+        /** The copy field of the new bot key, on the tab or on the view that replaces the form after a save. */
+        function botKeyField(): HTMLElement {
+            const field = Array.from(
+                (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('app-copy-field')
+            ).find((candidate) => candidate.textContent?.includes('Bot key (shown once)'));
+            if (!field) throw new Error('No bot key shown');
+            return field;
+        }
+
+        function botKeyCopyButton(): HTMLButtonElement {
+            return botKeyField().querySelector<HTMLButtonElement>('app-button button')!;
+        }
+
+        /** Clicks Copy on the shown bot key and returns what went to the clipboard. */
+        function copyBotKey(): string | undefined {
+            clipboard.copy.mockClear();
+            botKeyCopyButton().click();
+            fixture.detectChanges();
+            return clipboard.copy.mock.lastCall?.[0];
+        }
+
+        function revealBotKey(): void {
+            botKeyField().querySelector<HTMLButtonElement>('[aria-label="Show value"]')!.click();
+            fixture.detectChanges();
+        }
+
+        /** Clicks a key button with the focus on it, as a keyboard user does. */
+        function pressInTab(label: string): void {
+            const button = tabButton(label);
+            if (!button) throw new Error(`No ${label} button in the open tab`);
+            button.focus();
+            button.click();
+            fixture.detectChanges();
+        }
+
+        it("shows the desk's messages endpoint, and creates a key on request that it shows once, masked", () => {
+            chatApi.createBotKey.mockReturnValue(of({ bot_key: KEY }));
+            openBotApi(binding({}));
+            expect(shownInTab()).toContain('http://localhost/chat/server/v1/bindings/b-1/messages');
+
+            clickInTab('Create bot key');
+
+            expect(chatApi.createBotKey).toHaveBeenCalledWith('b-1');
+            // Masked on screen, yet Copy hands over the real key.
+            expect(shownInTab()).not.toContain(KEY);
+            expect(copyBotKey()).toBe(KEY);
+        });
+
+        it('rotates or turns off the key only after a confirm, turning off hiding a key still shown', () => {
+            const confirm = vi.mocked(TestBed.inject(ConfirmationDialogService).confirm);
+            chatApi.createBotKey.mockReturnValue(of({ bot_key: KEY }));
+            chatApi.deleteBotKey.mockReturnValue(of(undefined));
+            openBotApi(binding({ bot_api_enabled: true }));
+            expect(tabButton('Create bot key')).toBeUndefined();
+
+            confirm.mockReturnValue(of(false));
+            clickInTab('Rotate bot key');
+            clickInTab('Turn off bot API');
+            expect(confirm).toHaveBeenCalledTimes(2);
+            expect(chatApi.createBotKey).not.toHaveBeenCalled();
+            expect(chatApi.deleteBotKey).not.toHaveBeenCalled();
+
+            confirm.mockReturnValue(of(true));
+            clickInTab('Rotate bot key');
+            expect(chatApi.createBotKey).toHaveBeenCalledWith('b-1');
+            revealBotKey();
+            expect(shownInTab()).toContain(KEY);
+
+            // The key was unmasked above, so it would still read here if turning off left it on the tab.
+            clickInTab('Turn off bot API');
+            expect(chatApi.deleteBotKey).toHaveBeenCalledWith('b-1');
+            expect(shownInTab()).not.toContain(KEY);
+            expect(tabButton('Create bot key')).toBeDefined();
+        });
+
+        it('sends a typed delivery URL and a sender list with Save, the list only with an entry in it', () => {
+            chatApi.updateBinding.mockReturnValue(of(binding({})));
+            openBotApi(binding({}));
+            typeText('delivery_url', 'https://bot.example.com/hook');
+            clickSave();
+            expect(chatApi.updateBinding).toHaveBeenLastCalledWith('b-1', {
+                delivery_url: 'https://bot.example.com/hook',
+            });
+
+            chatApi.updateBinding.mockClear();
+            openBotApi(binding({}));
+            clickInTab('Only these addresses');
+            clickSave();
+            expect(chatApi.updateBinding).not.toHaveBeenCalled();
+            expect(shownInTab()).toMatch(/at least one address/i);
+
+            const row = senderRows()[0];
+            row.value = '203.0.113.7';
+            row.dispatchEvent(new Event('input'));
+            fixture.detectChanges();
+            clickSave();
+            expect(chatApi.updateBinding).toHaveBeenLastCalledWith('b-1', {
+                bot_source_mode: 'list',
+                bot_allowed_source_cidrs: ['203.0.113.7'],
+            });
+        });
+
+        it("shows the server's refusal of the delivery URL under the field and stays open", () => {
+            const detail = 'The host resolves to a private address.';
+            chatApi.updateBinding.mockReturnValue(
+                throwError(
+                    () =>
+                        new HttpErrorResponse({
+                            status: 400,
+                            error: {
+                                type: 'client_error',
+                                errors: [{ code: 'validation_error', detail, attr: 'delivery_url', context: null }],
+                            },
+                        })
+                )
+            );
+            openBotApi(binding({}));
+            typeText('delivery_url', 'https://intranet.example.com/hook');
+            clickSave();
+            const field = inputOf('delivery_url').closest('.bindings-dialog__field');
+            expect(field?.textContent).toContain(detail);
+            expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+        });
+
+        it('warns while deliveries fail, with the last error', () => {
+            openBotApi(
+                binding({ delivery_failing_since: '2026-12-20T10:00:00+00:00', delivery_last_error: 'HTTP 500' })
+            );
+            expect(shownInTab()).toContain('HTTP 500');
+        });
+
+        it('is read-only without chats:update: no key buttons, nothing to edit', () => {
+            permissions.can = (resource, action) => resource === ResourceCode.Chats && action !== ActionCode.Update;
+            openBotApi(binding({ bot_api_enabled: true }));
+            for (const label of ['Create bot key', 'Rotate bot key', 'Turn off bot API']) {
+                expect(tabButton(label)).toBeUndefined();
+            }
+            expect(inputOf('delivery_url').disabled).toBe(true);
+            for (const label of ['Any address', 'Only these addresses']) {
+                expect(tabButton(label)?.disabled).toBe(true);
+            }
+            openBotApi(binding({}));
+            expect(tabButton('Create bot key')).toBeUndefined();
+        });
+
+        it('keeps a key created before Save on screen after saving, and Done hands the saved desk to the opener', () => {
+            const close = vi.mocked(TestBed.inject(DialogRef).close);
+            const saved: ChatBindingWithSecret = {
+                ...binding({ delivery_url: 'https://bot.example.com/hook', bot_api_enabled: true }),
+                identity_secret: null,
+            };
+            chatApi.createBotKey.mockReturnValue(of({ bot_key: KEY }));
+            chatApi.updateBinding.mockReturnValue(of(saved));
+            openBotApi(binding({}));
+            clickInTab('Create bot key');
+            typeText('delivery_url', 'https://bot.example.com/hook');
+
+            clickSave();
+
+            expect(chatApi.updateBinding).toHaveBeenCalledWith('b-1', { delivery_url: 'https://bot.example.com/hook' });
+            expect(close).not.toHaveBeenCalled();
+            expect(copyBotKey()).toBe(KEY);
+
+            clickButton('Done');
+            const result = close.mock.lastCall?.[0] as ChatBinding;
+            expect(result).toEqual(
+                expect.objectContaining({ delivery_url: 'https://bot.example.com/hook', bot_api_enabled: true })
+            );
+            expect('identity_secret' in result).toBe(false);
+        });
+
+        it('closes on Save with the saved desk when no key is shown', () => {
+            const close = vi.mocked(TestBed.inject(DialogRef).close);
+            chatApi.updateBinding.mockReturnValue(of(binding({ delivery_url: 'https://bot.example.com/hook' })));
+            openBotApi(binding({ bot_api_enabled: true }));
+            typeText('delivery_url', 'https://bot.example.com/hook');
+
+            clickSave();
+
+            expect(close).toHaveBeenLastCalledWith(
+                expect.objectContaining({ delivery_url: 'https://bot.example.com/hook' })
+            );
+        });
+
+        it.each([
+            { action: 'Create bot key', enabled: false },
+            { action: 'Rotate bot key', enabled: true },
+        ])('puts the focus on the new key\'s Copy after "$action"', async ({ action, enabled }) => {
+            vi.mocked(TestBed.inject(ConfirmationDialogService).confirm).mockReturnValue(of(true));
+            chatApi.createBotKey.mockReturnValue(of({ bot_key: KEY }));
+            openBotApi(binding({ bot_api_enabled: enabled }));
+
+            pressInTab(action);
+            await fixture.whenStable();
+
+            expect(document.activeElement).toBe(botKeyCopyButton());
+        });
+
+        it('puts the focus on "Create bot key" after turning the bot API off', async () => {
+            vi.mocked(TestBed.inject(ConfirmationDialogService).confirm).mockReturnValue(of(true));
+            chatApi.deleteBotKey.mockReturnValue(of(undefined));
+            openBotApi(binding({ bot_api_enabled: true }));
+
+            pressInTab('Turn off bot API');
+            await fixture.whenStable();
+
+            expect(document.activeElement).toBe(tabButton('Create bot key'));
+        });
+
+        it.each(['bot_allowed_source_cidrs', 'bot_source_mode'])(
+            "shows the server's refusal on %s under Allowed senders, on the Bot API tab, until the senders are edited",
+            (attr) => {
+                const detail = 'Not an IP address or network: 10.0.0.300.';
+                chatApi.updateBinding.mockReturnValueOnce(
+                    throwError(
+                        () =>
+                            new HttpErrorResponse({
+                                status: 400,
+                                error: {
+                                    type: 'client_error',
+                                    errors: [{ code: 'validation_error', detail, attr, context: null }],
+                                },
+                            })
+                    )
+                );
+                chatApi.updateBinding.mockReturnValue(of(binding({})));
+                openBotApi(binding({ bot_source_mode: 'list', bot_allowed_source_cidrs: ['203.0.113.0/24'] }));
+                const row = senderRows()[0];
+                row.value = '203.0.113.7';
+                row.dispatchEvent(new Event('input'));
+                fixture.detectChanges();
+                showTab('General');
+
+                clickSave();
+
+                const senders = (): string =>
+                    (fixture.nativeElement as HTMLElement).querySelector(
+                        '.bindings-dialog__tab:not([hidden]) app-allowed-senders-field'
+                    )?.textContent ?? '';
+                expect(senders()).toContain(detail);
+                expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+
+                const edited = senderRows()[0];
+                edited.value = '203.0.113.8';
+                edited.dispatchEvent(new Event('input'));
+                fixture.detectChanges();
+                expect(senders()).not.toContain(detail);
+
+                clickSave();
+                expect(chatApi.updateBinding).toHaveBeenLastCalledWith('b-1', {
+                    bot_source_mode: 'list',
+                    bot_allowed_source_cidrs: ['203.0.113.8'],
+                });
+            }
         );
     });
 });

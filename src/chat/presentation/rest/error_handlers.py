@@ -14,10 +14,11 @@ from domain.errors import ChatError, NullFieldsError
 from foundation.schemas import INTERNAL_ERROR_DETAIL, UNKNOWN_ERROR_CODE, ErrorDetailSchema
 from foundation.utils.litestar import error_handler
 from litestar import Request, Response, status_codes
-from litestar.exceptions import HTTPException
+from litestar.exceptions import HTTPException, ValidationException
 from loguru import logger
 
 __all__ = [
+    "body_validation_error",
     "get_error_handlers",
     "handle_chat_error",
     "handle_null_fields_error",
@@ -30,7 +31,8 @@ def handle_chat_error(request: Request, error: ChatError) -> Response:
     """Answer a domain error with its own status, code and message.
 
     The `field` an error names becomes `attr`; its other extras (a cap's `max`, a
-    `retry_after`, a close reason, contract errors) become `context`.
+    `retry_after`, a close reason, contract errors) become `context`. A `retry_after` is also
+    sent as the `Retry-After` header.
     """
     message = error.message
     if error.status_code >= 500:
@@ -40,12 +42,16 @@ def handle_chat_error(request: Request, error: ChatError) -> Response:
         message = error.default_message
     context = dict(error.extra)
     attr = context.pop("field", None)
-    return error_handler.create_response(
+    response = error_handler.create_response(
         status_code=error.status_code,
         errors=[
             ErrorDetailSchema(code=error.code, detail=message, attr=attr, context=context or None)
         ],
     )
+    if "retry_after" in context:
+        # Also as the standard header, which HTTP clients and bot libraries wait on by themselves.
+        response.headers["Retry-After"] = str(context["retry_after"])
+    return response
 
 
 @error_handler.registry(NullFieldsError)
@@ -68,6 +74,16 @@ def handle_recursion_error(request: Request, error: RecursionError) -> Response:
         errors=[
             ErrorDetailSchema(code="validation_error", detail="The body is nested too deeply.")
         ],
+    )
+
+
+def body_validation_error(request: Request, errors: list[dict]) -> ValidationException:
+    """Litestar's own 400 for a body, with `errors` in its shape: clients read one shape for both.
+
+    For a body rule the schema cannot check, such as a byte limit the deployment sets.
+    """
+    return ValidationException(
+        detail=f"Validation failed for {request.method} {request.url.path}", extra=errors
     )
 
 

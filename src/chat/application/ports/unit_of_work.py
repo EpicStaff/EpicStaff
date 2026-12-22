@@ -4,6 +4,7 @@ from contextlib import AbstractAsyncContextManager
 from domain.ports.repositories import (
     AbstractBindingRepository,
     AbstractConversationRepository,
+    AbstractDeliveryRepository,
     AbstractEventRepository,
     AbstractMessageRepository,
     AbstractOperatorAliasRepository,
@@ -28,6 +29,7 @@ class AbstractUnitOfWork(AbstractAsyncContextManager, abc.ABC):
     visitor_numbers: AbstractVisitorNumberRepository
     operator_profiles: AbstractOperatorProfileRepository
     operator_aliases: AbstractOperatorAliasRepository
+    deliveries: AbstractDeliveryRepository
 
     async def __aexit__(self, exc_type, exc_value, traceback):
         await self.rollback()

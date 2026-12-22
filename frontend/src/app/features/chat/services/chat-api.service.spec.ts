@@ -91,4 +91,17 @@ describe('ChatApiService', () => {
         service[action]('c-1', true).subscribe();
         expect(httpMock.expectOne({ method: 'POST', url }).request.body).toEqual({ force: true });
     });
+
+    it("creates or replaces a desk's bot key, answering the key, and removes it", () => {
+        const url = '/chat/operator/v1/bindings/b-1/bot-key';
+        let created: { bot_key: string } | undefined;
+        service.createBotKey('b-1').subscribe((answer) => (created = answer));
+        httpMock.expectOne({ method: 'POST', url }).flush({ bot_key: 'cbk_once' });
+        expect(created).toEqual({ bot_key: 'cbk_once' });
+
+        let removed = false;
+        service.deleteBotKey('b-1').subscribe(() => (removed = true));
+        httpMock.expectOne({ method: 'DELETE', url }).flush(null, { status: 204, statusText: 'No Content' });
+        expect(removed).toBe(true);
+    });
 });

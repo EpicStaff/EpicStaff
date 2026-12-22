@@ -51,6 +51,8 @@ for name, value in {
     "CHAT_CLOSE_AFTER_MAX": "30d",
     "CHAT_ACTION_MAX_BYTES": "262144",
     "CHAT_EXTRA_DATA_MAX_BYTES": "8192",
+    "CHAT_DELIVERY_ALLOW_PRIVATE_URLS": "false",
+    "CHAT_ENCRYPTION_KEY": "chat-encryption-key-for-tests-0123",
 }.items():
     os.environ.setdefault(name, value)
 
@@ -74,6 +76,7 @@ if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
+# The delivery table empties with them: its rows cascade from conversation and binding.
 TABLES = ("visitor_token", "callback_receipt", "daily_usage", "conversation_event", "message", "conversation", "visitor_number_counter", "operator_profile", "operator_alias", "binding")
 
 
@@ -125,6 +128,7 @@ async def redis_client():
 
 @pytest.fixture
 async def client(settings, session_factory, django, redis_client):
-    app = create_app(settings, django_transport=django.transport, redis_client=redis_client)
+    # No delivery loop: the delivery tests run their rounds by hand.
+    app = create_app(settings, django_transport=django.transport, redis_client=redis_client, run_delivery_loop=False)
     async with AsyncTestClient(app=app) as test_client:
         yield test_client

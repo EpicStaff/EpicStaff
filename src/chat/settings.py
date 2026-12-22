@@ -75,6 +75,10 @@ BindingDuration = Annotated[int, Field(ge=60, le=INTEGER_COLUMN_MAX), BeforeVali
 Networks = Annotated[
     tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...], BeforeValidator(_networks)
 ]
+
+
+# The shortest encryption key accepted, as for django_app's SECRETS_ENCRYPTION_KEY.
+MIN_ENCRYPTION_KEY_LENGTH = 12
 # Empty means: send the Host that the URL implies (the env reader already maps "none" to None).
 OptionalHeader = Annotated[
     str | None, BeforeValidator(lambda value: value if value and value.strip() else None)
@@ -228,6 +232,13 @@ class Settings(BaseModel):
     CHAT_ACTION_MAX_BYTES: ByteCount
     CHAT_EXTRA_DATA_MAX_BYTES: ByteCount
 
+    # Lets a delivery URL of a desk's bot be http and reach private addresses: local testing only.
+    CHAT_DELIVERY_ALLOW_PRIVATE_URLS: bool
+
+    # Encrypts the desks' bot keys at rest. Replacing it leaves every stored bot key unreadable:
+    # each desk then issues a new one ("Rotate bot key").
+    CHAT_ENCRYPTION_KEY: Annotated[str, Field(min_length=MIN_ENCRYPTION_KEY_LENGTH)]
+
     @model_validator(mode="after")
     def _release_waits_out_a_start(self) -> "Settings":
         # A shorter release would free the slot of a start Django is still answering.
@@ -271,7 +282,12 @@ class Settings(BaseModel):
         return list(self.CHAT_TRUSTED_PROXIES)
 
 
-_FIELDS_READ_AS_SECRETS = ("CHAT_DB_PASSWORD", "DJANGO_API_KEY", "CHAT_INTERNAL_API_KEY")
+_FIELDS_READ_AS_SECRETS = (
+    "CHAT_DB_PASSWORD",
+    "DJANGO_API_KEY",
+    "CHAT_INTERNAL_API_KEY",
+    "CHAT_ENCRYPTION_KEY",
+)
 
 
 def load_settings(environment: Env = env) -> Settings:

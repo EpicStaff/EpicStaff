@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 import pytest
 from common.utils import new_id, utc_today, utcnow
-from domain.enums import BindingStyle, CloseReason, InboxOrder, InboxSection, Mode, OnResponseTimeout, Role, RunState, Stream
+from domain.enums import BindingStyle, Channel, CloseReason, InboxOrder, InboxSection, Mode, OnResponseTimeout, Role, RunState, Stream
 from domain.errors import AliasTakenError
 from domain.models import Binding, CallbackReceipt, Conversation, ConversationEvent, Message, VisitorToken
 from domain.public_name import public_name_key
@@ -33,31 +33,35 @@ async def test_binding_round_trip(uow_factory):
     assert by_key.id == binding.id
 
 
-async def test_a_subject_has_one_open_conversation_per_binding_and_any_number_of_closed_ones(uow_factory):
+async def test_a_subject_has_one_open_conversation_per_binding_and_channel_and_any_number_of_closed_ones(uow_factory):
     binding, other = make_binding(org_id=1), make_binding(org_id=1)
     first_closed, second_closed = make_closed(binding, subject="user-7"), make_closed(binding, subject="user-7")
     open_one = make_conversation(binding, subject="user-7")
+    # The same id from the desk's bot names another person: a conversation of its own.
+    open_bot = make_conversation(binding, subject="user-7", channel=Channel.BOT, is_signed=True)
     async with uow_factory() as uow:
         for desk in (binding, other):
             await uow.bindings.add(desk)
-        for conversation in (first_closed, second_closed, open_one, make_conversation(other, subject="user-7")):
+        for conversation in (first_closed, second_closed, open_one, open_bot, make_conversation(other, subject="user-7")):
             await uow.conversations.add(conversation)
         await uow.commit()
     async with uow_factory() as uow:
-        assert (await uow.conversations.get_open_by_subject(binding.id, "user-7")).id == open_one.id
-        assert await uow.conversations.get_open_by_subject(binding.id, "user-8") is None
+        assert (await uow.conversations.get_open_by_subject(binding.id, "user-7", channel=Channel.WIDGET)).id == open_one.id
+        assert (await uow.conversations.get_open_by_subject(binding.id, "user-7", channel=Channel.BOT)).id == open_bot.id
+        assert await uow.conversations.get_open_by_subject(binding.id, "user-8", channel=Channel.WIDGET) is None
         with pytest.raises(IntegrityError, match="uq_conversation_binding_subject_open"):
-            await uow.conversations.add(make_conversation(binding, subject="user-7"))  # add() flushes
+            await uow.conversations.add(make_conversation(binding, subject="user-7", channel=Channel.BOT))  # add() flushes
 
 
-async def test_the_open_lookup_by_subject_ignores_closed_conversations(uow_factory):
+async def test_the_open_lookup_by_subject_ignores_closed_conversations_and_other_channels(uow_factory):
     binding = make_binding(org_id=1)
     async with uow_factory() as uow:
         await uow.bindings.add(binding)
-        await uow.conversations.add(make_closed(binding, subject="user-7"))
+        await uow.conversations.add(make_closed(binding, subject="user-7", channel=Channel.BOT))
+        await uow.conversations.add(make_conversation(binding, subject="user-7", channel=Channel.WIDGET))
         await uow.commit()
     async with uow_factory() as uow:
-        assert await uow.conversations.get_open_by_subject(binding.id, "user-7") is None
+        assert await uow.conversations.get_open_by_subject(binding.id, "user-7", channel=Channel.BOT) is None
 
 
 async def test_claim_run_slot_is_exclusive(uow_factory):
@@ -792,6 +796,29 @@ async def test_a_row_breaking_a_wait_holder_or_close_rule_is_refused(uow_factory
     async with uow_factory() as uow:
         with pytest.raises(IntegrityError, match=constraint):
             await uow.conversations.add(make_conversation(binding, mode=mode, **overrides))  # add() flushes
+
+
+QUEUE_LEFT_BEHIND = {
+    "closed": {"status": "closed", "closed_at": utcnow(), "close_reason": CloseReason.ENDED},
+    "handed off": {"mode": Mode.AWAITING_HUMAN, "handoff_at": utcnow(), "visitor_waiting_since": utcnow()},
+    "taken over": {"mode": Mode.HUMAN, "handoff_at": utcnow(), "assigned_operator_id": 2, "claimed_at": utcnow()},
+}
+
+
+@pytest.mark.parametrize("change", QUEUE_LEFT_BEHIND.values(), ids=QUEUE_LEFT_BEHIND.keys())
+async def test_a_bot_queue_cannot_outlive_its_open_bot_conversation(uow_factory, change):
+    # A close or hand-off that forgot to clear the queue would let the reconciler start a run on it.
+    binding = make_binding(org_id=1)
+    queued = make_conversation(binding, subject="tg-42", channel=Channel.BOT, is_signed=True, queued_since=utcnow())
+    async with uow_factory() as uow:
+        await uow.bindings.add(binding)
+        await uow.conversations.add(queued)
+        await uow.commit()
+    for name, value in change.items():
+        setattr(queued, name, value)
+    async with uow_factory() as uow:
+        with pytest.raises(IntegrityError, match="ck_conversation_queue_only_open_bot"):
+            await uow.conversations.update(queued)
 
 
 @pytest.mark.parametrize("mode", ["bot", "awaiting_human", "human"])

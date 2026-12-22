@@ -1,7 +1,20 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { formatNumber, NgTemplateOutlet } from '@angular/common';
+import { DOCUMENT, formatNumber, NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, DestroyRef, effect, inject, LOCALE_ID, signal, untracked } from '@angular/core';
+import {
+    afterNextRender,
+    Component,
+    computed,
+    DestroyRef,
+    effect,
+    ElementRef,
+    inject,
+    Injector,
+    LOCALE_ID,
+    signal,
+    untracked,
+    viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
     AbstractControl,
@@ -13,6 +26,8 @@ import {
     Validators,
 } from '@angular/forms';
 import {
+    AllowedSendersFieldComponent,
+    AllowedSendersHints,
     ButtonComponent,
     ConfirmationDialogService,
     CopyFieldComponent,
@@ -26,18 +41,23 @@ import {
     TabButtonComponent,
     TextareaComponent,
     ToggleSwitchComponent,
+    TooltipComponent,
     ValidationErrorsComponent,
 } from '@shared/components';
 import { notWhitespaceValidator } from '@shared/form-validators';
-import { ActionCode, ApiErrorDetail, ResourceCode } from '@shared/models';
+import { ActionCode, ALLOWED_SOURCE_ENTRIES_MAX, ApiErrorDetail, ResourceCode } from '@shared/models';
+import { UserDatePipe } from '@shared/pipes';
 import {
+    AllowedSenderEntryRules,
+    displayedSenderEntry,
     escapeHtml,
     extractApiErrors,
     extractErrorCode,
     extractHttpErrorMessage,
     extractServerMessage,
+    isFocusWithinOrLost,
 } from '@shared/utils';
-import { catchError, EMPTY, filter, map, Observable, of, switchMap, tap } from 'rxjs';
+import { catchError, EMPTY, filter, map, merge, Observable, of, switchMap, tap } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
@@ -50,6 +70,8 @@ import {
     ChatBindingInput,
     ChatBindingLimits,
     ChatBindingWithSecret,
+    ChatBotKey,
+    ChatBotSourceMode,
     ChatBudgetExhaustedBehaviour,
     ChatContractMissing,
     ChatConversationStyle,
@@ -134,13 +156,27 @@ const CAPPED_CONTROLS: (BudgetField | DurationControl)[] = [
     ...DURATION_FIELDS.map((field) => DURATION_UNITS[field].control),
 ];
 
-type TextField = 'name' | 'bot_display_name' | 'operator_display_name';
+type TextField = 'name' | 'bot_display_name' | 'operator_display_name' | 'delivery_url';
 const TEXT_FIELD_LABELS: Record<TextField, string> = {
     name: 'Name',
     bot_display_name: 'Displayed bot name',
     operator_display_name: 'Displayed operator name',
+    delivery_url: 'Delivery URL',
 };
 const TEXT_FIELDS = Object.keys(TEXT_FIELD_LABELS) as TextField[];
+// A server refusal the dialog shows on a field: a text field's, or the allowed senders' (either of their two fields).
+type RefusedField = TextField | 'senders';
+const REFUSED_FIELD_LABELS: Record<RefusedField, string> = { ...TEXT_FIELD_LABELS, senders: 'Allowed senders' };
+
+// The bot API's allowed senders read as the webhook trigger's, without presets (the server refuses them here).
+const BOT_SENDER_RULES: AllowedSenderEntryRules = { anyOptionLabel: 'Any address', allowsPresets: false };
+const BOT_SENDER_HINTS: AllowedSendersHints = {
+    any: 'The bot key is the only check.',
+    list: 'Calls from other addresses get 403. The bot key is still required.',
+};
+const EMPTY_SENDER_LIST_MESSAGE = 'Add at least one address or range.';
+// The server names the allowed senders by either of their fields; its refusal of either shows on the setting.
+const SENDER_FIELDS: readonly string[] = ['bot_source_mode', 'bot_allowed_source_cidrs'];
 
 const DEFAULTS_MISSING_MESSAGE = "Couldn't fill in this desk's default settings. Close the dialog and try again.";
 const PAUSED_ON_SAVE_MESSAGE = 'Saved but paused: the flow does not meet the chat contract.';
@@ -154,7 +190,7 @@ const NO_CONTRACT_CHECK: CheckedContract = { errors: [], gaps: null };
 
 let nextDialogId = 0;
 
-type BindingTab = 'general' | 'limits' | 'handoff' | 'inactivity';
+type BindingTab = 'general' | 'limits' | 'handoff' | 'inactivity' | 'bot_api';
 type BindingControl = keyof ChatBindingsDialogComponent['form']['controls'];
 const BINDING_TABS: { id: BindingTab; label: string; controls: BindingControl[] }[] = [
     {
@@ -182,6 +218,7 @@ const BINDING_TABS: { id: BindingTab; label: string; controls: BindingControl[] 
         label: 'Inactivity',
         controls: ['response_time_minutes', 'on_response_timeout', 'handback_message', 'close_after_hours'],
     },
+    { id: 'bot_api', label: 'Bot API', controls: ['delivery_url', 'bot_source_mode', 'bot_allowed_source_cidrs'] },
 ];
 
 /** No binding = create mode; a binding = its settings. */
@@ -192,13 +229,14 @@ export interface ChatBindingsDialogData {
 /**
  * Creates a chat binding or edits one's settings. Closes with the binding as it last saved it (without the identity
  * secret), or without a result when it saved nothing; Escape and a backdrop click always close without one. An
- * identity secret the server issues on save is shown here once before the dialog closes.
+ * identity secret the server issues on save, and a bot key created here, are shown once before the dialog closes.
  */
 @Component({
     selector: 'app-chat-bindings-dialog',
     imports: [
         NgTemplateOutlet,
         ReactiveFormsModule,
+        AllowedSendersFieldComponent,
         ButtonComponent,
         ChatContractFixComponent,
         CopyFieldComponent,
@@ -211,12 +249,19 @@ export interface ChatBindingsDialogData {
         TabButtonComponent,
         TextareaComponent,
         ToggleSwitchComponent,
+        TooltipComponent,
+        UserDatePipe,
         ValidationErrorsComponent,
     ],
     templateUrl: './chat-bindings-dialog.component.html',
     styleUrls: ['./chat-bindings-dialog.component.scss'],
 })
 export class ChatBindingsDialogComponent {
+    // The bot key's part of the Bot API tab, and where the focus goes after a key action there.
+    private readonly botKeySection = viewChild<ElementRef<HTMLElement>>('botKeySection');
+    private readonly botKeyCopyField = viewChild<CopyFieldComponent>('botKeyCopyField');
+    private readonly createBotKeyButton = viewChild<ButtonComponent>('createBotKeyButton');
+
     // The binding as last saved: rotating the key replaces it, so a later save diffs against the server's copy.
     readonly binding = signal<ChatBinding | null>(
         inject<ChatBindingsDialogData | null>(DIALOG_DATA, { optional: true })?.binding ?? null
@@ -231,6 +276,17 @@ export class ChatBindingsDialogComponent {
     readonly contractGaps = signal<CheckedContract['gaps']>(null);
     /** The identity secret the last save issued; shown once instead of the form, gone when the dialog closes. */
     readonly revealedSecret = signal<string | null>(null);
+    /** The bot key the last create or rotate issued; shown once on the Bot API tab, gone when the dialog closes. */
+    readonly revealedBotKey = signal<string | null>(null);
+    /** While a bot key is being created, rotated or removed: its buttons wait. */
+    readonly isChangingBotKey = signal(false);
+    /**
+     * Set by a save that leaves a key to show once (the identity secret it issued, a bot key created here): the form
+     * gives way to the keys and Done, so the dialog never closes over a key the user may not have stored yet.
+     */
+    readonly showsIssuedKeys = signal(false);
+    /** The server's refusal of the allowed senders, said under them until they are edited. */
+    private readonly botSenderRefusal = signal<string | null>(null);
     /** What this dialog last saved (without the identity secret), handed to the opener on close; null when none. */
     protected readonly saved = signal<ChatBinding | null>(null);
     readonly flowItems = toSignal(
@@ -307,6 +363,9 @@ export class ChatBindingsDialogComponent {
         this.savedOrigins.has(normalizeOrigin(value)) ? null : allowedOriginError(value);
     protected readonly originsMax = CHAT_ALLOWED_ORIGINS_MAX;
     protected readonly originsMaxText = `Up to ${CHAT_ALLOWED_ORIGINS_MAX} origins`;
+    protected readonly senderRules = BOT_SENDER_RULES;
+    protected readonly senderHints = BOT_SENDER_HINTS;
+    protected readonly senderLimitText = `Up to ${ALLOWED_SOURCE_ENTRIES_MAX} entries`;
     // Public because the spec drives it; the template binds it too.
     readonly form = new FormGroup({
         name: new FormControl('', { nonNullable: true, validators: [Validators.required, notWhitespaceValidator()] }),
@@ -354,6 +413,14 @@ export class ChatBindingsDialogComponent {
         close_after_hours: new FormControl<number | null>(null, {
             validators: [Validators.required, Validators.min(1), this.withinDurationCap('close_after_seconds')],
         }),
+        // The Bot API tab, on a desk's settings only; the server checks the URL (https, a public host).
+        delivery_url: new FormControl('', { nonNullable: true }),
+        bot_source_mode: new FormControl<ChatBotSourceMode>('any', { nonNullable: true }),
+        // One network per row, as typed; in use (enabled) only while the mode is `list`, which needs one at least.
+        bot_allowed_source_cidrs: new FormControl<string[]>([], {
+            nonNullable: true,
+            validators: [Validators.required],
+        }),
     });
     // Declared after the form on purpose: they follow its controls.
     readonly isOngoing = toSignal(this.form.controls.style.valueChanges.pipe(map((style) => style === 'ongoing')), {
@@ -399,6 +466,20 @@ export class ChatBindingsDialogComponent {
         }
         return effects;
     });
+    protected readonly botSourceMode = computed(() => this.formValue().bot_source_mode);
+    protected readonly botSenders = computed(() => this.formValue().bot_allowed_source_cidrs);
+    /**
+     * Why the allowed senders cannot be saved, said under them: the server's refusal, else an empty list (`list` needs
+     * an entry; said at once, as it is why Save stops on this tab).
+     */
+    protected readonly botSenderError = computed((): string | null => {
+        const refusal = this.botSenderRefusal();
+        if (refusal) return refusal;
+        return this.botSourceMode() === 'list' && this.botSenders().length === 0 ? EMPTY_SENDER_LIST_MESSAGE : null;
+    });
+    protected readonly botKeyStatus = computed(() =>
+        this.binding()?.bot_api_enabled ? 'Bot key is set' : "No bot key: your bot's calls are refused."
+    );
     /** Said on General too: the style is switched there, and the Inactivity tab may never be opened. */
     readonly isSwitchingToSupport = computed(
         () => this.binding()?.style === 'ongoing' && this.formValue().style === 'support'
@@ -426,6 +507,8 @@ export class ChatBindingsDialogComponent {
     private readonly toastService = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly locale = inject(LOCALE_ID);
+    private readonly document = inject(DOCUMENT);
+    private readonly injector = inject(Injector);
     private readonly idPrefix = `bindings-dialog-${nextDialogId++}`;
     // The origins the desk had when opened, normalized; `originError` lets them pass unchecked. Empty on create.
     private savedOrigins: ReadonlySet<string> = new Set();
@@ -466,6 +549,13 @@ export class ChatBindingsDialogComponent {
                 if (control.dirty) control.markAsTouched();
             });
         }
+        this.form.controls.bot_source_mode.valueChanges
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => this.syncBotApiControls());
+        // A refusal of the senders is about what was sent: an edit of them takes it away (as a field's own clears).
+        merge(this.form.controls.bot_source_mode.valueChanges, this.form.controls.bot_allowed_source_cidrs.valueChanges)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(() => this.botSenderRefusal.set(null));
         // Close after applies to Support only: on Ongoing it is out of the form's checks and shows as Never.
         this.form.controls.style.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((style) => {
             const closeAfter = this.form.controls.close_after_hours;
@@ -490,6 +580,7 @@ export class ChatBindingsDialogComponent {
         const binding = this.binding();
         if (binding) this.fillFrom(binding);
         else this.fillDefaults();
+        this.syncBotApiControls();
     }
 
     submit(): void {
@@ -516,6 +607,8 @@ export class ChatBindingsDialogComponent {
                     this.toastService.warning(PAUSED_ON_SAVE_MESSAGE);
                 const secret = 'identity_secret' in binding ? binding.identity_secret : null;
                 if (secret) this.revealedSecret.set(secret);
+                // A bot key created or rotated here is shown once too, so it stays on screen instead of closing.
+                if (secret || this.revealedBotKey()) this.showsIssuedKeys.set(true);
                 else this.close();
             },
             error: (error: HttpErrorResponse) => {
@@ -560,6 +653,72 @@ export class ChatBindingsDialogComponent {
             });
     }
 
+    /** Creates the desk's first bot key, shown once on the tab. */
+    createBotKey(): void {
+        const binding = this.binding();
+        if (!binding || this.isChangingBotKey()) return;
+        this.isChangingBotKey.set(true);
+        this.chatApi
+            .createBotKey(binding.id)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+                next: ({ bot_key }: ChatBotKey) => {
+                    this.isChangingBotKey.set(false);
+                    this.revealedBotKey.set(bot_key);
+                    this.setBotApiEnabled(true);
+                    this.moveFocusAfterBotKeyChange(() => this.botKeyCopyField()?.focusCopyButton());
+                },
+                error: (error: HttpErrorResponse) => this.showBotKeyFailure(error),
+            });
+    }
+
+    /** Replaces the bot key after a confirm: the current one stops working at once. */
+    rotateBotKey(): void {
+        this.confirmationDialogService
+            .confirm({
+                title: 'Rotate bot key?',
+                message: 'The current key stops working at once.',
+                confirmText: 'Rotate',
+                cancelText: 'Cancel',
+                type: 'danger',
+            })
+            .pipe(
+                filter((confirmed) => confirmed === true),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe(() => this.createBotKey());
+    }
+
+    /** Removes the bot key after a confirm: the bot's calls are refused until a new key is created. */
+    turnOffBotApi(): void {
+        const binding = this.binding();
+        if (!binding) return;
+        this.confirmationDialogService
+            .confirm({
+                title: 'Turn off bot API?',
+                message: "Your bot's calls will be refused.",
+                confirmText: 'Turn off',
+                cancelText: 'Cancel',
+                type: 'danger',
+            })
+            .pipe(
+                filter((confirmed) => confirmed === true && !this.isChangingBotKey()),
+                tap(() => this.isChangingBotKey.set(true)),
+                switchMap(() => this.chatApi.deleteBotKey(binding.id)),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe({
+                next: () => {
+                    this.isChangingBotKey.set(false);
+                    this.revealedBotKey.set(null);
+                    this.setBotApiEnabled(false);
+                    this.toastService.success('Bot API turned off');
+                    this.moveFocusAfterBotKeyChange(() => this.createBotKeyButton()?.focus());
+                },
+                error: (error: HttpErrorResponse) => this.showBotKeyFailure(error),
+            });
+    }
+
     close(): void {
         this.dialogRef.close(this.saved() ?? undefined);
     }
@@ -583,6 +742,11 @@ export class ChatBindingsDialogComponent {
         return `${this.idPrefix}-backlog`;
     }
 
+    /** The id of the delivery URL's hint, which describes the field. */
+    protected deliveryUrlHintId(): string {
+        return `${this.idPrefix}-bot-api-delivery-url-hint`;
+    }
+
     /** The id of a style card's title (which names its radio) or its line (which describes it). */
     protected styleTextId(style: ChatConversationStyle, part: 'name' | 'description'): string {
         return `${this.idPrefix}-style-${style}-${part}`;
@@ -593,6 +757,52 @@ export class ChatBindingsDialogComponent {
         const { seconds: unitSeconds, name, singularName } = DURATION_UNITS[field];
         const units = toUnits(seconds, unitSeconds);
         return `${formatNumber(units, this.locale)} ${units === 1 ? singularName : name}`;
+    }
+
+    /**
+     * The desk now has a bot key, or no longer has one; the answer carries no binding, so the shown one is updated here
+     * and handed to the opener on close, like a save.
+     */
+    private setBotApiEnabled(enabled: boolean): void {
+        const binding = this.binding();
+        if (!binding) return;
+        const updated: ChatBinding = { ...binding, bot_api_enabled: enabled };
+        this.binding.set(updated);
+        this.remember(updated);
+    }
+
+    /**
+     * Once the tab is redrawn after a key action, moves the focus to the control that follows it: the button pressed is
+     * gone or was disabled meanwhile, so the focus would fall to the page. Left alone when the user moved it elsewhere.
+     */
+    private moveFocusAfterBotKeyChange(focus: () => void): void {
+        afterNextRender(
+            () => {
+                if (isFocusWithinOrLost(this.document, this.botKeySection()?.nativeElement)) focus();
+            },
+            { injector: this.injector }
+        );
+    }
+
+    private showBotKeyFailure(error: HttpErrorResponse): void {
+        this.isChangingBotKey.set(false);
+        this.toastService.error(extractHttpErrorMessage(error));
+    }
+
+    /**
+     * Without chats:update the Bot API tab is read-only. The sender list is in use, and checked, only while the mode is
+     * Only these addresses; with Any address the server stores none.
+     */
+    private syncBotApiControls(): void {
+        const {
+            delivery_url: deliveryUrl,
+            bot_source_mode: mode,
+            bot_allowed_source_cidrs: senders,
+        } = this.form.controls;
+        const editable = this.canUpdate();
+        setEnabled(deliveryUrl, editable);
+        setEnabled(mode, editable);
+        setEnabled(senders, editable && mode.value === 'list');
     }
 
     // The secret is shown once, here: the opener gets the binding without it.
@@ -631,17 +841,27 @@ export class ChatBindingsDialogComponent {
     }
 
     /** Each refusal under its field (on its tab), said once for screen readers; the dialog stays open. */
-    private showFieldRefusals(byField: ReadonlyMap<TextField, string>): void {
+    private showFieldRefusals(byField: ReadonlyMap<RefusedField, string>): void {
         byField.forEach((message, field) => {
-            const control = this.form.controls[field];
+            const control = field === 'senders' ? this.senderControlInUse() : this.form.controls[field];
             // The server's word on what was sent, said under the field; clears itself on the next edit of that field.
             control.setErrors({ serverRefusal: message });
             control.markAsTouched();
         });
+        this.botSenderRefusal.set(byField.get('senders') ?? null);
         this.showFirstInvalidTab();
         this.fieldRefusalAnnouncement.set(
-            [...byField].map(([field, message]) => `${TEXT_FIELD_LABELS[field]}: ${message}`).join(' ')
+            [...byField].map(([field, message]) => `${REFUSED_FIELD_LABELS[field]}: ${message}`).join(' ')
         );
+    }
+
+    /**
+     * The senders' control a refusal of them sits on, keeping Save from sending them unchanged: the list while it is in
+     * use, else the mode (a disabled control holds no error).
+     */
+    private senderControlInUse(): AbstractControl {
+        const { bot_source_mode: mode, bot_allowed_source_cidrs: senders } = this.form.controls;
+        return senders.enabled ? senders : mode;
     }
 
     // A field on a hidden tab would block Save without the user seeing why. Creating shows General alone, so an invalid
@@ -668,8 +888,11 @@ export class ChatBindingsDialogComponent {
         // Before the reset, which validates the origins against this set.
         this.savedOrigins = new Set(binding.allowed_origins.map(normalizeOrigin));
         // reset() reads only the keys the form has; id, public_key and the rest are ignored. The durations are typed in
-        // other units than the binding's seconds.
-        this.form.reset(binding);
+        // other units than the binding's seconds; a stored single-address sender shows as typed, without its prefix.
+        this.form.reset({
+            ...binding,
+            bot_allowed_source_cidrs: binding.bot_allowed_source_cidrs.map(displayedSenderEntry),
+        });
         for (const field of DURATION_FIELDS) this.fillDuration(field, binding[field]);
     }
 
@@ -753,6 +976,14 @@ export class ChatBindingsDialogComponent {
             // Never filled (a create while the limits failed to load): left out, as an empty one would post nothing.
             ...(raw.handback_message === null ? {} : { handback_message: raw.handback_message }),
             ...(closeAfter === null ? {} : { close_after_seconds: closeAfter }),
+            // Creating shows no Bot API tab: the server's defaults stand. `any` sends no senders, whatever was typed.
+            ...(this.isCreating()
+                ? {}
+                : {
+                      delivery_url: raw.delivery_url.trim(),
+                      bot_source_mode: raw.bot_source_mode,
+                      bot_allowed_source_cidrs: raw.bot_source_mode === 'list' ? raw.bot_allowed_source_cidrs : [],
+                  }),
         };
     }
 
@@ -810,28 +1041,43 @@ function toUnits(seconds: number, unitSeconds: number): number {
     return Math.max(1, Math.round(seconds / unitSeconds));
 }
 
+// Silent: the caller follows the state it sets, and the value does not change.
+function setEnabled(control: AbstractControl, enabled: boolean): void {
+    if (enabled) control.enable({ emitEvent: false });
+    else control.disable({ emitEvent: false });
+}
+
 function isPositiveNumber(value: number | null): value is number {
     return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
 /**
- * The server's refusals that name one of the dialog's text fields: `bot_name_taken` (the bot name is an operator's
- * alias on the desk) and the `validation_error` entries keyed by a field (a refused character, a name too long).
- * `rest` is every other validation entry, to say in the banner.
+ * The server's refusals that name one of the dialog's text fields or the allowed senders: `bot_name_taken` (the bot
+ * name is an operator's alias on the desk) and the `validation_error` entries keyed by a field (a refused character, a
+ * name too long, a malformed sender). `rest` is every other validation entry, to say in the banner.
  */
-function fieldRefusals(errors: readonly ApiErrorDetail[]): { byField: Map<TextField, string>; rest: string[] } {
-    const byField = new Map<TextField, string>();
+function fieldRefusals(errors: readonly ApiErrorDetail[]): { byField: Map<RefusedField, string>; rest: string[] } {
+    const byField = new Map<RefusedField, string>();
     const rest: string[] = [];
     for (const { code, detail, attr } of errors) {
         if (code === 'bot_name_taken' && attr === 'bot_display_name') {
             byField.set('bot_display_name', detail);
         } else if (code === 'validation_error') {
-            // Named by the field, or by a path ending in it ("data.bot_display_name").
-            const field = TEXT_FIELDS.find((name) => name === attr?.split('.').at(-1));
+            const field = refusedField(attr);
             const text = validationReason(detail);
             if (field && !byField.has(field)) byField.set(field, text);
             else if (!field && text) rest.push(text);
         }
     }
     return { byField, rest };
+}
+
+/**
+ * The field a refusal names: a text field by the field or a path ending in it ("data.bot_display_name"); the allowed
+ * senders by either of their fields anywhere in the path (an entry's "bot_allowed_source_cidrs.3" too).
+ */
+function refusedField(attr: string | null | undefined): RefusedField | undefined {
+    const path = attr?.split('.') ?? [];
+    if (path.some((part) => SENDER_FIELDS.includes(part))) return 'senders';
+    return TEXT_FIELDS.find((name) => name === path.at(-1));
 }

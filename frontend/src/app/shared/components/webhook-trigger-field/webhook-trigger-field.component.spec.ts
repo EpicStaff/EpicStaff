@@ -269,6 +269,21 @@ describe('WebhookTriggerFieldComponent', () => {
         expect(control.valid).toBe(false);
         expect(field.issues().filter((issue) => issue.path === controlPath)).toHaveLength(1);
     });
+
+    describe('going to an issue', () => {
+        // jsdom has no scrollIntoView, which going to an issue calls on its control.
+        beforeEach(() => (Element.prototype.scrollIntoView = vi.fn()));
+        afterEach(() => delete (Element.prototype as Partial<Element>).scrollIntoView);
+
+        it('puts the focus in the sender list for an empty sender list', () => {
+            const { fixture, field } = render({ ...INVOICES_TRIGGER, source_mode: 'list', allowed_source_cidrs: [] });
+            const issue = field.issues().find(({ path }) => path === 'allowed_source_addresses')!;
+
+            field.scrollToIssue(issue);
+
+            expect(document.activeElement).toBe(addressInputs(fixture)[0]);
+        });
+    });
 });
 
 describe('WebhookTriggerFieldComponent allowed sender limits', () => {

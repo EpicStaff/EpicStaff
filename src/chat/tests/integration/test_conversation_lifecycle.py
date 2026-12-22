@@ -9,6 +9,7 @@ import pytest
 from application.orchestrators.conversation import ApplyOutcome, ConversationOrchestrator, RunConfig
 from application.orchestrators.events import Emitter, store_message
 from application.orchestrators.operators import OperatorOrchestrator
+from application.results import ApplyResult
 from common.humanize import Rate
 from common.utils import new_id, utc_today, utcnow
 from domain.enums import CloseReason, IdentityMode, Mode, OnBudgetExhausted, Role, RunState, Stream, SubmitState
@@ -26,6 +27,7 @@ from domain.errors import (
     RunInProgressError,
     SessionMismatchError,
 )
+from domain.models import CallbackReceipt
 from infrastructure.callback_verifier import SESSION_ID_HEADER, SIGNATURE_HEADER, TIMESTAMP_HEADER, sign
 from infrastructure.database.repositories import ConversationRepository, VisitorNumberRepository
 from infrastructure.django.client import DjangoClient
@@ -383,7 +385,7 @@ async def test_taking_over_while_the_bot_still_owes_the_visitor_a_reply_leaves_t
     assert (taken.mode, taken.last_message_role, taken.run_state) == (Mode.HUMAN, Role.USER, RunState.IDLE)
     assert taken.visitor_waiting_since == asked.last_message_at  # since the visitor's message, not the take over
     # The stopped run's reply never arrives, so only an operator reply ends the wait.
-    assert await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "late"}, {}) == ApplyOutcome.IGNORED
+    assert (await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "late"}, {})).outcome == ApplyOutcome.IGNORED
     assert (await _conversation(uow_factory, conversation.id)).visitor_waiting_since == asked.last_message_at
     await operators.reply(conversation.id, 1, 3, "Hello", display_name=None)
     assert (await _conversation(uow_factory, conversation.id)).visitor_waiting_since is None
@@ -526,7 +528,7 @@ async def test_reply_after_the_release_unconfirmed_start_raced_a_slow_start_is_n
     assert django.stopped == [100]
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.mode, stored.run_state, stored.late_reply_run_id) == (Mode.BOT, RunState.IDLE, None)
-    outcome = await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "too late"}, {"total_tokens": 4})
+    outcome = (await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "too late"}, {"total_tokens": 4})).outcome
     assert outcome == ApplyOutcome.IGNORED
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.tokens_used, stored.turns) == (4, 0)
@@ -540,7 +542,7 @@ async def test_reply_of_a_run_stopped_by_a_claim_is_never_posted(orchestrator, u
     await operators.claim(conversation.id, 1, operator_id=1, force=False, display_name=None)
     if released_back_to_bot:
         await operators.release(conversation.id, 1, operator_id=1)
-    outcome = await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "bot after claim"}, {"total_tokens": 6})
+    outcome = (await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "bot after claim"}, {"total_tokens": 6})).outcome
     assert outcome == ApplyOutcome.IGNORED
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.tokens_used, stored.turns) == (6, 0)
@@ -691,7 +693,7 @@ async def _running(orchestrator, uow_factory, **binding_overrides):
 
 async def test_apply_end_stores_reply_and_counts(orchestrator, uow_factory):
     binding, conversation, _, run_id = await _running(orchestrator, uow_factory)
-    outcome = await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "Hello", "actions": [{"type": "buttons"}]}, {"total_tokens": 42})
+    outcome = (await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "Hello", "actions": [{"type": "buttons"}]}, {"total_tokens": 42})).outcome
     assert outcome == ApplyOutcome.APPLIED
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.run_state, stored.active_run_id, stored.tokens_used, stored.turns, stored.mode) == (RunState.IDLE, None, 42, 1, Mode.BOT)
@@ -700,7 +702,7 @@ async def test_apply_end_stores_reply_and_counts(orchestrator, uow_factory):
     async with uow_factory() as uow:
         assert await uow.usage.daily_tokens(binding.id, utc_today()) == 42
     assert (await _events(uow_factory, conversation.id))[-2:] == ["message.created", "run.finished"]
-    assert await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "again"}, {"total_tokens": 42}) == ApplyOutcome.DUPLICATE
+    assert (await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "again"}, {"total_tokens": 42})).outcome == ApplyOutcome.DUPLICATE
     assert (await _conversation(uow_factory, conversation.id)).tokens_used == 42
 
 
@@ -744,7 +746,7 @@ async def test_apply_error_status_hands_off_when_enabled(orchestrator, uow_facto
 
 async def test_apply_ignores_an_unknown_run(orchestrator, uow_factory):
     _, conversation, _, _ = await _running(orchestrator, uow_factory)
-    assert await orchestrator.apply_run_result(new_id(), 100, "end", {"reply": "?"}, {"total_tokens": 5}) == ApplyOutcome.IGNORED
+    assert (await orchestrator.apply_run_result(new_id(), 100, "end", {"reply": "?"}, {"total_tokens": 5})).outcome == ApplyOutcome.IGNORED
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.run_state, stored.tokens_used) == (RunState.RUNNING, 0)
 
@@ -783,7 +785,7 @@ async def test_fanout_failure_does_not_fail_a_committed_submit(orchestrator, uow
 
 async def test_apply_counts_a_non_integer_token_total_as_zero(orchestrator, uow_factory):
     _, conversation, _, run_id = await _running(orchestrator, uow_factory)
-    assert await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "ok"}, {"total_tokens": "oops"}) == ApplyOutcome.APPLIED
+    assert (await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "ok"}, {"total_tokens": "oops"})).outcome == ApplyOutcome.APPLIED
     stored = await _conversation(uow_factory, conversation.id)
     assert stored.tokens_used == 0 and stored.turns == 1
 
@@ -839,7 +841,7 @@ def clock(monkeypatch):
 
 async def _reply(orchestrator, uow_factory, conversation_id, session_id, tokens):
     run_id = await _active_run(uow_factory, conversation_id)
-    assert await orchestrator.apply_run_result(run_id, session_id, "end", {"reply": "ok"}, {"total_tokens": tokens}) == ApplyOutcome.APPLIED
+    assert (await orchestrator.apply_run_result(run_id, session_id, "end", {"reply": "ok"}, {"total_tokens": tokens})).outcome == ApplyOutcome.APPLIED
 
 
 async def test_max_turns_blocks_on_todays_turns_and_restarts_the_next_utc_day(orchestrator, uow_factory, clock):
@@ -1109,7 +1111,7 @@ async def test_ending_during_a_run_stops_it_and_its_late_reply_only_counts_token
     async with uow_factory() as uow:
         events = await uow.events.replay(Stream.CONVERSATION, conversation_id=conversation.id, after_seq=None)
     assert [(e.type, e.payload) for e in events][-2:] == [("run.finished", {"status": "stop"}), ("conversation.closed", {"close_reason": "ended", "closed_at": ended.closed_at.isoformat()})]
-    outcome = await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "too late", "request_human": True}, {"total_tokens": 9})
+    outcome = (await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "too late", "request_human": True}, {"total_tokens": 9})).outcome
     assert outcome == ApplyOutcome.IGNORED
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.tokens_used, stored.turns, stored.mode, stored.is_open) == (9, 0, Mode.BOT, False)
@@ -1229,7 +1231,7 @@ async def test_a_close_while_the_run_starts_is_409_keeps_the_message_and_stops_t
     assert (stored.is_open, stored.run_state, stored.active_run_id) == (False, RunState.IDLE, None)
     assert [m.content for m in await _messages(uow_factory, conversation.id)] == ["hi"]
     assert (await orchestrator.receipt(run_id)).secret  # the stopped run's callback still counts its tokens
-    assert await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "late"}, {"total_tokens": 3}) == ApplyOutcome.IGNORED
+    assert (await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "late"}, {"total_tokens": 3})).outcome == ApplyOutcome.IGNORED
     assert (await _conversation(uow_factory, conversation.id)).tokens_used == 3
 
 
@@ -1327,7 +1329,7 @@ async def test_a_stop_while_the_run_starts_answers_stopped_keeps_the_message_and
     events = await _events(uow_factory, conversation.id)
     assert events.count("run.finished") == 1 and "run.started" not in events
     # The stopped run's result counts its tokens and posts nothing.
-    assert await orchestrator.apply_run_result(run_id, 100, "stop", None, {"total_tokens": 2}) == ApplyOutcome.IGNORED
+    assert (await orchestrator.apply_run_result(run_id, 100, "stop", None, {"total_tokens": 2})).outcome == ApplyOutcome.IGNORED
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.tokens_used, stored.mode) == (2, Mode.BOT)
     assert [m.content for m in await _messages(uow_factory, conversation.id)] == ["hi"]
@@ -1347,3 +1349,94 @@ async def test_a_stop_queued_on_the_first_phases_lock_keeps_the_message_and_answ
     # The stop's own run.finished closes what the widget showed; no run was asked for.
     assert await _events(uow_factory, conversation.id) == ["run.finished", "message.created"]
     assert not [r for r in django.requests if r.url.path == "/api/run-session/"] and django.stopped == []
+
+
+# ---- a bot conversation's queue --------------------------------------------------------------
+
+async def _bot_run(orchestrator, uow_factory, binding, *, queue: bool):
+    """tg-42 sent "one" (its run, session 100, is in flight) and, with `queue`, "two" while it runs.
+
+    Returns the conversation id and the run id.
+    """
+    conversation_id, sent = await orchestrator.submit_from_bot(binding.id, "tg-42", "one")
+    assert sent.state == SubmitState.PROCESSING
+    if queue:
+        _, queued = await orchestrator.submit_from_bot(binding.id, "tg-42", "two")
+        assert queued.state == SubmitState.QUEUED
+    return conversation_id, await _active_run(uow_factory, conversation_id)
+
+
+# A failed run hands the conversation to a person, as a flow asking for one does: both clear the queue.
+@pytest.mark.parametrize(("queue", "status", "result", "names_queue"), [
+    (True, "end", {"reply": "Answer one"}, True),
+    (False, "end", {"reply": "Answer one"}, False),
+    (True, "end", {"reply": "Let me get someone", "request_human": True}, False),
+    (True, "error", None, False),
+], ids=["a queue left waiting", "no queue", "the flow hands off", "the run failed"])
+async def test_an_applied_result_names_the_bot_queue_it_leaves_waiting_and_nothing_else(orchestrator, uow_factory, queue, status, result, names_queue):
+    binding = await _binding(uow_factory)
+    conversation_id, run_id = await _bot_run(orchestrator, uow_factory, binding, queue=queue)
+    applied = await orchestrator.apply_run_result(run_id, 100, status, result, {})
+    assert applied == ApplyResult(ApplyOutcome.APPLIED, conversation_id if names_queue else None)
+
+
+async def test_an_ignored_or_duplicate_result_names_no_queue_while_one_waits(orchestrator, uow_factory):
+    binding = await _binding(uow_factory)
+    conversation_id, run_id = await _bot_run(orchestrator, uow_factory, binding, queue=True)
+    # A run that is not the conversation's: its result only counts tokens.
+    stray = CallbackReceipt(
+        run_id=new_id(), conversation_id=conversation_id, message_id=(await _messages(uow_factory, conversation_id))[0].id,
+        secret="stray-run-secret", created_at=utcnow(),
+    )
+    async with uow_factory() as uow:
+        await uow.receipts.add(stray)
+        await uow.commit()
+    assert await orchestrator.apply_run_result(stray.run_id, 555, "end", {"reply": "stray"}, {}) == ApplyResult(ApplyOutcome.IGNORED)
+    assert await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "Answer one"}, {}) == ApplyResult(ApplyOutcome.APPLIED, conversation_id)
+    # Django retries the callback: the queue still waits for the run the first answer named.
+    assert await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "Answer one"}, {}) == ApplyResult(ApplyOutcome.DUPLICATE)
+    assert (await _conversation(uow_factory, conversation_id)).queued_since is not None
+
+
+async def _take_over(operators, conversation_id):
+    await operators.claim(conversation_id, 1, operator_id=1, force=False, display_name=None)
+
+
+async def _take_over_and_hand_back(operators, conversation_id):
+    await _take_over(operators, conversation_id)
+    await operators.release(conversation_id, 1, operator_id=1)
+
+
+# What the reconciler counts as started: a run in flight, also one whose start answer was lost.
+QUEUED_STARTS = {
+    "a run started": (0, None, False, True),
+    "Django's answer lost": (0, None, True, True),
+    "the budget answered": (50, None, False, False),
+    "taken over while starting": (0, _take_over, False, False),
+    "taken over and handed back while starting": (0, _take_over_and_hand_back, False, False),
+}
+
+
+@pytest.mark.parametrize(("tokens", "while_starting", "answer_lost", "started"), QUEUED_STARTS.values(), ids=QUEUED_STARTS.keys())
+async def test_starting_a_bot_queue_reports_whether_a_run_is_in_flight(orchestrator, uow_factory, settings, django, redis_client, tokens, while_starting, answer_lost, started):
+    binding = await _binding(uow_factory, token_budget_per_conversation=10)
+    conversation_id, run_id = await _bot_run(orchestrator, uow_factory, binding, queue=True)
+    # The result frees the slot and leaves the queue to its caller.
+    await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "Answer one"}, {"total_tokens": tokens})
+    django.lose_run_session_response = answer_lost
+    flows = GatedFlows(settings, transport=django.transport)
+    fanout = RedisFanout(redis_client)
+    gated = ConversationOrchestrator(
+        uow_factory, flows=flows, fanout=fanout, limiter=RedisRateLimiter(redis_client),
+        config=RunConfig(callback_url=CALLBACK_URL, ip_message_rate=Rate(30, 60), ip_conversation_rate=Rate(20, 3600)),
+        visitor_token_idle_seconds=30 * 86400,
+    )
+    starting = asyncio.create_task(gated.start_queued_run(conversation_id))
+    if while_starting:
+        await asyncio.wait_for(flows.blocked.wait(), 5)
+        await while_starting(OperatorOrchestrator(uow_factory, flows=flows, fanout=fanout), conversation_id)
+    flows.release.set()
+    try:
+        assert await asyncio.wait_for(starting, 10) is started
+    finally:
+        await flows.aclose()

@@ -11,6 +11,7 @@ import {
     ChatBindingLimits,
     ChatBindingPatch,
     ChatBindingWithSecret,
+    ChatBotKey,
     ChatContractCheck,
     ChatConversation,
     ChatConversationPage,
@@ -98,6 +99,16 @@ export class ChatApiService {
 
     rotateKey(id: string): Observable<ChatBinding> {
         return this.http.post<ChatBinding>(`${this.operatorUrl}bindings/${id}/rotate-key`, {});
+    }
+
+    /** Creates the desk's bot key, or replaces it: the old one stops working at once. Only this answer holds the key. */
+    createBotKey(id: string): Observable<ChatBotKey> {
+        return this.http.post<ChatBotKey>(`${this.operatorUrl}bindings/${id}/bot-key`, {});
+    }
+
+    /** Turns the bot API off: the bot's calls are refused, and pushes not yet delivered are dropped. */
+    deleteBotKey(id: string): Observable<void> {
+        return this.http.delete<void>(`${this.operatorUrl}bindings/${id}/bot-key`);
     }
 
     getSnippet(id: string): Observable<ChatSnippet> {

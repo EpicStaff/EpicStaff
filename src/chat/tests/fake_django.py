@@ -26,6 +26,11 @@ class FakeDjango:
         self.user_action_status: int | None = 204  # None: EpicStaff unreachable; another status: it refuses the record
 
     @property
+    def started_runs(self) -> list[dict]:
+        """The body of every run-session call, in order: what each started run was given."""
+        return [json.loads(request.content) for request in self.requests if request.url.path == "/api/run-session/"]
+
+    @property
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
 

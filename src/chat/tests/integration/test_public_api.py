@@ -220,7 +220,7 @@ async def test_a_refused_run_logs_its_status_and_none_of_djangos_answer(client, 
 
 async def test_per_ip_message_limit(settings, binding, django, redis_client):
     limited_settings = settings.model_copy(update={"CHAT_IP_MESSAGE_RATE": Rate(1, 60)})
-    app = create_app(limited_settings, django_transport=django.transport, redis_client=redis_client)
+    app = create_app(limited_settings, django_transport=django.transport, redis_client=redis_client, run_delivery_loop=False)
     async with AsyncTestClient(app=app) as limited_client:
         first_id, first_headers = await _create(limited_client, binding)
         second_id, second_headers = await _create(limited_client, binding)

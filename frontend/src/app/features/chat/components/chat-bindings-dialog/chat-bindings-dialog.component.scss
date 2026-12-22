@@ -142,6 +142,37 @@
     color: var(--color-text-secondary);
 }
 
+// A line under a field on what it is for; the style cards' description look.
+.bindings-dialog__hint {
+    margin: 8px 0 0;
+    color: var(--color-text-secondary);
+}
+
+// The bot key: its state or the key shown once, then what can be done with it.
+.bindings-dialog__bot-key {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.bindings-dialog__bot-key-status {
+    margin: 0;
+    color: var(--color-text-primary);
+}
+
+.bindings-dialog__bot-key-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+// The keys a save leaves to show once, in place of the form.
+.bindings-dialog__issued-keys {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
 .bindings-dialog__backlog-lead {
     margin: 0;
 }

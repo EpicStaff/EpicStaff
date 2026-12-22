@@ -1,4 +1,5 @@
 import httpx
+from application.ports import AbstractHostResolver
 from bootstrap.di import get_dependencies
 from bootstrap.lifespans import get_lifespans
 from common.logging import configure_logging
@@ -10,6 +11,7 @@ from presentation.rest.controllers.health import HealthController
 from presentation.rest.controllers.internal import InternalController
 from presentation.rest.controllers.operator import InboxStreamController, OperatorController
 from presentation.rest.controllers.public import PublicController
+from presentation.rest.controllers.server import ServerController
 from presentation.rest.error_handlers import get_error_handlers
 from settings import Settings, load_settings
 
@@ -19,8 +21,16 @@ def create_app(
     *,
     django_transport: httpx.AsyncBaseTransport | None = None,
     redis_client=None,
+    delivery_transport: httpx.AsyncBaseTransport | None = None,
+    host_resolver: AbstractHostResolver | None = None,
+    run_delivery_loop: bool = True,
 ) -> Litestar:
-    """Build the app; tests pass a fake Django transport and a fake Redis."""
+    """Build the app; tests pass fakes for Django, Redis, the desks' bots and DNS.
+
+    Args:
+        run_delivery_loop: Push to the desks' bots on a loop of its own. Tests turn it off and
+            run delivery rounds by hand (`app.state.deliverer.run_once`).
+    """
     settings = settings or load_settings()
     configure_logging(settings.CHAT_LOG_LEVEL)
     return Litestar(
@@ -31,6 +41,7 @@ def create_app(
             InternalController,
             OperatorController,
             PublicController,
+            ServerController,
         ],
         on_startup=get_lifespans("on_startup"),
         on_shutdown=get_lifespans("on_shutdown"),
@@ -44,7 +55,14 @@ def create_app(
             allow_headers=["Authorization", "Content-Type", "X-Organization-Id", "Last-Event-ID"],
         ),
         state=State(
-            {"settings": settings, "django_transport": django_transport, "redis": redis_client}
+            {
+                "settings": settings,
+                "django_transport": django_transport,
+                "redis": redis_client,
+                "delivery_transport": delivery_transport,
+                "host_resolver": host_resolver,
+                "run_delivery_loop": run_delivery_loop,
+            }
         ),
         openapi_config=OpenAPIConfig(title="Chat API", version="1.1.0", path="/chat/schema"),
     )

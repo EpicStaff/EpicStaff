@@ -3,7 +3,7 @@
     [dialogTitle]="formTitle()"
     [closeResult]="saved() ?? undefined"
 >
-    @if (!revealedSecret() && tabs().length > 1) {
+    @if (!showsIssuedKeys() && tabs().length > 1) {
         <div
             dialogBodyHeader
             class="bindings-dialog__tabs"
@@ -28,13 +28,23 @@
         </div>
     }
 
-    @if (revealedSecret(); as secret) {
-        <app-copy-field
-            label="Identity secret (shown once)"
-            [value]="secret"
-            [hidden]="true"
-            info="Store it now; it is never shown again. Editing identity back to signed issues a new one."
-        />
+    @if (showsIssuedKeys()) {
+        <div class="bindings-dialog__issued-keys">
+            @if (revealedSecret(); as secret) {
+                <app-copy-field
+                    label="Identity secret (shown once)"
+                    [value]="secret"
+                    [hidden]="true"
+                    info="Store it now; it is never shown again. Editing identity back to signed issues a new one."
+                />
+            }
+            @if (revealedBotKey(); as botKey) {
+                <ng-container
+                    [ngTemplateOutlet]="botKeyShownOnce"
+                    [ngTemplateOutletContext]="{ $implicit: botKey }"
+                />
+            }
+        </div>
     } @else {
         <form
             class="bindings-dialog__form"
@@ -366,6 +376,100 @@
                     />
                 }
             </div>
+            <!-- Never on create: a new desk has no bot key, and its bot API settings start as the server's defaults. -->
+            @if (binding(); as edited) {
+                <div
+                    class="bindings-dialog__tab"
+                    [hidden]="activeTab() !== 'bot_api'"
+                >
+                    @if (edited.delivery_failing_since; as failingSince) {
+                        <app-hint-message tone="warning">
+                            Delivery failing since {{ failingSince | userDate: 'medium' }}:
+                            {{ edited.delivery_last_error }}
+                        </app-hint-message>
+                    }
+                    <app-copy-field
+                        label="Messages endpoint"
+                        tooltipText="Your bot posts each of its users' messages here, with the bot key."
+                        [value]="edited.messages_endpoint"
+                    />
+                    <div
+                        #botKeySection
+                        class="bindings-dialog__bot-key"
+                    >
+                        @if (revealedBotKey(); as botKey) {
+                            <ng-container
+                                [ngTemplateOutlet]="botKeyShownOnce"
+                                [ngTemplateOutletContext]="{ $implicit: botKey }"
+                            />
+                        } @else {
+                            <app-tooltip
+                                label="Bot key"
+                                tooltipText="Your bot sends it as a bearer token with each call; the pushes to the delivery URL are signed with it."
+                            />
+                            <p class="bindings-dialog__bot-key-status text-body">{{ botKeyStatus() }}</p>
+                        }
+                        @if (canUpdate()) {
+                            <div class="bindings-dialog__bot-key-actions">
+                                @if (edited.bot_api_enabled) {
+                                    <app-button
+                                        type="outline-primary"
+                                        leftIcon="refresh"
+                                        [disabled]="isChangingBotKey()"
+                                        (click)="rotateBotKey()"
+                                        >Rotate bot key</app-button
+                                    >
+                                    <app-button
+                                        type="outline-danger"
+                                        [disabled]="isChangingBotKey()"
+                                        (click)="turnOffBotApi()"
+                                        >Turn off bot API</app-button
+                                    >
+                                } @else {
+                                    <app-button
+                                        #createBotKeyButton
+                                        type="outline-primary"
+                                        [disabled]="isChangingBotKey()"
+                                        (click)="createBotKey()"
+                                        >Create bot key</app-button
+                                    >
+                                }
+                            </div>
+                        }
+                    </div>
+                    <div class="bindings-dialog__field">
+                        <app-custom-input
+                            label="Delivery URL"
+                            formControlName="delivery_url"
+                            placeholder="https://bot.example.com/chat-events"
+                            [invalid]="showsError('delivery_url')"
+                            [ariaDescribedby]="deliveryUrlHintId() + ' ' + deliveryUrlErrors.id()"
+                        />
+                        <p
+                            class="bindings-dialog__hint text-body-small"
+                            [id]="deliveryUrlHintId()"
+                        >
+                            Your bot's HTTPS endpoint. Replies, operator messages, hand-offs and closes are sent here.
+                        </p>
+                        <app-validation-errors
+                            #deliveryUrlErrors
+                            [control]="form.controls.delivery_url"
+                        />
+                    </div>
+                    <!-- As the webhook trigger's allowed senders, without presets. -->
+                    <app-allowed-senders-field
+                        tooltipText="Who may call the bot API. A caller with the right bot key from outside this setting is refused with 403."
+                        [modeControl]="form.controls.bot_source_mode"
+                        [listControl]="form.controls.bot_allowed_source_cidrs"
+                        [mode]="botSourceMode()"
+                        [entries]="botSenders()"
+                        [rules]="senderRules"
+                        [hints]="senderHints"
+                        [maxEntriesText]="senderLimitText"
+                        [error]="botSenderError()"
+                    />
+                </div>
+            }
             <!--
             What a save does to the desk's existing conversations, on the tab where the change was made. Only one
             copy has the id (ids are unique), which Save's description points at.
@@ -392,7 +496,7 @@
         </form>
     }
 
-    @if (!revealedSecret() && !isCreating() && canUpdate()) {
+    @if (!showsIssuedKeys() && !isCreating() && canUpdate()) {
         <app-button
             dialogFooterStart
             type="ghost"
@@ -401,7 +505,7 @@
             >Rotate key</app-button
         >
     }
-    @if (revealedSecret()) {
+    @if (showsIssuedKeys()) {
         <app-button
             dialogFooter
             type="primary"
@@ -416,7 +520,7 @@
             >Cancel</app-button
         >
     }
-    @if (!revealedSecret()) {
+    @if (!showsIssuedKeys()) {
         <!-- Read on focus: a save that closes or hands back existing conversations cannot be undone. -->
         <app-button
             dialogFooter
@@ -428,4 +532,18 @@
             {{ isSubmitting() ? 'Saving...' : 'Save' }}
         </app-button>
     }
+
+    <!-- A new bot key, masked like the identity secret: the eye shows it, Copy copies it either way. -->
+    <ng-template
+        #botKeyShownOnce
+        let-botKey
+    >
+        <app-copy-field
+            #botKeyCopyField
+            label="Bot key (shown once)"
+            [value]="botKey"
+            [hidden]="true"
+            info="Store it now; it is never shown again."
+        />
+    </ng-template>
 </app-dialog-shell>

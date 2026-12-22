@@ -8,6 +8,7 @@ from application.orchestrators.streams import StreamOrchestrator
 from application.ports import AbstractTickets, CallerCredentials
 from domain.enums import InboxOrder, InboxSection, Mode
 from domain.errors import ForbiddenError, InvalidTokenError
+from domain.models import Binding
 from domain.search import InboxSearch
 from litestar import Controller, Request, delete, get, patch, post, put, status_codes
 from litestar.exceptions import ValidationException
@@ -33,6 +34,12 @@ def _caller(request: Request, operator: Operator) -> CallerCredentials:
     )
 
 
+def _desk_output[T: schemas.BindingOutput](
+    bindings: BindingOrchestrator, binding: Binding, schema: type[T] = schemas.BindingOutput
+) -> T:
+    return schema.from_binding(binding, bindings.messages_endpoint(binding.id))
+
+
 class OperatorController(Controller):
     """EpicStaff users with the JWT + org header; every route names the `chats` action it needs."""
 
@@ -46,9 +53,7 @@ class OperatorController(Controller):
     async def list_bindings(
         self, operator: Operator, bindings: BindingOrchestrator
     ) -> list[schemas.BindingOutput]:
-        return [
-            schemas.BindingOutput.model_validate(b) for b in await bindings.list(operator.org_id)
-        ]
+        return [_desk_output(bindings, binding) for binding in await bindings.list(operator.org_id)]
 
     @get(path="/bindings/my-aliases", opt={"chats_action": "read"})
     async def my_aliases(
@@ -106,13 +111,13 @@ class OperatorController(Controller):
         bindings: BindingOrchestrator,
     ) -> schemas.BindingWithSecretOutput:
         binding = await bindings.create(_caller(request, operator), data.model_dump())
-        return schemas.BindingWithSecretOutput.model_validate(binding)
+        return _desk_output(bindings, binding, schemas.BindingWithSecretOutput)
 
     @get(path="/bindings/{binding_id:uuid}", opt={"chats_action": "read"})
     async def get_binding(
         self, binding_id: UUID, operator: Operator, bindings: BindingOrchestrator
     ) -> schemas.BindingOutput:
-        return schemas.BindingOutput.model_validate(await bindings.get(binding_id, operator.org_id))
+        return _desk_output(bindings, await bindings.get(binding_id, operator.org_id))
 
     @patch(path="/bindings/{binding_id:uuid}", opt={"chats_action": "update"})
     async def update_binding(
@@ -127,7 +132,7 @@ class OperatorController(Controller):
             binding_id, _caller(request, operator), data.model_dump(exclude_unset=True)
         )
         schema = schemas.BindingWithSecretOutput if secret_rotated else schemas.BindingOutput
-        return schema.model_validate(binding)
+        return _desk_output(bindings, binding, schema)
 
     @delete(
         path="/bindings/{binding_id:uuid}",
@@ -147,9 +152,32 @@ class OperatorController(Controller):
     async def rotate_key(
         self, binding_id: UUID, operator: Operator, bindings: BindingOrchestrator
     ) -> schemas.BindingOutput:
-        return schemas.BindingOutput.model_validate(
-            await bindings.rotate_key(binding_id, operator.org_id, operator.user_id)
+        return _desk_output(
+            bindings, await bindings.rotate_key(binding_id, operator.org_id, operator.user_id)
         )
+
+    @post(
+        path="/bindings/{binding_id:uuid}/bot-key",
+        status_code=status_codes.HTTP_200_OK,
+        opt={"chats_action": "update"},
+        summary="Create or replace the desk's bot key; shown once",
+    )
+    async def create_bot_key(
+        self, binding_id: UUID, operator: Operator, bindings: BindingOrchestrator
+    ) -> schemas.BotKeyOutput:
+        bot_key = await bindings.create_bot_key(binding_id, operator.org_id, operator.user_id)
+        return schemas.BotKeyOutput(bot_key=bot_key)
+
+    @delete(
+        path="/bindings/{binding_id:uuid}/bot-key",
+        status_code=status_codes.HTTP_204_NO_CONTENT,
+        opt={"chats_action": "update"},
+        summary="Turn the desk's bot API off; pending pushes are dropped",
+    )
+    async def remove_bot_key(
+        self, binding_id: UUID, operator: Operator, bindings: BindingOrchestrator
+    ) -> None:
+        await bindings.remove_bot_key(binding_id, operator.org_id, operator.user_id)
 
     @post(
         path="/bindings/{binding_id:uuid}/pause",
@@ -159,8 +187,8 @@ class OperatorController(Controller):
     async def pause_binding(
         self, binding_id: UUID, operator: Operator, bindings: BindingOrchestrator
     ) -> schemas.BindingOutput:
-        return schemas.BindingOutput.model_validate(
-            await bindings.pause(binding_id, operator.org_id, operator.user_id)
+        return _desk_output(
+            bindings, await bindings.pause(binding_id, operator.org_id, operator.user_id)
         )
 
     @post(
@@ -175,9 +203,7 @@ class OperatorController(Controller):
         operator: Operator,
         bindings: BindingOrchestrator,
     ) -> schemas.BindingOutput:
-        return schemas.BindingOutput.model_validate(
-            await bindings.resume(binding_id, _caller(request, operator))
-        )
+        return _desk_output(bindings, await bindings.resume(binding_id, _caller(request, operator)))
 
     @get(path="/bindings/{binding_id:uuid}/snippet", opt={"chats_action": DESK_BUILDER_ACTIONS})
     async def snippet(

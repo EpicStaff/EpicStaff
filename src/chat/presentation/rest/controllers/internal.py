@@ -4,6 +4,7 @@ from uuid import UUID
 
 from application.orchestrators.conversation import ConversationOrchestrator
 from application.orchestrators.retention import RetentionOrchestrator
+from common.logging import error_summary
 from common.utils import INTEGER_COLUMN_MAX
 from domain.enums import TERMINAL_RUN_STATUSES
 from domain.errors import UnknownRunError
@@ -13,12 +14,31 @@ from infrastructure.callback_verifier import (
     TIMESTAMP_HEADER,
     verify,
 )
-from litestar import Controller, Request, delete, get, post, status_codes
+from litestar import Controller, Request, Response, delete, get, post, status_codes
+from litestar.background_tasks import BackgroundTask
 from litestar.exceptions import ClientException
 from litestar.params import Parameter
+from loguru import logger
 
 from presentation.rest.guards import internal_api_key_guard
 from presentation.rest.schemas import internal as schemas
+
+
+async def _start_queued_run(conversations: ConversationOrchestrator, conversation_id: UUID) -> None:
+    """Start a bot queue's run once the callback is answered; a failure is only logged.
+
+    The result is committed by then, so nothing here may fail the callback. A queue whose run
+    did not start stays queued, and the reconcile loop starts it.
+    """
+    try:
+        await conversations.start_queued_run(conversation_id)
+    except Exception as error:
+        # Never the error's text: a failed write's error can quote what it wrote.
+        logger.error(
+            "Queued run of conversation {} failed to start: {}",
+            conversation_id,
+            error_summary(error),
+        )
 
 
 class InternalController(Controller):
@@ -39,11 +59,13 @@ class InternalController(Controller):
     )
     async def session_callback(
         self, request: Request, run_id: UUID, conversations: ConversationOrchestrator
-    ) -> dict[str, str]:
+    ) -> Response[dict[str, str]]:
         """Apply a run's result. The run id comes from the URL the chat handed Django at start.
 
         The session id is bound to the run on first sight, so the callback works even when
         Django's start response never reached the chat. Unknown run → 404, so Django retries.
+        A bot queue the result leaves waiting gets its run after the response is sent: Django
+        is not kept waiting on its own run-session call.
         """
         raw_session_id = request.headers.get(SESSION_ID_HEADER)
         if not raw_session_id or not (raw_session_id.isascii() and raw_session_id.isdigit()):
@@ -55,7 +77,7 @@ class InternalController(Controller):
             raise UnknownRunError()
         if not receipt.secret:
             # Already applied, or refused at start: no secret left to verify against. 200 stops retries.
-            return {"result": "ignored"}
+            return Response({"result": "ignored"})
         verify(
             receipt.secret,
             request.headers.get(TIMESTAMP_HEADER),
@@ -76,14 +98,20 @@ class InternalController(Controller):
             raise ClientException("Body does not describe the session named in the header.")
         if payload["status"] not in TERMINAL_RUN_STATUSES:
             raise ClientException(f"status must be one of {sorted(TERMINAL_RUN_STATUSES)}.")
-        outcome = await conversations.apply_run_result(
+        applied = await conversations.apply_run_result(
             run_id,
             session_id,
             payload["status"],
             payload.get("end_node_result"),
             payload.get("token_usage") or {},
         )
-        return {"result": outcome.value}
+        queued = applied.queued_conversation_id
+        return Response(
+            {"result": applied.outcome.value},
+            background=(
+                BackgroundTask(_start_queued_run, conversations, queued) if queued else None
+            ),
+        )
 
     @post(
         path="/retention/purge",

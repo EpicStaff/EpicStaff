@@ -1,17 +1,23 @@
 import asyncio
+import contextlib
 from collections import defaultdict
 from collections.abc import Callable
 from typing import Literal
 
 import redis.asyncio as redis_asyncio
+from application.orchestrators.bot_gate import BotGate
+from application.orchestrators.delivery import PUSH_TIMEOUT_SECONDS, Deliverer
 from application.orchestrators.identity import OperatorIdentity
 from application.orchestrators.lifecycle import LifecycleTimers
 from application.orchestrators.reconcile import Reconciler
 from common.logging import error_summary
 from common.utils import utcnow
+from infrastructure.crypto.cipher import FernetCipher
 from infrastructure.database.config import make_engine, make_session_factory
 from infrastructure.database.unit_of_work import SQLAlchemyUnitOfWork
+from infrastructure.delivery.sender import HttpDeliverySender
 from infrastructure.django.client import DjangoClient
+from infrastructure.network.host_resolver import AsyncioHostResolver
 from infrastructure.redis.counters import RedisRateLimiter
 from infrastructure.redis.fanout import RedisFanout
 from infrastructure.redis.tickets import RedisTickets
@@ -55,6 +61,12 @@ async def init_clients(app: Litestar) -> None:
     app.state.limiter = RedisRateLimiter(app.state.redis)
     app.state.tickets = RedisTickets(app.state.redis, settings.CHAT_TICKET_TTL)
     app.state.identity = OperatorIdentity(app.state.django, settings.CHAT_IDENTITY_CACHE_TTL)
+    app.state.cipher = FernetCipher(settings.CHAT_ENCRYPTION_KEY)
+    if app.state.get("host_resolver") is None:
+        app.state.host_resolver = AsyncioHostResolver()
+    app.state.bot_gate = BotGate(
+        lambda: SQLAlchemyUnitOfWork(app.state.session_factory), cipher=app.state.cipher
+    )
 
 
 async def _reconcile_forever(app: Litestar) -> None:
@@ -96,6 +108,41 @@ async def stop_reconcile(app: Litestar) -> None:
     task = app.state.get("reconcile_task")
     if task:
         task.cancel()
+
+
+# After init_database and init_clients. The deliverer exists even with the loop off, so a round
+# can be run by hand (tests do).
+@on_startup
+async def start_delivery(app: Litestar) -> None:
+    app.state.delivery_sender = HttpDeliverySender(
+        app.state.host_resolver,
+        # The deliverer's lease outlasts this limit; another would let two workers send a row.
+        timeout_seconds=PUSH_TIMEOUT_SECONDS,
+        allow_private=app.state.settings.CHAT_DELIVERY_ALLOW_PRIVATE_URLS,
+        transport=app.state.get("delivery_transport"),
+    )
+    app.state.deliverer = Deliverer(
+        lambda: SQLAlchemyUnitOfWork(app.state.session_factory),
+        sender=app.state.delivery_sender,
+        cipher=app.state.cipher,
+    )
+    app.state.delivery_task = None
+    if app.state.run_delivery_loop:
+        app.state.delivery_task = asyncio.create_task(app.state.deliverer.run_forever())
+
+
+@on_shutdown
+async def stop_delivery(app: Litestar) -> None:
+    task = app.state.get("delivery_task")
+    if task:
+        # Awaited, so the pushes in flight are cancelled and done before the sender and the
+        # database go; their rows keep their lease and are sent again after it.
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+    sender = app.state.get("delivery_sender")
+    if sender:
+        await sender.aclose()
 
 
 @on_shutdown

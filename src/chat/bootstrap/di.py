@@ -96,6 +96,9 @@ def bindings(state: State) -> BindingOrchestrator:
                 "close_after_seconds": settings.CHAT_CLOSE_AFTER_MAX,
             },
         ),
+        cipher=state.cipher,
+        host_resolver=state.host_resolver,
+        allow_private_delivery_urls=settings.CHAT_DELIVERY_ALLOW_PRIVATE_URLS,
     )
 
 

@@ -4,8 +4,11 @@ from uuid import UUID
 
 from domain.enums import (
     BindingStyle,
+    BotSourceMode,
+    Channel,
     CloseReason,
     ConversationStatus,
+    DeliveryType,
     IdentityMode,
     Mode,
     OnBudgetExhausted,
@@ -58,6 +61,28 @@ class Binding:
     handback_message: str
     # How long a Support conversation may stay silent before it closes; Ongoing ignores it.
     close_after_seconds: int
+    # The bot API. The key the customer's bot presents, encrypted (AbstractCipher); None: the
+    # desk has no bot API. Never the key itself.
+    bot_key_encrypted: str | None
+    # Where the desk's bot conversations are pushed; empty pushes nothing.
+    delivery_url: str
+    bot_source_mode: BotSourceMode
+    # The networks the bot may call from, normalized (see `allowed_senders`); empty unless `list`.
+    bot_allowed_source_cidrs: list[str]
+    # The latest push outcome of any of the desk's conversations: since when pushes fail or are
+    # lost (None while the latest one went through) and why, in a fixed word (`expired` for one
+    # dropped unsent) or `HTTP <status>`.
+    delivery_failing_since: datetime | None
+    delivery_last_error: str
+
+    @property
+    def bot_api_enabled(self) -> bool:
+        return self.bot_key_encrypted is not None
+
+    @property
+    def pushes_enabled(self) -> bool:
+        """Whether the desk's bot conversations get pushes: it takes a key to sign them and a URL."""
+        return self.bot_api_enabled and bool(self.delivery_url)
 
     def response_due_at(self, conversation: "Conversation") -> datetime | None:
         """When the visitor's wait for a person runs past the response time.
@@ -141,6 +166,11 @@ class Conversation:
     last_message_preview: str
     handoff_reason: str
     created_at: datetime
+    # The subject is unique among the open conversations of one desk and channel.
+    channel: Channel
+    # Bot channel only: since when user messages wait for the run in flight to finish; the run
+    # after it answers them all. None when nothing waits.
+    queued_since: datetime | None = None
     # Set only when an unconfirmed start was released: that run may still post its reply late.
     late_reply_run_id: UUID | None = None
     # When it last left bot mode; None exactly while in bot mode. The human inbox queues by it.
@@ -199,10 +229,10 @@ class Conversation:
     def close(self, reason: CloseReason, now: datetime, by_user_id: int | None = None) -> bool:
         """Close for good; False when it already was, whoever closed it.
 
-        Nobody waits on a closed conversation and no run holds it: the wait ends and the run
-        slot is freed, so a late reply is dropped and only counts its tokens. The mode, the
-        hand-off and the holder stay as they were, a snapshot of who had it. The database
-        refuses a closed row that still waits or runs.
+        Nobody waits on a closed conversation and no run holds it: the wait ends, the bot queue
+        is dropped and the run slot is freed, so a late reply is dropped and only counts its
+        tokens. The mode, the hand-off and the holder stay as they were, a snapshot of who had
+        it. The database refuses a closed row that still waits, queues or runs.
 
         Args:
             by_user_id: The operator who resolved it: set exactly when `reason` is `resolved`.
@@ -216,6 +246,7 @@ class Conversation:
         self.status, self.close_reason, self.closed_at = ConversationStatus.CLOSED, reason, now
         self.closed_by_user_id = by_user_id
         self.visitor_waiting_since = None
+        self.queued_since = None
         self.run_state, self.active_run_id, self.active_since = RunState.IDLE, None, None
         self.late_reply_run_id = None
         return True
@@ -264,6 +295,9 @@ class Conversation:
         failed). After a bot or operator answer it starts none. The database refuses a row where
         any of these disagree with the mode.
 
+        Leaving bot mode also ends the bot queue (`queued_since`): the queued messages stay in
+        the thread for the person, and no run starts for them.
+
         Raises:
             ConversationClosedError: It is closed.
         """
@@ -273,6 +307,8 @@ class Conversation:
             self.visitor_waiting_since = None
         elif self.mode == Mode.BOT:
             self.handoff_at = now
+            # Messages queued for the bot are a person's to answer now; no run starts for them.
+            self.queued_since = None
             if mode == Mode.HUMAN and self.last_message_role in UNANSWERED_ROLES:
                 self.visitor_waiting_since = self.last_message_at
         if mode == Mode.AWAITING_HUMAN and self.visitor_waiting_since is None:
@@ -375,6 +411,31 @@ class ConversationEvent:
     type: str
     payload: dict
     created_at: datetime
+    seq: int | None = field(default=None)
+
+
+@dataclass
+class Delivery:
+    """One push owed to a desk's bot: an outbox row, written in the transaction of the event it
+    reports and deleted once sent or given up.
+
+    Only a conversation's lowest-`seq` row is ever sent, so a bot gets its pushes in order.
+    """
+
+    # Sent as the push's `X-Chat-Delivery-Id` and body `id`; the bot dedupes by it.
+    id: UUID
+    binding_id: UUID
+    conversation_id: UUID
+    type: DeliveryType
+    # The whole JSON body pushed, built when the event happened.
+    payload: dict
+    attempts: int
+    # When a pass may send it next. None while an earlier row of its conversation is pending; its
+    # `created_at` once it is the first; a claim moves it past the push's lease, a failure past
+    # its backoff. Set by the repository, never by the writer.
+    next_attempt_at: datetime | None
+    created_at: datetime
+    # Assigned by the database on insert: the push order.
     seq: int | None = field(default=None)
 
 

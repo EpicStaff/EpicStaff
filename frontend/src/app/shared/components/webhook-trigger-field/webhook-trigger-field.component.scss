@@ -1,6 +1,5 @@
 @use '../../../../styles/header-action-buttons';
 @use '../../../../styles/string-list';
-@use '../../../../styles/validation-message';
 
 :host {
     display: flex;
@@ -63,24 +62,9 @@
     margin-bottom: 8px;
 }
 
-// Allowed senders: the choice, its hint, and (for a list) the address editor, with the Telegram row and its add
-// button in the editor's frame, drawn with the editor's own row and button styles.
+// The Telegram row and its add button of the allowed senders, in the address editor's frame, drawn with the editor's
+// own row and button styles.
 .wt-senders {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-
-    // The hints' size, but prose: it wraps between words, unlike a URL.
-    &__hint {
-        font-size: 0.8125rem;
-        color: var(--color-text-secondary);
-        margin: 0;
-    }
-
-    &__error {
-        @include validation-message.item;
-    }
-
     // The row, then its note: spaced as the list spaces a row and its message.
     &__preset {
         display: flex;
@@ -114,22 +98,5 @@
 
     &__add-telegram {
         @include string-list.add-button;
-    }
-
-    &__readonly {
-        display: flex;
-        flex-direction: column;
-        gap: 0.25rem;
-        margin: 0;
-        padding: 0;
-        list-style: none;
-    }
-
-    &__readonly-entry {
-        color: var(--color-text-primary);
-        font-size: var(--text-body-size);
-        font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
-        word-break: break-word;
     }
 }
