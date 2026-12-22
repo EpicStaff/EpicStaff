@@ -165,6 +165,32 @@
         }
     }
 
+    // Under a long visitor message's text, in the bubble: Show more / Show less, a link-like button.
+    &__more {
+        display: block;
+        margin-top: 4px;
+        padding: 0;
+        border: none;
+        border-radius: 2px;
+        background: transparent;
+        color: var(--accent-color);
+        font-size: var(--text-body-small-large-size);
+        font-weight: var(--text-body-small-large-weight);
+        line-height: var(--text-body-small-large-line-height);
+        white-space: nowrap;
+        cursor: pointer;
+        transition: color 0.2s ease-in-out;
+
+        &:hover {
+            color: var(--accent-color-hover);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--accent-color);
+            outline-offset: 2px;
+        }
+    }
+
     &__session {
         color: var(--accent-color);
     }

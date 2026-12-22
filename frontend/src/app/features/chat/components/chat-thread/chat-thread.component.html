@@ -69,6 +69,32 @@
                             class="message__content message__content--markdown"
                             [innerHTML]="message.content | chatMarkdown"
                         ></div>
+                    } @else if (message.role === 'user') {
+                        <!-- A long one shows its first lines; Show more opens it while the thread stays open. -->
+                        @let expanded = expandedMessageIds().has(message.id);
+                        <div class="message__content">
+                            <!-- textContent: an interpolation on its own line would add the indent to pre-wrap text. -->
+                            <div
+                                #visitorText
+                                #clamp="chatTextClamp"
+                                [id]="messageTextId(message.id)"
+                                [appChatTextClamp]="visitorMessageLines"
+                                [appChatTextClampExpanded]="expanded"
+                                [textContent]="message.content"
+                            ></div>
+                            @if (clamp.overflows()) {
+                                <button
+                                    #moreButton
+                                    type="button"
+                                    class="message__more"
+                                    [attr.aria-expanded]="expanded"
+                                    [attr.aria-controls]="messageTextId(message.id)"
+                                    (click)="toggleExpanded(message.id, visitorText, moreButton)"
+                                >
+                                    {{ expanded ? 'Show less' : 'Show more' }}
+                                </button>
+                            }
+                        </div>
                     } @else {
                         <div class="message__content">{{ message.content }}</div>
                     }

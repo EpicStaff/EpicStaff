@@ -28,6 +28,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { ToastService } from '../../../../services/notifications';
+import { ChatTextClampDirective } from '../../directives/chat-text-clamp.directive';
 import { ChatConversation, ChatOperatorMessage } from '../../models/chat.model';
 import { ChatMarkdownPipe } from '../../pipes/chat-markdown.pipe';
 import { CHAT_MESSAGES_PAGE_SIZE, ChatApiService } from '../../services/chat-api.service';
@@ -49,6 +50,8 @@ import { ChatThreadHeaderComponent } from '../chat-thread-header/chat-thread-hea
 
 // The closed banner's time changes form at midnight only ("14:05", then "Oct 5, 14:05"): a minute is close enough.
 const CLOCK_TICK_MS = 60_000;
+// A pasted text can run to thousands of lines: a visitor message longer than this shows its first lines only.
+const VISITOR_MESSAGE_LINES = 10;
 
 /** Something that happened to the conversation, shown as a line in the thread: queued (orange) or joined (green). */
 interface ThreadEvent {
@@ -76,6 +79,7 @@ interface PlacedThreadEvent extends ThreadEvent {
         AppSvgIconComponent,
         ButtonComponent,
         ChatMarkdownPipe,
+        ChatTextClampDirective,
         ChatThreadComposerComponent,
         ChatThreadHeaderComponent,
         JsonEditorComponent,
@@ -103,6 +107,8 @@ export class ChatThreadComponent {
     readonly hasOlderMessages = signal(false);
     /** Messages whose raw data is open. */
     protected readonly openRawIds = signal<ReadonlySet<string>>(new Set());
+    /** Long visitor messages shown in full. */
+    protected readonly expandedMessageIds = signal<ReadonlySet<string>>(new Set());
     readonly isLoadingOlder = signal(false);
     // The composer knows of a run its send just started before the stream does; none while closed (no composer).
     protected readonly isBotReplying = computed(() => this.composer()?.isProcessing() ?? false);
@@ -238,11 +244,16 @@ export class ChatThreadComponent {
         this.chatInboxStream.readyEpoch();
         untracked(() => this.loadThread(id));
     });
-    // Not on a reconnect: the same messages stay on screen, open.
-    private readonly closeRawDataOnSelect = effect(() => {
+    // Raw data and long messages close on another conversation; not on a reconnect: the same messages stay on screen.
+    private readonly closeMessagesOnSelect = effect(() => {
         this.conversationId();
-        untracked(() => this.openRawIds.set(new Set()));
+        untracked(() => {
+            this.openRawIds.set(new Set());
+            this.expandedMessageIds.set(new Set());
+        });
     });
+
+    protected readonly visitorMessageLines = VISITOR_MESSAGE_LINES;
 
     protected readonly isActionPending = inject(ChatConversationActionsService).isPending;
     protected readonly isPhone = inject(PhoneLayoutService).isPhone;
@@ -390,12 +401,29 @@ export class ChatThreadComponent {
 
     /** Opens or closes a message's raw data, under its buttons. */
     toggleRaw(messageId: string): void {
-        this.openRawIds.update((ids) => {
-            const next = new Set(ids);
-            if (next.has(messageId)) next.delete(messageId);
-            else next.add(messageId);
-            return next;
-        });
+        this.openRawIds.update((ids) => toggledId(ids, messageId));
+    }
+
+    /**
+     * Shows a long visitor message in full, or its first lines again, without moving the thread around it: opening
+     * keeps the text's top where it was, so reading goes on below the fade; closing keeps the button under the pointer.
+     */
+    protected toggleExpanded(messageId: string, text: HTMLElement, button: HTMLElement): void {
+        const anchor = this.expandedMessageIds().has(messageId) ? button : text;
+        const anchorTop = anchor.getBoundingClientRect().top;
+        this.expandedMessageIds.update((ids) => toggledId(ids, messageId));
+        afterNextRender(
+            () => {
+                const scroller = this.threadScroller()?.nativeElement;
+                if (scroller) scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+            },
+            { injector: this.injector }
+        );
+    }
+
+    /** The id of a visitor message's text, which its Show more button controls. */
+    protected messageTextId(messageId: string): string {
+        return `chat-message-text-${messageId}`;
     }
 
     /** The id of a message's raw data panel, which its Raw data button controls. */
@@ -474,4 +502,12 @@ export class ChatThreadComponent {
         const rootBox = root.getBoundingClientRect();
         if (sentinelBox.bottom > rootBox.top && sentinelBox.top < rootBox.bottom) this.loadOlderMessages();
     }
+}
+
+/** The ids with `id` added, or taken out when it is there already. */
+function toggledId(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
+    const next = new Set(ids);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
 }
