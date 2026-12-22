@@ -1,5 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { NodeType } from '@shared/models';
 
@@ -11,7 +11,10 @@ import {
     KnowledgeRetrieverNodeModel,
     StartNodeModel,
 } from '../core/models/node.model';
+import { mapAgentNodeToModel } from '../utils/load/nodes/agent-node.mapper';
+import { LIVE_NODE_ID, liveAgent } from '../utils/testing/live-graph.fixture';
 import { FlowService } from './flow.service';
+import { FlowFileAccessStore } from './flow-file-access.store';
 import { FlowIssuesService } from './flow-issues.service';
 
 const BASE = {
@@ -49,7 +52,11 @@ describe('FlowIssuesService', () => {
             providers: [provideHttpClient(), provideHttpClientTesting(), provideLoadedExecutionTimeoutLimits()],
         });
         service = TestBed.inject(FlowIssuesService);
-        TestBed.inject(FlowService).setFlow({ nodes: [extractor, knowledge], connections: [] });
+        TestBed.inject(FlowService).setFlow({
+            nodes: [extractor, knowledge],
+            connections: [],
+            storageFilePermissions: [],
+        });
     });
 
     it('lists what a run needs from a file node and a knowledge node, before any save', () => {
@@ -91,7 +98,7 @@ describe('FlowIssuesService', () => {
 
         beforeEach(() => {
             flowService = TestBed.inject(FlowService);
-            flowService.setFlow({ nodes: [start, end], connections: [] });
+            flowService.setFlow({ nodes: [start, end], connections: [], storageFilePermissions: [] });
         });
 
         it('lists a Start with nothing connected and End outputs that are not flow variables', () => {
@@ -102,7 +109,7 @@ describe('FlowIssuesService', () => {
         });
 
         it('clears the Start issue once a node is connected to it', () => {
-            flowService.setFlow({ nodes: [start], connections: [startWire] });
+            flowService.setFlow({ nodes: [start], connections: [startWire], storageFilePermissions: [] });
 
             expect(service.issues()).toEqual([]);
         });
@@ -115,4 +122,43 @@ describe('FlowIssuesService', () => {
             expect(service.issues().map((issue) => issue.id)).toContain('run-refusal');
         });
     });
+
+    // The issues panel lists the node header's warnings: a file the agent asks for that the flow gives nothing of.
+    it.each([
+        { case: 'nothing given', givenActions: [], warnings: 1 },
+        { case: 'all given', givenActions: ['read', 'update'], warnings: 0 },
+    ])(
+        'warns about a saved agent node whose surfaces ask for a file the flow does not give: $case',
+        ({ givenActions, warnings }) => {
+            const FLOW_ID = 42;
+            const agent = mapAgentNodeToModel({ ...liveAgent, agent_definition: 3 });
+            TestBed.inject(FlowService).setFlow({ nodes: [agent], connections: [], storageFilePermissions: [] });
+            TestBed.inject(FlowFileAccessStore).load(FLOW_ID);
+            TestBed.inject(HttpTestingController)
+                .expectOne((request) => request.url.endsWith(`graphs/${FLOW_ID}/storage-access-summary/`))
+                .flush({
+                    storage_file_permissions: [],
+                    nodes: [
+                        {
+                            node_type: 'agent_node',
+                            id: LIVE_NODE_ID.agent,
+                            node_name: 'Agent',
+                            is_file_access_locked: false,
+                            surface_file_requests: [
+                                {
+                                    storage_file: 14,
+                                    reference_names: { storage_file: 'finance/' },
+                                    requested_actions: ['read', 'update'],
+                                    given_actions: givenActions,
+                                },
+                            ],
+                        },
+                    ],
+                });
+
+            expect(
+                service.issues().filter((issue) => issue.type === 'warning' && issue.path === agent.id)
+            ).toHaveLength(warnings);
+        }
+    );
 });

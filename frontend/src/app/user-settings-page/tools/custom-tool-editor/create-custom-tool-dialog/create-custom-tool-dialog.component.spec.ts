@@ -378,7 +378,6 @@ describe('CreateCustomToolDialogComponent', () => {
             { provide: ConfigService, useValue: { apiUrl: '/api/' } },
             { provide: CurrentUserRefreshService, useValue: { handleForbidden: vi.fn() } },
         ]);
-        fixture.componentInstance.form.controls.useStorage.setValue(true);
 
         fixture.componentInstance.submit();
         fixture.detectChanges();
@@ -458,7 +457,6 @@ describe('CreateCustomToolDialogComponent', () => {
 
 describe('CreateCustomToolDialogComponent code locked by file access', () => {
     const REASON = "Can't edit 'Fetch orders': it runs with file access you don't have";
-    const STORAGE_TOOL: GetPythonCodeToolRequest = { ...STORED_TOOL, use_storage: true };
 
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => vi.unstubAllGlobals());
@@ -473,7 +471,7 @@ describe('CreateCustomToolDialogComponent code locked by file access', () => {
     }
 
     it('shows the reason and locks the code and venv, leaving the name editable', () => {
-        const { fixture } = openDialog(STORAGE_TOOL, true, undefined, REASON);
+        const { fixture } = openDialog(STORED_TOOL, true, undefined, REASON);
         fixture.componentInstance.togglePythonSection();
         fixture.detectChanges();
 
@@ -485,16 +483,21 @@ describe('CreateCustomToolDialogComponent code locked by file access', () => {
         expect(dialogElement(fixture).querySelector<HTMLInputElement>('app-custom-input input')!.disabled).toBe(false);
     });
 
-    it('keeps the code and venv read-only while the detail is loading, and unlocks if it fails', () => {
+    // Any tool that is not built-in may run with file access its surfaces grant; only its detail says whether it does.
+    it.each<[string, (detail: Subject<GetPythonCodeToolRequest>) => void]>([
+        ['answers with no reason', (detail) => detail.next({ ...STORED_TOOL, code_edit_locked_reason: null })],
+        ['cannot be loaded', (detail) => detail.error(new HttpErrorResponse({ status: 500 }))],
+    ])('keeps the code and venv read-only until the detail answers, and unlocks when it %s', (_case, answer) => {
         const detail = new Subject<GetPythonCodeToolRequest>();
-        const { fixture } = openDialog(STORAGE_TOOL, true, undefined, detail);
+        const { fixture } = openDialog(STORED_TOOL, true, undefined, detail);
         fixture.componentInstance.togglePythonSection();
         fixture.detectChanges();
 
         expect(codeEditorIsReadOnly(fixture)).toBe(true);
         expect(venvIsReadOnly(fixture)).toBe(true);
 
-        detail.error(new HttpErrorResponse({ status: 500 }));
+        answer(detail);
+        detail.complete();
         fixture.detectChanges();
 
         expect(codeEditorIsReadOnly(fixture)).toBe(false);
@@ -516,8 +519,8 @@ describe('CreateCustomToolDialogComponent name, description and variables locked
             ui_collapsed: true,
         },
     ];
-    // A tool without storage: its code is not locked, what the model is told about it can be.
-    const TOOL = { ...STORED_TOOL, use_storage: false, variables: LOADED_VARIABLES };
+    // Its code is not locked (the detail gives no code reason); what the model is told about it can be.
+    const TOOL = { ...STORED_TOOL, variables: LOADED_VARIABLES };
 
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => {

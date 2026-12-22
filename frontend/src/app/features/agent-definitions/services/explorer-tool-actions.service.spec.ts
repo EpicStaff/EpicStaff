@@ -1,7 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
+import { ActionCode, ResourceCode } from '@shared/models';
 import { of } from 'rxjs';
 
+import { PermissionsService } from '../../../services/auth/permissions.service';
 import { ALPHA, TOOL_LABELS } from '../../tools/utils/builtin-tool-labels.testing';
 import { ExplorerToolActionsService } from './explorer-tool-actions.service';
 import {
@@ -78,5 +80,58 @@ describe('ExplorerToolActionsService "Delete all unused"', () => {
             (spy) => spy.mock.calls
         );
         expect(toasts).toHaveLength(1);
+    });
+});
+
+// Each tool's ⋮ is judged on that tool's own actions; a copy creates a tool, which only the role can allow.
+describe('ExplorerToolActionsService tool ⋮', () => {
+    const EVERY_ACTION = [ActionCode.Read, ActionCode.Update, ActionCode.Delete, ActionCode.Export];
+
+    /** The ⋮ item ids of each tool, loaded from the tool list, for a role holding the `granted` actions on every resource. */
+    async function menuIds(granted: ActionCode[]): Promise<Record<string, string[]>> {
+        const role = { can: (_resource: ResourceCode, action: ActionCode): boolean => granted.includes(action) };
+        await loadedToolsStore(
+            [
+                toolRow('custom', 1, 'Parser', { entity_actions_allowed: [ActionCode.Read] }),
+                // Shares its id with "Parser".
+                toolRow('mcp', 1, 'Slack', { entity_actions_allowed: EVERY_ACTION }),
+                toolRow('custom', 2, 'Report'),
+                toolRow('custom', 3, 'Web search', { built_in: true, entity_actions_allowed: EVERY_ACTION }),
+            ],
+            [],
+            {},
+            [
+                ExplorerToolActionsService,
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+                { provide: PermissionsService, useValue: { can: role.can, canAny: () => true } },
+            ]
+        );
+        const actions = TestBed.inject(ExplorerToolActionsService);
+        const ids = (kind: 'custom' | 'mcp', id: number) => actions.menuItems(kind, id).map((item) => item.id);
+        return {
+            parser: ids('custom', 1),
+            slack: ids('mcp', 1),
+            report: ids('custom', 2),
+            webSearch: ids('custom', 3),
+        };
+    }
+
+    it("offers each tool's own actions to a role with every permission, and a copy of each", async () => {
+        expect(await menuIds([ActionCode.Create, ...EVERY_ACTION])).toEqual({
+            parser: ['duplicate', 'view_details', 'show_used_places'],
+            slack: ['duplicate', 'view_details', 'show_used_places', 'export', 'delete'],
+            report: ['duplicate', 'view_details', 'show_used_places', 'export', 'delete'],
+            // A built-in tool has no author and cannot be deleted.
+            webSearch: ['duplicate', 'show_used_places', 'export'],
+        });
+    });
+
+    it('offers no copy to a role without Create, and judges a tool loaded without its actions on the role', async () => {
+        expect(await menuIds([ActionCode.Read])).toEqual({
+            parser: ['view_details', 'show_used_places'],
+            slack: ['view_details', 'show_used_places', 'export', 'delete'],
+            report: ['view_details', 'show_used_places'],
+            webSearch: ['show_used_places', 'export'],
+        });
     });
 });

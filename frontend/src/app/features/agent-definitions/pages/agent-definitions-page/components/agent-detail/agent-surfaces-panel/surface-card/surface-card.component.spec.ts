@@ -363,7 +363,6 @@ describe('SurfaceCardComponent "Remove all files"', () => {
                         storageFileMeta: signal(new Map()),
                     },
                 },
-                { provide: StorageDragService, useValue: { isDragging: signal(false) } },
                 { provide: CollectionsStorageService, useValue: {} },
                 { provide: ToastService, useValue: {} },
                 { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
