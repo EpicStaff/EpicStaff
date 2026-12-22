@@ -42,6 +42,7 @@ const EDITED_USER: AggregatedUser = {
     avatarUrl: null,
     isSuperadmin: false,
     isActive: true,
+    lastLogin: null,
     memberships: [membership(101, ALPHA), membership(102, BETA), membership(103, READ_ONLY), membership(104, OUTSIDE)],
 };
 
