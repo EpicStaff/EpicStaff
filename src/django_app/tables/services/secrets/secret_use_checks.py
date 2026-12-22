@@ -102,12 +102,14 @@ def check_embedding_model_write(actor: SecretActor | None, instance, data: dict)
 
 @_one_write
 def check_decision_config_write(actor: SecretActor | None, instance, data: dict) -> None:
-    """Gate a DecisionConfig write: its API-key secret, and its base URL and provider while it has one.
+    """Gate a DecisionConfig write: its secrets, and its base URL and provider while it carries one.
 
-    The provider and the connection's endpoint fields decide where the key goes, so
-    changing either on a config that keeps a key needs secrets:USE, reported under that
-    field. A pinned-org principal never sets an endpoint field, key or not. Choosing an
-    LLM config is not a secret use, as for agents.
+    The config carries a secret through its API-key secret and through markers in
+    `connection`; choosing the key or adding a marker needs Use on that secret, removing
+    one is free. The provider and the connection's endpoint fields decide where those
+    secrets go, so changing either on a config that carries one needs secrets:USE,
+    reported under that field. A pinned-org principal never sets an endpoint field,
+    secret or not. Choosing an LLM config is not a secret use, as for agents.
     """
     current_provider = _persisted_value(instance, "provider")
     incoming_provider = data.get("provider", current_provider)
@@ -121,6 +123,12 @@ def check_decision_config_write(actor: SecretActor | None, instance, data: dict)
     )
 
     check_secret_reference(actor, instance, data, attribute="api_key_secret")
+    secret_use_service.check_markers(
+        actor,
+        field_path=("connection",),
+        current_headers=current_connection,
+        incoming_headers=incoming_connection,
+    )
     carried_secret_ids = referenced_secret_ids_after_write(instance, data, "api_key_secret")
     carried_marker_names = extract_secret_marker_names(incoming_connection)
     _check_endpoints(

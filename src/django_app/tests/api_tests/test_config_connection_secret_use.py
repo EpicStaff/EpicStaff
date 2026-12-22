@@ -7,13 +7,16 @@ no secret has. The API returns the markers as stored, never the values they name
 
 import pytest
 from ai_models.models import LLMConfig, LLMModel, Provider, DecisionConfig
+from rbac.access.entity_permissions.errors import EntityPermissionDeniedError
 from rbac.models.enums import Permission, ResourceType
 from tables.services.secrets import secret_service
+from tables.services.secrets.secret_use_checks import check_decision_config_write
+from tables.services.secrets.secret_use_service import SecretActor
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.entity_permission_fixtures import assert_use_denied
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tests.error_envelope import details_by_attr, error_codes, error_text
+from tests.error_envelope import error_codes, error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -233,14 +236,14 @@ DECISION_CONFIGS = "/api/decision-configs/"
 
 # Choosing another key is covered with every other key field in test_secret_use_fk_fields.py.
 @pytest.mark.parametrize(
-    ("change", "attr"),
+    "change",
     [
-        ({"connection": {"base_url": "https://elsewhere.example"}}, "connection.base_url"),
-        ({"provider": "perplexity", "model_name": "perplexity/pplx-decider-latest"}, "provider"),
+        {"connection": {"base_url": "https://elsewhere.example"}},
+        {"provider": "perplexity", "model_name": "perplexity/pplx-decider-latest"},
     ],
     ids=["base-url", "provider-keeping-the-key"],
 )
-def test_sending_a_decision_model_key_elsewhere_needs_use(no_use_client, use_client, acme, change, attr):
+def test_sending_a_decision_model_key_elsewhere_needs_use(no_use_client, use_client, acme, change):
     key = secret_service.create(text="ts-key", org=acme, name="TYPESAFE_KEY")
     config = DecisionConfig.objects.create(
         custom_name="jev", provider="typesafe", model_name="typesafe/jev-1.14.0", api_key_secret=key, org=acme
@@ -252,8 +255,7 @@ def test_sending_a_decision_model_key_elsewhere_needs_use(no_use_client, use_cli
     provider_after_refusal = config.provider
     allowed = use_client.patch(url, change, format="json")
 
-    assert refused.status_code == 400, refused.data
-    assert list(details_by_attr(refused.data)) == [attr]
+    assert_use_denied(refused, key)
     assert provider_after_refusal == "typesafe"
     assert allowed.status_code == 200, allowed.data
     assert {name: allowed.data[name] for name in change} == change
@@ -278,3 +280,37 @@ def test_a_decision_model_base_url_without_a_key_needs_no_use(no_use_client):
 
     assert moved.status_code == 200, moved.data
     assert moved.data["connection"] == {"base_url": "https://laya-2.example"}
+
+
+def test_adding_a_secret_marker_to_a_decision_config_connection_needs_use(
+    custom_role_user, acme, aws_key, other_aws_key
+):
+    # Judged on the write check itself: no decision provider of today's catalog declares a
+    # secret connection field, so the endpoint and the import refuse any marker before this
+    # check runs, while the run resolves a marker wherever it sits in `connection`.
+    viewer = custom_role_user(
+        acme, "decision-marker-viewer@example.com", {ResourceType.SECRETS: Permission.READ}
+    )
+    actor = SecretActor.for_user(viewer, acme.pk)
+    base_url = "https://azure.example"
+    config = DecisionConfig.objects.create(
+        custom_name="azure decider",
+        provider="azure_ai",
+        connection={"base_url": base_url, "api_version": _marker("AWS_KEY")},
+        org=acme,
+    )
+
+    # Keeping the stored marker is free.
+    check_decision_config_write(
+        actor, config, {"connection": {"base_url": base_url, "api_version": _marker("AWS_KEY")}}
+    )
+    with pytest.raises(EntityPermissionDeniedError) as refused:
+        check_decision_config_write(
+            actor,
+            config,
+            {"connection": {"base_url": base_url, "api_version": _marker("OTHER_AWS_KEY")}},
+        )
+
+    assert refused.value.context["denied_entities"] == [
+        {"entity_type": "secret", "id": other_aws_key.id, "name": "OTHER_AWS_KEY", "action": "use"}
+    ]
