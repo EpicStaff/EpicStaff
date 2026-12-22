@@ -101,3 +101,11 @@ class ToolListItemSerializer(serializers.Serializer):
     setting_variables = ToolSettingVariableSerializer(
         many=True, help_text="The user_input and mixed variables of a Python tool; [] for MCP."
     )
+    entity_actions_allowed = serializers.ListField(
+        child=serializers.CharField(), help_text="The caller's actions on the tool."
+    )
+    copy_blocked_reason = serializers.CharField(
+        allow_null=True,
+        help_text="Why the caller may not copy the tool: a secret it uses lacks the caller's "
+        "Use. Null when the caller may.",
+    )

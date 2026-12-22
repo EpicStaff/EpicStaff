@@ -18,10 +18,12 @@ export interface ToolListRow {
     /** The active organization's labels on the tool. */
     labels: number[];
     built_in_labels: number[];
-    /** A custom tool whose code reads secrets: copying it needs Secrets: Use. */
+    /** A custom tool whose code reads secrets. */
     uses_secrets: boolean;
     /** The user's own actions on the tool; absent when the server sends none (the role decides then). */
     entity_actions_allowed?: ActionCode[];
+    /** Why this user cannot copy the tool (a secret it uses they may not use); null when they can. */
+    copy_blocked_reason: string | null;
     updated_at: string;
     usage: { agent_surface: number; shared_surface: number; inline_surface: number };
     /** The variables a surface connection sets (Python tools; empty for MCP), in the tool's `variables` shape. */

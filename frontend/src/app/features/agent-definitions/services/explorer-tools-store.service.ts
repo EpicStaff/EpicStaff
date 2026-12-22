@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { computed, effect, inject, Injectable, signal, untracked } from '@angular/core';
-import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest, toSecretIds } from '@shared/models';
+import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest } from '@shared/models';
 import { extractServerMessage } from '@shared/utils';
 import { Observable, of, Subscription } from 'rxjs';
 import { finalize, map } from 'rxjs/operators';
@@ -31,8 +31,8 @@ export interface ExplorerTool {
     labelIds: number[];
     /** Built-in labels (built-in Python tools only): shown and filtered by, never saved with `labelIds`. */
     builtInLabelIds: number[];
-    /** A custom tool whose code reads secrets: copying it needs Secrets: Use. */
-    usesSecrets: boolean;
+    /** Why this user cannot copy the tool, as the tool list says; null when they can or the list did not say. */
+    copyBlockedReason: string | null;
     /** The user's own actions on the tool; absent when the server sent none (the role decides then). */
     entity_actions_allowed?: ActionCode[];
     /** The open tool only, exactly one set: the tool as the server sent it, which the editor panes open with. */
@@ -108,7 +108,7 @@ function rowToTool(row: ToolListRow): ExplorerTool {
         builtIn: row.built_in,
         labelIds: row.labels,
         builtInLabelIds: row.built_in_labels,
-        usesSecrets: row.uses_secrets,
+        copyBlockedReason: row.copy_blocked_reason,
         entity_actions_allowed: row.entity_actions_allowed,
     };
 }
@@ -250,7 +250,7 @@ export class ExplorerToolsStore {
                     builtIn: false,
                     labelIds: labels,
                     builtInLabelIds: [],
-                    usesSecrets: false,
+                    copyBlockedReason: null,
                     entity_actions_allowed: mcpTool.entity_actions_allowed,
                     mcpTool,
                 },
@@ -266,7 +266,7 @@ export class ExplorerToolsStore {
                 builtIn: pythonTool.built_in,
                 labelIds: labels,
                 builtInLabelIds: pythonTool.built_in_labels,
-                usesSecrets: toSecretIds(pythonTool.python_code?.secrets).length > 0,
+                copyBlockedReason: null,
                 entity_actions_allowed: pythonTool.entity_actions_allowed,
                 pythonTool,
             },

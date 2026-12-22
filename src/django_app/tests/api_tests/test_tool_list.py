@@ -2,9 +2,12 @@
 
 Rows are slim (no code, full variables, libraries or MCP connection settings), carry their
 usage counts, labels and settable variables, and are filtered, sorted and paged by the server.
+Each reader sees only the tools their role may view, with their own actions on each and
+whether they may copy it.
 """
 
 import datetime
+import re
 
 import pytest
 from django.db import connection
@@ -20,11 +23,13 @@ from agents.models import (
     SurfacePythonTool,
     ToolMode,
 )
+from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import AgentNode, Graph
 from tables.models.label_models import Label
 from tables.models.python_models import PythonCode
 from tables.models.secret_models import Secret
+from tests.entity_permission_fixtures import ITEM_FACTORIES, client_of, give_rule, make_role
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tools.models import McpTool, PythonCodeTool
 
@@ -41,6 +46,8 @@ ROW_FIELDS = {
     "updated_at",
     "usage",
     "setting_variables",
+    "entity_actions_allowed",
+    "copy_blocked_reason",
 }
 ZERO_USAGE = {"agent_surface": 0, "shared_surface": 0, "inline_surface": 0}
 
@@ -87,9 +94,9 @@ def _attach(surface, tool):
         SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode=ToolMode.ALLOW)
 
 
-def _agent_surface(tool, org):
+def _agent_surface(tool, org, agent=None):
     number = Surface.objects.count()
-    agent = AgentDefinition.objects.create(name=f"agent-{number}", org=org)
+    agent = agent or AgentDefinition.objects.create(name=f"agent-{number}", org=org)
     _attach(Surface.objects.create(name=f"owned-{number}", org=org, owner_agent=agent), tool)
 
 
@@ -97,8 +104,8 @@ def _shared_surface(tool, org):
     _attach(Surface.objects.create(name=f"shared-{Surface.objects.count()}", org=org), tool)
 
 
-def _inline_surface(python_tool, org):
-    graph = Graph.objects.create(name=f"graph-{Graph.objects.count()}", org=org)
+def _inline_surface(python_tool, org, graph=None):
+    graph = graph or Graph.objects.create(name=f"graph-{Graph.objects.count()}", org=org)
     agent_node = AgentNode.objects.create(graph=graph, node_name="agent_node")
     inline = AgentInlineSurface.objects.create(agent_node=agent_node)
     AgentInlineSurfacePythonTool.objects.create(
@@ -555,6 +562,147 @@ def test_needs_tools_read(client_as, custom_role_user, acme, permissions, status
     assert response.status_code == status
 
 
+# ---- per-item rules ----
+# The custom role "Support" may View (and create) tools, agents and flows and View secrets
+# by default; own rules widen or hide single items.
+
+READ, CREATE, UPDATE, DELETE, USE = (
+    Permission.READ,
+    Permission.CREATE,
+    Permission.UPDATE,
+    Permission.DELETE,
+    Permission.USE,
+)
+
+
+@pytest.fixture
+def support_role(acme):
+    return make_role(
+        acme,
+        "Support",
+        **{
+            ResourceType.TOOLS.value: int(READ | CREATE),
+            ResourceType.SECRETS.value: int(READ),
+            ResourceType.AGENTS.value: int(READ),
+            ResourceType.FLOWS.value: int(READ),
+        },
+    )
+
+
+@pytest.fixture
+def support_client(django_user_model, acme, support_role):
+    user = django_user_model.objects.create_user(
+        email="support-tool-list@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=acme, role=support_role)
+    return client_of(user, acme)
+
+
+@pytest.mark.django_db
+def test_tool_list_hides_a_tool_hidden_by_a_rule(support_client, support_role, acme):
+    for hidden in (_python("Payroll export", org=acme), _mcp("Payroll sync", org=acme)):
+        give_rule(support_role, hidden, 0)
+    only_hidden = _get(support_client)
+    shown = _python("Order lookup", org=acme)
+    visible_agent = AgentDefinition.objects.create(name="Order desk", org=acme)
+    hidden_agent = AgentDefinition.objects.create(name="Payroll agent", org=acme)
+    visible_flow = Graph.objects.create(name="Refunds flow", org=acme)
+    hidden_flow = Graph.objects.create(name="Payroll flow", org=acme)
+    give_rule(support_role, hidden_agent, 0)
+    give_rule(support_role, hidden_flow, 0)
+    for agent in (visible_agent, hidden_agent):
+        _agent_surface(shown, acme, agent=agent)
+    for flow in (visible_flow, hidden_flow):
+        _inline_surface(shown, acme, graph=flow)
+
+    listed = _get(support_client)
+
+    assert (only_hidden.data["count"], only_hidden.data["results"]) == (0, [])
+    assert (only_hidden.data["has_tools"], only_hidden.data["has_exportable_tools"]) == (False, False)
+    assert (listed.data["count"], _keys(listed)) == (1, [_key(shown)])
+    assert (listed.data["has_tools"], listed.data["has_exportable_tools"]) == (True, True)
+    # The surfaces of the hidden agent and the hidden flow are not counted.
+    assert _rows(listed)[_key(shown)]["usage"] == {
+        "agent_surface": 1,
+        "shared_surface": 0,
+        "inline_surface": 1,
+    }
+
+
+@pytest.mark.django_db
+def test_tool_list_rows_carry_the_readers_actions(support_client, support_role, acme):
+    tools = {
+        "python view-only": _python("Order lookup", org=acme),
+        "mcp view-only": _mcp("Order search", org=acme),
+        "python editable": _python("Refund helper", org=acme),
+        "mcp editable": _mcp("Refund sync", org=acme),
+        "built-in": _python("Web search"),
+    }
+    for name in ("python editable", "mcp editable"):
+        give_rule(support_role, tools[name], READ | UPDATE | DELETE)
+
+    rows = _rows(_get(support_client))
+
+    assert {name: rows[_key(tool)]["entity_actions_allowed"] for name, tool in tools.items()} == {
+        "python view-only": ["read"],
+        "mcp view-only": ["read"],
+        "python editable": ["read", "update", "delete"],
+        "mcp editable": ["read", "update", "delete"],
+        "built-in": ["read"],
+    }
+
+
+@pytest.mark.django_db
+def test_tool_list_copy_blocked_names_no_hidden_secret(support_client, support_role, acme):
+    make_secret = ITEM_FACTORIES["secret"]
+    usable = make_secret(acme, "OpenAI key")
+    view_only = make_secret(acme, "Stripe key")
+    hidden = make_secret(acme, "Payroll key")
+    # Use comes from each secret's own rule; the role's Default Actions hold no Use.
+    give_rule(support_role, usable, READ | USE)
+    give_rule(support_role, hidden, 0)
+
+    def python_reading(name, *secrets):
+        tool = _python(name, org=acme)
+        tool.python_code.secrets.set(secrets)
+        return tool
+
+    def mcp_authenticated_by(name, secret):
+        return McpTool.objects.create(
+            name=name,
+            transport="https://example.com/mcp",
+            tool_name="do_thing",
+            auth_secret=secret,
+            org=acme,
+        )
+
+    tools = {
+        "no secret": _python("Order lookup", org=acme),
+        "usable": python_reading("Refund helper", usable),
+        "view-only": python_reading("Invoice reader", usable, view_only),
+        "hidden": python_reading("Bonus export", usable, hidden),
+        "mcp usable": mcp_authenticated_by("Refund sync", usable),
+        "mcp view-only": mcp_authenticated_by("Invoice sync", view_only),
+    }
+
+    rows = _rows(_get(support_client))
+    reasons = {name: rows[_key(tool)]["copy_blocked_reason"] for name, tool in tools.items()}
+
+    assert {name: reason is None for name, reason in reasons.items()} == {
+        "no secret": True,
+        "usable": True,
+        "view-only": False,
+        "hidden": False,
+        "mcp usable": True,
+        "mcp view-only": False,
+    }
+    for name in ("view-only", "hidden", "mcp view-only"):
+        assert isinstance(reasons[name], str) and reasons[name].strip(), (name, reasons[name])
+    # A secret out of the reader's sight is neither named nor counted.
+    assert hidden.name not in reasons["hidden"], reasons["hidden"]
+    assert not re.search(r"\d", reasons["hidden"]), reasons["hidden"]
+
+
 # ---- query count ----
 
 
@@ -578,15 +726,27 @@ def _populate(org, count, label, built_in_label):
 
 
 @pytest.mark.django_db
-def test_query_count_does_not_grow_with_the_page(acme_client, acme, django_assert_max_num_queries):
+@pytest.mark.parametrize("reader", ["org admin", "role with own rules"])
+def test_query_count_does_not_grow_with_the_page(
+    request, acme, support_role, django_assert_max_num_queries, reader
+):
+    client = request.getfixturevalue("acme_client" if reader == "org admin" else "support_client")
     label = _label("Counted", org=acme)
     built_in_label = _label("Built", org=None)
-    _populate(acme, 5, label, built_in_label)
-    with CaptureQueriesContext(connection) as small_page:
-        _ok(acme_client.get(URL, {"search": "zqcount", "sort": "most_used"}))
 
-    _populate(acme, 50, label, built_in_label)
+    def populate(count):
+        _populate(acme, count, label, built_in_label)
+        if reader == "role with own rules":
+            # The page's actions and copy reasons read these rules.
+            give_rule(support_role, Secret.objects.filter(org=acme).latest("id"), READ | USE)
+            give_rule(support_role, McpTool.objects.filter(org=acme).latest("id"), READ | UPDATE)
+
+    populate(5)
+    with CaptureQueriesContext(connection) as small_page:
+        _ok(client.get(URL, {"search": "zqcount", "sort": "most_used"}))
+
+    populate(50)
     with django_assert_max_num_queries(len(small_page.captured_queries)):
-        response = _ok(acme_client.get(URL, {"search": "zqcount", "sort": "most_used"}))
+        response = _ok(client.get(URL, {"search": "zqcount", "sort": "most_used"}))
 
     assert len(response.data["results"]) == 50

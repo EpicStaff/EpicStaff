@@ -1,5 +1,6 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.access.gates import HasOrgPermission
 from rbac.models.enums import ResourceType
 from rbac.scoping.mixins import OrgScopedResolverMixin
@@ -24,11 +25,11 @@ class ToolListPagination(DefaultLimitOffsetPagination):
         paginated = super().get_paginated_response_schema(schema)
         paginated["properties"]["has_tools"] = {
             "type": "boolean",
-            "description": "The org sees any tool at all, filters aside.",
+            "description": "The reader may view any tool at all, filters aside.",
         }
         paginated["properties"]["has_exportable_tools"] = {
             "type": "boolean",
-            "description": "The org owns a custom Python or MCP tool, filters aside.",
+            "description": "The reader may view a custom Python or MCP tool of the org, filters aside.",
         }
         paginated["required"] += ["has_tools", "has_exportable_tools"]
         return paginated
@@ -42,7 +43,8 @@ class ToolListViewSet(OrgScopedResolverMixin, viewsets.ViewSet):
     """GET /api/tool-list/: the active org's Python and MCP tools as one slim, paged list.
 
     Read-only. Scoped by `ToolListQueryService`: built-in Python tools for every org,
-    custom Python and MCP tools of the active org only.
+    custom Python and MCP tools of the active org only, and of those the ones the caller
+    may View by its role and per-item rules.
     """
 
     # Names the served model for user-action records (`model_of`); never queried.
@@ -54,8 +56,10 @@ class ToolListViewSet(OrgScopedResolverMixin, viewsets.ViewSet):
     @extend_schema(
         summary="Slim paged list of Python and MCP tools",
         description=(
-            "One list of the tools visible to the active organization, both kinds sorted "
-            "and paged together. Rows hold no code, libraries or MCP connection settings. "
+            "One list of the tools of the active organization the caller may view, both kinds "
+            "sorted and paged together. Rows hold no code, libraries or MCP connection settings; "
+            "each carries the caller's actions on it and why the caller may not copy it. Usage "
+            "counts only the surfaces of agents and flows the caller may view. "
             "`has_tools` and `has_exportable_tools` ignore every filter. A label id that is "
             "not a tool label of the active organization or a built-in one is a 400."
         ),
@@ -91,7 +95,9 @@ class ToolListViewSet(OrgScopedResolverMixin, viewsets.ViewSet):
     def list(self, request):
         query_serializer = ToolListQuerySerializer(data=request.query_params)
         query_serializer.is_valid(raise_exception=True)
-        service = ToolListQueryService(self.get_active_org_id())
+        service = ToolListQueryService(
+            self.get_active_org_id(), EntityPermissionResolver.for_request(request)
+        )
 
         paginator = self.pagination_class()
         page = paginator.paginate_queryset(

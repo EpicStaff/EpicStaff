@@ -1,3 +1,4 @@
+import { HttpRequest } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
@@ -133,5 +134,60 @@ describe('ExplorerToolActionsService tool ⋮', () => {
             report: ['view_details', 'show_used_places'],
             webSearch: ['show_used_places', 'export'],
         });
+    });
+});
+
+// A copy re-creates each secret reference of the tool: the server judges each secret's own Use and sends why a copy
+// is blocked on the row; the role's Secrets: Use decides nothing.
+describe('ExplorerToolActionsService tool copy', () => {
+    const BLOCKED = 'A reason only the server writes.';
+
+    async function loaded(roleMayUseSecrets: boolean) {
+        const can = (resource: ResourceCode, action: ActionCode): boolean =>
+            resource === ResourceCode.Secrets ? action === ActionCode.Use && roleMayUseSecrets : true;
+        const harness = await loadedToolsStore(
+            [
+                toolRow('custom', 1, 'Refund helper', { uses_secrets: true, copy_blocked_reason: null }),
+                toolRow('custom', 2, 'Invoice reader', { uses_secrets: true, copy_blocked_reason: BLOCKED }),
+                toolRow('mcp', 3, 'Invoice sync', { copy_blocked_reason: BLOCKED }),
+            ],
+            [],
+            {},
+            [
+                ExplorerToolActionsService,
+                { provide: ConfirmationDialogService, useValue: { confirm: () => of(true) } },
+                { provide: PermissionsService, useValue: { can, canAny: () => true } },
+            ]
+        );
+        return { harness, actions: TestBed.inject(ExplorerToolActionsService) };
+    }
+
+    it.each([
+        ['holds', true],
+        ['lacks', false],
+    ])('offers the copy exactly as the row says when the role %s Secrets: Use', async (_label, roleMayUseSecrets) => {
+        const { actions } = await loaded(roleMayUseSecrets);
+        const copyBlockedReason = (kind: 'custom' | 'mcp', id: number) =>
+            actions.menuItems(kind, id).find((item) => item.id === 'duplicate')?.disabledReason ?? null;
+
+        expect({
+            refundHelper: copyBlockedReason('custom', 1),
+            invoiceReader: copyBlockedReason('custom', 2),
+            invoiceSync: copyBlockedReason('mcp', 3),
+        }).toEqual({ refundHelper: null, invoiceReader: BLOCKED, invoiceSync: BLOCKED });
+    });
+
+    it('sends the copy of a tool the row allows, and none of a tool it blocks, to a role without Secrets: Use', async () => {
+        const { harness, actions } = await loaded(false);
+        const isCopyRequest = (request: HttpRequest<unknown>) =>
+            request.method === 'POST' && request.url.endsWith('/copy/');
+
+        actions.run('custom', harness.store.findTool('custom', 2)!, 'duplicate');
+        await settle();
+        expect(harness.backend.match(isCopyRequest)).toEqual([]);
+
+        actions.run('custom', harness.store.findTool('custom', 1)!, 'duplicate');
+        await settle();
+        expect(harness.backend.expectOne(isCopyRequest).request.url).toBe('/api/python-code-tool/1/copy/');
     });
 });

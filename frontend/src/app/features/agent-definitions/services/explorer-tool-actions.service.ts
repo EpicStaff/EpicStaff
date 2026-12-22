@@ -3,14 +3,8 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AuthorshipDetailsDialogService, AuthorshipDetailsSource, ConfirmationDialogService } from '@shared/components';
-import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest, ResourceCode } from '@shared/models';
-import {
-    canOnEntity,
-    extractServerMessage,
-    movedToRecycleBinMessage,
-    SECRET_CODE_COPY_NEEDS_USE_MESSAGE,
-    showCopyWarnings,
-} from '@shared/utils';
+import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest } from '@shared/models';
+import { canOnEntity, extractServerMessage, movedToRecycleBinMessage, showCopyWarnings } from '@shared/utils';
 import { forkJoin, Observable, of } from 'rxjs';
 import { catchError, finalize, map, switchMap, tap } from 'rxjs/operators';
 
@@ -94,17 +88,11 @@ export class ExplorerToolActionsService {
     menuItems(kind: ToolKind, id: number): ExplorerMenuItem[] {
         const tool = this.tools.findTool(kind, id);
         if (!tool) return [];
-        return toolMenuItems(tool.builtIn, this.copyBlockedReason(tool)).filter((item) =>
+        return toolMenuItems(tool.builtIn, tool.copyBlockedReason).filter((item) =>
             item.action === ActionCode.Create
                 ? this.permissions.can(item.resource, item.action)
                 : canOnEntity(tool, item.action, this.permissions, item.resource)
         );
-    }
-
-    /** Why this user cannot copy the tool (a custom tool reading secrets they may not use); null when they can. */
-    private copyBlockedReason(tool: ExplorerTool): string | null {
-        const locked = tool.usesSecrets && !this.permissions.can(ResourceCode.Secrets, ActionCode.Use);
-        return tool.kind === 'custom' && locked ? SECRET_CODE_COPY_NEEDS_USE_MESSAGE : null;
     }
 
     run(kind: ToolKind, tool: ExplorerTool, action: ToolCardMenuAction, trigger?: HTMLElement): void {
@@ -316,7 +304,7 @@ export class ExplorerToolActionsService {
     }
 
     private copy(kind: ToolKind, tool: ExplorerTool): void {
-        if (this.copyBlockedReason(tool)) return;
+        if (tool.copyBlockedReason) return;
         this.port(kind)
             .copy(tool.id)
             .pipe(takeUntilDestroyed(this.destroyRef))

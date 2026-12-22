@@ -5,6 +5,9 @@ the database sorts and pages the two kinds together. Usage never becomes a per-r
 usage filters are `pk IN (<the org's links>)`, usage sorts order in Python on grouped totals,
 and the per-bucket counts are loaded in grouped queries for the page alone, so a page costs
 the same few queries whatever its size.
+
+Every row is a tool the reader may View, carrying the reader's actions on it; usage counts
+only the surfaces of agents and flows the reader may view.
 """
 
 from collections import defaultdict
@@ -26,7 +29,10 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import Lower
-from rbac.scoping.fields import org_visible_queryset
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
+from rbac.access.entity_permissions.reference_guard import EntityReferenceGuard
+from rbac.access.entity_permissions.registry import kind_for
+from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from tables.exceptions import UnknownToolLabelError
 from tables.models.label_models import Label
 from tables.models.python_models import PythonCode
@@ -73,6 +79,21 @@ _ORDERINGS = {
 _USAGE_SORT_SIGNS = {ToolSortOrder.MOST_USED: -1, ToolSortOrder.UNUSED_FIRST: 1}
 
 _NO_USAGE = dict.fromkeys(UsageBucket.values, 0)
+_PYTHON_TOOL = kind_for("python_tool")
+_MCP_TOOL = kind_for("mcp_tool")
+_KIND_OF_ROW = {"custom": _PYTHON_TOOL, "mcp": _MCP_TOOL}
+#: Why a copy of a row is refused: a secret it uses lacks the reader's Use. Names none of
+#: them, so a secret the reader cannot view is never named or counted.
+_COPY_BLOCKED_REASONS = {
+    "custom": (
+        "This code reads secrets you can't use. "
+        "Copying it requires the Use permission on each of them."
+    ),
+    "mcp": (
+        "This tool connects with a secret you can't use. "
+        "Copying it requires the Use permission on that secret."
+    ),
+}
 _SETTING_INPUT_TYPES = ("user_input", "mixed")
 _SETTING_VARIABLE_KEYS = ("name", "type", "description", "input_type", "required", "default_value")
 
@@ -90,14 +111,16 @@ class ToolListQuery:
 
 
 class ToolListQueryService:
-    """Builds the tool list of one organization: rows, page labels and the unfiltered flags.
+    """Builds one reader's tool list in one organization: rows, page labels and the unfiltered flags.
 
-    Visibility: built-in Python tools (no org) for every org; custom Python and MCP tools
-    of `org_id` only. Labels and usage only ever count the active org's rows.
+    Visibility: built-in Python tools (no org) for every org, custom Python and MCP tools
+    of `org_id` only, and of those the ones `entity_permissions` may View. Labels and
+    usage only ever count the active org's rows.
     """
 
-    def __init__(self, org_id: int):
+    def __init__(self, org_id: int, entity_permissions: EntityPermissionResolver):
         self.org_id = org_id
+        self.entity_permissions = entity_permissions
 
     def rows(self, query: ToolListQuery) -> QuerySet | list[dict]:
         """The filtered, sorted rows, ready to page.
@@ -122,18 +145,20 @@ class ToolListQueryService:
         return combined.order_by(*_ORDERINGS[query.sort], *_TIE_BREAK)
 
     def to_items(self, rows: list[dict]) -> list[dict]:
-        """Turn one page of `rows` into response items, loading their labels and usage in up to eight queries."""
+        """Turn one page of `rows` into response items, loading their labels, usage and copy blocks in up to eleven queries."""
         labels = self._page_labels(rows)
         usage = self._page_usage(rows)
-        return [self._item(row, labels, usage) for row in rows]
+        copy_blocked = self._page_copy_blocked(rows)
+        return [self._item(row, labels, usage, copy_blocked) for row in rows]
 
     def flags(self) -> dict[str, bool]:
-        """`has_tools` and `has_exportable_tools` for the org, ignoring every filter."""
+        """`has_tools` and `has_exportable_tools` for the reader, ignoring every filter."""
+        python_tools = self.entity_permissions.accessible(_PYTHON_TOOL)
         has_exportable = (
-            PythonCodeTool.objects.filter(org_id=self.org_id, built_in=False).exists()
-            or McpTool.objects.filter(org_id=self.org_id).exists()
+            python_tools.filter(built_in=False).exists()
+            or self.entity_permissions.accessible(_MCP_TOOL).exists()
         )
-        has_tools = has_exportable or PythonCodeTool.objects.filter(built_in=True).exists()
+        has_tools = has_exportable or python_tools.filter(built_in=True).exists()
         return {"has_tools": has_tools, "has_exportable_tools": has_exportable}
 
     # ---- rows ----
@@ -142,7 +167,7 @@ class ToolListQueryService:
         wanted = {ToolType.CUSTOM, ToolType.BUILT_IN} & set(query.types or ToolType.values)
         if not wanted:
             return None
-        rows = org_visible_queryset(PythonCodeTool, self.org_id)
+        rows = self.entity_permissions.accessible(_PYTHON_TOOL)
         if len(wanted) == 1:
             rows = rows.filter(built_in=ToolType.BUILT_IN in wanted)
         secret_links = PythonCode.secrets.through.objects.filter(
@@ -170,14 +195,14 @@ class ToolListQueryService:
             "row_name": F("name"),
             "row_description": Value(""),
             "row_built_in": Value(False),
-            # Feeds only the copy-blocked reason for custom code reading secrets.
+            # Only Python code reads secrets by name; an MCP tool has no code.
             "row_uses_secrets": Value(False),
             "row_updated_at": F("updated_at"),
             "row_variables": Value([], output_field=JSONField()),
             "kind_group": Value(2, output_field=IntegerField()),
         }
         return self._finish(
-            org_visible_queryset(McpTool, self.org_id), McpTool, columns, query, label_filters
+            self.entity_permissions.accessible(_MCP_TOOL), McpTool, columns, query, label_filters
         )
 
     def _finish(
@@ -188,10 +213,11 @@ class ToolListQueryService:
         query: ToolListQuery,
         label_filters: list[set[int]],
     ) -> QuerySet:
-        """Apply the shared filters and select `columns` plus usage and sort keys, in one fixed order.
+        """Apply the shared filters and select `columns` plus the reader's actions and the sort key, in one fixed order.
 
         A union matches columns by position, so both kinds must annotate the same names in
-        the same order; every column is an annotation for that reason.
+        the same order; every column is an annotation for that reason. `rows` come from
+        `EntityPermissionResolver.accessible`, which annotates the reader's actions first.
         """
         if query.search:
             rows = rows.filter(name__icontains=query.search)
@@ -200,20 +226,24 @@ class ToolListQueryService:
         if query.unlabeled:
             rows = rows.filter(~Exists(self._label_links(model).filter(self._visible_label_q())))
         if query.usage:
-            used_in = usage_conditions(self.org_id, model)
+            used_in = usage_conditions(
+                self.org_id, model, entity_permissions=self.entity_permissions
+            )
             if query.usage == [UNUSED]:
                 rows = rows.filter(~used_in["any"])
             else:
                 rows = rows.filter(reduce(or_, (used_in[bucket] for bucket in query.usage)))
         rows = rows.annotate(**columns, sort_name=Lower("name"))
-        return rows.values(*columns, "sort_name")
+        return rows.values(_MASK_ANNOTATION, *columns, "sort_name")
 
     def _sorted_by_usage(self, rows: list[dict], sign: int) -> list[dict]:
         usage = {
             (kind, tool_id): buckets
             for kind, model in (("custom", PythonCodeTool), ("mcp", McpTool))
             if any(row["row_kind"] == kind for row in rows)
-            for tool_id, buckets in usage_counts(self.org_id, model).items()
+            for tool_id, buckets in usage_counts(
+                self.org_id, model, entity_permissions=self.entity_permissions
+            ).items()
         }
         for row in rows:
             # Kept on the row so `to_items` does not count the page again.
@@ -295,19 +325,54 @@ class ToolListQueryService:
                 ids_by_kind[row["row_kind"]].append(row["row_id"])
         for kind, model in (("custom", PythonCodeTool), ("mcp", McpTool)):
             if ids_by_kind[kind]:
-                for tool_id, buckets in usage_counts(self.org_id, model, ids_by_kind[kind]).items():
+                counts = usage_counts(
+                    self.org_id,
+                    model,
+                    ids_by_kind[kind],
+                    entity_permissions=self.entity_permissions,
+                )
+                for tool_id, buckets in counts.items():
                     usage[(kind, tool_id)] = buckets
         return usage
 
+    # ---- copies ----
+
+    def _page_copy_blocked(self, rows: list[dict]) -> set[tuple[str, int]]:
+        """The rows of the page a copy is refused for: a secret they use lacks the reader's Use.
+
+        The rule of the copy services (`EntityReferenceGuard._assert_may_copy` on the
+        secrets a copy re-creates), asked once for every secret of the page.
+        """
+        ids_by_kind: dict[str, list[int]] = defaultdict(list)
+        for row in rows:
+            ids_by_kind[row["row_kind"]].append(row["row_id"])
+        secret_links = [
+            (("custom", tool_id), secret_id)
+            for tool_id, secret_id in PythonCodeTool.objects.filter(
+                pk__in=ids_by_kind["custom"], python_code__secrets__isnull=False
+            ).values_list("pk", "python_code__secrets")
+        ] + [
+            (("mcp", tool_id), secret_id)
+            for tool_id, secret_id in McpTool.objects.filter(
+                pk__in=ids_by_kind["mcp"], auth_secret__isnull=False
+            ).values_list("pk", "auth_secret_id")
+        ]
+        refused = EntityReferenceGuard(self.entity_permissions)._ids_a_copy_may_not_reference(
+            "secret", (secret_id for _, secret_id in secret_links)
+        )
+        return {row_key for row_key, secret_id in secret_links if secret_id in refused}
+
     # ---- items ----
 
-    @staticmethod
     def _item(
+        self,
         row: dict,
         labels: dict[tuple[str, int], dict[str, list[int]]],
         usage: dict[tuple[str, int], dict[str, int]],
+        copy_blocked: set[tuple[str, int]],
     ) -> dict:
-        tool_labels = labels.get((row["row_kind"], row["row_id"]))
+        row_key = (row["row_kind"], row["row_id"])
+        tool_labels = labels.get(row_key)
         return {
             "kind": row["row_kind"],
             "id": row["row_id"],
@@ -324,4 +389,10 @@ class ToolListQueryService:
                 for variable in normalize_tool_variables(row["row_variables"])
                 if variable.get("input_type") in _SETTING_INPUT_TYPES
             ],
+            "entity_actions_allowed": self.entity_permissions.actions_allowed(
+                _KIND_OF_ROW[row["row_kind"]], row[_MASK_ANNOTATION]
+            ),
+            "copy_blocked_reason": (
+                _COPY_BLOCKED_REASONS[row["row_kind"]] if row_key in copy_blocked else None
+            ),
         }

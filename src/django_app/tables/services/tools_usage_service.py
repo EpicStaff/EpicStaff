@@ -44,7 +44,7 @@ from agents.models import (
     SurfacePythonTool,
     ToolMode,
 )
-from django.db.models import Count, Q, QuerySet
+from django.db.models import Count, Exists, OuterRef, Q, QuerySet
 from rbac.access.entity_permissions.registry import kind_for, kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
 from tools.models import McpTool, PythonCodeTool
@@ -249,14 +249,49 @@ def _agent_inline_surface_links(org_id: int, tool_class: type) -> QuerySet:
     )
 
 
+def _viewable_links(
+    org_id: int, tool_class: type, entity_permissions: EntityPermissionResolver
+) -> tuple[QuerySet, QuerySet, QuerySet]:
+    """The catalog, task-inline and agent-inline links of `org_id` the caller may see.
+
+    A link of an agent or a flow the caller cannot view is left out whole, so a count
+    built on these says nothing about what the caller cannot see. A shared surface
+    belongs to neither and always counts. Each holder is asked by id in a subquery:
+    no query of its own.
+    """
+    viewable_agents = entity_permissions.accessible(_AGENT)
+    viewable_flows = entity_permissions.accessible(_FLOW)
+
+    def of_viewable_flow(graph_path: str) -> Exists:
+        return Exists(viewable_flows.filter(pk=OuterRef(graph_path)))
+
+    return (
+        _catalog_surface_links(org_id, tool_class).filter(
+            Q(surface__owner_agent__isnull=True)
+            | Exists(viewable_agents.filter(pk=OuterRef("surface__owner_agent_id")))
+        ),
+        _task_inline_surface_links(org_id, tool_class).filter(
+            of_viewable_flow("inline_surface__task_node__graph_id")
+        ),
+        _agent_inline_surface_links(org_id, tool_class).filter(
+            of_viewable_flow("agent_inline_surface__agent_node__graph_id")
+        ),
+    )
+
+
 def usage_counts(
-    org_id: int, tool_class: type, ids: list[int] | None = None
+    org_id: int,
+    tool_class: type,
+    ids: list[int] | None = None,
+    *,
+    entity_permissions: EntityPermissionResolver,
 ) -> dict[int, dict[str, int]]:
     """Per-bucket usage counts of `tool_class` rows in `org_id`, keyed by tool id.
 
-    Counts the same rows `get_tools_usage` does, with one grouped query per link family
+    Counts the links `get_tools_usage` shows whole, with one grouped query per link family
     rather than a subquery per tool, so it costs three queries for one tool or every tool.
-    Only `org_id`'s surfaces count: a built-in tool used by another org reads 0.
+    Only `org_id`'s surfaces count: a built-in tool used by another org reads 0. A link of
+    an agent or a flow the caller cannot view never counts (`_viewable_links`).
 
     Args:
         ids: Tools to count; `None` counts every tool `org_id` uses.
@@ -268,10 +303,10 @@ def usage_counts(
     tool_field = _TOOL_KIND_REGISTRY[tool_class].tool_field
     id_filter = {} if ids is None else {f"{tool_field}__in": ids}
     counts: dict[int, dict[str, int]] = defaultdict(_zero_counts)
+    catalog_links, *inline_links = _viewable_links(org_id, tool_class, entity_permissions)
 
     catalog = (
-        _catalog_surface_links(org_id, tool_class)
-        .filter(**id_filter)
+        catalog_links.filter(**id_filter)
         .order_by()
         .values(tool_field)
         .annotate(
@@ -283,10 +318,7 @@ def usage_counts(
     for tool_id, agent_surface, shared_surface in catalog:
         counts[tool_id]["agent_surface"] = agent_surface
         counts[tool_id]["shared_surface"] = shared_surface
-    for links in (
-        _task_inline_surface_links(org_id, tool_class),
-        _agent_inline_surface_links(org_id, tool_class),
-    ):
+    for links in inline_links:
         inline = (
             links.filter(**id_filter)
             .order_by()
@@ -303,24 +335,27 @@ def _zero_counts() -> dict[str, int]:
     return {"agent_surface": 0, "shared_surface": 0, "inline_surface": 0}
 
 
-def usage_conditions(org_id: int, tool_class: type) -> dict[str, Q]:
+def usage_conditions(
+    org_id: int, tool_class: type, *, entity_permissions: EntityPermissionResolver
+) -> dict[str, Q]:
     """Per bucket, "the `tool_class` row has a usage in it" as a filter condition, plus `"any"`.
 
     Each is `pk IN (<the org's links>)`: not correlated to the row, so the database reads
-    the links once for all rows rather than once per tool.
+    the links once for all rows rather than once per tool. Only the links `usage_counts`
+    counts are read, so a filter agrees with the counts shown.
 
     Returns:
         `{"agent_surface", "shared_surface", "inline_surface", "any"}` to `Q` conditions.
     """
     tool_field = _TOOL_KIND_REGISTRY[tool_class].tool_field
-    catalog_links = _catalog_surface_links(org_id, tool_class)
+    catalog_links, task_inline_links, agent_inline_links = _viewable_links(
+        org_id, tool_class, entity_permissions
+    )
 
     def has(links: QuerySet) -> Q:
         return Q(pk__in=links.values(tool_field))
 
-    inline = has(_task_inline_surface_links(org_id, tool_class)) | has(
-        _agent_inline_surface_links(org_id, tool_class)
-    )
+    inline = has(task_inline_links) | has(agent_inline_links)
     return {
         "agent_surface": has(catalog_links.filter(surface__owner_agent__isnull=False)),
         "shared_surface": has(catalog_links.filter(surface__owner_agent__isnull=True)),

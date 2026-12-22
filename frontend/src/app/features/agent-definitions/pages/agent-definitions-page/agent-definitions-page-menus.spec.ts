@@ -62,6 +62,8 @@ const SECRET_READER = pythonTool({
     python_code: { secrets: [{ id: 7, name: 'token' }] } as unknown as GetPythonCodeToolRequest['python_code'],
 });
 const SLACK = { id: 1, name: 'Slack', labels: [] } as Partial<GetMcpToolRequest> as GetMcpToolRequest;
+/** Why the server says this user may not copy "Secret reader" (a secret its code reads lacks Use). */
+const SECRET_READER_COPY_BLOCKED = 'A reason only the server writes.';
 
 type Can = (resource: ResourceCode, action: ActionCode) => boolean;
 const everything: Can = () => true;
@@ -142,7 +144,10 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
             toolListPage([
                 toolRow('custom', PARSER.id, PARSER.name),
                 toolRow('custom', WEB_SEARCH.id, WEB_SEARCH.name, { built_in: true }),
-                toolRow('custom', SECRET_READER.id, SECRET_READER.name, { uses_secrets: true }),
+                toolRow('custom', SECRET_READER.id, SECRET_READER.name, {
+                    uses_secrets: true,
+                    copy_blocked_reason: SECRET_READER_COPY_BLOCKED,
+                }),
                 toolRow('mcp', SLACK.id, SLACK.name),
             ])
         );
@@ -256,14 +261,15 @@ describe('AgentDefinitionsPageComponent ⋮ of an agent or a tool', () => {
         });
 
         it('a copy this user may not make says why and does nothing', async () => {
-            await render(allBut(ResourceCode.Secrets, ActionCode.Use));
+            // The row's reason decides, not the role: this role holds Secrets: Use.
+            await render(everything);
             await openMenu(place, SECRET_READER.name);
             const duplicate = fixture.debugElement
                 .queryAll(By.css('[role="menuitem"]'))
                 .find((item) => (item.nativeElement as HTMLElement).textContent?.trim() === 'Duplicate')!;
 
             expect((duplicate.nativeElement as HTMLElement).getAttribute('aria-disabled')).toBe('true');
-            expect(duplicate.injector.get(MatTooltip).message).not.toBe('');
+            expect(duplicate.injector.get(MatTooltip).message).toBe(SECRET_READER_COPY_BLOCKED);
 
             pick('Duplicate');
 

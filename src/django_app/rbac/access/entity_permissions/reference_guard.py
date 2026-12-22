@@ -9,7 +9,7 @@ from rbac.access.entity_permissions.errors import (
     _CopyReferenceDeniedError,
     _denied_entities,
 )
-from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION
+from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, EntityPermissionKind
 from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models.enums import Permission
@@ -76,6 +76,16 @@ class EntityReferenceGuard:
         if denied:
             raise _CopyReferenceDeniedError(copied_kind_code=copied_kind_code, denied=denied)
 
+    # NOTE: private until its public name is approved; the tool list uses it.
+    def _ids_a_copy_may_not_reference(self, kind_code: str, entity_ids: Iterable[int]) -> set[int]:
+        """Return the ids among `entity_ids` that `_assert_may_copy` would refuse, in one query.
+
+        For a list that tells ahead of any copy which of its items a copy is refused for;
+        no ids, no query.
+        """
+        kind = kind_for(kind_code)
+        return {entity_id for entity_id, _, _ in self._refused(kind, set(entity_ids) - {None})}
+
     def _denied(
         self,
         references: Mapping[str, Iterable[int]],
@@ -85,23 +95,30 @@ class EntityReferenceGuard:
         for kind_code, entity_ids in references.items():
             kind = kind_for(kind_code)
             new_ids = set(entity_ids) - set(already_referenced.get(kind_code, ())) - {None}
-            if not new_ids:
-                continue
-            needed = int(Permission.READ | kind.reference_action)
-            # Items in the recycle bin too: a reference to one stays until it is purged,
-            # and works again once it is restored. `with_actions` still narrows them to
-            # the organization's and leaves out the rows the model keeps internal (a
-            # system secret), so such a row is never named.
-            rows = (
-                self._resolver.with_actions(kind, kind.model._base_manager.all())
-                .filter(pk__in=new_ids)
-                .order_by("pk")
-                .values_list("pk", kind.name_field, _MASK_ANNOTATION)
-            )
             denied.extend(
                 entry
-                for entity_id, name, mask in rows
-                if mask & needed != needed
-                for entry in _denied_entities(kind, entity_id, name, needed & ~mask)
+                for entity_id, name, missing in self._refused(kind, new_ids)
+                for entry in _denied_entities(kind, entity_id, name, missing)
             )
         return denied
+
+    def _refused(self, kind: EntityPermissionKind, new_ids: set[int]) -> list[tuple[int, str, int]]:
+        """Return `(id, name, missing actions)` of each item among `new_ids` a reference to it is refused for."""
+        if not new_ids:
+            return []
+        needed = int(Permission.READ | kind.reference_action)
+        # Items in the recycle bin too: a reference to one stays until it is purged,
+        # and works again once it is restored. `with_actions` still narrows them to
+        # the organization's and leaves out the rows the model keeps internal (a
+        # system secret), so such a row is never named.
+        rows = (
+            self._resolver.with_actions(kind, kind.model._base_manager.all())
+            .filter(pk__in=new_ids)
+            .order_by("pk")
+            .values_list("pk", kind.name_field, _MASK_ANNOTATION)
+        )
+        return [
+            (entity_id, name, needed & ~mask)
+            for entity_id, name, mask in rows
+            if mask & needed != needed
+        ]
