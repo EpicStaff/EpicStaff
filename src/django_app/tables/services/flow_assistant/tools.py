@@ -1153,13 +1153,7 @@ def _flow_assistant_node_type_labels() -> str:
     Derived from FLOW_ASSISTANT_NODE_TYPES so this description can't drift
     from the registry the way a hand-maintained literal list would.
     """
-    labels = []
-    for spec in FLOW_ASSISTANT_NODE_TYPES:
-        label = spec.label
-        if spec.deprecated:
-            label += " (deprecated, legacy graphs only)"
-        labels.append(label)
-    return ", ".join(labels)
+    return ", ".join(spec.label for spec in FLOW_ASSISTANT_NODE_TYPES)
 
 
 TOOL_SPECS: list[ToolSpec] = [

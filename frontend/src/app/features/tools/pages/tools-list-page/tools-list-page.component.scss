@@ -98,9 +98,20 @@
         overflow: hidden;
         padding: 0;
 
+        app-label-sidebar {
+            @media (max-width: 990px) {
+                flex-shrink: 1;
+            }
+        }
+
         .body-content {
             flex: 1;
             overflow-y: auto;
+
+            @media (max-width: 990px) {
+                min-width: min-content;
+            }
+
             overflow-x: hidden;
             display: flex;
             flex-direction: column;
@@ -201,6 +212,10 @@
                             font-size: 0.75rem;
                             color: var(--color-text-secondary);
                             white-space: nowrap;
+
+                            @media (max-width: 1039.98px) {
+                                display: none;
+                            }
                         }
                     }
                 }

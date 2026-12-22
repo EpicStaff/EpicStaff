@@ -56,6 +56,7 @@ const EDITED_USER: AggregatedUser = {
     avatarUrl: null,
     isSuperadmin: false,
     isActive: true,
+    lastLogin: null,
     memberships: [
         {
             id: 100,

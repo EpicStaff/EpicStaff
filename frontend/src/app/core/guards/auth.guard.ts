@@ -1,17 +1,27 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { catchError, map, of, switchMap } from 'rxjs';
 
 import { AuthService } from '../../services/auth/auth.service';
+import { ToastService } from '../../services/notifications/toast.service';
 
 export const authGuard: CanActivateFn = (route, state) => {
     const authService = inject(AuthService);
     const router = inject(Router);
+    const toastService = inject(ToastService);
 
     const redirectToLogin = () => {
         void router.navigate(['/login'], { queryParams: { returnUrl: state.url } });
         return of(false);
     };
+
+    const handleTransient = () => {
+        toastService.warning("Can't reach the server. You may need to sign in again.");
+        return of(false);
+    };
+
+    const isFatal = (err: unknown) => err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403);
 
     return authService.getStatus().pipe(
         switchMap((status) => {
@@ -29,14 +39,14 @@ export const authGuard: CanActivateFn = (route, state) => {
                     void router.navigate(['/login'], { queryParams: { returnUrl: state.url } });
                     return false;
                 }),
-                catchError(() => redirectToLogin())
+                catchError((err) => (isFatal(err) ? redirectToLogin() : handleTransient()))
             );
         }),
-        catchError(() => {
+        catchError((err) => {
             if (authService.isAuthenticated()) {
                 return of(true);
             }
-            return redirectToLogin();
+            return isFatal(err) ? redirectToLogin() : handleTransient();
         })
     );
 };

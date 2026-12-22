@@ -54,6 +54,7 @@ describe('AdminUserService.getAllUsers', () => {
             display_name: `User ${id}`,
             is_superadmin: false,
             is_active: true,
+            last_login: null,
             memberships: [],
             created_at: '2026-01-01T00:00:00Z',
             updated_at: '2026-01-01T00:00:00Z',

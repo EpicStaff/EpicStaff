@@ -21,6 +21,7 @@ const VOICE_CONFIG_LEFT_OUT: SkippedImportEntry = {
     entity_type: 'OpenAIRealtimeConfig',
     entity_id: 4,
     name: 'Voice assistant',
+    reason: 'disabled',
 };
 
 function render(importResult: ImportResult): HTMLElement {
@@ -47,7 +48,12 @@ const ELEVENLABS_CONFIG_LEFT_OUT: SkippedImportEntry = {
     entity_type: 'ElevenLabsRealtimeConfig',
     entity_id: 9,
     name: 'Phone line',
+    reason: 'disabled',
 };
+
+function legacyEntry(entityType: string, entityId: number): SkippedImportEntry {
+    return { entity_type: entityType, entity_id: entityId, name: null, reason: 'unsupported' };
+}
 
 describe('ImportResultDialogComponent', () => {
     it.each([
@@ -76,7 +82,7 @@ describe('ImportResultDialogComponent', () => {
                     created: { count: 1, items: [{ id: 1, name: 'Billing' }] },
                     reused: { count: 1, items: [{ id: 2, name: 'Support' }] },
                 },
-                Agent: {
+                PythonCodeTool: {
                     total: 3,
                     created: {
                         count: 3,
@@ -105,6 +111,35 @@ describe('ImportResultDialogComponent', () => {
                 expect(positions.every((position) => position >= 0)).toBe(true);
                 expect(positions).toEqual([...positions].sort((left, right) => left - right));
             }
+        }
+    );
+
+    it.each([
+        {
+            skippedEntries: 'none',
+            skipped: [],
+            disabledLine: undefined,
+            unsupportedLine: undefined,
+        },
+        {
+            skippedEntries: 'legacy entries only',
+            skipped: [legacyEntry('Agent', 1), legacyEntry('Project', 2), legacyEntry('Agent', 3)],
+            disabledLine: undefined,
+            unsupportedLine: 'Not imported (no longer supported): 2 Agent (legacy), 1 Project (legacy)',
+        },
+        {
+            skippedEntries: 'legacy entries and a voice config',
+            skipped: [VOICE_CONFIG_LEFT_OUT, legacyEntry('CrewNode', 5), legacyEntry('CrewTag', 6)],
+            disabledLine: 'Not imported (voice is off on this server): 1 OpenAI Realtime Model Configuration',
+            unsupportedLine: 'Not imported (no longer supported): 1 Crew Node (legacy), 1 Project Tag (legacy)',
+        },
+    ])(
+        'groups what the server left out by reason when it reports $skippedEntries',
+        ({ skipped, disabledLine, unsupportedLine }) => {
+            const host = render({ skipped });
+
+            expect(text(host, '[data-test="import-result-skipped"]')).toBe(disabledLine);
+            expect(text(host, '[data-test="import-result-unsupported"]')).toBe(unsupportedLine);
         }
     );
 });

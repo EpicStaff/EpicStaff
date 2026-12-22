@@ -53,6 +53,7 @@ import {
     ExportFileFormat,
     ImportFileData,
     JsonObject,
+    LEGACY_CREWAI_NODE_TYPES,
     pluralize,
     readExportEnvelope,
 } from '@shared/utils';
@@ -654,7 +655,13 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
             result[flowName] = rawNodes
                 .filter((node): node is JsonObject => typeof node === 'object' && node !== null && !Array.isArray(node))
-                .filter((node) => !FlowsListPageComponent.EXCLUDED_NODE_TYPES.has(String(node['node_type'] ?? '')))
+                .filter((node) => {
+                    const nodeType = String(node['node_type'] ?? '');
+                    return (
+                        !FlowsListPageComponent.EXCLUDED_NODE_TYPES.has(nodeType) &&
+                        !LEGACY_CREWAI_NODE_TYPES.has(nodeType)
+                    );
+                })
                 .map((node) => ({
                     id: toFileNodeId(node['id']),
                     name: String(node['node_name'] ?? node['node_type'] ?? 'Node'),

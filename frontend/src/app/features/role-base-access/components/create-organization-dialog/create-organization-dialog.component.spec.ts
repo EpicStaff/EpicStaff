@@ -95,6 +95,7 @@ const MEMBER: AdminCreateUserResponse = {
     display_name: 'Member',
     is_superadmin: false,
     is_active: true,
+    last_login: null,
     memberships: [
         {
             id: MEMBERSHIP_ID,

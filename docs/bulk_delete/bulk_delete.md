@@ -246,9 +246,8 @@ too, in the same buckets and under the same visibility rule:
 The report does not name the default itself: a bucket only holds agents,
 flows or collections.
 
-Not counted: `TemplateAgent` fields, the `DefaultModels` row itself and the
-global default-model singletons, which have no resource type to check the
-caller's visibility against.
+Not counted: the `DefaultModels` row itself, which has no resource type to
+check the caller's visibility against.
 
 ### Embedding Config
 
@@ -258,7 +257,7 @@ One bucket:
   collection with both kinds of RAG on the same embedder is one collection.
 
 Not counted: the default-model fields
-(`DefaultModels.embedding_config`, `DefaultCrewConfig.embedding_config`),
+(`DefaultModels.embedding_config`),
 which have no resource type to check the caller's visibility against. Nothing
 runs on the embedding default either: a collection copies it when created, so
 deleting the config behind the default takes no collection's embedder.

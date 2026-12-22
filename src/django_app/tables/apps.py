@@ -138,7 +138,6 @@ class TablesConfig(AppConfig):
         entity_registry.register(label.LabelStrategy())
         entity_registry.register(audit_filter_preset.AuditFilterPresetStrategy())
         entity_registry.register(webhook.WebhookTriggerStrategy())
-        entity_registry.register(tags.AgentTagStrategy())
         entity_registry.register(tags.GraphTagStrategy())
         entity_registry.register(tags.LLMConfigTagStrategy())
         entity_registry.register(tags.LLMModelTagStrategy())
