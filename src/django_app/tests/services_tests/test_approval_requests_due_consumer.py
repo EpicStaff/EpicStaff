@@ -209,6 +209,7 @@ def test_a_retry_is_sent_only_when_it_is_due(
 TIMEOUT_DECISION = {
     "decision": "timeout",
     "answer": None,
+    "other_option_selected": None,
     "comment": None,
     "decided_by": {"kind": "system", "user_id": None},
     "decided_by_display": "Timeout",
