@@ -32,6 +32,8 @@
 .dropdown-panel {
     @include checklist.panel;
     padding-top: 1.25rem;
+    // As wide as the trigger: the overlay pane gets the trigger's width on open.
+    width: 100%;
 }
 
 .checklist-search {

@@ -73,6 +73,12 @@
                 ></app-custom-input>
             </app-diff-field-mark>
 
+            <app-inputs-you-can-use
+                *appIfFlowEditable
+                [names]="inputMapKeys()"
+                (insert)="insertInputToMessage($event)"
+            />
+
             <div class="field-isolated">
                 <app-diff-field-mark [diffField]="'message'">
                     <app-variable-highlight-textarea
@@ -89,12 +95,6 @@
                 </app-diff-field-mark>
                 <app-validation-errors [control]="form.get('message')!" />
             </div>
-
-            <app-inputs-you-can-use
-                *appIfFlowEditable
-                [names]="inputMapKeys()"
-                (insert)="insertInputToMessage($event)"
-            />
 
             <app-diff-field-mark [diffField]="'response_type'">
                 <app-select

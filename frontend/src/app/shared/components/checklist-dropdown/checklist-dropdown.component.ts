@@ -204,6 +204,8 @@ export class ChecklistDropdownComponent {
         );
         this.searchText.set('');
         this.overlayRef ??= this.createOverlay(origin);
+        // Read on every open: the field can be resized between opens.
+        this.overlayRef.updateSize({ width: origin.getBoundingClientRect().width });
         this.overlayRef.attach(new TemplatePortal(this.panelTemplate(), this.viewContainerRef));
         this.openState.set(true);
         this.opened.emit();
