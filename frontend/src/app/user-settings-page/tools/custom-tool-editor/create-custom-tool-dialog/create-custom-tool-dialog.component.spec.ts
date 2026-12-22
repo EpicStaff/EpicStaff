@@ -41,9 +41,8 @@ const STORED_TOOL: GetPythonCodeToolRequest = {
     args_schema: { title: 'ArgsSchema', type: 'object', properties: {} },
     built_in: false,
     variables: [],
-    use_storage: false,
-    is_favorite: false,
     labels: [],
+    built_in_labels: [],
     created_at: '2026-09-15T08:00:00Z',
     updated_at: '2026-10-01T09:30:00Z',
     created_by: null,
@@ -256,16 +255,6 @@ describe('CreateCustomToolDialogComponent', () => {
 
         expect(confirm).not.toHaveBeenCalled();
         expect(dialogRef.close).not.toHaveBeenCalled();
-    });
-
-    // The create-tool tour points at Save through its anchor and waits for the save it starts.
-    it('saves from the button the tour anchors to', () => {
-        const { fixture, customTools } = openDialog(STORED_TOOL);
-
-        dialogElement(fixture).querySelector<HTMLElement>('[data-tour="create-tool-save"]')!.click();
-        fixture.detectChanges();
-
-        expect(customTools.updatePythonCodeToolV2).toHaveBeenCalledOnce();
     });
 
     it('refuses to save a timeout below the minimum', () => {

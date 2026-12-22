@@ -52,6 +52,7 @@ class SurfaceViewSet(
         "owner_agent",
     ).prefetch_related(
         *authorship_prefetches(),
+        "labels",
         "python_tools__python_tool",
         "mcp_tools__mcp_tool",
         "storage_items__storage_file",

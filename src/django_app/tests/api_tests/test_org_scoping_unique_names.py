@@ -10,10 +10,10 @@ from rest_framework.test import APIClient
 
 from tables.models import Graph
 from ai_models.models import EmbeddingConfig, LLMConfig
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool, PythonCodeToolConfig
+from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
 
 pytestmark = pytest.mark.django_db
 

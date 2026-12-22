@@ -1,8 +1,10 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core';
 import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 
+import { ExplorerBrowserComponent } from '../../../../../features/agent-definitions/components/explorer-browser/explorer-browser.component';
 import { Surface } from '../../../../../features/agent-definitions/models/surface.model';
 import { SurfaceCardComponent } from '../../../../../features/agent-definitions/pages/agent-definitions-page/components/agent-detail/agent-surfaces-panel/surface-card/surface-card.component';
 import { SurfaceCatalogsStore } from '../../../../../features/agent-definitions/services/surface-catalogs-store.service';
@@ -25,8 +27,16 @@ const EMPTY_INLINE_SURFACE: InlineSurface = {
 
 @Component({
     selector: 'app-local-surface-dialog',
-    imports: [ButtonComponent, DialogShellComponent, EnterSubmitDirective, SurfaceCardComponent],
+    imports: [
+        ButtonComponent,
+        CdkScrollable,
+        DialogShellComponent,
+        EnterSubmitDirective,
+        ExplorerBrowserComponent,
+        SurfaceCardComponent,
+    ],
     templateUrl: './local-surface-dialog.component.html',
+    styleUrl: './local-surface-dialog.component.scss',
     changeDetection: ChangeDetectionStrategy.OnPush,
     providers: [SurfaceCatalogsStore],
 })

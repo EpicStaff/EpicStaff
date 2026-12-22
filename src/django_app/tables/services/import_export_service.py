@@ -13,7 +13,12 @@ from tables.import_export.archive import (
     detect_file_kind,
     temporary_archive,
 )
-from tables.import_export.constants import ARCHIVE_IMPORT_VERSION, MAIN_ENTITY_KEY
+from tables.import_export.constants import (
+    ARCHIVE_IMPORT_VERSION,
+    MAIN_ENTITY_KEY,
+    TOOL_ENTITY_TYPES,
+    TOOLS_MAIN_ENTITY,
+)
 from tables.import_export.enums import EntityType
 from tables.import_export.preparation import convert_to_current_version
 from tables.import_export.registry import entity_registry
@@ -52,9 +57,12 @@ def ensure_job_import_version(envelope: dict) -> None:
 
 
 class ViewSetImportExportService:
-    """Synchronous import and inspection of one main entity's export files."""
+    """Synchronous import and inspection of one main entity's export files.
 
-    def __init__(self, entity_type):
+    `TOOLS_MAIN_ENTITY` takes every tools export: one tool type's or a mixed one.
+    """
+
+    def __init__(self, entity_type: str):
         self.entity_type = entity_type
         self.import_service = ImportService(entity_registry)
 
@@ -95,7 +103,7 @@ class ViewSetImportExportService:
             effective_permissions = PermissionResolver().resolve(user=user, org_id=org_id)
             id_mapper, registry = self.import_service.import_data(
                 data,
-                self.entity_type,
+                data[MAIN_ENTITY_KEY],
                 settings=settings,
                 org_id=org_id,
                 user=user,
@@ -173,7 +181,7 @@ def read_import_envelope(file):
 
 @contextmanager
 def opened_sync_import(
-    file, *, main_entity: EntityType | None = None
+    file, *, main_entity: str | None = None
 ) -> Iterator[tuple[Any, ImportArchive | None]]:
     """Give the envelope of an upload for an import that runs within the request.
 
@@ -210,6 +218,11 @@ def opened_sync_import(
 def _check_main_entity(data, main_entity) -> None:
     if not isinstance(data, dict):
         raise ValidationError("Invalid import file: expected a JSON object")
+
+    if main_entity == TOOLS_MAIN_ENTITY:
+        if data.get(MAIN_ENTITY_KEY) not in (TOOLS_MAIN_ENTITY, *TOOL_ENTITY_TYPES.values()):
+            raise ValidationError("This file contains no tools export.")
+        return
 
     if data.get(MAIN_ENTITY_KEY) is None:
         raise ValidationError(f"Missing '{MAIN_ENTITY_KEY}' in import file")

@@ -28,6 +28,8 @@ import {
     LabelSidebarComponent,
     largeDialogShellConfig,
     SearchComponent,
+    SidebarSlideComponent,
+    SidebarToggleButtonComponent,
     TabButtonComponent,
 } from '@shared/components';
 import {
@@ -126,7 +128,9 @@ const FILTER_PANEL_WIDTH_OPTIONS = { defaultWidth: 360, minWidth: 280, maxWidth:
         TabButtonComponent,
         FormsModule,
         AppSvgIconComponent,
+        SidebarToggleButtonComponent,
         LabelSidebarComponent,
+        SidebarSlideComponent,
         HideInlineSubtitleOnOverflowDirective,
         CollapseOnOverflowDirective,
         TooltipWhenCollapsedDirective,

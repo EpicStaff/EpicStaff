@@ -5,10 +5,11 @@ import pytest
 from django.urls import reverse
 
 from ai_models.models import LLMConfig, LLMConfigTag
-from tables.models import Graph, PythonCode, PythonCodeTool, PythonNode
+from tables.models import Graph, PythonCode, PythonNode
 from tables.import_export.services.export_service import ExportService
 from tables.import_export.registry import entity_registry
 from tables.import_export.enums import EntityType
+from tools.models import PythonCodeTool
 
 from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file

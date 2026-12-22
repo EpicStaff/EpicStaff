@@ -5,7 +5,6 @@ export interface CreateCustomToolFormValue {
     pythonCode: string;
     variablesJson: string;
     venvId: number | null;
-    useStorage: boolean;
     /** Seconds one run of the code may take; undefined keeps the stored one, or gives a new tool the default. */
     executionTimeout?: number;
 }
@@ -46,9 +45,5 @@ export function toCreatePayload(
             secret_ids: secretIds,
             ...(form.executionTimeout === undefined ? {} : { execution_timeout: form.executionTimeout }),
         },
-        // The `useStorage` form control is the source of truth for new edits; it is seeded
-        // from `selectedTool()?.use_storage ?? false`, so an existing tool's value is still
-        // preserved whenever the user doesn't touch the toggle.
-        use_storage: form.useStorage,
     };
 }

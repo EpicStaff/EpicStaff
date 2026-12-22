@@ -62,14 +62,15 @@
     @case ('surface') {
         <div
             class="row row--surface"
-            [class.row--selected]="isSelected()"
+            [attr.data-multiselect-row]="isMultiSelectable() ? '' : null"
+            [class.row--selected]="isSelected() || isMultiSelected()"
             [style.padding-left.px]="12 + depth() * 20"
             [attr.draggable]="isDraggableSurface() ? 'true' : null"
             appDragHover
             (dragHover)="onRowDragHover()"
             (dragstart)="onSurfaceDragStart($event)"
             (dragend)="onSurfaceDragEnd()"
-            (click)="onRowClick()"
+            (click)="onRowClick($event)"
             (mouseenter)="onMouseEnter()"
             (mouseleave)="onMouseLeave()"
         >
@@ -120,18 +121,16 @@
     @case ('agent') {
         <div
             class="row row--agent"
-            [class.row--selected]="isSelected()"
+            [attr.data-multiselect-row]="isMultiSelectable() ? '' : null"
+            [class.row--selected]="isSelected() || isMultiSelected()"
             [class.row--drop-target]="surfaceDropActive()"
             [style.padding-left.px]="12 + depth() * 20"
-            [attr.draggable]="isDraggableAgent() ? 'true' : null"
-            (dragstart)="onAgentDragStart($event)"
-            (dragend)="onAgentDragEnd()"
             appDragHover
             (dragHover)="onRowDragHover()"
             (dragover)="onSurfaceDragOver($event)"
             (dragleave)="onSurfaceDragLeave($event)"
             (drop)="onSurfaceDrop($event)"
-            (click)="onRowClick()"
+            (click)="onRowClick($event)"
             (mouseenter)="onMouseEnter()"
             (mouseleave)="onMouseLeave()"
         >
@@ -235,6 +234,77 @@
             >
                 {{ n.label }}
             </button>
+        </div>
+    }
+    @case ('tool') {
+        <div
+            class="row row--tool"
+            [attr.data-multiselect-row]="isMultiSelectable() ? '' : null"
+            [class.row--selected]="isSelected() || isMultiSelected()"
+            [style.padding-left.px]="12 + depth() * 20"
+            [matTooltip]="toolLabelNames()"
+            [matTooltipDisabled]="!toolLabelNames()"
+            matTooltipPosition="right"
+            draggable="true"
+            (dragstart)="onToolDragStart($event)"
+            (dragend)="onToolDragEnd()"
+            (click)="onToolRowClick($event)"
+            (mouseenter)="onMouseEnter()"
+            (mouseleave)="onMouseLeave()"
+        >
+            <span class="row__chevron-spacer"></span>
+            @if (showExportCheckbox()) {
+                <span
+                    class="row__check"
+                    (click)="$event.stopPropagation()"
+                >
+                    <app-checkbox
+                        [ariaLabel]="'Select ' + n.label"
+                        [checked]="isExportChecked()"
+                        (changed)="onExportCheckboxChange()"
+                    />
+                </span>
+            }
+            <app-svg-icon
+                class="row__icon"
+                [class.row__icon--built-in]="n.builtIn"
+                [icon]="toolIcons[n.toolKind]"
+                size="0.95rem"
+            />
+            <!-- The row's action for the keyboard; its click reaches the row's handler. -->
+            <button
+                type="button"
+                class="row__label row__label--surface row__name"
+                [attr.aria-current]="isSelected() ? 'true' : null"
+                [attr.aria-disabled]="n.builtIn && toolsStore.exportMode() ? 'true' : null"
+                appTooltipOnOverflow
+                [matTooltip]="n.label"
+                matTooltipPosition="above"
+                matTooltipClass="tree-name-tooltip"
+                (keydown)="onNameKeydown($event)"
+            >
+                {{ n.label }}
+            </button>
+            @if (showHoverMenu()) {
+                <div
+                    class="row__hover-actions"
+                    [class.row__hover-actions--visible]="hovered()"
+                >
+                    <button
+                        type="button"
+                        class="row__hover-btn"
+                        aria-label="More actions"
+                        aria-haspopup="menu"
+                        matTooltip="More actions"
+                        (click)="onMenuClick($event)"
+                    >
+                        <app-svg-icon
+                            icon="dots-vertical"
+                            size="1rem"
+                        />
+                    </button>
+                </div>
+            }
         </div>
     }
 }

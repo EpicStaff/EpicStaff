@@ -39,23 +39,21 @@ import {
     HasPermissionDirective,
     TooltipOnOverflowDirective,
 } from '@shared/directives';
-import { ActionCode, GetMcpToolRequest, GetPythonCodeToolRequest, ResourceCode } from '@shared/models';
+import { ActionCode, ResourceCode } from '@shared/models';
+import { forkJoin, of } from 'rxjs';
 import { map, switchMap, take } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../../../../../services/config';
 import { ToastService } from '../../../../../../../../services/notifications';
-import { CreateCustomToolDialogComponent } from '../../../../../../../../user-settings-page/tools/custom-tool-editor/create-custom-tool-dialog/create-custom-tool-dialog.component';
 import {
     CreateFolderDialogComponent,
     CreateFolderDialogResult,
 } from '../../../../../../../files/components/create-folder-dialog/create-folder-dialog.component';
-import { StorageItem } from '../../../../../../../files/models/storage.models';
 import { StorageApiService } from '../../../../../../../files/services/storage-api.service';
-import { StorageDragService } from '../../../../../../../files/services/storage-drag.service';
 import { CreateCollectionDialogComponent } from '../../../../../../../knowledge-sources/components/create-collection-dialog/create-collection-dialog.component';
 import { CollectionsStorageService } from '../../../../../../../knowledge-sources/services/collections-storage.service';
-import { McpToolDialogComponent } from '../../../../../../../tools/components/mcp-tool-dialog/mcp-tool-dialog.component';
+import { ToolKind } from '../../../../../../../tools/models/tool-card.model';
 import { AgentSurfacePlace } from '../../../../../../models/agent-definition.model';
 import {
     CreateSurfaceRequest,
@@ -83,6 +81,7 @@ import {
 } from '../../../../../../models/surface-card.model';
 import { categoryToPlace, SurfaceCategoryId } from '../../../../../../models/surface-category.model';
 import { StorageFileMeta, SurfaceCatalogsStore } from '../../../../../../services/surface-catalogs-store.service';
+import { ToolDragService } from '../../../../../../services/tool-drag.service';
 import {
     buildClearSurfaceBundleDialog,
     SurfaceBundleClearKind,
@@ -121,7 +120,7 @@ import { ToolConnectionListComponent } from './tool-connection-list/tool-connect
 export class SurfaceCardComponent {
     private readonly catalogs: SurfaceCatalogsStore = inject(SurfaceCatalogsStore);
     private readonly storageApi: StorageApiService = inject(StorageApiService);
-    private readonly storageDrag = inject(StorageDragService);
+    private readonly toolDrag = inject(ToolDragService);
     private readonly toast = inject(ToastService);
     private readonly collectionsStorage: CollectionsStorageService = inject(CollectionsStorageService);
     private readonly destroyRef: DestroyRef = inject(DestroyRef);
@@ -134,6 +133,11 @@ export class SurfaceCardComponent {
 
     surface = input<Surface | null>(null);
     readOnly = input<boolean>(false);
+    /**
+     * Tools dropped from the explorer are added even though the card is read-only: a shared surface shown
+     * under an agent, for a user who may update surfaces.
+     */
+    acceptDrops = input<boolean>(false);
     showMeta = input<boolean>(false);
     /** The owning AgentDefinition's llm_config — forwarded to the knowledge-advanced
      * panel's RAG tab so suggested-params requests know which LLM's context window to use. */
@@ -146,6 +150,8 @@ export class SurfaceCardComponent {
     hideHeader = input<boolean>(false);
     isCreating = input<boolean>(false);
     hideInstructions = input<boolean>(false);
+    /** Shows a Labels field (the projected `app-labels-field`) above the instructions; shared surfaces only. */
+    showLabels = input<boolean>(false);
     hideDescriptions = input<boolean>(false);
     flat = input<boolean>(false);
     showUsage = input<boolean>(true);
@@ -491,16 +497,6 @@ export class SurfaceCardComponent {
         { id: 'custom', label: 'Custom Tools' },
         { id: 'mcp', label: 'MCP Tools' },
     ];
-    readonly toolHeaderAction = computed<SelectDropdownHeaderAction>(() => {
-        const sub = this.toolSubtab();
-        // Built-in tools can't be created; keep the button visible but disabled.
-        return {
-            icon: 'plus',
-            label: '',
-            disabled: sub === 'built',
-        };
-    });
-
     private readonly toolSearchPlaceholders: Record<'built' | 'custom' | 'mcp', string> = {
         built: 'Search built-in tools...',
         custom: 'Search custom tools...',
@@ -755,15 +751,6 @@ export class SurfaceCardComponent {
         effect(() => {
             if (!this.expanded()) return;
             this.loadCatalogs();
-        });
-
-        // While a storage item is being dragged, any visible editable card lands on the
-        // Files tab so the drop result is immediately in view.
-        effect(() => {
-            if (!this.storageDrag.isDragging()) return;
-            if (this.readOnly()) return;
-            if (!this.expanded() && !this.hideHeader()) return;
-            untracked(() => this.showFilesTab());
         });
 
         effect(() => {
@@ -1072,43 +1059,6 @@ export class SurfaceCardComponent {
         this.surfaceChange.emit(payload);
     }
 
-    openCreateTool(): void {
-        if (this.readOnly()) return;
-        const sub = this.toolSubtab();
-        if (sub === 'built') return; // Built-in tools can't be created from here.
-        if (sub === 'custom') {
-            this.dialog
-                .open<GetPythonCodeToolRequest>(
-                    CreateCustomToolDialogComponent,
-                    largeDialogShellConfig({ autoFocus: false })
-                )
-                .closed.pipe(take(1))
-                .subscribe((tool) => {
-                    if (tool)
-                        this.addCreatedTool({
-                            id: tool.id,
-                            name: tool.name,
-                            description: tool.description ?? '',
-                            kind: 'python',
-                            built_in: tool.built_in === true,
-                        });
-                });
-        } else {
-            this.dialog
-                .open<GetMcpToolRequest>(McpToolDialogComponent, dialogShellConfig({ data: {}, autoFocus: false }))
-                .closed.pipe(take(1))
-                .subscribe((tool) => {
-                    if (tool) this.addCreatedTool({ id: tool.id, name: tool.name, description: '', kind: 'mcp' });
-                });
-        }
-    }
-
-    private addCreatedTool(tool: SurfaceToolOption): void {
-        this.catalogs.addTool(tool);
-        this.applyToolKeys(new Set([...this.selectedToolKeys(), this.toolKey(tool)]));
-        this.emitToolsChange();
-    }
-
     onFilesSelectionChange(detail: { fileIds: unknown[]; folderIds: (string | number)[] }): void {
         if (this.readOnly()) return;
         const byId = new Map(this.fileRows().map((r) => [r.id, r]));
@@ -1207,74 +1157,109 @@ export class SurfaceCardComponent {
         this.emitStorageChange();
     }
 
-    readonly fileDropActive = signal<boolean>(false);
+    readonly toolDropActive = signal<boolean>(false);
 
-    private canAcceptFileDrop(): boolean {
-        return this.storageDrag.isDragging() && !this.readOnly();
+    private canAcceptToolDrop(): boolean {
+        return (
+            this.toolDrag.isDragging() &&
+            (!this.readOnly() || this.acceptDrops()) &&
+            this.permissionService.can(ResourceCode.Tools, ActionCode.Read)
+        );
     }
 
-    /** Spring-load: a storage item hovered over a collapsed card opens it on the Files tab. */
-    onStorageDragHover(): void {
-        if (!this.canAcceptFileDrop()) return;
+    /** Spring-load: a tool hovered over a collapsed card opens it on the Tools tab. */
+    onToolDragHover(): void {
+        if (!this.canAcceptToolDrop()) return;
         if (!this.expanded() && !this.hideHeader()) this.expanded.set(true);
-        this.showFilesTab();
+        this.showToolsTab();
     }
 
-    onStorageDragOver(event: DragEvent): void {
-        if (!this.canAcceptFileDrop()) return;
+    onToolDragOver(event: DragEvent): void {
+        if (!this.canAcceptToolDrop()) return;
         event.preventDefault();
         event.stopPropagation();
         if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-        this.fileDropActive.set(true);
+        this.toolDropActive.set(true);
     }
 
-    onStorageDragLeave(event: DragEvent): void {
+    onToolDragLeave(event: DragEvent): void {
         const host = event.currentTarget as HTMLElement;
         const related = event.relatedTarget as Node | null;
         if (related && host.contains(related)) return;
-        this.fileDropActive.set(false);
+        this.toolDropActive.set(false);
     }
 
-    onStorageDrop(event: DragEvent): void {
-        this.fileDropActive.set(false);
-        if (!this.canAcceptFileDrop()) return;
+    onToolDrop(event: DragEvent): void {
+        this.toolDropActive.set(false);
+        if (!this.canAcceptToolDrop()) return;
         event.preventDefault();
         event.stopPropagation();
-        const dragged = this.storageDrag.dragged();
-        this.storageDrag.end();
-        if (!dragged) return;
+        this.dropTool();
+    }
+
+    /**
+     * Tools dropped from the explorer join the surface as if picked in the Tools tab, each with a default connection;
+     * those already in it are skipped. One toast sums it up when several were dropped.
+     */
+    private dropTool(): void {
+        const grabbed = this.toolDrag.dragged();
+        const dragged = this.toolDrag.draggedTools();
+        this.toolDrag.end();
+        if (!grabbed || dragged.length === 0) return;
         if (!this.expanded() && !this.hideHeader()) this.expanded.set(true);
-        this.showFilesTab();
-        this.catalogs
-            .loadStorageTree()
-            .pipe(take(1), takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.addDroppedItem(dragged));
+        this.showToolsTab(grabbed.kind === 'mcp' ? 'mcp' : grabbed.builtIn ? 'built' : 'custom');
+        const inCatalog = (catalog: SurfaceToolOption[], kind: ToolKind) =>
+            dragged
+                .filter((tool) => tool.kind === kind)
+                .every((tool) => catalog.some((option) => option.id === tool.id));
+        // A tool missing from the catalog (created or changed since it loaded) reloads it: the catalog entry carries
+        // the tool's required settings, which the connection row edits and the save checks.
+        forkJoin([this.catalogs.loadPythonTools(), this.catalogs.loadMcpTools()])
+            .pipe(
+                switchMap(([python, mcp]) =>
+                    forkJoin([
+                        inCatalog(python, 'custom') ? of(python) : this.catalogs.reloadPythonTools(),
+                        inCatalog(mcp, 'mcp') ? of(mcp) : this.catalogs.reloadMcpTools(),
+                    ])
+                ),
+                take(1),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe(([pythonCatalog, mcpCatalog]) => {
+                const found = dragged.map((tool) =>
+                    (tool.kind === 'mcp' ? mcpCatalog : pythonCatalog).find((option) => option.id === tool.id)
+                );
+                const options = found.filter((option): option is SurfaceToolOption => option !== undefined);
+                if (options.length < dragged.length) {
+                    this.toast.info(`${dragged.length - options.length} of the dropped tools no longer exist`);
+                }
+                if (options.length === 0) return;
+                const selected = this.selectedToolKeys();
+                const toAdd = options.filter((option) => !selected.has(this.toolKey(option)));
+                const alreadyIn = options.length - toAdd.length;
+                if (toAdd.length === 0) {
+                    this.toast.info(
+                        options.length === 1
+                            ? `"${options[0].name}" is already in this surface`
+                            : 'These tools are already in this surface'
+                    );
+                    return;
+                }
+                this.applyToolKeys(new Set([...selected, ...toAdd.map((option) => this.toolKey(option))]));
+                this.emitToolsChange();
+                if (options.length > 1) {
+                    const added = `Added ${toAdd.length} ${toAdd.length === 1 ? 'tool' : 'tools'}`;
+                    this.toast.success(alreadyIn > 0 ? `${added}, ${alreadyIn} already in this surface` : added);
+                }
+            });
     }
 
-    private addDroppedItem(item: StorageItem): void {
-        // No cascade: a dropped folder adds ONLY the folder entry (its own id), never its files.
-        const resolved = this.resolveDroppedEntry(item);
-        if (resolved == null) {
-            this.toast.info(`Could not find "${item.name}" in storage`);
-            return;
-        }
-        if (this.fileRows().some((r) => r.id === resolved)) {
-            this.toast.info(`"${item.name}" is already in this surface`);
-            return;
-        }
-        this.fileRows.update((rows) => [...rows, this.newFileRow(resolved, item.type)]);
-        this.emitStorageChange();
-    }
-
-    private resolveDroppedEntry(item: StorageItem): number | null {
-        if (item.type === 'file') {
-            if (typeof item.id === 'number') return item.id;
-            for (const [id, m] of this.catalogs.storageFileMeta()) {
-                if (m.type === 'file' && m.path === item.path) return id;
-            }
-            return null;
-        }
-        return typeof item.id === 'number' ? item.id : this.catalogs.folderIdForPath(item.path);
+    // Leaving the knowledge tab destroys its settings (dropping the invalid edit), so drag
+    // spring-loading only switches tabs while they are valid.
+    private showToolsTab(subtab?: 'built' | 'custom' | 'mcp'): void {
+        if (this.knowledgeInvalid()) return;
+        this.activeTab.set(ResourceCode.Tools);
+        if (subtab) this.toolSubtab.set(subtab);
     }
 
     private buildStoragePayload(): SurfaceStorageItem[] {
@@ -1382,12 +1367,6 @@ export class SurfaceCardComponent {
             k.graph_global_search_config ||
             k.graph_drift_search_config
         );
-    }
-
-    // Leaving the knowledge tab destroys its settings (dropping the invalid edit), so drag
-    // spring-loading only switches tabs while they are valid.
-    private showFilesTab(): void {
-        if (!this.knowledgeInvalid()) this.activeTab.set(ResourceCode.Files);
     }
 
     private revealAdvancedIfRagMissing(): void {

@@ -27,8 +27,7 @@ from tables.import_export.strategies.nodes.node_maps import (
     NODE_TYPE_TO_ENTITY_TYPE,
 )
 from tables.models import Graph
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
@@ -40,6 +39,7 @@ from tests.import_export_tests.test_node_authorship_import_export import (
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.user_summary_helpers import expected_user_summary
+from tools.models import McpTool, PythonCodeTool
 
 PREVIOUS_EDIT_AT = datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC)
 UNKNOWN_USER_ID = 987654321
@@ -435,7 +435,7 @@ def test_partial_import_creating_only_dependencies_records_them_but_not_the_grap
     )
     export_data = {
         EntityType.MCP_TOOL: exported_tool,
-        EntityType.CREW_NODE: [{"id": 5, "node_name": "retired crew node"}],
+        EntityType.NOTE_NODE: [{"id": 5, "content": "needs no dependency", "metadata": {}}],
     }
     import_started_at = timezone.now()
 

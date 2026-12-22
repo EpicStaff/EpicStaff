@@ -14,8 +14,6 @@ from realtime.models import ElevenLabsRealtimeConfig, GeminiRealtimeConfig, Open
 from tables.models import (
     BaseRagType,
     Graph,
-    McpTool,
-    PythonCodeTool,
     ScheduleTriggerNode,
     Session,
     SessionTrigger,
@@ -25,6 +23,7 @@ from tables.models import (
     WebhookTriggerNode,
 )
 from tables.models.knowledge_models import GraphRag, NaiveRag
+from tools.models import McpTool, PythonCodeTool
 
 from dashboard.models import (
     DashboardActiveTrigger,

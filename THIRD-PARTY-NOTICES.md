@@ -3970,7 +3970,7 @@ The cycle-removal helper in the same component follows [Douglas Crockford's cycl
 <!-- AUTO-GENERATED — do not edit by hand -->
 <!-- generated: 2026-12-18T17:42:24Z UTC -->
 <!-- commit: 28d3eeba0e71d09d32ea80d4b2fc2acd147e1758 -->
-<!-- lock-hashes: agent:3443b8a3ad2946ee, auditor:934690caf51a8e58, chat:12069686ce0d3bf2, crew:353a3e604bbf2bef, django_app:823a2fa8c8e1ce6a, es_plugins:75cfd593321ada59, foundation:6e6167513da91780, knowledge_new:e1e0e9c453dbc327, manager:513718c9414fe824, plugin_sdk:f99bd50d32be2716, plugins_egress:9a5691273399ac26, realtime:4e9951b1608b53f4, sandbox_new:fcff3fa8f80024e5, shared:65c1a59f70ec0dc0, store_cli:4c3410e4623d32b4, webhook:61f6c555c70983d9, sandbox_new/predefined-requirements.txt:7b42edf33c48cec2, sandbox_new/system-venv-requirements/audio_transcription.txt:f8bd61a7e83b8c32, sandbox_new/system-venv-requirements/builtin_tools.txt:535ade508a7b8801, sandbox_new/system-venv-requirements/file_extractor.txt:364643c1d3f14aca -->
+<!-- lock-hashes: agent:3443b8a3ad2946ee, auditor:934690caf51a8e58, chat:12069686ce0d3bf2, crew:353a3e604bbf2bef, django_app:823a2fa8c8e1ce6a, es_plugins:75cfd593321ada59, foundation:6e6167513da91780, knowledge_new:e1e0e9c453dbc327, manager:513718c9414fe824, plugin_sdk:f99bd50d32be2716, plugins_egress:9a5691273399ac26, realtime:4e9951b1608b53f4, sandbox_new:fcff3fa8f80024e5, shared:65c1a59f70ec0dc0, store_cli:4c3410e4623d32b4, webhook:61f6c555c70983d9, sandbox_new/predefined-requirements.txt:7b42edf33c48cec2, sandbox_new/system-venv-requirements/audio_transcription.txt:f8bd61a7e83b8c32, sandbox_new/system-venv-requirements/builtin_tools.txt:65134f8c24c5e71e, sandbox_new/system-venv-requirements/file_extractor.txt:364643c1d3f14aca -->
 
 ## Backend (Python)
 
@@ -3981,7 +3981,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | License | Packages |
 |---|---|
 | MIT | 94 |
-| MIT License | 89 |
+| MIT License | 88 |
 | BSD-3-Clause | 69 |
 | Apache-2.0 | 37 |
 | Apache Software License | 30 |
@@ -4012,7 +4012,7 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | MIT-CMU | 1 |
 | PSF-2.0 | 1 |
 | The Unlicense (Unlicense) | 1 |
-| **Total** | **384** |
+| **Total** | **383** |
 
 ### Python package index
 
@@ -4159,7 +4159,6 @@ This section lists third-party Python packages bundled into EpicStaff backend mi
 | `huggingface_hub` | 1.30.0 | Apache Software License | Copyright (c) Hugging Face, Inc. |
 | `huggingface_hub` | 2.4.0 | Apache Software License | Copyright (c) Hugging Face, Inc. |
 | `humanfriendly` | 10.0 | MIT License | Copyright (c) 2021 Peter Odding |
-| `hyperbrowser` | 1.15.6 | MIT License | Copyright (c) 2025 S2 Labs Inc. |
 | `hyperframe` | 6.1.0 | MIT License | Copyright (c) 2014 Cory Benfield |
 | `idna` | 3.18 | BSD-3-Clause | Copyright (c) 2013-2026, Kim Davies and contributors. |
 | `idna` | 3.20 | BSD-3-Clause | Copyright (c) 2013-2026, Kim Davies and contributors. |
@@ -18544,41 +18543,6 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-</pre>
-
-</details>
-
-> No NOTICE file shipped by upstream.
-
-#### hyperbrowser@1.15.6
-
-- **License:** MIT License
-- **Author:** Nikhil Shahi
-
-<details><summary>License text</summary>
-
-<pre>
-MIT License
-
-Copyright (c) 2025 S2 Labs Inc.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 </pre>
 
 </details>

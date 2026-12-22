@@ -71,18 +71,15 @@ from tables.views.model_view_sets import (
     KeyValueTableViewSet,
     KnowledgeNodeViewSet,
     LabelViewSet,
-    McpToolViewSet,
     PythonCodeResultReadViewSet,
-    PythonCodeToolConfigViewSet,
-    PythonCodeToolViewSet,
     PythonNodeViewSet,
     ScheduleTriggerNodeViewSet,
     SecretViewSet,
     StartNodeModelViewSet,
     SubGraphNodeModelViewSet,
+    SurfaceLabelViewSet,
     TaskNodeViewSet,
     TelegramTriggerNodeViewSet,
-    ToolFilterPresetViewSet,
     ToolLabelViewSet,
     WebhookTriggerNodeViewSet,
     WebhookTriggerViewSet,
@@ -96,7 +93,6 @@ from tables.views.transfer_job_views import TransferJobViewSet
 from tables.views.views import (
     CancelRagIndexingView,
     GetUpdates,
-    NotifyEmailView,
     ProcessRagIndexingEstimateView,
     ProcessRagIndexingView,
     PythonNodeLastTestInputView,
@@ -117,7 +113,6 @@ router.register(r"llm-configs", LLMConfigReadWriteViewSet)
 router.register(r"decision-configs", DecisionConfigReadWriteViewSet)
 router.register(r"embedding-models", EmbeddingModelReadWriteViewSet)
 router.register(r"embedding-configs", EmbeddingConfigReadWriteViewSet)
-router.register(r"python-code-tool", PythonCodeToolViewSet)
 router.register(r"python-code-result", PythonCodeResultReadViewSet, basename="python-code-result")
 router.register(r"source-collections", SourceCollectionViewSet, basename="sourcecollection")
 
@@ -148,23 +143,21 @@ router.register(r"decision-table-node", DecisionTableNodeModelViewSet)
 router.register(r"classification-decision-table-node", ClassificationDecisionTableNodeModelViewSet)
 
 router.register(r"sessions", SessionViewSet, basename="session")
-router.register(r"mcp-tools", McpToolViewSet)
 router.register(r"graph-organizations", GraphOrganizationViewSet)
 router.register(r"graph-organization-users", GraphOrganizationUserViewSet)
 router.register(r"naive-rag-document-chunks", NaiveRagChunkViewSet)
 router.register(r"webhook-trigger-nodes", WebhookTriggerNodeViewSet)
 router.register(r"webhook-triggers", WebhookTriggerViewSet)
 router.register(r"telegram-trigger-nodes", TelegramTriggerNodeViewSet)
-router.register(r"python-code-tool-configs", PythonCodeToolConfigViewSet)
 router.register(r"graph-notes", GraphNoteViewSet)
 router.register(r"schedule-trigger-nodes", ScheduleTriggerNodeViewSet)
 
 router.register(r"labels", LabelViewSet)
 router.register(r"audit-filter-presets", AuditFilterPresetViewSet)
 router.register(r"flow-filter-presets", FlowFilterPresetViewSet)
-router.register(r"tool-filter-presets", ToolFilterPresetViewSet)
 router.register(r"tool-labels", ToolLabelViewSet, basename="tool-label")
 router.register(r"agent-labels", AgentLabelViewSet, basename="agent-label")
+router.register(r"surface-labels", SurfaceLabelViewSet, basename="surface-label")
 router.register(r"secrets", SecretViewSet)
 router.register(r"key-value-tables", KeyValueTableViewSet, basename="key-value-tables")
 router.register(
@@ -193,7 +186,6 @@ urlpatterns = [
         name="get-updates",
     ),
     path("sessions/<int:session_id>/stop/", StopSession.as_view(), name="stop-session"),
-    path("notify/email/", NotifyEmailView.as_view(), name="notify-email"),
     path(
         "run-python-code/",
         RunPythonCodeAPIView.as_view(),

@@ -16,7 +16,8 @@ from tables.import_export.constants import MAX_REUSE_CANDIDATES, OWNED_SURFACE_E
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.registry import entity_registry
-from tables.models import McpTool, PythonCode, PythonCodeTool
+from tables.models import PythonCode
+from tools.models import McpTool, PythonCodeTool
 
 
 SEEDED_ROWS = MAX_REUSE_CANDIDATES + 10
@@ -66,7 +67,6 @@ def _python_tool_entry(code: str) -> dict:
         "name": "py",
         "description": "description",
         "variables": [],
-        "use_storage": False,
         "python_code": _python_code_data(code),
     }
 

@@ -24,8 +24,6 @@ STORAGE_FILES = "storage_files"
 
 TABLES_RESOURCE_NAMES: dict[str, str] = {
     # user cascade
-    "tables.PythonCodeToolFavorite": "tool_favorites",
-    "tables.McpToolFavorite": "tool_favorites",
     "ai_models.LLMModelFavorite": "llm_model_favorites",
     "tables.FlowAssistantConversation": "assistant_conversations",
     "tables.FlowAssistantMessage": "assistant_conversations",
@@ -40,8 +38,8 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "ai_models.DecisionConfig": "llm_configs",
     "ai_models.EmbeddingModel": "embedding_models",
     "ai_models.EmbeddingConfig": "embedding_configs",
-    "tables.PythonCodeTool": "tools",
-    "tables.McpTool": "tools",
+    "tools.PythonCodeTool": "tools",
+    "tools.McpTool": "tools",
     "tables.SourceCollection": "knowledge_collections",
     "tables.DocumentMetadata": "knowledge_documents",
     "tables.DocumentContent": "knowledge_documents",
@@ -50,7 +48,6 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "tables.KeyValueTable": "key_value_tables",
     "tables.AuditFilterPreset": "audit_filter_presets",
     "tables.FlowFilterPreset": "flow_filter_presets",
-    "tables.ToolFilterPreset": "tool_filter_presets",
 }
 
 # Deliberately excluded: graph-internal structure (implied by "flow"), tool
@@ -88,7 +85,7 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.ClassificationConditionGroup",
         "tables.ClassificationConditionGroupSection",
         "tables.TelegramTriggerNodeField",
-        "tables.PythonCodeToolConfig",
+        "tools.PythonCodeToolConfig",
         "tables.PythonCodeResult",
         "tables.StorageFile",
         # Short-lived export/import jobs; their archives are purged after commit.
