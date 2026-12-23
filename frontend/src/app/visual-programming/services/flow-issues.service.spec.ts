@@ -10,6 +10,7 @@ import {
     FileExtractorNodeModel,
     HumanApprovalNodeModel,
     KnowledgeRetrieverNodeModel,
+    NodeModel,
     StartNodeModel,
 } from '../core/models/node.model';
 import { FlowService } from './flow.service';
@@ -106,6 +107,13 @@ describe('FlowIssuesService', () => {
             flowService.setFlow({ nodes: [start], connections: [startWire] });
 
             expect(service.issues()).toEqual([]);
+        });
+
+        it('does not ask to connect Start when a trigger node can start the flow', () => {
+            const trigger = { ...BASE, id: 'trigger', type: NodeType.TELEGRAM_TRIGGER, node_name: 'Bot', data: {} };
+            flowService.setFlow({ nodes: [start, trigger as unknown as NodeModel], connections: [] });
+
+            expect(service.issues().map((issue) => issue.title)).not.toContain('Connect a node to Start');
         });
 
         it('drops the server refusal for a Start of this flow, but keeps it for a subflow', () => {

@@ -1,6 +1,7 @@
 <div
     class="editor-wrapper"
     [class.panel-open]="isNodePanelShown()"
+    [class.panel-expanded]="isNodePanelShown() && nodePanelShell.isExpanded()"
     [class.readonly]="flowReadOnly.isReadOnly()"
 >
     <f-flow
