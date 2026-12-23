@@ -10,10 +10,12 @@ import {
     signal,
     TemplateRef,
     untracked,
+    viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
 import { ActionCode, FileAccessAction, HIDDEN_FILE_NAME } from '@shared/models';
+import { coversPath, decidingRow, escapeHtml, fileAccessActionApplies, joinLabels } from '@shared/utils';
 import { catchError, EMPTY, map } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
@@ -66,6 +68,8 @@ export interface MachineFileAccessReset {
     gained: readonly string[];
     /** Allowed by the item's own row, not by the folder row. Empty when the folder row is hidden. */
     lost: readonly string[];
+    /** Denied by the item's own row, not by the folder row. Empty when the folder row is hidden. */
+    cleared: readonly string[];
 }
 
 interface FileAccessColumn {
@@ -130,6 +134,12 @@ interface FileDisplayRow {
 
 type DisplayRow = FolderDisplayRow | FileDisplayRow;
 
+/** A question before rows are removed: a reset to a folder, or a removal of allows the reader could not give back. */
+interface RemovalQuestion {
+    kind: 'reset' | 'remove';
+    dialog: ConfirmationDialogData;
+}
+
 interface TreeNode {
     name: string;
     path: string;
@@ -165,7 +175,9 @@ const FOLDER_CELL_HINTS: Partial<Record<FileAccessAction, string>> = {
  * controls change only cells the reader holds. What lies inside a folder is judged by the backend on save.
  * A row added inside a folder starts as a copy of the folder row that decided it, so adding it changes nothing.
  * Removing a row inside a folder resets the item to that folder: with `resetQuestion`, the reader confirms first when
- * the reset changes what the item is allowed. A row holding a deny the reader could not clear can't be removed.
+ * the reset changes what the item is allowed or denied. Removing a row no folder row decides afterwards drops its
+ * allows: the reader confirms first those they could not give back. Unpicking rows in the picker asks the same, in
+ * one question. A row holding a deny the reader could not clear can't be removed.
  * A row whose file the reader can't see is locked: shown by name, never changed or removed, and sent back in every
  * `rowsChange`. A frozen cell (`frozenCellReason` gives a text) is never changed, shows its reason on hover, and
  * keeps its row from being removed while it is set.
@@ -217,6 +229,8 @@ export class MachineFileAccessListComponent {
     readonly addFiles = output<void>();
     /** The "Remove all files" button, with the rows the reader may not remove; the host confirms, then keeps only those. */
     readonly removeAll = output<MachineFileAccessRow[]>();
+
+    private readonly picker = viewChild<SelectDropdownComponent>('picker');
 
     protected readonly pickerOpen = signal<boolean>(false);
     /** The catalog's action labels (the role editor's words); without the catalog the action codes are shown. */
@@ -327,23 +341,33 @@ export class MachineFileAccessListComponent {
             if (id !== undefined) pickedIds.push(id);
         }
         const pickedSet = new Set<number | null>(pickedIds);
+        const unpicked = this.listedRows().filter((entry) => !pickedSet.has(entry.row.storage_file));
         // Unpicking can't drop a hidden row or one with a frozen cell set.
-        const unremovable = this.listedRows().filter(
-            (entry) => !this.isRemovable(entry) && !pickedSet.has(entry.row.storage_file)
-        );
+        const unremovable = unpicked.filter((entry) => !this.isRemovable(entry));
         const placed: PlacedRow[] = [
             ...this.listedRows().filter((entry) => pickedSet.has(entry.row.storage_file)),
             ...unremovable,
         ];
-        const added = this.addedRows(
+        const questions = unpicked
+            .filter((entry) => this.isRemovable(entry))
+            .flatMap((entry) => this.removalQuestion(entry, placed) ?? []);
+        const { added, copiedFrom } = this.addedRows(
             pickedIds.filter((id) => !kept.has(id)),
-            placed
+            [...placed]
         );
         const picked = pickedIds.flatMap((id) => {
             const pickedRow = kept.get(id) ?? added.get(id);
             return pickedRow ? [pickedRow] : [];
         });
-        this.rowsChange.emit([...picked, ...unremovable.map((entry) => entry.row)]);
+        this.confirmThen(
+            combinedQuestion(questions),
+            () => {
+                this.copiedFromPaths.set(copiedFrom);
+                this.rowsChange.emit([...picked, ...unremovable.map((entry) => entry.row)]);
+            },
+            // The picker keeps what was saved in it: show the rows' picks again.
+            () => this.picker()?.selected.set(this.pickedFileIds())
+        );
     }
 
     /**
@@ -390,27 +414,16 @@ export class MachineFileAccessListComponent {
         this.setEverywhere(COLUMNS, 'allow');
     }
 
-    /** Removes the row; a reset that changes what the item is allowed is confirmed first when the host asks. */
+    /** Removes the row, after the reader confirms what `removalQuestion` asks. */
     protected removeRow(entry: ListedRow, event: MouseEvent): void {
         event.stopPropagation();
         if (this.readonly() || !this.isRemovable(entry)) return;
-        const question = this.resetQuestion();
-        const reset = this.resetOf(entry);
-        if (!question || !reset || !changesAccess(reset)) {
-            this.dropRow(entry);
-            return;
-        }
-        this.confirmation
-            .confirm(question(reset))
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((result) => {
-                if (result === true) this.dropRow(entry);
-            });
+        this.confirmThen(this.removalQuestion(entry, this.othersThan(entry)), () => this.dropRow(entry));
     }
 
     /** "Reset <item> to <folder>" for a row inside a folder, else "Remove <item>". */
     protected removeLabel(entry: ListedRow): string {
-        const reset = this.resetOf(entry);
+        const reset = this.resetOf(entry, this.othersThan(entry));
         if (!reset) return `Remove ${entry.name}`;
         return reset.folderPath ? `Reset ${entry.name} to ${reset.folderPath}` : `Reset ${entry.name}`;
     }
@@ -468,6 +481,11 @@ export class MachineFileAccessListComponent {
 
     protected columnLabel(column: FileAccessColumn): string {
         return `${column.label} for all files: ${this.columnState(column)}`;
+    }
+
+    /** The reader lacks the action and the cell has nothing narrower to take: clicking it does nothing. */
+    protected isInert(entry: ListedRow, column: FileAccessColumn): boolean {
+        return !this.mayAllow(entry, column) && narrowedState(entry.row[column.field], this.states()) === null;
     }
 
     /** Greyed where the reader can't give: ticking the cell, or clearing its deny. An allow can always be taken away. */
@@ -528,31 +546,66 @@ export class MachineFileAccessListComponent {
     private missingLabels(entry: ListedRow, column: FileAccessColumn): string {
         const labels = this.actionLabels();
         const missing = this.missingActions(entry, column).map((action) => labels.get(action) ?? action);
-        return `${missing.join(' and ')} on this ${entry.type}`;
+        return `${joinLabels(missing)} on this ${entry.type}`;
     }
 
-    /** What removing the row changes for its item; null when no folder row decides the item afterwards. */
-    private resetOf(entry: ListedRow): MachineFileAccessReset | null {
+    /**
+     * The question before the row is removed, with `remaining` the rows left afterwards; null when none is needed.
+     * Inside a folder: the host's reset question, when the reset changes what the item is allowed or denied. With no
+     * folder row deciding the item afterwards: the reader confirms dropping allows they could not give back.
+     */
+    private removalQuestion(entry: ListedRow, remaining: readonly PlacedRow[]): RemovalQuestion | null {
+        const reset = this.resetOf(entry, remaining);
+        if (reset) {
+            const question = this.resetQuestion();
+            return question && changesAccess(reset) ? { kind: 'reset', dialog: question(reset) } : null;
+        }
+        const lacked = COLUMNS.filter(
+            (column) => hasCell(entry, column) && entry.row[column.field] === 'allow' && !this.mayAllow(entry, column)
+        );
+        return lacked.length ? { kind: 'remove', dialog: rowRemovalQuestion(entry, lacked) } : null;
+    }
+
+    /** Every row but `entry`. */
+    private othersThan(entry: ListedRow): ListedRow[] {
+        return this.listedRows().filter((other) => other.index !== entry.index);
+    }
+
+    /**
+     * What removing the row changes for its item, with `remaining` the rows left afterwards; null when no folder row
+     * decides the item afterwards.
+     */
+    private resetOf(entry: ListedRow, remaining: readonly PlacedRow[]): MachineFileAccessReset | null {
         if (entry.hidden || !entry.path) return null;
-        const others = this.listedRows().filter((other) => other.index !== entry.index);
         const path = entry.type === 'folder' ? asFolderPath(entry.path) : entry.path;
-        const decider = deciderOf(path, others, this.pathsDecidedByHiddenRows());
+        const decider = deciderOf(path, remaining, this.pathsDecidedByHiddenRows());
         if (!decider) return null;
         const itemName = entry.type === 'folder' ? asFolderPath(entry.name) : entry.name;
-        if (decider.kind === 'hidden-row') return { itemName, folderPath: null, gained: [], lost: [] };
+        if (decider.kind === 'hidden-row') return { itemName, folderPath: null, gained: [], lost: [], cleared: [] };
         const columns = COLUMNS.filter((column) => hasCell(entry, column));
-        const allowedBy = (row: MachineFileAccessRow, column: FileAccessColumn): boolean =>
-            row[column.field] === 'allow';
+        const labelsWhere = (test: (own: FileAccessState, folder: FileAccessState) => boolean): string[] =>
+            columns
+                .filter((column) => test(entry.row[column.field], decider.access[column.field]))
+                .map((column) => column.label);
         return {
             itemName,
             folderPath: decider.folderPath,
-            gained: columns
-                .filter((column) => allowedBy(decider.access, column) && !allowedBy(entry.row, column))
-                .map((column) => column.label),
-            lost: columns
-                .filter((column) => allowedBy(entry.row, column) && !allowedBy(decider.access, column))
-                .map((column) => column.label),
+            gained: labelsWhere((own, folder) => folder === 'allow' && own !== 'allow'),
+            lost: labelsWhere((own, folder) => own === 'allow' && folder !== 'allow'),
+            cleared: labelsWhere((own, folder) => own === 'deny' && folder !== 'deny'),
         };
+    }
+
+    /** Runs `confirmed` at once without a question, else once the reader confirms it; `cancelled` when they don't. */
+    private confirmThen(question: RemovalQuestion | null, confirmed: () => void, cancelled?: () => void): void {
+        if (!question) {
+            confirmed();
+            return;
+        }
+        this.confirmation
+            .confirm(question.dialog)
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((result) => (result === true ? confirmed() : cancelled?.()));
     }
 
     /** Drops the row by file, not position: a confirmation may answer after the rows changed. */
@@ -562,9 +615,13 @@ export class MachineFileAccessListComponent {
 
     /**
      * The rows of `ids`, new to the list: each a copy of the folder row deciding it among `placed` (with the rows
-     * added before it, outer folders first), noted as copied; closed when none does, or a hidden row does.
+     * added before it, outer folders first), and the folder each was copied from; closed when none decides it, or a
+     * hidden row does.
      */
-    private addedRows(ids: readonly number[], placed: PlacedRow[]): Map<number, MachineFileAccessRow> {
+    private addedRows(
+        ids: readonly number[],
+        placed: PlacedRow[]
+    ): { added: Map<number, MachineFileAccessRow>; copiedFrom: Map<number, string> } {
         const { known } = this.storageIndex();
         const hiddenDecided = this.pathsDecidedByHiddenRows();
         const copiedFrom = new Map(this.copiedFromPaths());
@@ -580,8 +637,7 @@ export class MachineFileAccessListComponent {
             else copiedFrom.delete(id);
             if (item) placed.push({ path: item.path, type, hidden: false, row });
         }
-        this.copiedFromPaths.set(copiedFrom);
-        return added;
+        return { added, copiedFrom };
     }
 
     private setCell(entry: ListedRow, column: FileAccessColumn, state: FileAccessState): void {
@@ -624,7 +680,8 @@ function copiedRow(
         can_delete: 'unset',
     };
     for (const column of COLUMNS) {
-        if (source && (column.action !== 'list' || type === 'folder')) row[column.field] = source[column.field];
+        if (source && fileAccessActionApplies(column.action, type === 'folder'))
+            row[column.field] = source[column.field];
     }
     return row;
 }
@@ -634,27 +691,43 @@ function copiedRow(
  * above it, unless the host says a row the reader can't see is nearer; null when nothing does.
  */
 function deciderOf(path: string, rows: readonly PlacedRow[], hiddenDecidedPaths: readonly string[]): Decider | null {
-    let nearest: PlacedRow | undefined;
-    for (const candidate of rows) {
-        if (candidate.hidden || candidate.type !== 'folder' || !candidate.path) continue;
+    const folderRows = rows.flatMap((candidate) => {
+        if (candidate.hidden || candidate.type !== 'folder' || !candidate.path) return [];
         const folderPath = asFolderPath(candidate.path);
-        if (folderPath === path || !path.startsWith(folderPath)) continue;
-        if (!nearest || folderPath.length > asFolderPath(nearest.path).length) nearest = candidate;
-    }
-    const nearestLength = nearest ? asFolderPath(nearest.path).length : 0;
+        return folderPath === path ? [] : [{ path: folderPath, row: candidate.row }];
+    });
+    const nearest = decidingRow(path, folderRows);
+    const nearestLength = nearest?.path.length ?? 0;
     // The hidden row deciding `hiddenPath` sits at or above it: it is nearer than any visible row above that path.
     const hiddenRowDecides = hiddenDecidedPaths.some(
-        (hiddenPath) =>
-            (hiddenPath === path || (hiddenPath.endsWith('/') && path.startsWith(hiddenPath))) &&
-            hiddenPath.length >= nearestLength
+        (hiddenPath) => coversPath(hiddenPath, path) && hiddenPath.length >= nearestLength
     );
     if (hiddenRowDecides) return { kind: 'hidden-row' };
-    return nearest ? { kind: 'row', folderPath: asFolderPath(nearest.path), access: nearest.row } : null;
+    return nearest ? { kind: 'row', folderPath: nearest.path, access: nearest.row } : null;
 }
 
-/** A reset changes what the item is allowed, or can't be told as it is decided by a row the reader can't see. */
+/**
+ * A reset changes what the item is allowed or denied, or can't be told as it is decided by a row the reader can't
+ * see.
+ */
 function changesAccess(reset: MachineFileAccessReset): boolean {
-    return reset.folderPath === null || reset.gained.length > 0 || reset.lost.length > 0;
+    return reset.folderPath === null || [reset.gained, reset.lost, reset.cleared].some((labels) => labels.length > 0);
+}
+
+/** One question for several removals: each one's own question in turn; a single one is asked as it is. */
+function combinedQuestion(questions: readonly RemovalQuestion[]): RemovalQuestion | null {
+    if (questions.length < 2) return questions[0] ?? null;
+    const kind = questions.every((question) => question.kind === 'reset') ? 'reset' : 'remove';
+    return {
+        kind,
+        dialog: {
+            title: kind === 'reset' ? 'Reset these files and folders?' : 'Remove these files and folders?',
+            message: questions.map(({ dialog }) => `${escapeHtml(dialog.title)} ${dialog.message}`).join('<br>'),
+            confirmText: kind === 'reset' ? 'Reset' : 'Remove',
+            cancelText: 'Cancel',
+            type: 'warning',
+        },
+    };
 }
 
 function deciderNote(decider: Decider): string {
@@ -663,7 +736,7 @@ function deciderNote(decider: Decider): string {
 
 /** List exists only on folders. A hidden row's type is unknown: it keeps every cell. */
 function hasCell(entry: ListedRow, column: FileAccessColumn): boolean {
-    return entry.hidden || column.action !== 'list' || entry.type === 'folder';
+    return entry.hidden || fileAccessActionApplies(column.action, entry.type === 'folder');
 }
 
 /**
@@ -677,7 +750,7 @@ export function missingReaderActions(
 ): ActionCode[] {
     if (!held) return [];
     const heldSet = new Set(held);
-    return neededActions(action, type).filter((needed) => !heldSet.has(needed));
+    return readerActionsToAllow(action, type).filter((needed) => !heldSet.has(needed));
 }
 
 /** The next state of a cell the reader holds. `allow-deny`: unset → allow → deny → unset. `allow-only`: unset ↔ allow. */
@@ -696,6 +769,18 @@ function narrowedState(current: FileAccessState, states: 'allow-deny' | 'allow-o
     if (current === 'allow') return 'unset';
     if (current === 'unset' && states === 'allow-deny') return 'deny';
     return null;
+}
+
+/** The question before removing a row whose `lacked` allows the reader could not give back. */
+function rowRemovalQuestion(entry: ListedRow, lacked: readonly FileAccessColumn[]): ConfirmationDialogData {
+    const actions = joinLabels(lacked.map((column) => column.label));
+    return {
+        title: `Remove ${actions} on ${entry.path || entry.name}?`,
+        message: `You don't hold ${actions} there, so you won't be able to give it back.`,
+        confirmText: 'Remove',
+        cancelText: 'Cancel',
+        type: 'warning',
+    };
 }
 
 /** The question before narrowing a cell the reader could not give back. */
@@ -717,8 +802,11 @@ function narrowingQuestion(
     };
 }
 
-/** The reader's actions on an item that a machine's allow needs (spec: list / view → View; edit → Edit, + Create on a folder). */
-function neededActions(action: FileAccessAction, type: 'file' | 'folder'): ActionCode[] {
+/**
+ * The reader's actions that let them give an allow of `action` on an item of `type`: list / view → View; edit → Edit,
+ * and Create on a folder; delete → Delete.
+ */
+export function readerActionsToAllow(action: FileAccessAction, type: 'file' | 'folder'): ActionCode[] {
     if (action === 'list' || action === 'view') return [ActionCode.Read];
     if (action === 'delete') return [ActionCode.Delete];
     return type === 'folder' ? [ActionCode.Update, ActionCode.Create] : [ActionCode.Update];

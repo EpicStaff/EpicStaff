@@ -11,18 +11,20 @@ import {
     MachineFileAccessListComponent,
     MachineFileAccessRow,
     MachineFileTreeNode,
+    readerActionsToAllow,
 } from '@shared/components';
 import { ActionCode, FileAccessAction, NodeType } from '@shared/models';
-import { escapeHtml } from '@shared/utils';
-import { map, Observable, of, switchMap, take } from 'rxjs';
+import { decidingRow, escapeHtml, joinLabels } from '@shared/utils';
+import { finalize, map, Observable, of, switchMap, take } from 'rxjs';
 
 import {
     CreateFolderDialogComponent,
     CreateFolderDialogResult,
 } from '../../../features/files/components/create-folder-dialog/create-folder-dialog.component';
 import { StorageApiService } from '../../../features/files/services/storage-api.service';
-import { decidingRow, givenByFlowFiles } from '../../core/helpers/flow-file-cover.util';
+import { FlowFilePathActions } from '../../core/helpers/flow-file-cover.util';
 import { picksStorageFile } from '../../core/helpers/node-storage-access.util';
+import { givenRequestedActions } from '../../core/helpers/surface-file-requests.util';
 import {
     FLOW_FILE_ACTION_LABEL,
     FLOW_FILE_ACTIONS,
@@ -33,6 +35,7 @@ import {
 import {
     FlowStorageAccessNoteKind,
     FlowStorageAccessSummaryNodeReference,
+    SurfaceFileRequest,
 } from '../../core/models/flow-storage-access-summary.model';
 import { NodeModel } from '../../core/models/node.model';
 import { FlowService } from '../../services/flow.service';
@@ -40,11 +43,7 @@ import { FlowFileAccessStore } from '../../services/flow-file-access.store';
 import { FlowReadOnlyService } from '../../services/flow-readonly.service';
 import { NodeSaveErrorsStore } from '../../services/node-save-errors.store';
 import { storageFilePermissionsKey } from '../../utils/save/payload';
-import {
-    flowFilesRemovalQuestion,
-    HIDDEN_CHANGES_SENTENCE,
-    RemovedFlowFileRow,
-} from './flow-files-removal-question.util';
+import { flowFilesRemovalQuestion, RemovedFlowFileRow } from './flow-files-removal-question.util';
 
 type ItemType = 'file' | 'folder';
 
@@ -70,7 +69,7 @@ interface NotGivenRequest {
     affectedByHidden: boolean;
 }
 
-/** A storage limit on a path, for a node still on the canvas. */
+/** The storage limits on one path for one node still on the canvas, their actions joined in the text. */
 interface ShownAccessNote {
     nodeName: string;
     path: string;
@@ -79,24 +78,18 @@ interface ShownAccessNote {
     agentDefinitionId: number | null;
 }
 
-/**
- * The reader's actions that let them give each action of a row (as the matrix judges a cell): List and View need
- * View; Edit needs Edit, and Create on a folder; Delete needs Delete.
- */
-const READER_ACTION_CODES: Readonly<Record<FlowFileAction, readonly ActionCode[]>> = {
-    list: [ActionCode.Read],
-    read: [ActionCode.Read],
-    update: [ActionCode.Update, ActionCode.Create],
-    delete: [ActionCode.Delete],
+/** What storage does on a note's path, unlike what the rows say, for the note's `actions` ("View and Edit"). */
+const ACCESS_NOTE_TEXT: Readonly<Record<FlowStorageAccessNoteKind, (actions: string) => string>> = {
+    // A listing note is always about List, which the sentence names.
+    names_visible_in_listing: () => 'Closed for listing, yet its file names show when the folder above is listed.',
+    closed_inside_open: (actions) => `${actions} allowed, yet storage can't open it: a folder above it is closed.`,
 };
 
-/** What storage does on a note's path, unlike what the rows say. */
-const ACCESS_NOTE_TEXT: Readonly<Record<FlowStorageAccessNoteKind, string>> = {
-    names_visible_in_listing: 'Closed for listing, yet its file names show when the folder above is listed.',
-    closed_inside_open: "Allowed, yet storage can't open it: a folder above it is closed.",
-};
+const PREVIEW_FAILED_MESSAGE =
+    "Couldn't check what removing it changes for the nodes, so nothing was removed. Try again.";
 
-const PREVIEW_FAILED_MESSAGE = "Couldn't check what removing it changes for the nodes, so it was kept. Try again.";
+/** Told of a request whose given actions access the reader can't see changes; it is never named. */
+const AFFECTED_BY_HIDDEN_TEXT = "Affected by access you can't see";
 
 /** The list of nodes opens under the "Used by" button, or above it near the bottom of the screen. */
 const USAGE_POSITIONS: ConnectedPosition[] = [
@@ -137,6 +130,11 @@ export class FlowFilesDialogComponent {
     private readonly openUsageStorageFileId = signal<number | null>(null);
     /** Why the last removal was not made: the server could not tell what it changes. */
     private readonly previewFailure = signal<string | null>(null);
+    /**
+     * A change of the rows is under way: the server is asked what a removal changes, or the person is asked to confirm.
+     * The rows those questions are about must not change meanwhile.
+     */
+    private readonly changePending = signal(false);
 
     private readonly flowService = inject(FlowService);
     private readonly fileAccess = inject(FlowFileAccessStore);
@@ -162,17 +160,23 @@ export class FlowFilesDialogComponent {
     );
 
     /**
-     * What the agent and task nodes still on the canvas ask for (as of the last save) that the visible rows of the
-     * unsaved flow give nothing on, each item decided by its own row or the nearest folder row above it. A hidden row
-     * gives nothing here (the reader can't tell what it covers); the summary tells when one changes what is given.
+     * What the agent and task nodes still on the canvas ask for (as of the last save) that the flow gives nothing on.
+     * While the flow's rows are those the summary was made of, what the summary resolved (rows the reader can't see
+     * included); after an edit, what the visible rows give by the rule of the panels' note (`givenByVisibleRows`): a
+     * hidden row then gives nothing, as the reader can't tell what it covers.
      */
     protected readonly notGivenRequests = computed<NotGivenRequest[]>(() => {
+        const resolvedBySummary = this.fileAccess.summarizesRows(this.flowService.storageFilePermissions());
         const flowFiles = this.visibleFlowFiles();
-        const byStorageFileId = new Map<number, NotGivenRequest & { actions: Set<FlowFileAction> }>();
+        const byStorageFileId = new Map<number, NotGivenRequest & { isGiven: boolean }>();
         for (const summaryNode of this.fileAccess.nodes()) {
             const node = this.canvasNodeOf(summaryNode, AGENT_AND_TASK_TYPES);
             if (!node) continue;
-            for (const request of summaryNode.surface_file_requests) {
+            const requests = summaryNode.surface_file_requests;
+            const given = resolvedBySummary
+                ? requests.map((request) => request.given_actions)
+                : givenByVisibleRows(requests, flowFiles);
+            requests.forEach((request, index) => {
                 let entry = byStorageFileId.get(request.storage_file);
                 if (!entry) {
                     entry = {
@@ -180,19 +184,17 @@ export class FlowFilesDialogComponent {
                         path: request.reference_names.storage_file,
                         nodeNames: [],
                         affectedByHidden: false,
-                        actions: new Set(),
+                        isGiven: false,
                     };
                     byStorageFileId.set(request.storage_file, entry);
                 }
-                request.requested_actions.forEach((action) => entry.actions.add(action));
+                entry.isGiven ||= given[index].length > 0;
                 if (!entry.nodeNames.includes(node.node_name)) entry.nodeNames.push(node.node_name);
                 entry.affectedByHidden ||= request.affected_by_hidden === true;
-            }
+            });
         }
         return [...byStorageFileId.values()]
-            .filter(
-                (entry) => givenByFlowFiles({ path: entry.path, actions: [...entry.actions] }, flowFiles).length === 0
-            )
+            .filter((entry) => !entry.isGiven)
             .map(({ storageFileId, path, nodeNames, affectedByHidden }) => ({
                 storageFileId,
                 path,
@@ -201,22 +203,47 @@ export class FlowFilesDialogComponent {
             }));
     });
 
-    /** The storage limits the summary tells of (as of the last save), on nodes still on the canvas. */
-    protected readonly accessNotes = computed<ShownAccessNote[]>(() =>
-        this.fileAccess.accessNotes().flatMap((note) => {
+    /**
+     * The storage limits the summary tells of (as of the last save), on nodes still on the canvas: one note per node and
+     * path, naming its actions.
+     */
+    protected readonly accessNotes = computed<ShownAccessNote[]>(() => {
+        const byNodeAndPath = new Map<
+            string,
+            Omit<ShownAccessNote, 'text'> & { actionsByKind: Map<FlowStorageAccessNoteKind, Set<FlowFileAction>> }
+        >();
+        for (const note of this.fileAccess.accessNotes()) {
             const node = this.canvasNodeOf(note);
-            return node
-                ? [
-                      {
-                          nodeName: node.node_name,
-                          path: note.reference_names.storage_file,
-                          text: ACCESS_NOTE_TEXT[note.kind],
-                          agentDefinitionId: note.agent_definition_id,
-                      },
-                  ]
-                : [];
-        })
-    );
+            if (!node) continue;
+            const key = `${note.node_type}:${note.id}:${note.storage_file}`;
+            let merged = byNodeAndPath.get(key);
+            if (!merged) {
+                merged = {
+                    nodeName: node.node_name,
+                    path: note.reference_names.storage_file,
+                    agentDefinitionId: note.agent_definition_id,
+                    actionsByKind: new Map(),
+                };
+                byNodeAndPath.set(key, merged);
+            }
+            const actions = merged.actionsByKind.get(note.kind) ?? new Set<FlowFileAction>();
+            merged.actionsByKind.set(note.kind, actions.add(note.action));
+        }
+        return [...byNodeAndPath.values()].map(({ actionsByKind, ...note }) => ({
+            ...note,
+            text: [...actionsByKind]
+                .map(([kind, actions]) =>
+                    ACCESS_NOTE_TEXT[kind](
+                        joinLabels(
+                            FLOW_FILE_ACTIONS.filter((action) => actions.has(action)).map(
+                                (action) => FLOW_FILE_ACTION_LABEL[action]
+                            )
+                        )
+                    )
+                )
+                .join(' '),
+        }));
+    });
 
     protected readonly accessNotesLabel = computed(() => {
         const count = this.accessNotes().length;
@@ -244,7 +271,7 @@ export class FlowFilesDialogComponent {
             const held = node.id === null ? null : this.fileAccess.heldActions(node.id);
             return {
                 ...node,
-                ...(held ? { entity_actions_allowed: readerActionCodes(held) } : {}),
+                ...(held ? { entity_actions_allowed: readerActionCodes(held, node.type) } : {}),
                 ...(node.children ? { children: node.children.map(withHeldActions) } : {}),
             };
         };
@@ -255,7 +282,7 @@ export class FlowFilesDialogComponent {
     protected readonly refusal = computed(() => this.previewFailure() ?? this.saveErrors.flowRefusal());
     protected readonly usagePositions = USAGE_POSITIONS;
     protected readonly titleId = FLOW_FILES_DIALOG_TITLE_ID;
-    protected readonly hiddenChangesText = HIDDEN_CHANGES_SENTENCE.replace(/\.$/, '');
+    protected readonly affectedByHiddenText = AFFECTED_BY_HIDDEN_TEXT;
 
     private readonly confirmation = inject(ConfirmationDialogService);
     private readonly storageApi = inject(StorageApiService);
@@ -268,8 +295,9 @@ export class FlowFilesDialogComponent {
         this.fileAccess.reloadIfMissing();
     }
 
+    /** A change while another is under way is not taken: the questions of the first are about the rows before it. */
     protected onRowsChange(matrixRows: MachineFileAccessRow[]): void {
-        if (this.readonly()) return;
+        if (this.readonly() || this.changePending()) return;
         const before = this.flowService.storageFilePermissions();
         // Rows of hidden files go back exactly as read: the matrix never changes them, but may hand back copies.
         const after = [
@@ -278,11 +306,13 @@ export class FlowFilesDialogComponent {
         ];
         if (storageFilePermissionsKey(after) === storageFilePermissionsKey(before)) return;
         this.previewFailure.set(null);
+        this.changePending.set(true);
         this.removalQuestion(before, after)
             .pipe(
                 switchMap((removal) =>
                     this.confirmEach([...(removal ? [removal] : []), ...this.wideningQuestions(before, after)])
                 ),
+                finalize(() => this.changePending.set(false)),
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe({
@@ -466,7 +496,7 @@ export class FlowFilesDialogComponent {
     }
 
     /** The visible rows of the unsaved flow, each at its path. */
-    private visibleFlowFiles(): { path: string; actions: readonly FlowFileAction[] }[] {
+    private visibleFlowFiles(): FlowFilePathActions[] {
         return this.flowService
             .storageFilePermissions()
             .filter((row) => row.storage_file !== null)
@@ -495,9 +525,27 @@ function toMatrixRow(row: FlowFilePermission): MachineFileAccessRow {
     };
 }
 
-/** The reader's role actions that let them give `held` (see `READER_ACTION_CODES`). */
-function readerActionCodes(held: readonly FlowFileAction[]): ActionCode[] {
-    return [...new Set(held.flatMap((action) => READER_ACTION_CODES[action]))];
+/** The reader's role actions that let them give `held` on an item of `type`, as the matrix judges a cell. */
+function readerActionCodes(held: readonly FlowFileAction[], type: ItemType): ActionCode[] {
+    return [...new Set(held.flatMap((action) => readerActionsToAllow(toFileAccessAction(action), type)))];
+}
+
+/**
+ * What `flowFiles` give of each of a node's `requests`, by the rule of the panels' note (`givenRequestedActions`): the
+ * node asks an action on an item when the request deciding it (its own, else the nearest folder's above it) asks it.
+ */
+function givenByVisibleRows(
+    requests: readonly SurfaceFileRequest[],
+    flowFiles: readonly FlowFilePathActions[]
+): FlowFileAction[][] {
+    const asked = requests.map((request) => ({
+        path: request.reference_names.storage_file,
+        requestedActions: request.requested_actions,
+    }));
+    const rowPaths = [...asked.map((request) => request.path), ...flowFiles.map((row) => row.path)];
+    const asks = (action: FlowFileAction, path: string): boolean =>
+        decidingRow(path, asked)?.requestedActions.includes(action) ?? false;
+    return asked.map((request) => givenRequestedActions(request, flowFiles, rowPaths, asks));
 }
 
 function indexStorageTree(nodes: readonly MachineFileTreeNode[]): Map<number, StorageItemFacts> {

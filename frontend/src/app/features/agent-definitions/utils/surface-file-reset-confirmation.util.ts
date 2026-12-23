@@ -1,5 +1,5 @@
 import { ConfirmationDialogData, MachineFileAccessReset } from '@shared/components';
-import { escapeHtml } from '@shared/utils';
+import { escapeHtml, joinLabels } from '@shared/utils';
 
 /**
  * The question before a surface's file access row is reset to its folder. It tells only this surface's own change:
@@ -21,15 +21,10 @@ export function buildSurfaceFileResetDialog(reset: MachineFileAccessReset): Conf
     }
     const sentences = [
         ...(reset.gained.length
-            ? [`${item} will take ${joinActions(reset.gained)} from ${escapeHtml(reset.folderPath)} in this surface.`]
+            ? [`${item} will take ${joinLabels(reset.gained)} from ${escapeHtml(reset.folderPath)} in this surface.`]
             : []),
-        ...(reset.lost.length ? [`${item} will lose ${joinActions(reset.lost)} in this surface.`] : []),
+        ...(reset.lost.length ? [`${item} will lose ${joinLabels(reset.lost)} in this surface.`] : []),
+        ...(reset.cleared.length ? [`${item} will no longer deny ${joinLabels(reset.cleared)} in this surface.`] : []),
     ];
     return { ...dialog, title: `Reset ${reset.itemName} to ${reset.folderPath}?`, message: sentences.join(' ') };
-}
-
-/** "View", "List and View", "List, View and Edit". */
-function joinActions(actions: readonly string[]): string {
-    if (actions.length < 2) return actions.join('');
-    return `${actions.slice(0, -1).join(', ')} and ${actions[actions.length - 1]}`;
 }

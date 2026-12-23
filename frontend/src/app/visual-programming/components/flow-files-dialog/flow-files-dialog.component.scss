@@ -70,11 +70,26 @@
         display: flex;
         align-items: center;
         gap: 6px;
+        list-style: none;
         cursor: pointer;
+
+        // The chevron stands for the disclosure marker.
+        &::-webkit-details-marker {
+            display: none;
+        }
     }
 
     &__icon {
         color: var(--color-warning);
+    }
+
+    &__chevron {
+        color: var(--color-text-secondary);
+        transition: transform 0.15s ease;
+    }
+
+    &[open] &__chevron {
+        transform: rotate(180deg);
     }
 
     &__list {

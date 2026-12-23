@@ -535,6 +535,23 @@ describe('SurfaceCardComponent file access rows', { timeout: DIALOG_TEST_TIMEOUT
         expect(sent).toEqual([{ storage_items: [FOLDER_ROW] }]);
     });
 
+    it('resets a row that only clears its own deny after the user confirms what the surface no longer denies', async () => {
+        // The folder row gives no View; theory.txt's own row denies View, which the reader holds there.
+        const listOnlyFolder = storageItem(30, { can_list: 'allow' });
+        const { fixture, host, sent } = renderFiles([listOnlyFolder, storageItem(31, { can_view: 'deny' })]);
+
+        removeButton(host, 'theory.txt').click();
+        await settle(fixture);
+
+        expect(text(confirmationDialog())).toContain('theory.txt will no longer deny View in this surface.');
+        expect(sent).toEqual([]);
+
+        confirmationDialog()?.querySelector<HTMLElement>('[data-test="confirm-dialog-confirm-button"]')?.click();
+        await settle(fixture);
+
+        expect(sent).toEqual([{ storage_items: [listOnlyFolder] }]);
+    });
+
     it('greys a deny the reader could not clear, and clicking it sends nothing', () => {
         // Clearing the deny would give Edit on theory.txt; the reader holds View only there.
         const { host, sent } = renderFiles([FOLDER_ROW, storageItem(31, { can_view: 'allow', can_edit: 'deny' })]);

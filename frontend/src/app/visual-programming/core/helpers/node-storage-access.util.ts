@@ -1,4 +1,5 @@
 import { NodeType } from '@shared/models';
+import { coversPath, fileAccessActionApplies } from '@shared/utils';
 
 import {
     FlowFileAction,
@@ -8,7 +9,6 @@ import {
 } from '../models/flow-files.model';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../models/node.model';
 import { FlowFileAccess } from './flow-file-access.util';
-import { coversPath } from './flow-file-cover.util';
 
 /** The paste toast when a pasted node lost picks the flow it lands in can't honour (`withFlowFilePicksHonoured`). */
 export const FILE_PICKS_NOT_PASTED_MESSAGE =
@@ -138,10 +138,10 @@ export function isClosedInFlow(row: FlowFilePermission, rows: readonly FlowFileP
     return ![row, ...rowsUnder].some((other) => givenActions(other).length > 0);
 }
 
-/** The actions `row` gives: List only on a folder, as storage lists folders and never a single file. */
+/** The actions `row` gives: those that exist on its item (`fileAccessActionApplies`). */
 function givenActions(row: FlowFilePermission): FlowFileAction[] {
     const isFolder = row.reference_names?.storage_file?.endsWith('/') ?? false;
-    return row.actions.filter((action) => isFolder || action !== 'list');
+    return row.actions.filter((action) => fileAccessActionApplies(action, isFolder));
 }
 
 /**

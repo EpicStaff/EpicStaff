@@ -1,13 +1,8 @@
 import { MachineFileAccessRow } from '@shared/components';
+import { coversPath, decidingRow } from '@shared/utils';
 
 import { FLOW_FILE_ACTIONS, FlowFileAction, toFileAccessAction } from '../models/flow-files.model';
-import {
-    coversPath,
-    decidingRow,
-    decisionPointsOf,
-    flowFileActionsOn,
-    FlowFilePathActions,
-} from './flow-file-cover.util';
+import { decisionPointsOf, flowFileActionsOn, FlowFilePathActions } from './flow-file-cover.util';
 
 /** What the surfaces of an agent or task node ask for on one file or folder, and what the flow gives of it. */
 export interface SurfaceFileRequestNoteEntry {
@@ -88,15 +83,28 @@ export function surfaceFileRequestNoteEntries(
                         request.requestedActions.every((action) => folder.requestedActions.includes(action))
                 )
         )
-        .map((request) => {
-            const points = decisionPointsOf(request.path, rowPaths);
-            return {
-                ...request,
-                givenActions: request.requestedActions.filter((action) =>
-                    points.some((point) => asks(action, point) && flowFileActionsOn(point, flowFiles).includes(action))
-                ),
-            };
-        });
+        .map((request) => ({
+            ...request,
+            givenActions: givenRequestedActions(request, flowFiles, rowPaths, asks),
+        }));
+}
+
+/**
+ * Of what is asked on `requested.path`, what the flow gives: an action is given when, on that path or on a path of
+ * `rowPaths` inside it, it is asked (`asks`) and the flow's rows give it, each item decided by its own row or the
+ * nearest folder row above it. The rule of the server's summary; `rowPaths` holds every row path of the asker and the
+ * flow.
+ */
+export function givenRequestedActions(
+    requested: { path: string; requestedActions: readonly FlowFileAction[] },
+    flowFiles: readonly FlowFilePathActions[],
+    rowPaths: readonly string[],
+    asks: (action: FlowFileAction, path: string) => boolean
+): FlowFileAction[] {
+    const points = decisionPointsOf(requested.path, rowPaths);
+    return requested.requestedActions.filter((action) =>
+        points.some((point) => asks(action, point) && flowFileActionsOn(point, flowFiles).includes(action))
+    );
 }
 
 function stateOf(row: MachineFileAccessRow, action: FlowFileAction): MachineFileAccessRow['can_view'] {

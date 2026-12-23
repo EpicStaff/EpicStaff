@@ -1,6 +1,6 @@
 import { NodeType } from '@shared/models';
 
-import { FlowFileAction } from '../models/flow-files.model';
+import { canonicalStorageFilePermissions, FlowFileAction, FlowFilePermission } from '../models/flow-files.model';
 import {
     FlowStorageAccessNote,
     FlowStorageAccessSummary,
@@ -73,6 +73,18 @@ export class FlowFileAccess {
      */
     public heldActions(storageFileId: number): FlowFileAction[] | null {
         return this.rowByStorageFileId.get(storageFileId)?.entity_actions_allowed ?? null;
+    }
+
+    /**
+     * Whether `rows` are the rows the summary was made of (whatever their order), so what it resolved on them (each
+     * request's `given_actions`) holds for them; false without a summary.
+     */
+    public summarizesRows(rows: readonly FlowFilePermission[]): boolean {
+        return (
+            this.summary !== null &&
+            JSON.stringify(canonicalStorageFilePermissions(rows)) ===
+                JSON.stringify(canonicalStorageFilePermissions(this.summary.storage_file_permissions))
+        );
     }
 
     /** The nodes that use the saved row of `storageFileId`, as of the last save. */

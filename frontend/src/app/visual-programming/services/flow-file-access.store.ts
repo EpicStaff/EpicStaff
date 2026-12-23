@@ -89,6 +89,11 @@ export class FlowFileAccessStore {
         return this.access().heldActions(storageFileId);
     }
 
+    /** See `FlowFileAccess.summarizesRows`. */
+    public summarizesRows(rows: readonly FlowFilePermission[]): boolean {
+        return this.access().summarizesRows(rows);
+    }
+
     /** The nodes that use the saved row of `storageFileId`, as of the last save. */
     public nodesUsing(storageFileId: number): readonly FlowStorageAccessSummaryNodeReference[] {
         return this.access().nodesUsing(storageFileId);

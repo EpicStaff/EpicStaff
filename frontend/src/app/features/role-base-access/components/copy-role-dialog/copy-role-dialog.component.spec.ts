@@ -68,7 +68,7 @@ describe('CopyRoleDialogComponent', () => {
     }
 
     function clickDuplicate(): void {
-        Array.from(element.querySelectorAll<HTMLButtonElement>('.footer button'))
+        Array.from(element.querySelectorAll<HTMLButtonElement>('.dialog-shell__footer button'))
             .find((button) => button.textContent?.trim() === 'Duplicate')!
             .click();
         fixture.detectChanges();

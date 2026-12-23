@@ -35,6 +35,11 @@
                         size="14px"
                     />
                     {{ accessNotesLabel() }}
+                    <app-svg-icon
+                        class="access-notes__chevron"
+                        icon="chevron-down"
+                        size="14px"
+                    />
                 </summary>
                 <ul class="access-notes__list">
                     @for (note of accessNotes(); track $index) {
@@ -82,7 +87,7 @@
                             <span class="not-given__path">{{ request.path }}</span>
                             <span class="not-given__nodes">{{ request.nodeNames.join(', ') }}</span>
                             @if (request.affectedByHidden) {
-                                <span class="not-given__hidden">{{ hiddenChangesText }}</span>
+                                <span class="not-given__hidden">{{ affectedByHiddenText }}</span>
                             }
                         </li>
                     }

@@ -6,9 +6,11 @@ import { ActionCode, CatalogResponse } from '@shared/models';
 import { Observable, of, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
+import { ConfirmationDialogData } from '../cofirm-dialog';
 import { SelectDropdownComponent } from '../select-dropdown/select-dropdown.component';
 import {
     MachineFileAccessListComponent,
+    MachineFileAccessReset,
     MachineFileAccessRow,
     MachineFileTreeNode,
 } from './machine-file-access-list.component';
@@ -142,6 +144,7 @@ function render(
         readonly: boolean;
         refusal: string;
         pathsDecidedByHiddenRows: string[];
+        resetQuestion: (reset: MachineFileAccessReset) => ConfirmationDialogData;
     }> = {}
 ): Rendered {
     const fixture = TestBed.createComponent(MachineFileAccessListComponent);
@@ -212,6 +215,24 @@ function clickText(host: HTMLElement, text: string): void {
 function confirmationDialog(): HTMLElement | null {
     return TestBed.inject(OverlayContainer).getContainerElement().querySelector<HTMLElement>('[role="dialog"]');
 }
+
+async function settle(fixture: ComponentFixture<MachineFileAccessListComponent>): Promise<void> {
+    fixture.detectChanges();
+    await fixture.whenStable();
+}
+
+function answerConfirmation(answer: 'confirm' | 'cancel'): void {
+    confirmationDialog()?.querySelector<HTMLElement>(`[data-test="confirm-dialog-${answer}-button"]`)?.click();
+}
+
+/** A host's reset question, as the agent page asks it: it names the item being reset. */
+const RESET_QUESTION = (reset: MachineFileAccessReset): ConfirmationDialogData => ({
+    title: `Reset ${reset.itemName}?`,
+    message: `${reset.itemName} changes in this surface.`,
+    confirmText: 'Reset',
+    cancelText: 'Cancel',
+    type: 'warning',
+});
 
 function pickerOf(fixture: ComponentFixture<MachineFileAccessListComponent>): SelectDropdownComponent {
     return fixture.debugElement.query(By.directive(SelectDropdownComponent))
@@ -484,6 +505,80 @@ describe('MachineFileAccessListComponent', { timeout: TEST_TIMEOUT_MS }, () => {
         expect(host.querySelector('app-error-banner')?.textContent?.trim()).toBe(
             'Too many single files — grant their folder instead'
         );
+    });
+
+    describe('unpicking a row in the picker, with a reset question (the agent page)', () => {
+        const FINANCE_VIEW = row(20, { can_list: 'allow', can_view: 'allow' });
+
+        it('drops a row whose removal opens what its folder allows only after the reader confirms', async () => {
+            // budget.csv is closed by its own row inside finance/, which allows View: dropping the row gives View.
+            const { fixture, emitted } = render([FINANCE_VIEW, row(22)], { resetQuestion: RESET_QUESTION });
+            const unpickBudget = (): void =>
+                pickerOf(fixture).selectionChangeDetailed.emit({ fileIds: [], folderIds: ['finance'] });
+
+            unpickBudget();
+            await settle(fixture);
+
+            expect(text(confirmationDialog())).toContain('budget.csv');
+            // The agent page autosaves: nothing is sent while the question is open, nor after Cancel.
+            expect(emitted).toEqual([]);
+
+            answerConfirmation('cancel');
+            await settle(fixture);
+            expect(emitted).toEqual([]);
+
+            unpickBudget();
+            await settle(fixture);
+            answerConfirmation('confirm');
+            await settle(fixture);
+
+            expect(emitted).toEqual([[FINANCE_VIEW]]);
+        });
+
+        it('drops a row whose removal changes nothing at once', () => {
+            const { fixture, emitted } = render([FINANCE_VIEW, row(22, { can_view: 'allow' })], {
+                resetQuestion: RESET_QUESTION,
+            });
+
+            pickerOf(fixture).selectionChangeDetailed.emit({ fileIds: [], folderIds: ['finance'] });
+
+            expect(confirmationDialog()).toBeNull();
+            expect(emitted).toEqual([[FINANCE_VIEW]]);
+        });
+    });
+
+    describe('✕ on a row no folder row decides afterwards', () => {
+        it('drops allows the reader could not give back only after they confirm, naming those actions', async () => {
+            // The reader holds View on notes.txt, not Edit or Delete.
+            const notes = row(13, { can_view: 'allow', can_edit: 'allow', can_delete: 'allow' });
+            const { fixture, host, emitted } = render([notes, row(12)], { states: 'allow-only' });
+
+            click(host, 'button[aria-label="Remove notes.txt"]');
+            await settle(fixture);
+
+            const dialog = confirmationDialog();
+            expect(text(dialog)).toContain('Remove Edit and Delete on notes.txt?');
+            expect(text(dialog)).toContain(
+                "You don't hold Edit and Delete there, so you won't be able to give it back."
+            );
+            expect(emitted).toEqual([]);
+
+            answerConfirmation('confirm');
+            await settle(fixture);
+
+            expect(emitted).toEqual([[row(12)]]);
+        });
+
+        it('removes a row at once when the reader holds every action it allows', () => {
+            const { host, emitted } = render([row(12, { can_view: 'allow', can_edit: 'allow', can_delete: 'allow' })], {
+                states: 'allow-only',
+            });
+
+            click(host, 'button[aria-label="Remove report.csv"]');
+
+            expect(confirmationDialog()).toBeNull();
+            expect(emitted).toEqual([[]]);
+        });
     });
 
     describe('in two-state mode', () => {

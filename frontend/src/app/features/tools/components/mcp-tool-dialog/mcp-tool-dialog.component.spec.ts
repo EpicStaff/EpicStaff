@@ -74,7 +74,7 @@ function authSelect(host: HTMLElement): HTMLElement {
 }
 
 function footerButtons(host: HTMLElement): string[] {
-    return Array.from(host.querySelectorAll('.mcp-tool-dialog__footer app-button'), (button) =>
+    return Array.from(host.querySelectorAll('.dialog-shell__footer app-button'), (button) =>
         (button.textContent ?? '').trim()
     );
 }

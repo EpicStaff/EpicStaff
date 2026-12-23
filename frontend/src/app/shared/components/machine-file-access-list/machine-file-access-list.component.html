@@ -197,6 +197,7 @@
                                 [class.perm-cell--greyed]="isGreyed(entry, column)"
                                 [attr.aria-label]="cellLabel(entry, column)"
                                 [attr.aria-description]="cellFrozenReason"
+                                [attr.aria-disabled]="isInert(entry, column) || null"
                                 [matTooltip]="cellLabel(entry, column)"
                                 [matTooltipDisabled]="!!cellTooltip"
                                 [disabled]="readonly() || entry.hidden || !!cellFrozenReason"

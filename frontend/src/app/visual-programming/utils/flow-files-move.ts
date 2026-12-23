@@ -1,7 +1,8 @@
 import { NodeType } from '@shared/models';
+import { coversPath, decidingRow } from '@shared/utils';
 
 import { FlowFileAccess } from '../core/helpers/flow-file-access.util';
-import { coversPath, decidingRow, decisionPointsOf } from '../core/helpers/flow-file-cover.util';
+import { decisionPointsOf } from '../core/helpers/flow-file-cover.util';
 import {
     holdsHiddenFileAccess,
     missingPickAction,

@@ -463,7 +463,7 @@ describe('FlowFilesDialogComponent', { timeout: DIALOG_TEST_TIMEOUT_MS }, () => 
             case: "only access the reader can't see changes: asks without naming it",
             q1Actions: [] as FlowFileAction[],
             preview: { nodes: [], has_hidden_changes: true },
-            shows: ['Reset q1.csv to reports/?', "Affected by access you can't see."],
+            shows: ['Reset q1.csv to reports/?', "It also changes access you can't see."],
             answer: 'Reset',
             removed: true,
         },
@@ -516,6 +516,34 @@ describe('FlowFilesDialogComponent', { timeout: DIALOG_TEST_TIMEOUT_MS }, () => 
         }
 
         expect(rowOf(13) === undefined).toBe(removed);
+    });
+
+    it('takes no other change while the server is asked what a removal changes', () => {
+        const rows = [...FLOW_ROWS, q1Row([])];
+        open({ rows });
+        const isPreview = (request: { url: string }): boolean =>
+            request.url.endsWith(`graphs/${FLOW_ID}/storage-access-preview/`);
+
+        root().querySelector<HTMLButtonElement>('button[aria-label="Reset q1.csv to reports/"]')?.click();
+        fixture.detectChanges();
+        // A second ✕ before the first is answered does nothing.
+        root().querySelector<HTMLButtonElement>('button[aria-label="Remove notes.txt"]')?.click();
+        fixture.detectChanges();
+
+        const previews = http.match(isPreview);
+        expect(previews).toHaveLength(1);
+        expect(flowRows()).toEqual(rows);
+
+        previews[0].flush({ nodes: [], has_hidden_changes: false });
+        fixture.detectChanges();
+
+        expect(rowOf(13)).toBeUndefined();
+        expect(rowOf(21)).toBeDefined();
+
+        // Once answered, the dialog takes changes again.
+        root().querySelector<HTMLButtonElement>('button[aria-label="Remove notes.txt"]')?.click();
+        fixture.detectChanges();
+        expect(http.match(isPreview)).toHaveLength(1);
     });
 
     it('lists what agents on the canvas ask for and the flow does not give; a hidden row gives nothing', () => {

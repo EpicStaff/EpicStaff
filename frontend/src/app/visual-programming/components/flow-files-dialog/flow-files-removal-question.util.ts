@@ -1,5 +1,5 @@
 import { ConfirmationDialogData } from '@shared/components';
-import { escapeHtml } from '@shared/utils';
+import { escapeHtml, fileAccessActionApplies, joinLabels } from '@shared/utils';
 
 import { FLOW_FILE_ACTION_LABEL, FLOW_FILE_ACTIONS } from '../../core/models/flow-files.model';
 import { FlowStorageAccessChange, FlowStorageAccessPreview } from '../../core/models/flow-storage-access-summary.model';
@@ -13,7 +13,7 @@ export interface RemovedFlowFileRow {
 }
 
 /** Told when the change also changes access the reader can't see; it is never named. */
-export const HIDDEN_CHANGES_SENTENCE = "Affected by access you can't see.";
+const HIDDEN_CHANGES_SENTENCE = "It also changes access you can't see.";
 
 /**
  * The question before the Flow files lose the `removed` rows, from the server's `preview` of the rows without them: per
@@ -52,9 +52,8 @@ function titleOf(removed: readonly RemovedFlowFileRow[], reset: RemovedFlowFileR
 /** "<node> will get View on it." / "<node> loses Edit on reports/q1.csv."; none when no action applies to the item. */
 function changeSentence(subject: string, change: FlowStorageAccessChange, onlyPath: string | null): string[] {
     const path = change.reference_names.storage_file;
-    // List exists only on folders.
     const labels = FLOW_FILE_ACTIONS.filter(
-        (action) => change.actions.includes(action) && (action !== 'list' || path.endsWith('/'))
+        (action) => change.actions.includes(action) && fileAccessActionApplies(action, path.endsWith('/'))
     ).map((action) => FLOW_FILE_ACTION_LABEL[action]);
     if (labels.length === 0) return [];
     const target = path === onlyPath ? 'it' : escapeHtml(path);
@@ -66,10 +65,4 @@ function itemNameOf(path: string): string {
     const isFolder = path.endsWith('/');
     const name = path.replace(/\/+$/, '').split('/').pop() ?? path;
     return isFolder ? `${name}/` : name;
-}
-
-/** "View", "List and View", "List, View and Edit". */
-function joinLabels(labels: readonly string[]): string {
-    if (labels.length < 2) return labels.join('');
-    return `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
 }
