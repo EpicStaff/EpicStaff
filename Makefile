@@ -146,6 +146,9 @@ django-model-catalog-check:
 # listing them in .PHONY above is safe -- unlike the uv-lock-% implicit rule.
 $(test_targets): export PYTHONPATH = $(CURDIR)
 
+# Same value as src/knowledge_new/Dockerfile: the embedder owns retries, not litellm.
+knowledge_new-tests: export DEFAULT_MAX_RETRIES = 0
+
 $(test_targets): %-tests:
 	@cd src/$* && $(VENV_PY) -m pytest $(ARGS)
 
