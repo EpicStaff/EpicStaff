@@ -48,8 +48,8 @@ def test_venv_is_listed_opened_and_deleted_from_the_page(superadmin_page: Page, 
     dialog.get_by_test_id("venv-dialog-cancel-button").locator("button").click()
     expect(dialog).to_have_count(0)
 
-    card.hover()
-    card.get_by_test_id("venv-card-delete-button").click()
+    card.get_by_test_id("venv-card-menu").get_by_test_id("actions-menu-trigger").click()
+    page.get_by_test_id("actions-menu-delete").click()
     page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
 
     expect(card).to_have_count(0)
