@@ -69,7 +69,7 @@ and a bot user with the same id never share a conversation.
 | 410 `binding_inactive` | | The desk is paused. |
 | 413 `message_too_long` | | `content` empty with no `action`, or longer than the desk allows. |
 | 429 `rate_limited` | `context.retry_after`, `Retry-After` header | Over the desk's messages per minute for this conversation. There is no per-address limit: all your users call from your bot's address. |
-| 503 `binding_broken` / `flow_unavailable` | | The desk is broken, or its flow is gone or could not be started. The message may already be stored: **do not send it again**. There is no idempotency key, so a resend is stored as a second message. A stored one is in the history of the user's next message. |
+| 503 `binding_broken` / `flow_unavailable` | | The desk is broken, or its flow is gone or could not be started. Both return the detail "Something went wrong. Please try again later.". Tell them apart by `code`. The message may already be stored: **do not send it again**. There is no idempotency key, so a resend is stored as a second message. A stored one is in the history of the user's next message. |
 
 `state`:
 

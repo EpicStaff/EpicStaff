@@ -19,6 +19,7 @@ from domain.enums import (
     SubmitState,
 )
 from domain.errors import (
+    TRY_AGAIN_MESSAGE,
     BindingBrokenError,
     BindingInactiveError,
     ConversationClosedError,
@@ -75,7 +76,7 @@ IDENTITY_MAX_LIFETIME_SECONDS = 3600
 # no technical cause: that is in the logs, `run.finished` and the binding's broken reason. It
 # promises a person only when the run's outcome hands the conversation to one.
 HANDED_OFF_NOTICE = "Something went wrong. A person will reply to you soon."
-TRY_AGAIN_NOTICE = "Something went wrong. Please try again later."
+TRY_AGAIN_NOTICE = TRY_AGAIN_MESSAGE
 
 
 @dataclass(frozen=True)

@@ -320,7 +320,7 @@ async def test_a_queued_run_that_fails_to_start_after_the_callback_is_left_to_th
 
 # ---- limits and pushes ---------------------------------------------------------------------------
 
-async def test_only_the_per_conversation_limit_applies(client, settings, uow_factory, django, redis_client):
+async def test_only_the_per_conversation_limit_applies(client, settings, uow_factory, django, redis_client, frozen_rate_window):
     binding, key = await add_bot_desk(client, uow_factory, django, messages_per_minute=2)
     # Every bot call comes from the bot's one address: per-IP limits would starve its users.
     limited = settings.model_copy(update={"CHAT_IP_MESSAGE_RATE": Rate(1, 60), "CHAT_IP_CONVERSATION_RATE": Rate(1, 3600)})

@@ -121,10 +121,15 @@ def django():
 
 @pytest.fixture
 def frozen_rate_window(monkeypatch):
-    """Stop the clock the message rate limits read, so a test's hits all land in one window.
+    """Stop the clock the conversation and message rate limits read: a test's hits share one window.
 
     The limits count in fixed windows keyed on the clock; a test whose hits straddle a window
-    boundary would otherwise see its counter restart and the limit not trip.
+    boundary would otherwise see its counter restart and the limit not trip. Every `time.time()`
+    in the conversation orchestrator stops, the identity-token lifetime check included. Redis
+    expiries keep the real time.
+
+    Returns:
+        The frozen unix time, for a test that checks which window a hit was counted in.
     """
     import time
     from types import SimpleNamespace
@@ -133,6 +138,7 @@ def frozen_rate_window(monkeypatch):
 
     now = time.time()
     monkeypatch.setattr(conversation, "time", SimpleNamespace(time=lambda: now))
+    return now
 
 
 @pytest.fixture

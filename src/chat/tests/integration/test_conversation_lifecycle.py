@@ -123,7 +123,7 @@ async def test_create_rejects_unknown_key_origin_and_inactive(orchestrator, uow_
         await orchestrator.create(inactive.public_key, None, ORIGIN, "1.1.1.1")
 
 
-async def test_create_limits_conversations_per_ip(orchestrator, uow_factory):
+async def test_create_limits_conversations_per_ip(orchestrator, uow_factory, frozen_rate_window):
     binding = await _binding(uow_factory)
     orchestrator._config = RunConfig(callback_url=CALLBACK_URL, ip_message_rate=Rate(30, 60), ip_conversation_rate=Rate(1, 3600))
     await orchestrator.create(binding.public_key, None, ORIGIN, "9.9.9.9")
@@ -132,7 +132,7 @@ async def test_create_limits_conversations_per_ip(orchestrator, uow_factory):
     assert error.value.extra["retry_after"] >= 1
 
 
-async def test_create_counts_ipv6_conversations_per_slash_64(orchestrator, uow_factory):
+async def test_create_counts_ipv6_conversations_per_slash_64(orchestrator, uow_factory, frozen_rate_window):
     binding = await _binding(uow_factory)
     orchestrator._config = RunConfig(callback_url=CALLBACK_URL, ip_message_rate=Rate(30, 60), ip_conversation_rate=Rate(1, 3600))
     await orchestrator.create(binding.public_key, None, ORIGIN, "2001:db8:1:2::1")
@@ -141,7 +141,7 @@ async def test_create_counts_ipv6_conversations_per_slash_64(orchestrator, uow_f
     await orchestrator.create(binding.public_key, None, ORIGIN, "2001:db8:1:3::1")
 
 
-async def test_submit_counts_ipv6_messages_per_slash_64(orchestrator, uow_factory, redis_client):
+async def test_submit_counts_ipv6_messages_per_slash_64(orchestrator, uow_factory, redis_client, frozen_rate_window):
     binding = await _binding(uow_factory)
     orchestrator._config = RunConfig(callback_url=CALLBACK_URL, ip_message_rate=Rate(1, 60), ip_conversation_rate=Rate(20, 3600))
     first, token_1, _ = await orchestrator.create(binding.public_key, None, ORIGIN, "2001:db8:1:2::1")
@@ -818,7 +818,7 @@ async def test_apply_counts_a_non_integer_token_total_as_zero(orchestrator, uow_
     assert stored.tokens_used == 0 and stored.turns == 1
 
 
-async def test_submit_limits_messages_per_ip_across_conversations(orchestrator, uow_factory):
+async def test_submit_limits_messages_per_ip_across_conversations(orchestrator, uow_factory, frozen_rate_window):
     binding = await _binding(uow_factory)
     orchestrator._config = RunConfig(callback_url=CALLBACK_URL, ip_message_rate=Rate(1, 60), ip_conversation_rate=Rate(20, 3600))
     first, token_1, _ = await orchestrator.create(binding.public_key, None, ORIGIN, "7.7.7.7")
@@ -829,16 +829,14 @@ async def test_submit_limits_messages_per_ip_across_conversations(orchestrator, 
     assert await _messages(uow_factory, second.id) == []
 
 
-async def test_ip_message_rate_window_drives_the_key_bucket_and_expiry(orchestrator, uow_factory, redis_client):
+async def test_ip_message_rate_window_drives_the_key_bucket_and_expiry(orchestrator, uow_factory, redis_client, frozen_rate_window):
     binding = await _binding(uow_factory)
     orchestrator._config = RunConfig(callback_url=CALLBACK_URL, ip_message_rate=Rate(1, 10), ip_conversation_rate=Rate(20, 3600))
     first, token_1, _ = await orchestrator.create(binding.public_key, None, ORIGIN, "6.6.6.6")
     second, token_2, _ = await orchestrator.create(binding.public_key, None, ORIGIN, "6.6.6.6")
-    before = int(time.time() // 10)
     await orchestrator.submit(first.id, token_1, "one", ORIGIN, "6.6.6.6")
-    after = int(time.time() // 10)
     keys = [key.decode() for key in await redis_client.keys("chat:rl:ip:6.6.6.6:*")]
-    assert len(keys) == 1 and int(keys[0].rsplit(":", 1)[1]) in (before, after)  # a 10 s bucket, not a minute
+    assert keys == [f"chat:rl:ip:6.6.6.6:{int(frozen_rate_window // 10)}"]  # a 10 s bucket, not a minute
     assert 0 < await redis_client.ttl(keys[0]) <= 10
     with pytest.raises(RateLimitedError) as error:
         await orchestrator.submit(second.id, token_2, "two", ORIGIN, "6.6.6.6")
@@ -1001,7 +999,7 @@ async def test_chat_extra_data_is_replaced_kept_and_cleared_to_null_per_message(
     assert (await _conversation(uow_factory, conversation.id)).chat_extra_data is None
 
 
-async def test_a_refused_message_leaves_chat_extra_data_unchanged(orchestrator, uow_factory):
+async def test_a_refused_message_leaves_chat_extra_data_unchanged(orchestrator, uow_factory, frozen_rate_window):
     binding = await _binding(uow_factory, messages_per_minute=2)
     conversation, token, _ = await orchestrator.create(binding.public_key, None, ORIGIN, "1.1.1.1", chat_extra_data={"v": 1})
     await orchestrator.submit(conversation.id, token, "one", ORIGIN, "1.1.1.1")

@@ -400,12 +400,16 @@ class ContractFailedError(ChatError):
         super().__init__(contract_errors=errors, contract_missing=missing)
 
 
+# What a visitor sees when the desk cannot run its flow; the cause is in `code` and the logs.
+TRY_AGAIN_MESSAGE = "Something went wrong. Please try again later."
+
+
 class BindingBrokenError(ChatError):
-    code, status_code, default_message = "binding_broken", 503, "The flow behind this chat is gone."
+    code, status_code, default_message = "binding_broken", 503, TRY_AGAIN_MESSAGE
 
 
 class FlowUnavailableError(ChatError):
-    code, status_code, default_message = "flow_unavailable", 503, "The flow could not be started."
+    code, status_code, default_message = "flow_unavailable", 503, TRY_AGAIN_MESSAGE
 
 
 class UpstreamUnavailableError(ChatError):
