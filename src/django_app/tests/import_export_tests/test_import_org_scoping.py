@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 import pytest
 
 from tables.models import (
@@ -5,7 +7,7 @@ from tables.models import (
     McpTool,
     PythonCodeTool,
 )
-from ai_models.models import LLMConfig
+from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from agents.models import AgentDefinition, Surface
 from tables.models.label_models import Label
 from rbac.models import Organization
@@ -278,3 +280,85 @@ class TestGraphCrossOrg:
         assert new_graph.org_id == org_b.id
         # name not suffixed: "graph1" doesn't exist in org_b (naming is org-scoped)
         assert new_graph.name == "graph1"
+
+
+MODEL_NAME = "house-model"
+MODEL_KINDS = {
+    EntityType.LLM_CONFIG: (EntityType.LLM_MODEL, LLMModel, LLMConfig, "llm_provider"),
+    EntityType.EMBEDDING_CONFIG: (
+        EntityType.EMBEDDING_MODEL,
+        EmbeddingModel,
+        EmbeddingConfig,
+        "embedding_provider",
+    ),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("config_type", MODEL_KINDS, ids=["llm", "embedding"])
+class TestCustomModelCrossOrg:
+    """A model's name is what the provider is called with, so an import never changes it."""
+
+    def _model(self, config_type, org, provider_name="openai", **fields):
+        _, model_class, _, provider_field = MODEL_KINDS[config_type]
+        provider = Provider.objects.get_or_create(name=provider_name)[0]
+        return model_class.objects.create(
+            name=MODEL_NAME, is_custom=True, org=org, **{provider_field: provider}, **fields
+        )
+
+    def _file_with_a_config(self, config_type, export_service, model) -> dict:
+        """The export of a config on `model`, which the import takes as a dependency."""
+        config_class = MODEL_KINDS[config_type][2]
+        config = config_class.objects.create(custom_name="house", model=model, org=model.org)
+        export_data = export_service.export_entities(
+            config_type, [config.id], policy=UNRESTRICTED_EXPORT_POLICY
+        ).data
+        return {**export_data, "main_entity": EntityType.GRAPH, EntityType.GRAPH: []}
+
+    def test_a_second_import_reuses_the_copies_the_first_one_made(
+        self, config_type, export_service, default_org, org_b
+    ):
+        _, model_class, config_class, _ = MODEL_KINDS[config_type]
+        source = self._model(config_type, default_org)
+        file = self._file_with_a_config(config_type, export_service, source)
+
+        _import(deepcopy(file), org_b.id)
+        # The source organization's model is never used: org_b gets a copy of its own.
+        first_model = model_class.objects.get(org=org_b)
+        first_config = config_class.objects.get(org=org_b)
+        assert (first_model.name, first_config.model_id) == (MODEL_NAME, first_model.id)
+
+        _import(deepcopy(file), org_b.id)
+
+        assert list(model_class.objects.filter(org=org_b)) == [first_model]
+        assert list(config_class.objects.filter(org=org_b)) == [first_config]
+
+    def test_the_org_s_model_is_reused_unchanged_when_only_its_other_fields_differ(
+        self, config_type, export_service, default_org, org_b
+    ):
+        model_type, model_class, _, _ = MODEL_KINDS[config_type]
+        own_fields = {"is_visible": False}
+        if model_class is LLMModel:
+            own_fields["description"] = "ours"
+        existing = self._model(config_type, org_b, **own_fields)
+        source = self._model(config_type, default_org)
+        file = self._file_with_a_config(config_type, export_service, source)
+
+        id_mapper, _ = _import(file, org_b.id)
+
+        assert id_mapper.get(model_type, source.id) == existing.id
+        [stored] = model_class.objects.filter(org=org_b).values("name", *own_fields)
+        assert stored == {"name": MODEL_NAME, **own_fields}
+
+    def test_a_same_named_model_of_another_provider_does_not_rename_the_imported_one(
+        self, config_type, export_service, default_org, org_b
+    ):
+        _, model_class, _, provider_field = MODEL_KINDS[config_type]
+        self._model(config_type, org_b, provider_name="azure")
+        source = self._model(config_type, default_org)
+        file = self._file_with_a_config(config_type, export_service, source)
+
+        _import(file, org_b.id)
+
+        stored = model_class.objects.filter(org=org_b).values_list("name", f"{provider_field}__name")
+        assert sorted(stored) == [(MODEL_NAME, "azure"), (MODEL_NAME, "openai")]
