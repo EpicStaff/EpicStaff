@@ -13,6 +13,7 @@ import { HumanApprovalNodeModel } from '../../../core/models/node.model';
 import { CustomPortId, ViewPort } from '../../../core/models/port.model';
 import { FlowService } from '../../../services/flow.service';
 import { FlowDiffStateService } from '../../../services/flow-diff-state.service';
+import { FlowIssuesService } from '../../../services/flow-issues.service';
 import { FlowReadOnlyService } from '../../../services/flow-readonly.service';
 import { FlowSettingsService } from '../../../services/flow-settings.service';
 
@@ -44,16 +45,8 @@ export class HumanApprovalNodeComponent {
     protected readonly isNodeNumberPinned = computed(
         () => this.isNumberedNode() && this.flowSettings.alwaysShowNodeNumbers()
     );
-    /** Settings the node can be saved without, but cannot run well without. They never block a save. */
     protected readonly warningBadge = computed<NodeWarningChip | null>(() => {
-        const data = this.node().data;
-        const warnings: { label: string; tooltip: string }[] = [];
-        if ((data.approver_user_ids?.length ?? 0) === 0 && (data.approvers?.length ?? 0) === 0) {
-            warnings.push({ label: 'No approvers', tooltip: 'Add at least one approver in the node panel.' });
-        }
-        if (!data.message?.trim()) {
-            warnings.push({ label: 'No message', tooltip: 'Write the message approvers read in the node panel.' });
-        }
+        const warnings = this.flowIssues.nodeWarnings(this.node());
         if (warnings.length >= 2) return buildNodeWarningChip(warnings.map((warning) => warning.tooltip));
         return warnings.length === 1 ? { ...warnings[0], tooltipClass: '' } : null;
     });
@@ -65,6 +58,7 @@ export class HumanApprovalNodeComponent {
     protected readonly rowHeightPx = HUMAN_APPROVAL_ROW_HEIGHT;
 
     private readonly flowService = inject(FlowService);
+    private readonly flowIssues = inject(FlowIssuesService);
     private readonly flowSettings = inject(FlowSettingsService);
     private readonly flowDiffState = inject(FlowDiffStateService);
 

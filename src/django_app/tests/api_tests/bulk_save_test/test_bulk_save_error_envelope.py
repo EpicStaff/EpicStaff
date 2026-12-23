@@ -97,3 +97,19 @@ def test_a_malformed_payload_is_named_by_its_field(auth_client, graph):
     assert [(item["attr"], item["code"]) for item in response.data["errors"]] == [
         ("save_version", "required")
     ]
+
+
+@pytest.mark.django_db
+def test_a_body_that_is_not_an_object_is_refused_and_writes_nothing(auth_client, graph):
+    graph.refresh_from_db()
+    save_version = graph.save_version
+
+    response = auth_client.post(
+        reverse("graphs-save-flow", args=[graph.id]), [1, 2], format="json"
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.data["type"] == "client_error"
+    assert response.data["errors"]
+    graph.refresh_from_db()
+    assert graph.save_version == save_version

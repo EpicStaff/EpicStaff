@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Mapping
 from dataclasses import asdict
 
 from agents.serializers.surface_serializers import SurfaceReadSerializer
@@ -624,6 +625,8 @@ class GraphViewSet(
     @extend_schema(**_SAVE_FLOW_SWAGGER)
     @action(detail=True, methods=["post"], url_path="save")
     def save_flow(self, request, pk=None):
+        if not isinstance(request.data, Mapping):
+            raise DRFValidationError("The flow save body must be a JSON object.")
         payload = dict(request.data)
         stop_waiting_sessions = _read_stop_waiting_sessions(
             {"stop_waiting_sessions": payload.pop("stop_waiting_sessions", False)}

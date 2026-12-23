@@ -130,6 +130,20 @@ export class FlowIssuesService {
                 label: 'No table',
                 tooltip: this.isReadOnly() ? 'No table selected' : 'Select a table in the node panel',
             },
+            // Without approvers the run skips the pause; neither warning blocks a save.
+            node.type === NodeType.HUMAN_APPROVAL &&
+                (node.data.approver_user_ids?.length ?? 0) === 0 &&
+                (node.data.approvers?.length ?? 0) === 0 && {
+                    kind: 'warning',
+                    label: 'No approvers',
+                    tooltip: 'Add at least one approver in the node panel.',
+                },
+            node.type === NodeType.HUMAN_APPROVAL &&
+                !node.data.message?.trim() && {
+                    kind: 'warning',
+                    label: 'No message',
+                    tooltip: 'Write the message approvers read in the node panel.',
+                },
         ];
         return badges.filter((badge): badge is NodeWarningBadge => !!badge);
     }
