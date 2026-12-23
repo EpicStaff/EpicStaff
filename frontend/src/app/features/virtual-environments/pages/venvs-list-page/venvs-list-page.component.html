@@ -34,7 +34,7 @@
                         [disabled]="selectedVenvIds().length === 0"
                         (click)="exportSelected()"
                     >
-                        Export {{ selectedVenvIds().length }} virtual environments
+                        {{ exportSelectedVenvsLabel() }}
                     </app-button>
                 } @else if (activeTab() === 'venvs') {
                     <app-button
@@ -84,7 +84,7 @@
                         [disabled]="!customLibrariesPage()?.selectedLibraryIds()?.length"
                         (click)="customLibrariesPage()?.exportSelected()"
                     >
-                        Export {{ customLibrariesPage()?.selectedLibraryIds()?.length ?? 0 }} custom libraries
+                        {{ exportSelectedLibrariesLabel() }}
                     </app-button>
                 } @else {
                     <app-button
