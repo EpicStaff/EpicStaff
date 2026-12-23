@@ -16,6 +16,7 @@ import { hasMissingCdtLlmConfig } from '../core/helpers/cdt-default-llm.util';
 import { hasValidKeyValueEntries } from '../core/helpers/key-value-node.helpers';
 import { NodeWarningBadge } from '../core/helpers/node-warning-badge.util';
 import { loadedOrgDefaultConfigId } from '../core/helpers/org-default-models.util';
+import { isTriggerNodeType } from '../core/helpers/trigger-node-type.util';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../core/models/node.model';
 import { describeSaveError } from '../utils/save/bulk-save-errors';
 import { invalidExecutionTimeoutMessages } from '../utils/validation/execution-timeout.validator';
@@ -186,7 +187,8 @@ export class FlowIssuesService {
         switch (node.type) {
             case NodeType.START:
                 return presentMessages([
-                    !this.flowService.connections().some((connection) => connection.sourceNodeId === node.id) &&
+                    !this.flowService.nodes().some((flowNode) => isTriggerNodeType(flowNode.type)) &&
+                        !this.flowService.connections().some((connection) => connection.sourceNodeId === node.id) &&
                         'Connect a node to Start',
                 ]);
             case NodeType.END: {
