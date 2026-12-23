@@ -8,7 +8,6 @@ from django.urls import reverse
 from rest_framework import status
 from tables.models import Graph, PythonCode, Secret, WebhookTrigger
 from tables.models.graph_models import WebhookTriggerNode
-from tables.models.python_models import PythonCodeTool
 from tables.services.copy_services.helpers import copy_python_code
 from tables.models.webhook_models import WebhookTriggerAuthKind
 from tables.services.secrets import secret_service
@@ -19,6 +18,7 @@ from tests.api_tests.test_secret_use_fk_fields import (  # noqa: F401  -- fixtur
     secret_b,
     telegram_trigger_node_pointing_at_secret_a,
 )
+from tools.models import PythonCodeTool
 
 REGISTER = "tables.signals.webhook_signals.WebhookTriggerService.register_webhooks"
 PYTHON_CODE_DATA = {"code": "def main(**kwargs): ...", "entrypoint": "main", "libraries": []}

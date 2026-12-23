@@ -7,7 +7,6 @@ from rbac.models import Organization
 from tables.exceptions import NotInRecycleBinError
 from tables.models import Edge, Graph, PythonCode, Secret, SourceCollection, TaskNode
 from tables.models.graph_models import ScheduleTriggerNode, TelegramTriggerNode
-from tables.models.python_models import PythonCodeTool
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.secrets import secret_encryption, secret_service
 from tables.services.soft_delete import DeleteService
@@ -15,6 +14,7 @@ from tables.models.webhook_models import WebhookTrigger, WebhookTriggerAuth, Web
 from tables.services.telegram_trigger_service import TelegramTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tests.helpers import run_concurrently
+from tools.models import PythonCodeTool
 
 
 def _binned(model, pk):

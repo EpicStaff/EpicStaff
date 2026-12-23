@@ -1,5 +1,6 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { inject, Injectable } from '@angular/core';
+import { largeDialogShellConfig } from '@shared/components';
 import {
     buildPreviewImportResult,
     exportEnvelopeFile,
@@ -100,18 +101,19 @@ export class ImportWithReviewService {
                     );
                 }
 
-                const dialogRef = this.dialog.open<ImportReviewDialogCloseResult>(ImportReviewDialogComponent, {
-                    width: 'calc(100vw - 2rem)',
-                    height: 'calc(100vh - 2rem)',
-                    autoFocus: false,
-                    data: {
-                        importResult: buildPreviewImportResult(fileData, {
-                            isRealtimeEnabled: this.configService.isRealtimeEnabled,
-                        }),
-                        reviewItems: inspection.review_items,
-                        importFn: () => importFile(file),
-                    },
-                });
+                const dialogRef = this.dialog.open<ImportReviewDialogCloseResult>(
+                    ImportReviewDialogComponent,
+                    largeDialogShellConfig({
+                        autoFocus: false,
+                        data: {
+                            importResult: buildPreviewImportResult(fileData, {
+                                isRealtimeEnabled: this.configService.isRealtimeEnabled,
+                            }),
+                            reviewItems: inspection.review_items,
+                            importFn: () => importFile(file),
+                        },
+                    })
+                );
 
                 return dialogRef.closed.pipe(
                     switchMap((closeResult) => (closeResult?.action === 'imported' ? of(closeResult.result) : EMPTY))

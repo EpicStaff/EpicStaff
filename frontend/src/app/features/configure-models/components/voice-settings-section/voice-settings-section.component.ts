@@ -163,7 +163,6 @@ export class VoiceSettingsSectionComponent implements OnInit {
         const ref = this.dialog.open<boolean, AddEditChannelDialogData>(
             AddEditChannelDialogComponent,
             dialogShellConfig({
-                disableClose: true,
                 data: {
                     channel: null,
                     action: 'create',
@@ -180,7 +179,6 @@ export class VoiceSettingsSectionComponent implements OnInit {
         const ref = this.dialog.open<boolean, AddEditChannelDialogData>(
             AddEditChannelDialogComponent,
             dialogShellConfig({
-                disableClose: true,
                 data: {
                     channel,
                     action: 'update',

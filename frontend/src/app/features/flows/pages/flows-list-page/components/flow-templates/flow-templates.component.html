@@ -1,28 +1,20 @@
-@if (showSidebar()) {
+<!-- As on My Flows: slid shut, not destroyed, while closed; open, its own header holds the toggle. -->
+<app-sidebar-slide [open]="showSidebar()">
     <app-label-sidebar
         storageKey="flows"
         allItemsLabel="All templates"
+        [open]="showSidebar()"
         [readonly]="true"
         (closeSidebar)="showSidebar.set(false)"
     />
-}
+</app-sidebar-slide>
 <div class="templates-content">
     <div class="breadcrumb-bar">
-        <button
-            type="button"
-            class="expand-sidebar-btn"
-            [class.active]="showSidebar()"
-            [attr.aria-label]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
-            [attr.aria-expanded]="showSidebar()"
-            [matTooltip]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
-            matTooltipPosition="right"
-            (click)="showSidebar.set(!showSidebar())"
-        >
-            <app-svg-icon
-                icon="expand-sidebar"
-                size="0.85rem"
-            />
-        </button>
+        <app-sidebar-toggle-button
+            [shown]="!showSidebar()"
+            [expanded]="false"
+            (toggled)="showSidebar.set(true)"
+        />
         <div class="breadcrumb-path">
             <button
                 type="button"

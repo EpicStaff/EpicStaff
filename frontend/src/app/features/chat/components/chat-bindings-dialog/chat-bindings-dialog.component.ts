@@ -191,7 +191,7 @@ export interface ChatBindingsDialogData {
 
 /**
  * Creates a chat binding or edits one's settings. Closes with the binding as it last saved it (without the identity
- * secret), or without a result when it saved nothing; Escape and a backdrop click always close without one. An
+ * secret), or without a result when it saved nothing; ✕, Escape and a backdrop click close the same way. An
  * identity secret the server issues on save is shown here once before the dialog closes.
  */
 @Component({

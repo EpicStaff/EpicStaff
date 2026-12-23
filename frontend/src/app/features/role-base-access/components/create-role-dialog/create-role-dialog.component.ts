@@ -1,5 +1,4 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { hasModifierKey } from '@angular/cdk/keycodes';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
@@ -7,6 +6,8 @@ import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angula
 import {
     ButtonComponent,
     CustomInputComponent,
+    DialogShellComponent,
+    largeDialogShellConfig,
     SelectComponent,
     SelectItem,
     ValidationErrorsComponent,
@@ -21,7 +22,7 @@ import {
     rolePermissionsToSet,
     setToRolePermissions,
 } from '@shared/utils';
-import { distinctUntilChanged, filter, finalize, map, switchMap } from 'rxjs';
+import { distinctUntilChanged, finalize, map, switchMap } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
@@ -66,6 +67,7 @@ type DialogMode = 'create' | 'edit' | 'duplicate';
     imports: [
         ButtonComponent,
         CustomInputComponent,
+        DialogShellComponent,
         EnterSubmitDirective,
         PermissionsTableComponent,
         ReactiveFormsModule,
@@ -241,7 +243,8 @@ export class CreateRoleDialogComponent implements OnInit {
     private readonly targetOrgChanges = toObservable(this.targetOrgId);
 
     /** What the dialog reports on close once the role was saved at least once (also when it closes by Cancel). */
-    private result: CreateRoleDialogResult = undefined;
+    /** What the dialog closes with, from Cancel and Esc too: a role saved before a failed retry is still reported. */
+    protected readonly result = signal<CreateRoleDialogResult>(undefined);
 
     /** Whether a Duplicate button should be shown in the header (edit-mode only, and only if the actor
      *  can create roles somewhere). */
@@ -252,18 +255,6 @@ export class CreateRoleDialogComponent implements OnInit {
     }
 
     ngOnInit(): void {
-        // disableClose keeps a stray backdrop click from losing the form; Escape is asked for, so it cancels.
-        // A dropdown that closed on this Escape has taken it.
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape' && !hasModifierKey(event) && !event.defaultPrevented),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe((event) => {
-                event.preventDefault();
-                this.onCancel();
-            });
-
         this.permissionsService.loadCatalog().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
 
         const editedRole = this.editedRole();
@@ -387,7 +378,7 @@ export class CreateRoleDialogComponent implements OnInit {
         roleSave$
             .pipe(
                 switchMap((role) => {
-                    this.result = { action: this.result?.action ?? (editedRole ? 'updated' : 'created'), role };
+                    this.result.set({ action: this.result()?.action ?? (editedRole ? 'updated' : 'created'), role });
                     return this.extensionRows.save(role.id).pipe(map((failures) => ({ role, failures })));
                 }),
                 finalize(() => this.isSubmitting.set(false)),
@@ -400,7 +391,7 @@ export class CreateRoleDialogComponent implements OnInit {
                         return;
                     }
                     this.toast.success(this.successToast());
-                    this.dialogRef.close(this.result);
+                    this.dialogRef.close(this.result());
                 },
                 error: (err: HttpErrorResponse) => this.handleError(err),
             });
@@ -408,7 +399,7 @@ export class CreateRoleDialogComponent implements OnInit {
 
     /** By what this dialog did to the role: created it (also when a retry finished the job) or updated it. */
     private successToast(): string {
-        if (this.result?.action !== 'created') return 'Role updated';
+        if (this.result()?.action !== 'created') return 'Role updated';
         return this.openedAs === 'duplicate' ? 'Role duplicated' : 'Role created';
     }
 
@@ -436,12 +427,10 @@ export class CreateRoleDialogComponent implements OnInit {
             extensionPermissions: Array.from(this.extensionRows.selected()),
             orgId: this.targetOrgId(),
         };
-        this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(CreateRoleDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-            data: { duplicateSource: source },
-        });
+        this.dialog.open<CreateRoleDialogResult, CreateRoleDialogData>(
+            CreateRoleDialogComponent,
+            largeDialogShellConfig({ data: { duplicateSource: source } })
+        );
     }
 
     private handleError(err: HttpErrorResponse): void {
@@ -469,7 +458,7 @@ export class CreateRoleDialogComponent implements OnInit {
     }
 
     onCancel(): void {
-        this.dialogRef.close(this.result);
+        this.dialogRef.close(this.result());
     }
 
     /** Ticks or clears cells, skipping disabled ones; extension cells go to their extension, the rest to the catalog. */

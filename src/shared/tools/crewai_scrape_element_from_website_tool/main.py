@@ -1,6 +1,7 @@
 import contextlib
 import requests
 from bs4 import BeautifulSoup
+from soupsieve import SelectorSyntaxError
 
 
 # Copied verbatim from web_fetch_tool/main.py's `_ssrf_guard` (kept in sync
@@ -99,7 +100,7 @@ def _public_only_resolution():
 MAX_REDIRECTS = 3
 
 
-# Copied verbatim across the 4 scraping tools that guard requests.get (see
+# Guards requests.get (see
 # `_ssrf_guard` above for why this can't live in a shared module either).
 # `requests.get` follows redirects BY DEFAULT, which would bypass
 # `_ssrf_guard` entirely (the guard checks the URL given to it, not
@@ -179,19 +180,28 @@ def main(website_url: str, css_element: str) -> str:
         css_element (str): CSS selector for elements to extract
 
     Returns:
-        str: Extracted text joined by newlines
+        str: Extracted text joined by newlines, or a message saying why there is none
     """
     ok, err = _ssrf_guard(website_url)
     if not ok:
         return err
 
-    response, err = _guarded_get(website_url, headers=HEADERS, timeout=15)
+    try:
+        response, err = _guarded_get(website_url, headers=HEADERS, timeout=15)
+    except requests.RequestException as error:
+        return f"Error: could not fetch {website_url} ({type(error).__name__})."
     if err:
         return err
-
-    response.raise_for_status()
+    if response.status_code >= 400:
+        return f"Error: {website_url} answered with HTTP status {response.status_code}."
 
     soup = BeautifulSoup(response.content, "html.parser")
-    elements = soup.select(css_element)
+    try:
+        elements = soup.select(css_element)
+    # soupsieve raises NotImplementedError for pseudo-elements and at-rules.
+    except (SelectorSyntaxError, NotImplementedError):
+        return f"Error: '{css_element}' is not a valid CSS selector."
+    if not elements:
+        return f"No elements match '{css_element}' on {website_url}."
 
     return "\n".join(element.get_text(strip=True) for element in elements)

@@ -1,11 +1,15 @@
 from ai_models.models import DecisionConfig, LLMConfig
 from ai_models.serializers.uses_default_model_mixin import UsesDefaultModelConfigSerializerMixin
 from django.db import transaction
+from drf_spectacular.utils import extend_schema_field
+from rbac.access.resolver import resolve_request_permissions
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
+from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.fields import (
     OrgScopedPrimaryKeyRelatedField,
 )
 from rest_framework import serializers
+from tables.models.approval_models import ApprovalResponseType
 from tables.models.graph_models import (
     ClassificationConditionGroup,
     ClassificationConditionGroupSection,
@@ -16,6 +20,7 @@ from tables.models.graph_models import (
     DecisionTableNode,
     EndNode,
     Graph,
+    HumanApprovalNode,
     StartNode,
 )
 from tables.serializers.base_serializer import (
@@ -23,8 +28,13 @@ from tables.serializers.base_serializer import (
     ContentHashWritableMixin,
 )
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
+from tables.serializers.utils.list_fields import StrippedStringListField
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
+from tables.services.approvals.approver_directory import (
+    OrgApproverDirectory,
+    member_display_name,
+)
 from tables.services.classification_decision_table_node_children import (
     sync_classification_decision_table_children,
 )
@@ -40,6 +50,11 @@ from tables.validators.cdt_explanations import CdtExplanationsSanitizingMixin
 from tables.validators.decision_questions_validator import (
     validate_decision_questions,
     validate_input_map,
+)
+from tables.validators.human_approval_node_validator import (
+    HumanApprovalNodeValidator,
+    InlineSubflowHumanNodeGuard,
+    inline_subflow_refusal,
 )
 
 
@@ -163,6 +178,153 @@ class DecisionTableNodeSerializer(
                 group.get("next_node_id"), graph, "condition_groups.next_node_id"
             )
         return attrs
+
+
+class ApproverUserIdsField(serializers.ListField):
+    """The member approvers of a Human approval node as user ids, in id order."""
+
+    child = serializers.IntegerField()
+
+    def to_representation(self, data):
+        return sorted(user.pk for user in data.all())
+
+
+class HumanApprovalApproverSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    email = serializers.EmailField()
+
+
+class HumanApprovalNodeSerializer(
+    AuthorStampingSerializerMixin,
+    LastEditFieldsSerializerMixin,
+    ContentHashWritableMixin,
+    serializers.ModelSerializer,
+):
+    graph = OrgScopedPrimaryKeyRelatedField(queryset=Graph.objects.all())
+    # Blank and length are checked by HumanApprovalNodeValidator, with the codes the editor shows.
+    message = serializers.CharField(allow_blank=True, trim_whitespace=False, default="")
+    approver_user_ids = ApproverUserIdsField(source="approver_users", default=list)
+    approvers = serializers.SerializerMethodField(
+        help_text="The listed approvers who are active members of the flow's organization, in "
+        "id order; `name` is the display name, else the email. Empty for a caller without "
+        "READ on memberships, who still gets `approver_user_ids`. Read-only: writes use "
+        "`approver_user_ids`."
+    )
+    # Option text is checked by HumanApprovalNodeValidator, with the codes the editor shows.
+    choices = StrippedStringListField(default=list)
+    # The range is checked by HumanApprovalNodeValidator, and only while the timeout is on.
+    timeout_seconds = serializers.IntegerField(allow_null=True, default=None)
+    approved_next_node_id = serializers.IntegerField(allow_null=True, default=None)
+    rejected_next_node_id = serializers.IntegerField(allow_null=True, default=None)
+    answered_next_node_id = serializers.IntegerField(allow_null=True, default=None)
+    timeout_next_node_id = serializers.IntegerField(allow_null=True, default=None)
+
+    class Meta(BaseGraphEntityMixin.Meta):
+        model = HumanApprovalNode
+        fields = [
+            "id",
+            "uuid",
+            "graph",
+            "node_name",
+            "node_number",
+            "input_map",
+            "output_variable_path",
+            "message",
+            "approver_user_ids",
+            "approvers",
+            "response_type",
+            "choices",
+            "allow_multiple_choices",
+            "allow_other_answer",
+            "timeout_enabled",
+            "timeout_seconds",
+            "approved_next_node_id",
+            "rejected_next_node_id",
+            "answered_next_node_id",
+            "timeout_next_node_id",
+            "created_by",
+            *BaseGraphEntityMixin.Meta.common_fields,
+        ]
+        read_only_fields = ["node_number"]
+
+    def validate(self, attrs):
+        graph = attrs.get("graph") or self.instance.graph
+        self._drop_settings_outside_the_form(attrs)
+        attrs["approver_users"] = HumanApprovalNodeValidator().validate(
+            graph=graph,
+            message=attrs.get("message", getattr(self.instance, "message", "")),
+            approver_user_ids=attrs["approver_users"],
+            choices=(
+                attrs["choices"] if attrs["response_type"] == ApprovalResponseType.CHOICES else None
+            ),
+            timeout_enabled=attrs["timeout_enabled"],
+            timeout_seconds=attrs["timeout_seconds"],
+            routes={
+                field_name: attrs[field_name]
+                for field_name in HumanApprovalNode.route_fields_of_form(
+                    attrs["response_type"], attrs["timeout_enabled"]
+                )
+            },
+        )
+        # Only a node being added: a flow that already holds one is refused when it is run.
+        if self.instance is None and InlineSubflowHumanNodeGuard.is_used_inline(graph.id):
+            raise serializers.ValidationError([inline_subflow_refusal()])
+        return attrs
+
+    def _drop_settings_outside_the_form(self, attrs: dict) -> None:
+        """Fill in the form's settings and clear the options and routes it does not have.
+
+        A form switched in the editor may still send the settings of the old one; they are
+        stored empty rather than refused. The same goes for the wait and the Timeout route
+        of a timeout that is off.
+        """
+
+        def current(field_name: str):
+            return attrs.get(field_name, getattr(self.instance, field_name, None))
+
+        response_type = current("response_type") or ApprovalResponseType.BOOLEAN
+        attrs["response_type"] = response_type
+        attrs.update(
+            HumanApprovalNode.choice_settings_of_form(
+                response_type,
+                choices=current("choices"),
+                allow_multiple_choices=current("allow_multiple_choices"),
+                allow_other_answer=current("allow_other_answer"),
+            )
+        )
+        timeout_enabled = bool(current("timeout_enabled"))
+        attrs["timeout_enabled"] = timeout_enabled
+        attrs["timeout_seconds"] = current("timeout_seconds") if timeout_enabled else None
+        form_routes = HumanApprovalNode.route_fields_of_form(response_type, timeout_enabled)
+        for field_name in HumanApprovalNode.ROUTE_FIELDS:
+            attrs[field_name] = current(field_name) if field_name in form_routes else None
+
+    @extend_schema_field(HumanApprovalApproverSerializer(many=True))
+    def get_approvers(self, node: HumanApprovalNode) -> list[dict]:
+        if not self._can_view_members():
+            return []
+        users = sorted(node.approver_users.all(), key=lambda user: user.pk)
+        if users and OrgApproverDirectory.is_active_member(users[0]) is None:
+            # Not loaded through the graph view's annotated prefetch: one query per node.
+            active_ids = OrgApproverDirectory(node.graph.org_id).active_member_ids(
+                user.pk for user in users
+            )
+            users = [user for user in users if user.pk in active_ids]
+        else:
+            users = [user for user in users if OrgApproverDirectory.is_active_member(user)]
+        return [
+            {"id": user.pk, "name": member_display_name(user), "email": user.email}
+            for user in users
+        ]
+
+    def _can_view_members(self) -> bool:
+        # No request (internal use): nobody to show the members to. Resolved once per
+        # request, shared with HasOrgPermission, so a graph of many nodes runs no extra query.
+        request = self.context.get("request")
+        if request is None:
+            return False
+        return resolve_request_permissions(request).can(ResourceType.MEMBERSHIPS, Permission.READ)
 
 
 class ClassificationConditionGroupSerializer(serializers.ModelSerializer):

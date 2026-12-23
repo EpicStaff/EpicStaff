@@ -12,6 +12,7 @@ import { DEFAULT_AUDIO_TO_TEXT_NODE_PORTS } from '../rules/audio-to-text-node-po
 import { DEFAULT_CLASSIFICATION_TABLE_NODE_PORTS } from '../rules/classification-table-ports/classification-table-ports';
 import { DEFAULT_END_NODE_PORTS } from '../rules/end-ports/end-ports-default-ports';
 import { DEFAULT_FILE_EXTRACTOR_NODE_PORTS } from '../rules/file-extractor-ports/file-extractor-default-ports';
+import { humanApprovalPortsFor, HumanApprovalRouteSettings } from '../rules/human-approval-ports/human-approval-ports';
 import { DEFAULT_KEY_VALUE_NODE_PORTS } from '../rules/key-value-ports/key-value-default-ports';
 import { DEFAULT_KNOWLEDGE_RETRIEVER_NODE_PORTS } from '../rules/knowledge-retriever-ports/knowledge-retriever-default-ports';
 import { DEFAULT_PYTHON_NODE_PORTS } from '../rules/python-ports/python-node-default-ports';
@@ -85,6 +86,8 @@ export function getPortsForType(nodeType: NodeType): BasePort[] {
             return DEFAULT_KNOWLEDGE_RETRIEVER_NODE_PORTS;
         case NodeType.KEY_VALUE:
             return DEFAULT_KEY_VALUE_NODE_PORTS;
+        case NodeType.HUMAN_APPROVAL:
+            return humanApprovalPortsFor({});
         case NodeType.NOTE:
             return [];
         default:
@@ -322,10 +325,22 @@ export function generatePortsForNode(newNodeId: string, nodeType: NodeType, data
         return generatePortsForClassificationDecisionTableNode(newNodeId, conditionGroups);
     }
 
+    if (nodeType === NodeType.HUMAN_APPROVAL) {
+        return generatePortsForHumanApprovalNode(newNodeId, (data as HumanApprovalRouteSettings | undefined) ?? {});
+    }
+
     const portsConfig: BasePort[] = getPortsForType(nodeType);
     return portsConfig.map((config) => ({
         ...config,
         id: `${newNodeId}_${config.role}`,
+    }));
+}
+
+/** In and the outputs of the node's form; a Timeout output too while the node's timeout is on. */
+export function generatePortsForHumanApprovalNode(nodeId: string, settings: HumanApprovalRouteSettings): ViewPort[] {
+    return humanApprovalPortsFor(settings).map((port) => ({
+        ...port,
+        id: `${nodeId}_${port.role}` as CustomPortId,
     }));
 }
 

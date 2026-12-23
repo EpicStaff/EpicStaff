@@ -9,6 +9,7 @@ from user_audit.targets import fields_to_describe
 from tables.graph_versioning.recreate_access import assert_user_may_create_flow_from
 from tables.graph_versioning.services import GraphVersioningService
 from tables.models import Graph, GraphVersion
+from tables.services.approvals.approver_change_access import approver_change_access
 
 
 def restore_version_into_new_flow(
@@ -37,6 +38,10 @@ def restore_version_into_new_flow(
             nodes and the user lacks flows:USE.
         CodeWithSecretsRequiresSecretsUsePermissionError: A new flow would recreate code
             declaring a secret and the user lacks secrets:USE.
+        ApproversNeedRunPermissionError: A new flow would get Human approval node
+            approvers and the user lacks flows:USE.
+        ApproversNeedMemberViewPermissionError: A new flow would get Human approval node
+            approvers and the user lacks memberships:READ.
     """
     new_flow = new_flows.get(version.graph_id)
     if new_flow is None:
@@ -50,6 +55,9 @@ def restore_version_into_new_flow(
 
 def _create_flow_from(version: GraphVersion, user) -> Graph:
     assert_user_may_create_flow_from(user, version)
+    approver_change_access.assert_user_may_create_from_snapshot(
+        user, version.snapshot or {}, version.graph.org_id
+    )
     result = GraphVersioningService().create_graph_from_version(version, user=user)
     new_flow = Graph.objects.only(*fields_to_describe(Graph)).get(pk=result["graph_id"])
     record_user_action(action=UserAction.CREATED, org_id=version.org_id, target=new_flow)

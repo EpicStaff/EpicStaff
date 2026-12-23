@@ -64,6 +64,9 @@ SAVE_FLOW_SWAGGER = {
             "schedule_trigger_node_list": drf_serializers.ListField(
                 child=drf_serializers.DictField(), required=False
             ),
+            "human_approval_node_list": drf_serializers.ListField(
+                child=drf_serializers.DictField(), required=False
+            ),
             "edge_list": drf_serializers.ListField(
                 child=drf_serializers.DictField(), required=False
             ),
@@ -83,6 +86,7 @@ SAVE_FLOW_SWAGGER = {
                     "webhook_trigger_node_ids": _id_list_field,
                     "telegram_trigger_node_ids": _id_list_field,
                     "schedule_trigger_node_ids": _id_list_field,
+                    "human_approval_node_ids": _id_list_field,
                     "edge_ids": _id_list_field,
                 },
                 required=False,

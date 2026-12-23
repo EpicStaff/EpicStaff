@@ -1,19 +1,10 @@
 <div class="sidebar-header">
     <span class="sidebar-title">Label Branches</span>
-    <button
-        type="button"
-        class="close-btn"
-        aria-label="Close sidebar"
-        matTooltip="Close sidebar"
-        matTooltipPosition="right"
+    <app-sidebar-toggle-button
         data-selection-safe
-        (click)="closeSidebar.emit()"
-    >
-        <app-svg-icon
-            icon="x"
-            size="1.5rem"
-        />
-    </button>
+        [expanded]="open()"
+        (toggled)="closeSidebar.emit()"
+    />
 </div>
 
 <div class="sidebar-content">
@@ -122,7 +113,7 @@
             [class.dragging]="draggingLabelId() === item.node.id"
             [style.paddingLeft]="getIndentPadding(item.depth)"
             [style.--label-color]="getLabelIconColor(item.node)"
-            [attr.draggable]="canDragLabel()"
+            [attr.draggable]="canDragLabel() && !item.node.built_in"
             (dragstart)="onLabelDragStart($event, item.node)"
             (dragend)="onLabelDragEnd()"
             (click)="selectLabel(item.node.id)"
@@ -205,9 +196,20 @@
                     matTooltipClass="tree-name-tooltip"
                 >
                     {{ item.node.name }}
+                    @if (item.node.built_in) {
+                        <span class="visually-hidden">, built-in label</span>
+                    }
                 </button>
 
-                @if (!readonly()) {
+                @if (item.node.built_in) {
+                    <app-svg-icon
+                        class="lock-icon"
+                        icon="lock"
+                        size="12px"
+                        matTooltip="Built-in label"
+                        matTooltipPosition="above"
+                    />
+                } @else if (!readonly()) {
                     <div class="item-actions">
                         <button
                             *appHasPermission="[resourceCode(), ActionCode.Create]"

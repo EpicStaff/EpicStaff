@@ -22,6 +22,7 @@ import {
     CustomInputComponent,
     HelpTooltipComponent,
     JsonEditorComponent,
+    largeDialogShellConfig,
     MultiSelectComponent,
     SelectDropdownComponent,
     SelectDropdownListItem,
@@ -77,7 +78,7 @@ import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.co
 import { InputMapComponent } from '../../input-map/input-map.component';
 import { inputMapFromRows } from '../../input-map/input-map-rows';
 import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
-import { getValidInputPairs, initializeInputMap } from '../node-panel-form.utils';
+import { getInputMapKeys, initializeInputMap } from '../node-panel-form.utils';
 import { surfaceFieldChange } from '../shared/diff/surface-field-change';
 import { InputsYouCanUseComponent } from '../shared/inputs-you-can-use/inputs-you-can-use.component';
 import {
@@ -226,9 +227,7 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
     public readonly inputMapKeys = computed<string[]>(() => {
         this.dirtyCheckTick();
         if (!this.form) return [];
-        return getValidInputPairs(this.inputMapPairs)
-            .map((control) => ((control.value as { key?: string }).key ?? '').trim())
-            .filter((key): key is string => key.length > 0);
+        return getInputMapKeys(this.inputMapPairs);
     });
 
     public readonly hasLocalSurface = computed<boolean>(() => this.inlineSurface() !== null);
@@ -450,19 +449,18 @@ export class TaskNodePanelComponent extends BaseSidePanel<TaskNodeModel> {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (combined) => {
-                    this.dialog.open<void, SurfaceSummaryDialogData>(SurfaceSummaryDialogComponent, {
-                        width: 'calc(100vw - 2rem)',
-                        height: 'calc(100vh - 2rem)',
-                        maxWidth: '100vw',
-                        panelClass: 'surface-summary-dialog-panel',
-                        injector: this.injector,
-                        data: {
-                            combined,
-                            placeLabel: this.node().data.name || 'Surface Summary',
-                            hideInstructions: true,
-                            hideDescriptions: true,
-                        },
-                    });
+                    this.dialog.open<void, SurfaceSummaryDialogData>(
+                        SurfaceSummaryDialogComponent,
+                        largeDialogShellConfig({
+                            injector: this.injector,
+                            data: {
+                                combined,
+                                placeLabel: this.node().data.name || 'Surface Summary',
+                                hideInstructions: true,
+                                hideDescriptions: true,
+                            },
+                        })
+                    );
                 },
                 error: () => {
                     // Backend endpoint may not exist yet — fail quietly.

@@ -21,26 +21,38 @@ from agents.models import (
     SurfacePythonTool,
     ToolMode,
 )
+from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from ai_models.models import LLMConfig, LLMModel, Provider
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory, force_authenticate
 from tables.import_export.archive import ENVELOPE_MEMBER
 from tables.import_export.enums import EntityType
+from tables.import_export.registry import entity_registry
 from tables.import_export.schemas import ImportSettings
+from tables.import_export.services.partial_export_service import (
+    GraphPartialExportService,
+    NodeRef,
+)
+from tables.import_export.services.partial_import_service import PartialImportService
+from tables.models import AgentNode, Graph
+from tables.models.label_models import Label
 from tables.models import TransferJob
 from tables.models.knowledge_models import DocumentMetadata, SourceCollection
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tables.models.user import User
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.services.transfer_jobs.job_service import TransferJobService
 from tables.services.transfer_jobs.runner import TransferJobRunner
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
 from tests.error_envelope import error_codes
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.import_export_tests.knowledge_builders import make_document
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
 from tests.transfer_job_helpers import FinishedExport, export_via_job
 from tests.knowledge_content import stored_document_bytes
+from tools.models import McpTool, PythonCodeTool
 
 URL = "/api/agent-definitions/"
 EXPORT_JOBS_URL = f"{URL}export-jobs/"
@@ -539,3 +551,237 @@ def test_the_synchronous_import_sends_an_archive_with_knowledge_to_the_agent_imp
     assert response.status_code == 400, response.content
     assert error_codes(response.json()) == ["use_import_job"]
     assert AgentDefinition.objects.count() == 1
+
+
+# ---- labels ----
+
+
+@pytest.fixture
+def labelled_agent(acme, agent, shared_surface):
+    """The agent holds only "Enterprise", nested under "Sales"; its shared surface
+    holds "Playbooks". Both trees are acme's."""
+    sales = Label.objects.create(name="Sales", org=acme, scope=Label.Scope.AGENT)
+    enterprise = Label.objects.create(
+        name="Enterprise", org=acme, scope=Label.Scope.AGENT, parent=sales
+    )
+    playbooks = Label.objects.create(name="Playbooks", org=acme, scope=Label.Scope.SURFACE)
+    agent.labels.set([enterprise])
+    shared_surface.labels.set([playbooks])
+    return agent
+
+
+def _import_json(client, envelope: dict, **fields):
+    return client.post(
+        f"{URL}import/",
+        {"file": _upload(json.dumps(envelope).encode(), "agent.json"), **fields},
+        format="multipart",
+    )
+
+
+def _label_rows(org):
+    return set(Label.objects.filter(org=org).values_list("id", "name", "scope", "parent_id"))
+
+
+def _entry(envelope: dict, entity_type: str, entity_id: int) -> dict:
+    return next(row for row in envelope[entity_type] if row["id"] == entity_id)
+
+
+def _label_names(item) -> set[str]:
+    return set(item.labels.values_list("name", flat=True))
+
+
+@pytest.mark.django_db
+def test_import_into_another_org_brings_the_labels_into_their_own_trees(
+    acme_client, beta_client, acme, beta, labelled_agent, shared_surface
+):
+    beta_sales = Label.objects.create(name="Sales", org=beta, scope=Label.Scope.AGENT)
+    beta_flow_playbooks = Label.objects.create(name="Playbooks", org=beta, scope=Label.Scope.FLOW)
+    acme_labels_before = _label_rows(acme)
+
+    resp = _import(beta_client, _export(acme_client, labelled_agent))
+
+    assert resp.status_code == 200, resp.content
+    imported_label = AgentDefinition.objects.get(org=beta).labels.get()
+    assert (imported_label.name, imported_label.scope, imported_label.org_id) == (
+        "Enterprise",
+        Label.Scope.AGENT,
+        beta.id,
+    )
+    # The parent chain travels, and an existing label of the same tree is reused.
+    assert imported_label.parent_id == beta_sales.id
+    imported_surface_label = Surface.objects.get(org=beta, owner_agent__isnull=True).labels.get()
+    assert (imported_surface_label.name, imported_surface_label.scope) == (
+        "Playbooks",
+        Label.Scope.SURFACE,
+    )
+    assert imported_surface_label.id != beta_flow_playbooks.id
+    assert imported_surface_label.org_id == beta.id
+    assert _label_rows(acme) == acme_labels_before
+    assert _label_names(labelled_agent) == {"Enterprise"}
+    assert _label_names(shared_surface) == {"Playbooks"}
+
+
+@pytest.mark.django_db
+def test_import_without_labels_attaches_and_creates_none(
+    acme_client, beta_client, beta, labelled_agent
+):
+    resp = _import(beta_client, _export(acme_client, labelled_agent), import_labels="false")
+
+    assert resp.status_code == 200, resp.content
+    assert not AgentDefinition.objects.get(org=beta).labels.exists()
+    assert not Surface.objects.filter(org=beta, labels__isnull=False).exists()
+    assert not Label.objects.filter(org=beta).exists()
+
+
+@pytest.mark.django_db
+def test_an_old_file_without_labels_imports(acme_client, beta_client, beta, agent):
+    envelope = _export(acme_client, agent).envelope
+    envelope.pop("Label", None)
+    for entry in [*envelope["AgentDefinition"], *envelope["Surface"]]:
+        entry.pop("labels", None)
+
+    resp = _import_json(beta_client, envelope)
+
+    assert resp.status_code == 200, resp.content
+    assert AgentDefinition.objects.get(org=beta).name == "Researcher"
+    assert not Label.objects.filter(org=beta).exists()
+
+
+@pytest.mark.django_db
+def test_a_crafted_file_cannot_label_an_owned_surface_or_attach_a_foreign_label(
+    acme_client, beta_client, beta, labelled_agent, shared_surface
+):
+    playbooks = shared_surface.labels.get()
+    enterprise = labelled_agent.labels.get()
+    envelope = _export(acme_client, labelled_agent).envelope
+    _entry(envelope, "Surface", labelled_agent.owned_surfaces.get().id)["labels"] = [playbooks.id]
+    # Another tree's label, and an id with no Label entry in the file.
+    _entry(envelope, "AgentDefinition", labelled_agent.id)["labels"] = [
+        enterprise.id,
+        playbooks.id,
+        999999,
+    ]
+    _entry(envelope, "Surface", shared_surface.id)["labels"] = [
+        playbooks.id,
+        enterprise.id,
+        999999,
+    ]
+
+    resp = _import_json(beta_client, envelope)
+
+    assert resp.status_code == 200, resp.content
+    imported = AgentDefinition.objects.get(org=beta)
+    assert not imported.owned_surfaces.get().labels.exists()
+    assert set(imported.labels.values_list("name", "scope")) == {("Enterprise", Label.Scope.AGENT)}
+    shared = Surface.objects.get(org=beta, owner_agent__isnull=True)
+    assert set(shared.labels.values_list("name", "scope")) == {("Playbooks", Label.Scope.SURFACE)}
+
+
+@pytest.mark.django_db
+def test_a_crafted_parent_from_another_tree_leaves_the_label_at_the_top(
+    acme_client, beta_client, beta, labelled_agent
+):
+    envelope = _export(acme_client, labelled_agent).envelope
+    sales_entry = next(row for row in envelope["Label"] if row["name"] == "Sales")
+    sales_entry["scope"] = Label.Scope.SURFACE
+
+    resp = _import_json(beta_client, envelope)
+
+    assert resp.status_code == 200, resp.content
+    imported_label = AgentDefinition.objects.get(org=beta).labels.get()
+    assert (imported_label.name, imported_label.scope, imported_label.parent_id) == (
+        "Enterprise",
+        Label.Scope.AGENT,
+        None,
+    )
+
+
+# A new label needs CREATE in its own tree (agents or surfaces), not on flows. The
+# importer here holds agents CREATE but neither flows nor surfaces CREATE. With labels
+# off, nothing is created, so nothing is asked for.
+@pytest.mark.parametrize(
+    ("file_scope", "import_labels", "expected_status"),
+    [
+        (Label.Scope.AGENT, "true", 200),
+        (Label.Scope.SURFACE, "true", 403),
+        (Label.Scope.SURFACE, "false", 200),
+    ],
+)
+@pytest.mark.django_db
+def test_a_new_label_needs_create_in_its_own_tree(
+    acme_client, acme, beta, django_user_model, second_agent, file_scope, import_labels, expected_status
+):
+    second_agent.labels.set([Label.objects.create(name="Sales", org=acme, scope=Label.Scope.AGENT)])
+    envelope = _export(acme_client, second_agent).envelope
+    envelope["Label"][0]["scope"] = file_scope
+    importer = _client(
+        beta,
+        django_user_model,
+        "agent-io-label-trees@example.com",
+        {ResourceType.AGENTS: FULL_CRUD, ResourceType.SURFACES: READ},
+    )
+
+    resp = _import_json(importer, envelope, import_labels=import_labels)
+
+    assert resp.status_code == expected_status, resp.content
+    assert AgentDefinition.objects.filter(org=beta).count() == (1 if expected_status == 200 else 0)
+    assert Label.objects.filter(org=beta).count() == (
+        1 if (expected_status, import_labels) == (200, "true") else 0
+    )
+
+
+@pytest.mark.django_db
+def test_pasting_an_agent_node_into_another_org_brings_its_labels_nested(
+    acme, beta, django_user_model, role_org_admin, labelled_agent, python_tool
+):
+    billing = Label.objects.create(name="Billing", org=acme, scope=Label.Scope.TOOL)
+    python_tool.labels.set(
+        [Label.objects.create(name="Invoices", org=acme, scope=Label.Scope.TOOL, parent=billing)]
+    )
+    source_graph = Graph.objects.create(
+        name="labelled flow", metadata={"nodes": [], "edges": []}, org=acme
+    )
+    node = AgentNode.objects.create(
+        graph=source_graph, node_name="labelled agent node", agent_definition=labelled_agent
+    )
+    exported = GraphPartialExportService(entity_registry).export(
+        [NodeRef(entity_type=EntityType.AGENT_NODE, node_id=node.id)],
+        org_id=acme.id,
+        policy=UNRESTRICTED_EXPORT_POLICY,
+    )
+    assert not exported.has_errors, exported.errors
+    target_graph = Graph.objects.create(
+        name="target flow", metadata={"nodes": [], "edges": []}, org=beta
+    )
+    user = django_user_model.objects.create_user(email="agent-io-paste@example.com", password="!")
+    OrganizationUser.objects.create(user=user, org=beta, role=role_org_admin)
+    request = APIRequestFactory().post("/", HTTP_X_ORGANIZATION_ID=str(beta.id))
+    force_authenticate(request, user=user)
+
+    result = PartialImportService(entity_registry).import_data(
+        json.loads(json.dumps(exported.data)),
+        target_graph,
+        org_id=beta.id,
+        serializer_context={"request": Request(request)},
+    )
+
+    pasted_agent = AgentDefinition.objects.get(
+        id=result.id_mapper.get(EntityType.AGENT_DEFINITION, labelled_agent.id)
+    )
+    pasted_label = pasted_agent.labels.get()
+    assert (pasted_label.org_id, pasted_label.scope, pasted_label.name) == (
+        beta.id,
+        Label.Scope.AGENT,
+        "Enterprise",
+    )
+    assert (pasted_label.parent.name, pasted_label.parent.org_id) == ("Sales", beta.id)
+    pasted_tool = PythonCodeTool.objects.get(
+        id=result.id_mapper.get(EntityType.PYTHON_CODE_TOOL, python_tool.id)
+    )
+    pasted_tool_label = pasted_tool.labels.get()
+    assert (pasted_tool_label.org_id, pasted_tool_label.scope, pasted_tool_label.name) == (
+        beta.id,
+        Label.Scope.TOOL,
+        "Invoices",
+    )
+    assert (pasted_tool_label.parent.name, pasted_tool_label.parent.org_id) == ("Billing", beta.id)

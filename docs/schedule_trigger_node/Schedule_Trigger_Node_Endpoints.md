@@ -64,8 +64,7 @@ refuses to set `is_active=true` until the schedule is fully configured
 - **Behavior**: every `POST` creates a new node, even when another node in
   the graph already has the same `node_name` (names may repeat; the node's
   badge number `node_number` tells them apart). A client that retries a
-  create must look the node up first and update it by id — the
-  `schedule_manager_tool` does exactly that. If `schedule` is omitted, the
+  create must look the node up first and update it by id. If `schedule` is omitted, the
   node is created as a draft (`is_active=false`, all schedule fields
   `null`) regardless of the `is_active` value sent by the client.
 

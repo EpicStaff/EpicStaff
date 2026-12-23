@@ -3,6 +3,7 @@ import { CustomPythonCode, NODE_COLORS, NodeType } from '@shared/models';
 import { browserTimeZone } from '@shared/utils';
 
 import { AgentNodeData } from '../models/agent-node.model';
+import { HumanApprovalNodeData } from '../models/human-approval-node.model';
 import { KeyValueMode, KeyValueNodeData } from '../models/key-value-node.model';
 import { TelegramTriggerNodeModel } from '../models/node.model';
 import { ScheduleTriggerNodeData } from '../models/schedule-trigger.model';
@@ -152,5 +153,16 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         key_value_table: null,
         mode: DEFAULT_KEY_VALUE_MODE,
         entries: [],
+    }),
+    [NodeType.HUMAN_APPROVAL]: (): HumanApprovalNodeData => ({
+        message: '',
+        approver_user_ids: [],
+        approvers: [],
+        response_type: 'boolean',
+        choices: [],
+        allow_multiple_choices: false,
+        allow_other_answer: false,
+        timeout_enabled: false,
+        timeout_seconds: null,
     }),
 };

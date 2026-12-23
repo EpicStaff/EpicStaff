@@ -15,6 +15,7 @@ import {
 import { compareFlows, evaluateCustomFilter, evaluateFlowConditionGroups } from '../utils/flow-filter.utils';
 import { FlowsApiService } from './flows-api.service';
 import { LabelsStorageService } from './labels-storage.service';
+import { WaitingSessionsGuardService } from './waiting-sessions-guard.service';
 
 @Injectable({
     providedIn: 'root',
@@ -22,6 +23,7 @@ import { LabelsStorageService } from './labels-storage.service';
 export class FlowsStorageService implements StorageService, BulkDeleteTarget {
     private readonly flowsApiService = inject(FlowsApiService);
     private readonly labelsStorage = inject(LabelsStorageService);
+    private readonly waitingSessionsGuard = inject(WaitingSessionsGuardService);
 
     // --- State Signals ---
     private flowsSignal = signal<GetGraphLightRequest[]>([]);
@@ -218,9 +220,19 @@ export class FlowsStorageService implements StorageService, BulkDeleteTarget {
         return this.flowsApiService.bulkDeleteGraphs(ids, { dryRun: true });
     }
 
-    public bulkDelete(ids: number[]): Observable<BulkDeleteResponse> {
-        return this.flowsApiService
-            .bulkDeleteGraphs(ids)
+    /**
+     * Binning a flow stops its sessions that wait for approval, so the user is asked first: up front when the
+     * caller's dry run reported such sessions (`waitingSessionsByFlowId`), else when the backend refuses for them.
+     * Cancel bins nothing and emits nothing.
+     */
+    public bulkDelete(ids: number[], waitingSessionsByFlowId?: Record<number, number>): Observable<BulkDeleteResponse> {
+        const knownWaitingSessions = ids.reduce((sum, id) => sum + (waitingSessionsByFlowId?.[id] ?? 0), 0);
+        return this.waitingSessionsGuard
+            .send(
+                (stopWaitingSessions) => this.flowsApiService.bulkDeleteGraphs(ids, { stopWaitingSessions }),
+                knownWaitingSessions,
+                ids.length
+            )
             .pipe(tap((response) => this.removeFromCache([...response.deleted_ids, ...response.not_found_ids])));
     }
 

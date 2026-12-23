@@ -1,5 +1,6 @@
 import { DEFAULT_KEY_VALUE_MODE, MISSING_END_OUTPUT_MAP } from '../../core/constants/default-node-data';
 import { slugifyPortName } from '../../core/helpers/helpers';
+import { humanApprovalRouteTargets } from '../../core/helpers/human-approval-routes.util';
 import { isNumberedNodeType } from '../../core/helpers/node-number.util';
 import { storageGrantsToPayload } from '../../core/helpers/storage-grants.util';
 import { AgentNodeTaskUi, AgentNodeTaskWrite } from '../../core/models/agent-node.model';
@@ -17,6 +18,7 @@ import { FlowModel } from '../../core/models/flow.model';
 import {
     ClassificationDecisionTableNodeModel,
     DecisionTableNodeModel,
+    HumanApprovalNodeModel,
     NodeModel,
     ScheduleTriggerNodeModel,
 } from '../../core/models/node.model';
@@ -78,6 +80,41 @@ function buildDecisionTableNodePayload(
         ...(nextError.tempId ? { next_error_node_temp_id: nextError.tempId } : {}),
         metadata: toNodeMetadata(node),
     } satisfies CreateDecisionTableNodeRequest & Record<string, unknown>;
+}
+
+/**
+ * Each route goes as `<outcome>_next_node_id`, plus `<outcome>_next_node_temp_id` for a target created in the same
+ * save; the routes are read from the node's connections, which are never sent as edges.
+ */
+function buildHumanApprovalNodePayload(
+    node: HumanApprovalNodeModel,
+    graphId: number,
+    current: FlowModel,
+    idMap: Map<string, number>
+): Record<string, unknown> {
+    const routes: Record<string, unknown> = {};
+    for (const { route, targetNodeId } of humanApprovalRouteTargets(node, current.connections)) {
+        const resolved = resolveNodeRef(targetNodeId, current.nodes, idMap);
+        routes[route.nextNodeIdField] = resolved.backendId;
+        if (resolved.tempId) routes[route.nextNodeTempIdField] = resolved.tempId;
+    }
+
+    return {
+        graph: graphId,
+        node_name: node.node_name,
+        input_map: node.input_map || {},
+        output_variable_path: node.output_variable_path || null,
+        message: node.data.message,
+        approver_user_ids: node.data.approver_user_ids,
+        response_type: node.data.response_type,
+        choices: node.data.choices,
+        allow_multiple_choices: node.data.allow_multiple_choices,
+        allow_other_answer: node.data.allow_other_answer,
+        timeout_enabled: node.data.timeout_enabled,
+        timeout_seconds: node.data.timeout_seconds,
+        ...routes,
+        metadata: toNodeMetadata(node),
+    };
 }
 
 function buildScheduleBlock(node: ScheduleTriggerNodeModel): Record<string, unknown> {
@@ -374,6 +411,9 @@ export function buildBulkSavePayload(
             .map((n) => n.backendId!)
             .filter((id) => id != null),
         key_value_node_ids: nodeDiff.keyValueNodes.toDelete.map((n) => n.backendId!).filter((id) => id != null),
+        human_approval_node_ids: nodeDiff.humanApprovalNodes.toDelete
+            .map((n) => n.backendId!)
+            .filter((id) => id != null),
         edge_ids: connectionDiff.toDelete.map((c) => c.data?.id).filter((id): id is number => id != null),
     };
 
@@ -512,6 +552,9 @@ export function buildBulkSavePayload(
             entries: n.data?.entries ?? [],
             metadata: toNodeMetadata(n),
         })),
+        human_approval_node_list: nodeItems(nodeDiff.humanApprovalNodes, (n) =>
+            buildHumanApprovalNodePayload(n, graphId, current, idMap)
+        ),
         edge_list: [...edgeList, ...edgeUpdateList],
         deleted,
     };

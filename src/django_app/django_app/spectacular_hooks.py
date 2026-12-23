@@ -9,6 +9,11 @@ from tables.views.transfer_import_upload_view import (
 from django_app.spectacular_schema import ORG_HEADER_SCHEME
 
 TAG_MAP = [
+    # Approvals. First: the candidates sit under `api/graphs` and the pause under the
+    # internal `sessions` key.
+    ("api/approval-requests", "Approvals"),
+    ("/approver-candidates/", "Approvals"),
+    ("{session_id}/pause/", "Approvals"),
     ("api/auth/", "Auth & Profile"),
     ("api/profile", "Auth & Profile"),
     ("api/agent-definitions", "Agents"),
@@ -54,6 +59,8 @@ TAG_MAP = [
     ("api/decision-configs", "Models & Configs"),
     ("api/execution-timeout-limits", "Models & Configs"),
     ("api/default-", "Models & Configs"),
+    ("api/tools", "Tools & Code"),
+    ("api/tool-list", "Tools & Code"),
     ("api/mcp-tools", "Tools & Code"),
     ("api/python-code-tool-configs", "Tools & Code"),
     ("api/python-code-tool", "Tools & Code"),
@@ -61,7 +68,6 @@ TAG_MAP = [
     ("api/run-python-code", "Tools & Code"),
     ("api/venvs", "Tools & Code"),
     ("api/custom-libraries", "Tools & Code"),
-    ("api/tool-filter-presets", "Tools & Code"),
     ("api/documents", "Knowledge"),
     ("api/naive-rag", "Knowledge"),
     ("api/process-rag-indexing", "Knowledge"),
@@ -90,6 +96,7 @@ TAG_MAP = [
     ("api/permissions", "Organizations & Admin"),
     ("api/tool-labels", "Labels"),
     ("api/agent-labels", "Labels"),
+    ("api/surface-labels", "Labels"),
     ("api/labels", "Labels"),
     ("api/secrets", "Secrets"),
     ("api/storage", "Storage"),
@@ -115,7 +122,6 @@ TAG_MAP = [
     ("api/admin/plugin-role-permissions", "Plugins"),
     ("api/admin/plugin-market-sources", "Plugins"),
     ("api/admin/plugin-store", "Plugins"),
-    ("api/notify", "Notifications"),
     ("api/transfer-jobs", "Transfer Jobs"),
     # System
     ("api/system-info", "System"),
@@ -127,6 +133,7 @@ TAGS_ORDER = [
     "Flows",
     "Flow Nodes & Triggers",
     "Sessions",
+    "Approvals",
     "Models & Configs",
     "Tools & Code",
     "Knowledge",
@@ -141,7 +148,6 @@ TAGS_ORDER = [
     "Quickstart",
     "Key Value Tables",
     "Plugins",
-    "Notifications",
     "Transfer Jobs",
     "System",
     "Other",

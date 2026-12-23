@@ -6,6 +6,14 @@ import { getNodeDiff } from '../save/diff';
 import { LIVE_NODE_ID as ID, liveGraph, livePython, liveTask } from '../testing/live-graph.fixture';
 import { mapGraphDtoToFlowModel } from './map-graph-dto-to-flow-model';
 
+/** The number after the highest one any node of `graph` holds: what the loader gives a node it must renumber. */
+function nextFreeNumber(graph: GraphDto): number {
+    const numbers = Object.entries(graph)
+        .filter(([key, value]) => key.endsWith('_list') && Array.isArray(value))
+        .flatMap(([, items]) => (items as { node_number?: number | null }[]).map((item) => item.node_number ?? 0));
+    return Math.max(...numbers) + 1;
+}
+
 describe('mapGraphDtoToFlowModel', () => {
     it('gives a duplicate node number the next free one and keeps the first holder', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -18,7 +26,7 @@ describe('mapGraphDtoToFlowModel', () => {
         const numbers = new Map(mapGraphDtoToFlowModel(graph).nodes.map((node) => [node.backendId, node.nodeNumber]));
 
         expect(numbers.get(ID.python)).toBe(2);
-        expect(numbers.get(ID.task)).toBe(14);
+        expect(numbers.get(ID.task)).toBe(nextFreeNumber(graph));
         warn.mockRestore();
     });
 
@@ -117,7 +125,7 @@ describe('mapGraphDtoToFlowModel node numbers', () => {
 
         const flow = mapGraphDtoToFlowModel(graph);
 
-        expect(numbersByBackendId(flow).get(ID.python)).toBe(14);
+        expect(numbersByBackendId(flow).get(ID.python)).toBe(nextFreeNumber(graph));
         expect(flow.nodes.find((node) => node.type === NodeType.START)?.nodeNumber).toBeUndefined();
     });
 });

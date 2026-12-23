@@ -22,6 +22,7 @@ import {
     DeleteButtonComponent,
     dialogShellConfig,
     EditButtonComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectItem,
@@ -182,23 +183,19 @@ export class OrganizationsTabComponent {
 
     onCreateOrganization(): void {
         if (!this.isSuperadmin) return;
-        const ref = this.dialog.open(CreateOrganizationDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-        });
+        const ref = this.dialog.open(CreateOrganizationDialogComponent, largeDialogShellConfig());
         this.refreshOnClose(ref);
     }
 
     onEditOrganization(row: TableRow): void {
         const org = this.organizations().find((o) => o.id === row['id']);
         if (!org) return;
-        const ref = this.dialog.open(CreateOrganizationDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-            data: org,
-        });
+        const ref = this.dialog.open(
+            CreateOrganizationDialogComponent,
+            largeDialogShellConfig({
+                data: org,
+            })
+        );
         this.refreshOnClose(ref);
     }
 

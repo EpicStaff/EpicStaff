@@ -1,5 +1,5 @@
 import { inject } from '@angular/core';
-import { Router, Routes } from '@angular/router';
+import { RedirectFunction, Router, Routes } from '@angular/router';
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import { authGuard } from './core/guards/auth.guard';
@@ -28,14 +28,19 @@ import { storageTabGuard } from './features/files/guards/storage-tab.guard';
 import { availablePluginGuard } from './features/plugins/guards/available-plugin.guard';
 import { pluginsEnabledGuard } from './features/plugins/guards/plugins-enabled.guard';
 import { pluginPageMatcher } from './features/plugins/pages/plugin-host-page/plugin-page.matcher';
-import { CustomToolsPort } from './features/tools/pages/tools-list-page/components/tools-list/custom-tools.port';
-import { McpToolsPort } from './features/tools/pages/tools-list-page/components/tools-list/mcp-tools.port';
-import { TOOLS_LIST_PORT } from './features/tools/pages/tools-list-page/components/tools-list/tools-list-port';
 import { MainLayoutComponent } from './layouts/main-layout/main-layout.component';
 import { RoutedAuthShellComponent } from './layouts/routed-auth-shell/routed-auth-shell.component';
 import { PermissionsService } from './services/auth/permissions.service';
 import { LastVisitedTabService } from './services/last-visited-tab.service';
 import { executionTimeoutLimitsResolver } from './visual-programming/services/execution-timeout-limits.resolver';
+
+/** `/tools/custom?toolId=N` and `/tools/mcp?toolId=N` open that tool on the Agents page; other Tools URLs its section. */
+const legacyToolsRedirect: RedirectFunction = ({ url, queryParams }) => {
+    const toolKind = url[0]?.path;
+    const toolId = queryParams['toolId'];
+    const opensTool = (toolKind === 'custom' || toolKind === 'mcp') && /^\d+$/.test(String(toolId ?? ''));
+    return opensTool ? `/agents?toolKind=${toolKind}&toolId=${toolId}` : '/agents?section=tools';
+};
 
 export const routes: Routes = [
     {
@@ -128,7 +133,13 @@ export const routes: Routes = [
                             ),
                         canDeactivate: [UnsavedChangesGuard],
                         canActivate: [permissionGuard],
-                        data: { permission: [ResourceCode.Agents, ActionCode.Read] },
+                        // Without Agents:Read the page shows its Tools section only.
+                        data: {
+                            anyPermission: [
+                                [ResourceCode.Agents, ActionCode.Read],
+                                [ResourceCode.Tools, ActionCode.Read],
+                            ],
+                        },
                     },
                     // Legacy CrewAI routes. `**` only acts as a wildcard when it is the
                     // whole path, so it has to live in children — `path: 'projects/**'`
@@ -144,42 +155,10 @@ export const routes: Routes = [
                         redirectTo: '/agents',
                         pathMatch: 'full',
                     },
+                    // The Tools page moved into the Agents page's Tools section; a link to an open tool opens it there.
                     {
                         path: 'tools',
-                        loadComponent: () =>
-                            import('./features/tools/pages/tools-list-page/tools-list-page.component').then(
-                                (m) => m.ToolsListPageComponent
-                            ),
-                        canActivate: [permissionGuard],
-                        data: { permission: [ResourceCode.Tools, ActionCode.Read] },
-                        children: [
-                            {
-                                path: '',
-                                canActivate: [
-                                    () => {
-                                        const last = inject(LastVisitedTabService).get('/tools');
-                                        return inject(Router).parseUrl(last ?? '/tools/custom');
-                                    },
-                                ],
-                                children: [],
-                            },
-                            {
-                                path: 'custom',
-                                loadComponent: () =>
-                                    import('./features/tools/pages/tools-list-page/components/tools-list/tools-list.component').then(
-                                        (m) => m.ToolsListComponent
-                                    ),
-                                providers: [{ provide: TOOLS_LIST_PORT, useClass: CustomToolsPort }],
-                            },
-                            {
-                                path: 'mcp',
-                                loadComponent: () =>
-                                    import('./features/tools/pages/tools-list-page/components/tools-list/tools-list.component').then(
-                                        (m) => m.ToolsListComponent
-                                    ),
-                                providers: [{ provide: TOOLS_LIST_PORT, useClass: McpToolsPort }],
-                            },
-                        ],
+                        children: [{ path: '**', redirectTo: legacyToolsRedirect }],
                     },
                     {
                         path: 'flows',
@@ -350,6 +329,14 @@ export const routes: Routes = [
                             ),
                         canActivate: [permissionGuard],
                         data: { permission: [ResourceCode.Flows, ActionCode.Read] },
+                    },
+                    {
+                        // No permission guard: a listed approver may decide without any flow permission.
+                        path: 'approvals',
+                        loadComponent: () =>
+                            import('./features/approvals/approvals-page.component').then(
+                                (m) => m.ApprovalsPageComponent
+                            ),
                     },
                     {
                         path: 'recycle-bin',

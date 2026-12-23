@@ -132,3 +132,8 @@ class SubmitState(StrEnum):
 
 
 TERMINAL_RUN_STATUSES = frozenset({"end", "error", "stop", "expired"})
+# Django's session status while a run waits for a person (a Human approval node).
+RUN_PAUSED_STATUS = "wait_for_user"
+# Statuses Django sends as a notice while the run goes on; a resume is never sent, the reconcile
+# poll or the final callback reports it.
+RUN_NOTICE_STATUSES = frozenset({RUN_PAUSED_STATUS})

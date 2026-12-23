@@ -176,10 +176,9 @@ def test_org_report_names_filter_presets_venvs_and_custom_libraries(
     actor, populated_org, _surviving_org
 ):
     from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
-    from tables.models import FlowFilterPreset, ToolFilterPreset
+    from tables.models import FlowFilterPreset
 
     FlowFilterPreset.objects.create(org=populated_org, created_by=actor, name="Mine")
-    ToolFilterPreset.objects.create(org=populated_org, created_by=actor, name="Mine")
     SandboxVenvBinding.objects.create(org=populated_org, resource_id="1")
     SandboxCustomLibraryBinding.objects.create(org=populated_org, resource_id="2")
 
@@ -189,7 +188,7 @@ def test_org_report_names_filter_presets_venvs_and_custom_libraries(
         actor=actor, org_id=populated_org.pk, verification_phrase=f"delete-{populated_org.name}"
     )
 
-    named = ("flow_filter_presets", "tool_filter_presets", "venvs", "custom_libraries")
+    named = ("flow_filter_presets", "venvs", "custom_libraries")
     assert {name: preview.affected_resources.get(name) for name in named} == dict.fromkeys(named, 1)
     assert report.affected_resources == preview.affected_resources
 

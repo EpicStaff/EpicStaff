@@ -180,9 +180,9 @@ class TransferJobRunner:
         resource_type = definition.resource_type_for(job.request)
         # Checked again here: the creator's rights may have changed since the job was queued.
         assert_org_permission(user, org_id, resource_type, definition.permission)
-        entity_ids = job.request["ids"]
+        item_count = definition.item_count(job.request)
         selected = definition.selected_items(user=user, org_id=org_id, request=job.request)
-        if not entity_ids or selected.count() != len(set(entity_ids)):
+        if not item_count or selected.count() != item_count:
             raise TransferJobError("not_found", "Some of the requested items do not exist.")
 
         artifact = definition.write_archive(job, selected, user=user, org_id=org_id)

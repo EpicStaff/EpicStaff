@@ -26,7 +26,10 @@ import {
     ButtonComponent,
     dialogShellConfig,
     LabelSidebarComponent,
+    largeDialogShellConfig,
     SearchComponent,
+    SidebarSlideComponent,
+    SidebarToggleButtonComponent,
     TabButtonComponent,
 } from '@shared/components';
 import {
@@ -125,7 +128,9 @@ const FILTER_PANEL_WIDTH_OPTIONS = { defaultWidth: 360, minWidth: 280, maxWidth:
         TabButtonComponent,
         FormsModule,
         AppSvgIconComponent,
+        SidebarToggleButtonComponent,
         LabelSidebarComponent,
+        SidebarSlideComponent,
         HideInlineSubtitleOnOverflowDirective,
         CollapseOnOverflowDirective,
         TooltipWhenCollapsedDirective,
@@ -588,22 +593,23 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
         fileData: ImportFileData,
         importFn: () => Observable<ImportResult | null>
     ): Observable<ImportResult | null> {
-        const reviewRef = this.dialog.open<ImportReviewDialogCloseResult>(ImportReviewDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            // On the dialog itself, not its first button: Enter imports from there.
-            autoFocus: 'dialog',
-            data: {
-                importResult: buildPreviewImportResult(fileData, {
-                    isRealtimeEnabled: this.configService.isRealtimeEnabled,
-                }),
-                reviewItems,
-                allFlowNodes: this._extractFlowNodesFromFile(fileData),
-                // On a refusal over trigger nodes nothing is emitted, so the review dialog stays open.
-                // The dialog's Import button reads "Importing…" while this runs.
-                importFn,
-            },
-        });
+        const reviewRef = this.dialog.open<ImportReviewDialogCloseResult>(
+            ImportReviewDialogComponent,
+            largeDialogShellConfig({
+                // On the dialog itself, not its first button: Enter imports from there.
+                autoFocus: 'dialog',
+                data: {
+                    importResult: buildPreviewImportResult(fileData, {
+                        isRealtimeEnabled: this.configService.isRealtimeEnabled,
+                    }),
+                    reviewItems,
+                    allFlowNodes: this._extractFlowNodesFromFile(fileData),
+                    // On a refusal over trigger nodes nothing is emitted, so the review dialog stays open.
+                    // The dialog's Import button reads "Importing…" while this runs.
+                    importFn,
+                },
+            })
+        );
 
         return reviewRef.closed.pipe(
             switchMap((closeResult) =>
@@ -633,11 +639,12 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     private _finishFlowImport(result: ImportResult | null, fileData: ImportFileData): void {
         if (result) {
-            this.dialog.open(ImportResultDialogComponent, {
-                width: 'calc(100vw - 2rem)',
-                height: 'calc(100vh - 2rem)',
-                data: { importResult: enrichImportResult(result, fileData) },
-            });
+            this.dialog.open(
+                ImportResultDialogComponent,
+                largeDialogShellConfig({
+                    data: { importResult: enrichImportResult(result, fileData) },
+                })
+            );
             this.importedEntityStorages.invalidateImported(result);
         } else {
             this.toastService.warning(IMPORT_WITHOUT_SUMMARY_MESSAGE);
@@ -725,6 +732,10 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     public navigateToSessions() {
         this.router.navigate(['/sessions']);
+    }
+
+    public navigateToApprovals() {
+        this.router.navigate(['/approvals']);
     }
 
     protected readonly ResourceCode = ResourceCode;

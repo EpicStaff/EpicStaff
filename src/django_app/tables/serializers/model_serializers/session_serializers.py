@@ -66,7 +66,7 @@ class SessionSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Session
-        fields = "__all__"
+        exclude = ["token_budget", "time_to_live_used"]
         read_only_fields = [
             "id",
             "status",

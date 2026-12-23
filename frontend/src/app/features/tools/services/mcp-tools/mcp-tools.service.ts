@@ -91,18 +91,6 @@ export class McpToolsService {
         });
     }
 
-    addToFavoritesMcpTool(id: number): Observable<void> {
-        return this.http.post<void>(`${this.baseUrl}${id}/favorite/`, null, {
-            headers: this.httpHeaders,
-        });
-    }
-
-    deleteFromFavoritesMcpTool(id: number): Observable<void> {
-        return this.http.delete<void>(`${this.baseUrl}${id}/favorite/`, {
-            headers: this.httpHeaders,
-        });
-    }
-
     patchMcpTool(id: number, updates: UpdateMcpToolRequest): Observable<GetMcpToolRequest> {
         return this.http.patch<GetMcpToolRequest>(`${this.baseUrl}${id}/`, updates, {
             headers: this.httpHeaders,

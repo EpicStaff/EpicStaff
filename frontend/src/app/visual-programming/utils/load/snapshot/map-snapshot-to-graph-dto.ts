@@ -47,6 +47,7 @@ export const SNAPSHOT_NODE_LIST_KEY = {
     ClassificationDecisionTableNode: 'classification_decision_table_node_list',
     KnowledgeNode: 'knowledge_node_list',
     KeyValueNode: 'key_value_node_list',
+    HumanApprovalNode: 'human_approval_node_list',
 } as const satisfies Record<SnapshotNodeType, GraphDtoNodeListKey>;
 
 type AssertNever<T extends never> = T;
@@ -183,6 +184,14 @@ const SNAPSHOT_NODE_ADAPTERS: SnapshotNodeAdapters = {
         entries: node.entries,
         ...NOT_PERSISTED,
     }),
+    // The members are known by email only, so they show by email and have no id. A reader who may not view members
+    // gets `null` emails: they count, nothing more.
+    HumanApprovalNode: ({ approver_member_emails, ...node }) => ({
+        ...node,
+        ...NOT_PERSISTED,
+        approver_user_ids: [],
+        approvers: (approver_member_emails ?? []).map((email) => ({ id: null, name: email ?? '', email: email ?? '' })),
+    }),
 };
 
 /**
@@ -305,6 +314,7 @@ function emptyNodeLists(): { [TKey in GraphDtoNodeListKey]-?: NonNullable<GraphD
         classification_decision_table_node_list: [],
         knowledge_node_list: [],
         key_value_node_list: [],
+        human_approval_node_list: [],
     };
 }
 

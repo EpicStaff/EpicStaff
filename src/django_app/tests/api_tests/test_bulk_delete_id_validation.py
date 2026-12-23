@@ -14,11 +14,11 @@ from rest_framework import status
 
 from tables.models import Graph
 from tables.models.knowledge_models import SourceCollection
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tables.models.session_models import Session
 from tests.error_envelope import details_by_attr
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import McpTool, PythonCodeTool
 
 
 def _make_python_code_tool(org) -> PythonCodeTool:

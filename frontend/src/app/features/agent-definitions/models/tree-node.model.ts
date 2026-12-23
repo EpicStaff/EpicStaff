@@ -1,4 +1,11 @@
-export type BranchTreeNode = BranchGroupNode | BranchSurfaceNode | BranchAgentNode | BranchAgentDocNode;
+import { ToolKind } from '../../tools/models/tool-card.model';
+
+export type BranchTreeNode =
+    | BranchGroupNode
+    | BranchSurfaceNode
+    | BranchAgentNode
+    | BranchAgentDocNode
+    | BranchToolNode;
 
 export interface BranchGroupNode {
     kind: 'group';
@@ -16,8 +23,6 @@ export interface BranchSurfaceNode {
     locked?: boolean;
     shared?: boolean;
     ownerAgentId?: number;
-    /** The shared surface's group; unset on owned surfaces, which are never grouped. */
-    groupId?: number | null;
 }
 
 export interface BranchAgentNode {
@@ -25,7 +30,6 @@ export interface BranchAgentNode {
     agentId: number;
     label: string;
     children: BranchTreeNode[];
-    groupId?: number | null;
 }
 
 /** One entry of an agent's `instruction_list`, identified by its position (names change on rename). */
@@ -34,6 +38,16 @@ export interface BranchAgentDocNode {
     agentId: number;
     instructionIndex: number;
     label: string;
+}
+
+/** A Python or MCP tool in the Tools section's list. */
+export interface BranchToolNode {
+    kind: 'tool';
+    toolKind: ToolKind;
+    toolId: number;
+    label: string;
+    description: string;
+    builtIn: boolean;
 }
 
 export function nodeKey(node: BranchTreeNode): string {
@@ -46,23 +60,7 @@ export function nodeKey(node: BranchTreeNode): string {
             return `agent:${node.agentId}`;
         case 'agent-doc':
             return `agent-doc:${node.agentId}:${node.instructionIndex}`;
+        case 'tool':
+            return `tool:${node.toolKind}:${node.toolId}`;
     }
-}
-
-/** The explorer sections whose items can be put into groups. */
-export type GroupedSectionId = 'agents' | 'surfaces';
-
-/** One block of a grouped section: a collapsible group, or the headerless ungrouped items when `groupId` is null. */
-export interface ExplorerGroupBlock {
-    groupId: number | null;
-    label: string;
-    /** Items in the block regardless of the search, for the header count. */
-    memberCount: number;
-    /** The rows to show: every member, or only the ones matching the search. */
-    nodes: BranchTreeNode[];
-}
-
-/** Collapse-state key of a group block, unique across both grouped sections. */
-export function groupBlockKey(section: GroupedSectionId, groupId: number | null): string {
-    return `${section}:${groupId ?? 'ungrouped'}`;
 }

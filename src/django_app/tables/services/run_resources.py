@@ -136,6 +136,7 @@ TABLES_RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowChildren("tables.Edge", "graph"),
     FollowChildren("tables.DecisionTableNode", "graph"),
     FollowChildren("tables.ScheduleTriggerNode", "graph"),
+    FollowChildren("tables.HumanApprovalNode", "graph"),
     # Nodes.
     FollowField("tables.SubGraphNode", "subgraph"),
     FollowField("tables.PythonNode", "python_code"),
@@ -219,12 +220,12 @@ TABLES_RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowField("agents.AgentDefaultSurface", "surface"),
     FollowChildren("agents.Surface", "owner_agent"),
     # Tools and code.
-    FollowField("tables.PythonCodeTool", "python_code"),
+    FollowField("tools.PythonCodeTool", "python_code"),
     FollowField("tables.PythonCode", "secrets"),
     # The venv the code runs in. Its custom libraries are not reached: a venv names them
     # inside the sandbox, by name, with no link in this database for the walk to follow.
     FollowField("tables.PythonCode", "venv"),
-    FollowField("tables.McpTool", "auth_secret"),
+    FollowField("tools.McpTool", "auth_secret"),
     # Knowledge: every RAG of a collection, not only the one a node picks.
     FollowChildren("tables.BaseRagType", "source_collection"),
     FollowChildren("tables.NaiveRag", "base_rag_type"),
@@ -291,11 +292,9 @@ RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("tables.DocumentMetadata", "source_collection"): "The collection's indexed documents.",
         ("tables.NaiveRagDocumentConfig", "naive_rag"): "Index data of the RAG.",
         ("tables.GraphRagDocument", "graph_rag"): "Index data of the RAG.",
-        ("tables.PythonCodeToolConfig", "tool"): (
+        ("tools.PythonCodeToolConfig", "tool"): (
             "Tool settings used only by legacy crew agents, which never run in a flow."
         ),
-        ("tables.PythonCodeToolFavorite", "tool"): "A person's favourites.",
-        ("tables.McpToolFavorite", "tool"): "A person's favourites.",
         ("ai_models.LLMModelFavorite", "llm_model"): "A person's favourites.",
     }
 )

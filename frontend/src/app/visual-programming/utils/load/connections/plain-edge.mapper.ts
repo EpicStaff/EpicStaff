@@ -24,8 +24,8 @@ function extractPersistedWaypoints(metadata: Record<string, unknown>): IPoint[] 
 
 /**
  * Maps plain edges (edge_list) to canvas connections.
- * Skips edges where the source is a TABLE node — those are
- * handled by the decision-table mapper.
+ * Skips edges where the source is a TABLE or HUMAN_APPROVAL node — those are
+ * handled by their own connection mappers.
  *
  * @param nodesWithOutdatedStoredSize backend ids of nodes stored with a size they are no longer
  *                                    drawn at (see `hasOutdatedStoredSize`)
@@ -65,7 +65,8 @@ export function mapEdgesToConnections(
             continue;
         }
 
-        if (sourceNode.type === NodeType.TABLE) {
+        // These nodes store their routes on their own row; their mappers draw them.
+        if (sourceNode.type === NodeType.TABLE || sourceNode.type === NodeType.HUMAN_APPROVAL) {
             continue;
         }
 

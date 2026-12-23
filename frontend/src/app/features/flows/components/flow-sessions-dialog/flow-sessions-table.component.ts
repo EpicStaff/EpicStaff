@@ -1,3 +1,4 @@
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CommonModule } from '@angular/common';
 import {
     ChangeDetectionStrategy,
@@ -56,6 +57,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
 @Component({
     selector: 'app-flow-sessions-table',
     imports: [
+        CdkScrollable,
         CommonModule,
         UserDatePipe,
         CheckboxComponent,
@@ -78,8 +80,10 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
         RouterLink,
     ],
     template: `
+        <!-- cdkScrollable: the column filter lists follow the table when it scrolls sideways. -->
         <div
             class="sessions-table-wrapper"
+            cdkScrollable
             [class.has-flow-name]="showFlowName"
         >
             <table>

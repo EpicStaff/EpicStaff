@@ -3,6 +3,7 @@
     <app-dialog-shell
         data-test="realtime-config-dialog"
         [dialogTitle]="title"
+        [closeOnBackdrop]="false"
         (appEnterSubmit)="onSave()"
         [appEnterSubmitDisabled]="isSaving()"
     >

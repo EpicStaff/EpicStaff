@@ -19,12 +19,14 @@ from tables.import_export.serializers.surface_knowledge import (
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import (
+    attach_labels,
     compared_values,
     ensure_unique_identifier,
     filter_by_name_or_renamed_copy,
     import_values,
     resolve_import_organization,
 )
+from tables.models.label_models import Label
 
 
 class SurfaceStrategy(EntityImportExportStrategy):
@@ -47,16 +49,20 @@ class SurfaceStrategy(EntityImportExportStrategy):
         deps[EntityType.SOURCE_COLLECTION] = list(
             instance.knowledge.values_list("collection_id", flat=True)
         )
+        deps[EntityType.LABEL] = list(instance.labels.values_list("id", flat=True))
 
         return deps
 
     def export_entity(self, instance: Surface) -> dict:
-        return self.serializer_class(instance).data
+        data = self.serializer_class(instance).data
+        data["labels"] = list(instance.labels.values_list("id", flat=True))
+        return data
 
     def create_entity(self, data: dict, id_mapper: IDMapper, **kwargs) -> Surface:
         tools = data.pop("tools", {})
         knowledge = data.pop("knowledge", [])
         data.pop("owner_agent", None)
+        labels_data = data.pop("labels", [])
         data.pop("id", None)
 
         organization = resolve_import_organization(kwargs.get("org_id"))
@@ -87,6 +93,9 @@ class SurfaceStrategy(EntityImportExportStrategy):
         create_knowledge(
             SurfaceKnowledge, {"surface": surface}, knowledge, id_mapper, kwargs.get("org_id")
         )
+        # Only shared surfaces carry labels; an owned entry's are left off.
+        if kwargs.get("import_labels", True) and labels_data and surface.owner_agent_id is None:
+            attach_labels(surface, id_mapper, labels_data, Label.Scope.SURFACE)
 
         return surface
 

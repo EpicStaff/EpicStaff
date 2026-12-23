@@ -3,7 +3,7 @@ import { DatePipe } from '@angular/common';
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ButtonComponent, DialogShellComponent } from '@shared/components';
-import { filter, finalize } from 'rxjs';
+import { finalize } from 'rxjs';
 
 import { MarketProposedKey, MarketSource } from '../../models/market.model';
 import { MarketSourcesApiService } from '../../services/market-sources-api.service';
@@ -59,15 +59,6 @@ export class MarketKeyConfirmDialogComponent {
     private readonly dialogRef = inject<DialogRef<MarketKeyConfirmDialogResult>>(DialogRef);
     private readonly api = inject(MarketSourcesApiService);
     private readonly destroyRef = inject(DestroyRef);
-
-    constructor() {
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape'),
-                takeUntilDestroyed()
-            )
-            .subscribe(() => this.close());
-    }
 
     protected confirmKey(): void {
         if (!this.canConfirm()) return;

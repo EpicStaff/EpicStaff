@@ -3,13 +3,21 @@
     [class.surface-card--readonly]="readOnly()"
     [class.surface-card--expanded]="expanded() || hideHeader()"
     [class.surface-card--flat]="flat()"
-    [class.surface-card--drop-target]="fileDropActive()"
+    [class.surface-card--drop-target]="toolDropActive()"
     appDragHover
-    (dragHover)="onStorageDragHover()"
-    (dragover)="onStorageDragOver($event)"
-    (dragleave)="onStorageDragLeave($event)"
-    (drop)="onStorageDrop($event)"
+    (dragHover)="onToolDragHover()"
+    (dragover)="onToolDragOver($event)"
+    (dragleave)="onToolDragLeave($event)"
+    (drop)="onToolDrop($event)"
 >
+    @if (toolDropActive()) {
+        <div
+            class="surface-card__drop-hint"
+            aria-hidden="true"
+        >
+            Drop to add
+        </div>
+    }
     @if (!hideHeader()) {
         <div class="surface-card__header">
             @if (draggable()) {
@@ -275,6 +283,12 @@
 
     @if (expanded() || hideHeader()) {
         <div class="surface-card__body">
+            @if (showLabels()) {
+                <div class="field">
+                    <span class="field__label">Labels</span>
+                    <ng-content select="app-labels-field" />
+                </div>
+            }
             @if (!hideInstructions()) {
                 <div class="field">
                     @if (readOnly()) {
@@ -356,8 +370,6 @@
                         [tabs]="toolTabs"
                         [activeTabId]="toolSubtab()"
                         (tabChange)="onToolTabChange($event)"
-                        [headerAction]="toolHeaderAction()"
-                        (headerActionClick)="openCreateTool()"
                         [items]="activeToolItems()"
                         [selected]="activeToolIds()"
                         (selectionChange)="onActiveToolsChange($event)"

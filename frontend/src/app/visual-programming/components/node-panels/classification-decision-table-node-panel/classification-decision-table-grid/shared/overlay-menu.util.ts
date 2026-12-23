@@ -1,10 +1,11 @@
 import { Overlay, OverlayRef, ScrollStrategy } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import { TemplateRef, ViewContainerRef } from '@angular/core';
+import { isFocusWithinOrLost, linkOverlayToModalDialog } from '@shared/utils';
 import { Subscription } from 'rxjs';
 
 export interface OverlayMenuConfig {
-    /** Escape on an item closes the menu and goes no further (the menu's focus trap gives the focus back). */
+    /** Escape on an item closes the menu and goes no further (`returnFocusTo` gives the focus back). */
     closeOnEscape?: boolean;
     /**
      * Panel CSS class(es) applied to the overlay pane.
@@ -67,10 +68,12 @@ export interface OverlayMenuConfig {
      * handler can no longer tell whether it was open.
      */
     ignoreOutsideFor?: readonly HTMLElement[];
+    /** Gets the focus on close if it was inside the panel or lost; otherwise it would fall to `<body>`. */
+    returnFocusTo?: () => HTMLElement | null | undefined;
 }
 
 const DEFAULT_CONFIG: Required<
-    Omit<OverlayMenuConfig, 'panelClass' | 'scrollStrategy' | 'ignoreOutsideFor' | 'closeOnEscape'>
+    Omit<OverlayMenuConfig, 'panelClass' | 'scrollStrategy' | 'ignoreOutsideFor' | 'closeOnEscape' | 'returnFocusTo'>
 > = {
     offsetY: 4,
     withFlipFallback: true,
@@ -97,6 +100,7 @@ const DEFAULT_CONFIG: Required<
 export class OverlayMenuController {
     private overlayRef: OverlayRef | null = null;
     private backdropSub: Subscription | null = null;
+    private returnFocusTo: OverlayMenuConfig['returnFocusTo'];
 
     constructor(
         private readonly overlay: Overlay,
@@ -167,17 +171,20 @@ export class OverlayMenuController {
         const scrollStrategy = cfg?.scrollStrategy ? cfg.scrollStrategy() : this.overlay.scrollStrategies.close();
         const hasBackdrop = cfg?.hasBackdrop ?? DEFAULT_CONFIG.hasBackdrop;
 
-        this.overlayRef = this.overlay.create({
+        const overlayRef = this.overlay.create({
             positionStrategy: posBuilder,
             hasBackdrop,
             ...(hasBackdrop ? { backdropClass: 'cdk-overlay-transparent-backdrop' } : {}),
             scrollStrategy,
             ...(cfg?.panelClass ? { panelClass: cfg.panelClass } : {}),
         });
+        this.overlayRef = overlayRef;
+        this.returnFocusTo = cfg?.returnFocusTo;
+        linkOverlayToModalDialog(overlayRef, anchor);
 
         this.backdropSub = hasBackdrop
-            ? this.overlayRef.backdropClick().subscribe(() => this.close())
-            : this.overlayRef.outsidePointerEvents().subscribe((event) => {
+            ? overlayRef.backdropClick().subscribe(() => this.close())
+            : overlayRef.outsidePointerEvents().subscribe((event) => {
                   // The anchor and `ignoreOutsideFor` are excluded because callers
                   // open the panel from a click on them: closing here would fight
                   // the reopen and leave the panel flickering on its own trigger.
@@ -187,10 +194,10 @@ export class OverlayMenuController {
                   this.close();
               });
 
-        this.overlayRef.attach(new TemplatePortal(template, this.vcr));
+        overlayRef.attach(new TemplatePortal(template, this.vcr));
         if (cfg?.closeOnEscape) {
             // On the pane, ahead of the tooltip of the focused item, which would take the first Escape on the body.
-            this.overlayRef.overlayElement.addEventListener('keydown', this.closeOnEscape);
+            overlayRef.overlayElement.addEventListener('keydown', this.closeOnEscape);
         }
     }
 
@@ -203,20 +210,29 @@ export class OverlayMenuController {
 
     /** Close and dispose the overlay panel. Safe to call when already closed. */
     close(): void {
+        const overlayRef = this.overlayRef;
+        const returnFocusTo = this.returnFocusTo;
+        // Read before teardown; an outside click has already moved the focus, so a control it landed on keeps it.
+        const returnFocus =
+            !!overlayRef &&
+            !!returnFocusTo &&
+            isFocusWithinOrLost(overlayRef.overlayElement.ownerDocument, overlayRef.overlayElement);
+
+        this.teardown();
+        if (returnFocus) returnFocusTo?.()?.focus();
+    }
+
+    /** Call from ngOnDestroy; moves no focus, since the caller's view is going away. */
+    dispose(): void {
+        this.teardown();
+    }
+
+    private teardown(): void {
         this.backdropSub?.unsubscribe();
         this.backdropSub = null;
+        this.returnFocusTo = undefined;
         this.overlayRef?.detach();
         this.overlayRef?.dispose();
         this.overlayRef = null;
-    }
-
-    /**
-     * Full cleanup — call from ngOnDestroy.
-     * Currently identical to close() but kept as a separate entry-point so
-     * callers read as self-documenting and future teardown logic (e.g. removing
-     * global listeners) has a natural home.
-     */
-    dispose(): void {
-        this.close();
     }
 }

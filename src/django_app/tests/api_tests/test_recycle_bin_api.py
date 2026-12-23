@@ -24,7 +24,6 @@ from tables.models import (
     DocumentMetadata,
     Graph,
     PythonCode,
-    PythonCodeTool,
     PythonNode,
     Secret,
     SourceCollection,
@@ -53,6 +52,7 @@ from tests.api_tests.recycle_bin_cases import (
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.knowledge_content import stored_document_content
+from tools.models import PythonCodeTool
 
 SETTINGS_URL = "/api/recycle-bin/settings/"
 
@@ -543,6 +543,7 @@ FRONTEND_NODE_TYPES = {
     "schedule-trigger",
     "knowledge-retriever",
     "key-value",
+    "human-approval",
 }
 
 

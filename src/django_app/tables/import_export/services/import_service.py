@@ -13,15 +13,20 @@ from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
 
 from tables.import_export.archive import ImportArchive, InvalidArchiveError
-from tables.import_export.constants import DEPENDENCY_ORDER
+from tables.import_export.constants import (
+    DEPENDENCY_ORDER,
+    TOOL_ENTITY_TYPES,
+    TOOLS_MAIN_ENTITY,
+)
 from tables.import_export.default_model_choices import resolve_default_model_choices
 from tables.import_export.enums import EntityType, NodeType
 from tables.import_export.id_mapper import IDMapper
-from tables.import_export.permissions import ENTITY_RESOURCE_MAP
+from tables.import_export.permissions import created_resource_type
 from tables.import_export.preparation import leave_out_skipped_entities, prepare_import_data
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.strategies.source_collection import remove_restored_graph_indexes
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
@@ -48,6 +53,8 @@ class ImportService:
     ):
         """Import `export_data` into `org_id`, `main_entity` being the file's main type.
 
+        In a tools export (`TOOLS_MAIN_ENTITY`) every tool type is a main type.
+
         `effective_permissions=None` means a trusted internal caller: both permission
         checks (CREATE on each new resource, and USE for trigger nodes) are skipped.
         `strategy_kwargs` reach every strategy's `import_entity` as keyword arguments.
@@ -70,6 +77,11 @@ class ImportService:
         if settings is None:
             settings = ImportSettings()
         mark_request_handled()
+        main_types = (
+            tuple(TOOL_ENTITY_TYPES.values())
+            if main_entity == TOOLS_MAIN_ENTITY
+            else (main_entity,)
+        )
 
         if id_mapper is None:
             id_mapper = IDMapper()
@@ -83,6 +95,10 @@ class ImportService:
             export_data
         ):
             trigger_node_access.assert_may_recreate(effective_permissions)
+        # Approvers decide how a flow runs; bringing any in needs flows:USE and
+        # memberships:READ, new flow or replaced one alike.
+        if effective_permissions is not None:
+            approver_change_access.assert_may_import(effective_permissions, export_data)
         # A flow crew would refuse to run is refused here, before anything is written.
         assert_no_run_refusals_in_export(export_data)
         created_resources: list[LastEditTrackedModel] = []
@@ -120,7 +136,7 @@ class ImportService:
                             entity_type,
                             strategy,
                             id_mapper,
-                            entity_type == main_entity,
+                            entity_type in main_types,
                             settings=settings,
                             org_id=org_id,
                             user=user,
@@ -180,6 +196,8 @@ class ImportService:
         **kwargs,
     ):
         old_id = entity_data["id"]
+        if strategy.skipped_by(settings):
+            return set()
 
         existing = None
         if not is_main or strategy.reuse_when_main:
@@ -190,7 +208,7 @@ class ImportService:
         denied = set()
         if was_created and effective_permissions is not None:
             for created_type in (entity_type, *strategy.nested_entity_types(entity_data)):
-                resource = ENTITY_RESOURCE_MAP.get(created_type)
+                resource = created_resource_type(created_type, entity_data)
                 if resource is not None and not effective_permissions.can(
                     resource, Permission.CREATE
                 ):

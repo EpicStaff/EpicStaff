@@ -11,6 +11,8 @@ import {
     FetchErrorStateComponent,
     LabelSidebarComponent,
     LoadingSpinnerComponent,
+    SidebarSlideComponent,
+    SidebarToggleButtonComponent,
 } from '@shared/components';
 import { LABELS_STORE } from '@shared/services';
 
@@ -39,6 +41,8 @@ const SORT_OPTIONS: readonly { value: TemplatesSortOrder; label: string }[] = [
         MatTooltip,
         AppSvgIconComponent,
         LabelSidebarComponent,
+        SidebarSlideComponent,
+        SidebarToggleButtonComponent,
         LoadingSpinnerComponent,
         FetchErrorStateComponent,
         ExampleFlowCardComponent,

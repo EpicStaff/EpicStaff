@@ -1,66 +1,64 @@
-<div
-    class="dialog"
+<app-dialog-shell
     data-test="user-dialog"
+    size="large"
+    bodyLayout="fill"
+    [dialogTitle]="dialogTitle()"
+    [showClose]="false"
+    [closeOnBackdrop]="false"
     (appEnterSubmit)="onSubmit()"
     [appEnterSubmitDisabled]="submitDisabled()"
 >
-    <div class="header">
-        <span class="title">{{ editMode() ? 'Edit User' : 'Create New User' }}</span>
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="onClose()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogHeaderActions
+        type="primary"
+        data-test="user-dialog-save-button"
+        [disabled]="saveBlocked()"
+        [ariaDisabled]="isSubmitting()"
+        (click)="onSubmit()"
+    >
+        {{ editMode() ? 'Save' : 'Create' }}
+    </app-button>
 
-        <div class="actions">
-            <app-button
-                type="outline-primary"
-                (click)="onClose()"
-            >
-                Cancel
-            </app-button>
-            <app-button
-                type="primary"
-                data-test="user-dialog-save-button"
-                [disabled]="saveBlocked()"
-                [ariaDisabled]="isSubmitting()"
-                (click)="onSubmit()"
-            >
-                {{ editMode() ? 'Save' : 'Create' }}
-            </app-button>
-        </div>
-    </div>
+    <app-step-user-details
+        [editMode]="editMode()"
+        [userData]="editUser()"
+    />
 
-    <div class="body">
-        <app-step-user-details
-            [editMode]="editMode()"
-            [userData]="editUser()"
-        />
-
-        @switch (organizationsLoadState()) {
-            @case ('loading') {
-                <app-loading-spinner
-                    size="sm"
-                    message="Fetching organizations"
-                />
-            }
-            @case ('failed') {
-                <div class="organizations-error">
-                    <app-error-banner
-                        class="organizations-error-message"
-                        message="Couldn't load the organizations. You can still make this user a superadmin, or retry."
-                    />
-                    <app-button
-                        type="outline-primary"
-                        (click)="retryLoadOrganizations()"
-                    >
-                        Retry
-                    </app-button>
-                </div>
-            }
-            @case ('loaded') {
-                <app-step-assign-to-org
-                    [isEditMode]="editMode()"
-                    [organizations]="availableOrganizations()"
-                    [existingMemberships]="existingMemberships()"
-                    [disabled]="superadminActive()"
-                />
-            }
+    @switch (organizationsLoadState()) {
+        @case ('loading') {
+            <app-loading-spinner
+                size="sm"
+                message="Fetching organizations"
+            />
         }
-    </div>
-</div>
+        @case ('failed') {
+            <div class="organizations-error">
+                <app-error-banner
+                    class="organizations-error-message"
+                    message="Couldn't load the organizations. You can still make this user a superadmin, or retry."
+                />
+                <app-button
+                    type="outline-primary"
+                    (click)="retryLoadOrganizations()"
+                >
+                    Retry
+                </app-button>
+            </div>
+        }
+        @case ('loaded') {
+            <app-step-assign-to-org
+                [isEditMode]="editMode()"
+                [organizations]="availableOrganizations()"
+                [existingMemberships]="existingMemberships()"
+                [disabled]="superadminActive()"
+            />
+        }
+    }
+</app-dialog-shell>

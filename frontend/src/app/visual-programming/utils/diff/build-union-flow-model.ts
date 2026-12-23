@@ -12,12 +12,13 @@ import {
     getCollisionBounds,
     hasCollision,
 } from '../../core/helpers/node-placement.utils';
-import { CDT_ROW_HEIGHT, DT_ROW_HEIGHT } from '../../core/helpers/node-size.util';
+import { CDT_ROW_HEIGHT, DT_ROW_HEIGHT, HUMAN_APPROVAL_ROW_HEIGHT } from '../../core/helpers/node-size.util';
 import { ConnectionModel } from '../../core/models/connection.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
 import { FlowModel } from '../../core/models/flow.model';
 import { NodeModel } from '../../core/models/node.model';
 import { CustomPortId, ViewPort } from '../../core/models/port.model';
+import { HUMAN_APPROVAL_ROUTES } from '../../core/rules/human-approval-ports/human-approval-ports';
 import { createFlowConnection } from '../connection.factory';
 import { getInputPortRole, getOutputPortRole } from '../node-port-roles';
 import {
@@ -123,14 +124,14 @@ export function buildUnionFlowModel(diff: FlowDiff, createId: () => string = gen
             backendId: null,
             data: withTableReferences(base, ownIds),
             ports,
-            size: { ...base.size, height: base.size.height + extraRows * tableRowHeight(base.type) },
+            size: { ...base.size, height: base.size.height + extraRows * routeRowHeight(base.type) },
         } as NodeModel;
     };
 
     const boundsOf = (node: NodeModel): CollisionBounds => {
         const bounds = getCollisionBounds(node);
         const extraRows = extraRowsByUnionId.get(node.id) ?? 0;
-        return { ...bounds, height: bounds.height + extraRows * tableRowHeight(node.type) };
+        return { ...bounds, height: bounds.height + extraRows * routeRowHeight(node.type) };
     };
 
     const placedNodes: NodeModel[] = diff.nodes.filter((entry) => entry.versionNode).map(unionNodeOf);
@@ -198,8 +199,9 @@ export function buildUnionFlowModel(diff: FlowDiff, createId: () => string = gen
 }
 
 /**
- * The ports of the shown side first, then the ones only the other side has. Only decision tables can
- * differ (their output ports come from their groups); `otherSideOnlyRoutePortIds` are the route ports
+ * The ports of the shown side first, then the ones only the other side has. Only decision tables (their
+ * output ports come from their groups) and Human approval nodes (from their form and timeout) can
+ * differ; `otherSideOnlyRoutePortIds` are the route ports
  * only the other side has, one extra row each. `shownSideOnlyPortIds` are the shown side's ports the
  * other side lacks. Both are empty for a node on one side only.
  */
@@ -274,9 +276,10 @@ function routePortIdsWithRow(unionId: string, node: NodeModel): ReadonlySet<stri
     );
 }
 
-function tableRowHeight(type: NodeType): number {
+function routeRowHeight(type: NodeType): number {
     if (type === NodeType.TABLE) return DT_ROW_HEIGHT;
     if (type === NodeType.CLASSIFICATION_TABLE) return CDT_ROW_HEIGHT;
+    if (type === NodeType.HUMAN_APPROVAL) return HUMAN_APPROVAL_ROW_HEIGHT;
     return 0;
 }
 
@@ -307,6 +310,9 @@ function withTableReferences(node: NodeModel, unionIdOf: ReadonlyMap<string, str
  */
 function sourcePortRole(edge: EdgeDiffEntry, sourceEntry: NodeDiffEntry, sourceType: NodeType): string | null {
     if (edge.routeKind === 'edge') return getOutputPortRole(sourceType);
+    if (edge.routeKind === 'human-approval-route') {
+        return HUMAN_APPROVAL_ROUTES.find((route) => route.outcome === edge.route)?.role ?? null;
+    }
     if (edge.route === 'default') return 'decision-default';
     if (edge.route === 'error') return 'decision-error';
     const groupName = edge.route?.startsWith('group:') ? edge.route.slice('group:'.length) : null;

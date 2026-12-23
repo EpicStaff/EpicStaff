@@ -28,7 +28,6 @@ from tables.models.audit_filter_preset_models import (
     AuditPresetDomain,
 )
 from tables.models.flow_filter_preset_models import FlowFilterPreset
-from tables.models.tool_filter_preset_models import ToolFilterPreset
 
 # The model's code field is unbounded; this caps what every profile response carries.
 _PYTHON_TEMPLATE_MAX_LENGTH = 20_000
@@ -107,12 +106,6 @@ class ListsPreferencesSerializer(PreferenceSectionSerializer):
         required_permission=(ResourceType.FLOWS, Permission.READ),
         visible_to_user=_own_presets,
         help_text="The user's own flow filter preset the flow list opens with, per organization.",
-    )
-    tool_preset_id = OrgKeyedIdField(
-        ToolFilterPreset,
-        required_permission=(ResourceType.TOOLS, Permission.READ),
-        visible_to_user=_own_presets,
-        help_text="The user's own tool filter preset the tool list opens with, per organization.",
     )
     audit_sessions_preset_id = OrgKeyedIdField(
         AuditFilterPreset,

@@ -40,6 +40,7 @@ const NO_VERSION_INPUTS = {
     versionWarningReferences: new Map(),
     versionKeyValueTableNames: new Map(),
     executionTimeoutLimits: TIMEOUT_LIMITS,
+    canViewMembers: true,
 } as const;
 
 function loadLive(): FlowModel {
@@ -62,6 +63,7 @@ function diffVersion(
         versionWarningReferences: buildVersionWarningReferences(options.warnings ?? [], snapshotIdToCanvasId),
         versionKeyValueTableNames: buildVersionKeyValueTableNames(version.nodes, snapshotIdToCanvasId),
         executionTimeoutLimits: TIMEOUT_LIMITS,
+        canViewMembers: true,
     });
 }
 
@@ -291,6 +293,28 @@ describe('buildFlowDiff', () => {
         expect(entry.fields).toEqual([
             expect.objectContaining({ path: 'separate_session', status: 'changed', current: true, version: false }),
         ]);
+    });
+
+    // The version keeps member approvers as emails (user ids differ between organizations), the canvas as
+    // the `approvers` the graph GET shows.
+    it('compares Human approval members by email: the same members are no change', () => {
+        const entry = entryOf(diffVersion(snapshot), UUID.humanApproval);
+
+        expect(entry.fields).toEqual([]);
+        expect(entry.status).toBe('unchanged');
+    });
+
+    it('shows a Human approval node whose version lists other members as one change', () => {
+        const otherMembers = withSnapshotNode(snapshot, ID.humanApproval, {
+            approver_member_emails: ['ada@example.com', 'linus@example.com'],
+        });
+
+        const entry = entryOf(diffVersion(otherMembers), UUID.humanApproval);
+
+        expect(entry.status).toBe('changed');
+        expect(entry.fields).toHaveLength(1);
+        expect(JSON.stringify(entry.fields[0].version)).toContain('linus@example.com');
+        expect(JSON.stringify(entry.fields[0].current)).toContain('grace@example.com');
     });
 
     it('reads a version saved before the option as not a separate session', () => {
@@ -756,12 +780,12 @@ describe('buildFlowDiff', () => {
             added: 0,
             deleted: 0,
             changed: 0,
-            unchanged: 16,
+            unchanged: 17,
             edgesAdded: 0,
             edgesDeleted: 0,
         });
-        // 3 plain edges, 2 decision-table routes, 2 classification-table routes.
-        expect(diff.edges).toHaveLength(7);
+        // 3 plain edges, 2 decision-table routes, 2 classification-table routes, 1 Human approval route.
+        expect(diff.edges).toHaveLength(8);
         expect(diff.matchRate).toBe(1);
     });
 
@@ -1245,7 +1269,7 @@ describe('buildFlowDiff', () => {
         const diff = diffVersion(withoutUuids);
 
         expect(diff.matchRate).toBe(0);
-        expect(diff.summary).toMatchObject({ added: 15, deleted: 15 });
+        expect(diff.summary).toMatchObject({ added: 16, deleted: 16 });
         expect(diff.nodes.filter((entry) => entry.matchedBy !== null).map((entry) => entry.matchedBy)).toEqual([
             'start',
         ]);
@@ -1312,12 +1336,17 @@ describe('buildFlowDiff', () => {
                 },
             },
         }));
+        // A Human approval node's outcome ports are fixed (`<node id>_<outcome>`), so they are not regenerated.
+        const humanApprovalId = canvasIdOf(recoded, UUID.humanApproval);
         const liveFlow: FlowModel = {
             ...recoded,
             connections: recoded.connections.map((connection, index) => ({
                 ...connection,
                 id: `regenerated-${index}`,
-                sourcePortId: `${connection.sourceNodeId}_regenerated-port-${index}`,
+                sourcePortId:
+                    connection.sourceNodeId === humanApprovalId
+                        ? connection.sourcePortId
+                        : `${connection.sourceNodeId}_regenerated-port-${index}`,
             })),
         };
 

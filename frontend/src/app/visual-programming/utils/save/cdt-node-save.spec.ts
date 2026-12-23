@@ -375,6 +375,7 @@ describe('classification decision table save: Default LLM following the organiza
         const context = {
             nodeKey: (canvasId: string | null) => canvasId,
             executionTimeoutLimits: TEST_EXECUTION_TIMEOUT_LIMITS,
+            canViewMembers: true,
         };
         const version = mapClassificationDecisionTableNodeToModel({ ...DTO, ...ON_DEFAULT });
         const canvas = mapClassificationDecisionTableNodeToModel({ ...DTO, ...ON_CONFIG });

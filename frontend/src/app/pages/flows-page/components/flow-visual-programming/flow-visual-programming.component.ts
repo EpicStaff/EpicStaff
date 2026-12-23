@@ -24,6 +24,7 @@ import {
     AppSvgIconComponent,
     ConfirmationDialogService,
     dialogShellConfig,
+    largeDialogShellConfig,
     SpinnerComponent,
     UnsavedChangesDialogService,
 } from '@shared/components';
@@ -108,6 +109,7 @@ import {
     UsePermissionAction,
     UsePermissionRefusalService,
 } from '../../../../features/flows/services/use-permission-refusal.service';
+import { WaitingSessionsGuardService } from '../../../../features/flows/services/waiting-sessions-guard.service';
 import { FlowMessagesPanelComponent } from '../../../../pages/running-graph/components/flow-messages-panel/flow-messages-panel.component';
 import { RunSessionSSEService } from '../../../../pages/running-graph/services/graph-session-sse.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -305,6 +307,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     private readonly keymap = inject(KeymapService);
     private readonly nodeAuthorshipStore = inject(NodeAuthorshipStore);
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
+    private readonly waitingSessionsGuard = inject(WaitingSessionsGuardService);
     private readonly flowTestRunService = inject(FlowTestRunService);
     private readonly nodeSaveErrors = inject(NodeSaveErrorsStore);
     private readonly executionTimeoutLimits = inject(ExecutionTimeoutLimitsStorageService);
@@ -703,6 +706,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 takeUntilDestroyed(this.destroyRef),
                 map((graphDto) => normalizeFlowPorts(mapGraphDtoToFlowModel(graphDto))),
                 filter((subflowFlowModel) => !this.refuseUnpackOfTriggerNodes(subflowFlowModel)),
+                filter((subflowFlowModel) => !this.refuseUnpackOfHumanApprovalNodes(subflowFlowModel)),
                 filter((subflowFlowModel) => !this.refuseUnpackOfFileNodes(subflowFlowModel)),
                 // Step 3: Check how many other flows reference this subflow.
                 switchMap((subflowFlowModel) =>
@@ -803,6 +807,26 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             return false;
         }
         this.usePermissionRefusal.showRefusal('unpack');
+        return true;
+    }
+
+    /**
+     * Unpacking creates the subflow's nodes in this flow, and a new Human approval node brings in approvers, which
+     * needs Flows:Use and Members:Read, so for a user without either a subflow with Human approval nodes is refused as
+     * a whole. Returns true when it refused, after telling the user which permission is missing.
+     */
+    private refuseUnpackOfHumanApprovalNodes(subflowFlowModel: FlowModel): boolean {
+        if (
+            this.flowReadOnly.canChangeApprovers() ||
+            !subflowFlowModel.nodes.some((node) => node.type === NodeType.HUMAN_APPROVAL)
+        ) {
+            return false;
+        }
+        if (this.flowReadOnly.approversMissingPermission() === 'members-read') {
+            this.usePermissionRefusal.showApproversMemberViewRefusal('unpack');
+        } else {
+            this.usePermissionRefusal.showApproversRefusal('unpack');
+        }
         return true;
     }
 
@@ -1202,7 +1226,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.graphState()!.save_version
         );
 
-        return this.flowApiService.bulkSaveGraph(graphId, payload).pipe(
+        return this.sendBulkSave(graphId, payload).pipe(
             switchMap((graph) =>
                 this.flowApiService.getGraphsLight().pipe(
                     map((flows) => ({ graph, flows })),
@@ -1237,6 +1261,19 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 }
                 return EMPTY;
             })
+        );
+    }
+
+    /**
+     * Sends a bulk save. When sessions of the flow wait for approval the user is asked first, and the save goes again
+     * with `stop_waiting_sessions` on yes; on cancel nothing is saved and nothing is emitted.
+     */
+    private sendBulkSave(graphId: number, payload: Record<string, unknown>): Observable<GraphDto> {
+        return this.waitingSessionsGuard.send((stopWaitingSessions) =>
+            this.flowApiService.bulkSaveGraph(
+                graphId,
+                stopWaitingSessions ? { ...payload, stop_waiting_sessions: true } : payload
+            )
         );
     }
 
@@ -1399,7 +1436,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.graphState()!.save_version
         );
 
-        return this.flowApiService.bulkSaveGraph(graphId, payload).pipe(
+        return this.sendBulkSave(graphId, payload).pipe(
             tap((responseGraph) => {
                 if (!this.isCurrentGraph(graphId)) return;
                 this.setGraphState(responseGraph);
@@ -1688,10 +1725,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
     public handleViewSessions(): void {
         if (!this.graph) return;
-        this.dialog.open(FlowSessionsListComponent, {
-            data: { flow: this.graph },
-            panelClass: 'custom-dialog-panel',
-        });
+        this.dialog.open(FlowSessionsListComponent, largeDialogShellConfig({ data: { flow: this.graph } }));
     }
 
     public handleGetCurl(): void {
@@ -2329,8 +2363,13 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         const graphId = this.graph.id;
         return this.queueFullSave(() => {
             if (!this.isCurrentGraph(graphId)) return EMPTY;
-            return this.flowApiService
-                .restoreGraphVersion(version.id, backup, this.versionHistoryGraphSaveVersion())
+            const saveVersion = this.versionHistoryGraphSaveVersion();
+            return this.waitingSessionsGuard
+                .send((stopWaitingSessions) =>
+                    stopWaitingSessions
+                        ? this.flowApiService.restoreGraphVersion(version.id, backup, saveVersion, true)
+                        : this.flowApiService.restoreGraphVersion(version.id, backup, saveVersion)
+                )
                 .pipe(
                     switchMap((response) =>
                         this.isCurrentGraph(graphId) ? this.onVersionRestored(graphId, response) : EMPTY

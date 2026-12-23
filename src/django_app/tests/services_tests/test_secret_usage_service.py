@@ -9,11 +9,7 @@ tests below are what hold the two dedup rules together.
 
 import pytest
 
-from tables.models import (
-    McpTool,
-    PythonCode,
-    PythonCodeTool,
-)
+from tables.models import PythonCode
 from realtime.models import (
     ElevenLabsRealtimeConfig,
     OpenAIRealtimeConfig,
@@ -37,6 +33,7 @@ from tables.models.webhook_models import (
 )
 from tables.services.secrets import secret_service
 from tables.services.secrets.usage_service import secret_usage_service
+from tools.models import McpTool, PythonCodeTool
 
 DECLARING_CODE = 'def main(**kwargs):\n    return get_secret("USAGE_KEY")\n'
 

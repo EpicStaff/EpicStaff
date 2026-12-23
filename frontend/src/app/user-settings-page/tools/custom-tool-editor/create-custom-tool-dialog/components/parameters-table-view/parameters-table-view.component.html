@@ -1,7 +1,6 @@
 <div class="ptv">
     <app-variables-breadcrumb
         [crumbs]="crumbs()"
-        [navTourAnchor]="breadcrumbNavTourAnchor()"
         (crumbClick)="onCrumbClick($event)"
     />
 
@@ -15,13 +14,7 @@
                 [rowDropListId]="parameterRowDropListId(section.inputType)"
                 [rowDropListConnectedTo]="parameterRowDropConnectedTo()"
                 [rowSyncRevision]="parameterRowSyncRevision()"
-                [getCellTourAnchor]="section.inputType === 'user_input' ? firstUserInputRowTourAnchor : null"
-                [getCellDropdownTourAnchor]="
-                    section.inputType === 'user_input' ? firstUserInputRowDropdownTourAnchor : null
-                "
-                [getCellOptionTourAnchor]="
-                    section.inputType === 'user_input' ? firstUserInputRowOptionTourAnchor : null
-                "
+                [getCellTourAnchor]="section.inputType === 'agent_input' ? firstAgentValueRowTourAnchor : null"
                 (rowsChange)="onSectionRowsChange(section.inputType, $event)"
                 (navigateRow)="onNavigate($event)"
                 (crossListDrop)="onCrossListDrop($event)"
@@ -37,8 +30,6 @@
                 [rowDropListId]="null"
                 [rowDropListConnectedTo]="[]"
                 [rowSyncRevision]="parameterRowSyncRevision()"
-                [addButtonTourAnchorOverride]="drillAddButtonTourAnchor()"
-                [getCellTourAnchor]="firstChildUserInputRowTourAnchor"
                 (rowsChange)="onDrillRowsChange($event)"
                 (navigateRow)="onNavigate($event)"
             />
