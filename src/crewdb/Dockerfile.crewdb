@@ -2,7 +2,7 @@
 # (15) and the Debian release (bookworm: its glibc and ICU set the collation versions stored in
 # that directory) change only together with a planned data migration. The pgvector version may
 # move: custom-docker-entrypoint.sh runs ALTER EXTENSION vector UPDATE on every start.
-FROM docker.io/pgvector/pgvector:0.8.7-pg15-bookworm@sha256:e0b617fffc06dd37323ee99873c7a8683f19f1dce34633670262b0113ce32638
+FROM docker.io/pgvector/pgvector:1.0.0-pg15-bookworm@sha256:b596c2b56a08e90fba3d05ca83d3b9835894329821afa0f1592a273ab573afc0
 
 
 #for django healthcheck
