@@ -2,6 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NodeType } from '@shared/models';
+import { SkippedImportToastService } from '@shared/services';
 import { httpFailureReason } from '@shared/utils';
 
 import { PartialExportRequest } from '../../core/services/import-export.service';
@@ -31,6 +32,7 @@ export class FlowImportExportService {
     private readonly transferExport = inject(TransferExportService);
     private readonly flowCopyImportFacade = inject(FlowCopyImportFacadeService);
     private readonly toastService = inject(ToastService);
+    private readonly skippedImportToast = inject(SkippedImportToastService);
     private readonly destroyRef = inject(DestroyRef);
 
     // ── Export: selected as JSON ────────────────────────────────────
@@ -228,6 +230,7 @@ export class FlowImportExportService {
                 next: (response) => {
                     if (onImported(response.content)) {
                         this.toastService.success('Import successful', 3000, 'bottom-right');
+                        this.skippedImportToast.warnAboutSkipped(response);
                     } else {
                         this.toastService.warning(
                             'Import discarded: the editor was busy. Try again.',

@@ -1,5 +1,6 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { inject, Injectable } from '@angular/core';
+import { SkippedImportToastService } from '@shared/services';
 import {
     buildPreviewImportResult,
     exportEnvelopeFile,
@@ -7,7 +8,7 @@ import {
     ImportFileData,
     readExportEnvelope,
 } from '@shared/utils';
-import { catchError, EMPTY, from, Observable, of, switchMap } from 'rxjs';
+import { catchError, EMPTY, from, Observable, of, switchMap, tap } from 'rxjs';
 
 import {
     hasReviewableItems,
@@ -40,6 +41,7 @@ export class ImportWithReviewService {
     private readonly dialog = inject(Dialog);
     private readonly toastService = inject(ToastService);
     private readonly configService = inject(ConfigService);
+    private readonly skippedImportToast = inject(SkippedImportToastService);
 
     public pickAndImport(config: ImportWithReviewConfig): Observable<unknown> {
         return this.pickFile(config.accept ?? JSON_EXPORT_ACCEPT).pipe(
@@ -55,7 +57,8 @@ export class ImportWithReviewService {
             catchError((error: unknown) => {
                 this.toastService.error(describeTransferError(error, `Failed to read the ${config.entityLabel} file.`));
                 return EMPTY;
-            })
+            }),
+            tap((result) => this.skippedImportToast.warnAboutSkipped(result))
         );
     }
 

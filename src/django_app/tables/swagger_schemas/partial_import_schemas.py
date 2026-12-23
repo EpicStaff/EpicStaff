@@ -23,8 +23,10 @@ PARTIAL_IMPORT_SWAGGER = {
                 "to the flow (the client adds them and the flow save persists them). "
                 "`summary`: dependencies keyed by entity type. "
                 "`skipped`: the file's entries left out, each `{entity_type, entity_id, name, "
-                "reason}`; `reason` is `unsupported` (a CrewAI-era entity or node) or "
-                "`disabled` (its feature is switched off)."
+                "reason}`; `reason` is `unsupported` (a CrewAI-era entity or node), "
+                "`disabled` (its feature is switched off) or `provider_unavailable` (a model "
+                "whose provider this server does not have, or a config on such a model; the "
+                "entry also has `provider_name`)."
             )
         ),
         400: OpenApiResponse(

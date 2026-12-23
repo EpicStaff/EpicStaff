@@ -4,7 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ButtonComponent } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { ImportedEntityStoragesService } from '@shared/services';
+import { ImportedEntityStoragesService, SkippedImportToastService } from '@shared/services';
 import {
     buildPreviewImportResult,
     enrichImportResult,
@@ -71,6 +71,7 @@ export class CollectionsImportComponent {
     private readonly collectionsStorageService = inject(CollectionsStorageService);
     private readonly transferJobs = inject(TransferJobsService);
     private readonly importedEntityStorages = inject(ImportedEntityStoragesService);
+    private readonly skippedImportToast = inject(SkippedImportToastService);
     private readonly configService = inject(ConfigService);
 
     importCollections(): void {
@@ -183,6 +184,7 @@ export class CollectionsImportComponent {
                 data: { importResult: enrichImportResult(result, fileData) },
             });
             this.importedEntityStorages.invalidateImported(result);
+            this.skippedImportToast.warnAboutSkipped(result);
         } else {
             this.toastService.warning(IMPORT_WITHOUT_SUMMARY_MESSAGE);
         }

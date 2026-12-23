@@ -82,3 +82,5 @@ class ImportSkipReason(StrEnum):
     DISABLED = "disabled"
     # No release reads this type any more (`constants.UNSUPPORTED_ENTITY_TYPES`).
     UNSUPPORTED = "unsupported"
+    # This server has no `Provider` row for the model, or for the model of the config.
+    PROVIDER_UNAVAILABLE = "provider_unavailable"

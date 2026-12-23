@@ -81,8 +81,10 @@ class ViewSetImportExportService:
         Returns:
             The import summary (see `IDMapper.get_detailed_summary`) plus `skipped`: one
             `{"entity_type", "entity_id", "name", "reason"}` per entry of the file left
-            out as unsupported or switched off (see `leave_out_skipped_entities`), empty
-            when none. `skipped` is not an entity type.
+            out as unsupported or switched off (see `leave_out_skipped_entities`), or, with
+            a `provider_name`, because this server lacks the model's provider (see
+            `leave_out_models_of_missing_providers`); empty when none. `skipped` is not an
+            entity type.
 
         Raises:
             UseImportJobError: The `.zip` is an export of this entity carrying
@@ -119,8 +121,8 @@ class ViewSetImportExportService:
 
         Used by the import job, which owns the file and deletes it afterwards. Besides
         the summary's per-type keys, `skipped` lists the file's entries left out as
-        unsupported or because their feature is switched off (see
-        `leave_out_skipped_entities`), empty when none.
+        unsupported, switched off or on a missing provider (see `import_entity`), empty
+        when none.
         `actor` is who the import's user-action records name (see `ImportService.import_data`).
 
         Raises:

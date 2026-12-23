@@ -128,6 +128,33 @@ const SMALL_SCHEMAS: ModelSchemas = {
     defaults: { temperature: 0.7, max_tokens: 4096, reasoning_effort: 'medium' },
 };
 
+/** The large model with a setting its control shows in percent. */
+const PERCENT_SCHEMAS: ModelSchemas = {
+    ...LARGE_SCHEMAS,
+    parameters: {
+        ...LARGE_SCHEMAS.parameters,
+        properties: {
+            ...LARGE_SCHEMAS.parameters.properties,
+            top_p: {
+                type: 'number',
+                title: 'Top P',
+                default: 0.9,
+                minimum: 0.01,
+                maximum: 0.9,
+                'x-scale': 100,
+                'x-widget': 'percent',
+            },
+        },
+    },
+};
+
+/** What the catalog answers for a model of a provider it does not know: no setting and no connection field. */
+const UNKNOWN_MODEL_SCHEMAS: ModelSchemas = {
+    parameters: { type: 'object', additionalProperties: false, properties: {} },
+    connection: NO_CONNECTION,
+    defaults: {},
+};
+
 /** The large model behind a proxy: a base URL and a secret, both optional. */
 const PROXY_SCHEMAS: ModelSchemas = {
     ...LARGE_SCHEMAS,
@@ -225,9 +252,13 @@ function answer(rendered: Rendered, url: string, body: object, params: Record<st
 }
 
 /** Opens the catalog with the large model's config, as the edit button does. */
-function renderEdit(config: GetLlmConfigRequest = STORED_CONFIG, schemas: ModelSchemas = LARGE_SCHEMAS): Rendered {
+function renderEdit(
+    config: GetLlmConfigRequest = STORED_CONFIG,
+    schemas: ModelSchemas = LARGE_SCHEMAS,
+    providers: CatalogProvider[] = [OPENAI]
+): Rendered {
     const rendered = render({ kind: 'llm', configId: config.id });
-    answer(rendered, '/api/ai-models/providers/', [OPENAI]);
+    answer(rendered, '/api/ai-models/providers/', providers);
     answer(rendered, '/api/llm-configs/3/', config);
     answer(rendered, '/api/ai-models/models/', [LARGE_MODEL, SMALL_MODEL], { provider: 'openai' });
     answer(rendered, '/api/ai-models/schemas/', schemas, { model: 'gpt-large' });
@@ -308,7 +339,7 @@ function issues(
 /** Warning-change messages, matching the old `.dialog__change-list` tests. */
 function changeList(fixture: ComponentFixture<ModelConfigDialogComponent>): string[] {
     return issues(fixture)
-        .filter((item) => item.title === 'Fitted to the model' || item.title === 'Changed for the new model')
+        .filter((item) => item.title === 'Will change when you save' || item.title === 'Changed for the new model')
         .map((item) => `${item.label}: ${item.message}`);
 }
 
@@ -318,6 +349,15 @@ function openIssuesPanel(fixture: ComponentFixture<ModelConfigDialogComponent>):
     const toggle = element(fixture).querySelector<HTMLButtonElement>('app-button[aria-expanded] button');
     toggle?.click();
     fixture.detectChanges();
+}
+
+function issuesPanel(fixture: ComponentFixture<ModelConfigDialogComponent>): HTMLElement | null {
+    return element(fixture).querySelector('.issues-panel');
+}
+
+/** The message of the issues panel's "Configuration needs review" card. */
+function reviewMessage(fixture: ComponentFixture<ModelConfigDialogComponent>): string | undefined {
+    return issues(fixture).find((item) => item.title === 'Configuration needs review')?.message;
 }
 
 function buttonLabelled(fixture: ComponentFixture<ModelConfigDialogComponent>, label: string): HTMLButtonElement {
@@ -363,7 +403,7 @@ describe('ModelConfigDialogComponent', () => {
 
         expect(changeList(rendered.fixture)).toEqual([
             'Max tokens: 10000 → 8192',
-            'Seed: removed, the new model does not support it',
+            'Seed: removed (was 42), the new model does not support it',
             'Reasoning effort: added, set to Medium',
         ]);
         const body = save(rendered, '/api/llm-configs/3/', 'PUT');
@@ -405,44 +445,130 @@ describe('ModelConfigDialogComponent', () => {
         );
         expect(body).not.toHaveProperty('model');
         for (const field of FLAT_FIELDS) expect(body).not.toHaveProperty(field);
+        expect(issuesPanel(rendered.fixture)).toBeNull();
         expect(changeList(rendered.fixture)).toEqual([]);
     });
 
     describe('a stored config opened for editing', () => {
         it('is fitted to its own model, lists what that changed, and saves without the unsupported setting', () => {
-            const schemas: ModelSchemas = {
-                ...LARGE_SCHEMAS,
-                parameters: {
-                    ...LARGE_SCHEMAS.parameters,
-                    properties: {
-                        ...LARGE_SCHEMAS.parameters.properties,
-                        top_p: {
-                            type: 'number',
-                            title: 'Top P',
-                            default: 0.9,
-                            minimum: 0.01,
-                            maximum: 0.9,
-                            'x-scale': 100,
-                            'x-widget': 'percent',
-                        },
-                    },
-                },
-            };
             const rendered = renderEdit(
                 {
                     ...STORED_CONFIG,
-                    parameters: { temperature: 0.2, max_tokens: 20000, top_p: 1, frequency_penalty: 0.5 },
+                    parameters: {
+                        temperature: 0.2,
+                        max_tokens: 20000,
+                        top_p: 1,
+                        frequency_penalty: 0.5,
+                        presence_penalty: null,
+                    },
                 },
-                schemas
+                PERCENT_SCHEMAS
             );
 
+            // Marked by no review, so the panel waits for a click.
+            expect(issuesPanel(rendered.fixture)).toBeNull();
             expect(changeList(rendered.fixture)).toEqual([
                 'Max tokens: 20000 → 16384',
                 'Top P: 100% → 90%',
-                'frequency_penalty: removed, the model does not support it',
+                'frequency_penalty: 0.5 is not supported by this model and will be removed when you save',
+                // Stored as "not set": there is no old value to name.
+                'presence_penalty: not supported by this model and will be removed when you save',
             ]);
             const body = save(rendered, '/api/llm-configs/3/', 'PUT');
             expect(body['parameters']).toEqual({ temperature: 0.2, max_tokens: 16384, top_p: 0.9 });
+        });
+
+        it('opens with the issues panel open when it needs review, until the user closes it', () => {
+            const rendered = renderEdit({
+                ...STORED_CONFIG,
+                needs_review: true,
+                review_reasons: ['Deprecated model.'],
+            });
+
+            expect(issuesPanel(rendered.fixture)).not.toBeNull();
+            // Nothing changes on save, so the server's reasons stand alone.
+            expect(reviewMessage(rendered.fixture)).toBe('Deprecated model.');
+
+            element(rendered.fixture).querySelector<HTMLButtonElement>('button[aria-label="Close issues"]')!.click();
+            rendered.fixture.detectChanges();
+            choose(rendered.fixture, '.dialog__model', 'gpt-small');
+            answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
+
+            expect(issuesPanel(rendered.fixture)).toBeNull();
+        });
+
+        it('says how to keep the settings a save would remove, until another model is chosen', () => {
+            const reason = 'top_k: Not supported for this provider and model.';
+            const rendered = renderEdit({
+                ...STORED_CONFIG,
+                parameters: { temperature: 0.2, top_k: 40 },
+                needs_review: true,
+                review_reasons: [reason],
+            });
+
+            expect(reviewMessage(rendered.fixture)).toBe(
+                `${reason} Choose another model to keep the settings listed below, or save to apply the changes.`
+            );
+
+            choose(rendered.fixture, '.dialog__model', 'gpt-small');
+            answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
+
+            // The reasons are about the stored model, so they go with it and come back with it.
+            expect(reviewMessage(rendered.fixture)).toBeUndefined();
+            expect(changeList(rendered.fixture)).toContain(
+                'top_k: removed (was 40), the new model does not support it'
+            );
+
+            choose(rendered.fixture, '.dialog__model', 'gpt-large');
+            answerSchemasIfAsked(rendered, 'gpt-large', LARGE_SCHEMAS);
+
+            expect(reviewMessage(rendered.fixture)).toBe(reason);
+        });
+
+        it('asks to check the changes when a save would only adjust settings', () => {
+            const rendered = renderEdit({
+                ...STORED_CONFIG,
+                parameters: { ...STORED_CONFIG.parameters, temperature: 5 },
+                needs_review: true,
+                review_reasons: ['temperature: 5 is greater than the maximum of 2'],
+            });
+
+            expect(changeList(rendered.fixture)).toEqual(['Temperature: 5 → 2']);
+            expect(reviewMessage(rendered.fixture)).toBe(
+                'temperature: 5 is greater than the maximum of 2. Check the changes listed below, then save to apply them.'
+            );
+        });
+
+        it('closes the issues panel when the newly chosen model leaves nothing to list', () => {
+            const rendered = renderEdit({
+                ...STORED_CONFIG,
+                needs_review: true,
+                review_reasons: ['Deprecated model.'],
+            });
+
+            choose(rendered.fixture, '.dialog__model', 'gpt-small');
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'gpt-small' });
+
+            expect(issuesPanel(rendered.fixture)).toBeNull();
+        });
+
+        it('lists nothing about the stored model once another provider is chosen', () => {
+            const rendered = renderEdit(
+                {
+                    ...STORED_CONFIG,
+                    parameters: { temperature: 0.2, top_k: 40 },
+                    needs_review: true,
+                    review_reasons: ['Deprecated model.'],
+                },
+                LARGE_SCHEMAS,
+                [OPENAI, OTHER]
+            );
+            expect(changeList(rendered.fixture)).not.toEqual([]);
+
+            choose(rendered.fixture, '.dialog__provider', 'Other');
+
+            expect(changeList(rendered.fixture)).toEqual([]);
+            expect(reviewMessage(rendered.fixture)).toBeUndefined();
         });
 
         it('resends a stored connection field the model does not list, unchanged and without showing it', () => {
@@ -503,7 +629,7 @@ describe('ModelConfigDialogComponent', () => {
     });
 
     describe('a model switch', () => {
-        it('lists only the last switch after switching away and back, and saves the own model by its id', () => {
+        it('lists only the last switch after switching away and back, and saves the own model by its id with the value it lost', () => {
             const rendered = renderEdit();
 
             choose(rendered.fixture, '.dialog__model', 'gpt-small');
@@ -511,12 +637,70 @@ describe('ModelConfigDialogComponent', () => {
             choose(rendered.fixture, '.dialog__model', 'gpt-large');
             answerSchemasIfAsked(rendered, 'gpt-large', LARGE_SCHEMAS);
 
-            expect(changeList(rendered.fixture)).toEqual([
-                'Reasoning effort: removed, the new model does not support it',
-            ]);
+            const changes = changeList(rendered.fixture);
+            expect(changes).toContain('Reasoning effort: removed (was Medium), the new model does not support it');
+            expect(changes).not.toContain('Max tokens: 10000 → 8192');
+            expect(changes).not.toContain('Seed: removed (was 42), the new model does not support it');
             const body = save(rendered, '/api/llm-configs/3/', 'PUT');
-            expect(body['parameters']).toEqual({ temperature: 0.2, max_tokens: 8192 });
+            expect(body['parameters']).toEqual({ temperature: 0.2, max_tokens: 8192, seed: 42 });
             expect(body['model']).toBe(11);
+        });
+
+        it('gives the values an unknown model dropped on opening to a model that takes them', () => {
+            const rendered = renderEdit(
+                {
+                    ...STORED_CONFIG,
+                    parameters: { temperature: 0.2, max_tokens: 20000, seed: 42, made_up_setting: 1 },
+                },
+                UNKNOWN_MODEL_SCHEMAS
+            );
+            expect(changeList(rendered.fixture)).toEqual([
+                'temperature: 0.2 is not supported by this model and will be removed when you save',
+                'max_tokens: 20000 is not supported by this model and will be removed when you save',
+                'seed: 42 is not supported by this model and will be removed when you save',
+                'made_up_setting: 1 is not supported by this model and will be removed when you save',
+            ]);
+
+            choose(rendered.fixture, '.dialog__model', 'gpt-small');
+            answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
+
+            const changes = changeList(rendered.fixture);
+            // No schema seen so far describes them, so they go by their raw names.
+            expect(changes).toContain('seed: removed (was 42), the new model does not support it');
+            expect(changes).toContain('made_up_setting: removed (was 1), the new model does not support it');
+            const body = save(rendered, '/api/llm-configs/3/', 'PUT');
+            expect(body['parameters']).toEqual({ temperature: 0.2, max_tokens: 8192, reasoning_effort: 'medium' });
+        });
+
+        it("gives a value an earlier switch dropped to another provider's model that takes it", () => {
+            const rendered = render({ kind: 'llm', configId: STORED_CONFIG.id });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, OTHER]);
+            answer(rendered, '/api/llm-configs/3/', STORED_CONFIG);
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL, SMALL_MODEL], { provider: 'openai' });
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'gpt-large' });
+            choose(rendered.fixture, '.dialog__model', 'gpt-small');
+            answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
+
+            choose(rendered.fixture, '.dialog__provider', 'Other');
+            answer(rendered, '/api/ai-models/models/', [{ ...LARGE_MODEL, name: 'other-large' }], {
+                provider: 'other',
+            });
+            choose(rendered.fixture, '.dialog__model', 'other-large');
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'other-large' });
+
+            const body = save(rendered, '/api/llm-configs/3/', 'PUT');
+            expect(body['parameters']).toEqual({ temperature: 0.2, max_tokens: 8192, seed: 42 });
+        });
+
+        it('lists a removed percent setting with its old value in percent', () => {
+            const rendered = renderEdit({ ...STORED_CONFIG, parameters: { top_p: 0.8 } }, PERCENT_SCHEMAS);
+
+            choose(rendered.fixture, '.dialog__model', 'gpt-small');
+            answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
+
+            expect(changeList(rendered.fixture)).toContain(
+                'Top P: removed (was 80%), the new model does not support it'
+            );
         });
 
         it("drops a model's settings still on their way when the provider changes", () => {
@@ -1000,6 +1184,24 @@ describe('ModelConfigDialogComponent', () => {
             );
         });
 
+        it('drops the review of its stored model once another model is chosen', () => {
+            const rendered = render({ kind: 'embedding', configId: 5 }, [PROD_KEY]);
+            answer(rendered, '/api/ai-models/providers/', [OPENAI], { kind: 'embedding' });
+            answer(rendered, '/api/embedding-configs/5/', {
+                ...STORED_EMBEDDING,
+                needs_review: true,
+                review_reasons: ['Deprecated model.'],
+            });
+            answer(rendered, '/api/ai-models/models/', [{ ...LARGE_MODEL, name: 'embed-small' }]);
+            answer(rendered, '/api/ai-models/schemas/', EMBEDDING_SCHEMAS, { model: 'embed-large' });
+            expect(reviewMessage(rendered.fixture)).toBe('Deprecated model.');
+
+            choose(rendered.fixture, '.dialog__model', 'embed-small');
+            answer(rendered, '/api/ai-models/schemas/', EMBEDDING_SCHEMAS, { model: 'embed-small' });
+
+            expect(reviewMessage(rendered.fixture)).toBeUndefined();
+        });
+
         it('stays open with its edits and says why when the server refuses it while its collections index', () => {
             const reason =
                 'These collections are indexing with this embedding model now: docs, wiki. ' +
@@ -1368,6 +1570,19 @@ describe('ModelConfigDialogComponent', () => {
             ).not.toContain('prod-key');
         });
 
+        it('keeps its review after a switch, as the reason may be about its key', () => {
+            const rendered = renderStored({
+                ...STORED,
+                api_key_secret_id: null,
+                needs_review: true,
+                review_reasons: ['No provider key is selected.'],
+            });
+
+            chooseModel(rendered, CLOUDFLARE, 'cloudflare/clef', REQUIRED_BASE_URL);
+
+            expect(reviewMessage(rendered.fixture)).toBe('No provider key is selected.');
+        });
+
         it('opens without the provider an import could not keep, and saves once everything missing is picked', () => {
             const imported = {
                 ...STORED,
@@ -1379,6 +1594,7 @@ describe('ModelConfigDialogComponent', () => {
             };
             const rendered = renderStored(imported);
 
+            expect(issuesPanel(rendered.fixture)).not.toBeNull();
             expect(reviewText(rendered)).toContain('No provider is selected.');
             expectSaveBlocked(rendered);
 

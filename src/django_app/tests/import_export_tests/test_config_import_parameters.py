@@ -1,15 +1,20 @@
 """An imported LLM or embedding config is fitted to the model catalog, not refused by it.
 
-Settings the model does not take and connection fields the provider does not declare are
-dropped, values are kept as they are (a config that no longer fits shows "needs review"),
-and required connection fields are not demanded, since older export files cannot hold
-them. Secrets are as strict as on any write: a marker sits only in a secret field and
+Settings a model of the catalog does not take and connection fields the provider does not
+declare are dropped, values are kept as they are (a config that no longer fits shows "needs
+review"), and required connection fields are not demanded, since older export files cannot
+hold them. For a model the catalog does not know every setting is kept, and the unsupported
+ones block a run until a user edits the config. Secrets are as strict as on any write: a marker sits only in a secret field and
 names a secret of the importing organization. Re-importing a file reuses the config whose
 fitted `parameters` and `connection` are equal to the file's.
 """
 
 import pytest
-from ai_models.models import EmbeddingConfig, LLMConfig, LLMModel, Provider
+from ai_models.domain.specs import ModelKind
+from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
+from ai_models.services.config_review import config_review_reasons
+from ai_models.services.config_validation import ConfigValidationService
+from ai_models.services.model_access import ModelAccessService
 from tables.exceptions import ConfigValidationError
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
@@ -200,6 +205,88 @@ def test_re_import_reuses_the_config_only_when_fitted_values_are_equal(
 
     assert (second.pk == first.pk) is reused
     assert LLMConfig.objects.filter(org=acme).count() == (1 if reused else 2)
+
+
+def _unknown_model(kind, provider_name, org):
+    """A custom model the catalog does not know."""
+    provider = Provider.objects.get_or_create(name=provider_name)[0]
+    fields = {"name": "house-model", "is_custom": True, "org": org}
+    if kind == ModelKind.LLM:
+        return LLMModel.objects.create(llm_provider=provider, **fields)
+    return EmbeddingModel.objects.create(embedding_provider=provider, **fields)
+
+
+def _import_config(kind, entry: dict, model, org, user):
+    config_type, model_type = {
+        ModelKind.LLM: (EntityType.LLM_CONFIG, EntityType.LLM_MODEL),
+        ModelKind.EMBEDDING: (EntityType.EMBEDDING_CONFIG, EntityType.EMBEDDING_MODEL),
+    }[kind]
+    id_mapper = IDMapper()
+    id_mapper.map(model_type, model.id, model.id, was_created=False)
+    return entity_registry.get_strategy(config_type).import_entity(
+        dict(entry), id_mapper, is_main=False, org_id=org.id, user=user
+    )
+
+
+def _setting_names(problems: list[str]) -> set[str]:
+    return {problem.split(":")[0] for problem in problems}
+
+
+@pytest.mark.parametrize(
+    "kind, supported",
+    [(ModelKind.LLM, {"temperature": 0.3}), (ModelKind.EMBEDDING, {"dimensions": 256})],
+    ids=["llm", "embedding"],
+)
+@pytest.mark.parametrize(
+    "provider_name, connection, takes_supported",
+    [
+        ("openai", {"base_url": GATEWAY}, True),
+        # Such a provider takes no setting and declares no connection field.
+        ("provider-outside-the-catalog", {}, False),
+    ],
+    ids=["known-provider", "unknown-provider"],
+)
+def test_every_setting_of_an_unknown_model_is_kept_and_the_unsupported_ones_block_a_run(
+    acme, admin_acme, kind, supported, provider_name, connection, takes_supported
+):
+    model = _unknown_model(kind, provider_name, acme)
+    parameters = {**supported, "made_up_setting": 1}
+    entry = _entry(
+        model, parameters=parameters, connection={"base_url": GATEWAY, "region": "eu-west-1"}
+    )
+
+    config = _import_config(kind, entry, model, acme, admin_acme)
+
+    config.refresh_from_db()
+    assert config.connection == connection
+    assert config.parameters == parameters
+    unsupported = {"made_up_setting"} if takes_supported else set(parameters)
+    blocking = ConfigValidationService().parameter_problems(
+        kind, provider_name, model.name, config.parameters
+    )
+    assert _setting_names(blocking) == unsupported
+    reasons = config_review_reasons(kind, config, ModelAccessService())
+    assert unsupported <= _setting_names(reasons)
+
+
+@pytest.mark.parametrize("second_value, reused", [(1, True), (2, False)], ids=["same", "changed"])
+def test_re_import_of_an_unknown_model_s_config_compares_its_unsupported_settings(
+    acme, admin_acme, second_value, reused
+):
+    model = _unknown_model(ModelKind.LLM, "provider-outside-the-catalog", acme)
+    # The connection is dropped on import, so it must not stop the reuse.
+    first, second = (
+        _import_config(
+            ModelKind.LLM,
+            _entry(model, parameters={"made_up_setting": value}, connection={"base_url": GATEWAY}),
+            model,
+            acme,
+            admin_acme,
+        )
+        for value in (1, second_value)
+    )
+
+    assert (second.pk == first.pk) is reused
 
 
 def test_a_stale_config_is_reused_by_its_own_export(gpt_4o, acme, admin_acme):

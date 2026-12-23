@@ -18,6 +18,7 @@ from tables.import_export.id_mapper import IDMapper
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
 from tables.import_export.preparation import (
     convert_to_current_version,
+    leave_out_models_of_missing_providers,
     leave_out_skipped_entities,
     prepare_import_data,
 )
@@ -39,7 +40,8 @@ class PartialImportResult:
 
     `id_mapper` maps the file's dependency ids to the rows used in the active org; its
     `skipped` lists the file's unsupported entries (legacy nodes among them) and
-    switched-off ones, which are not in `content`.
+    switched-off ones, which are not in `content`, and the models whose provider this
+    server lacks with the configs on them.
     `content` holds the file's nodes and the edges between them in the shape of
     `GET /graphs/{id}/` (every `GraphSerializer` node list plus `edge_list`). None of
     it exists in the database: the client adds it to the canvas, and the flow save
@@ -106,12 +108,13 @@ class PartialImportService:
         # their surface lists, and the default model choices may set their own config.
         export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
         export_data, skipped = leave_out_skipped_entities(export_data, self.registry)
+        export_data, skipped_models = leave_out_models_of_missing_providers(export_data)
         nodes_data = self._collect_nodes(export_data)
         if not nodes_data:
             raise ValidationError({"detail": "No nodes found in the import file."})
 
         id_mapper = IDMapper()
-        id_mapper.skipped = skipped
+        id_mapper.skipped = [*skipped, *skipped_models]
         # A trigger node among the imported nodes is live once saved, so the import
         # needs flows:USE; refused here, before the transaction opens, so nothing is
         # written. Only the collected node entries are imported, so only they count.

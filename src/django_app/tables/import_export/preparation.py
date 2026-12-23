@@ -5,6 +5,7 @@ from collections import Counter
 from copy import deepcopy
 
 from agents.models import SurfacePlace, ToolMode
+from ai_models.models import Provider
 from loguru import logger
 from rest_framework.exceptions import ValidationError
 from src.shared.models import InvalidInputTypeError
@@ -39,6 +40,11 @@ from tables.import_export.utils import (
 )
 from tables.import_export.version_conversions.base import VersionConverter
 from tables.import_export.version_conversions.exceptions import UnsupportedImportVersionError
+
+_CONFIG_TYPE_BY_MODEL_TYPE = {
+    EntityType.LLM_MODEL: EntityType.LLM_CONFIG,
+    EntityType.EMBEDDING_MODEL: EntityType.EMBEDDING_CONFIG,
+}
 
 
 def convert_to_current_version(export_data: dict) -> dict:
@@ -126,6 +132,62 @@ def leave_out_skipped_entities(
             entries, skipped_nodes = _without_unsupported_nodes(entries)
             skipped.extend(skipped_nodes)
         kept[entity_type] = entries
+    return kept, skipped
+
+
+def leave_out_models_of_missing_providers(export_data: dict) -> tuple[dict, list[dict]]:
+    """Split off the LLM and embedding models whose provider has no row here, and their configs.
+
+    Run by both import services on the prepared bundle, before anything is written. Not
+    part of `leave_out_skipped_entities`: the import review lists the file's configs by
+    position, which removing entries would shift. What refers to a left-out config is
+    imported without one. The input is not modified. Costs one query, none when the file
+    has no models.
+
+    Returns:
+        The bundle without those entries, and one skipped entry per entry left out, as
+        `leave_out_skipped_entities` returns them plus `provider_name`; a config's is its
+        model's, None when the file names none.
+    """
+    if not any(export_data.get(model_type) for model_type in _CONFIG_TYPE_BY_MODEL_TYPE):
+        return export_data, []
+    # All names, not only the file's: its text may be one the database refuses (a NUL).
+    available_names = set(Provider.objects.values_list("name", flat=True))
+    kept = dict(export_data)
+    skipped = []
+
+    def leave_out(entity_type: EntityType, entry: dict, provider_name: str | None) -> None:
+        [skipped_entry] = _skipped_entries(
+            entity_type, [entry], ImportSkipReason.PROVIDER_UNAVAILABLE
+        )
+        skipped.append({**skipped_entry, "provider_name": provider_name})
+
+    for model_type, config_type in _CONFIG_TYPE_BY_MODEL_TYPE.items():
+        kept_models = []
+        provider_name_by_model_id = {}
+        for model in export_data.get(model_type, []):
+            provider_name = model.get("provider_name")
+            if isinstance(provider_name, str) and provider_name in available_names:
+                kept_models.append(model)
+                continue
+            provider_name = None if provider_name is None else str(provider_name)
+            provider_name_by_model_id[model.get("id")] = provider_name
+            leave_out(model_type, model, provider_name)
+        # A file that repeats a model id still imports the configs of the model kept.
+        for model in kept_models:
+            provider_name_by_model_id.pop(model.get("id"), None)
+        if model_type in export_data:
+            kept[model_type] = kept_models
+
+        if config_type in export_data:
+            kept[config_type] = []
+            for config in export_data[config_type]:
+                # Hashable: the shape check refuses an object or a list as `id` or `model`.
+                model_id = config.get("model")
+                if model_id in provider_name_by_model_id:
+                    leave_out(config_type, config, provider_name_by_model_id[model_id])
+                else:
+                    kept[config_type].append(config)
     return kept, skipped
 
 

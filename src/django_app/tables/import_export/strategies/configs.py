@@ -179,8 +179,10 @@ class BaseCatalogConfigStrategy(BaseConfigStrategy):
 
     The file's values are fitted to the config's model before they are stored: settings
     the model does not take and connection fields its provider does not declare are
-    dropped, and values are kept as they are. So a file from an older catalog, or an older
-    export version, imports, and a second import of it reuses the config.
+    dropped, and values are kept as they are. A model the catalog does not know keeps every
+    setting, and its config shows "needs review" for the unsupported ones. So a file from
+    an older catalog, or an older export version, imports, and a second import of it reuses
+    the config.
     """
 
     model_kind: ModelKind

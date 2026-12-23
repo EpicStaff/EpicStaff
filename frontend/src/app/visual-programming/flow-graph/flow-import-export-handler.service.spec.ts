@@ -3,14 +3,14 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { NodeType } from '@shared/models';
-import { throwError } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 
 import { FlowCopyImportFacadeService } from '../../features/flows/services/flow-copy-import-facade.service';
 import { ConfigService } from '../../services/config';
 import { ToastService } from '../../services/notifications';
 import { NodeModel } from '../core/models/node.model';
 import { FlowService } from '../services/flow.service';
-import { FlowImportExportService } from './flow-import-export-handler.service';
+import { FlowImportExportService, ImportedContentHandler } from './flow-import-export-handler.service';
 import { FlowSelectionManagerService } from './flow-selection-manager.service';
 
 const FLOW_ID = 7;
@@ -115,55 +115,71 @@ describe('FlowImportExportService', () => {
 });
 
 describe('FlowImportExportService — importing', () => {
-    it('states why the import failed', () => {
-        const toastError = vi.fn();
+    afterEach(() => vi.restoreAllMocks());
+
+    /** Imports a node file the server answers with `answer`; returns the toasts shown. */
+    function importNodes(answer: Observable<unknown>, onImported: ImportedContentHandler) {
+        const toast = { success: vi.fn(), warning: vi.fn(), error: vi.fn() };
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 FlowImportExportService,
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } },
-                { provide: ToastService, useValue: { error: toastError } },
+                { provide: ToastService, useValue: toast },
                 { provide: FlowSelectionManagerService, useValue: { selectedNodeIds: signal<string[]>([]) } },
-                {
-                    provide: FlowCopyImportFacadeService,
-                    useValue: {
-                        partialImport: () =>
-                            throwError(
-                                () =>
-                                    new HttpErrorResponse({
-                                        status: 400,
-                                        error: {
-                                            type: 'client_error',
-                                            errors: [
-                                                {
-                                                    code: 'invalid',
-                                                    detail: 'The file is not a node export.',
-                                                    attr: null,
-                                                    context: null,
-                                                },
-                                            ],
-                                        },
-                                    })
-                            ),
-                    },
-                },
+                { provide: FlowCopyImportFacadeService, useValue: { partialImport: () => answer } },
             ],
         });
         const fileInput = document.createElement('input');
         vi.spyOn(document, 'createElement').mockReturnValue(fileInput);
         vi.spyOn(fileInput, 'click').mockImplementation(() => undefined);
-        const onImported = vi.fn();
 
         TestBed.inject(FlowImportExportService).onImportNodes(FLOW_ID, onImported);
         // The user picks a file in the dialog the click opened.
         Object.defineProperty(fileInput, 'files', { value: [new File(['{}'], 'nodes.json')] });
         fileInput.dispatchEvent(new Event('change'));
+        return toast;
+    }
 
-        expect(toastError.mock.calls.map(([message]) => message)).toEqual([
+    it('states why the import failed', () => {
+        const refusal = new HttpErrorResponse({
+            status: 400,
+            error: {
+                type: 'client_error',
+                errors: [{ code: 'invalid', detail: 'The file is not a node export.', attr: null, context: null }],
+            },
+        });
+        const onImported = vi.fn();
+
+        const toast = importNodes(
+            throwError(() => refusal),
+            onImported
+        );
+
+        expect(toast.error.mock.calls.map(([message]) => message)).toEqual([
             "Couldn't import the nodes. The file is not a node export.",
         ]);
         expect(onImported).not.toHaveBeenCalled();
-        vi.restoreAllMocks();
+    });
+
+    it('warns once about what the import left out, next to its success message', () => {
+        const leftOut = {
+            entity_type: 'LLMConfig',
+            entity_id: 4,
+            name: 'My Claude',
+            reason: 'provider_unavailable',
+            provider_name: 'xyz',
+        };
+
+        const toast = importNodes(of({ content: {}, summary: {}, skipped: [leftOut] }), () => true);
+
+        expect(toast.success).toHaveBeenCalledOnce();
+        expect(toast.warning).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining('"My Claude"'),
+            15000,
+            'bottom-right',
+            { fullText: true }
+        );
     });
 });

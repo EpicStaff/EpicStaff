@@ -25,7 +25,7 @@ from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
 from tables.import_export.services.import_service import ImportService
 from tables.import_export.strategies import source_collection as strategy_module
-from ai_models.models import EmbeddingConfig, LLMConfig
+from ai_models.models import EmbeddingConfig, LLMConfig, Provider
 from tables.models.knowledge_models import (
     GraphRag,
     GraphRagDocument,
@@ -197,6 +197,24 @@ def test_naive_collection_arrives_in_the_other_org_with_its_chunks_and_vectors(
     # The import summary has to cope with the RAG sub-mappings.
     assert set(id_mapper.get_detailed_summary(entity_registry)) >= {EntityType.SOURCE_COLLECTION}
     assert "NaiveRag" not in id_mapper.get_detailed_summary(entity_registry)
+
+
+@pytest.mark.django_db
+def test_naive_collection_is_restored_without_an_embedder_whose_provider_is_missing(
+    collection, embedding_config, target_org, archive_of
+):
+    _naive_collection(collection, embedding_config)
+    path = archive_of(collection)
+    # The file names "openai", which no provider row of this server is called any more.
+    Provider.objects.filter(name="openai").update(name="renamed-provider")
+
+    id_mapper = _import(path, target_org)
+
+    imported = _imported(id_mapper, collection)
+    naive_rag = NaiveRag.objects.get(base_rag_type__source_collection=imported)
+    assert naive_rag.embedder_id is None
+    assert imported.documents.count() == 2
+    assert not EmbeddingConfig.objects.filter(org=target_org).exists()
 
 
 @pytest.mark.django_db

@@ -48,7 +48,8 @@ class ConfigValidationService:
     `validate` is strict, for writes. `review_reasons` and `drop_unsupported` are lenient,
     for stored configs a catalog update made stale: those show "needs review", and a run
     refuses one only for its settings (`parameter_problems`). An import is fitted like a
-    stale config (`drop_unsupported`, `drop_undeclared_connection_fields`) and is strict
+    stale config (`drop_unsupported`, `drop_undeclared_connection_fields`), except that every
+    setting of a model the catalog does not know is kept for a user to review, and is strict
     only on what no config may store (`validate_import`). `allowed_parameters` fits
     values a create path chose itself (quickstart) to the model.
     """
@@ -123,9 +124,9 @@ class ConfigValidationService:
 
         Both parts must be objects, and each connection field present follows the rules of
         `validate`, secret markers included. Required connection fields are not asked for,
-        since export files older than these fields cannot hold them, and setting values are
-        not checked: an import keeps them as they are, and a config they no longer fit
-        shows "needs review". Run it after `drop_unsupported` and
+        since export files older than these fields cannot hold them, and settings are not
+        checked: an import keeps what `drop_unsupported` leaves as it is, and a config it
+        does not fit shows "needs review". Run it after `drop_unsupported` and
         `drop_undeclared_connection_fields`, or an undeclared field is refused.
 
         Raises:
@@ -171,7 +172,8 @@ class ConfigValidationService:
 
         Args:
             custom_model: The config's model is an organization's own model. One the
-                catalog does not know was never in it, so it did not leave it.
+                catalog does not know was never in it, so it did not leave it; it needs
+                review only when the catalog does not know its provider either.
         """
         model_reason = self.model_reason(kind, provider, model_name, custom_model=custom_model)
         reasons = [model_reason] if model_reason else []
@@ -192,7 +194,11 @@ class ConfigValidationService:
         """
         model = self._repository.model(kind, provider, model_name)
         if model is None:
-            return None if custom_model else "Model left the catalog."
+            if not custom_model:
+                return "Model left the catalog."
+            if self._repository.provider(provider) is None:
+                return "The provider of this custom model is not in the catalog."
+            return None
         # Same rule as CatalogRepository.models: deprecated once past the date.
         if model.deprecation_date is not None and model.deprecation_date < datetime.now(UTC).date():
             return "Deprecated model."
@@ -259,7 +265,13 @@ class ConfigValidationService:
     def drop_unsupported(
         self, kind: ModelKind, provider: str, model_name: str, parameters: dict
     ) -> dict:
-        """Return `parameters` without the settings the model does not take; values are kept as they are."""
+        """Return `parameters` without the settings the model does not take; values are kept as they are.
+
+        A model the catalog does not know keeps every setting: which ones it takes is
+        unknown, so a user decides (`parameter_problems` names the unsupported ones).
+        """
+        if self._repository.model(kind, provider, model_name) is None:
+            return parameters
         names = self._repository.parameter_names(kind, provider, model_name)
         return {name: value for name, value in parameters.items() if name in names}
 

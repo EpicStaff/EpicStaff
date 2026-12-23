@@ -8,6 +8,7 @@ import {
     InspectResult,
     ReviewItem,
 } from '../../../../core/models/review-item.model';
+import { ToastService } from '../../../../services/notifications';
 import { storedZip } from '../../../../shared/utils/read-export-envelope.testing';
 import { ImportWithReviewConfig, ImportWithReviewService } from './import-with-review.service';
 
@@ -40,10 +41,17 @@ class ReviewDialogThatImports {
 describe('ImportWithReviewService', () => {
     let service: ImportWithReviewService;
     let reviewDialog: ReviewDialogThatImports;
+    let warning: ReturnType<typeof vi.fn>;
 
     beforeEach(() => {
         reviewDialog = new ReviewDialogThatImports();
-        TestBed.configureTestingModule({ providers: [{ provide: Dialog, useValue: reviewDialog }] });
+        warning = vi.fn();
+        TestBed.configureTestingModule({
+            providers: [
+                { provide: Dialog, useValue: reviewDialog },
+                { provide: ToastService, useValue: { warning, error: vi.fn(), success: vi.fn() } },
+            ],
+        });
         service = TestBed.inject(ImportWithReviewService);
     });
 
@@ -73,5 +81,74 @@ describe('ImportWithReviewService', () => {
 
         expect(reviewDialog.opened).toBe(1);
         expect(reviewed).toEqual(['import job']);
+    });
+
+    describe('the entries the server left out', () => {
+        const entry = (fields: object): object => ({
+            entity_type: 'LLMConfig',
+            entity_id: 1,
+            name: 'My Claude',
+            reason: 'provider_unavailable',
+            provider_name: 'xyz',
+            ...fields,
+        });
+
+        function importLeavingOut(skipped: object[] | undefined, reviewItems: ReviewItem[] = []): Promise<unknown[]> {
+            return importedBy(jsonExport(), {
+                ...config({ archive: false, reviewItems }),
+                importFile: () => of({ skipped }),
+            });
+        }
+
+        it.each([
+            {
+                rule: 'names every entry with its type, name and provider',
+                skipped: [entry({}), entry({ entity_type: 'LLMModel', name: 'claude-x' })],
+                text: 'LLM config "My Claude" (provider "xyz" is not available), LLM model "claude-x" (provider "xyz" is not available)',
+            },
+            {
+                rule: 'says so when the file names no provider',
+                skipped: [entry({ provider_name: null })],
+                text: 'LLM config "My Claude" (its provider is not available)',
+            },
+            {
+                rule: 'tells a switched-off feature from a type no longer supported',
+                skipped: [
+                    entry({ reason: 'disabled', provider_name: undefined }),
+                    entry({ reason: 'unsupported', provider_name: undefined }),
+                ],
+                text: 'LLM config "My Claude" (its feature is turned off on this server), LLM config "My Claude" (no longer supported)',
+            },
+            {
+                rule: 'shows only the type of an entry without a name',
+                skipped: [entry({ name: null })],
+                text: 'LLM config (provider "xyz" is not available)',
+            },
+            {
+                rule: 'lists five entries and counts the rest',
+                skipped: ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => entry({ name, provider_name: null })),
+                text:
+                    ['a', 'b', 'c', 'd', 'e']
+                        .map((name) => `LLM config "${name}" (its provider is not available)`)
+                        .join(', ') + ' and 2 more',
+            },
+        ])('are listed in one warning, which $rule', async ({ skipped, text }) => {
+            await importLeavingOut(skipped);
+
+            expect(warning.mock.calls).toEqual([[`Not imported: ${text}`, 15000, 'bottom-right', { fullText: true }]]);
+        });
+
+        it('are listed once after a reviewed import too', async () => {
+            await importLeavingOut([entry({})], [CODE_TO_REVIEW]);
+
+            expect(reviewDialog.opened).toBe(1);
+            expect(warning).toHaveBeenCalledOnce();
+        });
+
+        it.each([{ skipped: [] }, { skipped: undefined }])('show no warning for $skipped', async ({ skipped }) => {
+            await importLeavingOut(skipped);
+
+            expect(warning).not.toHaveBeenCalled();
+        });
     });
 });

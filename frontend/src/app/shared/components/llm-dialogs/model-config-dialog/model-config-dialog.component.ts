@@ -368,15 +368,15 @@ export class ModelConfigDialogComponent implements OnInit {
     protected readonly issues = computed<Issue[]>(() => {
         this.formTick();
         const items: Issue[] = [];
-        if (this.needsReview()) {
+        if (this.needsReview() && !this.isOtherModelChosen()) {
             items.push({
                 id: 'info:needs-review',
                 type: 'info',
                 title: 'Configuration needs review',
-                message: this.reviewReasons().join(' ') || 'Open the dialog and confirm the settings before saving.',
+                message: this.reviewMessage(),
             });
         }
-        const changeTitle = this.changesFromStored() ? 'Fitted to the model' : 'Changed for the new model';
+        const changeTitle = this.changesFromStored() ? 'Will change when you save' : 'Changed for the new model';
         for (const change of this.changes()) {
             const [label, detail] = splitChangeText(change.text);
             items.push({
@@ -400,6 +400,21 @@ export class ModelConfigDialogComponent implements OnInit {
         }
         items.push(...this.serverFieldErrorsAsIssues());
         return items;
+    });
+
+    /** Why the config needs review and, while its own model is chosen, what to do about the changes listed with it. */
+    private readonly reviewMessage = computed(() => {
+        const sentences = this.reviewReasons().map((reason) => (reason.endsWith('.') ? reason : `${reason}.`));
+        if (sentences.length === 0) sentences.push('Open the dialog and confirm the settings before saving.');
+        if (this.changesFromStored() && this.changes().length > 0) {
+            const supported = this.schemas()?.parameters.properties ?? {};
+            sentences.push(
+                this.changes().some((change) => !supported[change.name])
+                    ? 'Choose another model to keep the settings listed below, or save to apply the changes.'
+                    : 'Check the changes listed below, then save to apply them.'
+            );
+        }
+        return sentences.join(' ');
     });
 
     protected readonly optionLabels = OPTION_LABELS;
@@ -427,6 +442,8 @@ export class ModelConfigDialogComponent implements OnInit {
     private loadedProvider: string | null = null;
     /** The settings of the model before the current one, for the names of the ones a switch drops. */
     private previousProperties: Record<string, JsonSchemaProperty> = {};
+    /** Settings no model since took, by name: offered to every model chosen later, never saved. */
+    private droppedParameters: Record<string, unknown> = {};
     /** Stored connection fields the config's own model does not list: resent unchanged while that model stays. */
     private undeclaredConnection: Record<string, unknown> = {};
     /** The edited config's model is one the organization does not allow: it opens without it. */
@@ -521,6 +538,8 @@ export class ModelConfigDialogComponent implements OnInit {
         this.schemaQueries.next(null);
         this.isSchemaLoading.set(false);
         this.schemas.set(null);
+        // They describe the model that was left; the next one lists its own.
+        this.changes.set([]);
         this.connection.set({});
         this.catalogModels.set([]);
         this.hasNoListedModels.set(false);
@@ -691,6 +710,7 @@ export class ModelConfigDialogComponent implements OnInit {
                     }
                     this.connection.set(config.connection);
                     this.needsReview.set(config.needs_review);
+                    this.isIssuesPanelOpen.set(config.needs_review);
                     this.reviewReasons.set(config.review_reasons);
                     this.loadedProvider = provider;
                     this.isModelBlocked = !config.model_allowed;
@@ -788,9 +808,12 @@ export class ModelConfigDialogComponent implements OnInit {
     }
 
     private applySchemas(schemas: ModelSchemas, initial: boolean): void {
-        const model = initial ? 'the model' : 'the new model';
+        const current = { ...this.droppedParameters, ...this.parameters() };
+        this.droppedParameters = Object.fromEntries(
+            Object.entries(current).filter(([name]) => !schemas.parameters.properties[name])
+        );
         const fitted = this.hasModel()
-            ? fitParameters(this.parameters(), schemas.parameters, schemas.defaults, this.previousProperties, model)
+            ? fitParameters(current, schemas.parameters, schemas.defaults, this.previousProperties, initial)
             : { parameters: { ...schemas.defaults }, changes: [] };
         const connectionFields = schemas.connection.properties;
         const undeclared = initial
@@ -804,7 +827,7 @@ export class ModelConfigDialogComponent implements OnInit {
             ...fitted.changes,
             ...dropped.map((name) => ({
                 name: `connection.${name}`,
-                text: `${name}: connection field removed, ${model} does not use it`,
+                text: `${name}: connection field removed, the new model does not use it`,
             })),
         ]);
         this.changesFromStored.set(initial);
@@ -855,6 +878,16 @@ export class ModelConfigDialogComponent implements OnInit {
         if (this.providers().some((listed) => listed.name === provider)) return;
         this.form.controls.provider.setValue(null);
         this.onProviderChange();
+    }
+
+    /**
+     * The form no longer holds the stored LLM or embedding config's model, which every review reason of such a config
+     * is about. Never true for a decision model config: its reasons can be about the key, which a switch keeps.
+     */
+    private isOtherModelChosen(): boolean {
+        const { provider, model_name } = this.form.getRawValue();
+        if (!this.loaded || !provider) return false;
+        return provider !== this.loaded.provider || (!!model_name && model_name !== this.loaded.modelName);
     }
 
     /** A model was chosen before: its settings are what a switch keeps. */
@@ -1089,7 +1122,7 @@ function isSettingsError(item: ConfigFieldError): boolean {
 }
 
 /**
- * The settings fitted to a model (`model`: how the change list names it): a value it takes is kept (a number clamped
+ * The settings fitted to a model (`initial`: the config's own, when the dialog opens): a value it takes is kept (a number clamped
  * to its limits, a choice it does not offer back to its default), one it does not take is dropped, and one of its own
  * that is missing starts at its default.
  */
@@ -1098,15 +1131,19 @@ function fitParameters(
     schema: JsonSchema,
     defaults: Record<string, unknown>,
     previousProperties: Record<string, JsonSchemaProperty>,
-    model: string
+    initial: boolean
 ): { parameters: Record<string, unknown>; changes: ParameterChange[] } {
     const parameters: Record<string, unknown> = {};
     const changes: ParameterChange[] = [];
     for (const [name, value] of Object.entries(current)) {
         const property = schema.properties[name];
         if (!property) {
-            const label = previousProperties[name]?.title ?? name;
-            changes.push({ name, text: `${label}: removed, ${model} does not support it` });
+            const previous = previousProperties[name];
+            const oldValue = value == null ? null : formatValue(name, value, previous);
+            const detail = initial
+                ? `${oldValue === null ? '' : `${oldValue} is `}not supported by this model and will be removed when you save`
+                : `removed${oldValue === null ? '' : ` (was ${oldValue})`}, the new model does not support it`;
+            changes.push({ name, text: `${previous?.title ?? name}: ${detail}` });
             continue;
         }
         const fitted = fitValue(value, property, defaults[name]);
@@ -1140,12 +1177,12 @@ function fitValue(value: unknown, property: JsonSchemaProperty, defaultValue: un
     return value;
 }
 
-/** `value` as its control shows it: a percent setting in percent, a choice by its display name. */
-function formatValue(name: string, value: unknown, property: JsonSchemaProperty): string {
+/** `value` as its control shows it: a percent setting in percent, a choice by its display name; plain without a schema. */
+function formatValue(name: string, value: unknown, property: JsonSchemaProperty | undefined): string {
     if (value === null || value === undefined) return 'not set';
-    if (typeof value === 'number' && property['x-widget'] === 'percent') {
+    if (typeof value === 'number' && property?.['x-widget'] === 'percent') {
         return `${Number((value * (property['x-scale'] ?? 100)).toFixed(2))}%`;
     }
-    if (typeof value === 'string') return OPTION_LABELS[name]?.[value] ?? value;
+    if (typeof value === 'string') return (property && OPTION_LABELS[name]?.[value]) ?? value;
     return typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
