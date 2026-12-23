@@ -866,6 +866,8 @@ describe('FlowGraphComponent', () => {
                     (node): node is HumanApprovalNodeModel => node.type === NodeType.HUMAN_APPROVAL
                 )!;
                 mountCanvas(flowActions, [pythonNode('python-plain'), human]);
+                // Picking approvers also needs Members:Read; granted so Flows:Use alone decides here.
+                grantPermissions({ [ResourceCode.Flows]: flowActions, [ResourceCode.Memberships]: [ActionCode.Read] });
             });
 
             function humanNodeCount(): number {

@@ -31,7 +31,11 @@ describe('FlowGraphCoreMenuComponent', () => {
 
     beforeEach(() => {
         TestBed.configureTestingModule({ providers: [provideHttpClient()] });
-        grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE, [ResourceCode.Files]: [ActionCode.Read] });
+        grantPermissions({
+            [ResourceCode.Flows]: FLOW_ACTIONS_WITH_USE,
+            [ResourceCode.Files]: [ActionCode.Read],
+            [ResourceCode.Memberships]: [ActionCode.Read],
+        });
         fixture = TestBed.createComponent(FlowGraphCoreMenuComponent);
         fixture.detectChanges();
     });
@@ -71,7 +75,11 @@ describe('FlowGraphCoreMenuComponent', () => {
         ];
         expect(itemLabels()).toEqual(expect.arrayContaining(gated));
 
-        grantPermissions({ [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE, [ResourceCode.Files]: [ActionCode.Create] });
+        grantPermissions({
+            [ResourceCode.Flows]: FLOW_ACTIONS_WITHOUT_USE,
+            [ResourceCode.Files]: [ActionCode.Create],
+            [ResourceCode.Memberships]: [ActionCode.Read],
+        });
         fixture.detectChanges();
 
         expect(itemLabels().filter((label) => gated.includes(label ?? ''))).toEqual([]);

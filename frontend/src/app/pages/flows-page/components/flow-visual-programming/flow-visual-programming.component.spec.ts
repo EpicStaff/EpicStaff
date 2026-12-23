@@ -1418,7 +1418,7 @@ describe('FlowVisualProgrammingComponent', () => {
             component.onGraphSave(flowService.getFlowState());
 
             expect(toast['error']).toHaveBeenCalledOnce();
-            expect(toast['error'].mock.calls[0][0]).toBe(expected);
+            expect(toast['error'].mock.calls[0][0]).toEqual(expected);
             expect(component.hasUnsavedChanges()).toBe(true);
         });
 
