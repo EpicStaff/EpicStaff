@@ -21,7 +21,7 @@ from rbac.models.enums import Permission, ResourceType
 from rbac.scoping.entity_permission_mixins import _unowned_or_of_viewable_owner
 from tables.models import StorageFile
 from tables.models.graph_models import AgentNode, TaskNode
-from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
+from tables.services.machine_file_access.file_access_entries import FileAccessRow, entry_path
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     differs_at_or_inside,
@@ -198,7 +198,7 @@ def resolved_storage_items_shown_to(
         file = files_by_id.get(file_id)
         if file is None:
             continue
-        path = _entry_path(file.path, file.item_type)
+        path = entry_path(file.path, file.item_type)
         items.append(
             {
                 "storage_file": file_id if file_id in viewable_files_by_id else None,

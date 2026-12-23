@@ -85,7 +85,7 @@ from tables.models.webhook_models import (
     WebhookTrigger,
     WebhookTriggerAuth,
 )
-from tables.services.machine_file_access.compiler import (
+from tables.services.machine_file_access.file_access_entries import (
     CompiledFileAccess,
     register_storage_access,
 )

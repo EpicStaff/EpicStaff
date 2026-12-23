@@ -23,7 +23,7 @@ from tables.models import (
     PythonNode,
 )
 from tables.models.graph_models import StorageFile, WebhookTriggerNode
-from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
 from tables.services.secrets import secret_service
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

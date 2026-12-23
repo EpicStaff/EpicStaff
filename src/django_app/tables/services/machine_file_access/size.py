@@ -2,7 +2,7 @@ from django.conf import settings
 from storage_credentials.policies import build_temporary_policy
 from storage_credentials.resource_names import org_storage_prefix
 from tables.services.code_run_targets import CODE_RUN_TARGETS, storage_path_for_test_run
-from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
 
 # Ids longer than any organization or run will have: rows that fit with them fit every
 # real credential that holds only these rows.

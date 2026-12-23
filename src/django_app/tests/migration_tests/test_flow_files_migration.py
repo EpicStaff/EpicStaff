@@ -518,6 +518,8 @@ class Upgrade:
 @pytest.fixture(scope="module")
 def upgrade(django_db_setup, django_db_blocker):
     with django_db_blocker.unblock():
+        # Moving migrations and flushing must never reach a real database.
+        assert connection.settings_dict["NAME"].startswith("test_"), "not on the test database"
         graph_nodes = MigrationExecutor(connection).loader.graph.nodes
         missing = [node for node in FLOW_FILES_MIGRATIONS if node not in graph_nodes]
         assert not missing, f"the flow files migrations are missing: {missing}"

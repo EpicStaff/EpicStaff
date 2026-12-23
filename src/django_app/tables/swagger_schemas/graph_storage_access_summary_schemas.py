@@ -269,9 +269,13 @@ GRAPH_STORAGE_ACCESS_PREVIEW_SWAGGER = {
         "surfaces, every row and pick; a pick of a dropped row goes with it). Only files "
         "the caller may view, and only changes the surfaces the caller may see and the "
         "rows they may view make too. A node with no such change is left out.\n"
-        "- `has_hidden_changes`: true when some node's change lies on files the caller "
-        "does not have access to, or comes only through rows or surfaces they cannot see. "
-        "Nothing tells which or how many.\n\n"
+        "- `has_hidden_changes`: true when, for some node, the true change (on everything) "
+        "and the change as the caller sees it (the surfaces they may see and the rows they "
+        "may view) allow different actions on a file or folder the caller may view, each "
+        "read with what folders above it give; or when the true change allows an action on "
+        "a file or folder the caller does not have access to. A hidden row that only "
+        "repeats a change told on a folder above it sets nothing. Nothing tells which or "
+        "how many.\n\n"
         "Needs View on the flow; a flow the caller cannot view answers like a missing one."
     ),
     "request": inline_serializer(

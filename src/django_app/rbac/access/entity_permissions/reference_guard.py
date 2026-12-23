@@ -76,8 +76,7 @@ class EntityReferenceGuard:
         if denied:
             raise _CopyReferenceDeniedError(copied_kind_code=copied_kind_code, denied=denied)
 
-    # NOTE: private until its public name is approved; the tool list uses it.
-    def _ids_a_copy_may_not_reference(self, kind_code: str, entity_ids: Iterable[int]) -> set[int]:
+    def ids_a_copy_may_not_reference(self, kind_code: str, entity_ids: Iterable[int]) -> set[int]:
         """Return the ids among `entity_ids` that `_assert_may_copy` would refuse, in one query.
 
         For a list that tells ahead of any copy which of its items a copy is refused for;

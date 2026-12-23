@@ -13,8 +13,11 @@ from typing import Any
 
 from django.conf import settings
 from src.shared.models.storage_scope import StorageAction
-from tables.services.machine_file_access.compiler import CompiledFileAccess, _is_normalized_path
 from tables.services.machine_file_access.errors import MachineFileAccessTooLargeError
+from tables.services.machine_file_access.file_access_entries import (
+    CompiledFileAccess,
+    is_normalized_path,
+)
 
 from storage_credentials.exceptions import CredentialScopeValidationError
 from storage_credentials.resource_names import TRASH_DIRECTORY
@@ -131,13 +134,13 @@ def build_temporary_policy(
     that places them under `org_prefix`, and it refuses any path that does not resolve
     to a key under it, or that lies in the org's recycle bin. `own_folders` are the run's
     own folders and get every action. Each entry of `access` gets exactly its actions, and
-    nothing is added: READ maps to s3:GetObject; LIST to ListBucket on a folder only;
-    WRITE to s3:PutObject; DELETE to s3:DeleteObject. READ alone opens files by name and
-    lists nothing. A denied action becomes an explicit Deny on the entry's path, which
-    storage applies over any Allow, so it also wins over an entry of a folder above it;
-    LIST denied on a folder also denies listing it. The run's own folders are the
-    exception: no deny narrows them (see `_without_denies_on_own_folders`). User code
-    holds these credentials and can call S3 directly, so the policy is what enforces them.
+    nothing is added: READ maps to s3:GetObject, which opens a file by its key and lists
+    nothing; LIST to ListBucket, on a folder only; WRITE to s3:PutObject; DELETE to
+    s3:DeleteObject. A denied action becomes an explicit Deny of the same S3 actions on
+    the entry's path, which storage applies over any Allow, so it also wins over an entry
+    of a folder above it. The run's own folders are the exception: no deny narrows them
+    (see `_without_denies_on_own_folders`). User code holds these credentials and can call
+    S3 directly, so the policy is what enforces them.
 
     A single file gets no ListBucket entry, which keeps the policy small: its content is
     read by its key, without listing.
@@ -229,14 +232,14 @@ def _resource_in_org(org_prefix: str, path: str) -> str:
     """The resource of an org-relative `path`; refuses one that leaves the org or reaches its recycle bin.
 
     Fails closed: the path must be one normalization leaves as it is
-    (`_is_normalized_path`), because the ceiling judged the path as written and the
+    (`is_normalized_path`), because the ceiling judged the path as written and the
     resource must name exactly that; it must lie under `org_prefix`, so an empty path
     (the org root) is refused.
     """
     resource = _normalize_path(f"{org_prefix}/{path}")
     key = resource.removesuffix("/*")
     if (
-        not _is_normalized_path(path)
+        not is_normalized_path(path)
         or not key.startswith(f"{org_prefix}/")
         or key.removeprefix(f"{org_prefix}/").split("/", 1)[0] == TRASH_DIRECTORY
     ):
@@ -284,9 +287,12 @@ def _without_denies_on_own_folders(
             kept[resource] = actions
             continue
         for allowed, allowed_actions in list(allowed_on.items()):
-            # A folder above the deny loses the actions everywhere, also outside the deny:
-            # narrower than the lists say, never wider. Own folders sit right below the
-            # org root, which no entry can name, so above such a deny there is none.
+            # An Allow inside the deny loses the denied actions; one above it loses them
+            # everywhere it reaches, also outside the deny: narrower than the lists say,
+            # never wider. The own folders runs get lie one folder below the org root,
+            # which no entry can name, so no Allow lies above such a deny; that case stays
+            # handled because this policy is the enforcement boundary and takes any own
+            # folders and entries.
             if allowed not in own_resources and (
                 _covers(resource, allowed) or _covers(allowed, resource)
             ):

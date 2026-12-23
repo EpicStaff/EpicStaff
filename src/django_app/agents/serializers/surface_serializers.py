@@ -58,7 +58,7 @@ from tables.serializers.utils.reference_names import (
     _values_at,
 )
 from tables.services.machine_file_access.ceiling import _ceiling_for_request
-from tables.services.machine_file_access.compiler import _is_normalized_path
+from tables.services.machine_file_access.file_access_entries import is_normalized_path
 from tables.services.machine_file_access.rows import _validated_rows_of
 from tables.services.machine_file_access.surface_rows import _assert_surface_rows_may_be_set
 from tables.validators.finite_number_validator import validate_finite_number
@@ -353,7 +353,7 @@ class SurfaceStorageItemWriteSerializer(serializers.Serializer):
     def validate_storage_file(self, storage_file):
         # A path a credential would normalize to another one (indexed before keys were
         # checked) is never granted: refused like a file that does not exist.
-        if not _is_normalized_path(storage_file.path):
+        if not is_normalized_path(storage_file.path):
             raise serializers.ValidationError(
                 self.fields["storage_file"]
                 .error_messages["does_not_exist"]
@@ -673,6 +673,58 @@ class SurfaceCombineRequestSerializer(serializers.Serializer):
             raise serializers.ValidationError("Duplicate surface ids are not allowed.")
 
         return value
+
+
+_COMBINED_FLAG_HELP = (
+    "What all the surfaces give together on the file, hidden surfaces and rows included."
+)
+
+
+class CombinedSurfaceStorageItemSerializer(serializers.Serializer):
+    """One file a row of the shown surfaces names, with what the surfaces give on it together."""
+
+    storage_file = serializers.IntegerField(
+        allow_null=True, help_text="Null for a file the caller cannot view."
+    )
+    can_list = serializers.ChoiceField(choices=StorageAccess.choices, help_text=_COMBINED_FLAG_HELP)
+    can_view = serializers.ChoiceField(choices=StorageAccess.choices, help_text=_COMBINED_FLAG_HELP)
+    can_edit = serializers.ChoiceField(choices=StorageAccess.choices, help_text=_COMBINED_FLAG_HELP)
+    can_delete = serializers.ChoiceField(
+        choices=StorageAccess.choices, help_text=_COMBINED_FLAG_HELP
+    )
+    affected_by_hidden = serializers.BooleanField(
+        help_text=(
+            "True when surfaces or rows the caller cannot see change a value on the file "
+            "or, for a folder, on anything inside it. Nothing tells which or how many."
+        )
+    )
+
+
+class CombinedSurfacePythonToolSerializer(serializers.Serializer):
+    python_tool = serializers.IntegerField()
+    mode = serializers.ChoiceField(choices=ToolMode.choices)
+    name = serializers.CharField(allow_blank=True)
+    description = serializers.CharField(allow_blank=True)
+    settings = serializers.DictField()
+
+
+class CombinedSurfaceKnowledgeSerializer(serializers.Serializer):
+    collection = serializers.IntegerField()
+    naive_search_config = SurfaceNaiveSearchConfigReadSerializer(allow_null=True)
+    graph_basic_search_config = SurfaceGraphBasicSearchConfigReadSerializer(allow_null=True)
+    graph_local_search_config = SurfaceGraphLocalSearchConfigReadSerializer(allow_null=True)
+    graph_global_search_config = SurfaceGraphGlobalSearchConfigReadSerializer(allow_null=True)
+    graph_drift_search_config = SurfaceGraphDriftSearchConfigReadSerializer(allow_null=True)
+
+
+class CombinedSurfaceSerializer(serializers.Serializer):
+    """The surfaces combined as the caller is shown them; the shape of a combine response."""
+
+    instructions = serializers.CharField(allow_blank=True)
+    python_tools = CombinedSurfacePythonToolSerializer(many=True)
+    mcp_tools = SurfaceMcpToolWriteSerializer(many=True)
+    knowledge = CombinedSurfaceKnowledgeSerializer(many=True)
+    storage_items = CombinedSurfaceStorageItemSerializer(many=True)
 
 
 class SurfaceUsageAgentSerializer(serializers.Serializer):

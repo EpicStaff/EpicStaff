@@ -16,7 +16,7 @@ from tables.models import Graph, PythonCode, PythonNode
 from rbac.models import Organization
 from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
 from tables.services.converter_service import ConverterService
-from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
 from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 

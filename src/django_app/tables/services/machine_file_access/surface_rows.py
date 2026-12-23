@@ -12,12 +12,12 @@ from agents.models.agent_models import AgentDefaultSurface
 from agents.models.surface_models import StorageAccess, SurfaceStorageItem
 from django.db.models import Model
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
-from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.default_surfaces import (
     _assert_new_owner_may_get,
     _assert_old_owner_may_lose,
 )
 from tables.services.machine_file_access.errors import MachineFileAccessDeniedError
+from tables.services.machine_file_access.file_access_entries import FileAccessRow
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     intersect,

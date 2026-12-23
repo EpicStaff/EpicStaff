@@ -502,6 +502,9 @@ SWEPT: dict[str, _Case | tuple[_Case, ...]] = {
     "graphs-subflow-usage": _detail("flow"),
     "graphs-run-check": _detail("flow"),
     "graphs-storage-access-summary": _detail("flow"),
+    "graphs-storage-access-preview": _detail(
+        "flow", bodies={"post": {"storage_file_permissions": []}}
+    ),
     "graphs-light-detail": _detail("flow"),
     "graph-my-view-settings": _detail("flow", kwarg="graph_id", bodies={"put": {"settings": {}}}),
     **{

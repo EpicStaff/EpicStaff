@@ -357,7 +357,7 @@ class ToolListQueryService:
                 pk__in=ids_by_kind["mcp"], auth_secret__isnull=False
             ).values_list("pk", "auth_secret_id")
         ]
-        refused = EntityReferenceGuard(self.entity_permissions)._ids_a_copy_may_not_reference(
+        refused = EntityReferenceGuard(self.entity_permissions).ids_a_copy_may_not_reference(
             "secret", (secret_id for _, secret_id in secret_links)
         )
         return {row_key for row_key, secret_id in secret_links if secret_id in refused}

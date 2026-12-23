@@ -9,12 +9,13 @@ from rbac.access.entity_permissions.registry import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from src.shared.models.storage_scope import StorageAction
 from tables.models import Graph
-from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling, _covered
-from tables.services.machine_file_access.compiler import _entry_path
+from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
+from tables.services.machine_file_access.file_access_entries import entry_path
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     allowed_actions,
     allowed_at_or_inside,
+    covers,
     differs_at_or_inside,
     enforced,
     resolve_list,
@@ -129,7 +130,7 @@ class FlowFileAccessSummary:
         # rows the reader can view, as a path compared with a hidden one would locate it.
         for key, requests in requests_by_node.items():
             for file_id, (path, item_type, _) in viewable_rows.items():
-                row_path = _entry_path(path, item_type)
+                row_path = entry_path(path, item_type)
                 if any(
                     _overlap(request["reference_names"]["storage_file"], row_path)
                     for request in requests
@@ -145,7 +146,7 @@ class FlowFileAccessSummary:
                     "storage_file": shown.file_id,
                     "reference_names": {
                         "storage_file": (
-                            _entry_path(path, item_type)
+                            entry_path(path, item_type)
                             if file_id in viewable_rows
                             else shown.reference_name
                         )
@@ -274,7 +275,7 @@ def _asked(surfaces: ResolvedAccess) -> list[tuple[str, frozenset[StorageAction]
         (path, requested)
         for path, requested in sorted(requested_by_path.items())
         if not any(
-            broader != path and _covered(path, {broader}) and requested <= broader_requested
+            broader != path and covers(broader, path) and requested <= broader_requested
             for broader, broader_requested in requested_by_path.items()
         )
     ]
@@ -282,4 +283,4 @@ def _asked(surfaces: ResolvedAccess) -> list[tuple[str, frozenset[StorageAction]
 
 def _overlap(path: str, other: str) -> bool:
     """Whether one of two credential paths covers the other."""
-    return _covered(path, {other}) or _covered(other, {path})
+    return covers(other, path) or covers(path, other)

@@ -703,7 +703,7 @@ class SessionManagerService(metaclass=SingletonMeta):
             subflow_node: The Subflow node that uses this graph, named if the re-entry
                 guard below fires; None for the flow that was run. Run errors about this
                 graph name it as a subflow when this is set.
-            storage_access_by_key: Collects the compiled file access of every machine of
+            storage_access_by_key: Collects the file access entries of every machine of
                 the graph and its sub-flows, by `storage_access_key`.
             default_model_resolver: The session's resolver of the graph organization's
                 defaults. Agents and Classification Decision Tables that use the

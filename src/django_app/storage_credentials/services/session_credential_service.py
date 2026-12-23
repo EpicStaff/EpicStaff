@@ -39,8 +39,8 @@ from realtime.models import RealtimeAgentChat
 from src.shared.models.sessions import SessionData
 from src.shared.models.storage_scope import StorageAction, StorageCredentials
 from tables.models import PythonCodeResult, Session
-from tables.services.machine_file_access.compiler import CompiledFileAccess
 from tables.services.machine_file_access.errors import MachineFileAccessTooLargeError
+from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
 from tables.services.storage_service import get_storage_backend
 from tables.services.storage_service.reconciler import StorageReconciler
 
@@ -767,7 +767,7 @@ class SessionCredentialService:
 
 
 def _access_of(session_data: SessionData, key: str) -> CompiledFileAccess:
-    """The compiled file access the session carries for `key`; fails closed without one."""
+    """The file access entries the session carries for `key`; fails closed without one."""
     entries = session_data.storage_access_by_key.get(key)
     if entries is None:
         logger.error("Session {} carries no file access for key {}", session_data.id, key)

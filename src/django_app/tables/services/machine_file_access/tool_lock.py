@@ -20,13 +20,13 @@ from agents.models.surface_models import Surface, SurfacePythonTool, ToolMode
 from django.db.models import Model, Q, QuerySet
 from src.shared.models import variables_to_args_schema
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
-from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.default_surfaces import _reaching
 from tables.services.machine_file_access.errors import (
     MachineFileAccessDeniedError,
     NodeLockedError,
     _RunsWithFileAccessDeniedError,
 )
+from tables.services.machine_file_access.file_access_entries import FileAccessRow
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     resolve_list,

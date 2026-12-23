@@ -78,13 +78,13 @@ def test_denied_message_names_operation_path_and_missing_permission(
     message = str(exc_info.value)
     assert "delete" in message
     assert "docs/a.txt" in message
-    assert "deleting files needs the Files: Delete permission" in message
+    assert "needs Delete" in message
 
 
-def test_write_denied_message_names_create_and_update(monkeypatch, storage):
+def test_write_denied_message_names_edit(monkeypatch, storage):
     restrict_actions(monkeypatch, ["read"], own_paths=[])
 
-    with pytest.raises(StoragePermissionError, match="Files: Create and Files: Update"):
+    with pytest.raises(StoragePermissionError, match="needs Edit"):
         storage.write("docs/new.txt", "x")
 
 
@@ -189,7 +189,7 @@ def test_move_without_delete_on_source_is_refused_before_anything_is_copied(
         lambda **kwargs: copy_calls.append(kwargs) or real_copy(**kwargs),
     )
 
-    with pytest.raises(StoragePermissionError, match="Files: Delete"):
+    with pytest.raises(StoragePermissionError, match="needs Delete"):
         storage.move("docs/a.txt", "docs/moved.txt")
 
     assert copy_calls == []
@@ -210,7 +210,7 @@ def test_move_without_write_on_destination_is_refused_before_anything_is_copied(
         lambda **kwargs: copy_calls.append(kwargs) or real_copy(**kwargs),
     )
 
-    with pytest.raises(StoragePermissionError, match="Files: Create and Files: Update"):
+    with pytest.raises(StoragePermissionError, match="needs Edit"):
         storage.move("docs/a.txt", "docs/moved.txt")
 
     assert copy_calls == []
@@ -223,7 +223,7 @@ def test_move_from_a_shared_path_into_an_own_folder_still_needs_delete(
     seed(fake_client)
     restrict_actions(monkeypatch, ["read"], own_paths=["sessions/7/"])
 
-    with pytest.raises(StoragePermissionError, match="Files: Delete"):
+    with pytest.raises(StoragePermissionError, match="needs Delete"):
         storage.move("docs/a.txt", "sessions/7/a.txt")
 
     assert "sessions/7/a.txt" not in fake_client.objects

@@ -2,8 +2,8 @@
 
 The custom role "Files viewer" may view every file; "Files editor" may view, create,
 edit and delete them. A machine is a row of a flow's Flow files, a surface, or what a
-task or agent node gets in its flow: its surfaces capped by the flow's rows. Exercised
-over HTTP with the real services.
+task or agent node gets in its flow: its surfaces intersected with the flow's Flow files.
+Exercised over HTTP with the real services.
 """
 
 from types import SimpleNamespace

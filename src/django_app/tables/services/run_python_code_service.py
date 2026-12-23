@@ -23,7 +23,7 @@ from tables.clients import SandboxExecutionClient
 from tables.exceptions import CodeRunTargetNotFoundError
 from tables.models import PythonCode, PythonCodeResult
 from tables.services.code_run_targets import CODE_RUN_TARGETS, storage_path_for_test_run
-from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
 from tables.services.secrets import (
     UndeclaredSecretError,

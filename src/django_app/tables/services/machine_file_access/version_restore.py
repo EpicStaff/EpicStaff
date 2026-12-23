@@ -49,8 +49,9 @@ class VersionFileAccessRestore:
     With the flow bulk save's machinery, in its order, under the flow's save lock: first
     the Flow files (`FlowFileSave`): what they newly allow, by a tick or by a removed row
     that closed its item, needs the restorer's action, and a row whose file they cannot
-    view stays as it is now, whatever the version holds. Then each node the version brings back, against the node of the
-    flow with the same model and uuid (a restore keeps uuids), or none:
+    view stays as it is now, whatever the version holds. Then each node the version brings
+    back, against the node of the flow with the same model and uuid (a restore keeps
+    uuids), or none:
 
     - a pick it adds needs every action the node newly gets through it, at and under the
       row (`FlowFilePickSave`); a pick of a file the restorer cannot view stays as it is now;

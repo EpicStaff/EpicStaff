@@ -28,7 +28,7 @@ class CodeRunTarget:
         build_payload: Builds the slot's `PythonCodeData` with the converter method
             a real run uses. The second argument is the test run's writable
             storage folder, which takes the place of the real run's
-            `sessions/<id>/`; the third collects the slot's compiled file access
+            `sessions/<id>/`; the third collects the slot's file access entries
             under its `storage_access_key`, as a session payload carries it.
     """
 

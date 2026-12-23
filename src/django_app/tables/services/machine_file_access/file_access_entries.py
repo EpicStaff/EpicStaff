@@ -2,7 +2,7 @@
 
 Rows go into the resolver (`file_access_resolution`): a surface's storage items, or the
 rows of a flow's Flow files (`FileAccessRow`). The entries of one storage credential
-come out of it (`CompiledFileAccess`), each on a path as `_entry_path` writes it.
+come out of it (`CompiledFileAccess`), each on a path as `entry_path` writes it.
 """
 
 import hashlib
@@ -44,13 +44,16 @@ def register_storage_access(
     return access.key
 
 
-def _entry_path(path: str, item_type: str) -> str:
-    # A folder's path ends with "/": the storage policy reads a path without it as one file,
-    # so a deny on the folder would not reach its contents.
+def entry_path(path: str, item_type: str) -> str:
+    """The path of a file or folder as an entry names it: a folder's ends with "/".
+
+    The storage policy reads a path without the "/" as one file, so a deny on the folder
+    would not reach its contents.
+    """
     return path if item_type != _FOLDER or path.endswith("/") else f"{path}/"
 
 
-def _is_normalized_path(path: str) -> bool:
+def is_normalized_path(path: str) -> bool:
     """Whether a stored path names exactly the key a storage credential would grant for it.
 
     It must be written as normalization writes it: no `..`, `.` or empty segment (`//`, a

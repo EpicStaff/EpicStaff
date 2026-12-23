@@ -38,10 +38,10 @@ from typing import Literal
 from agents.models.surface_models import StorageAccess
 from rbac.access.entity_permissions.kinds import FILE_ACCESS_FLAGS
 from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
-from tables.services.machine_file_access.compiler import (
+from tables.services.machine_file_access.file_access_entries import (
     CompiledFileAccess,
     FileAccessRow,
-    _entry_path,
+    entry_path,
 )
 
 RowValue = Literal["allow", "deny", "unset"]
@@ -80,8 +80,8 @@ def resolve_list(
         at_paths: More `(path, item_type)` items to resolve besides the rows' own.
     """
     own_rows = {
-        _entry_path(path, item_type): ResolvedItem(
-            path=_entry_path(path, item_type),
+        entry_path(path, item_type): ResolvedItem(
+            path=entry_path(path, item_type),
             item_type=item_type,
             values=dict(zip(_ACTIONS, flag_values, strict=True)),
             own_row=True,
@@ -89,7 +89,7 @@ def resolve_list(
         for path, item_type, *flag_values in rows
     }
     item_types = {path: item.item_type for path, item in own_rows.items()}
-    item_types.update((_entry_path(path, item_type), item_type) for path, item_type in at_paths)
+    item_types.update((entry_path(path, item_type), item_type) for path, item_type in at_paths)
     return {path: _at(own_rows, path, item_type) for path, item_type in item_types.items()}
 
 
@@ -140,7 +140,7 @@ def narrow_to_picks(
     return {
         path: _view_only(item) if view_only else item
         for path, item in flow.items()
-        if any(_covers(picked, path) for picked in picked_paths)
+        if any(covers(picked, path) for picked in picked_paths)
     }
 
 
@@ -198,7 +198,7 @@ def allowed_at(access: ResolvedAccess, path: str) -> frozenset[StorageAction]:
 def allowed_at_or_inside(access: ResolvedAccess, path: str) -> frozenset[StorageAction]:
     """The actions `access` allows on `path` or, for a folder, on anything inside it."""
     return allowed_at(access, path).union(
-        *(allowed_actions(item) for other, item in access.items() if _covers(path, other))
+        *(allowed_actions(item) for other, item in access.items() if covers(path, other))
     )
 
 
@@ -222,7 +222,7 @@ def differs_at_or_inside(
     actions = list(actions)
     paths = {
         path,
-        *(other for access in (first, second) for other in access if _covers(path, other)),
+        *(other for access in (first, second) for other in access if covers(path, other)),
     }
 
     def shown_at(access: ResolvedAccess, other: str) -> list:
@@ -307,7 +307,7 @@ def _without_covered_files(entries: list[StorageAccessEntry]) -> tuple[StorageAc
     return tuple(entry for entry in entries if entry.path.endswith("/") or not covered(entry))
 
 
-def _covers(path: str, other: str) -> bool:
+def covers(path: str, other: str) -> bool:
     """Whether `path` is `other`, or a folder `other` lies in."""
     return other == path or (path.endswith("/") and other.startswith(path))
 

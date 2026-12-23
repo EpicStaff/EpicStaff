@@ -4,19 +4,26 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 
-from django.db.models import F
 from rbac.access.entity_permissions.resolver import _PrimaryKeys
 from rest_framework.fields import Field
 from rest_framework.relations import PrimaryKeyRelatedField
 from tables.models import Graph, GraphStorageFilePermission, StorageFile
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
-from tables.services.machine_file_access.compiler import FileAccessRow, _is_normalized_path
+from tables.services.machine_file_access.file_access_entries import (
+    FileAccessRow,
+    is_normalized_path,
+)
+from tables.services.machine_file_access.file_access_resolution import resolve_list
 from tables.services.machine_file_access.flow_files import (
     FLOW_FILE_ACTIONS,
     FLOW_FILE_ROW_COLUMNS,
+    NODE_FILE_ACCESS_SLOTS,
+    FlowFilesOfRun,
     flow_file_access_row,
     flow_file_permissions,
+    live_flow_file_rows,
 )
+from tables.services.machine_file_access.rows import _assert_fits
 
 # The problems of one entry of the list: its position, and the messages by field.
 FlowFileProblems = tuple[int, dict[str, list[str]]]
@@ -151,6 +158,8 @@ class FlowFileSave:
             widened=frozenset(file_id for file_id in kept if after[file_id] & ~before[file_id]),
             narrowed=frozenset(file_id for file_id in kept if before[file_id] & ~after[file_id]),
         )
+        if changes:
+            self._assert_picks_fit(rows_before, rows_after, removed=changes.removed)
         rows = GraphStorageFilePermission.objects.filter(graph=self._graph)
         if changes.removed:
             # Deleted for good, and the nodes' picks of the rows with them.
@@ -171,6 +180,40 @@ class FlowFileSave:
             for file_id in sorted(changes.added)
         )
         return changes
+
+    def _assert_picks_fit(
+        self,
+        rows_before: list[FileAccessRow],
+        rows_after: list[FileAccessRow],
+        *,
+        removed: frozenset[int],
+    ) -> None:
+        """Refuse a save after which a node's picks give it more entries than one credential holds.
+
+        A row under a picked folder that closes an item becomes a Deny entry of every slot
+        picking the folder. Only a slot whose picked result the save changes is measured,
+        as a pick save measures only a slot it adds to. One query for the flow's rows and
+        one per slot.
+
+        Args:
+            removed: The files whose rows the save removes; the picks of them go too.
+
+        Raises:
+            MachineFileAccessTooLargeError: A slot's picked result does not fit.
+        """
+        flow_files = FlowFilesOfRun(self._graph.pk)
+        flow_before = resolve_list(rows_before)
+        flow_after = resolve_list(rows_after)
+        for model, slots in NODE_FILE_ACCESS_SLOTS.items():
+            for slot in slots:
+                for file_ids in flow_files.picked_file_ids_by_node(model, slot).values():
+                    picked = {file_id: self._stored[file_id].access_row[:2] for file_id in file_ids}
+                    picked_after = slot.picked_access(
+                        flow_after,
+                        [item for file_id, item in picked.items() if file_id not in removed],
+                    )
+                    if picked_after != slot.picked_access(flow_before, picked.values()):
+                        _assert_fits(picked_after)
 
     def access_rows(
         self, rows_data: Sequence[Mapping]
@@ -223,17 +266,14 @@ class FlowFileSave:
     def _stored(self) -> dict[int, _StoredRow]:
         """The flow's rows, by storage file id.
 
-        Rows of files the saver cannot view included: the ceiling judges every row. A row
-        naming another organization's file, or a file in the recycle bin, gives the flow
-        nothing and is left out, as the flow's run leaves it out (`FlowFilesOfRun`); the
-        save never writes it.
+        Rows of files the saver cannot view included: the ceiling judges every row. Only
+        the rows that give the flow anything (`live_flow_file_rows`), as the flow's run
+        reads them; the save never writes another.
         """
         return {
             file_id: _StoredRow(row_id, permissions, flow_file_access_row(*columns))
-            for file_id, row_id, permissions, *columns in GraphStorageFilePermission.objects.filter(
-                graph=self._graph,
-                storage_file__org_id=F("graph__org_id"),
-                storage_file__active=True,
+            for file_id, row_id, permissions, *columns in live_flow_file_rows(
+                self._graph.pk
             ).values_list("storage_file_id", "pk", "permissions", *FLOW_FILE_ROW_COLUMNS)
         }
 
@@ -266,7 +306,7 @@ class FlowFileSave:
         return {
             file_id
             for file_id, (path, _) in viewable.items()
-            if file_id in self._stored or _is_normalized_path(path)
+            if file_id in self._stored or is_normalized_path(path)
         }
 
     def _viewable(self, file_ids: Iterable[int | None]) -> dict[int, tuple[str, str]]:

@@ -1,8 +1,8 @@
 """The node lock: a node is read-only for a person who does not hold all its file access.
 
 The access a node has now is judged as stored before the save: the rows a code node picked,
-or what an agent node gets in its flow (its surfaces capped by the Flow files). On a
-locked node the save takes only a move (`metadata`), a connection (edges, and the routing
+or what an agent node gets in its flow (its surfaces intersected with the flow's Flow files).
+On a locked node the save takes only a move (`metadata`), a connection (edges, and the routing
 fields of a decision table) or deleting it; everything else, a rename included, is refused.
 The saver here, "Files viewer", may view every file but edit none.
 """

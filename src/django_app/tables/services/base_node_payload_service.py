@@ -30,9 +30,9 @@ from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.services.converter_service import ConverterService, secret_names_prefetch
-from tables.services.machine_file_access.compiler import (
+from tables.services.machine_file_access.file_access_entries import (
     CompiledFileAccess,
-    _entry_path,
+    entry_path,
     register_storage_access,
 )
 from tables.services.machine_file_access.file_access_resolution import (
@@ -250,7 +250,7 @@ class BaseNodePayloadService:
                 entry names one of them.
         """
         files_by_path = {
-            _entry_path(storage_file.path, storage_file.item_type): storage_file
+            entry_path(storage_file.path, storage_file.item_type): storage_file
             for storage_file in storage_files
         }
         return [

@@ -35,7 +35,7 @@ from storage_credentials.resource_names import org_storage_prefix
 from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
-from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
 from tables.services.machine_file_access.file_access_resolution import (
     resolve_surfaces,
     to_entries,

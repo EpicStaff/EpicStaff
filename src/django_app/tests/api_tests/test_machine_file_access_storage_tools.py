@@ -1,11 +1,11 @@
 """Allowing a storage tool on a machine needs every file action that machine has (spec 8.2).
 
 Every python tool runs with the file rows of every machine it is allowed in, so allowing
-it anew counts as handing its code all of them, as a code change does. On an agent or task node those rows are what the node gets in its flow: its surfaces
-capped by the flow's Flow files. The task node "HR assistant" reads "hr/" through its own
-surface. The custom role "Flow builder" edits flows, surfaces and tools; its own rule
-hides "hr/". "HR keeper" is the same role without that rule. Exercised over HTTP with
-the real services.
+it anew counts as handing its code all of them, as a code change does. On an agent or task
+node those rows are what the node gets in its flow: its surfaces intersected with the flow's
+Flow files. The task node "HR assistant" reads "hr/" through its own surface. The custom
+role "Flow builder" edits flows, surfaces and tools; its own rule hides "hr/". "HR keeper"
+is the same role without that rule. Exercised over HTTP with the real services.
 """
 
 import pytest

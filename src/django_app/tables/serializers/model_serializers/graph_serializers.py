@@ -54,7 +54,7 @@ from tables.serializers.model_serializers.node_serializers.trigger_serializers i
 from tables.serializers.model_serializers.tag_serializers import GraphTagSerializer
 from tables.serializers.utils.reference_names import ReferenceNamesSerializerMixin
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
-from tables.services.machine_file_access.compiler import _entry_path
+from tables.services.machine_file_access.file_access_entries import entry_path
 from tables.services.machine_file_access.flow_files import flow_file_actions
 from tables.validators.note_metadata import validate_note_metadata
 
@@ -278,7 +278,7 @@ class GraphStorageFilePermissionSerializer(
     def to_representation(self, row: GraphStorageFilePermission):
         data = super().to_representation(row)
         if data.get("storage_file") is not None and "reference_names" in data:
-            data["reference_names"]["storage_file"] = _entry_path(
+            data["reference_names"]["storage_file"] = entry_path(
                 row.storage_file.path, row.storage_file.item_type
             )
         return data

@@ -67,13 +67,21 @@ _NO_STORAGE_ACCESS_MESSAGE = (
 # Operations whose path is created or overwritten, so an executable name is refused.
 _WRITE_TARGET_OPERATIONS = frozenset({"write", "write_bytes", "copy_dst", "move_dst"})
 
+# What a run may do to files comes from the ticks of its file access (an agent's surfaces,
+# a flow's Flow files), not from anyone's role permissions.
+_TICKED_WHERE = "ticked on the agent's surfaces or in the flow's Flow files"
+
+# By action of `_REQUIRED_ACTIONS`.
 _MISSING_PERMISSION_HINTS = {
-    "list": "listing a folder needs List on that folder",
-    "exists": "checking whether a file exists needs List on its folder",
-    "read": "reading files needs the Files: Read permission",
-    "write": "writing files needs the Files: Create and Files: Update permissions",
-    "delete": "deleting files needs the Files: Delete permission",
+    "list": f"listing a folder needs List on it or a folder holding it, {_TICKED_WHERE}",
+    "read": f"reading a file needs View on it or a folder holding it, {_TICKED_WHERE}",
+    "write": f"writing a file needs Edit on it or a folder holding it, {_TICKED_WHERE}",
+    "delete": f"deleting a file needs Delete on it or a folder holding it, {_TICKED_WHERE}",
 }
+
+_EXISTS_NEEDS_LIST_HINT = (
+    f"checking whether a file exists needs List on its folder, {_TICKED_WHERE}"
+)
 
 
 def split_lines(content: str) -> list[str]:
@@ -165,7 +173,7 @@ def is_reserved_path(relative_path: str) -> bool:
 
 
 def __check_allowed_actions(operation: str, path: str, normalized_path: str) -> None:
-    """Refuse an operation whose action the run's FILES permissions don't grant.
+    """Refuse an operation whose action the run's file access does not allow.
 
     Skipped when the issuer did not narrow the actions (env var absent) and for paths
     inside the run's own folders, where every action is allowed. An operation missing
@@ -470,7 +478,7 @@ class EpicStaffStorage:
                     if code in ("AccessDenied", "403") and not _may_list(path):
                         raise StoragePermissionError(
                             f"Access denied: exists on '{path}' is not allowed for this run: "
-                            f"{_MISSING_PERMISSION_HINTS['exists']}."
+                            f"{_EXISTS_NEEDS_LIST_HINT}."
                         ) from error
             except ImportError:
                 pass

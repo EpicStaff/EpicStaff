@@ -837,7 +837,7 @@ def _search_collection(surface, collection, rag_type: str) -> None:
 
 class TestStorageToolAllowedPathsScopedToSurface:
     """storage_allowed_paths baked into a python tool come from the node's SURFACE storage
-    items, and only those, capped by the flow's Flow files."""
+    items, and only those, intersected with the flow's Flow files."""
 
     @pytest.mark.django_db
     def test_surface_granted_file_is_included(

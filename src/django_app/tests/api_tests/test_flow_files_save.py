@@ -19,7 +19,8 @@ from rest_framework import status
 
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Graph, GraphStorageFilePermission, StorageFile
+from tables.models import Graph, GraphStorageFilePermission, PythonCode, StorageFile
+from tables.models.graph_models import PythonNode
 from tests.entity_permission_fixtures import (
     client_of,
     give_rule,
@@ -280,6 +281,49 @@ def test_folder_with_a_file_inside_the_saver_cannot_edit_is_refused_naming_the_f
         "your role lacks Edit on something inside it."
     )
     assert _stored(flow) == {}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(("closed_files", "saved"), [(3, True), (60, False)], ids=["few", "many"])
+def test_closing_rows_under_a_picked_folder_are_measured_in_the_picking_node(
+    django_user_model, acme, flow, reports, settings, closed_files, saved
+):
+    # A code node picks "reports/"; the save adds rows ticking nothing for files inside
+    # it. Each closes a file inside the open folder, a place in the node's credential:
+    # sixty do not fit, and the save is refused, not the node's run.
+    settings.STORAGE_BUCKET_NAME = "epicstaff"
+    settings.STORAGE_TEMPORARY_POLICY_MAX_BYTES = 4096
+    client, _ = _saver_client(django_user_model, acme, EVERY_FILE_ACTION)
+    picked = _row(flow, reports, READ)
+    node = PythonNode.objects.create(
+        graph=flow,
+        node_name="code",
+        python_code=PythonCode.objects.create(code="def main(): return 1", entrypoint="main"),
+    )
+    node.graph_storage_file_permissions.add(picked)
+    invoices = store(
+        acme, *(f"reports/invoice-{index:04}-signed-copy.pdf" for index in range(closed_files))
+    )
+
+    response = _bulk_save(
+        client,
+        flow,
+        storage_file_permissions=[
+            {"storage_file": reports.pk, "actions": ["read"]},
+            *({"storage_file": invoice.pk, "actions": []} for invoice in invoices),
+        ],
+    )
+
+    if saved:
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert _stored(flow) == {
+            reports.pk: int(READ),
+            **{invoice.pk: 0 for invoice in invoices},
+        }
+    else:
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert error_codes(response.json()) == ["temporary_policy_too_large"]
+        assert _stored(flow) == {reports.pk: int(READ)}
 
 
 # ---- rows the save must not touch ---------------------------------------------------

@@ -4,9 +4,9 @@ A code, File Extractor or Audio node has what its flow's Flow files allow at and
 rows it picked, as its machine gets them (View alone for one that only reads); an agent or
 task node has what it gets in its flow (its merged surfaces where the Flow files allow
 too). A person who lacks an action of those, judged as the delegation ceiling judges
-giving it, may change
-nothing of the node but the fields of `NODE_FIELDS_FREE_OF_THE_LOCK` (its position and its
-connections); they may still delete it. Edges are rows of their own, never part of a node.
+giving it, may change nothing of the node but the fields of `NODE_FIELDS_FREE_OF_THE_LOCK`
+(its position and its connections); they may still delete it. Edges are rows of their
+own, never part of a node.
 
 The lock is an allow-list: a save of a locked node is compared, as the node renders before
 and after it, children included, without the free fields. A field added to a node later
@@ -27,11 +27,11 @@ from rbac.authorship.last_edit import (
 from rest_framework import serializers
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
-from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.errors import (
     FlowFilePickDeniedError,
     NodeSurfacesDeniedError,
 )
+from tables.services.machine_file_access.file_access_entries import FileAccessRow
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     intersect,

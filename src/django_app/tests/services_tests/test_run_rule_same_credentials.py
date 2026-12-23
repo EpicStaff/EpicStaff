@@ -295,7 +295,7 @@ def test_a_list_only_row_starts_the_run_and_gives_the_sandbox_list(
     assert credentials.shared_actions == [StorageAction.LIST]
 
 
-# ---- agents: their surfaces capped by Flow files ---------------------------------------
+# ---- agents: their surfaces intersected with the flow's Flow files ---------------------
 
 
 @pytest.mark.django_db

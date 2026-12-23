@@ -36,11 +36,11 @@ from rbac.authorship.last_edit import (
 from rest_framework import serializers
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
-from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.errors import (
     NodeLockedError,
     _RunsWithFileAccessDeniedError,
 )
+from tables.services.machine_file_access.file_access_entries import FileAccessRow
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     intersect,

@@ -9,14 +9,14 @@ from rbac.access.entity_permissions.errors import (
     _DenialWording,
 )
 from storage_credentials.exceptions import TemporaryPolicyTooLargeError
-from tables.services.machine_file_access.compiler import _FOLDER, _entry_path
+from tables.services.machine_file_access.file_access_entries import _FOLDER, entry_path
 
 
 class MachineFileAccessTooLargeError(TemporaryPolicyTooLargeError):
     """A set of file access rows, or the credential combining several, is over the storage backend's size limit.
 
-    Raised when the rows are saved (a surface's storage items, a node's picks), and when a
-    run starts whose credential combines sets that each fit.
+    Raised when the rows are saved (a surface's storage items, a flow's Flow files, a node's
+    picks), and when a run starts whose credential combines sets that each fit.
     """
 
     default_detail = "Too many single files — grant their folder instead"
@@ -236,7 +236,7 @@ class _RefusedFileActionsWording:
             opening = refused.opening.value.format(
                 action=refused.action_name.capitalize(),
                 item_type=refused.item_type,
-                path=_entry_path(refused.path, refused.item_type),
+                path=entry_path(refused.path, refused.item_type),
             )
             place = "something inside it" if refused.missing_inside else "it"
             missing_by_sentence[opening, place] = (
@@ -391,7 +391,7 @@ def _refused_pick_sentence(pick: RefusedFlowFilePick) -> str:
     # A folder row reaches everything inside it, and nothing inside is named.
     place = "it or on something inside it" if pick.item_type == _FOLDER else "it"
     return (
-        f'You can\'t use "{_entry_path(pick.path, pick.item_type)}" in this node: '
+        f'You can\'t use "{entry_path(pick.path, pick.item_type)}" in this node: '
         f"your role lacks {actions} on {place}."
     )
 

@@ -11,8 +11,8 @@ from tables.services.machine_file_access.ceiling import (
     MachineFileAccessCeiling,
     _ceiling_for_user,
 )
-from tables.services.machine_file_access.compiler import FileAccessRow
 from tables.services.machine_file_access.errors import _AttachedSurfacesCopyDeniedError
+from tables.services.machine_file_access.file_access_entries import FileAccessRow
 from tables.services.machine_file_access.flow_files import (
     NODE_FILE_ACCESS_SLOTS,
     add_picks,

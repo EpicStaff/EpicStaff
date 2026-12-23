@@ -15,7 +15,7 @@ from rbac.models.enums import Permission
 from src.shared.models.storage_scope import StorageAction
 from tables.models import Graph
 from tables.services.graph_bulk_save_service.registry import NODE_TYPE_REGISTRY
-from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
+from tables.services.machine_file_access.file_access_entries import FileAccessRow, entry_path
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     intersect,
@@ -138,7 +138,7 @@ class FlowNodeFileAccess:
 
     def shown_rows(self, rows: Iterable[FileAccessRow]) -> list[FileAccessRow]:
         """The rows among these of files the reader may view."""
-        return [row for row in rows if self.viewable(_entry_path(row[0], row[1]))]
+        return [row for row in rows if self.viewable(entry_path(row[0], row[1]))]
 
     def surfaces(self, node: Model, *, shown: bool = False) -> ResolvedAccess:
         """A task or agent node's surfaces, resolved and merged: all of them, or as the reader is shown them."""
@@ -173,7 +173,7 @@ class FlowNodeFileAccess:
                 [
                     item
                     for item in self._flow_files.picked_items(node, slot)
-                    if _entry_path(*item) in flow
+                    if entry_path(*item) in flow
                 ],
             )
             for slot in NODE_FILE_ACCESS_SLOTS[type(node)]
@@ -221,5 +221,5 @@ def _reader_files(
         if file_id in files_by_id:
             files_by_id[file_id] = ReaderFile(file_id if viewable else None, name)
         if viewable:
-            file_ids_by_path[_entry_path(path, item_type)] = file_id
+            file_ids_by_path[entry_path(path, item_type)] = file_id
     return files_by_id, file_ids_by_path

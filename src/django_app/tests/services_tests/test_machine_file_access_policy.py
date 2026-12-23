@@ -10,7 +10,7 @@ import json
 import pytest
 from storage_credentials.exceptions import CredentialScopeValidationError
 from storage_credentials.policies import build_temporary_policy
-from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
 from tables.services.machine_file_access.errors import MachineFileAccessTooLargeError
 from tables.services.machine_file_access.file_access_resolution import (
     merge_surfaces,

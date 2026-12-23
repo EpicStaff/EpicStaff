@@ -11,9 +11,10 @@ is the entries of that result and nothing else:
 - `file_access_resolution`: rows resolved per item and action (nearest row decides, only
   allow gives), merged across surfaces, intersected with a flow, narrowed to picks, and
   turned into the entries a credential grants (`to_entries`).
-- `compiler`: the shapes the resolver reads and writes: a row (`FileAccessRow`), the
-  entries of one credential and their key (`CompiledFileAccess`), and how a path is
-  written as an entry.
+- `file_access_entries`: the shapes the resolver reads and writes: a row
+  (`FileAccessRow`), the entries of one credential and their key (`CompiledFileAccess`),
+  how a path is written as an entry (`entry_path`), and which paths a credential may
+  grant (`is_normalized_path`).
 - `size`: the check that a list's resolved entries still fit in one credential.
 - `ceiling`: the delegation ceiling, a machine gets only the file actions its configurer
   holds (`MachineFileAccessCeiling`).

@@ -29,9 +29,9 @@ from tables.import_export.id_mapper import IDMapper
 from tables.import_export.strategies.nodes.node_maps import NODE_RELATIONS
 from tables.models import Graph, StorageFile
 from tables.services.machine_file_access.ceiling import DroppedFileAccess, _resolver_for_user
-from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
 from tables.services.machine_file_access.copying import NodePicksToCopy
 from tables.services.machine_file_access.errors import FLOW_FILES_KEY
+from tables.services.machine_file_access.file_access_entries import FileAccessRow, entry_path
 from tables.services.machine_file_access.flow_files import (
     FLOW_FILE_ACTIONS,
     NODE_FILE_ACCESS_SLOTS,
@@ -187,7 +187,7 @@ def _show_only_viewable_files_of(snapshot: dict, user, org_id: int) -> None:
         .values_list("pk", "path", "item_type", kind.name_field, _MASK_ANNOTATION)
     ):
         viewable = mask & Permission.READ == Permission.READ
-        shown[file_id] = (_entry_path(path, item_type) if viewable else name, viewable)
+        shown[file_id] = (entry_path(path, item_type) if viewable else name, viewable)
     if FLOW_FILES_KEY in snapshot:
         snapshot[FLOW_FILES_KEY] = [
             {

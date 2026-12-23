@@ -1,7 +1,7 @@
 """Tests for session_credential_service.
 
 Tests the issuance and persistence of temporary storage credentials for sessions,
-test runs and realtime chats, each from a compiled file access.
+test runs and realtime chats, each from the file access entries of its machines.
 """
 
 import re
@@ -28,7 +28,7 @@ from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.services.org_credential_store import org_credential_store
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models import Graph, PythonCodeResult, Session
-from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
 
 EVERY_ACTION = frozenset({StorageAction.READ, StorageAction.WRITE, StorageAction.DELETE})
 ACCESS_KEY = "access-key-1"

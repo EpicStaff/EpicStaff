@@ -7,7 +7,7 @@ from functools import cached_property
 from django.db.models import F, Model
 from tables.models import GraphStorageFilePermission
 from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
-from tables.services.machine_file_access.compiler import _entry_path
+from tables.services.machine_file_access.file_access_entries import entry_path
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     resolve_list,
@@ -135,7 +135,7 @@ class FlowFilePickSave:
                 before=self._picked_access(slot, stored),
                 after=picked_after,
                 picks={
-                    _entry_path(path, item_type): item_type
+                    entry_path(path, item_type): item_type
                     for path, item_type, _ in (rows[file_id].columns for file_id in added)
                 },
             )
@@ -166,6 +166,8 @@ class FlowFilePickSave:
 
         A row naming another organization's file gives the flow nothing and is left out,
         as the flow's run leaves it out (`FlowFilesOfRun`): it is no row a node may pick.
+        A row of a file in the recycle bin is kept, unlike the run's (`live_flow_file_rows`):
+        a node's pick of it is not the save's to drop.
         """
         return {
             file_id: _FlowFileRow(row_id, tuple(columns))

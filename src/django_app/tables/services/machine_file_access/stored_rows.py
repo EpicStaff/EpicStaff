@@ -9,7 +9,7 @@ from functools import partial
 
 from agents.models.surface_models import Surface
 from django.db.models import Model, QuerySet
-from tables.services.machine_file_access.compiler import FileAccessRow
+from tables.services.machine_file_access.file_access_entries import FileAccessRow
 from tables.services.machine_file_access.flow_files import FlowFilesOfRun
 from tables.services.machine_file_access.rows import (
     _INLINE_SURFACE_ROWS,
@@ -70,8 +70,8 @@ class _StoredNodeRows:
     more, the tools using storage those surfaces allow in one more, and their flow's rows
     in one more. A save writes only the rows of the node it saves, never a surface's own
     rows, and its flow's rows before any node, so each node's check reads what it would
-    have read alone. A node checked twice in one save
-    reads its rows afresh the second time: its first save may have changed them.
+    have read alone. A node checked twice in one save reads its rows afresh the second
+    time: its first save may have changed them.
     """
 
     def __init__(self):

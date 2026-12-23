@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from agents.models.surface_models import StorageAccess
-from django.db.models import F, Field, Model
+from django.db.models import F, Field, Model, QuerySet
 from rbac.access.bitmask import actions_to_bitmask, bitmask_to_actions
 from tables.models import GraphStorageFilePermission
 from tables.models.graph_models import (
@@ -19,7 +19,7 @@ from tables.models.graph_models import (
     PythonNode,
     WebhookTriggerNode,
 )
-from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
+from tables.services.machine_file_access.file_access_entries import FileAccessRow, entry_path
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
     narrow_to_picks,
@@ -103,7 +103,7 @@ class NodeFileAccessSlot:
         """
         return narrow_to_picks(
             flow,
-            [_entry_path(path, item_type) for path, item_type in picked],
+            [entry_path(path, item_type) for path, item_type in picked],
             view_only=self.view_only,
         )
 
@@ -164,6 +164,18 @@ def add_picks(
     )
 
 
+def live_flow_file_rows(graph_id: int) -> QuerySet[GraphStorageFilePermission]:
+    """Return the rows of a flow's Flow files that give it anything: rows of its organization's live files.
+
+    A row naming another organization's file, or a file in the recycle bin, gives nothing,
+    so a live file at a binned file's path is decided by live rows alone. A run and a save
+    of the Flow files read these rows.
+    """
+    return GraphStorageFilePermission.objects.filter(
+        graph_id=graph_id, storage_file__org_id=F("graph__org_id"), storage_file__active=True
+    )
+
+
 def flow_rows_with_binned(graph_ids: Iterable[int]) -> dict[int, list[FileAccessRow]]:
     """Return the rows of each of these flows' Flow files, by flow id, rows in the recycle bin included.
 
@@ -214,9 +226,7 @@ class FlowFilesOfRun:
 
     The rows are read once, and the picks of each slot once for all the flow's nodes,
     each on first use: a flow of many nodes costs one query for its rows and one per
-    slot. Only rows of live files of the flow's own organization are held: a row naming
-    another organization's file, or a file in the recycle bin, gives nothing, so a live
-    file at a binned file's path is decided by live rows alone.
+    slot. Only the rows that give the flow anything are held (`live_flow_file_rows`).
     """
 
     def __init__(self, graph_id: int):
@@ -279,10 +289,8 @@ class FlowFilesOfRun:
         """Each row's storage file id and (path, item type, permissions), by row id."""
         return {
             row_id: (storage_file_id, tuple(columns))
-            for row_id, storage_file_id, *columns in GraphStorageFilePermission.objects.filter(
-                graph_id=self._graph_id,
-                storage_file__org_id=F("graph__org_id"),
-                storage_file__active=True,
+            for row_id, storage_file_id, *columns in live_flow_file_rows(
+                self._graph_id
             ).values_list("pk", "storage_file_id", *FLOW_FILE_ROW_COLUMNS)
         }
 

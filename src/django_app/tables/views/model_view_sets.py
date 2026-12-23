@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict
 
-from agents.serializers.surface_serializers import SurfaceReadSerializer
+from agents.serializers.surface_serializers import CombinedSurfaceSerializer
 from agents.services.node_surface_service import NodeSurfaceService
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -1221,7 +1221,7 @@ class TaskNodeViewSet(
     @extend_schema(
         responses={
             200: OpenApiResponse(
-                response=SurfaceReadSerializer,
+                response=CombinedSurfaceSerializer,
                 description="Combined surface data merged from the node's "
                 "attached surfaces and inline surface.",
             ),
@@ -1275,7 +1275,7 @@ class AgentNodeViewSet(
     @extend_schema(
         responses={
             200: OpenApiResponse(
-                response=SurfaceReadSerializer,
+                response=CombinedSurfaceSerializer,
                 description="Combined surface data merged from the node's "
                 "attached surfaces and inline surface.",
             ),

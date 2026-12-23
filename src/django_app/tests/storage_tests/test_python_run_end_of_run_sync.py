@@ -16,7 +16,7 @@ from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.services import session_credential_service as service_module
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models import PythonCodeResult, StorageFile
-from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
 from tables.services.storage_service.quota import org_used_bytes
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

@@ -14,8 +14,6 @@ from rbac.access.entity_permissions.registry import _FILE_KIND_CODE, kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.exceptions import OrgMembershipRequiredError
 from rbac.models.enums import Permission
-from src.shared.models.storage_scope import StorageAction
-from tables.services.machine_file_access.compiler import FileAccessRow, _entry_path
 from tables.services.machine_file_access.errors import (
     FlowFilePickDeniedError,
     FlowFilesChangeDeniedError,
@@ -26,8 +24,11 @@ from tables.services.machine_file_access.errors import (
     RefusedFileActionOpening,
     RefusedFlowFilePick,
 )
+from tables.services.machine_file_access.file_access_entries import FileAccessRow, entry_path
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
+    allowed_actions,
+    covers,
     given_up_denies,
     newly_allowed,
     resolve_list,
@@ -114,13 +115,13 @@ class MachineFileAccessCeiling:
     inside it, hidden items counted, and on each folder inside what it needs on the
     folder itself. List on a file gives nothing and needs nothing.
 
-    A change is judged on resolved results (`file_access_resolution`): only what the
-    result after it allows that the result before did not needs the saver's actions
-    (`newly_allowed`). Narrowing needs nothing: unticking, closing, adding a deny.
-    Giving up a deny of a surface (unticking it, removing its row, detaching or binning
-    the surface) is a grant of what it held back, judged on that surface alone
-    (`given_up_denies`), since another surface may allow it. Several machines are judged each on its own result, and what they newly get is
-    checked together, so an item reached twice is told once.
+    A change is judged on resolved results (`file_access_resolution`): only what the result
+    after it allows that the result before did not needs the saver's actions
+    (`newly_allowed`). Narrowing needs nothing: unticking, closing, adding a deny. Giving up
+    a deny of a surface (unticking it, removing its row, detaching or binning the surface)
+    is a grant of what it held back, judged on that surface alone (`given_up_denies`), since
+    another surface may allow it. Several machines are judged each on its own result, and
+    what they newly get is checked together, so an item reached twice is told once.
     """
 
     def __init__(self, resolver: EntityPermissionResolver):
@@ -207,7 +208,7 @@ class MachineFileAccessCeiling:
         shortfalls = self._shortfalls(granted)
         if not shortfalls:
             return
-        paths_after = {_entry_path(path, item_type) for path, item_type, *_ in after}
+        paths_after = {entry_path(path, item_type) for path, item_type, *_ in after}
         viewable = self._viewable_paths(shortfalls)
         raise FlowFilesChangeDeniedError(
             refusal=self._denial(shortfalls),
@@ -358,12 +359,12 @@ class MachineFileAccessCeiling:
             return
         untold = False
         if told is not None:
-            refused_by_flag = _paths_by_flag_of(granted, shortfalls)
+            refused_by_flag = _paths_by_flag_of(shortfalls)
             granted = told()
             shortfalls = self._shortfalls(granted)
-            told_by_flag = _paths_by_flag_of(granted, shortfalls)
+            told_by_flag = _paths_by_flag_of(shortfalls)
             untold = any(
-                not _covered(path, told_by_flag.get(flag, set()))
+                not any(covers(told_path, path) for told_path in told_by_flag.get(flag, ()))
                 for flag, paths in refused_by_flag.items()
                 for path in paths
             )
@@ -720,7 +721,7 @@ def _refused_picks(
     """
     lacking_by_pick: dict[tuple[str, str], set[str]] = {}
     for path, (granted, shortfall) in viewable.items():
-        pick = max((pick for pick in picks if _covered(path, {pick})), key=len, default=None)
+        pick = max((pick for pick in picks if covers(pick, path)), key=len, default=None)
         told_as = (path, granted.item_type) if pick is None else (pick, picks[pick])
         lacking_by_pick.setdefault(told_as, set()).update(shortfall.flags)
     return FlowFilePickDeniedError(
@@ -751,14 +752,12 @@ def _judged_change(
 
 
 def _granted_of(access: ResolvedAccess) -> dict[str, _Granted]:
-    """The flags `access` allows, by path; List on a file gives nothing and is left out."""
+    """The flags `access` allows, by path, as `allowed_actions` reads them."""
     granted = {}
     for path, item in access.items():
+        allowed = allowed_actions(item)
         flags = frozenset(
-            flag.field_name
-            for flag in FILE_ACCESS_FLAGS
-            if item.values[flag.storage_action] == StorageAccess.ALLOW
-            and (item.item_type == _FOLDER or flag.storage_action != StorageAction.LIST)
+            flag.field_name for flag in FILE_ACCESS_FLAGS if flag.storage_action in allowed
         )
         if flags:
             granted[path] = _Granted(item.item_type, flags)
@@ -780,20 +779,13 @@ def _granted_of_each(accesses: Iterable[ResolvedAccess]) -> dict[str, _Granted]:
     return granted
 
 
-def _paths_by_flag_of(
-    granted: Mapping[str, _Granted], shortfalls: Mapping[str, _Shortfall]
-) -> dict[str, set[str]]:
-    """The paths each refused flag is refused on, by flag name, as `_entry_path` writes them."""
+def _paths_by_flag_of(shortfalls: Mapping[str, _Shortfall]) -> dict[str, set[str]]:
+    """The paths each refused flag is refused on, by flag name."""
     paths: dict[str, set[str]] = {}
     for path, shortfall in shortfalls.items():
         for flag_name in shortfall.flags:
-            paths.setdefault(flag_name, set()).add(_entry_path(path, granted[path].item_type))
+            paths.setdefault(flag_name, set()).add(path)
     return paths
-
-
-def _covered(path: str, by: Iterable[str]) -> bool:
-    """Whether a row on one of the paths `by` reaches `path`: the same path, or a folder holding it."""
-    return any(path == other or (other.endswith("/") and path.startswith(other)) for other in by)
 
 
 def _merge_into(granted: dict[str, _Granted], more: Mapping[str, _Granted]) -> None:

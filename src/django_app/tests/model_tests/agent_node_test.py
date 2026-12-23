@@ -483,7 +483,7 @@ def test_build_agent_node_data_orders_tasks_and_resolves_context_to_names(
 
 
 # ---------------------------------------------------------------------------
-# 7b. s3 pool: the surface rows, capped by the flow's Flow files when in a flow
+# 7b. s3 pool: the surface rows, intersected with the flow's Flow files when in a flow
 # ---------------------------------------------------------------------------
 
 

@@ -25,6 +25,7 @@ from user_audit.read_only import reads_only
 
 from agents.models.surface_models import SURFACE_CONTENT_PREFETCHES, Surface
 from agents.serializers.surface_serializers import (
+    CombinedSurfaceSerializer,
     SurfaceCombineRequestSerializer,
     SurfacePatchWriteSerializer,
     SurfaceReadSerializer,
@@ -148,7 +149,7 @@ class SurfaceViewSet(
         request=SurfaceCombineRequestSerializer,
         responses={
             200: OpenApiResponse(
-                response=SurfaceReadSerializer,
+                response=CombinedSurfaceSerializer,
                 description="Combined surface data merged from the requested surfaces.",
             ),
             400: OpenApiResponse(description="Invalid surface ids or conflicting RAG configs."),

@@ -15,7 +15,7 @@ import json
 
 import pytest
 from src.shared.models.storage_scope import StorageAccessEntry, StorageAction
-from tables.services.machine_file_access.compiler import CompiledFileAccess
+from tables.services.machine_file_access.file_access_entries import CompiledFileAccess
 
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
