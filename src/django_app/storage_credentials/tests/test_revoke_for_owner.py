@@ -8,29 +8,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from agents.models import AgentDefinition
-from rbac.models import Organization
 from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import (
-    Graph,
-    OpenAIRealtimeConfig,
-    PythonCodeResult,
-    RealtimeAgentChat,
-    RealtimeAgentDefinition,
-    Secret,
-    Session,
-)
+from tables.models import Graph, PythonCodeResult, Session
 
 GATEWAY_PATH = "storage_credentials.services.session_credential_service.StorageAdminGateway"
 ORG_CREDENTIAL_STORE_GET = (
     "storage_credentials.services.session_credential_service.org_credential_store.get"
 )
-
-
-@pytest.fixture
-def org(db):
-    return Organization.objects.create(name="Org Revoke")
 
 
 @pytest.fixture
@@ -47,31 +32,6 @@ def gateway():
     with patch(GATEWAY_PATH) as gateway_class, patch(ORG_CREDENTIAL_STORE_GET, return_value=org_creds):
         gateway_class.return_value = instance
         yield instance
-
-
-@pytest.fixture
-def realtime_chat(org, db):
-    agent_definition = AgentDefinition.objects.create(
-        name="Revoke Agent",
-        org_id=org.id,
-        description="agent",
-        instruction_list=[{"name": "Instruction_1.md", "content": "be helpful"}],
-    )
-    rt_agent_definition = RealtimeAgentDefinition.objects.create(
-        agent_definition=agent_definition
-    )
-    secret = Secret.objects.create(name="openai_api_key", value="encrypted", org=org)
-    openai_config = OpenAIRealtimeConfig.objects.create(
-        custom_name="openai_revoke",
-        model_name="gpt-4-realtime-preview",
-        api_key_secret=secret,
-        org=org,
-    )
-    return RealtimeAgentChat.objects.create(
-        rt_agent_definition=rt_agent_definition,
-        openai_config=openai_config,
-        connection_key="conn-key-revoke",
-    )
 
 
 def _session_owner(org, request):
@@ -104,11 +64,16 @@ OWNERS = pytest.mark.parametrize(
 
 @pytest.mark.django_db
 @OWNERS
-def test_revoking_an_owner_deletes_its_service_account_and_row(org, gateway, request, make_owner):
+def test_revoking_an_owner_deletes_its_service_account_and_row(
+    org, gateway, request, make_owner, django_capture_on_commit_callbacks
+):
     owner, revoke = make_owner(org, request)
     account = TemporaryStorageAccount.objects.create(access_key="owner-key", **owner)
 
-    revoke()
+    # Run what the delete schedules after commit too: the revoke's own row delete must
+    # not make the account be revoked a second time.
+    with django_capture_on_commit_callbacks(execute=True):
+        revoke()
 
     gateway.delete_service_account.assert_awaited_once_with("owner-key")
     assert not TemporaryStorageAccount.objects.filter(pk=account.pk).exists()

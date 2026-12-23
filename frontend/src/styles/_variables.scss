@@ -123,7 +123,7 @@
     --gray-210: #d1d1d1; // chat "awaiting connection" text
     --gray-400: #b4b4b4;
     --gray-450: #aaaaaa;
-    --gray-204: #cccccc; // node-panel-mixins secondary-button text
+    --gray-204: #cccccc; // flow-base-node and node-panel-shell text
     --gray-455: #acacac; // grouped-picker group names
     --gray-475: #b1b1b1; // agents-table action-icon
     --gray-490: #a0a0a0; // llm/tool selector popups secondary text
@@ -321,9 +321,7 @@
     --amber-alpha-60: rgba(245, 166, 35, 0.6);
     --amber-alpha-70: rgba(245, 166, 35, 0.7);
     --orange-500: #ff8f3f;
-    --orange-450: #ff8c42; // findings-message severity-high badge
     --orange-470: #ff5c00; // flow-graph minimap Schedule-Trigger node fill
-    --orange-450-alpha-15: rgba(255, 140, 66, 0.15);
     --orange-alpha-8: rgba(255, 143, 63, 0.08);
     --orange-alpha-6: rgba(255, 143, 63, 0.06);
     --presence-red: #ff453a; // graph-presence-indicators avatar color
@@ -397,7 +395,6 @@
     --red-600: #dc5b60;
     --red-700: #b32b36;
     --crimson-600: #dc3545; // chat-controls end-call button, bootstrap "danger" red
-    --crimson-700: #c82333; // node-panel-mixins danger-button hover
     --crimson-600-alpha-20: rgba(220, 53, 69, 0.2);
     --red-alpha-6: rgba(245, 66, 66, 0.06);
     --red-alpha-8: rgba(245, 66, 66, 0.08);
@@ -423,8 +420,6 @@
     --teal-500: #00bfa5;
     --teal-460: #00ac98; // graph-messages breadcrumbs-search border/icon
     --teal-470: #4ec9b0; // classification-decision-table-node-panel var-token text (VS Code Dark+ "type" color)
-    --teal-450: #4fd1c5; // findings-message severity-low badge
-    --teal-450-alpha-15: rgba(79, 209, 197, 0.15);
     --teal-rgb: 0, 191, 165;
     --teal-alpha-8: rgba(0, 191, 165, 0.08);
     --teal-alpha-1-5: rgba(0, 191, 165, 0.015); // graph-messages subflow nesting (level 1 bg)
@@ -442,8 +437,6 @@
     --blue-400: #5e9eff;
     --blue-480: #3776ab; // expression-editor python-badge background (Python logo blue)
     --blue-480-alpha-15: rgba(55, 118, 171, 0.15);
-    --blue-410: #5c9eff; // findings-message severity-info badge
-    --blue-410-alpha-15: rgba(92, 158, 255, 0.15);
     --blue-450: #1e72e6; // voice/language/transcription selector "selected" state
     --azure-500: #2196f3; // info icon color (confirm-dialog, toast, flow nodes)
     --azure-450: #00aaff; // flow-graph minimap Decision-Table node fill
@@ -454,7 +447,7 @@
     --blue-600: #3e63dd;
     --blue-700: #004494; // chats-content "no agent" action-button hover
     --indigo-300: #bec8ff; // extracted-chunks-message chip text
-    --indigo-450: #5c7cfa; // extracted-chunks/findings message accent
+    --indigo-450: #5c7cfa; // extracted-chunks message accent
     --indigo-450-alpha-15: rgba(92, 124, 250, 0.15);
     --indigo-500: #6366f1; // llm/tool selector popups accent (hover)
     --indigo-600: #4f46e5; // llm/tool selector popups accent
@@ -508,6 +501,14 @@
     --radius-2xl: 12px;
     --radius-3xl: 16px;
     --radius-full: 999px;
+
+    // ------------------------------------------------------------------
+    // PRIMITIVES — control heights (buttons, inputs, selects, pickers)
+    // A control is one of these two heights; its radius follows it:
+    // md → --radius-lg, sm → --radius-sm.
+    // ------------------------------------------------------------------
+    --control-height-md: 40px;
+    --control-height-sm: 28px;
 
     // ------------------------------------------------------------------
     // PRIMITIVES — spacing (gap, padding, margin)
@@ -720,7 +721,6 @@
     --color-ks-status-failed: #dc5b60;
 
     --color-error: #f54242;
-    --color-findings: #f5a623;
     --color-key-value: #14b8a6; // Key-Value node + session message accent (matches NODE_COLORS)
     // Version diff on the flow canvas: what a restore of the version adds, removes or changes
     // (node borders and badges, edges), and the marker of a node whose version lost a reference.

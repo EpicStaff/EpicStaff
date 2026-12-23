@@ -16,6 +16,7 @@
         [class.selector__btn--placeholder]="!selectedRag()"
         [disabled]="disabled()"
         [attr.aria-expanded]="open()"
+        [attr.aria-controls]="open() ? dropdownId : null"
         (click)="toggle()"
     >
         @if (loading()) {
@@ -52,6 +53,7 @@
     <div
         class="dropdown"
         cdkTrapFocus
+        [attr.id]="dropdownId"
         [cdkTrapFocusAutoCapture]="true"
     >
         <button

@@ -186,7 +186,7 @@ def test_0003_backfills_the_claim_of_every_held_conversation_and_no_other(databa
     with psycopg.connect(url) as connection:
         _insert(connection, "binding", binding)
         for conversation in (with_claim_event, events_pruned, queued, with_bot):
-            _insert(connection, "conversation", conversation, exclude=("claimed_at",))
+            _insert(connection, "conversation", conversation, exclude=("claimed_at", "run_paused_at", "run_pause_expires_at", "run_notice_sequence"))
         _mode_changed(connection, with_claim_event, "awaiting_human", handed_off_at)
         _mode_changed(connection, with_claim_event, "human", first_claim_at)
         _mode_changed(connection, with_claim_event, "human", last_claim_at)
@@ -214,7 +214,7 @@ def test_0003_rerun_after_a_failed_backfill_fills_only_the_claims_still_missing(
     with psycopg.connect(url) as connection:
         _insert(connection, "binding", binding)
         for conversation in (already_filled, still_missing):
-            _insert(connection, "conversation", conversation, exclude=("claimed_at",))
+            _insert(connection, "conversation", conversation, exclude=("claimed_at", "run_paused_at", "run_pause_expires_at", "run_notice_sequence"))
     command.upgrade(config, "head")
     # A backfill that stopped part way: the column is there, one claim set, and no version stamp.
     filled_at = handed_off_at + timedelta(minutes=30)

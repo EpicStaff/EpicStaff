@@ -3,6 +3,7 @@ from collections.abc import Callable
 from typing import Any
 
 from django.db.models import Q
+from user_audit.targets import TargetDescription
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
@@ -50,6 +51,13 @@ class EntityImportExportStrategy(ABC):
         given, else the next number from the graph's counter: pass
         `node_number=kwargs.get("node_number")` to the write that creates it.
         """
+
+    def skipped_by(self, settings: ImportSettings | None) -> bool:
+        """Whether `settings` leave this type's entries out of the import entirely.
+
+        A skipped entry creates nothing, so the importer needs no permission for it.
+        """
+        return False
 
     def import_entity(
         self,
@@ -114,6 +122,10 @@ class EntityImportExportStrategy(ABC):
         unaffected.
         """
         return Q()
+
+    def describe_target(self, instance: Any) -> TargetDescription | None:
+        """How a user-action record names `instance`; None lets the record read the row."""
+        return None
 
     def get_preview_data(self, instance: Any) -> dict:
         """

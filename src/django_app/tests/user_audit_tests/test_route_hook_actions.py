@@ -29,16 +29,15 @@ from tables.models import (
     TransferJob,
 )
 from ai_models.models import DefaultModels, EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
+from tables.models.label_models import Label
+from tables.models.python_models import PythonCode
 from tables.models.knowledge_models import (
     BaseRagType,
     GraphRag,
     NaiveRag,
     NaiveRagDocumentConfig,
 )
-from tables.models.webhook_models import (
-    RealtimeChannel,
-    TwilioChannel,
-)
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.knowledge_services.graph_rag_service import GraphRagService
 from tables.services.secrets import secret_service
 from tables.services.storage_service.manager import StorageManager
@@ -49,6 +48,7 @@ from tests.storage_backend_fake import FakeStorageBackend
 from tests.transfer_job_helpers import FinishedExport, export_via_job
 from tables.views.knowledge_views.naive_rag_views import NaiveRagViewSet
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
+from tools.models import McpTool, PythonCodeTool
 from user_audit.middleware import UserActionMiddleware
 from tests.knowledge_content import stored_document_content
 
@@ -317,6 +317,50 @@ def test_flow_import_replacing_a_flow_records_it_updated(
     assert Graph.objects.filter(org=acme).count() == 1
     [event] = _hook_events(sent_events)
     assert _target(event) == ("updated", "flow", str(flow.pk), "Billing flow")
+
+
+def test_tools_import_records_each_created_tool_and_no_label(
+    admin_client, acme, sent_events, django_capture_on_commit_callbacks
+):
+    label = Label.objects.create(name="Billing", org=acme, scope=Label.Scope.TOOL)
+    python_tool = PythonCodeTool.objects.create(
+        name="Lookup",
+        description="Looks a value up.",
+        python_code=PythonCode.objects.create(code="def main(): return 1", entrypoint="main"),
+        org=acme,
+    )
+    mcp_tool = McpTool.objects.create(
+        name="Search", transport="https://example.com/mcp", tool_name="search", org=acme
+    )
+    python_tool.labels.add(label)
+    mcp_tool.labels.add(label)
+    exported = export_via_job(
+        admin_client,
+        "/api/tools/export-jobs/",
+        {"python_code_tools": [python_tool.id], "mcp_tools": [mcp_tool.id]},
+    )
+    assert exported.job.status == TransferJob.Status.COMPLETED, exported.job.error
+    # The import has to create the label too, or its missing record would prove nothing.
+    label.delete()
+
+    response = _send(
+        admin_client,
+        "post",
+        "/api/tools/import/",
+        django_capture_on_commit_callbacks,
+        {"file": exported.upload("tools.zip")},
+        format="multipart",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert Label.objects.filter(org=acme, name="Billing").exists()
+    new_python_tool = PythonCodeTool.objects.exclude(pk=python_tool.pk).get(org=acme)
+    new_mcp_tool = McpTool.objects.exclude(pk=mcp_tool.pk).get(org=acme)
+    assert sorted(
+        (event.action, event.target_id, event.target_name) for event in _hook_events(sent_events)
+    ) == sorted(
+        ("created", str(tool.pk), tool.name) for tool in (new_python_tool, new_mcp_tool)
+    )
 
 
 def test_flow_import_of_a_file_without_flows_records_nothing(
@@ -690,7 +734,7 @@ def test_twilio_webhook_configuration_records_the_voice_channel_updated(
         auth_token_secret=secret_service.create(text="twilio", org=acme, name="TWILIO_TOKEN"),
     )
 
-    with patch("tables.services.twilio_service._twilio_request"):
+    with patch("realtime.services.twilio_service._twilio_request"):
         response = _send(
             admin_client,
             "post",

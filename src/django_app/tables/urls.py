@@ -1,5 +1,6 @@
 from ai_models.views.default_config import DefaultModelsAPIView
 from ai_models.views.model_view_sets import (
+    DecisionConfigReadWriteViewSet,
     EmbeddingConfigReadWriteViewSet,
     EmbeddingModelReadWriteViewSet,
     LLMConfigReadWriteViewSet,
@@ -9,6 +10,12 @@ from ai_models.views.model_view_sets import (
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from tables.views.approval_pause_views import SessionPauseAPIView
+from tables.views.approval_views import (
+    ApprovalRequestDecideView,
+    ApprovalRequestListView,
+    ApproverCandidatesView,
+)
 from tables.views.execution_timeout_limits_views import ExecutionTimeoutLimitsAPIView
 from tables.views.flow_assistant_views import (
     FlowAssistantAuditView,
@@ -19,6 +26,8 @@ from tables.views.flow_assistant_views import (
     FlowAssistantSendMessageView,
     FlowAssistantStreamView,
 )
+from tables.views.flow_version_recycle_bin_views import FlowVersionRecycleBinViewSet
+from tables.views.graph_view_settings_views import GraphViewSettingsView
 from tables.views.key_value_runtime_views import KeyValueRuntimeAPIView
 from tables.views.knowledge_views.collection_management_views import (
     SourceCollectionViewSet,
@@ -52,14 +61,11 @@ from tables.views.model_view_sets import (
     AudioTranscriptionNodeViewSet,
     AuditFilterPresetViewSet,
     ClassificationDecisionTableNodeModelViewSet,
-    ConversationRecordingViewSet,
     DecisionTableNodeModelViewSet,
     EdgeViewSet,
-    ElevenLabsRealtimeConfigViewSet,
     EndNodeModelViewSet,
     FileExtractorNodeViewSet,
     FlowFilterPresetViewSet,
-    GeminiRealtimeConfigViewSet,
     GraphLightViewSet,
     GraphNoteViewSet,
     GraphOrganizationUserViewSet,
@@ -71,45 +77,28 @@ from tables.views.model_view_sets import (
     KeyValueTableViewSet,
     KnowledgeNodeViewSet,
     LabelViewSet,
-    McpToolViewSet,
-    OpenAIRealtimeConfigViewSet,
     PythonCodeResultReadViewSet,
-    PythonCodeToolConfigViewSet,
-    PythonCodeToolViewSet,
     PythonNodeViewSet,
-    RealtimeAgentChatViewSet,
-    RealtimeAgentDefinitionViewSet,
-    RealtimeChannelViewSet,
-    RealtimeConfigModelViewSet,
-    RealtimeModelViewSet,
-    RealtimeSessionItemViewSet,
-    RealtimeTranscriptionConfigModelViewSet,
-    RealtimeTranscriptionModelViewSet,
-    RealtimeVoicesView,
     ScheduleTriggerNodeViewSet,
     SecretViewSet,
     StartNodeModelViewSet,
     SubGraphNodeModelViewSet,
-    SystemOneConfigReadWriteViewSet,
+    SurfaceLabelViewSet,
     TaskNodeViewSet,
     TelegramTriggerNodeViewSet,
-    ToolFilterPresetViewSet,
     ToolLabelViewSet,
-    TwilioChannelViewSet,
-    TwilioConfigureWebhookView,
     WebhookTriggerNodeViewSet,
     WebhookTriggerViewSet,
 )
+from tables.views.organization_spend_views import OrganizationSpendViewSet
 from tables.views.recycle_bin_views import RecycleBinEmptyView, RecycleBinSettingsView
-from tables.views.sse_views import RunSessionSSEView
+from tables.views.sse_views import ApprovalRequestsSSEView, RunSessionSSEView
 from tables.views.storage_views import StorageAPIView
 from tables.views.subflow_dispatch_views import SubflowDispatchAPIView
 from tables.views.transfer_job_views import TransferJobViewSet
 from tables.views.views import (
     CancelRagIndexingView,
     GetUpdates,
-    InitRealtimeAPIView,
-    NotifyEmailView,
     ProcessRagIndexingEstimateView,
     ProcessRagIndexingView,
     PythonNodeLastTestInputView,
@@ -127,11 +116,9 @@ router = DefaultRouter()
 router.register(r"providers", ProviderReadWriteViewSet)
 router.register(r"llm-models", LLMModelReadWriteViewSet)
 router.register(r"llm-configs", LLMConfigReadWriteViewSet)
-router.register(r"system-one-configs", SystemOneConfigReadWriteViewSet)
+router.register(r"decision-configs", DecisionConfigReadWriteViewSet)
 router.register(r"embedding-models", EmbeddingModelReadWriteViewSet)
 router.register(r"embedding-configs", EmbeddingConfigReadWriteViewSet)
-# DEPRECATED: agents/crews/tasks routes are deprecated. Use agentnodes/tasknodes instead.
-router.register(r"python-code-tool", PythonCodeToolViewSet)
 router.register(r"python-code-result", PythonCodeResultReadViewSet, basename="python-code-result")
 router.register(r"source-collections", SourceCollectionViewSet, basename="sourcecollection")
 
@@ -140,7 +127,6 @@ collection_documents_viewset = CollectionDocumentsViewSet.as_view({"get": "list"
 
 # Graphs
 router.register(r"graphs", GraphViewSet, basename="graphs")
-# DEPRECATED: crewnodes route is deprecated. Use agentnodes/tasknodes instead.
 router.register(r"pythonnodes", PythonNodeViewSet)
 router.register(r"file-extractor-nodes", FileExtractorNodeViewSet)
 router.register(r"knowledge-nodes", KnowledgeNodeViewSet)
@@ -157,42 +143,27 @@ router.register(r"graph-session-messages", GraphSessionMessageReadOnlyViewSet)
 
 router.register(r"graph-light", GraphLightViewSet, basename="graphs-light")
 router.register(r"graph-versions", GraphVersionViewSet, basename="graph-versions")
-
-router.register(r"realtime-models", RealtimeModelViewSet)
-router.register(r"realtime-model-configs", RealtimeConfigModelViewSet)
-router.register(r"realtime-transcription-models", RealtimeTranscriptionModelViewSet)
-router.register(r"realtime-transcription-model-configs", RealtimeTranscriptionConfigModelViewSet)
-router.register(r"realtime-session-items", RealtimeSessionItemViewSet)
-router.register(r"realtime-agent-definitions", RealtimeAgentDefinitionViewSet)
-router.register(r"realtime-agent-chats", RealtimeAgentChatViewSet)
-router.register(r"openai-realtime-configs", OpenAIRealtimeConfigViewSet)
-router.register(r"elevenlabs-realtime-configs", ElevenLabsRealtimeConfigViewSet)
-router.register(r"gemini-realtime-configs", GeminiRealtimeConfigViewSet)
-router.register(r"realtime-channels", RealtimeChannelViewSet)
-router.register(r"twilio-channels", TwilioChannelViewSet)
-router.register(r"conversation-recordings", ConversationRecordingViewSet)
+router.register(r"flow-versions-bin", FlowVersionRecycleBinViewSet, basename="flow-versions-bin")
 
 router.register(r"decision-table-node", DecisionTableNodeModelViewSet)
 router.register(r"classification-decision-table-node", ClassificationDecisionTableNodeModelViewSet)
 
 router.register(r"sessions", SessionViewSet, basename="session")
-router.register(r"mcp-tools", McpToolViewSet)
 router.register(r"graph-organizations", GraphOrganizationViewSet)
 router.register(r"graph-organization-users", GraphOrganizationUserViewSet)
 router.register(r"naive-rag-document-chunks", NaiveRagChunkViewSet)
 router.register(r"webhook-trigger-nodes", WebhookTriggerNodeViewSet)
 router.register(r"webhook-triggers", WebhookTriggerViewSet)
 router.register(r"telegram-trigger-nodes", TelegramTriggerNodeViewSet)
-router.register(r"python-code-tool-configs", PythonCodeToolConfigViewSet)
 router.register(r"graph-notes", GraphNoteViewSet)
 router.register(r"schedule-trigger-nodes", ScheduleTriggerNodeViewSet)
 
 router.register(r"labels", LabelViewSet)
 router.register(r"audit-filter-presets", AuditFilterPresetViewSet)
 router.register(r"flow-filter-presets", FlowFilterPresetViewSet)
-router.register(r"tool-filter-presets", ToolFilterPresetViewSet)
 router.register(r"tool-labels", ToolLabelViewSet, basename="tool-label")
 router.register(r"agent-labels", AgentLabelViewSet, basename="agent-label")
+router.register(r"surface-labels", SurfaceLabelViewSet, basename="surface-label")
 router.register(r"secrets", SecretViewSet)
 router.register(r"key-value-tables", KeyValueTableViewSet, basename="key-value-tables")
 router.register(
@@ -208,6 +179,11 @@ urlpatterns = [
         name="document-bulk-delete",
     ),
     path("", include(router.urls)),
+    path(
+        "graphs/<int:graph_id>/my-view-settings/",
+        GraphViewSettingsView.as_view(),
+        name="graph-my-view-settings",
+    ),
     path("run-session/", RunSession.as_view(), name="run-session"),
     path("run-session/test/", SessionTestRunView.as_view(), name="run-session-test"),
     path(
@@ -216,7 +192,6 @@ urlpatterns = [
         name="get-updates",
     ),
     path("sessions/<int:session_id>/stop/", StopSession.as_view(), name="stop-session"),
-    path("notify/email/", NotifyEmailView.as_view(), name="notify-email"),
     path(
         "run-python-code/",
         RunPythonCodeAPIView.as_view(),
@@ -226,11 +201,6 @@ urlpatterns = [
         "pythonnodes/<int:pk>/last-session-input/",
         PythonNodeLastTestInputView.as_view(),
         name="python-node-last-session-input",
-    ),
-    path(
-        "init-realtime/",
-        InitRealtimeAPIView.as_view(),
-        name="init-realtime",
     ),
     *[
         path(
@@ -246,11 +216,37 @@ urlpatterns = [
         SubflowDispatchAPIView.as_view(),
         name="subflow-dispatch",
     ),
+    path(
+        "internal/sessions/<int:session_id>/pause/",
+        SessionPauseAPIView.as_view(),
+        name="session-pause",
+    ),
+    path(
+        "graphs/<int:graph_id>/approver-candidates/",
+        ApproverCandidatesView.as_view(),
+        name="approver-candidates",
+    ),
+    path("approval-requests/", ApprovalRequestListView.as_view(), name="approval-requests"),
+    path(
+        "approval-requests/<int:request_id>/decide/",
+        ApprovalRequestDecideView.as_view(),
+        name="approval-request-decide",
+    ),
+    path(
+        "approval-requests/subscribe/<int:org_id>/",
+        ApprovalRequestsSSEView.as_view(),
+        name="approval-requests-subscribe",
+    ),
     path("default-models/", DefaultModelsAPIView.as_view(), name="default_models"),
     path(
         "execution-timeout-limits/",
         ExecutionTimeoutLimitsAPIView.as_view(),
         name="execution_timeout_limits",
+    ),
+    path(
+        "organizations/spend/",
+        OrganizationSpendViewSet.as_view({"get": "retrieve", "patch": "partial_update"}),
+        name="organization-spend",
     ),
     path("quickstart/apply/", QuickstartApplyView.as_view(), name="quickstart_apply"),
     path("quickstart/", QuickstartView.as_view(), name="quickstart"),
@@ -429,16 +425,6 @@ urlpatterns = [
         "telegram-trigger-available-fields/",
         TelegramTriggerNodeAvailableFieldsView.as_view(),
         name="telegram-trigger-available-fields",
-    ),
-    path(
-        "realtime-voices/",
-        RealtimeVoicesView.as_view(),
-        name="realtime-voices",
-    ),
-    path(
-        "twilio/configure-webhook/",
-        TwilioConfigureWebhookView.as_view(),
-        name="twilio-configure-webhook",
     ),
     path(
         "naive-rag/suggest-search-params/",

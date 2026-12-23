@@ -1,4 +1,4 @@
-"""What a run uses: the walk of `RUN_REFERENCES` over real rows.
+"""What a run uses: the walk of `run_references()` over real rows.
 
 `World` creates rows the way an organization would, giving every reference its own target
 row, so a reference the walk failed to follow leaves its target out of the result.
@@ -17,7 +17,7 @@ from django.utils import timezone
 from rbac.models import Organization
 from tables.services.run_admission import RunKind, RunSubject
 from tables.services.run_resources import (
-    RUN_REFERENCES,
+    run_references,
     FollowChildren,
     FollowField,
     ResourceRef,
@@ -73,7 +73,7 @@ class World:
 
     def typesafe_config(self):
         return self.make(
-            "tables.SystemOneConfig",
+            "ai_models.DecisionConfig",
             custom_name=self.name("typesafe"),
             provider="typesafe",
             model_name="jev-1.14.0",
@@ -81,9 +81,9 @@ class World:
             org=self.org,
         )
 
-    def llm_backed_system_one_config(self):
+    def llm_backed_decision_config(self):
         return self.make(
-            "tables.SystemOneConfig",
+            "ai_models.DecisionConfig",
             custom_name=self.name("llm-backed"),
             provider="llm",
             llm_config=self.llm_config(),
@@ -133,7 +133,7 @@ class World:
 
     def python_tool(self):
         return self.make(
-            "tables.PythonCodeTool",
+            "tools.PythonCodeTool",
             name=self.name("tool"),
             description="tool",
             python_code=self.python_code(),
@@ -142,7 +142,7 @@ class World:
 
     def mcp_tool(self):
         return self.make(
-            "tables.McpTool",
+            "tools.McpTool",
             name=self.name("mcp"),
             transport="https://mcp.example.com/sse",
             tool_name="search",
@@ -190,23 +190,23 @@ class World:
         )
         self.surface(owner_agent=agent)
         self.make(
-            "tables.RealtimeAgentDefinition",
+            "realtime.RealtimeAgentDefinition",
             agent_definition=agent,
             openai_config=self.make(
-                "tables.OpenAIRealtimeConfig",
+                "realtime.OpenAIRealtimeConfig",
                 custom_name=self.name("openai"),
                 api_key_secret=self.secret(),
                 transcription_api_key_secret=self.secret(),
                 org=self.org,
             ),
             elevenlabs_config=self.make(
-                "tables.ElevenLabsRealtimeConfig",
+                "realtime.ElevenLabsRealtimeConfig",
                 custom_name=self.name("elevenlabs"),
                 api_key_secret=self.secret(),
                 org=self.org,
             ),
             gemini_config=self.make(
-                "tables.GeminiRealtimeConfig",
+                "realtime.GeminiRealtimeConfig",
                 custom_name=self.name("gemini"),
                 api_key_secret=self.secret(),
                 org=self.org,
@@ -280,13 +280,13 @@ class World:
             prompt_key="route",
             llm_config=self.llm_config(),
         )
-        for config in (self.typesafe_config(), self.llm_backed_system_one_config()):
+        for config in (self.typesafe_config(), self.llm_backed_decision_config()):
             self.make(
                 "tables.ClassificationDecisionTablePrompt",
                 cdt_node=table,
                 prompt_key=self.name("ask"),
-                kind="system_one",
-                system_one_config=config,
+                kind="decision",
+                decision_config=config,
             )
         section = self.make(
             "tables.ClassificationConditionGroupSection",
@@ -328,17 +328,18 @@ class World:
             "tables.Condition", condition_group=group, condition_name="c", condition="True"
         )
         self.make("tables.ScheduleTriggerNode", graph=graph, node_name=self.name("schedule"))
+        self.make("tables.HumanApprovalNode", graph=graph, node_name=self.name("approval"))
 
     def voice_channel(self):
         """A voice channel with Twilio settings."""
         channel = self.make(
-            "tables.RealtimeChannel",
+            "realtime.RealtimeChannel",
             name=self.name("channel"),
             org=self.org,
             realtime_agent_definition=self.agent_definition().realtime_agent,
         )
         self.make(
-            "tables.TwilioChannel",
+            "realtime.TwilioChannel",
             channel=channel,
             account_sid="AC_test",
             phone_number=self.name("+1555"),
@@ -378,10 +379,10 @@ def test_every_reference_row_brings_its_targets_into_the_walk(world):
     reached = _collect(RunKind.FLOW, flow).refs | _collect(RunKind.VOICE_CHANNEL, channel).refs
     unqueried = unqueried_child_references()
 
-    rows_without_a_case = [row for row in RUN_REFERENCES if not _expected_targets(world, row)]
+    rows_without_a_case = [row for row in run_references() if not _expected_targets(world, row)]
     rows_not_followed = [
         row
-        for row in RUN_REFERENCES
+        for row in run_references()
         if row not in unqueried and not _expected_targets(world, row) <= reached
     ]
     unqueried_rows_reached = [

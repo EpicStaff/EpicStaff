@@ -1,4 +1,4 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -7,6 +7,14 @@ import { WebhookTriggerModel } from '@shared/models';
 import { Subject } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
+import {
+    clickBackdrop,
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+    pressEscape,
+    provideFakeDialogRef,
+} from '../dialog-shell/testing/fake-dialog-ref';
 import { WebhookTriggerDialogComponent, WebhookTriggerDialogData } from './webhook-trigger-dialog.component';
 
 const TRIGGER_URL = '/api/webhook-triggers/4/';
@@ -44,21 +52,21 @@ interface Setup {
     fixture: ComponentFixture<WebhookTriggerDialogComponent>;
     host: HTMLElement;
     httpMock: HttpTestingController;
-    close: ReturnType<typeof vi.fn>;
+    dialogRef: FakeDialogRef;
+    close: FakeDialogRef['close'];
     keydown: Subject<KeyboardEvent>;
 }
 
 /** Renders the dialog for a user without Secrets read: both secret lists answer 403. */
 function render(data: WebhookTriggerDialogData): Setup {
-    const close = vi.fn();
-    const keydown = new Subject<KeyboardEvent>();
+    const dialogRef = createFakeDialogRef();
     TestBed.configureTestingModule({
         imports: [WebhookTriggerDialogComponent],
         providers: [
             provideHttpClient(),
             provideHttpClientTesting(),
             { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
-            { provide: DialogRef, useValue: { close, keydownEvents: keydown } },
+            provideFakeDialogRef(dialogRef),
             { provide: DIALOG_DATA, useValue: data },
         ],
     });
@@ -72,17 +80,22 @@ function render(data: WebhookTriggerDialogData): Setup {
         );
     }
     fixture.detectChanges();
-    return { fixture, host: fixture.nativeElement as HTMLElement, httpMock, close, keydown };
+    return {
+        fixture,
+        host: fixture.nativeElement as HTMLElement,
+        httpMock,
+        dialogRef,
+        close: dialogRef.close,
+        keydown: dialogRef.keydownEvents,
+    };
 }
 
 function buttons(host: HTMLElement): string[] {
-    return Array.from(host.querySelectorAll('.dialog__footer app-button'), (button) =>
-        (button.textContent ?? '').trim()
-    );
+    return Array.from(host.querySelectorAll('footer app-button'), (button) => (button.textContent ?? '').trim());
 }
 
 function clickButton(host: HTMLElement, label: string): void {
-    const button = Array.from(host.querySelectorAll<HTMLElement>('.dialog__footer app-button')).find(
+    const button = Array.from(host.querySelectorAll<HTMLElement>('footer app-button')).find(
         (element) => (element.textContent ?? '').trim() === label
     );
     button!.querySelector('button')!.click();
@@ -275,5 +288,21 @@ describe('WebhookTriggerDialogComponent', () => {
                 'on Secrets. The existing selection was left unchanged. Ask an organization admin to grant it.'
         );
         expect(setup.close).not.toHaveBeenCalled();
+    });
+});
+
+describe('WebhookTriggerDialogComponent closing', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
+    // A stray click next to the form must not lose it; Esc is a deliberate close.
+    it('closes with nothing saved on Esc and stays open on a backdrop click', () => {
+        const setup = render({ trigger: TRIGGER });
+
+        clickBackdrop(setup.dialogRef);
+        expect(setup.close).not.toHaveBeenCalled();
+
+        pressEscape(setup.dialogRef);
+        expect(closeResults(setup.close)).toEqual([undefined]);
     });
 });

@@ -4,9 +4,10 @@ from django.db import transaction
 from rbac.access.resolver import PermissionResolver
 from rbac.authorship import record_last_edits, resolve_author
 from rbac.models.enums import Permission, ResourceType
+from realtime.models import RealtimeAgentDefinition
 from tables.import_export.utils import clean_base_name
 from tables.models.base_models import copied_field_values
-from tables.models.realtime_models import RealtimeAgentDefinition
+from tables.models.label_models import Label
 from tables.services.copy_services.base_copy_service import BaseCopyService
 from tables.services.copy_services.helpers import name_lock_key, next_copy_name
 
@@ -24,7 +25,7 @@ class AgentDefinitionCopyService(BaseCopyService):
 
     Shared surfaces are re-linked; every live surface the agent owns is cloned for
     the copy, content included, and a default-surface row pointing at an owned
-    surface points at its clone. Tools, LLM configs, the group and the realtime
+    surface points at its clone. Tools, LLM configs, labels and the realtime
     provider config are re-linked, never cloned, so no code or secret is copied.
     """
 
@@ -50,7 +51,7 @@ class AgentDefinitionCopyService(BaseCopyService):
         Args:
             org_id: The caller's active organization, for the `BaseCopyService`
                 contract. The copy stays in the agent's organization: LLM configs,
-                the group, shared surfaces and the realtime config are re-linked by
+                labels, shared surfaces and the realtime config are re-linked by
                 id, so they must stay in the org they belong to.
 
         Raises:
@@ -96,15 +97,14 @@ class AgentDefinitionCopyService(BaseCopyService):
             max_iter=agent.max_iter,
             max_rpm=agent.max_rpm,
             max_execution_time=agent.max_execution_time,
-            prompt_caching_enabled=agent.prompt_caching_enabled,
             max_retry_limit=agent.max_retry_limit,
             default_temperature=agent.default_temperature,
             max_tool_calls=agent.max_tool_calls,
             tool_timeout=agent.tool_timeout,
             max_consecutive_failures=agent.max_consecutive_failures,
             schema_max_retries=agent.schema_max_retries,
-            group_id=agent.group_id,
         )
+        new_agent.labels.set(agent.labels.filter(scope=Label.Scope.AGENT, org_id=org_id))
 
         clones_by_source_id = {
             surface.pk: SurfaceService.clone_surface(

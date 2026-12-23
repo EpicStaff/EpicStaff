@@ -3,6 +3,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
 
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../../features/create-flow-tour/create-flow-tour-anchors';
 import { MenuNodeType, NODE_MENU_GROUPS, NODE_MENU_LABELS } from '../../../core/constants/node-menu-groups';
 import { EDITOR_ACTIONS, EditorAction, EditorActionId } from '../../../core/keymap/editor-actions';
 import { formatChord } from '../../../core/keymap/key-chord.util';
@@ -49,6 +50,9 @@ const MAC_KEY_GAP = '\u2009';
                                 type="button"
                                 class="menu-item"
                                 [attr.data-test]="'add-node-' + block.type"
+                                [attr.data-tour]="
+                                    block.type === NodeType.PYTHON ? createFlowTourAnchors.pythonNodeMenuItem : null
+                                "
                                 [class.disabled]="isDisabled(block.type)"
                                 [attr.aria-disabled]="isDisabled(block.type) || null"
                                 appTooltipOnOverflow=".menu-group__item-label"
@@ -106,7 +110,6 @@ const MAC_KEY_GAP = '\u2009';
                 font-weight: var(--text-body-small-large-weight);
                 line-height: var(--text-body-small-large-line-height);
                 text-transform: uppercase;
-                letter-spacing: 0.05em;
             }
 
             ul {
@@ -206,10 +209,10 @@ const MAC_KEY_GAP = '\u2009';
                 align-items: center;
                 justify-content: center;
                 flex-shrink: 0;
-                width: 2.25rem;
-                height: 2.25rem;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
                 margin-right: 0.5rem;
-                border-radius: 6px;
+                border-radius: var(--radius-sm);
                 border: none;
                 background: transparent;
                 color: var(--color-ks-transparent-text-60);
@@ -234,6 +237,7 @@ export class FlowGraphCoreMenuComponent {
     public readonly nodeSelected = output<CreateNodeRequest>();
 
     readonly NodeType = NodeType;
+    protected readonly createFlowTourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 
     protected readonly filteredGroups = computed<FlowGraphMenuGroup[]>(() => {
         const term = this.searchTerm().toLowerCase();
@@ -241,7 +245,7 @@ export class FlowGraphCoreMenuComponent {
         return NODE_MENU_GROUPS.map((group) => ({
             title: group.title,
             blocks: group.types
-                .filter((type) => !this.flowReadOnly.isNodeTypeReadOnly(type))
+                .filter((type) => this.flowReadOnly.canCreateNodeType(type))
                 .map((type) => toBlock(type, keyHints.get(type) ?? null))
                 .filter((block) => block.label.toLowerCase().includes(term)),
         })).filter((group) => group.blocks.length > 0);

@@ -15,13 +15,20 @@ import { filter, switchMap } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
 import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
+import { PluginDeprecationNoticeComponent } from '../../components/plugin-deprecation-notice/plugin-deprecation-notice.component';
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
-import { PackageReview, PluginPendingPackage, PluginSummary } from '../../models/plugin-admin.model';
+import {
+    PackageReview,
+    PluginMarketRevocation,
+    PluginPendingPackage,
+    PluginSummary,
+} from '../../models/plugin-admin.model';
 import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
     PLUGIN_STATE_LABELS,
     PluginBadgeTone,
+    pluginMarketUpdateBadge,
     pluginStateTone,
     pluginTrustBadgeTone,
     pluginTrustLabel,
@@ -40,7 +47,12 @@ const COLUMNS: AppTableColumnDef[] = [
     { key: 'pending', label: 'Pending', width: 'minmax(150px, 1.5fr)' },
 ];
 
-/** `/workspace/plugins`: every plugin on the platform, and the upload that starts a new one. SuperAdmin only. */
+/**
+ * `/workspace/plugins`: every plugin on the platform, and the upload that starts a new one. A plugin whose market source
+ * offers a newer version says so on its row, and for a source that updates automatically, how that went. A plugin
+ * whose running version the market revoked says so, with the market's reason as text; one whose running version it
+ * deprecated says so too, with its message as text. SuperAdmin only.
+ */
 @Component({
     selector: 'app-plugins-admin-page',
     imports: [
@@ -49,6 +61,7 @@ const COLUMNS: AppTableColumnDef[] = [
         ButtonComponent,
         LoadingSpinnerComponent,
         PluginBadgeComponent,
+        PluginDeprecationNoticeComponent,
         PluginIconComponent,
         MatTooltip,
         TooltipOnOverflowDirective,
@@ -111,6 +124,19 @@ export class PluginsAdminPageComponent implements OnInit {
     /** "Preparing 0.7.0", "Upgrading to 0.7.0" or "Upgrade failed" while an upgrade is open; else `null`. */
     protected upgradeBadge(plugin: PluginSummary): { label: string; tone: PluginBadgeTone } | null {
         return pluginUpgradeBadge(plugin);
+    }
+
+    /**
+     * "Update available · 0.2.0" when the plugin's own market source offers a newer version, and for an automatic
+     * source whether a coming sync installs it, it needs review or failed; else `null`.
+     */
+    protected marketUpdateBadge(plugin: PluginSummary): { label: string; tone: PluginBadgeTone } | null {
+        return plugin.market_update ? pluginMarketUpdateBadge(plugin.market_update) : null;
+    }
+
+    /** "Revoked by Acme market": the market revoked the version the plugin runs. */
+    protected revokedLabel(revocation: PluginMarketRevocation): string {
+        return `Revoked by ${revocation.market_name}`;
     }
 
     protected reviewLabel(plugin: PluginSummary, pending: PluginPendingPackage): string {

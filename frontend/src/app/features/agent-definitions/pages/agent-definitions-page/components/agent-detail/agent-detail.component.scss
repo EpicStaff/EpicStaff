@@ -1,3 +1,5 @@
+@use '../../detail-section';
+
 :host {
     display: block;
     flex: 1;
@@ -15,80 +17,7 @@
     min-width: 0;
 }
 
-.section {
-    min-width: 0;
-    flex-shrink: 0;
-    overflow: hidden;
-    padding: 1rem 3.125rem 1.25rem 1.875rem;
-    box-shadow: inset 0 1px 0 var(--color-divider-subtle);
-
-    &:last-of-type {
-        box-shadow:
-            inset 0 1px 0 var(--color-divider-subtle),
-            inset 0 -1px 0 var(--color-divider-subtle);
-    }
-}
-$section-gutter: 22px;
-
-.section__header-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-
-    .section__header {
-        flex: 1 1 auto;
-        min-width: 0;
-    }
-}
-
-.section__settings {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    background: transparent;
-    border: 1px solid var(--accent-color);
-    border-radius: 8px;
-    color: var(--accent-color);
-    cursor: pointer;
-
-    &:is(:hover, :focus-visible) {
-        background: var(--color-ghost-btn-hover);
-    }
-}
-
-.section__header {
-    display: grid;
-    grid-template-columns: $section-gutter minmax(0, 1fr);
-    align-items: center;
-    width: 100%;
-    min-width: 0;
-    max-width: 100%;
-    height: 40px;
-    min-height: 40px;
-    padding: 0;
-    overflow: hidden;
-    background: transparent;
-    border: none;
-    color: var(--color-text-primary);
-    cursor: pointer;
-    text-align: left;
-}
-
-.section__chevron {
-    color: var(--color-text-primary);
-    transform: rotate(-90deg);
-    transition: transform 0.15s ease;
-    justify-self: start;
-
-    &--open {
-        transform: rotate(0deg);
-    }
-}
-
+@include detail-section.styles;
 .section__header.hide-inline-subtitle .section__title-hint {
     display: none !important;
 }
@@ -106,23 +35,6 @@ $section-gutter: 22px;
     min-width: 0;
     max-width: 100%;
     overflow: hidden;
-}
-
-.section__title {
-    min-width: 0;
-    flex: 1 1 auto;
-    font-size: var(--text-h4-size);
-    font-weight: var(--text-h4-weight);
-    color: var(--color-text-primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.section__title-hint {
-    margin-left: 0.25rem;
-    color: var(--color-text-secondary);
-    white-space: nowrap;
 }
 
 .section__title-summary {
@@ -152,20 +64,6 @@ $section-gutter: 22px;
     }
 }
 
-.section__body {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    padding: 1rem 0 0 0;
-
-    &--placeholder {
-        padding: 0.75rem 1rem 1.5rem $section-gutter;
-        color: var(--color-text-secondary);
-        opacity: 0.7;
-        font-size: 0.85rem;
-    }
-}
-
 .row {
     display: flex;
     gap: 1rem;
@@ -176,89 +74,22 @@ $section-gutter: 22px;
     }
 
     &--name-llm .text-input {
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0 0.75rem;
     }
 
+    // The selector's own size (40px, radius 8) already matches the name field; only its background follows the
+    // page, like that field.
     &--name-llm app-llm-model-selector {
         display: block;
-        height: 40px;
-
-        ::ng-deep .llm-selector-container,
-        ::ng-deep .selected-model {
-            height: 40px;
-            min-height: 40px;
-            box-sizing: border-box;
-        }
 
         ::ng-deep .selected-model {
-            padding-top: 0;
-            padding-bottom: 0;
-            border-radius: 8px;
             background-color: var(--color-background-body);
         }
     }
 }
 
-.field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.375rem;
-    min-width: 0;
-
-    &--stack {
-        flex-direction: row;
-        align-items: flex-end;
-        gap: 1rem;
-
-        > .field {
-            flex: 1 1 0;
-        }
-    }
-
-    &__error {
-        font-size: 0.75rem;
-        color: var(--color-error);
-    }
-}
-
-.label {
-    font-size: 0.75rem;
-    color: color-mix(in srgb, var(--color-text-primary) 60%, transparent);
-
-    .required {
-        color: var(--accent-color);
-        margin-left: 2px;
-    }
-
-    &--with-help {
-        display: flex;
-        align-items: center;
-        gap: 0.375rem;
-    }
-}
-
-.text-input,
-.text-area {
-    width: 100%;
-    padding: 0.5rem 0.75rem;
-    background-color: var(--color-background-body);
-    border: 1px solid var(--color-divider-subtle);
-    border-radius: 4px;
-    color: var(--color-text-primary);
-    font-size: 0.875rem;
-    font-family: inherit;
-    box-sizing: border-box;
-
-    &:focus {
-        outline: none;
-        border-color: var(--accent-color);
-    }
-
-    &::placeholder {
-        color: var(--color-text-secondary);
-    }
-}
+@include detail-section.fields;
 
 .text-area {
     resize: none;
@@ -269,7 +100,7 @@ $section-gutter: 22px;
     height: auto;
 
     &--about {
-        min-height: 40px;
+        min-height: var(--control-height-md);
         max-height: 360px;
         padding: 9px 12px;
         line-height: 20px;

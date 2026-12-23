@@ -3,6 +3,7 @@ import json
 import os
 import time
 from collections import defaultdict
+from datetime import datetime
 
 import redis
 from django.conf import settings
@@ -19,10 +20,13 @@ from src.shared.redis_keys import (
 )
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models import (
+    ApprovalRequest,
     Session,
+    SessionCheckpoint,
     SessionStorageFile,
     StorageFile,
 )
+from tables.services.approvals.approval_events import ApprovalEvent, ApprovalEventPublisher
 from tables.services.persistent_variables_service import PersistentVariablesService
 from tables.services.run_python_code_service import RunPythonCodeService
 from tables.services.schedule_trigger_service import ScheduleTriggerService
@@ -40,6 +44,45 @@ READ_TIMEOUT_SECONDS = 1.0
 # The listener handles one message at a time: a handler this slow holds back every
 # message behind it, session statuses included, so it is logged as a warning.
 SLOW_HANDLER_SECONDS = 1.0
+
+_FINISHED_STATUSES = (
+    Session.SessionStatus.END,
+    Session.SessionStatus.ERROR,
+    Session.SessionStatus.STOP,
+    Session.SessionStatus.EXPIRED,
+)
+_ACTIVE_STATUSES = (
+    Session.SessionStatus.PENDING,
+    Session.SessionStatus.RUN,
+    Session.SessionStatus.WAIT_FOR_USER,
+)
+# Statuses published before the stored one was written, so storing them would move the
+# session back. A status arrives late because Django writes some statuses to the row itself
+# before publishing them (pause, decision, local stop), while crew's arrive here first.
+# - A finished session never runs again; `expired` also never replaces `end` or `error`.
+# - `wait_for_user` is only published by Django's pause, after the row holds it: arriving
+#   over any other stored status, it is the pause's own late status (a `pending` or `run`
+#   one means the session was decided or already runs again since).
+# - `wait_for_user` is written by the pause while the session is `pending` or `run`: a
+#   `run` or `pending` then was published before the pause.
+# - A waiting session ends only by a user's stop or its approval's expiry, never by the
+#   session time to live: crew publishes `expired` for every timed-out session it does not
+#   hold, a waiting one included.
+STALE_STATUSES_BY_STORED_STATUS = {
+    Session.SessionStatus.PENDING: (Session.SessionStatus.WAIT_FOR_USER,),
+    Session.SessionStatus.RUN: (Session.SessionStatus.WAIT_FOR_USER,),
+    Session.SessionStatus.WAIT_FOR_USER: (
+        Session.SessionStatus.PENDING,
+        Session.SessionStatus.RUN,
+        Session.SessionStatus.EXPIRED,
+    ),
+    Session.SessionStatus.END: (*_ACTIVE_STATUSES, Session.SessionStatus.EXPIRED),
+    Session.SessionStatus.ERROR: (*_ACTIVE_STATUSES, Session.SessionStatus.EXPIRED),
+    Session.SessionStatus.STOP: _ACTIVE_STATUSES,
+    Session.SessionStatus.EXPIRED: _ACTIVE_STATUSES,
+}
+# A paused session's checkpoint is no longer needed once crew runs it again or it ends.
+CHECKPOINT_RELEASING_STATUSES = (Session.SessionStatus.RUN, *_FINISHED_STATUSES)
 
 
 class RedisPubSub:
@@ -113,12 +156,12 @@ class RedisPubSub:
                     .only("id", "status", "finished_at", "graph_id")
                     .get(id=data["session_id"])
                 )
-                if data["status"] == Session.SessionStatus.EXPIRED and session.status in [
-                    Session.SessionStatus.END,
-                    Session.SessionStatus.ERROR,
-                ]:
+                if data["status"] in STALE_STATUSES_BY_STORED_STATUS.get(session.status, ()):
                     logger.warning(
-                        f"Unable change status from {session.status} to {data['status']}"
+                        "Session {}: ignoring stale status {} over {}",
+                        session.pk,
+                        data["status"],
+                        session.status,
                     )
                     return
 
@@ -161,6 +204,26 @@ class RedisPubSub:
                         f"Session {session.pk} was deleted concurrently, skipping status update"
                     )
                     return
+                if data["status"] in CHECKPOINT_RELEASING_STATUSES:
+                    # Kept while `pending`: a resume crew never received is sent again from it.
+                    SessionCheckpoint.objects.filter(session_id=session.pk).delete()
+                if data["status"] in _FINISHED_STATUSES:
+                    # A finished session never resumes, so nobody may decide its open request.
+                    cancelled_request_ids = list(
+                        ApprovalRequest.objects.filter(
+                            session_id=session.pk, status=ApprovalRequest.Status.PENDING
+                        ).values_list("pk", flat=True)
+                    )
+                    if cancelled_request_ids:
+                        ApprovalRequest.objects.filter(
+                            pk__in=cancelled_request_ids, status=ApprovalRequest.Status.PENDING
+                        ).update(status=ApprovalRequest.Status.CANCELLED, decided_at=timezone.now())
+                        transaction.on_commit(
+                            lambda: ApprovalEventPublisher().publish(
+                                cancelled_request_ids, ApprovalEvent.CLOSED
+                            ),
+                            robust=True,
+                        )
                 try:
                     self.session_callback_service.enqueue(
                         session_id=session.pk,
@@ -523,19 +586,23 @@ class RedisPubSub:
         Channel direction rules:
           - 'node_update' is Django → Manager; we see the echo of our own
             post_save publish and skip it silently here.
-          - 'run_session' and 'deactivate' are Manager → Django and are the
-            only actions consumed on this side.
+          - 'run_session', 'deactivate' and 'missed' are Manager → Django and
+            are the only actions consumed on this side.
 
         Supported actions:
           - 'run_session' → start a session via ScheduleTriggerService
-            (guard checks + run_session + increment_runs — all atomic)
+            (guard checks + run_session + increment_runs in one transaction; the
+            session is published to crew only after it commits)
           - 'deactivate'  → set is_active=False (published by Manager after a
             once-mode fire or when APScheduler auto-removes a job, e.g. when
             end_date is reached)
+          - 'missed'      → set is_active=False and record missed_run_at
+            (a once-mode run was missed while Manager was down)
 
         Input:
             message["data"] — JSON string:
             {"action": "run_session"|"deactivate", "node_id": <int>}
+            {"action": "missed", "node_id": <int>, "scheduled_at": <ISO 8601 UTC>}
         """
         try:
             logger.debug("[SchedulePubSub] Received: {}", message)
@@ -554,6 +621,8 @@ class RedisPubSub:
                 self._handle_schedule_run_session(node_id)
             elif action == "deactivate":
                 self._handle_schedule_deactivate(node_id)
+            elif action == "missed":
+                self._handle_schedule_missed(node_id, data.get("scheduled_at"))
             else:
                 logger.warning(f"[SchedulePubSub] Unknown action: {action}")
         except Exception as e:
@@ -566,7 +635,7 @@ class RedisPubSub:
         All business logic is encapsulated in the service:
           - guard checks (start_date, end_date, max_runs)
           - select_for_update(skip_locked=True) for race condition protection
-          - run_session()
+          - run_session(), whose publish to crew waits for the transaction to commit
           - atomic current_runs increment via F()
 
         Input:  node_id — PK of the ScheduleTriggerNode
@@ -584,6 +653,27 @@ class RedisPubSub:
             ScheduleTriggerService().deactivate_node(node_id)
         except Exception as e:
             logger.error(f"[SchedulePubSub] Error deactivating node {node_id}: {e}")
+
+    def _handle_schedule_missed(self, node_id: int, raw_scheduled_at):
+        try:
+            scheduled_at = datetime.fromisoformat(raw_scheduled_at)
+        except (TypeError, ValueError):
+            logger.warning(
+                f"[SchedulePubSub] Invalid scheduled_at {raw_scheduled_at!r} "
+                f"in 'missed' for node {node_id}"
+            )
+            return
+        if scheduled_at.tzinfo is None:
+            logger.warning(
+                f"[SchedulePubSub] scheduled_at {raw_scheduled_at!r} in 'missed' "
+                f"for node {node_id} has no timezone"
+            )
+            return
+        try:
+            close_old_connections()
+            ScheduleTriggerService().mark_missed(node_id, scheduled_at)
+        except Exception as e:
+            logger.error(f"[SchedulePubSub] Error marking missed run for node {node_id}: {e}")
 
 
 def _timed(label: str, handler: callable, log_every_duration: bool = False) -> callable:

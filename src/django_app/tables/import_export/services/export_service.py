@@ -7,6 +7,10 @@ from tables.import_export.enums import EntityType
 from tables.import_export.export_exclusions import ExcludedEntity, ExcludedEntityRecorder
 from tables.import_export.permissions import ExportAccessPolicy
 from tables.import_export.registry import EntityRegistry
+from tables.import_export.strategies.custom_library import (
+    assert_custom_libraries_readable,
+    trim_custom_library_versions,
+)
 
 
 @dataclass
@@ -28,8 +32,27 @@ class ExportService:
         policy: ExportAccessPolicy,
         include_knowledge: bool = False,
     ) -> ExportResult:
+        """Export entities of one type; see `export_selection`."""
+        return self.export_selection(
+            {entity_type: entity_ids},
+            main_entity=entity_type,
+            org_id=org_id,
+            policy=policy,
+            include_knowledge=include_knowledge,
+        )
+
+    def export_selection(
+        self,
+        entity_ids_by_type: dict[EntityType, list[int]],
+        *,
+        main_entity: str,
+        org_id: int | None,
+        policy: ExportAccessPolicy,
+        include_knowledge: bool = False,
+    ) -> ExportResult:
         """Export entities with their dependencies, leaving out those `policy` denies.
 
+        A dependency several entities share is exported once, whatever their types.
         The requested entities themselves are never filtered; only dependencies
         reached from them are, and anything reachable only through a denied
         dependency is dropped with it.
@@ -38,11 +61,14 @@ class ExportService:
             self.registry, org_id=org_id, policy=policy, include_knowledge=include_knowledge
         )
 
-        for entity_id in entity_ids:
-            collector.collect(entity_type, entity_id)
+        for entity_type, entity_ids in entity_ids_by_type.items():
+            for entity_id in entity_ids:
+                collector.collect(entity_type, entity_id)
 
         data = collector.to_dict()
-        data[MAIN_ENTITY_KEY] = entity_type
+        assert_custom_libraries_readable(data, policy)
+        trim_custom_library_versions(data)
+        data[MAIN_ENTITY_KEY] = main_entity
         data["version"] = IMPORT_VERSION
         return ExportResult(data=data, excluded=collector.excluded)
 

@@ -14,6 +14,7 @@
                 [rowDropListId]="parameterRowDropListId(section.inputType)"
                 [rowDropListConnectedTo]="parameterRowDropConnectedTo()"
                 [rowSyncRevision]="parameterRowSyncRevision()"
+                [getCellTourAnchor]="section.inputType === 'agent_input' ? firstAgentValueRowTourAnchor : null"
                 (rowsChange)="onSectionRowsChange(section.inputType, $event)"
                 (navigateRow)="onNavigate($event)"
                 (crossListDrop)="onCrossListDrop($event)"

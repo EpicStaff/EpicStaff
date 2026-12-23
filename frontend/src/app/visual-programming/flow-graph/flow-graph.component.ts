@@ -44,11 +44,20 @@ import {
     FZoomDirective,
     ICurrentSelection,
 } from '@foblex/flow';
-import { AppSvgIconComponent, AuthorshipDetailsSource } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    AuthorshipDetailsSource,
+    dialogShellConfig,
+    Issue,
+    IssuesPanelComponent,
+    largeDialogShellConfig,
+} from '@shared/components';
 import { NODE_COLORS, NodeType, ShortcutParams } from '@shared/models';
 import { SECRET_CODE_COPY_NEEDS_USE_MESSAGE } from '@shared/utils';
 import { fromEvent, Subject } from 'rxjs';
 
+import { CreateFlowTourActions } from '../../features/create-flow-tour/create-flow-tour-actions.service';
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../features/create-flow-tour/create-flow-tour-anchors';
 import { GetGraphLightRequest, GraphContentDto } from '../../features/flows/models/graph.model';
 import { PermissionsService } from '../../services/auth/permissions.service';
 import { ToastService } from '../../services/notifications';
@@ -104,6 +113,7 @@ import { OrthogonalPathBuilder } from '../core/routing/orthogonal.path-builder';
 import { ClipboardData, ClipboardService, PasteResult } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
 import { FlowDiffStateService } from '../services/flow-diff-state.service';
+import { FlowIssuesService } from '../services/flow-issues.service';
 import {
     FILE_NODES_NEED_FILES_READ_MESSAGE,
     FlowReadOnlyService,
@@ -196,6 +206,7 @@ const IMPORT_GAP_PX = 200;
         FlowFilesButtonComponent,
         MatTooltipModule,
         NoteRegionHighlightComponent,
+        IssuesPanelComponent,
     ],
 })
 export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
@@ -259,6 +270,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     protected readonly CONNECTION_DELETE_BUTTON_POSITION = 0.56;
     protected readonly eResizeHandleType = EFResizeHandleType;
     protected readonly NodeType = NodeType;
+    protected readonly createFlowTourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 
     protected mouseCursorPosition: IPoint = { x: 0, y: 0 };
     protected contextMenuPosition = signal<IPoint>({ x: 0, y: 0 });
@@ -422,6 +434,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     protected readonly sidePanelService = inject(SidePanelService);
     protected readonly flowReadOnly = inject(FlowReadOnlyService);
     protected readonly flowDiffState = inject(FlowDiffStateService);
+    protected readonly flowIssues = inject(FlowIssuesService);
     private readonly undoRedoService = inject(UndoRedoService);
     private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly clipboardService = inject(ClipboardService);
@@ -437,9 +450,13 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     protected readonly keymap = inject(KeymapService);
     private readonly permissions = inject(PermissionsService);
     private readonly destroyRef = inject(DestroyRef);
+    private tourEditorTeardown: (() => void) | null = null;
+    private tourActionsRef: CreateFlowTourActions | null = null;
+    protected readonly tourPaletteReadOnly = computed(() => this.tourActionsRef?.paletteSelectionLocked() ?? false);
+    protected readonly tourPanelReadOnly = computed(() => this.tourActionsRef?.panelSelectionLocked() ?? false);
     private readonly ngZone = inject(NgZone);
-    /** Set by `fitAfterNextFlowChange`, used up when the next `flowState` is applied. */
-    private fitOnNextFlowChange = false;
+    /** Set by `fitAfterNextFlowChange` or `restoreAfterNextFlowChange`, used up when the next `flowState` is applied. */
+    private viewportOnNextFlowChange: FlowViewport | 'fit' | null = null;
 
     // Start from the current count so a canvas re-created after an earlier save request
     // (e.g. when leaving version preview) does not replay it. untracked: this initialiser runs
@@ -798,6 +815,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         if (this.initialNodeId) {
             this.sidePanelService.setSelectedNodeId(this.initialNodeId);
         }
+        this.registerTourHandles();
     }
 
     public ngOnChanges(changes: SimpleChanges): void {
@@ -815,10 +833,15 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         }
         if (changes['flowState'] && !changes['flowState'].firstChange) {
             this.applyIncomingFlowState(this.flowState);
-            if (this.fitOnNextFlowChange) {
-                this.fitOnNextFlowChange = false;
+            const viewport = this.viewportOnNextFlowChange;
+            if (viewport !== null) {
+                this.viewportOnNextFlowChange = null;
                 setTimeout(() => {
-                    this.fCanvasComponent.fitToScreen({ x: 200, y: 100 }, false);
+                    if (viewport === 'fit') {
+                        this.fCanvasComponent.fitToScreen({ x: 200, y: 100 }, false);
+                    } else {
+                        this.applyViewport(viewport);
+                    }
                 }, 0);
             }
         }
@@ -835,6 +858,86 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         this.overlayNodesObserver?.disconnect();
         this.destroy$.next();
         this.destroy$.complete();
+        this.tourEditorTeardown?.();
+        this.tourEditorTeardown = null;
+        this.tourActionsRef = null;
+    }
+
+    /**
+     * Wires this editor into the Create Flow tour: signals the tour watches advance on (context menu open,
+     * settings panel open, a Python node exists, Start → latest Python connected), plus the methods the tour's
+     * Back/forward handlers call to put the editor in the right state again.
+     */
+    private registerTourHandles(): void {
+        // Latest Python node by canvas index — the most recently created one is the last of its type in the list.
+        const latestPythonNode = computed(() => {
+            const pythonNodes = this.flowService.nodes().filter((n) => n.type === NodeType.PYTHON);
+            return pythonNodes.length ? pythonNodes[pythonNodes.length - 1] : null;
+        });
+        const startNode = computed(() => this.flowService.nodes().find((n) => n.type === NodeType.START) ?? null);
+        const isContextMenuOpen = computed(() => this.showContextMenu());
+        const isNodeSettingsPanelOpen = computed(() => {
+            const selected = this.sidePanelService.selectedNode();
+            return !!selected && !!PANEL_COMPONENT_MAP[selected.type];
+        });
+        const hasPythonNode = computed(() => latestPythonNode() !== null);
+        const hasConnectionStartToLatestPython = computed(() => {
+            const start = startNode();
+            const python = latestPythonNode();
+            if (!start || !python) return false;
+            return this.flowService
+                .connections()
+                .some((conn) => conn.sourceNodeId === start.id && conn.targetNodeId === python.id);
+        });
+
+        const tourActions = this.injector.get(CreateFlowTourActions);
+        this.tourActionsRef = tourActions;
+        this.tourEditorTeardown = tourActions.registerFlowEditor({
+            isContextMenuOpen,
+            isNodeSettingsPanelOpen,
+            hasPythonNode,
+            hasConnectionStartToLatestPython,
+            closeContextMenu: () => this.onCloseContextMenu(),
+            openContextMenuAtDefaultPosition: () => {
+                const host = this.flowHost().nativeElement.getBoundingClientRect();
+                this.contextMenuPosition.set({
+                    x: host.left + host.width / 2,
+                    y: host.top + host.height / 2,
+                });
+                this.showContextMenu.set(true);
+            },
+            removeLatestPythonNode: () => {
+                // Back step must undo its own node creation; bypass the lock intentionally.
+                const python = latestPythonNode();
+                if (!python) return;
+                this.arrangeAnimator.markUnarranged();
+                this.deleteSelections({
+                    fNodeIds: [python.id],
+                    fGroupIds: [],
+                    fConnectionIds: [],
+                });
+            },
+            closeNodeSettingsPanel: () => this.sidePanelService.clearSelection(),
+            openLatestPythonNodePanel: () => {
+                const python = latestPythonNode();
+                if (python) void this.sidePanelService.trySelectNode(python);
+            },
+            removeConnectionStartToLatestPython: () => {
+                const start = startNode();
+                const python = latestPythonNode();
+                if (!start || !python) return;
+                const connection = this.flowService
+                    .connections()
+                    .find((conn) => conn.sourceNodeId === start.id && conn.targetNodeId === python.id);
+                if (connection) {
+                    this.deleteSelections({
+                        fNodeIds: [],
+                        fGroupIds: [],
+                        fConnectionIds: [connection.id],
+                    });
+                }
+            },
+        });
     }
 
     public onInitialized(): void {
@@ -862,7 +965,12 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
 
     /** Fits the flow to the screen once the next `flowState` is applied, e.g. when the host binds another canvas. */
     public fitAfterNextFlowChange(): void {
-        this.fitOnNextFlowChange = true;
+        this.viewportOnNextFlowChange = 'fit';
+    }
+
+    /** Shows `viewport` once the next `flowState` is applied, e.g. when the host opens another flow on this canvas. */
+    public restoreAfterNextFlowChange(viewport: FlowViewport): void {
+        this.viewportOnNextFlowChange = viewport;
     }
 
     /** The current pan and zoom, or null before the canvas exists. */
@@ -995,20 +1103,31 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         const isFileNodeBlocked = (node: NodeModel): boolean => this.flowReadOnly.needsFilesRead(node.type);
         const isTriggerBlocked = (node: NodeModel): boolean =>
             !isFileNodeBlocked(node) && this.flowReadOnly.isNodeTypeReadOnly(node.type);
+        // A pasted Human approval node is a new one: its approvers need Flows:Use and Members:Read.
+        const isHumanApprovalBlocked = (node: NodeModel): boolean =>
+            !isFileNodeBlocked(node) && !isTriggerBlocked(node) && !this.flowReadOnly.canCreateNodeType(node.type);
         const isSecretCodeBlocked = (node: NodeModel): boolean =>
             this.flowReadOnly.isSecretCodeLocked(codeSecretIds(node));
         const { skippedNodeCount } = this.insertNodes(
             clipboardData,
             pastePosition,
-            (node) => !isFileNodeBlocked(node) && !isTriggerBlocked(node) && !isSecretCodeBlocked(node)
+            (node) =>
+                !isFileNodeBlocked(node) &&
+                !isTriggerBlocked(node) &&
+                !isHumanApprovalBlocked(node) &&
+                !isSecretCodeBlocked(node)
         );
         if (skippedNodeCount > 0) {
             const fileNodeCount = clipboardData.nodes.filter(isFileNodeBlocked).length;
             const triggerCount = clipboardData.nodes.filter(isTriggerBlocked).length;
-            const secretCodeCount = skippedNodeCount - triggerCount - fileNodeCount;
+            const humanApprovalCount = clipboardData.nodes.filter(isHumanApprovalBlocked).length;
+            const secretCodeCount = skippedNodeCount - triggerCount - fileNodeCount - humanApprovalCount;
             const reasons = [
                 triggerCount > 0
                     ? `${triggerCount} trigger node${triggerCount > 1 ? 's were' : ' was'} not pasted. ${TRIGGER_NODES_NEED_USE_MESSAGE}`
+                    : null,
+                humanApprovalCount > 0
+                    ? `${humanApprovalCount} Human approval node${humanApprovalCount > 1 ? 's were' : ' was'} not pasted. ${this.flowReadOnly.humanApprovalNodesBlockedMessage()}`
                     : null,
                 fileNodeCount > 0
                     ? `${fileNodeCount} node${fileNodeCount > 1 ? 's were' : ' was'} not pasted. ${FILE_NODES_NEED_FILES_READ_MESSAGE}`
@@ -1026,7 +1145,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             this.flowReadOnly.notifyBlocked();
             return;
         }
-        if (this.isEditingLocked()) {
+        if (this.isEditingLocked() || this.isNodeDeletionLocked()) {
             return;
         }
 
@@ -1040,7 +1159,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             this.flowReadOnly.notifyBlocked();
             return;
         }
-        if (this.isEditingLocked()) {
+        if (this.isEditingLocked() || this.isNodeDeletionLocked()) {
             return;
         }
 
@@ -1060,7 +1179,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
             return;
         }
         this.arrangeAnimator.markUnarranged();
-        if (this.isEditingLocked()) {
+        if (this.isEditingLocked() || this.isNodeDeletionLocked()) {
             return;
         }
 
@@ -1069,7 +1188,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     public onDeleteNode(node: NodeModel): void {
-        if (this.isEditingLocked()) {
+        if (this.isEditingLocked() || this.isNodeDeletionLocked()) {
             return;
         }
         this.arrangeAnimator.markUnarranged();
@@ -1112,8 +1231,8 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         if (!event.data || typeof event.data !== 'object') {
             return;
         }
-        if (this.flowReadOnly.isNodeTypeReadOnly((event.data as NodeModel).type)) {
-            this.flowReadOnly.notifyNodeTypeBlocked((event.data as NodeModel).type);
+        if (!this.flowReadOnly.canCreateNodeType((event.data as NodeModel).type)) {
+            this.flowReadOnly.notifyNodeCreationBlocked((event.data as NodeModel).type);
             return;
         }
 
@@ -1215,19 +1334,13 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         }
     }
 
-    /** Opens the full-screen note edit dialog for `noteNode`, then applies the result. */
     private openNoteDialog(noteNode: GraphNoteModel): void {
         const data: NoteEditDialogData = {
             node: noteNode,
             authorship: this.nodeAuthorshipStore.authorshipOf(noteNode),
             readonly: this.flowReadOnly.isReadOnly(),
         };
-        const dialogRef = this.dialog.open(NoteEditDialogComponent, {
-            data,
-            disableClose: true,
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-        });
+        const dialogRef = this.dialog.open(NoteEditDialogComponent, largeDialogShellConfig({ data }));
 
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result: unknown) => {
             if (
@@ -1497,11 +1610,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     protected openSettings(): void {
-        this.dialog.open(FlowSettingsPanelComponent, {
-            width: '480px',
-            maxWidth: '90vw',
-            injector: this.injector,
-        });
+        this.dialog.open(FlowSettingsPanelComponent, dialogShellConfig({ injector: this.injector }));
     }
 
     public updateMouseTrackerPosition(event: IPoint): void {
@@ -1628,11 +1737,11 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         const ids = this.selectionManager.extractableSelectedNodeIds();
         if (ids.size === 0) return;
         // Extracting creates the nodes again in the new subflow.
-        const readOnlyNode = this.flowService
+        const blockedNode = this.flowService
             .nodes()
-            .find((node) => ids.has(node.id) && this.flowReadOnly.isNodeTypeReadOnly(node.type));
-        if (readOnlyNode) {
-            this.flowReadOnly.notifyNodeTypeBlocked(readOnlyNode.type);
+            .find((node) => ids.has(node.id) && !this.flowReadOnly.canCreateNodeType(node.type));
+        if (blockedNode) {
+            this.flowReadOnly.notifyNodeCreationBlocked(blockedNode.type);
             return;
         }
         this.extractToSubflow.emit(ids);
@@ -1787,8 +1896,8 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     private addNodeAt(request: CreateNodeRequest, clientPoint: IPoint | null): void {
-        if (this.flowReadOnly.isNodeTypeReadOnly(request.type)) {
-            this.flowReadOnly.notifyNodeTypeBlocked(request.type);
+        if (!this.flowReadOnly.canCreateNodeType(request.type)) {
+            this.flowReadOnly.notifyNodeCreationBlocked(request.type);
             return;
         }
 
@@ -1810,7 +1919,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
 
     private addCreatedNode(request: CreateNodeRequest, position: IPoint, defaults: NodeCreationDefaults): void {
         // The canvas may have turned read-only (e.g. a version preview) while the node waited.
-        if (this.flowReadOnly.isNodeTypeReadOnly(request.type)) return;
+        if (!this.flowReadOnly.canCreateNodeType(request.type)) return;
 
         this.arrangeAnimator.markUnarranged();
         this.undoRedoService.stateChanged();
@@ -1856,6 +1965,20 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
         return this.isDialogOpen() || this.isSaving || this.flowReadOnly.isReadOnly();
     }
 
+    // Narrower than `isEditingLocked` — just deletion. True while the Create Flow tour has asked for the Python node
+    // to stay put (steps `open-node-settings` through `connect-nodes` all reference it); blocking all editing for
+    // eight steps would also freeze copy / paste / save / undo, which the tour never asked to freeze.
+    private isNodeDeletionLocked(): boolean {
+        return this.tourActionsRef?.nodeDeletionLocked() ?? false;
+    }
+
+    // Reads the tour's editor-chrome lock. Template binds this to `[data-editor-chrome-lock]` on the six buttons the
+    // `connect-nodes` step must keep inert: Domain, Keyboard shortcuts, Extract to Subflow, Export & Import nodes,
+    // Add files, Flow settings.
+    protected isEditorChromeLocked(): boolean {
+        return this.tourActionsRef?.editorChromeLocked() ?? false;
+    }
+
     private updateStartNodeInitialState(newState: Record<string, unknown>): void {
         const startNode = this.flowService.nodes().find((node) => node.type === NodeType.START) as
             | StartNodeModel
@@ -1892,6 +2015,14 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
      */
     private startVariablesDiff(startNodeId: string): CodeChange | null {
         return jsonChangeFor(this.flowDiffState.nodeDiff(startNodeId), 'variables');
+    }
+
+    protected onIssueClick({ path }: Issue): void {
+        const node = this.flowService.nodes().find((candidate) => candidate.id === path);
+        if (!node) return;
+        this.flowIssues.isPanelOpen.set(false);
+        this.onZoomInNode(node);
+        if (node.type !== NodeType.START) void this.sidePanelService.trySelectNode(node);
     }
 
     public openNodePanel(nodeId: string): void {

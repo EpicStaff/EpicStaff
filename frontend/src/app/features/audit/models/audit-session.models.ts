@@ -14,6 +14,7 @@ export type AuditNodeType =
     | 'DECISION_TABLE'
     | 'CLASSIFICATION_DECISION_TABLE'
     | 'KEY_VALUE'
+    | 'HUMAN_APPROVAL'
     | 'END'
     | 'SCHEDULE_TRIGGER'
     | 'WEBHOOK_TRIGGER'
@@ -80,4 +81,6 @@ export interface AuditExportRequest {
     filters?: AuditFilterNode;
     query?: string;
     match_scope?: AuditMatchScope;
+    /** IANA zone the file writes its dates in, with their offset; `null` writes them as the auditor stores them. */
+    time_zone?: string | null;
 }

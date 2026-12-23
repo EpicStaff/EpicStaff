@@ -78,7 +78,6 @@ import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
                 font-size: 12px;
                 font-weight: 400;
                 line-height: 1.3;
-                letter-spacing: 0;
             }
 
             .status-stop-square {
@@ -135,7 +134,7 @@ export class StatusBadgeComponent {
             case GraphSessionStatus.ENDED:
                 return 'Completed';
             case GraphSessionStatus.WAITING_FOR_USER:
-                return 'Waiting for User';
+                return 'Waiting';
             case GraphSessionStatus.PENDING:
                 return 'Pending';
             case GraphSessionStatus.EXPIRED:

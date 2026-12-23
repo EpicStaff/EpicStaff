@@ -1,26 +1,12 @@
-<div
-    class="dialog"
+<app-dialog-shell
+    dialogTitle="Duplicate role"
+    [closeDisabled]="isSubmitting()"
+    [closeOnBackdrop]="false"
     (appEnterSubmit)="onCopy()"
     [appEnterSubmitDisabled]="!canSubmit() || form.invalid"
 >
-    <div class="header">
-        <span class="title">Duplicate role</span>
-        <button
-            type="button"
-            class="close-btn"
-            aria-label="Close"
-            matTooltip="Close"
-            (click)="onCancel()"
-        >
-            <app-svg-icon
-                icon="x"
-                size="20px"
-            />
-        </button>
-    </div>
-
     <form
-        class="body"
+        class="form"
         [formGroup]="form"
     >
         <div class="control">
@@ -64,19 +50,19 @@
         </div>
     </form>
 
-    <div class="footer">
-        <app-button
-            type="outline-primary"
-            (click)="onCancel()"
-        >
-            Cancel
-        </app-button>
-        <app-button
-            type="primary"
-            [disabled]="!canSubmit() || form.invalid"
-            (click)="onCopy()"
-        >
-            Duplicate
-        </app-button>
-    </div>
-</div>
+    <app-button
+        dialogFooter="cancel"
+        type="outline-primary"
+        (click)="onCancel()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogFooter
+        type="primary"
+        [disabled]="!canSubmit() || form.invalid"
+        (click)="onCopy()"
+    >
+        Duplicate
+    </app-button>
+</app-dialog-shell>

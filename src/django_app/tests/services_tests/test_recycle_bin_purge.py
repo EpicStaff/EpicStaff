@@ -8,20 +8,15 @@ from django.utils import timezone
 
 from agents.models import AgentDefinition, Surface
 from rbac.models import Organization
+from realtime.models import RealtimeChannel, TwilioChannel
 from src.shared.enums.knowledge_new import RAGStrategy
 from tables.clients.errors import ClientNotAvailableError, ClientResourceNotFoundError
 from tables.exceptions import NotInRecycleBinError
 from tables.models import (
-    Agent,
-    AgentPythonCodeToolConfigs,
-    Crew,
-    CrewNode,
     DocumentContent,
     DocumentMetadata,
     Graph,
     PythonCode,
-    PythonCodeTool,
-    PythonCodeToolConfig,
     SourceCollection,
     StorageFile,
     TaskNode,
@@ -35,6 +30,7 @@ from tables.services.storage_service.recycle_bin import StorageRecycleBinService
 from tests.rbac_cross_org_fixtures import acme, beta  # noqa: F401  -- fixtures
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 from tests.knowledge_content import stored_document_content
+from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 KNOWLEDGE_DELETE = "tables.clients.KnowledgeClient.delete"
 
@@ -196,6 +192,26 @@ class TestPurgeExpired:
 
         assert not PythonCodeTool.all_objects.filter(pk=tool.pk).exists()
 
+    def test_with_realtime_off_an_expired_voice_channel_still_goes_with_its_number(
+        self, default_org, settings
+    ):
+        """Voice off hides the bin, but must not keep a channel and its number past retention."""
+        settings.REALTIME_ENABLED = False
+        channel = RealtimeChannel.objects.create(org=default_org, name="Support line")
+        TwilioChannel.objects.create(channel=channel, phone_number="+15550001111")
+        channel.delete()
+        batch = RealtimeChannel.all_objects.get(pk=channel.pk).soft_delete_batch
+        for model in (RealtimeChannel, TwilioChannel):
+            model.all_objects.filter(soft_delete_batch=batch).update(
+                soft_deleted_at=timezone.now() - timedelta(days=8)
+            )
+
+        result = PurgeService.purge_expired()
+
+        assert result["realtime.RealtimeChannel"] == 1
+        assert not RealtimeChannel.all_objects.filter(pk=channel.pk).exists()
+        assert not TwilioChannel.all_objects.filter(pk=channel.pk).exists()
+
     def test_an_expired_storage_batch_goes_with_its_trash_objects(self, storage_org, storage_manager):
         seed_file(storage_manager._backend, storage_org.id, "docs/a.txt", b"a")
         storage_manager.delete(storage_org.id, "docs/a.txt", user=None)
@@ -318,10 +334,6 @@ def _bin_on_its_own(model, row, days_ago):
     )
 
 
-def _tool_config(org, tool, name):
-    return PythonCodeToolConfig.objects.create(org=org, tool=tool, name=name)
-
-
 @pytest.mark.django_db
 class TestSweepStaysInEachRowsOrg:
     """The sweep of leftover expired rows deletes rows of many organizations at once.
@@ -333,42 +345,6 @@ class TestSweepStaysInEachRowsOrg:
     @pytest.fixture(autouse=True)
     def retention_seven_days(self, settings, storage_manager):
         settings.RECYCLE_BIN_RETENTION_DAYS = 7
-
-    def test_a_row_whose_delete_reaches_another_org_is_kept_and_the_rest_swept(
-        self, acme, beta, python_code_tool
-    ):
-        reaching = _tool_config(acme, python_code_tool, "Reaches beta")
-        own = _tool_config(acme, python_code_tool, "Acme only")
-        other_org = _tool_config(beta, python_code_tool, "Beta only")
-        beta_agent = Agent.objects.create(org=beta, role="beta", goal="goal")
-        foreign_link = AgentPythonCodeToolConfigs.objects.create(
-            agent=beta_agent, pythoncodetoolconfig=reaching
-        )
-        for config in (reaching, own, other_org):
-            _bin_on_its_own(PythonCodeToolConfig, config, days_ago=8)
-
-        result = PurgeService.purge_expired()
-
-        assert result["tables.PythonCodeToolConfig"] == 2
-        assert list(PythonCodeToolConfig.all_objects.values_list("pk", flat=True)) == [reaching.pk]
-        assert PythonCodeToolConfig.deleted_objects.filter(pk=reaching.pk).exists()
-        assert AgentPythonCodeToolConfigs.objects.filter(pk=foreign_link.pk).exists()
-
-    def test_a_row_owned_by_two_orgs_is_kept_and_the_rest_swept(self, acme, beta):
-        acme_flow = Graph.objects.create(org=acme, name="Acme")
-        two_orgs = CrewNode.objects.create(
-            graph=acme_flow, node_name="foreign crew", crew=Crew.objects.create(org=beta, name="Beta")
-        )
-        own = CrewNode.objects.create(
-            graph=acme_flow, node_name="own crew", crew=Crew.objects.create(org=acme, name="Acme")
-        )
-        for node in (two_orgs, own):
-            _bin_on_its_own(CrewNode, node, days_ago=8)
-
-        PurgeService.purge_expired()
-
-        assert CrewNode.deleted_objects.filter(pk=two_orgs.pk).exists()
-        assert not CrewNode.all_objects.filter(pk=own.pk).exists()
 
     def test_a_root_whose_purge_reaches_another_org_is_kept(self, acme, beta):
         reaching, own = (

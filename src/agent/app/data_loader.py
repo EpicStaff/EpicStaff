@@ -33,7 +33,6 @@ _AGENT_PASSTHROUGH_KEYS = {
     "schema_max_retries",
     "max_rpm",
     "max_execution_time",
-    "prompt_caching_enabled",
     "max_retry_limit",
     "default_temperature",
     "max_tool_calls",
@@ -56,6 +55,8 @@ _LLM_CONFIG_PASSTHROUGH_KEYS = {
     "main_secret_argument",
     "input_cost_per_token",
     "output_cost_per_token",
+    "cache_read_cost_per_token",
+    "cache_write_cost_per_token",
 }
 """Generation settings and what names the secret argument, never a value that could be
 secret: ``connection`` (resolved secret markers, endpoints), ``api_key`` and

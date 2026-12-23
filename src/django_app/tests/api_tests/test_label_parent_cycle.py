@@ -1,6 +1,7 @@
 import pytest
 from rest_framework.test import APIClient
 
+from tables.models import Graph
 from tables.models.label_models import Label
 from rbac.models import Organization, OrganizationUser, Role
 from tests.error_envelope import details_by_attr
@@ -121,3 +122,21 @@ def test_label_with_stored_parent_cycle_reads_partial_path(client_a, org_a):
 
     assert resp.status_code == 200
     assert resp.data["full_path"] == "Label2/Label1"
+
+
+@pytest.mark.django_db
+def test_filtering_flows_by_a_label_in_a_stored_parent_cycle_ends(client_a, org_a):
+    label1 = Label.objects.create(name="Label1", org=org_a, scope=Label.Scope.FLOW)
+    label2 = Label.objects.create(
+        name="Label2", org=org_a, scope=Label.Scope.FLOW, parent=label1
+    )
+    Label.objects.filter(pk=label1.pk).update(parent_id=label2.pk)
+    labelled = Graph.objects.create(name="Labelled", org=org_a)
+    labelled.labels.set([label2])
+    Graph.objects.create(name="Unlabelled", org=org_a)
+
+    resp = client_a.get(f"/api/graphs/?label_id={label1.id}")
+
+    assert resp.status_code == 200
+    rows = resp.data["results"] if "results" in resp.data else resp.data
+    assert [row["id"] for row in rows] == [labelled.id]

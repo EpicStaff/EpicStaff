@@ -1,7 +1,7 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { computed, DestroyRef, effect, inject, Injectable, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ConfirmationDialogService } from '@shared/components';
+import { ConfirmationDialogService, dialogShellConfig, largeDialogShellConfig } from '@shared/components';
 import { downloadBlob, escapeHtml, recycleBinNotice } from '@shared/utils';
 import { defer, EMPTY, forkJoin, from, Observable, of, Subject, Subscription } from 'rxjs';
 import { catchError, concatMap, finalize, map, switchMap, toArray } from 'rxjs/operators';
@@ -9,7 +9,6 @@ import { catchError, concatMap, finalize, map, switchMap, toArray } from 'rxjs/o
 import { ToastService } from '../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../services/recycle-bin';
 import {
-    ADD_TO_COLLECTION_DIALOG_TITLE_ID,
     AddToCollectionDialogComponent,
     AddToCollectionDialogData,
 } from '../../knowledge-sources/components/add-to-collection-dialog/add-to-collection-dialog.component';
@@ -463,7 +462,7 @@ export class StorageTreeFacade {
         const data: CreateFolderDialogData = folderPath ? { folderPath } : {};
         const dialogRef = this.dialog.open<CreateFolderDialogResult, CreateFolderDialogData>(
             CreateFolderDialogComponent,
-            { data }
+            largeDialogShellConfig({ data })
         );
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (!result) return;
@@ -503,9 +502,10 @@ export class StorageTreeFacade {
     }
 
     private handleAddToFlow(item: StorageItem): void {
-        const dialogRef = this.dialog.open<AddToFlowDialogResult, AddToFlowDialogData>(AddToFlowDialogComponent, {
-            data: { item },
-        });
+        const dialogRef = this.dialog.open<AddToFlowDialogResult, AddToFlowDialogData>(
+            AddToFlowDialogComponent,
+            dialogShellConfig({ data: { item } })
+        );
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (!result) return;
             const path = item.type === 'folder' && !item.path.endsWith('/') ? `${item.path}/` : item.path;
@@ -527,9 +527,10 @@ export class StorageTreeFacade {
     }
 
     private handleCopy(item: StorageItem): void {
-        const dialogRef = this.dialog.open<CopyToDialogResult, CopyToDialogData>(CopyToDialogComponent, {
-            data: { item },
-        });
+        const dialogRef = this.dialog.open<CopyToDialogResult, CopyToDialogData>(
+            CopyToDialogComponent,
+            dialogShellConfig({ data: { item } })
+        );
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (!result) return;
             this.storageApiService
@@ -707,10 +708,10 @@ export class StorageTreeFacade {
             this.toastService.error('None of the selected items could be added');
             return;
         }
-        this.dialog.open<ImportFromStorageResponse, AddToCollectionDialogData>(AddToCollectionDialogComponent, {
-            data: { items },
-            ariaLabelledBy: ADD_TO_COLLECTION_DIALOG_TITLE_ID,
-        });
+        this.dialog.open<ImportFromStorageResponse, AddToCollectionDialogData>(
+            AddToCollectionDialogComponent,
+            dialogShellConfig({ data: { items } })
+        );
     }
 
     private triggerRenameForNewFolder(targetPath: string, retriesLeft = 20): void {
@@ -804,15 +805,18 @@ export class StorageTreeFacade {
     }
 
     private openDetailsDialog(details: StorageItemInfo, fallbackPath: string, fallbackType: 'file' | 'folder'): void {
-        this.dialog.open(StorageDetailsDialogComponent, {
-            data: {
-                ...details,
-                type: details.type ?? fallbackType,
-                path: details.path || fallbackPath,
-                usedIn: details.graphs ?? [],
-                graphs: details.graphs ?? [],
-            },
-        });
+        this.dialog.open(
+            StorageDetailsDialogComponent,
+            dialogShellConfig({
+                data: {
+                    ...details,
+                    type: details.type ?? fallbackType,
+                    path: details.path || fallbackPath,
+                    usedIn: details.graphs ?? [],
+                    graphs: details.graphs ?? [],
+                },
+            })
+        );
     }
 
     private handleDownloadSelected(selectedItems: StorageItem[]): void {

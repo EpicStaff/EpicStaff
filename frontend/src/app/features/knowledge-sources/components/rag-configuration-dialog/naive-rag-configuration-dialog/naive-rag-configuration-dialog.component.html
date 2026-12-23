@@ -1,39 +1,43 @@
-<div class="dialog">
-    <div class="dialog__header">
-        <span class="dialog__header-title"> Naive RAG Configuration </span>
+<app-dialog-shell
+    #shell
+    dialogTitle="Naive RAG Configuration"
+    size="large"
+    bodyLayout="fill"
+    [showClose]="false"
+    [beforeClose]="confirmClose"
+>
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="shell.close()"
+    >
+        Close
+    </app-button>
 
-        <div class="dialog__actions">
-            <app-button
-                type="outline-primary"
-                (click)="onClose()"
-            >
-                Close
-            </app-button>
-
-            @if (isIndexing()) {
-                <app-button
-                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
-                    type="primary"
-                    (click)="stopIndexing(processingDocIds())"
-                >
-                    Stop indexing
-                </app-button>
-            } @else {
-                <app-button
-                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
-                    type="primary"
-                    [disabled]="indexingDisabled()"
-                    (click)="runIndexing()"
-                >
-                    Save & run indexing
-                </app-button>
-            }
-        </div>
-    </div>
+    @if (isIndexing()) {
+        <app-button
+            *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+            dialogHeaderActions
+            type="primary"
+            (click)="stopIndexing(processingDocIds())"
+        >
+            Stop indexing
+        </app-button>
+    } @else {
+        <app-button
+            *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+            dialogHeaderActions
+            type="primary"
+            [disabled]="indexingDisabled()"
+            (click)="runIndexing()"
+        >
+            Index selected
+        </app-button>
+    }
 
     <app-naive-rag-configuration
         class="dialog__content"
         [naiveRagId]="data.ragId"
         [collectionId]="data.collectionId"
     />
-</div>
+</app-dialog-shell>

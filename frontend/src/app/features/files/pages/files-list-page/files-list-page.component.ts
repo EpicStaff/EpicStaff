@@ -13,13 +13,20 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { ActivatedRoute, NavigationEnd, Router, RouterLink, RouterLinkActive } from '@angular/router';
-import { AppSvgIconComponent, ButtonComponent, SpinnerComponent, TabButtonComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    ButtonComponent,
+    largeDialogShellConfig,
+    SpinnerComponent,
+    TabButtonComponent,
+} from '@shared/components';
 import { DragHoverDirective, HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { filter, map, startWith } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { KeyValueTablesPageComponent } from '../../../key-value-tables/pages/key-value-tables-page/key-value-tables-page.component';
 import { CollectionsImportComponent } from '../../../knowledge-sources/components/collections-import/collections-import.component';
 import { canImportStorageToKnowledge } from '../../../knowledge-sources/helpers/storage-import.util';
@@ -183,7 +190,10 @@ export class FilesListPageComponent {
     }
 
     public onCreateFolderClick(): void {
-        const dialogRef = this.dialog.open<CreateFolderDialogResult>(CreateFolderDialogComponent);
+        const dialogRef = this.dialog.open<CreateFolderDialogResult>(
+            CreateFolderDialogComponent,
+            largeDialogShellConfig()
+        );
 
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (!result) return;
@@ -205,4 +215,5 @@ export class FilesListPageComponent {
 
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }

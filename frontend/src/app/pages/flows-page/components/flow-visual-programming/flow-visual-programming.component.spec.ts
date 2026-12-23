@@ -15,7 +15,16 @@ import {
     SpinnerComponent,
     UnsavedChangesDialogService,
 } from '@shared/components';
-import { ActionCode, BulkDeleteResponse, GraphSessionStatus, NodeType, ResourceCode } from '@shared/models';
+import {
+    ActionCode,
+    BulkDeleteResponse,
+    DEFAULT_USER_PREFERENCES,
+    FlowEditorPreferences,
+    GetMeResponse,
+    GraphSessionStatus,
+    NodeType,
+    ResourceCode,
+} from '@shared/models';
 import { LlmConfigStorageService } from '@shared/services';
 import { BehaviorSubject, Observable, of, Subject, throwError } from 'rxjs';
 
@@ -36,6 +45,7 @@ import { GraphMessagesComponent } from '../../../../pages/running-graph/componen
 import { RunSessionSSEService } from '../../../../pages/running-graph/services/graph-session-sse.service';
 import { PermissionRequirement, PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
+import { memberOf, ORGANIZATION_A, PROFILE_URL } from '../../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
 import {
@@ -69,7 +79,10 @@ import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/fl
 import { CdtExplanationStoreService } from '../../../../visual-programming/services/cdt-explanation-store.service';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
 import { FlowService } from '../../../../visual-programming/services/flow.service';
+import { FlowIssuesService } from '../../../../visual-programming/services/flow-issues.service';
+import { FlowSettingsService } from '../../../../visual-programming/services/flow-settings.service';
 import { FlowTestRunService } from '../../../../visual-programming/services/flow-test-run.service';
+import { LEGACY_FLOW_SETTINGS_KEY } from '../../../../visual-programming/services/legacy-flow-settings-import.service';
 import { NodeAuthorshipStore } from '../../../../visual-programming/services/node-authorship.store';
 import { NodeSaveErrorsStore } from '../../../../visual-programming/services/node-save-errors.store';
 import { ScheduleTriggerRuntimeService } from '../../../../visual-programming/services/schedule-trigger-runtime.service';
@@ -81,6 +94,7 @@ import { mapWebhookTriggerNodeToModel } from '../../../../visual-programming/uti
 import {
     liveClassificationTable,
     liveGraph,
+    liveHumanApproval,
     livePython,
     liveStart,
     liveTask,
@@ -90,6 +104,8 @@ import { FlowVisualProgrammingComponent } from './flow-visual-programming.compon
 /** Past the page's private 1.5 s explanation-save debounce. */
 const NODE_AUTOSAVE_WAIT_MS = 2000;
 const CAPTURED_VIEWPORT: FlowViewport = { position: { x: 120, y: -40 }, scale: 0.75 };
+/** The id of the user `memberOf` signs in. */
+const USER_ID = 7;
 const VERSION_A: GraphVersionDto = { id: 11, graph_id: 1, name: 'Version A', description: '', created_at: '' };
 /** The authorship the backend renders on a node nobody has edited since it was created. */
 const UNEDITED_NODE = {
@@ -143,6 +159,8 @@ class FlowGraphStubComponent {
 
     commitSidePanelToFlow = vi.fn((): boolean => true);
     captureViewport = vi.fn((): FlowViewport | null => CAPTURED_VIEWPORT);
+    fitAfterNextFlowChange = vi.fn();
+    restoreAfterNextFlowChange = vi.fn();
     emitSave = vi.fn();
     closeNodesSearch = vi.fn();
     openNodePanel = vi.fn();
@@ -281,6 +299,7 @@ describe('FlowVisualProgrammingComponent', () => {
             saveGraphVersion: vi.fn(),
             patchGraph: vi.fn(),
             getSubflowUsage: vi.fn(),
+            getRunRefusal: vi.fn().mockReturnValue(of(null)),
         };
         flowsStorage = {
             bulkDelete: vi.fn((ids: number[]) =>
@@ -350,6 +369,8 @@ describe('FlowVisualProgrammingComponent', () => {
                                 action === ActionCode.Use ? canRunFlows() : canUpdateFlows()
                             ),
                         canEditSecrets: () => false,
+                        // The real ProfileService reports the signed-in user's superadmin flag here.
+                        setSuperadmin: () => undefined,
                     },
                 },
                 { provide: LlmConfigStorageService, useValue: { getAllConfigs: () => of([]) } },
@@ -363,13 +384,6 @@ describe('FlowVisualProgrammingComponent', () => {
                         graphSaved$: new Subject(),
                         connect: vi.fn(),
                         disconnect: vi.fn(),
-                    },
-                },
-                {
-                    provide: ProfileService,
-                    useValue: {
-                        currentUserSignal: signal(null),
-                        shortcutSettings: signal({ custom: [] }),
                     },
                 },
                 { provide: FlowAssistantService, useValue: { isOpen: signal(false), toggle: vi.fn() } },
@@ -435,11 +449,105 @@ describe('FlowVisualProgrammingComponent', () => {
         return FlowGraphStubComponent.instances.reduce((count, canvas) => count + canvas.emitSave.mock.calls.length, 0);
     }
 
+    /** Signs `user` in the way the app does: the profile request is answered with them. */
+    function signInAs(user: GetMeResponse): void {
+        TestBed.inject(ProfileService).getCurrentUser().subscribe();
+        TestBed.inject(HttpTestingController).expectOne({ method: 'GET', url: PROFILE_URL }).flush(user);
+    }
+
     function header(): FlowHeaderStubComponent {
         fixture.detectChanges();
         return fixture.debugElement.query(By.directive(FlowHeaderStubComponent))
             .componentInstance as FlowHeaderStubComponent;
     }
+
+    describe('the view of the flow for the signed-in user', () => {
+        const LEFT_VIEWPORT: FlowViewport = { position: { x: -500, y: 260 }, scale: 0.3 };
+
+        function signIn(flowEditor: Partial<FlowEditorPreferences>): void {
+            const user = memberOf(ORGANIZATION_A);
+            signInAs({
+                ...user,
+                preferences: { ...user.preferences, flow_editor: { ...user.preferences.flow_editor, ...flowEditor } },
+            });
+        }
+
+        function openFlow(graphId: number): void {
+            flowsApi['getGraphById'].mockReturnValue(of(graphDto({ id: graphId })));
+            paramMap$.next(convertToParamMap({ id: String(graphId) }));
+            fixture.detectChanges();
+        }
+
+        beforeEach(() => localStorage.clear());
+
+        it('restores the saved viewport when on_open is restore', () => {
+            signIn({ on_open: 'restore' });
+            localStorage.setItem(`flow-viewport:${USER_ID}:2`, JSON.stringify(LEFT_VIEWPORT));
+            const canvas = liveCanvas()!;
+
+            openFlow(2);
+
+            expect(canvas.restoreAfterNextFlowChange).toHaveBeenCalledWith(LEFT_VIEWPORT);
+            expect(canvas.fitAfterNextFlowChange).not.toHaveBeenCalled();
+            expect(liveCanvas()!.initialViewport()).toEqual(LEFT_VIEWPORT);
+        });
+
+        it('fits the flow when on_open is fit, even where the user left it before', () => {
+            signIn({ on_open: 'fit' });
+            localStorage.setItem(`flow-viewport:${USER_ID}:2`, JSON.stringify(LEFT_VIEWPORT));
+            const canvas = liveCanvas()!;
+
+            openFlow(2);
+
+            expect(canvas.fitAfterNextFlowChange).toHaveBeenCalled();
+            expect(canvas.restoreAfterNextFlowChange).not.toHaveBeenCalled();
+            expect(liveCanvas()!.initialViewport()).toBeNull();
+        });
+
+        it.each([
+            ['opening another flow', () => openFlow(2)],
+            ['leaving the page', () => fixture.destroy()],
+        ])('remembers where the user left the flow when %s', (_case, leave) => {
+            signIn({});
+
+            leave();
+
+            expect(JSON.parse(localStorage.getItem(`flow-viewport:${USER_ID}:1`)!)).toEqual(CAPTURED_VIEWPORT);
+        });
+
+        it('clears the override when the flow is left', () => {
+            const settings = TestBed.inject(FlowSettingsService);
+            TestBed.inject(HttpTestingController)
+                .expectOne({ method: 'GET', url: '/api/graphs/1/my-view-settings/' })
+                .flush({ settings: { show_minimap: false } });
+            expect(settings.showMinimap()).toBe(false);
+
+            fixture.destroy();
+
+            expect(settings.showMinimap()).toBe(true);
+        });
+    });
+
+    describe('flow settings an older version kept in this browser', () => {
+        beforeEach(() => localStorage.clear());
+        afterEach(() => localStorage.clear());
+
+        it('are moved to the account once when the flow editor opens', () => {
+            localStorage.setItem(LEGACY_FLOW_SETTINGS_KEY, JSON.stringify({ arrowColors: false }));
+            const http = TestBed.inject(HttpTestingController);
+
+            signInAs(memberOf(ORGANIZATION_A));
+            TestBed.tick();
+            paramMap$.next(convertToParamMap({ id: '2' }));
+            fixture.detectChanges();
+
+            const move = http.expectOne({ method: 'PATCH', url: '/api/profile/preferences/flow_editor/' });
+            expect(move.request.body).toEqual({ arrow_colors: false });
+            move.flush({ ...DEFAULT_USER_PREFERENCES.flow_editor, arrow_colors: false });
+            expect(localStorage.getItem(LEGACY_FLOW_SETTINGS_KEY)).toBeNull();
+            http.expectNone({ method: 'PATCH', url: '/api/profile/preferences/flow_editor/' });
+        });
+    });
 
     describe('version preview', () => {
         function enterPreview(): void {
@@ -778,6 +886,72 @@ describe('FlowVisualProgrammingComponent', () => {
 
             expect(runGraph['runGraph']).toHaveBeenCalledTimes(1);
         });
+
+        it.each([
+            {
+                refusal: 'a reached spend limit',
+                status: 429,
+                code: 'spend_limit_reached',
+                detail: 'Daily spend limit of $100.00 reached. Resets 2026-12-09 00:00 UTC.',
+                shownInFull: true,
+            },
+            {
+                refusal: 'a rate limit that is not a spend limit',
+                status: 429,
+                code: 'throttled',
+                detail: 'Request was throttled. Expected available in 30 seconds.',
+                shownInFull: false,
+            },
+            {
+                refusal: 'any other refusal',
+                status: 400,
+                code: 'invalid',
+                detail: 'The flow has no start node.',
+                shownInFull: false,
+            },
+        ])(
+            'shows the server reason for $refusal of a run, in full: $shownInFull',
+            ({ status, code, detail, shownInFull }) => {
+                runGraph['runGraph'].mockReturnValue(
+                    throwError(
+                        () =>
+                            new HttpErrorResponse({
+                                status,
+                                error: { type: 'client_error', errors: [{ code, detail, attr: null }] },
+                            })
+                    )
+                );
+
+                press(CTRL_ENTER);
+
+                expect(toast['error']).toHaveBeenCalledOnce();
+                const [message, , , options] = toast['error'].mock.calls[0];
+                expect(message).toContain(detail);
+                expect(options?.fullText ?? false).toBe(shownInFull);
+            }
+        );
+
+        it('lists a refused run in the issues panel that the toast button opens', () => {
+            const flowIssues = TestBed.inject(FlowIssuesService);
+            runGraph['runGraph'].mockReturnValue(
+                throwError(
+                    () =>
+                        new HttpErrorResponse({
+                            status: 400,
+                            error: {
+                                type: 'client_error',
+                                errors: [{ code: 'invalid', detail: 'The flow has no start node.', attr: null }],
+                            },
+                        })
+                )
+            );
+
+            press(CTRL_ENTER);
+            toast['error'].mock.calls[0][3].action.run();
+
+            expect(flowIssues.runRefusal()).toBe('The flow has no start node.');
+            expect(flowIssues.isPanelOpen()).toBe(true);
+        });
     });
 
     describe('Stop session key', () => {
@@ -1072,6 +1246,84 @@ describe('FlowVisualProgrammingComponent', () => {
         });
     });
 
+    describe('a save of a flow whose sessions wait for approval', () => {
+        function waitingSessions(count: number): HttpErrorResponse {
+            return new HttpErrorResponse({
+                status: 409,
+                error: {
+                    type: 'client_error',
+                    errors: [
+                        {
+                            code: 'waiting_sessions_exist',
+                            detail: 'Sessions of this flow wait for approval.',
+                            attr: null,
+                            context: { count },
+                        },
+                    ],
+                },
+            });
+        }
+        const WAITING_SESSIONS = waitingSessions(7);
+        let confirmWithOptions: ReturnType<typeof vi.spyOn>;
+
+        beforeEach(() => {
+            confirmWithOptions = vi.spyOn(TestBed.inject(ConfirmationDialogService), 'confirmWithOptions');
+            // An unsaved note: the save has something to send.
+            const note: GraphNoteModel = {
+                ...mapGraphNoteToModel(RESTORED_GRAPH.graph_note_list![0]),
+                backendId: null,
+            };
+            flowService.setFlow({ nodes: [note], connections: [] });
+        });
+
+        function save(): void {
+            liveCanvas()!.save.emit(flowService.getFlowState());
+            fixture.detectChanges();
+        }
+
+        it('shows how many sessions wait and, once confirmed, sends the save again asking to stop them', () => {
+            confirmWithOptions.mockReturnValue(of({ confirmed: true, checked: false }));
+            flowsApi['bulkSaveGraph']
+                .mockReturnValueOnce(throwError(() => WAITING_SESSIONS))
+                .mockReturnValueOnce(of(graphDto({ save_version: 2 })));
+
+            save();
+
+            expect(confirmWithOptions).toHaveBeenCalledOnce();
+            expect(confirmWithOptions.mock.calls[0][0]).toMatchObject({
+                message: '7 sessions of this flow are waiting for approval. Continuing stops them.',
+            });
+            expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(2);
+            const [first, second] = flowsApi['bulkSaveGraph'].mock.calls.map(
+                (call) => call[1] as Record<string, unknown>
+            );
+            expect(first['stop_waiting_sessions']).toBeUndefined();
+            expect(second).toEqual({ ...first, stop_waiting_sessions: true });
+            expect(toast['warning']).not.toHaveBeenCalled();
+        });
+
+        it('sends nothing more when the dialog is cancelled, and the changes stay unsaved', () => {
+            confirmWithOptions.mockReturnValue(of({ confirmed: false, checked: false }));
+            flowsApi['bulkSaveGraph'].mockReturnValueOnce(throwError(() => WAITING_SESSIONS));
+
+            save();
+
+            expect(confirmWithOptions).toHaveBeenCalledOnce();
+            expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
+            expect(component.hasUnsavedChangesSignal()).toBe(true);
+        });
+
+        it('still reads a 409 without that code as a save by another user', () => {
+            flowsApi['bulkSaveGraph'].mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 409 })));
+
+            save();
+
+            expect(confirmWithOptions).not.toHaveBeenCalled();
+            expect(flowsApi['bulkSaveGraph']).toHaveBeenCalledTimes(1);
+            expect(toast['warning']).toHaveBeenCalledOnce();
+        });
+    });
+
     describe('a save the backend refuses for fields of its nodes', () => {
         const SENT = 'Use {context._x}';
         const REFUSED = "Placeholder '{context._x}' is not allowed.";
@@ -1081,14 +1333,12 @@ describe('FlowVisualProgrammingComponent', () => {
             return flowService.nodes().find((node): node is TaskNodeModel => node.backendId === liveTask.id)!;
         }
 
-        function refusal(): HttpErrorResponse {
+        function refusal(attr: string | null = 'task_node_list.0.instructions'): HttpErrorResponse {
             return new HttpErrorResponse({
                 status: 400,
                 error: {
                     type: 'validation_error',
-                    errors: [
-                        { code: 'invalid', detail: REFUSED, attr: 'task_node_list.0.instructions', context: null },
-                    ],
+                    errors: [{ code: 'invalid', detail: REFUSED, attr, context: null }],
                 },
             });
         }
@@ -1104,7 +1354,7 @@ describe('FlowVisualProgrammingComponent', () => {
 
         it('holds the errors of a refused one-node save too, until that node saves', () => {
             const sidePanel = TestBed.inject(SidePanelService);
-            flowsApi['bulkSaveGraph'].mockReturnValueOnce(throwError(refusal));
+            flowsApi['bulkSaveGraph'].mockReturnValueOnce(throwError(() => refusal()));
 
             sidePanel.requestSaveNode(canvasTask());
 
@@ -1142,13 +1392,61 @@ describe('FlowVisualProgrammingComponent', () => {
                 }),
                 "Couldn't save the flow. The flow is locked.",
             ],
+            [
+                'an approver change refused for lack of Flows:Use, with the reason the server gave',
+                new HttpErrorResponse({
+                    status: 403,
+                    error: {
+                        type: 'client_error',
+                        errors: [
+                            {
+                                code: 'approvers_need_run_permission',
+                                detail: 'Changing approvers needs permission to run this flow.',
+                                attr: null,
+                                context: null,
+                            },
+                        ],
+                    },
+                }),
+                expect.stringContaining('Changing approvers needs permission to run this flow.'),
+            ],
         ])('states %s when a save fails', (_case, error, expected) => {
             flowsApi['bulkSaveGraph'].mockReturnValue(throwError(() => error));
 
             component.onGraphSave(flowService.getFlowState());
 
-            expect(toast['error']).toHaveBeenCalledExactlyOnceWith(expected);
+            expect(toast['error']).toHaveBeenCalledOnce();
+            expect(toast['error'].mock.calls[0][0]).toEqual(expected);
             expect(component.hasUnsavedChanges()).toBe(true);
+        });
+
+        it.each([
+            ['no action when a full save is refused for a connection', 'full', 'edge_list.0.start_node_id', undefined],
+            [
+                'its details when a full save is refused for a node',
+                'full',
+                'task_node_list.0.instructions',
+                'View details',
+            ],
+            ['no action when a one-node save is refused for the flow as a whole', 'one-node', null, undefined],
+            [
+                'its details when a one-node save is refused for the node',
+                'one-node',
+                'task_node_list.0.instructions',
+                'View details',
+            ],
+        ])('offers %s', (_case, save, attr, action) => {
+            flowsApi['bulkSaveGraph'].mockReturnValue(throwError(() => refusal(attr)));
+
+            if (save === 'full') {
+                component.onGraphSave(flowService.getFlowState());
+            } else {
+                TestBed.inject(SidePanelService).requestSaveNode(canvasTask());
+            }
+
+            // Without an error on a node, the issues panel the action opens has nothing to list.
+            expect(toast['error']).toHaveBeenCalledOnce();
+            expect(toast['error'].mock.calls[0][3]?.action?.label).toBe(action);
         });
 
         it.each([
@@ -1555,21 +1853,35 @@ describe('FlowVisualProgrammingComponent', () => {
                 expect(refusal).not.toHaveBeenCalled();
             });
 
-            it('refuses a subflow with trigger nodes without Use, before asking anything, and changes nothing', () => {
-                canRunFlows.set(false);
-                // Used elsewhere too: the usage question would come next, but the refusal comes first.
-                flowsApi['getSubflowUsage'].mockReturnValue(of({ parent_flow_ids: [1, 77] }));
-                const flowBefore = flowService.getFlowState();
+            it.each([
+                ['trigger nodes', subflowWithTrigger],
+                [
+                    'a Human approval node',
+                    graphDto({
+                        ...subflowWithoutTriggers,
+                        human_approval_node_list: [
+                            { ...liveHumanApproval, graph: SUBFLOW_ID, approved_next_node_id: null },
+                        ],
+                    }),
+                ],
+            ])(
+                'refuses a subflow with %s without Use, before asking anything, and changes nothing',
+                (_case, subflow) => {
+                    canRunFlows.set(false);
+                    // Used elsewhere too: the usage question would come next, but the refusal comes first.
+                    flowsApi['getSubflowUsage'].mockReturnValue(of({ parent_flow_ids: [1, 77] }));
+                    const flowBefore = flowService.getFlowState();
 
-                unpack(subflowWithTrigger);
+                    unpack(subflow);
 
-                expect(refusal).toHaveBeenCalledOnce();
-                expect(flowsApi['getSubflowUsage']).not.toHaveBeenCalled();
-                expect(confirmWithOptions).not.toHaveBeenCalled();
-                expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
-                expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
-                expect(flowService.getFlowState()).toEqual(flowBefore);
-            });
+                    expect(refusal).toHaveBeenCalledOnce();
+                    expect(flowsApi['getSubflowUsage']).not.toHaveBeenCalled();
+                    expect(confirmWithOptions).not.toHaveBeenCalled();
+                    expect(flowsApi['bulkSaveGraph']).not.toHaveBeenCalled();
+                    expect(flowsStorage.bulkDelete).not.toHaveBeenCalled();
+                    expect(flowService.getFlowState()).toEqual(flowBefore);
+                }
+            );
 
             it('unpacks a subflow without trigger nodes for a user without Use', () => {
                 canRunFlows.set(false);
@@ -1636,11 +1948,16 @@ describe('FlowVisualProgrammingComponent', () => {
                     isActive: false,
                     nextRunDateTime: '2026-10-14T09:00:00',
                     currentRuns: savedSchedule.current_runs + 1,
+                    // A run-once start missed while the scheduler was down: the backend switched the schedule off.
+                    missedRunAt: '2026-10-13T09:00:00',
                 });
             });
 
             it('is not an unsaved change', () => {
-                expect(nodeOfType<ScheduleTriggerNodeModel>(NodeType.SCHEDULE_TRIGGER).data.isActive).toBe(false);
+                const schedule = nodeOfType<ScheduleTriggerNodeModel>(NodeType.SCHEDULE_TRIGGER);
+                expect(schedule.data.isActive).toBe(false);
+                expect(schedule.data.missedRunAt).toBe('2026-10-13T09:00:00');
+                expect(component.hasUnsavedChangesSignal()).toBe(false);
                 expect(header().saveStatus() === 'unsaved').toBe(false);
             });
 

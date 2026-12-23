@@ -108,7 +108,8 @@
             .breadcrumb-bar {
                 display: flex;
                 align-items: center;
-                gap: 16px;
+                --sidebar-toggle-gap: 16px;
+                gap: var(--sidebar-toggle-gap);
                 min-height: 40px;
                 padding: 0 3.75rem 0 2.75rem;
                 border-bottom: 1px solid var(--color-divider-subtle);
@@ -117,30 +118,6 @@
                 top: 0;
                 z-index: 3;
                 background: var(--color-background-body);
-
-                .expand-sidebar-btn {
-                    display: flex;
-                    align-items: center;
-                    justify-content: center;
-                    background: transparent;
-                    border: 1px solid var(--color-text-secondary);
-                    border-radius: 4px;
-                    box-sizing: border-box;
-                    cursor: pointer;
-                    color: var(--color-text-secondary);
-                    padding: 0;
-                    width: 28px;
-                    height: 28px;
-                    flex-shrink: 0;
-
-                    transition: color 0.15s ease;
-
-                    &.active {
-                        color: var(--accent-color);
-                        border-color: var(--accent-color);
-                        background: var(--iris-alpha-8);
-                    }
-                }
 
                 .breadcrumb-path {
                     display: flex;
@@ -158,8 +135,8 @@
                         cursor: pointer;
                         color: var(--color-text-secondary);
                         padding: 0;
-                        width: 28px;
-                        height: 28px;
+                        width: var(--control-height-sm);
+                        height: var(--control-height-sm);
 
                         transition: color 0.15s ease;
                     }
@@ -204,11 +181,11 @@
         flex-shrink: 0;
         align-items: center;
         gap: 0.75rem;
-        height: 28px;
+        height: var(--control-height-sm);
         padding: 0 0.5rem;
         background: transparent;
         border: 1px solid var(--color-input-border);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         color: var(--color-text-primary);
         font-size: 0.75rem;
         cursor: pointer;
@@ -306,8 +283,8 @@
 .import-group {
     display: inline-flex;
     align-items: stretch;
-    height: 40px;
-    border-radius: 7px;
+    height: var(--control-height-md);
+    border-radius: var(--radius-lg);
     overflow: hidden;
     border: 1px solid var(--color-divider-subtle);
 
@@ -377,8 +354,8 @@
 .export-group {
     display: inline-flex;
     align-items: stretch;
-    height: 40px;
-    border-radius: 7px;
+    height: var(--control-height-md);
+    border-radius: var(--radius-lg);
     overflow: hidden;
     border: 1px solid var(--color-divider-subtle);
 

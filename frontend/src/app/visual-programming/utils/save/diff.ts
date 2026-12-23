@@ -1,6 +1,7 @@
 import { NodeType } from '@shared/models';
 
 import { DEFAULT_KEY_VALUE_MODE, MISSING_END_OUTPUT_MAP } from '../../core/constants/default-node-data';
+import { humanApprovalRouteTargets } from '../../core/helpers/human-approval-routes.util';
 import { storageGrantsToPayload } from '../../core/helpers/storage-grants.util';
 import { CdtSection, normalizeCdtSectionColor } from '../../core/models/cdt-section.model';
 import { PromptConfig } from '../../core/models/classification-decision-table.model';
@@ -14,6 +15,7 @@ import {
     EndNodeModel,
     FileExtractorNodeModel,
     GraphNoteModel,
+    HumanApprovalNodeModel,
     KeyValueNodeModel,
     KnowledgeRetrieverNodeModel,
     NodeModel,
@@ -46,10 +48,15 @@ function nodesByType<T extends NodeModel>(nodes: NodeModel[], type: NodeType): T
     return nodes.filter((node) => node.type === type) as T[];
 }
 
+/**
+ * `toPreviousComparable` reads a node of `previous` when its comparable depends on the side it is on (routes kept
+ * in the connections of that side); by default both sides use `toComparable`.
+ */
 function diffNodesByBackendId<T extends { backendId: number | null }>(
     previous: T[],
     current: T[],
-    toComparable: (node: T) => unknown
+    toComparable: (node: T) => unknown,
+    toPreviousComparable: (node: T) => unknown = toComparable
 ): NodeDiff<T> {
     const previousByBackendId = new Map<number, T>();
     for (const node of previous) {
@@ -72,7 +79,7 @@ function diffNodesByBackendId<T extends { backendId: number | null }>(
         }
 
         matchedBackendIds.add(node.backendId);
-        if (!areEqual(toComparable(previousNode), toComparable(node))) {
+        if (!areEqual(toPreviousComparable(previousNode), toComparable(node))) {
             toUpdate.push({ previous: previousNode, current: node });
         }
     }
@@ -298,6 +305,36 @@ function toKeyValueComparable(node: KeyValueNodeModel): unknown {
     };
 }
 
+/**
+ * A route is compared by the backend id of its target, or `temp:<canvas id>` for a target not saved yet, both
+ * read from `flow`, the side the node is on (its routes are that side's connections).
+ */
+function toHumanApprovalComparable(node: HumanApprovalNodeModel, flow: FlowModel): unknown {
+    const resolveRef = (canvasId: string | null): number | `temp:${string}` | null => {
+        if (!canvasId) return null;
+        const backendId = flow.nodes.find((candidate) => candidate.id === canvasId)?.backendId ?? null;
+        return backendId != null ? backendId : (`temp:${canvasId}` as const);
+    };
+    return {
+        node_name: node.node_name,
+        input_map: node.input_map || {},
+        output_variable_path: node.output_variable_path || null,
+        message: node.data.message,
+        approver_user_ids: node.data.approver_user_ids,
+        response_type: node.data.response_type,
+        choices: node.data.choices,
+        allow_multiple_choices: node.data.allow_multiple_choices,
+        allow_other_answer: node.data.allow_other_answer,
+        timeout_enabled: node.data.timeout_enabled,
+        timeout_seconds: node.data.timeout_seconds,
+        routes: humanApprovalRouteTargets(node, flow.connections).map(({ route, targetNodeId }) => ({
+            outcome: route.outcome,
+            next_node: resolveRef(targetNodeId),
+        })),
+        metadata: toNodeMetadata(node),
+    };
+}
+
 interface CdtConditionGroupUi {
     group_name: string;
     order?: number;
@@ -354,7 +391,7 @@ function toCdtComparable(node: ClassificationDecisionTableNodeModel, allNodes: N
                 result_variable: cfg.result_variable ?? '',
                 variable_mappings: cfg.variable_mappings ?? {},
                 kind: cfg.kind ?? 'llm',
-                system_one_config: cfg.system_one_config ?? null,
+                decision_config: cfg.decision_config ?? null,
                 questions: cfg.questions ?? {},
                 input_map: cfg.input_map ?? {},
             })),
@@ -472,6 +509,12 @@ export function getNodeDiff(previous: FlowModel, current: FlowModel): NodeDiffBy
             nodesByType<KeyValueNodeModel>(current.nodes, NodeType.KEY_VALUE),
             toKeyValueComparable
         ),
+        humanApprovalNodes: diffNodesByBackendId(
+            nodesByType<HumanApprovalNodeModel>(previous.nodes, NodeType.HUMAN_APPROVAL),
+            nodesByType<HumanApprovalNodeModel>(current.nodes, NodeType.HUMAN_APPROVAL),
+            (n) => toHumanApprovalComparable(n, current),
+            (n) => toHumanApprovalComparable(n, previous)
+        ),
     };
 }
 
@@ -481,7 +524,12 @@ function getPlainConnections(flow: FlowModel): ConnectionModel[] {
         const source = nodeById.get(conn.sourceNodeId);
         const target = nodeById.get(conn.targetNodeId);
         if (!source || !target) return false;
-        return source.type !== NodeType.TABLE && source.type !== NodeType.CLASSIFICATION_TABLE;
+        // These nodes store their routes on their own row, so their connections are not edges.
+        return (
+            source.type !== NodeType.TABLE &&
+            source.type !== NodeType.CLASSIFICATION_TABLE &&
+            source.type !== NodeType.HUMAN_APPROVAL
+        );
     });
 }
 

@@ -21,6 +21,13 @@
                     >
                         All sessions
                     </app-button>
+                    <app-button
+                        type="ghost"
+                        [leftIcon]="'list-check'"
+                        (click)="navigateToApprovals()"
+                    >
+                        Approvals
+                    </app-button>
                 }
 
                 <!-- Outside the select-mode branches: entering select mode must not recreate it (and close its menu). -->
@@ -137,6 +144,7 @@
                         class="btn-primary create-btn"
                         data-test="flows-create-button"
                         [leftIcon]="'plus'"
+                        [attr.data-tour]="tourAnchors.createFlow"
                         (click)="openCreateFlowDialog()"
                     >
                         Create flow
@@ -177,8 +185,10 @@
         </nav>
     </div>
     <section class="body">
-        @if (showSidebar()) {
+        <!-- Slid shut, not destroyed, while closed: reopening keeps its state and skips reloading the labels. -->
+        <app-sidebar-slide [open]="showSidebar()">
             <app-label-sidebar
+                [open]="showSidebar()"
                 [storageKey]="'flows'"
                 [allItemsLabel]="'All Flows'"
                 [resourceCode]="ResourceCode.Flows"
@@ -187,24 +197,15 @@
                 (closeSidebar)="toggleSidebar()"
                 (labelDeleted)="onLabelDeleted()"
             ></app-label-sidebar>
-        }
+        </app-sidebar-slide>
         <div class="body-content">
             <div class="breadcrumb-bar">
-                <button
-                    type="button"
-                    class="expand-sidebar-btn"
-                    (click)="toggleSidebar()"
-                    [class.active]="showSidebar()"
-                    [attr.aria-label]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
-                    [attr.aria-expanded]="showSidebar()"
-                    [matTooltip]="showSidebar() ? 'Close sidebar' : 'Open sidebar'"
-                    matTooltipPosition="right"
-                >
-                    <app-svg-icon
-                        icon="expand-sidebar"
-                        size="0.85rem"
-                    />
-                </button>
+                <!-- Open, the sidebar's own header holds the toggle. -->
+                <app-sidebar-toggle-button
+                    [shown]="!showSidebar()"
+                    [expanded]="false"
+                    (toggled)="toggleSidebar()"
+                />
                 <div class="breadcrumb-path">
                     <button
                         type="button"

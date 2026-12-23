@@ -8,11 +8,13 @@ from typing import Any
 from app.domains.base import IndexSpec
 from app.filtering.ast import FilterError
 from app.repositories.base import AuditRepository, T
+from app.repositories.document_limits import fit_document_to_index
 from app.repositories.index_routing import index_name_for
 from loguru import logger
 from opensearchpy import AsyncOpenSearch
 from opensearchpy.helpers import async_bulk
 from pydantic import ValidationError
+from src.shared.audit.surrogates import without_lone_surrogates
 
 
 def _encode_cursor(sort_values: list) -> str:
@@ -50,6 +52,7 @@ class OpenSearchAuditRepository(AuditRepository[T]):
         self._index = index
         self._model = model
         self._clock = clock
+        self._flat_object_fields = index.flat_object_fields
 
     async def write_batch(self, events: list[T]) -> list[dict] | None:
         if not events:
@@ -63,9 +66,7 @@ class OpenSearchAuditRepository(AuditRepository[T]):
                 "_op_type": "index",
                 "_index": index_name_for(self._index, event, received_at),
                 "_id": event.id,
-                "_source": event.model_copy(update={"record_time": received_at}).model_dump(
-                    mode="json"
-                ),
+                "_source": self._indexable_source(event, received_at),
             }
             for event in events
         ]
@@ -84,6 +85,24 @@ class OpenSearchAuditRepository(AuditRepository[T]):
         )
         return
 
+    def _indexable_source(self, event: T, received_at: datetime) -> dict[str, Any]:
+        # Any client can send an escaped lone surrogate ("\ud800"); UTF-8 cannot
+        # encode it, so left in, it fails the whole bulk request.
+        source = (
+            without_lone_surrogates(event)
+            .model_copy(update={"record_time": received_at})
+            .model_dump(mode="json")
+        )
+        fitted, shortened_paths = fit_document_to_index(source, self._flat_object_fields)
+        for path in shortened_paths:
+            logger.warning(
+                "Audit event {} has a key or value at {} longer than OpenSearch indexes, "
+                "storing it shortened",
+                event.id,
+                path,
+            )
+        return fitted
+
     async def query(
         self,
         query: dict[str, Any],
@@ -91,7 +110,8 @@ class OpenSearchAuditRepository(AuditRepository[T]):
         size: int = 50,
     ) -> tuple[list[T], str | None]:
         """`query` is a fully-compiled OpenSearch query clause (see
-        compiler.py) - org_id/retention_days/the AST are already baked in.
+        compiler.py) - the scope (org_id, org_created_at, retention_days) and
+        the AST are already baked in.
         The sort order always comes from the domain's IndexSpec.sort_keys."""
         return await self._execute(query, cursor=cursor, size=size)
 

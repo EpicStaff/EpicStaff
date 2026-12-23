@@ -4,9 +4,10 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { LABELS_STORE } from '@shared/services';
-import { of, Subject } from 'rxjs';
+import { of } from 'rxjs';
 
 import { ConfigService } from '../../../../services/config';
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { GraphDto } from '../../models/graph.model';
 import { FlowsStorageService } from '../../services/flows-storage.service';
 import { FlowRenameDialogComponent } from './flow-rename-dialog.component';
@@ -43,7 +44,7 @@ describe('FlowRenameDialogComponent', () => {
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
                 { provide: LABELS_STORE, useValue: labels },
-                { provide: DialogRef, useValue: { close, keydownEvents: new Subject<KeyboardEvent>() } },
+                { provide: DialogRef, useValue: { ...createFakeDialogRef(), close } },
                 { provide: DIALOG_DATA, useValue: { flowName: FLOW.name, flow: FLOW } },
             ],
         });
@@ -125,5 +126,22 @@ describe('FlowRenameDialogComponent', () => {
         expect(formError()).toBe('Failed to update flow. Please try again.');
         expect(fieldError()).toBeUndefined();
         expect(close).not.toHaveBeenCalled();
+    });
+
+    it('cannot be closed from its close button while the rename is being saved', () => {
+        const closeButton = (): HTMLButtonElement =>
+            root().querySelector<HTMLButtonElement>('[data-test="dialog-shell-close-button"] button')!;
+        typeName('Invoices 2026');
+        save();
+
+        closeButton().click();
+        expect(close).not.toHaveBeenCalled();
+
+        httpMock
+            .expectOne({ method: 'PATCH', url: FLOW_URL })
+            .flush({ type: 'server_error', errors: [] }, { status: 500, statusText: 'Internal Server Error' });
+        fixture.detectChanges();
+        closeButton().click();
+        expect(close).toHaveBeenCalledTimes(1);
     });
 });

@@ -46,18 +46,21 @@ from tables.models.knowledge_models.collection_models import (
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from ai_models.models import LLMConfig
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization
+from storage_credentials.services.session_credential_service import session_credential_service
 from tables.models.session_models import Session
 from agents.services.node_surface_service import NodeSurfaceService
 from tables.services.converter_service import ConverterService
+from tables.services.rag_lookup_service import RagLookupService
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.task_node_payload_service import TaskNodePayloadService
+from tests.knowledge_index import index_graph_rag, index_naive_rag
 from src.shared.models import (
     GraphData,
     SessionData,
 )
+from tools.models import McpTool, PythonCodeTool
 
 
 @pytest.fixture
@@ -115,17 +118,6 @@ def storage_file(db, org):
 
 
 @pytest.fixture
-def storage_py_tool(db):
-    code = PythonCode.objects.create(code="def main(): pass")
-    return PythonCodeTool.objects.create(
-        name="task-node-payload-storage-py-tool",
-        description="test",
-        python_code=code,
-        use_storage=True,
-    )
-
-
-@pytest.fixture
 def mcp_tool(db, org):
     return McpTool.objects.create(
         org=org,
@@ -149,7 +141,7 @@ def graph_data_for_run(graph) -> GraphData:
 
 
 def session_folder(graph) -> str:
-    """Every run may also use its own session folder, whatever the surface grants."""
+    """The folder a run adds to the files its surface grants."""
     return f"sessions/{Session.objects.filter(graph=graph).latest('pk').pk}/"
 
 
@@ -213,7 +205,6 @@ class TestDefaultAgentDefinitionConfigSeededDefaults:
         assert agent_data.max_iter == 15
         assert agent_data.max_rpm == 30
         assert agent_data.max_execution_time == 600
-        assert agent_data.prompt_caching_enabled is False
         assert agent_data.max_retry_limit == 3
         assert agent_data.schema_max_retries == 2
         assert agent_data.max_tool_calls == 15
@@ -227,7 +218,6 @@ class TestDefaultAgentDefinitionConfigSeededDefaults:
         agent.max_iter = 42
         agent.max_rpm = 42
         agent.max_execution_time = 120
-        agent.prompt_caching_enabled = True
         agent.max_retry_limit = 7
         agent.default_temperature = 0.2
         agent.schema_max_retries = 9
@@ -245,7 +235,6 @@ class TestDefaultAgentDefinitionConfigSeededDefaults:
         assert agent_data.max_iter == 42
         assert agent_data.max_rpm == 42
         assert agent_data.max_execution_time == 120
-        assert agent_data.prompt_caching_enabled is True
         assert agent_data.max_retry_limit == 7
         assert agent_data.default_temperature == 0.2
         assert agent_data.schema_max_retries == 9
@@ -410,6 +399,26 @@ class TestAgentDefinitionFallbackLLM:
         data = self.agent_data_for_run(graph, task_node, agent_with_fallback)
 
         assert "sk-plaintext-fallback" not in data.model_dump_json()
+
+    @pytest.mark.django_db
+    def test_blocked_fallback_is_dropped_with_warning(
+        self, graph, task_node, agent_with_fallback, org
+    ):
+        from ai_models.models import OrganizationModelPolicy
+
+        # The primary's gpt-4o stays allowed; the fallback's gpt-3.5-turbo is not.
+        OrganizationModelPolicy.objects.create(
+            org=org, enabled_llm_models=[{"provider": "openai", "model": "gpt-4o"}]
+        )
+
+        data = self.agent_data_for_run(graph, task_node, agent_with_fallback)
+
+        assert data.fallback_llm is None
+        assert data.fallback_llm_warning == (
+            'Fallback LLM config "Key B" is unavailable (ModelNotAllowedError)'
+            " and was skipped."
+        )
+        assert data.llm is not None
 
     @pytest.mark.django_db
     @pytest.mark.parametrize(
@@ -581,6 +590,7 @@ class TestCollectionPool:
             embedder=embedding_config,
             rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
         )
+        index_naive_rag(naive_rag)
         knowledge = SurfaceKnowledge.objects.create(
             surface=surface_a, collection=collection
         )
@@ -620,6 +630,7 @@ class TestCollectionPool:
             embedder=embedding_config,
             rag_status=GraphRag.GraphRagStatus.COMPLETED,
         )
+        index_graph_rag(graph_rag)
         knowledge = SurfaceKnowledge.objects.create(
             surface=surface_a, collection=collection
         )
@@ -644,22 +655,18 @@ class TestCollectionPool:
         assert search_methods == {"basic", "local"}
 
     @pytest.mark.django_db
-    def test_naive_rag_without_embedder_skipped_no_crash(
+    def test_indexed_naive_rag_without_embedder_is_left_out_of_the_payload(
         self, graph, task_node, surface_a, org
     ):
+        # Indexed, so only the missing embedder keeps the run from searching it.
         collection = SourceCollection.objects.create(
             org=org, collection_name="task-node-payload-no-embedder-collection"
         )
-        base_rag_type = BaseRagType.objects.create(
-            rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
+        naive_rag = _rag_with_index(
+            collection, "naive", NaiveRag.NaiveRagStatus.COMPLETED, "vector", embedder=None
         )
-        NaiveRag.objects.create(base_rag_type=base_rag_type, embedder=None)
-        knowledge = SurfaceKnowledge.objects.create(
-            surface=surface_a, collection=collection
-        )
-        SurfaceNaiveSearchConfig.objects.create(
-            surface_knowledge=knowledge, search_limit=3, similarity_threshold="0.20"
-        )
+        assert RagLookupService.searchable_rag(NaiveRag, collection.pk, "naive_rag_id") == naive_rag
+        _search_collection(surface_a, collection, "naive")
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)
 
@@ -669,70 +676,145 @@ class TestCollectionPool:
         assert task_data.collections == []
 
     @pytest.mark.django_db
-    def test_completed_rag_preferred_over_newer_non_completed(
-        self, graph, task_node, surface_a, embedding_config, org
+    @pytest.mark.parametrize(
+        ("rag_type", "rag_status", "index", "is_searched"),
+        [
+            # Naive: a live embedding with a vector is the index, whatever the status.
+            ("naive", "completed", "vector", True),
+            ("naive", "failed", "vector", True),
+            ("naive", "outdated", "vector", True),
+            ("naive", "completed", None, False),
+            ("naive", "completed", "null-vector", False),
+            ("naive", "completed", "binned", False),
+            # Graph: `processed_at IS NOT NULL` is the sole marker of a usable index — it
+            # is stamped only when a run finishes successfully, and a failed or cancelled
+            # rebuild runs in the other slot so the earlier stamp (and its index) stay.
+            ("graph", "completed", "processed_at", True),
+            ("graph", "failed", "processed_at", True),
+            ("graph", "cancelled", "processed_at", True),
+            ("graph", "processing", "processed_at", True),
+            ("graph", "new", "processed_at", True),
+            ("graph", "completed", None, False),
+            ("graph", "failed", None, False),
+        ],
+    )
+    def test_collection_is_searched_only_through_a_rag_with_a_usable_index(
+        self,
+        graph,
+        task_node,
+        surface_a,
+        embedding_config,
+        org,
+        rag_type,
+        rag_status,
+        index,
+        is_searched,
     ):
         collection = SourceCollection.objects.create(
-            org=org,
-            collection_name="task-node-payload-completed-preference-collection",
+            org=org, collection_name="task-node-payload-index-collection"
         )
+        rag = _rag_with_index(collection, rag_type, rag_status, index, embedder=embedding_config)
+        _search_collection(surface_a, collection, rag_type)
+        task_node.surface_list.set([surface_a])
+        wire_entrypoint(graph, task_node)
+
+        graph_data = graph_data_for_run(graph)
+
+        searched_rag_ids = {
+            entry.rag_id
+            for collection_spec in graph_data.task_node_list[0].collections
+            for entry in collection_spec.search_configs
+        }
+        assert searched_rag_ids == ({rag.pk} if is_searched else set())
+
+    @pytest.mark.django_db
+    @pytest.mark.parametrize(
+        ("older", "newer", "searched"),
+        [
+            # Among RAGs with a usable index a completed one wins, then the newest.
+            (("completed", "vector"), ("processing", "vector"), "older"),
+            (("failed", "vector"), ("outdated", "vector"), "newer"),
+            # A usable index wins over a completed status.
+            (("failed", "vector"), ("completed", None), "older"),
+            (("completed", None), ("failed", "vector"), "newer"),
+            # No RAG with a usable index: the collection is not searched.
+            (("failed", None), ("processing", None), None),
+        ],
+    )
+    def test_collection_with_two_rags_is_searched_through_the_best_indexed_one(
+        self, graph, task_node, surface_a, embedding_config, org, older, newer, searched
+    ):
+        collection = SourceCollection.objects.create(
+            org=org, collection_name="task-node-payload-two-rags-collection"
+        )
+        rags = {
+            "older": _rag_with_index(collection, "naive", *older, embedder=embedding_config),
+            "newer": _rag_with_index(collection, "naive", *newer, embedder=embedding_config),
+        }
+        _search_collection(surface_a, collection, "naive")
+        task_node.surface_list.set([surface_a])
+        wire_entrypoint(graph, task_node)
+
+        graph_data = graph_data_for_run(graph)
+
+        searched_rag_ids = [
+            entry.rag_id
+            for collection_spec in graph_data.task_node_list[0].collections
+            for entry in collection_spec.search_configs
+        ]
+        assert searched_rag_ids == ([rags[searched].pk] if searched else [])
+
+
+def _rag_with_index(collection, rag_type: str, rag_status: str, index: str | None, *, embedder):
+    """A RAG of the collection with the given kind of stored index (None: no index)."""
+    if rag_type == "naive":
         base_rag_type = BaseRagType.objects.create(
             rag_type=BaseRagType.RagType.NAIVE, source_collection=collection
         )
-        completed_rag = NaiveRag.objects.create(
-            base_rag_type=base_rag_type,
-            embedder=embedding_config,
-            rag_status=NaiveRag.NaiveRagStatus.COMPLETED,
+        rag = NaiveRag.objects.create(
+            base_rag_type=base_rag_type, embedder=embedder, rag_status=rag_status
         )
-        NaiveRag.objects.create(
-            base_rag_type=base_rag_type,
-            embedder=embedding_config,
-            rag_status=NaiveRag.NaiveRagStatus.PROCESSING,
-        )
-        knowledge = SurfaceKnowledge.objects.create(
-            surface=surface_a, collection=collection
-        )
+        if index == "vector":
+            index_naive_rag(rag)
+        elif index == "null-vector":
+            index_naive_rag(rag, vector=None)
+        elif index == "binned":
+            index_naive_rag(rag, binned=True)
+        return rag
+    base_rag_type = BaseRagType.objects.create(
+        rag_type=BaseRagType.RagType.GRAPH, source_collection=collection
+    )
+    rag = GraphRag.objects.create(
+        base_rag_type=base_rag_type, embedder=embedder, rag_status=rag_status
+    )
+    if index == "processed_at":
+        index_graph_rag(rag)
+    return rag
+
+
+def _search_collection(surface, collection, rag_type: str) -> None:
+    knowledge = SurfaceKnowledge.objects.create(surface=surface, collection=collection)
+    if rag_type == "naive":
         SurfaceNaiveSearchConfig.objects.create(
             surface_knowledge=knowledge, search_limit=3, similarity_threshold="0.20"
         )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        entry = task_data.collections[0].search_configs[0]
-        assert entry.rag_id == completed_rag.naive_rag_id
+    else:
+        SurfaceGraphBasicSearchConfig.objects.create(surface_knowledge=knowledge)
 
 
-class TestStorageToolAllowedPathsScopedToSurface:
-    """storage_allowed_paths baked into a use_storage python tool must come from
-    the node's SURFACE storage items, not from every GraphStorageFile attached
-    to the graph."""
+class TestToolStorageNeedsASurfaceGrant:
+    """A python tool has storage only when the node's SURFACE grants it files. Neither a file
+    attached to the flow nor the session's own folder gives it storage on its own."""
 
     @pytest.mark.django_db
-    def test_graph_file_not_granted_by_surface_is_excluded(
-        self, graph, task_node, surface_a, storage_file, storage_py_tool
+    @pytest.mark.parametrize("attached", [False, True], ids=["no-files", "file-attached-to-the-flow"])
+    def test_a_tool_whose_surface_grants_nothing_gets_no_storage_and_no_account(
+        self, graph, task_node, surface_a, storage_file, py_tool, org, attached
     ):
-        GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
+        if attached:
+            GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
         SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
-        tool = task_data.tools[0]
-        assert storage_file.path not in tool.data.python_code.storage_allowed_paths
-
-    @pytest.mark.django_db
-    def test_no_surface_storage_items_with_session_yields_session_fallback(
-        self, graph, task_node, surface_a, storage_py_tool
-    ):
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
+            surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
         )
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)
@@ -740,33 +822,29 @@ class TestStorageToolAllowedPathsScopedToSurface:
             graph=graph, status=Session.SessionStatus.PENDING, variables={}
         )
 
-        graph_data = SessionManagerService().create_session_data(
+        session_data = SessionManagerService().create_session_data(
             session, start_node=graph.start_node_list.first()
-        ).graph
-
-        task_data = graph_data.task_node_list[0]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths == [f"sessions/{session.pk}/"]
-
-    @pytest.mark.django_db
-    def test_no_surface_storage_items_in_a_subflow_yields_empty_list_not_none(
-        self, graph, task_node, surface_a, storage_py_tool
-    ):
-        """A subflow is built without a session, so there is no session folder to fall back to."""
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
         )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
 
-        graph_data = graph_data_as_subflow(graph)
+        python_code = session_data.graph.task_node_list[0].tools[0].data.python_code
+        assert (
+            python_code.use_storage,
+            python_code.storage_allowed_paths,
+            python_code.storage_org_prefix,
+        ) == (False, None, None)
+        accounts = session_credential_service.issue_session_accounts(
+            session_data=session_data, session_orm=session, org=org
+        )
+        assert (accounts.default, accounts.by_grant) == (None, {})
 
-        task_data = graph_data.task_node_list[0]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths == []
+
+class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
+    """A surface may grant a StorageFile the flow never attached. The flow's
+    GraphStorageFile rows are a ceiling on top of the surface: effective set =
+    surface grants ∩ files attached to the graph."""
 
     @pytest.mark.django_db
-    def test_use_storage_false_tool_keeps_none(
+    def test_surface_granted_file_not_attached_to_graph_is_excluded(
         self, graph, task_node, surface_a, storage_file, py_tool
     ):
         SurfaceStorageItem.objects.create(
@@ -781,47 +859,20 @@ class TestStorageToolAllowedPathsScopedToSurface:
         graph_data = graph_data_for_run(graph)
 
         task_data = graph_data.task_node_list[0]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths is None
-
-
-class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
-    """A surface may grant a StorageFile the flow never attached. The flow's
-    GraphStorageFile rows are a ceiling on top of the surface: effective set =
-    surface grants ∩ files attached to the graph."""
-
-    @pytest.mark.django_db
-    def test_surface_granted_file_not_attached_to_graph_is_excluded(
-        self, graph, task_node, surface_a, storage_file, storage_py_tool
-    ):
-        SurfaceStorageItem.objects.create(
-            surface=surface_a, storage_file=storage_file, can_view="allow"
-        )
-        SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
-        )
-        task_node.surface_list.set([surface_a])
-        wire_entrypoint(graph, task_node)
-
-        graph_data = graph_data_for_run(graph)
-
-        task_data = graph_data.task_node_list[0]
         assert task_data.s3_files == []
-        tool = task_data.tools[0]
-        assert storage_file.path not in (
-            tool.data.python_code.storage_allowed_paths or []
-        )
+        python_code = task_data.tools[0].data.python_code
+        assert (python_code.use_storage, python_code.storage_allowed_paths) == (False, None)
 
     @pytest.mark.django_db
     def test_surface_granted_file_attached_to_graph_is_included(
-        self, graph, task_node, surface_a, storage_file, storage_py_tool
+        self, graph, task_node, surface_a, storage_file, py_tool
     ):
         GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
         SurfaceStorageItem.objects.create(
             surface=surface_a, storage_file=storage_file, can_view="allow"
         )
         SurfacePythonTool.objects.create(
-            surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
+            surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
         )
         task_node.surface_list.set([surface_a])
         wire_entrypoint(graph, task_node)
@@ -830,8 +881,31 @@ class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
 
         task_data = graph_data.task_node_list[0]
         assert [f.id for f in task_data.s3_files] == [storage_file.pk]
-        tool = task_data.tools[0]
-        assert tool.data.python_code.storage_allowed_paths == [storage_file.path, session_folder(graph)]
+        python_code = task_data.tools[0].data.python_code
+        assert python_code.use_storage is True
+        assert python_code.storage_allowed_paths == [storage_file.path, session_folder(graph)]
+
+    @pytest.mark.django_db
+    def test_in_a_subflow_a_granted_tool_gets_the_files_without_a_session_folder(
+        self, graph, task_node, surface_a, storage_file, py_tool
+    ):
+        """A subflow is built without a session, so there is no session folder to add."""
+        GraphStorageFile.objects.create(graph=graph, storage_file=storage_file)
+        SurfaceStorageItem.objects.create(
+            surface=surface_a, storage_file=storage_file, can_view="allow"
+        )
+        SurfacePythonTool.objects.create(
+            surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
+        )
+        task_node.surface_list.set([surface_a])
+        wire_entrypoint(graph, task_node)
+
+        python_code = graph_data_as_subflow(graph).task_node_list[0].tools[0].data.python_code
+
+        assert (python_code.use_storage, python_code.storage_allowed_paths) == (
+            True,
+            [storage_file.path],
+        )
 
     @pytest.mark.django_db
     def test_graph_id_none_skips_ceiling_surface_stays_authoritative(
@@ -864,7 +938,7 @@ class TestStorageToolAllowedPathsScopedToGraphAttachedFiles:
     ],
 )
 def test_the_flow_ceiling_matches_on_path_prefix(
-    graph, task_node, surface_a, storage_py_tool, org, attached_path, granted_path, included
+    graph, task_node, surface_a, py_tool, org, attached_path, granted_path, included
 ):
     """A folder attached to the flow covers surface-granted files inside it, never the reverse."""
     attached = StorageFile.objects.create(
@@ -882,7 +956,7 @@ def test_the_flow_ceiling_matches_on_path_prefix(
     GraphStorageFile.objects.create(graph=graph, storage_file=attached)
     SurfaceStorageItem.objects.create(surface=surface_a, storage_file=granted, can_view="allow")
     SurfacePythonTool.objects.create(
-        surface=surface_a, python_tool=storage_py_tool, mode=ToolMode.ALLOW
+        surface=surface_a, python_tool=py_tool, mode=ToolMode.ALLOW
     )
     task_node.surface_list.set([surface_a])
     wire_entrypoint(graph, task_node)
@@ -897,4 +971,4 @@ def test_the_flow_ceiling_matches_on_path_prefix(
         ]
     else:
         assert task_data.s3_files == []
-        assert granted_path not in (task_data.tools[0].data.python_code.storage_allowed_paths or [])
+        assert task_data.tools[0].data.python_code.storage_allowed_paths is None

@@ -1,6 +1,6 @@
 """Each usage source reports its resource and filters by the resource's org.
 
-Sources are looked up from USAGE_SOURCES rather than constructed locally: the
+Sources are looked up from usage_sources() rather than constructed locally: the
 registry derives half its entries from PYTHON_CODE_SITES, so a wrong secret_path or
 org_path is a live failure mode. Sources the aggregation tests and the usage API
 tests already reach (LLM config, MCP tool, python node, telegram node, decision
@@ -11,26 +11,19 @@ import pytest
 
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from rbac.models import Organization
-from tables.models import (
-    PythonCode,
-    PythonCodeTool,
-    RealtimeConfig,
-    RealtimeTranscriptionConfig,
-)
+from tables.models import PythonCode
 from tables.models.graph_models import (
     Graph,
     PythonNode,
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.llm_models import RealtimeModel, RealtimeTranscriptionModel
 from tables.models.webhook_models import (
-    RealtimeChannel,
-    TwilioChannel,
     WebhookTrigger,
     WebhookTriggerAuth,
     WebhookTriggerAuthKind,
 )
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.services.secrets import secret_service
 from tables.services.secrets.python_code_sites import NODE_TYPE_WEBHOOK_TRIGGER
 from tables.services.secrets.usage_sources import (
@@ -40,14 +33,15 @@ from tables.services.secrets.usage_sources import (
     HITS_ASSEMBLERS,
     READABLE_ALWAYS,
     SHAPE_PROJECTIONS,
-    USAGE_SOURCES,
+    usage_sources,
 )
+from tools.models import PythonCodeTool
 
 DECLARING_CODE = 'def main(**kwargs):\n    return get_secret("USAGE_KEY")\n'
 
 
 def _source(model):
-    matches = [source for source in USAGE_SOURCES if source.model is model]
+    matches = [source for source in usage_sources() if source.model is model]
     assert len(matches) == 1, f"expected one registry source for {model.__name__}"
     return matches[0]
 
@@ -101,26 +95,6 @@ def _embedding_config(org, secret):
     )
 
 
-def _realtime_config(org, secret):
-    RealtimeConfig.objects.create(
-        custom_name="cfg",
-        realtime_model=RealtimeModel.objects.create(name="rt-usage", org=org),
-        org=org,
-        api_key_secret=secret,
-    )
-
-
-def _realtime_transcription_config(org, secret):
-    RealtimeTranscriptionConfig.objects.create(
-        custom_name="cfg",
-        realtime_transcription_model=RealtimeTranscriptionModel.objects.create(
-            name="rtt-usage", org=org
-        ),
-        org=org,
-        api_key_secret=secret,
-    )
-
-
 def _twilio_channel(org, secret):
     TwilioChannel.objects.create(
         channel=RealtimeChannel.objects.create(name="cfg", org=org),
@@ -151,13 +125,6 @@ def _telegram_node(org, secret):
     [
         pytest.param(LLMConfig, _llm_config, CATEGORY_LLM_CONFIGS, id="llm-config"),
         pytest.param(EmbeddingConfig, _embedding_config, CATEGORY_LLM_CONFIGS, id="embedding-config"),
-        pytest.param(RealtimeConfig, _realtime_config, CATEGORY_LLM_CONFIGS, id="realtime-config"),
-        pytest.param(
-            RealtimeTranscriptionConfig,
-            _realtime_transcription_config,
-            CATEGORY_LLM_CONFIGS,
-            id="realtime-transcription-config",
-        ),
         pytest.param(TwilioChannel, _twilio_channel, CATEGORY_CHANNELS, id="twilio-channel-by-parent-name"),
         pytest.param(WebhookTriggerAuth, _trigger_auth, CATEGORY_CHANNELS, id="trigger-auth-by-path"),
     ],

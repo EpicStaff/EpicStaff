@@ -3,7 +3,7 @@ from rbac.exceptions import OrganizationNotFoundError
 from rbac.models import Organization
 
 from plugins.activity.recorder import ActivityRecorder
-from plugins.audit import log_grant
+from plugins.audit import GrantChannel, log_grant
 from plugins.exceptions import (
     OrganizationInactiveError,
     PluginAlreadyGrantedError,
@@ -19,8 +19,16 @@ from plugins.models.grant import GRANT_PER_ORGANIZATION_CONSTRAINT
 class PluginGrantService:
     """Gives deployment-wide plugins to organizations."""
 
-    def grant(self, identifier: str, organization_id: int, granted_by) -> PluginGrant:
-        """Grant a running plugin to an active organization.
+    def grant(
+        self,
+        identifier: str,
+        organization_id: int,
+        granted_by,
+        *,
+        via: GrantChannel = GrantChannel.ADMIN,
+    ) -> PluginGrant:
+        """Grant a running plugin to an active organization; `via` says where it was asked
+        for, for the log.
 
         A plugin without a backend is active at once. One with a backend also gets a service
         account in the organization; if its backend has an install hook, the grant starts
@@ -72,7 +80,7 @@ class PluginGrantService:
             if _violated_constraint(error) != GRANT_PER_ORGANIZATION_CONSTRAINT:
                 raise
             raise PluginAlreadyGrantedError() from None
-        log_grant(granted_by, grant)
+        log_grant(granted_by, grant, via)
         return grant
 
 

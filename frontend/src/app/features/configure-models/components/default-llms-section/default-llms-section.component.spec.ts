@@ -6,12 +6,7 @@ import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ModelConfigDialogComponent } from '@shared/components';
 import { ActionCode, GetDefaultModelsResponse } from '@shared/models';
-import {
-    EmbeddingConfigStorageService,
-    LlmConfigStorageService,
-    RealtimeConfigStorageService,
-    TranscriptionConfigStorageService,
-} from '@shared/services';
+import { EmbeddingConfigStorageService, LlmConfigStorageService } from '@shared/services';
 import { of } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -27,8 +22,6 @@ const NO_DEFAULTS: GetDefaultModelsResponse = {
     flow_assistant_llm_config: null,
     cdt_llm_config: null,
     embedding_config: null,
-    voice_llm_config: null,
-    transcription_llm_config: null,
 };
 
 // An LLM config and an embedding config share an id; the card's config type decides which list it offers.
@@ -65,8 +58,6 @@ describe('DefaultLlmsSectionComponent', () => {
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } },
                 { provide: LlmConfigStorageService, useValue: configStorage([LLM_CONFIG]) },
                 { provide: EmbeddingConfigStorageService, useValue: configStorage(EMBEDDING_CONFIGS) },
-                { provide: RealtimeConfigStorageService, useValue: configStorage([]) },
-                { provide: TranscriptionConfigStorageService, useValue: configStorage([]) },
                 {
                     provide: PermissionsService,
                     useValue: {
@@ -164,8 +155,8 @@ describe('DefaultLlmsSectionComponent', () => {
             row.querySelector('.custom-name')!.textContent!.trim(),
         ]);
         expect(rows).toEqual([
-            ['text-embedding-3-small', '(Docs search)'],
-            ['nomic-embed-text', '(Local search)'],
+            ['text-embedding-3-small', 'Docs search'],
+            ['nomic-embed-text', 'Local search'],
         ]);
     });
 

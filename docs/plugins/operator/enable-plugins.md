@@ -1,8 +1,11 @@
 # Enable the plugin platform
 
-Plugins add pages to EpicStaff. A SuperAdmin uploads a plugin package, reviews it (the review
-lists the package's warnings, [Review warnings](../reference/manifest.md#review-warnings)), approves
-it and grants it to organizations; members of those organizations then find the plugin in the Apps list.
+Plugins add pages to EpicStaff. A SuperAdmin uploads a plugin package, or installs one from a
+market source, reviews it (the review lists the package's warnings,
+[Review warnings](../reference/manifest.md#review-warnings)), approves it and grants it to
+organizations, whose admins can also add it from the Store
+([Add plugins to an organization](organization-plugins.md)); members of those organizations then
+find the plugin in the Apps list.
 Each plugin is served from its own host name, built from `PLUGINS_HOST_TEMPLATE` and the plugin's
 identifier (with the template `{id}-app.example.com`, the plugin `weather` is at
 `weather-app.example.com`), and shown inside EpicStaff in a frame. This page is what an operator
@@ -206,6 +209,9 @@ without one. `make env-update` adds the ones your file lacks, with their default
 | `PLUGINS_TRUSTED_SIGNING_KEYS` | `none` | The publishers you trust, comma-separated `<name>:<minisign public key>`. Packages signed by one of these keys are shown as Trusted; see [trust and signing](../explanation/trust-and-signing.md). |
 | `PLUGINS_MAX_PACKAGE_MB` | `300` | The largest package an upload may carry, in MiB (1 MiB = 1,048,576 bytes). Django applies it to the package; nginx accepts a request body one MiB larger, for the multipart framing. Before nginx reads any of an upload, it asks Django (without the body) whether the caller is a logged-in SuperAdmin, and refuses everyone else with 401 or 403, so nobody else can make EpicStaff store a large body. A proxy in front of EpicStaff must allow that size too. |
 | `PLUGINS_GRACE_PERIOD_DAYS` | `30` | Days a suspended or uninstalled plugin keeps its data before it is deleted. Resuming or reinstalling within this time restores everything. A whole number from 1 to 3650; EpicStaff refuses to start with plugins on otherwise (`plugins.E011`). Each suspension records its deadline when it happens, so a changed value applies only to later suspensions: set it before the first suspension. A suspended plugin's process keeps running, for the other organizations it is granted to; suspending stops it only in the one organization (see [Suspending a plugin in an organization](#suspending-a-plugin-in-an-organization)). |
+| `PLUGINS_MARKET_SYNC_INTERVAL_MINUTES` | `60` | Minutes between two syncs of each [market source](add-a-market-source.md#sync), counted from the end of the last one. A whole number from 5 to 1440; EpicStaff refuses to start with plugins on otherwise (`plugins.E015`). The `manager` service starts the syncs that are due, checking every 5 minutes. |
+| `PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED` | `false` | `true` lets a SuperAdmin mark a market source as on the internal network, so it may be at an address inside `PLUGINS_MARKET_INTERNAL_NETWORKS` and carry its own CA certificates; never at Django's own container networks, loopback or link-local. See [A market on your internal network](add-a-market-source.md#a-market-on-your-internal-network). |
+| `PLUGINS_MARKET_INTERNAL_NETWORKS` | `none` | Comma-separated CIDRs, such as `192.168.110.80/32`, every address of an internal-network market must fall inside. Required while `PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED` is true, `none` otherwise; EpicStaff refuses to start with plugins on when it is missing, set without the switch, or has a network covering loopback, link-local or every address (`plugins.E016`). |
 | `PLUGINS_STORAGE_BUCKET` | `epicstaff-plugins` | The bucket in EpicStaff's storage that keeps uploaded packages. Created on the first upload. |
 | `PLUGINS_GATEWAY_SECRET` | `none` | A random value of at least 32 characters, made of letters, digits and `. _ ~ + / = -`: `openssl rand -hex 32`. nginx sends it with every gateway check and with every request that comes through its internal API listener. Django answers a check without it with 404, and accepts a plugin's service-account key or the node's key only on a request that carries it. Required with plugins on. |
 | `DJANGO_FRONTEND_BASE_URL` | already set | The exact origin people open EpicStaff at, such as `https://epicstaff.example.com`: scheme, host and port only, no path (a trailing `/` is allowed). Only this origin may frame a plugin page, so any other value (the development default `http://localhost:4200`, a different port) leaves every plugin page blank. It is also the issuer of the signed context plugin backends verify. |
@@ -235,6 +241,7 @@ without one. `make env-update` adds the ones your file lacks, with their default
 | `PLUGINS_DB_SUPERUSER_PASSWORD` | `none` | `openssl rand -hex 32`. The `postgres` superuser's password, used once, when `plugins_db` first initializes its volume. The superuser works only over the container's own socket, never over the network. |
 | `PLUGINS_DB_ADMIN_PASSWORD` | `none` | `openssl rand -hex 32`. The password of `plugins_admin`, the plugin node's login on `plugins_db`, which creates every plugin's database and roles. `plugins_db` sets it at its first start and es_plugins logs in with it, so both must have the same value. It can read every plugin's data: keep it like a root password. |
 | `PLUGINS_DB_BACKUP_PASSWORD` | `none` | `openssl rand -hex 32`. The password of `plugins_backup`, the login the plugin node backs plugin databases up with before an upgrade (see [Backups](#backups)). `plugins_db` sets it at its first start and es_plugins logs in with it, so both must have the same value. It can read every plugin's data: keep it like a root password. |
+| `ES_PLUGINS_DB_TRANSACTION_SECONDS` | `600` | Seconds a plugin backend's transaction on `plugins_db` may stay open, the same for every plugin. Keep it at or above 600, the longest statement timeout a plugin may ask for. See [Plugin databases](#plugin-databases). |
 | `PLUGINS_DB_MAX_CONNECTIONS` | `200` | `plugins_db`'s connection limit: at least the number of plugin backends times `PLUGINS_MAX_DB_CONNECTIONS`, plus 10. 5 of these are kept for the plugin node (see [Plugin databases](#plugin-databases)). |
 | `PLUGINS_DB_MEMORY`, `PLUGINS_DB_CPUS` | `2g`, `0` | Memory and CPUs (`0` is no cap) of `plugins_db`, every plugin database together. The setup wizard fits the memory to the host. A query that needs more memory makes Postgres recover and drops every plugin's connections (see [Accepted risks](../explanation/accepted-risks.md#one-plugin-can-restart-the-shared-database-server)). |
 
@@ -310,8 +317,10 @@ Wrong values stop a container with a message instead of serving a broken plugin 
 | `plugins.E012` | `PLUGINS_DEV_MODE` is true on a deployment that is not on your own machine: `DJANGO_DEBUG` is not true, the parent of `PLUGINS_HOST_TEMPLATE` does not end in `.localhost`, the host of `DJANGO_FRONTEND_BASE_URL` is neither `localhost` nor a `.localhost` name, or, when Django runs under compose, `PLUGINS_DEV_LOOPBACK_ONLY` is not true, which only `docker-compose.plugins-dev.yaml` sets. Compose sets `RUN_IN_DOCKER` for every service; a `manage.py` run on the host is not checked for the marker. The problem text for it begins "PLUGINS_DEV_LOOPBACK_ONLY is not true in this container, so …". The message names each condition that fails (see [Plugin development mode](#plugin-development-mode)). |
 | `plugins.E013` | `PLUGINS_DEV_MODE` is true and `PLUGINS_DEV_API_PORT` is not a whole number from 1024 to 65535. |
 | `plugins.E014` | EpicStaff and the plugin hosts are not on the same site, as when EpicStaff is at `staff.example.io` while the template still says `{id}-app.example.com`, or at `epicstaff.localhost` with `{id}.plugins.localhost`. With EpicStaff at plain `localhost` it always fails, since no plugin host can share that site: use `epicstaff.localhost`. (A one-label parent such as `{id}-app.localhost` is refused by `plugins.E002` first.) Sign-in inside EpicStaff's frame needs the same site (see [Before you start](#before-you-start)). The check looks for a shared domain of two or more labels; it does not know public suffixes such as `co.uk`, so `epicstaff.example.co.uk` with `{id}-app.other.co.uk` passes it and still fails in the browser. |
+| `plugins.E015` | `PLUGINS_MARKET_SYNC_INTERVAL_MINUTES` is not a whole number from 5 to 1440. |
+| `plugins.E016` | `PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED` is true and `PLUGINS_MARKET_INTERNAL_NETWORKS` lists no network; the list is set while the switch is false; or an entry is not a CIDR with its host bits zero, or covers loopback, link-local, unspecified or every address. |
 
-`plugins.W001` is a warning and stops nothing: plugin development mode is on, where it is allowed.
+`plugins.W001` and `plugins.W002` are warnings and stop nothing: plugin development mode is on, where it is allowed (W001); a network of `PLUGINS_MARKET_INTERNAL_NETWORKS` overlaps Django's own container network, whose addresses stay refused for every market (W002).
 
 **epicstaff-nginx** exits with an `ERROR:` line when `PLUGINS_ENABLED` is not a boolean, and, with
 plugins on, when `PLUGINS_HOST_TEMPLATE` breaks a rule of
@@ -329,8 +338,8 @@ neither `localhost` nor a `.localhost` name, or when `PLUGINS_DEV_LOOPBACK_ONLY`
 whatever Django decides. With plugins off nginx does not read the plugin values at all.
 
 **es_plugins** exits when `PLUGINS_NODE_UID_RANGE` is not a valid range, `PLUGINS_NODE_KEY` is
-`none` or shorter than 32 characters, or `ES_PLUGINS_DISK_MB_PER_PLUGIN` or
-`ES_PLUGINS_FILES_PER_PLUGIN` is not a whole number above 0, `PLUGINS_DB_ADMIN_PASSWORD` or
+`none` or shorter than 32 characters, or `ES_PLUGINS_DISK_MB_PER_PLUGIN`,
+`ES_PLUGINS_FILES_PER_PLUGIN` or `ES_PLUGINS_DB_TRANSACTION_SECONDS` is not a whole number above 0, `PLUGINS_DB_ADMIN_PASSWORD` or
 `PLUGINS_DB_BACKUP_PASSWORD` is `none` or shorter than 32 characters, the egress policy volume
 cannot be written, a port of its range (20001–20999) cannot be bound, or the per-plugin
 connection limits or the refusal of `bind()` cannot be set at start-up (`The per-plugin connection
@@ -569,7 +578,9 @@ listener carries `PLUGINS_GATEWAY_SECRET`, which nginx adds and no caller can se
 accepts a plugin's key or the node's key only with it: a key copied out of the node is of no use
 from anywhere else. A memory limit is checked every 2 s against the memory every
 process of the plugin's user id holds, so a plugin can overshoot it briefly; the container's
-`ES_PLUGINS_MEMORY` is the hard limit for all of them. `/dev/shm` is read-only, so plugin
+`ES_PLUGINS_MEMORY` is the hard limit for all of them. Data a plugin wrote to a UNIX socket, a
+pipe or a network connection and that nothing has read is not in that check and counts only against `ES_PLUGINS_MEMORY` (see
+[Soft limits](../explanation/accepted-risks.md#soft-limits)). `/dev/shm` is read-only, so plugin
 backends have no POSIX shared memory (see [Limits](../reference/limits.md)). Disk is capped per
 plugin too; see [Disk](#disk).
 
@@ -603,6 +614,12 @@ own `postgres` and `template1`. What a plugin sees of its database is in
   timeout (the Limits tab). The node checks them every minute: a changed timeout is restored
   ("Timeout restored at …" on the Runtime tab), and a membership or database privilege changed
   outside EpicStaff stops the plugin ("database permissions changed outside EpicStaff").
+- **Long transactions end.** One plugin's open transaction keeps VACUUM in every other plugin's
+  database from removing dead rows newer than it, so their tables grow until it ends. In the same
+  check the node ends the session of any plugin transaction open longer than
+  `ES_PLUGINS_DB_TRANSACTION_SECONDS`, whatever timeouts the plugin set in its own session, and
+  logs `plugins.database.transaction_ended plugin=… pid=… seconds=…`. A transaction can stay open
+  up to the limit plus one minute.
 - **Sizing.** A connection takes one of `plugins_db`'s slots as soon as it is opened, before it
   logs in, so a role's connection limit alone cannot keep a plugin from filling them. The node
   therefore lets each plugin backend have at most `PLUGINS_MAX_DB_CONNECTIONS` connections open to
@@ -707,14 +724,17 @@ for it is in [Call the internet from your backend](../how-to/outbound-hosts.md).
 
 ## Service accounts
 
-A plugin with a backend gets a service account in each organization a SuperAdmin grants it to.
+A plugin with a backend gets a service account in each organization it is added to, by a
+SuperAdmin or by the organization's admins from the Store.
 The backend uses it to call EpicStaff's API: to create the flows, files, secrets or LLM
 configurations its features need, to run flows, and to look up the people who use it.
 
 - **It can do only what the package declares.** The manifest lists the access the plugin needs
   (for example `flows: read, create, use`), with a reason for each; the SuperAdmin approves that
   list with the package, and the service account gets exactly that in each organization, never
-  more, whatever the roles there. It never gets the administration of EpicStaff: organizations,
+  more, whatever the roles there. An organization's admin can add a plugin only when their own
+  role holds everything it declares ([The access
+  ceiling](organization-plugins.md#the-access-ceiling)). It never gets the administration of EpicStaff: organizations,
   members, roles, API keys, the audit log and chats cannot be declared, and person-only features
   (the flow assistant, notification mail, saved audit filters) refuse it.
 - **On behalf of a person.** When the backend acts for someone using the plugin, it names them.
@@ -768,8 +788,10 @@ finish what an earlier attempt began without doing it twice.
 ## Suspending a plugin in an organization
 
 A SuperAdmin can suspend a plugin's grant in one organization, and resume it, in the plugin's Grants table
-(see [the lifecycle](../explanation/lifecycle.md) for what each does to the organization). For
-the operator:
+(see [the lifecycle](../explanation/lifecycle.md) for what each does to the organization). The
+organization's admins can do the same from the Store, where it is called removing and adding back,
+but cannot resume a suspension a SuperAdmin made
+([Add plugins to an organization](organization-plugins.md#remove-a-plugin)). For the operator:
 
 - **The plugin's process keeps running.** Suspension is per organization: the node removes only that
   organization from the plugin's runtime file, within seconds, and the plugin's backend keeps serving
@@ -787,10 +809,12 @@ the operator:
 
 A SuperAdmin starts each upgrade. Uploading a newer version of an installed plugin only puts it up
 for review: the review shows what the new version may do that the installed one may not (new
-access, which the SuperAdmin approves explicitly), its database migrations, and how big the
-database's backup will be. Like the review of a first install, it warns `host_not_served_here`
-when the plugin's host fails [the host check](#the-host-check), and the upgrade cannot be approved
-until it passes. "Upgrade to <version>" then runs it:
+access, which the SuperAdmin approves explicitly), its database migrations, how big the
+database's backup will be, and what it changes in EpicStaff's own pages: the app menu, the name,
+description and publisher, the icons and the texts of its permissions, settings, access and
+hosts. Like the review of a first install, it warns `host_not_served_here` when the plugin's host
+fails [the host check](#the-host-check), and the upgrade cannot be approved until it passes.
+"Upgrade to <version>" then runs it:
 
 1. **Preparing.** The plugin keeps running while the node downloads, checks and builds the new
    version next to the installed one. Most failures happen here (a package without wheels for the
@@ -811,7 +835,8 @@ free space above its floor (see [Disk](#disk)). The backups are on that volume (
 ### When an upgrade fails
 
 The plugin's page shows where the upgrade stopped and the error. EpicStaff never rolls back by
-itself.
+itself, except that it cancels a failed upgrade it started by itself from a market source that
+updates automatically ([Update policy](add-a-market-source.md#update-policy)).
 
 | Failed while | Options |
 |---|---|
@@ -1046,7 +1071,7 @@ memory, the last error and, for a failed plugin, the end of its log.
 | You see | Cause and fix |
 |---|---|
 | The plugin stays `provisioning`, the node is not online | The node is not running or cannot authenticate: `docker compose ps es_plugins`, `docker compose logs es_plugins`. `PLUGINS_NODE_KEY` must be the same for django_app and es_plugins; recreate django_app after changing it. |
-| `<project> <version> has no wheel for this node (its wheels are built for …)` | The package has no wheel of that project for this host's architecture. The publisher packs again for it (`epicstaff-plugin pack --download-wheels`, which by default packs for both `x86_64` and `aarch64`). |
+| `<project> <version> has no wheel for this node (its wheels are built for …)` | The package has no wheel of that project for this host's architecture. The publisher packs again for it (`epicstaff-store pack --download-wheels`, which by default packs for both `x86_64` and `aarch64`). |
 | `failed` after repeated restarts | The backend kept stopping: it was restarted ten times in a row without once staying healthy for a minute in between (the node waits 1 s before the first restart, doubling up to 5 minutes, so this takes at least 13.5 minutes). Read the log on the Runtime tab, fix the cause (often a setting), then press Restart. |
 | `it listened on TCP port … of its own; …` | The backend opened a server socket of its own. A plugin serves only on the socket the node hands it, so the node stopped it. The publisher must fix the backend; then press Restart. |
 | `it held a TCP connection on the node's port …, which is not its own; …` | The backend accepted a connection from another plugin's listening socket, which that plugin passed to it. The node stopped it; review both plugins before you press Restart. |
@@ -1076,13 +1101,19 @@ memory, the last error and, for a failed plugin, the end of its log.
 | The plugin shows "<plugin name> isn't available right now" when opened, or sign-in answers `503 plugin_host_not_served_here`, or approving its package is refused with it | The plugin's host failed [the host check](#the-host-check). Look for `plugins.host_unverified` in django_app's log (`docker compose logs django_app`): `wrong_proof` or `not_a_proof` means the name is answered by another server, so check DNS for that name (a specific record beats the wildcard); `unreachable`, `too_slow` or a `5xx` status usually means django_app cannot reach the name, or reaches it too slowly, so check that the container resolves it and has a route back to this server; another `status_<code>` such as `status_404` means another server answered. A fixed record is picked up within a minute. A plugin that answers `503` only on its very first sign-in and works when tried again was being checked at that moment. |
 | A plugin page reports `insecure_context` | The plugin host is served over plain http on a name that does not end in `.localhost`; browsers allow sign-in only in a secure context. Use HTTPS. |
 
-A backend's output is also in the node's log, each line prefixed with `[<identifier>]`
-(`docker compose logs es_plugins`), and in `/var/lib/es_plugins/logs/<identifier>/` inside the
-`es_plugins_data` volume (10 MB, three files). The compose file gives es_plugins, plugins_db and
-plugins_egress Docker's `json-file` log driver with a size limit, so one plugin cannot fill the
-host's disk through the node's log. That overrides a log driver you set for the Docker daemon;
-to send these logs elsewhere, set their `logging:` in a `docker-compose.override.yaml`, with a
-size limit of its own.
+A backend's output is in `/var/lib/es_plugins/logs/<identifier>/current.log` inside the
+`es_plugins_data` volume (10 MB, three files). Read it as the node agent, which owns the
+log folder (the container's root lacks the right to read another user's files):
+`docker compose exec -u 10000:10000 es_plugins tail -f /var/lib/es_plugins/logs/<identifier>/current.log`.
+When the backend fails, its last 200 lines also show on the plugin's Runtime tab.
+`docker compose logs es_plugins` holds only the node's own lines (watchdogs, stopped plugins,
+installs), so a plugin's output cannot push them out of that size-bounded log. The compose file
+gives es_plugins, plugins_db and plugins_egress Docker's `json-file` log driver with a size
+limit, so a container's log cannot fill the host's disk. That overrides a log driver you set
+for the Docker daemon; to send these logs elsewhere, set their `logging:` in a
+`docker-compose.override.yaml`, with a size limit of its own. A plugin's output is not in the
+container log, so a log driver does not ship it: to collect it centrally, collect
+`/var/lib/es_plugins/logs/<identifier>/` from the `es_plugins_data` volume instead.
 
 ## Local development
 
@@ -1224,25 +1255,22 @@ put the wildcard certificate on that proxy. Then set `NGINX_SSL_MODE=off` and
 [SSL](../../setup/ssl.md#behind-a-load-balancer) describes, and let the proxy pass the header on.
 
 List the proxy in `NGINX_TRUSTED_PROXIES`, as [SSL](../../setup/ssl.md#behind-a-load-balancer)
-describes, and have it set `X-Forwarded-Proto` on every request. nginx believes that header only
-from the addresses listed there; without them, Django and the plugin backends are told every
-request came over plain HTTP. Trust only your proxy's own addresses. The plugins network gains
-nothing from this setting, whatever you list: EpicStaff's own site and the plugin hosts refuse it
-before any request is proxied, and the internal API listener always tells Django nginx's own
-scheme.
-
-nginx then sees the proxy's address as every client's. The rate limit of a public path is counted
-per client address, so all clients share one count, and one busy client can use up a public
-path's rate for everyone. To count each client, set `NGINX_REAL_IP_ENABLED=true` and have the
-proxy append the client's address to `X-Forwarded-For`. nginx then takes the client's address
-from that header on requests from the addresses in `NGINX_TRUSTED_PROXIES`, as
-[SSL: real client addresses](../../setup/ssl.md#real-client-addresses) describes.
+describes. Have it set `X-Forwarded-Proto` on every request and append the client's address to
+`X-Forwarded-For`. nginx believes both headers only from the addresses listed there. Without
+them, Django and the plugin backends are told every request came over plain HTTP, and nginx sees
+the proxy's address as every client's: the rate limit of a public path is counted per client
+address, so one busy client could use up a public path's rate for everyone. With the proxy
+listed, nginx takes the client's address from `X-Forwarded-For`, as
+[SSL: real client addresses](../../setup/ssl.md#real-client-addresses) describes. The plugins
+network gains nothing from this setting, whatever you list: EpicStaff's own site and the plugin
+hosts refuse it before any request is proxied, and the internal API listener always tells Django
+nginx's own scheme.
 
 Trust only your proxy's own addresses. Never list a range that overlaps `PLUGINS_NETWORK_SUBNET`
 (such as `10.0.0.0/8`): a plugin backend could then send any address in `X-Forwarded-For` and
-spread its requests over made-up addresses. With plugins on and `NGINX_REAL_IP_ENABLED=true`,
-nginx refuses to start with such a range. Whether a caller is on the plugins network always
-follows the address its connection comes from, never an address in `X-Forwarded-For`.
+spread its requests over made-up addresses. With plugins on, nginx refuses to start with such a
+range. Whether a caller is on the plugins network always follows the address its connection
+comes from, never an address in `X-Forwarded-For`.
 
 The `epicstaff-nginx` service sets the `net.ipv4.tcp_tw_reuse` sysctl for its own container (no
 extra privileges). It lets nginx reuse closed connections' local ports, so a busy proxied route
@@ -1282,6 +1310,17 @@ a grace period.
 
 ## Upgrading to this version
 
+**From a version without `ES_PLUGINS_DB_TRANSACTION_SECONDS`.** `docker compose` requires the
+new variable: run `python scripts/envtool.py --update` (or `make env-update`) before `docker
+compose up -d`; it adds the default, 600. To end long plugin transactions the node must see when
+they started, which needs `pg_read_all_stats`. `plugins_db`'s first start now grants it to
+`plugins_admin`; an existing `plugins_pgdata` volume lacks it, and until it is added the node
+ends no transaction and logs `plugins_admin lacks pg_read_all_stats`. With plugins on, run once:
+
+```bash
+docker compose exec -u postgres plugins_db psql -c 'GRANT pg_read_all_stats TO plugins_admin'
+```
+
 **From a version where venvs and custom libraries were not a plugin's own, with plugins on.**
 Venvs and custom libraries a plugin creates are now its own: suspending it refuses runs of code
 in them, and deleting its data deletes them. Those it created before this version are matched to
@@ -1317,6 +1356,7 @@ delete it. To move to the flat layout (`{id}-app.example.com`) later, follow
 `PLUGINS_MAX_STATEMENT_TIMEOUT_SECONDS`, `PLUGINS_MAX_REQUESTS_PER_MINUTE`,
 `PLUGINS_MAX_PUBLIC_REQUESTS_PER_MINUTE`, `PLUGINS_MAX_REQUEST_BODY_MB`, `ES_PLUGINS_CPUS`,
 `ES_PLUGINS_MEMORY`, `ES_PLUGINS_DISK_MB_PER_PLUGIN`, `ES_PLUGINS_FILES_PER_PLUGIN`,
+`ES_PLUGINS_DB_TRANSACTION_SECONDS`,
 `PLUGINS_DB_SUPERUSER_PASSWORD`, `PLUGINS_DB_ADMIN_PASSWORD`, `PLUGINS_DB_BACKUP_PASSWORD` and
 `PLUGINS_DB_MAX_CONNECTIONS`. `docker compose` refuses to start until `src/.env` has them; `make
 env-update` adds them with their defaults, which keep plugins off. Set the two secrets and the

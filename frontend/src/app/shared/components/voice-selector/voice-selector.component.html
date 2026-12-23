@@ -7,21 +7,20 @@
     />
 }
 
-<div
-    class="voice-selector"
-    appClickOutside
-    (appClickOutside)="isOpen = false"
-    (keydown.escape)="isOpen = false"
->
+<div class="voice-selector">
     <!-- <label *ngIf="label">{{ label }}</label> -->
     <button
+        #trigger
+        #triggerOrigin="cdkOverlayOrigin"
         type="button"
         class="selector"
+        cdkOverlayOrigin
         [class.disabled]="disabled()"
         [disabled]="disabled()"
         [attr.aria-expanded]="isOpen"
+        [attr.aria-controls]="isOpen ? listId : null"
         [matTooltip]="label() || 'Voice'"
-        (click)="toggleDropdown()"
+        (click)="toggleDropdown(trigger)"
     >
         <span class="selected-voice">{{ getSelectedVoiceName() }}</span>
         <span
@@ -46,14 +45,49 @@
         </span>
     </button>
 
-    @if (isOpen) {
-        <div class="dropdown-menu">
+    <!-- An overlay, so a scrolling dialog body does not clip the list. Escape closes only the list, not the dialog. -->
+    <ng-template
+        cdkConnectedOverlay
+        appLinkToModalDialog
+        [cdkConnectedOverlayOrigin]="triggerOrigin"
+        [cdkConnectedOverlayOpen]="isOpen"
+        [cdkConnectedOverlayPositions]="dropdownPositions"
+        [cdkConnectedOverlayWidth]="dropdownWidth"
+        [cdkConnectedOverlayDisableClose]="true"
+        [cdkConnectedOverlayHasBackdrop]="true"
+        cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+        (backdropClick)="onBackdropClick()"
+        (overlayKeydown)="onListKeydown($event)"
+        (attach)="focusPickedVoice()"
+    >
+        <!--
+            Takes the focus when it opens, on the picked voice; Tab cycles inside. A pick, Escape or a click on the
+            backdrop around it closes it and hands the focus back to the trigger.
+        -->
+        <div
+            class="dropdown-menu"
+            #popupList
+            cdkTrapFocus
+            [attr.id]="listId"
+        >
+            <button
+                type="button"
+                class="dropdown-item"
+                [class.selected]="!selectedVoice()"
+                [attr.aria-pressed]="!selectedVoice()"
+                [attr.cdkFocusInitial]="!selectedVoice() ? '' : null"
+                (click)="selectVoice('')"
+            >
+                <span class="dropdown-item__name">{{ defaultVoiceLabel }}</span>
+                <span class="dropdown-item__desc">The provider's default voice</span>
+            </button>
             @for (voice of voices(); track voice.id) {
                 <button
                     type="button"
                     class="dropdown-item"
                     [class.selected]="voice.id === selectedVoice()"
                     [attr.aria-pressed]="voice.id === selectedVoice()"
+                    [attr.cdkFocusInitial]="voice.id === selectedVoice() ? '' : null"
                     (click)="selectVoice(voice.id)"
                 >
                     <span class="dropdown-item__name">{{ voice.name }}</span>
@@ -63,5 +97,5 @@
                 </button>
             }
         </div>
-    }
+    </ng-template>
 </div>

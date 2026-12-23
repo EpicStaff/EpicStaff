@@ -13,6 +13,7 @@ import type { Mock } from 'vitest';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { RagType } from '../../models/base-rag.model';
 import { CollectionStatus, CreateCollectionDtoResponse } from '../../models/collection.model';
 import { DisplayedListDocument } from '../../models/document.model';
@@ -184,7 +185,10 @@ function render({
         imports: [CreateCollectionDialogComponent],
         providers: [
             { provide: DIALOG_DATA, useValue: { collection_id: 1, isUpdate } },
-            { provide: DialogRef, useValue: { close: closeDialog } },
+            {
+                provide: DialogRef,
+                useValue: { ...createFakeDialogRef(), close: closeDialog },
+            },
             provideHttpClient(),
             provideHttpClientTesting(),
             { provide: ConfigService, useValue: { apiUrl: '/api/' } },
@@ -271,7 +275,7 @@ describe('CreateCollectionDialogComponent creating the RAG', () => {
         pending.complete();
         vi.advanceTimersByTime(RELOAD_DELAY_MS);
         fixture.detectChanges();
-        expect(buttonLabelled('Save & run indexing')).toBeDefined();
+        expect(buttonLabelled('Index selected')).toBeDefined();
     });
 });
 
@@ -284,7 +288,7 @@ describe('CreateCollectionDialogComponent indexing confirmation', () => {
         render({ confirmationAnswer: answer });
         walkToSelectRag('Naive RAG', true);
 
-        clickButton('Save & run indexing');
+        clickButton('Index selected');
 
         expect(startIndexing).toHaveBeenCalledTimes(startCount);
     });
@@ -301,9 +305,13 @@ describe('CreateCollectionDialogComponent indexing confirmation', () => {
         startIndexing.mockReturnValue(throwError(() => refusal));
         walkToSelectRag('Naive RAG', true);
 
-        clickButton('Save & run indexing');
+        clickButton('Index selected');
 
-        expect(TestBed.inject(ToastService).error).toHaveBeenCalledWith('document_ids: Unknown document.');
+        const toastError = vi.mocked(TestBed.inject(ToastService).error);
+        expect(toastError).toHaveBeenCalledOnce();
+        const [message, , , options] = toastError.mock.calls[0];
+        expect(message).toBe('document_ids: Unknown document.');
+        expect(options?.fullText ?? false).toBe(false);
     });
 });
 
@@ -369,8 +377,6 @@ describe('CreateCollectionDialogComponent the Embedder on "Select RAG"', () => {
                 flow_assistant_llm_config: null,
                 cdt_llm_config: null,
                 embedding_config: DEFAULT_EMBEDDER_ID,
-                voice_llm_config: null,
-                transcription_llm_config: null,
             });
         }
         fixture.detectChanges();
@@ -388,8 +394,11 @@ describe('CreateCollectionDialogComponent the Embedder on "Select RAG"', () => {
         await vi.runAllTimersAsync();
         fixture.detectChanges();
 
-        const embedder = host().querySelector('[data-test="create-collection-embedder-select"] button');
-        expect(embedder?.textContent?.replace(/\s+/g, ' ').trim()).toBe('text-embedding-3-large (Large embedder)');
+        const embedder = host().querySelector('[data-test="create-collection-embedder-select"] button')!;
+        const shownNames = Array.from(embedder.querySelectorAll('.model-name, .custom-name'), (name) =>
+            name.textContent!.trim()
+        );
+        expect(shownNames).toEqual(['text-embedding-3-large', 'Large embedder']);
     });
 });
 

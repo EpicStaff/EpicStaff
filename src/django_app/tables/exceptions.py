@@ -286,6 +286,20 @@ class BuiltInToolModificationError(CustomAPIExeption):
         super().__init__(detail=detail, code=code, status_code=400)
 
 
+class UnknownToolLabelError(CustomAPIExeption):
+    """A tool list filter names a label that is not a tool label of the active org or a built-in one.
+
+    Another organization's label gets this same 400, so the answer does not reveal that it exists.
+    """
+
+    status_code = 400
+    default_code = "unknown_tool_label"
+
+    def __init__(self):
+        # Keyed by the query parameter, so the error item's `attr` names it.
+        super().__init__(detail={"labels": ["Unknown tool label."]})
+
+
 class NotInRecycleBinError(CustomAPIExeption):
     """The row isn't in the recycle bin (it's live, or was binned before batches existed)."""
 
@@ -301,31 +315,6 @@ class RestoreConflictError(CustomAPIExeption):
     status_code = 409
     default_code = "restore_conflict"
     default_detail = "Something else just took this item's name. Try the restore again."
-
-
-class TwilioUnavailableError(CustomAPIExeption):
-    """Twilio gave no usable answer, so a phone number is unproven and nothing is changed.
-
-    A 503, not a field error: an outage or a rate limit is nothing the user's input can fix.
-    """
-
-    status_code = 503
-    default_code = "twilio_unavailable"
-
-
-class RestoreNeedsTwilioAuthTokenError(CustomAPIExeption):
-    """A voice channel's restore can't check its phone number: the Twilio auth token is unreadable.
-
-    409 like the other restore refusals: nothing is restored, and the number is kept so
-    a restore after the token's own restore can still prove it.
-    """
-
-    status_code = 409
-    default_code = "restore_needs_twilio_auth_token"
-    default_detail = (
-        "The channel's Twilio auth token can't be read, so its phone number can't be checked. "
-        "If the token is in the recycle bin, restore it first."
-    )
 
 
 class CrossOrgCascadeError(CustomAPIExeption):
@@ -563,6 +552,32 @@ class DocumentIndexingInProgressException(CustomAPIExeption):
         )
 
 
+class EmbeddingIndexingInProgressException(CustomAPIExeption):
+    """A change would give an embedder other vectors while a RAG is indexing with it."""
+
+    status_code = 409
+    default_code = "embedding_indexing_in_progress"
+
+    def __init__(self, collection_names: list[str]):
+        """
+        Args:
+            collection_names: The indexing collections of the caller's organization only.
+                Empty when only another organization's RAG is indexing: the message then
+                names none.
+        """
+        indexing = (
+            f"These collections are indexing with this embedding model now: "
+            f"{', '.join(collection_names)}."
+            if collection_names
+            else "A collection is indexing with this embedding model now."
+        )
+        super().__init__(
+            f"{indexing} Stop indexing, or wait for it to finish, before you change the "
+            "model or its dimensions."
+        )
+        self.context = {"collections": collection_names}
+
+
 class InvalidCollectionIdException(DocumentUploadException):
     """Raised when collection_id parameter is invalid."""
 
@@ -744,23 +759,16 @@ class GraphRagDocumentNotFoundException(RagException):
             super().__init__(f"Document {document_id} is not linked to GraphRag {graph_rag_id}")
 
 
-class AgentMissingCollectionException(RagException):
-    """Raised when attempting to assign RAG to agent without knowledge_collection."""
-
-    def __init__(self):
-        super().__init__("Agent must have a knowledge_collection to assign RAG")
-
-
 class RagCollectionMismatchException(RagException):
-    """Raised when RAG doesn't belong to agent's knowledge_collection."""
+    """Raised when a RAG does not belong to the knowledge collection it is used with."""
 
     def __init__(self, rag_type, rag_id, collection_id):
         self.rag_type = rag_type
         self.rag_id = rag_id
         self.collection_id = collection_id
         super().__init__(
-            f"{rag_type.capitalize()}Rag {rag_id} does not belong to agent's "
-            f"knowledge_collection (collection_id={collection_id})"
+            f"{rag_type.capitalize()}Rag {rag_id} does not belong to "
+            f"knowledge collection {collection_id}"
         )
 
 
@@ -921,14 +929,6 @@ class QuickstartNotFoundError(CustomAPIExeption):
     default_code = "quickstart_not_found"
 
 
-class NotificationEmailNotSentError(CustomAPIExeption):
-    """The mail transport failed to send a notification email; the cause is in the log."""
-
-    status_code = 502
-    default_detail = "The notification email could not be sent."
-    default_code = "notification_email_not_sent"
-
-
 class LLMConfigMissingError(CustomAPIExeption):
     """Raised when the Flow Assistant has no LLM config and its org has no Flow Assistant default."""
 
@@ -971,26 +971,58 @@ class ConfigProviderMissingError(CustomAPIExeption):
 
 
 class ConfigNeedsReviewError(CustomAPIExeption):
-    """Raised when a run would send a config's stored settings that its model does not accept.
+    """Raised when a run would use a config that needs review before it can work.
 
-    A catalog update can lower a model's limit, drop a choice or drop a setting under a
-    config that stored it. The run refuses instead of sending something other than what
-    the user set. One class for both kinds: only the label in the message differs.
+    A catalog update can lower a model's limit, drop a choice or drop a setting under an
+    LLM or embedding config that stored it. The run refuses instead of sending something
+    other than what the user set. A decision model config that lacks something it needs (a
+    model, a key, a base URL) refuses too, with its own `summary`.
     """
 
     status_code = 400
     default_detail = "The config's settings need review before it can run."
     default_code = "config_needs_review"
 
-    def __init__(self, config_kind: str, config_name: str, problems: list[str]):
+    def __init__(
+        self,
+        config_kind: str,
+        config_name: str,
+        problems: list[str],
+        *,
+        summary: str = "has settings its model does not accept",
+    ):
         self.config_kind = config_kind
         self.config_name = config_name
         self.problems = problems
         super().__init__(
-            f"{config_kind} config '{config_name}' has settings its model does not accept: "
+            f"{config_kind} config '{config_name}' {summary}: "
             # A problem line may end with its own period.
             f"{'; '.join(problem.rstrip('.') for problem in problems)}. "
             "Edit the config in Settings → AI Models and try again.",
+            code=self.default_code,
+        )
+
+
+class ModelNotAllowedError(CustomAPIExeption):
+    """Raised when a run would use a config whose model the organization's policy does not allow.
+
+    One class for every kind: only the label in the message differs. `reason` is the
+    policy's own text (the model is not on the lists, custom models are off, or decision models
+    may not use an LLM config).
+    """
+
+    status_code = 400
+    default_detail = "The config's model is not allowed in this organization."
+    default_code = "model_not_allowed"
+
+    def __init__(self, config_kind: str, config_name: str, model_name: str, reason: str):
+        self.config_kind = config_kind
+        self.config_name = config_name
+        self.model_name = model_name
+        self.reason = reason
+        super().__init__(
+            f"{config_kind} config '{config_name}' uses model '{model_name}'. {reason} "
+            "Choose another model in Settings → AI Models and try again.",
             code=self.default_code,
         )
 
@@ -1472,3 +1504,90 @@ class ToolUpdateBreaksConnectionsError(CustomAPIExeption):
     def __init__(self, broken_connections: list[dict]):
         super().__init__()
         self.context = {"broken_connections": broken_connections}
+
+
+class SessionNotRunningError(CustomAPIExeption):
+    """Crew tried to pause a session that is no longer running (stopped meanwhile); crew drops it."""
+
+    status_code = 409
+    default_code = "session_not_running"
+    default_detail = "The session is not running."
+
+
+class CheckpointTooLargeError(CustomAPIExeption):
+    """The pause body is over `SESSION_CHECKPOINT_MAX_BYTES`; crew ends the session as an error."""
+
+    status_code = 413
+    default_code = "checkpoint_too_large"
+    default_detail = "Session state is too large to pause."
+
+
+class ApprovalAlreadyDecidedError(CustomAPIExeption):
+    """The approval request left `pending` before this decision: decided, timed out or cancelled.
+
+    `context` carries the request's `status` and who decided it (`decided_by_display`,
+    null when nobody did).
+    """
+
+    status_code = 409
+    default_code = "already_decided"
+    default_detail = "This request is already decided."
+
+    def __init__(self, *, status: str, decided_by_display: str | None):
+        super().__init__()
+        self.context = {"status": status, "decided_by_display": decided_by_display}
+
+
+class ApproversNeedRunPermissionError(CustomAPIExeption):
+    """A write would add or change Human approval node approvers without USE on flows.
+
+    Approvers decide how the flow runs, so changing them needs the permission to run it.
+    """
+
+    status_code = 403
+    default_code = "approvers_need_run_permission"
+    default_detail = (
+        "Approvers decide how the flow runs, so changing them requires the Use permission on flows."
+    )
+
+
+class ApproversNeedMemberViewPermissionError(CustomAPIExeption):
+    """A write would add or change Human approval node approvers without READ on memberships.
+
+    Picking approvers means seeing who the org's members are.
+    """
+
+    status_code = 403
+    default_code = "approvers_need_member_view_permission"
+    default_detail = "Changing approvers needs permission to view members."
+
+
+class DecisionDoesNotFitFormError(CustomAPIExeption):
+    """A Boolean form takes `approved` or `rejected` and no answer; the others take an answer."""
+
+    status_code = 400
+    default_code = "decision_does_not_fit_form"
+    default_detail = "This decision does not fit the request's form."
+
+
+class SessionNotWaitingError(CustomAPIExeption):
+    """An approval request is still open, but its session no longer waits for it."""
+
+    status_code = 409
+    default_code = "session_not_waiting"
+    default_detail = "The session no longer waits for this decision."
+
+
+class WaitingSessionsExistError(CustomAPIExeption):
+    """The flow change would break sessions that wait for approval; `context.count` says how many.
+
+    Sending the change again with `stop_waiting_sessions: true` stops them and makes it.
+    """
+
+    status_code = 409
+    default_code = "waiting_sessions_exist"
+    default_detail = "Sessions of this flow are waiting for approval. Continuing stops them."
+
+    def __init__(self, count: int):
+        super().__init__()
+        self.context = {"count": count}

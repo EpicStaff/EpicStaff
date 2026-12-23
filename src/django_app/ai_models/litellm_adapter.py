@@ -31,7 +31,11 @@ _KIND_BY_MODE = {
     "chat": ModelKind.LLM,
     "embedding": ModelKind.EMBEDDING,
     "audio_transcription": ModelKind.TRANSCRIPTION,
+    "evaluation": ModelKind.DECISION,
+    "decisions": ModelKind.DECISION,
 }
+# A chat model LiteLLM also serves decisions with (gpt-6-luna) keeps mode "chat".
+_DECISIONS_ENDPOINT = "/v1/decisions"
 
 # LiteLLM files some models under names that are not providers you can call: each is
 # a variant of the provider its models are called through. Every `vertex_ai-<family>`
@@ -44,6 +48,7 @@ _PROVIDER_VARIANTS = {
 _VERTEX_AI = "vertex_ai"
 
 _LIMIT_KEYS = ("max_input_tokens", "max_output_tokens")
+_PROMPT_CACHING_PARAMETER = "cache_control"
 
 
 class CatalogSourceError(Exception):
@@ -61,6 +66,14 @@ def _ask[T](question: str, answer: Callable[[], T]) -> T:
         return answer()
     except Exception as error:
         raise CatalogSourceError(f"LiteLLM failed to {question}: {error!r}") from error
+
+
+def _is_of_kind(entry: Mapping, kind: ModelKind) -> bool:
+    if _KIND_BY_MODE.get(entry.get("mode")) == kind:
+        return True
+    return kind == ModelKind.DECISION and _DECISIONS_ENDPOINT in (
+        entry.get("supported_endpoints") or ()
+    )
 
 
 class LiteLLMAdapter:
@@ -95,7 +108,7 @@ class LiteLLMAdapter:
         keys_by_lookup_name: dict[tuple[str, str], str] = {}
         entries = {}
         for key, entry in sorted(litellm.model_cost.items()):
-            if _KIND_BY_MODE.get(entry.get("mode")) != kind:
+            if not _is_of_kind(entry, kind):
                 continue
             provider = _provider(entry["litellm_provider"])
             lookup_name = (provider, litellm_lookup_name(provider, key))
@@ -134,17 +147,29 @@ class LiteLLMAdapter:
 
         A model LiteLLM refuses sampling for (`litellm_refuses_sampling`) takes no
         sampling setting, even where LiteLLM's supported-parameter list still names one.
+        Likewise `cache_control` only for a model LiteLLM's map flags
+        `supports_prompt_caching`: LiteLLM lists it for older Claude models too.
         """
         return _ask(f"list the settings of {model.name}", lambda: self._llm_parameters(model))
 
     def _llm_parameters(self, model: ModelSpec) -> tuple[str, ...]:
+        call_model = litellm_call_model(model.provider, model.name)
+        # A run calls Claude on Bedrock through the Invoke route, whose settings differ
+        # from the default Converse route's (it takes cache_control).
+        route_model = (
+            call_model.removeprefix("bedrock/")
+            if call_model.startswith("bedrock/invoke/")
+            else model.name
+        )
         names = tuple(
             litellm.get_supported_openai_params(
-                model=model.name, custom_llm_provider=model.provider
+                model=route_model, custom_llm_provider=model.provider
             )
             or ()
         )
-        if litellm_refuses_sampling(litellm_call_model(model.provider, model.name)):
+        if litellm_model_capability(call_model, "supports_prompt_caching") is not True:
+            names = tuple(name for name in names if name != _PROMPT_CACHING_PARAMETER)
+        if litellm_refuses_sampling(call_model):
             return tuple(name for name in names if name not in SAMPLING_PARAMETERS)
         return names
 

@@ -10,12 +10,18 @@ from tables.models import Graph, Secret
 from tables.models.base_models import BaseGlobalNode
 from tables.models.graph_models import Edge
 from tables.serializers.graph_bulk_save_serializers import EdgeBulkSerializer
+from tables.services.approvals.waiting_sessions import WaitingSessionsGuard
 from tables.services.graph_bulk_save_service.data_types import (
     BuildSaveableResult,
+    EdgeItemEnds,
     EdgeListValidationResult,
     NodeListValidationResult,
     NodeRef,
     ParsedNodeRef,
+)
+from tables.services.graph_bulk_save_service.edge_uniqueness_validator import (
+    EDGE_PAIR_CONFLICT_MESSAGE,
+    EdgeUniquenessValidator,
 )
 from tables.services.graph_bulk_save_service.node_uuid_validator import (
     TAKEN_UUID_MESSAGE,
@@ -26,7 +32,10 @@ from tables.services.graph_bulk_save_service.registry import (
     NODE_TYPE_REGISTRY,
     NodeTypeConfig,
 )
-from tables.services.graph_bulk_save_service.save_errors import BulkSaveErrors
+from tables.services.graph_bulk_save_service.save_errors import (
+    NON_FIELD_ERRORS_KEY,
+    BulkSaveErrors,
+)
 from tables.services.graph_bulk_save_service.saveables import (
     _EdgeSaveable,
     _NodeSaveable,
@@ -36,6 +45,7 @@ from tables.services.secrets import SecretUseDeniedError
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.storage_grants.actor import GrantActor
+from tables.validators.human_approval_node_validator import other_graph_error
 from tables.validators.run_refusal_validator import node_run_refusals
 
 
@@ -69,8 +79,8 @@ class GraphBulkSaveService:
     position (see `BulkSaveErrors`) if any entity fails validation. No DB writes
     happen in that case. An item error that can
     only be detected during Pass 2 (a node's nested child reference) is raised in
-    the same shape, and the whole transaction is rolled back. A node uuid constraint
-    violation at write time is raised the same way, so it is never a 500.
+    the same shape, and the whole transaction is rolled back. A node uuid or edge pair
+    constraint violation at write time is raised the same way, so it is never a 500.
 
     A node gets a last edit only when its own state changed (a move is not a node
     edit); the graph gets one when anything in it changed, moves included.
@@ -93,9 +103,23 @@ class GraphBulkSaveService:
         )
 
     @transaction.atomic
-    def save(self, graph: Graph, validated_input: dict, request=None) -> Graph:
+    def save(
+        self,
+        graph: Graph,
+        validated_input: dict,
+        request=None,
+        *,
+        stop_waiting_sessions: bool = False,
+    ) -> Graph:
+        """Validate and write the whole payload, or nothing.
+
+        Args:
+            stop_waiting_sessions: The caller agreed that the save stops the flow's
+                sessions waiting for approval; without it a valid save is refused while
+                any waits (`WaitingSessionsExistError`).
+        """
         # Thread the request so node/edge serializers can org-scope their FK
-        # fields (e.g. CrewNode.crew_id, SubGraphNode.subgraph). Without it those
+        # fields (e.g. SubGraphNode.subgraph). Without it those
         # fields deny all pks rather than falling back to an unfiltered queryset.
         self._request = request
         expected_save_version = validated_input["save_version"]
@@ -120,9 +144,9 @@ class GraphBulkSaveService:
             all_errors.add_section("deleted", deletion_errors)
 
         # Pass 1: validate nodes (driven by registry — no hardcoded lists)
-        # {list_key: {item index: real routing target ids}}, so a bad routing ref is
-        # reported on the decision table item that holds it.
-        routing_refs_by_item: dict[str, dict[int, set[int]]] = {}
+        # {list_key: {item index: {route field: real routing target ids}}}, so a bad
+        # routing ref is reported on the item, and the field, that holds it.
+        routing_refs_by_item: dict[str, dict[int, dict[str | None, set[int]]]] = {}
         created_uuids: dict[str, list[tuple[int, UUID]]] = {}
         for config in NODE_TYPE_REGISTRY:
             incoming = validated_input.get(config.list_key, [])
@@ -164,6 +188,10 @@ class GraphBulkSaveService:
         )
         for index, problems in edge_result.errors:
             all_errors.add_item("edge_list", index, problems)
+        for index, message in EdgeUniquenessValidator().find_errors(
+            edge_result, validated_input, set(deleted_data.get("edge_ids") or [])
+        ):
+            all_errors.add_item("edge_list", index, message)
         if not edge_result.errors:
             edge_saveables.extend(edge_result.saveables)
             edge_refs_to_validate |= edge_result.real_node_ids
@@ -177,7 +205,8 @@ class GraphBulkSaveService:
             *(
                 refs
                 for refs_by_index in routing_refs_by_item.values()
-                for refs in refs_by_index.values()
+                for refs_by_field in refs_by_index.values()
+                for refs in refs_by_field.values()
             )
         )
         if all_real_refs:
@@ -190,18 +219,22 @@ class GraphBulkSaveService:
                     f"Edge references node IDs not found in this graph: {sorted(invalid_edge_refs)}"
                 )
             for list_key, refs_by_index in routing_refs_by_item.items():
-                for index, refs in refs_by_index.items():
-                    invalid_routing_refs = invalid_ids & refs
-                    if invalid_routing_refs:
-                        message = (
-                            "Decision table routing references node IDs not found in this graph: "
-                            f"{sorted(invalid_routing_refs)}"
-                        )
-                        all_errors.add_item(list_key, index, message)
+                for index, refs_by_field in refs_by_index.items():
+                    for field_name, refs in refs_by_field.items():
+                        invalid_routing_refs = invalid_ids & refs
+                        if invalid_routing_refs:
+                            all_errors.add_item(
+                                list_key,
+                                index,
+                                self._routing_ref_error(field_name, invalid_routing_refs),
+                            )
         if existing_node_ref_errors:
             all_errors.add_section("edge_list", existing_node_ref_errors)
 
         all_errors.raise_if_any()
+
+        # After validation: an invalid save is answered as invalid even while sessions wait.
+        WaitingSessionsGuard().enforce([graph.pk], stop_waiting_sessions=stop_waiting_sessions)
 
         # Pass 2: atomic write
         try:
@@ -213,14 +246,20 @@ class GraphBulkSaveService:
                 expected_save_version,
             )
         except IntegrityError as error:
-            # Safety net: the save_version check already serialises writers, so
-            # no current writer gets here. StartNode and EndNode violate their
-            # older one-per-graph index first, which stays a plain IntegrityError.
-            if not NodeUuidValidator.is_uuid_conflict(error):
-                raise
-            # The atomic block rolls back every write of this request. Which node
-            # holds the uuid is not known here, so the error names none.
-            raise BulkSaveValidationError([TAKEN_UUID_MESSAGE]) from error
+            # Safety net. A node uuid conflict is not reachable by a current writer: the
+            # save_version check already serialises them. StartNode and EndNode violate
+            # their older one-per-graph index first, which stays a plain IntegrityError.
+            # An edge pair conflict is reachable: stored edges that swap ends fail
+            # when written one by one, which the pre-write check cannot see.
+            # The atomic block rolls back every write of this request. Which node or
+            # edge is at fault is not known here, so the error names none.
+            if NodeUuidValidator.is_uuid_conflict(error):
+                raise BulkSaveValidationError([TAKEN_UUID_MESSAGE]) from error
+            if EdgeUniquenessValidator.is_edge_pair_conflict(error):
+                raise BulkSaveValidationError(
+                    {"edge_list": {NON_FIELD_ERRORS_KEY: [EDGE_PAIR_CONFLICT_MESSAGE]}}
+                ) from error
+            raise
         return graph
 
     def _validate_node_list(
@@ -280,8 +319,8 @@ class GraphBulkSaveService:
                     result.created_uuids.append((index, build.created_uuid))
                 if build.deferred_saveable is not None:
                     result.deferred_saveables.append(build.deferred_saveable)
-                    routing_refs = self._collect_real_routing_refs(build.deferred_saveable)
-                    if routing_refs:
+                    routing_refs = build.deferred_saveable.real_routing_refs()
+                    if any(routing_refs.values()):
                         result.real_routing_node_ids_by_index[index] = routing_refs
 
         return result
@@ -336,18 +375,18 @@ class GraphBulkSaveService:
         )
 
     @staticmethod
-    def _collect_real_routing_refs(deferred) -> set[int]:
-        """Extract real (non-temp) node IDs from a decision table or classification
-        decision table refs saveable for the batch same-graph check in Pass 1."""
-        refs: set[int] = set()
-        for attr in ("_default_next_ref", "_next_error_ref"):
-            ref = getattr(deferred, attr, None)
-            if ref is not None and not ref.is_temp:
-                refs.add(ref.value)
-        for ref in getattr(deferred, "_group_refs", []):
-            if ref is not None and not ref.is_temp:
-                refs.add(ref.value)
-        return refs
+    def _routing_ref_error(field_name: str | None, invalid_ids: set[int]):
+        """The problem of routing refs outside the graph.
+
+        A route stored in its own field (a Human approval node's) is reported on that
+        field; a decision table's refs are reported on the item as a whole.
+        """
+        if field_name is None:
+            return (
+                "Decision table routing references node IDs not found in this graph: "
+                f"{sorted(invalid_ids)}"
+            )
+        return {field_name: [other_graph_error(node_id) for node_id in sorted(invalid_ids)]}
 
     def _validate_edge_list(
         self,
@@ -361,6 +400,9 @@ class GraphBulkSaveService:
         result = EdgeListValidationResult()
 
         db_map = {obj.id: obj for obj in model_class.objects.filter(graph=graph)}
+        result.stored_pairs_by_id = {
+            edge_id: (edge.start_node_id, edge.end_node_id) for edge_id, edge in db_map.items()
+        }
 
         for index, item_data in enumerate(incoming_list):
             item_data = dict(item_data)
@@ -394,6 +436,9 @@ class GraphBulkSaveService:
                 result.saveables.append(
                     _EdgeSaveable(s, start_parsed.ref, end_parsed.ref, instance=None)
                 )
+                result.valid_item_ends.append(
+                    EdgeItemEnds(index, start_parsed.ref, end_parsed.ref, edge_id=None)
+                )
             else:
                 db_instance = db_map.get(item_id)
                 if db_instance is None:
@@ -407,6 +452,9 @@ class GraphBulkSaveService:
                     continue
                 result.saveables.append(
                     _EdgeSaveable(s, start_parsed.ref, end_parsed.ref, instance=db_instance)
+                )
+                result.valid_item_ends.append(
+                    EdgeItemEnds(index, start_parsed.ref, end_parsed.ref, edge_id=item_id)
                 )
 
         return result

@@ -1,4 +1,5 @@
 from loguru import logger
+from tools.models import McpTool, PythonCodeTool
 
 from tables.import_export.enums import EntityType
 from tables.import_export.registry import entity_registry
@@ -9,13 +10,10 @@ from tables.import_export.version_conversions.convertions.version_5_to_6 import 
     LLM_CONFIG_ENDPOINT_COLUMNS,
     LLM_SETTING_COLUMNS,
 )
-from tables.models import McpTool, PythonCodeTool
 
 _GENERIC_CONFIG_ENTITY_TYPES = (
     EntityType.LLM_CONFIG,
     EntityType.EMBEDDING_CONFIG,
-    EntityType.REALTIME_CONFIG,
-    EntityType.REALTIME_TRANSCRIPTION_CONFIG,
 )
 
 

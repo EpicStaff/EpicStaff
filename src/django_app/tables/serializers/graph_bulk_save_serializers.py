@@ -8,6 +8,7 @@ from tables.serializers.model_serializers import (
     EndNodeSerializer,
     FileExtractorNodeSerializer,
     GraphNoteSerializer,
+    HumanApprovalNodeSerializer,
     KeyValueNodeSerializer,
     KnowledgeNodeReadSerializer,
     KnowledgeNodeSerializer,
@@ -19,6 +20,7 @@ from tables.serializers.model_serializers import (
     TelegramTriggerNodeSerializer,
     WebhookTriggerNodeSerializer,
 )
+from tables.serializers.utils.uuid_fields import StrictUUIDField
 
 
 class BulkSaveEntityMixin:
@@ -40,15 +42,6 @@ class BulkSaveEntityMixin:
             required=False, min_value=1, write_only=True
         )
         return fields
-
-
-class StrictUUIDField(serializers.UUIDField):
-    """UUIDField that accepts strings only; DRF would also take an integer as a uuid."""
-
-    def to_internal_value(self, data):
-        if not isinstance(data, str):
-            self.fail("invalid")
-        return super().to_internal_value(data)
 
 
 class BulkSaveNodeMixin(BulkSaveEntityMixin):
@@ -116,6 +109,10 @@ class DecisionTableNodeBulkSerializer(BulkSaveNodeMixin, DecisionTableNodeSerial
     pass
 
 
+class HumanApprovalNodeBulkSerializer(BulkSaveNodeMixin, HumanApprovalNodeSerializer):
+    pass
+
+
 class GraphNoteBulkSerializer(BulkSaveNodeMixin, GraphNoteSerializer):
     pass
 
@@ -159,8 +156,9 @@ class EdgeBulkSerializer(BulkSaveEntityMixin, EdgeSerializer):
         # UniqueTogetherValidator (generated from Edge's UniqueConstraint) calls
         # enforce_required_fields(), which forces required=True on start_node_id /
         # end_node_id even though they're declared optional here (temp_id may be used
-        # instead). The DB unique constraint still enforces correctness inside the
-        # atomic transaction, so we can safely drop these DRF-level validators.
+        # instead). A repeated (start, end) pair is reported by GraphBulkSaveService,
+        # which can compare the final ends including temp ids; the DB constraint
+        # remains the last line of defence.
         from rest_framework.validators import UniqueTogetherValidator
 
         return [v for v in super().get_validators() if not isinstance(v, UniqueTogetherValidator)]

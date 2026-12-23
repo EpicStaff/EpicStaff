@@ -22,10 +22,9 @@ from tables.models.graph_models import GraphStorageFile, StorageFile
 from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeTool
 from tables.services.converter_service import ConverterService, secret_names_prefetch
 from tables.services.rag_lookup_service import RagLookupService
+from tools.models import McpTool, PythonCodeTool
 
 
 class BaseNodePayloadService:
@@ -76,7 +75,6 @@ class BaseNodePayloadService:
             max_iter=agent_definition.max_iter,
             max_rpm=agent_definition.max_rpm,
             max_execution_time=agent_definition.max_execution_time,
-            prompt_caching_enabled=agent_definition.prompt_caching_enabled,
             max_retry_limit=agent_definition.max_retry_limit,
             default_temperature=agent_definition.default_temperature,
             max_tool_calls=agent_definition.max_tool_calls,
@@ -299,10 +297,12 @@ class BaseNodePayloadService:
     def _build_naive_search_config_entry(
         self, collection_id: int, naive_config
     ) -> SearchConfigEntry | None:
-        naive_rag = RagLookupService.latest_rag(NaiveRag, collection_id, pk_field="naive_rag_id")
+        naive_rag = RagLookupService.searchable_rag(
+            NaiveRag, collection_id, pk_field="naive_rag_id"
+        )
         if naive_rag is None:
             logger.warning(
-                "No NaiveRag found for collection {}, skipping naive search config.",
+                "No searchable NaiveRag for collection {}, skipping naive search config.",
                 collection_id,
             )
             return None
@@ -326,10 +326,12 @@ class BaseNodePayloadService:
     def _build_graph_search_config_entries(
         self, collection_id: int, knowledge: CombinedSurfaceKnowledgeData
     ) -> list[SearchConfigEntry]:
-        graph_rag = RagLookupService.latest_rag(GraphRag, collection_id, pk_field="graph_rag_id")
+        graph_rag = RagLookupService.searchable_rag(
+            GraphRag, collection_id, pk_field="graph_rag_id"
+        )
         if graph_rag is None:
             logger.warning(
-                "No GraphRag found for collection {}, skipping graph search config.",
+                "No searchable GraphRag for collection {}, skipping graph search config.",
                 collection_id,
             )
             return []

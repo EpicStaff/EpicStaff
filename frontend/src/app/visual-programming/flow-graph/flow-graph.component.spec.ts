@@ -30,6 +30,7 @@ import { GetGraphLightRequest, GraphDto } from '../../features/flows/models/grap
 import { PermissionRequirement, PermissionsService } from '../../services/auth/permissions.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { ToastService } from '../../services/notifications';
+import { provideLoadedExecutionTimeoutLimits } from '../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { NodePanelShellComponent } from '../components/node-panels/node-panel-shell/node-panel-shell.component';
 import { ScheduleTriggerNodePanelComponent } from '../components/node-panels/schedule-trigger-node-panel/schedule-trigger-node-panel.component';
 import { MouseTrackerDirective } from '../core/directives/mouse-tracker.directive';
@@ -41,6 +42,7 @@ import { FlowModel } from '../core/models/flow.model';
 import {
     ClassificationDecisionTableNodeModel,
     GraphNoteModel,
+    HumanApprovalNodeModel,
     NodeModel,
     ScheduleTriggerNodeModel,
     SubGraphNodeModel,
@@ -48,6 +50,7 @@ import {
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import { ClipboardService } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
+import { HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE } from '../services/flow-readonly.service';
 import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { SavedFlowStateService } from '../services/saved-flow-state.service';
 import { SidePanelService } from '../services/side-panel.service';
@@ -158,6 +161,7 @@ function mount(
         providers: [
             provideHttpClient(),
             provideHttpClientTesting(),
+            provideLoadedExecutionTimeoutLimits(),
             { provide: FLOW_EDITOR_PREVIEW, useValue: isPreview },
             {
                 provide: PermissionsService,
@@ -395,8 +399,6 @@ describe('FlowGraphComponent', () => {
                     flow_assistant_llm_config: null,
                     cdt_llm_config: cdtDefault,
                     embedding_config: null,
-                    voice_llm_config: null,
-                    transcription_llm_config: null,
                 });
             }
 
@@ -457,8 +459,6 @@ describe('FlowGraphComponent', () => {
                         flow_assistant_llm_config: null,
                         cdt_llm_config: 6,
                         embedding_config: null,
-                        voice_llm_config: null,
-                        transcription_llm_config: null,
                     });
                     if (forcedReload) {
                         expect(storage.isDefaultModelsLoaded()).toBe(false);
@@ -505,6 +505,8 @@ describe('FlowGraphComponent', () => {
                     beforeCreate: () =>
                         TestBed.overrideProvider(ProfileService, {
                             useValue: {
+                                // Read for the flow settings: nobody signed in, so the defaults apply.
+                                currentUserSignal: signal(null),
                                 shortcutSettings: signal(SAVED_SHORTCUTS),
                                 updateShortcutSettings: () => EMPTY,
                             },
@@ -715,6 +717,7 @@ describe('FlowGraphComponent', () => {
                 providers: [
                     provideHttpClient(),
                     provideHttpClientTesting(),
+                    provideLoadedExecutionTimeoutLimits(),
                     { provide: Dialog, useValue: { open: vi.fn(), openDialogs: [] } },
                     NodeAuthorshipStore,
                 ],
@@ -850,6 +853,95 @@ describe('FlowGraphComponent', () => {
 
             const pastedNodes = await copyPaste(['python-plain', 'python-guarded']);
             expect(pastedNodes.map((node) => node.node_name).sort()).toEqual(pasted);
+        });
+
+        describe.each([
+            { user: 'may update and run flows', flowActions: FLOW_ACTIONS_WITH_USE, blocked: false },
+            { user: 'may update but not run flows', flowActions: FLOW_ACTIONS_WITHOUT_USE, blocked: true },
+        ])('a Human approval node, for a user who $user', ({ flowActions, blocked }) => {
+            let human: HumanApprovalNodeModel;
+
+            beforeEach(() => {
+                human = mapGraphDtoToFlowModel(liveGraph).nodes.find(
+                    (node): node is HumanApprovalNodeModel => node.type === NodeType.HUMAN_APPROVAL
+                )!;
+                mountCanvas(flowActions, [pythonNode('python-plain'), human]);
+                // Picking approvers also needs Members:Read; granted so Flows:Use alone decides here.
+                grantPermissions({ [ResourceCode.Flows]: flowActions, [ResourceCode.Memberships]: [ActionCode.Read] });
+            });
+
+            function humanNodeCount(): number {
+                return flowService.nodes().filter((node) => node.type === NodeType.HUMAN_APPROVAL).length;
+            }
+
+            it(`is pasted only with Use, and a refused paste says it skipped the Human approval node: blocked ${blocked}`, async () => {
+                const warning = vi.mocked(TestBed.inject(ToastService).warning);
+
+                const pasted = await copyPaste(['python-plain', human.id]);
+
+                expect(pasted.map((node) => node.type).sort()).toEqual(
+                    blocked ? [NodeType.PYTHON] : [NodeType.HUMAN_APPROVAL, NodeType.PYTHON]
+                );
+                expect(warning).toHaveBeenCalledTimes(blocked ? 1 : 0);
+                if (blocked) {
+                    expect(warning.mock.calls[0][0]).toMatch(/1 Human approval node was not pasted/);
+                }
+            });
+
+            it(`is added from the context menu only with Use: blocked ${blocked}`, () => {
+                flowElement().triggerEventHandler(
+                    'contextmenu',
+                    new MouseEvent('contextmenu', { clientX: 40, clientY: 40 })
+                );
+                fixture.detectChanges();
+                child('app-flow-graph-context-menu').triggerEventHandler('nodeSelected', {
+                    type: NodeType.HUMAN_APPROVAL,
+                });
+
+                expect(humanNodeCount()).toBe(blocked ? 1 : 2);
+            });
+
+            it(`is refused with the reason when dropped on the canvas only without Use: blocked ${blocked}`, () => {
+                const info = vi.mocked(TestBed.inject(ToastService).info);
+
+                flowElement().triggerEventHandler('fCreateNode', {
+                    data: { ...human, id: 'dropped-human', backendId: null },
+                    rect: { x: 800, y: 800 },
+                });
+
+                expect(flowNode('dropped-human')).toBeUndefined();
+                expect(humanNodeCount()).toBe(1);
+                expect(info.mock.calls.some(([message]) => message === HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE)).toBe(
+                    blocked
+                );
+            });
+
+            it(`is extracted with a selection into a subflow only with Use: blocked ${blocked}`, () => {
+                const component = fixture.componentInstance;
+                const info = vi.mocked(TestBed.inject(ToastService).info);
+                const extracted: Set<string>[] = [];
+                component.extractToSubflow.subscribe((ids) => extracted.push(ids));
+
+                flowElement().triggerEventHandler('fSelectionChange', { nodeIds: ['python-plain', human.id] });
+                fixture.detectChanges();
+                (fixture.nativeElement.querySelector('.extract-subflow-btn') as HTMLButtonElement).click();
+
+                expect(extracted).toEqual(blocked ? [] : [new Set(['python-plain', human.id])]);
+                expect(info.mock.calls.some(([message]) => message === HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE)).toBe(
+                    blocked
+                );
+            });
+
+            it('keeps an existing node editable: its panel save lands on the canvas', () => {
+                child('app-node-panel-shell').triggerEventHandler('save', {
+                    ...human,
+                    data: { ...human.data, message: 'Approve the refund of 50 EUR?' },
+                });
+
+                expect((flowNode(human.id) as HumanApprovalNodeModel).data.message).toBe(
+                    'Approve the refund of 50 EUR?'
+                );
+            });
         });
 
         it.each([

@@ -1,6 +1,6 @@
 .flow-shortcuts-btn {
-    width: 40px;
-    height: 40px;
+    width: var(--control-height-md);
+    height: var(--control-height-md);
 
     display: flex;
     align-items: center;
@@ -8,10 +8,12 @@
 
     background-color: var(--graphite-900);
     border: 1px solid var(--graphite-700);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
 
     cursor: pointer;
     padding: 0;
+    // The shortcut icon draws in currentColor.
+    color: var(--color-text-primary);
     transition: background-color 0.2s ease;
 }
 

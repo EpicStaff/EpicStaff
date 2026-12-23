@@ -1,6 +1,7 @@
 import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
+import { httpFailureReason, isSpendLimitRefusal } from '@shared/utils';
 
 import { ToastService } from '../../services/notifications';
 import { FlowsStorageService } from '../flows/services/flows-storage.service';
@@ -190,6 +191,12 @@ export class FlowAssistantService {
         this.currentGraphId.set(graphId);
         this.isOpen.set(true);
         this.hasOpenedOnCurrentVisit = true;
+
+        if (this.mode() === 'floating' && this.floatPosition() === null) {
+            const size = this.clampSize(this.floatSize());
+            this.floatSize.set(size);
+            this.floatPosition.set(this.clampPosition(this.computeDefaultFloatPosition(size), size));
+        }
 
         this.api
             .getConfig(graphId)
@@ -395,9 +402,16 @@ export class FlowAssistantService {
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (response) => this.openEventStream(response.stream_url),
-                error: () => {
+                error: (error: unknown) => {
                     this.isStreaming.set(false);
-                    this.toastService.error('Failed to send message');
+                    this.toastService.error(
+                        `Couldn't send the message. ${httpFailureReason(error)}`,
+                        undefined,
+                        undefined,
+                        {
+                            fullText: isSpendLimitRefusal(error),
+                        }
+                    );
                 },
             });
     }
@@ -865,9 +879,9 @@ export class FlowAssistantService {
     private loadPersistedMode(): FlowAssistantMode {
         try {
             const stored = localStorage.getItem(PANEL_MODE_KEY);
-            return stored === 'floating' ? 'floating' : 'docked';
+            return stored === 'docked' ? 'docked' : 'floating';
         } catch {
-            return 'docked';
+            return 'floating';
         }
     }
 

@@ -32,7 +32,6 @@ function pythonTool(name: string, source: string): PythonCodeToolReviewItem {
         description: null,
         python_code: code(source),
         variables: [],
-        use_storage: false,
     };
 }
 

@@ -1,92 +1,14 @@
+@use 'custom-tool-editor';
+
 .create-custom-tool-dialog {
-    background-color: var(--color-modals-background);
-    border: 1px solid var(--color-divider-subtle);
-    border-radius: 12px;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
     color: var(--white);
-    width: 95vw;
-    height: 95vh;
-    box-shadow: 0 8px 24px var(--black-alpha-60);
-    overflow: hidden;
-
-    form {
-        display: flex;
-        flex-direction: column;
-        height: 100%;
-    }
-
-    .dialog-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        height: 84px;
-        box-sizing: border-box;
-        padding: 24px 40px 20px;
-        border-bottom: 1px solid var(--color-divider-subtle);
-        flex-shrink: 0;
-
-        .title {
-            margin: 0;
-            font-size: var(--text-h3-size);
-            line-height: var(--text-h3-line-height);
-            font-weight: var(--text-h3-weight);
-            color: var(--white);
-            letter-spacing: 0;
-        }
-
-        .dialog-header-right {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-
-        .header-icon-btn {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            width: 40px;
-            height: 40px;
-            padding: 0;
-            border-radius: 50%;
-            border: 1px solid var(--accent-color);
-            background: transparent;
-            color: var(--accent-color);
-            cursor: pointer;
-            transition:
-                background-color 0.15s ease,
-                border-color 0.15s ease,
-                color 0.15s ease;
-
-            &--confirm {
-                background-color: var(--accent-color);
-                color: var(--color-text-primary);
-            }
-
-            &:is(:hover, :focus-visible):not(:disabled) {
-                border-color: var(--accent-color-hover);
-
-                &.header-icon-btn--cancel {
-                    color: var(--accent-color-hover);
-                }
-
-                &.header-icon-btn--confirm {
-                    background-color: var(--accent-color-hover);
-                }
-            }
-
-            &:disabled {
-                opacity: 0.5;
-                cursor: not-allowed;
-            }
-
-            &:focus-visible {
-                outline: 2px solid var(--accent-color);
-                outline-offset: 2px;
-            }
-        }
-    }
 
     .save-error {
-        margin: 1rem 2.5rem 0;
+        margin: 16px var(--space-4xl) 0;
     }
 
     .dialog-content {
@@ -107,30 +29,10 @@
         display: flex;
         flex-direction: column;
         gap: 24px;
-        padding: 24px 40px;
+        padding: 24px var(--space-4xl);
         overflow-y: auto;
         // Reserve the scrollbar's width up front, so expanding a section does not shift the content sideways.
         scrollbar-gutter: stable;
-    }
-
-    .readonly-field {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-
-        &__label {
-            font-size: 0.8125rem;
-            font-weight: 500;
-            color: var(--color-text-secondary);
-        }
-
-        &__value {
-            margin: 0;
-            font-size: 0.875rem;
-            line-height: 1.4;
-            color: var(--white);
-            word-break: break-word;
-        }
     }
 
     .editor-pane {
@@ -149,7 +51,7 @@
         justify-content: space-between;
         height: 58px;
         box-sizing: border-box;
-        padding: 16px 40px 16px 30px;
+        padding: 16px var(--space-4xl) 16px 30px;
         background-color: var(--color-modals-background);
         border-bottom: 1px solid var(--color-divider-subtle);
         flex-shrink: 0;
@@ -179,12 +81,12 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            width: 1.75rem;
-            height: 1.75rem;
+            width: var(--control-height-sm);
+            height: var(--control-height-sm);
             padding: 0;
             background: transparent;
             border: 1px solid transparent;
-            border-radius: 6px;
+            border-radius: var(--radius-sm);
             color: var(--gray-213);
             cursor: pointer;
             transition:
@@ -211,257 +113,5 @@
         flex-direction: column;
     }
 
-    .form-section {
-        display: flex;
-        flex-direction: column;
-        flex-shrink: 0;
-
-        .section-header {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            min-height: 20px;
-
-            h3 {
-                margin: 0;
-                font-size: var(--text-body-medium-size);
-                line-height: 18px;
-                font-weight: var(--text-body-medium-weight);
-                color: var(--gray-213);
-                display: inline-flex;
-                align-items: center;
-
-                .required {
-                    color: var(--color-required-asterisk);
-                    margin-left: 4px;
-                }
-            }
-        }
-    }
-
-    .error-message {
-        margin: 0;
-        font-size: 0.75rem;
-        color: var(--red-427);
-    }
-
-    .description-textarea {
-        --color-ks-text: var(--color-text-primary);
-
-        ::ng-deep .textarea-field.disabled {
-            opacity: 1;
-        }
-    }
-
-    .description-section,
-    .parameters-section {
-        gap: 8px;
-    }
-
-    // Same disclosure look as the shared section header: a small filled chevron before a clickable label.
-    .collapse-toggle {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        padding: 0;
-        border: none;
-        background: transparent;
-        font-size: var(--text-body-medium-size);
-        line-height: 18px;
-        font-weight: var(--text-body-medium-weight);
-        color: var(--gray-213);
-        cursor: pointer;
-
-        &:is(:hover, :focus-visible) {
-            color: var(--white);
-        }
-
-        &:focus-visible {
-            outline: 2px solid var(--accent-color);
-            outline-offset: 2px;
-        }
-
-        &__chevron {
-            flex-shrink: 0;
-            color: color-mix(in srgb, var(--color-text-primary) 60%, transparent);
-            transition: transform 0.15s ease;
-
-            &--rotated {
-                transform: rotate(-90deg);
-            }
-        }
-
-        &__required {
-            color: var(--color-required-asterisk);
-            margin-left: 4px;
-        }
-    }
-
-    .parameters-header {
-        justify-content: space-between;
-    }
-
-    .section-header-label {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        min-width: 0;
-    }
-
-    .parameters-issue-label {
-        font-size: var(--text-body-small-large-size);
-        font-weight: var(--text-body-small-large-weight);
-        color: var(--red-400);
-        background: var(--red-460-alpha-10);
-        border: 1px solid var(--red-460-alpha-40);
-        border-radius: 6px;
-        padding: 4px 10px;
-        line-height: 1.2;
-        white-space: nowrap;
-    }
-
-    .editor-card-title .revert-action {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 1.75rem;
-        height: 1.75rem;
-        padding: 0;
-        border: 1px solid var(--accent-color);
-        border-radius: 8px;
-        background: transparent;
-        color: var(--accent-color);
-        cursor: pointer;
-        transition:
-            background-color 0.2s ease,
-            color 0.2s ease;
-
-        &:is(:hover, :focus-visible) {
-            background: var(--accent-color);
-            color: var(--white);
-        }
-    }
-
-    .parameters-mode-switch,
-    .storage-mode-switch {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        font-size: var(--text-body-medium-size);
-        line-height: 18px;
-        font-weight: var(--text-body-medium-weight);
-        color: var(--gray-213);
-
-        app-toggle-switch {
-            display: inline-flex;
-        }
-    }
-
-    .storage-mode-switch {
-        justify-content: flex-end;
-        margin-top: 0.5rem;
-    }
-
-    .editor-card {
-        overflow: hidden;
-        border: 1px solid var(--white-alpha-8);
-        border-radius: 8px;
-        background-color: transparent;
-        flex-shrink: 0;
-        display: flex;
-        flex-direction: column;
-    }
-
-    .editor-card-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        height: 58px;
-        padding: 20px 16px;
-        border-bottom: 1px solid transparent;
-    }
-
-    .editor-card.has-inline .editor-card-header {
-        border-bottom-color: var(--white-alpha-8);
-    }
-
-    .editor-card-title {
-        display: flex;
-        align-items: center;
-        min-width: 0;
-        gap: 8px;
-        color: var(--white);
-        font-size: var(--text-body-medium-size);
-        line-height: 18px;
-        font-weight: var(--text-body-medium-weight);
-
-        small {
-            color: var(--gray-609);
-            font-size: 0.8125rem;
-            font-weight: 400;
-            margin-left: 4px;
-        }
-
-        .python-icon {
-            color: var(--gold-475);
-        }
-    }
-
-    .editor-card-actions {
-        display: flex;
-        align-items: center;
-        gap: 4px;
-        flex-shrink: 0;
-
-        button {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            width: 1.75rem;
-            height: 1.75rem;
-            padding: 0;
-            border: 1px solid transparent;
-            border-radius: 6px;
-            background: transparent;
-            color: var(--gray-213);
-            cursor: pointer;
-            transition:
-                background-color 0.2s ease,
-                border-color 0.2s ease,
-                color 0.2s ease;
-
-            &:is(:hover, :focus-visible) {
-                background-color: var(--white-alpha-6);
-                color: var(--white);
-            }
-
-            &.active {
-                background-color: var(--purple-alpha-90);
-                border-color: var(--accent-color);
-                color: var(--white);
-            }
-
-            &:focus-visible {
-                outline: 2px solid var(--accent-color);
-                outline-offset: 2px;
-            }
-        }
-    }
-
-    .inline-editor-host {
-        height: 320px;
-        display: flex;
-        flex-direction: column;
-        background-color: var(--graphite-1008);
-        flex-shrink: 0;
-
-        > app-code-editor,
-        > app-json-editor {
-            flex: 1 1 auto;
-            min-height: 0;
-            display: flex;
-            flex-direction: column;
-        }
-    }
+    @include custom-tool-editor.fields;
 }

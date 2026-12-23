@@ -30,7 +30,6 @@ import { FormsModule } from '@angular/forms';
             .title {
                 font-size: 1.5rem;
                 font-weight: 400;
-                letter-spacing: -0.02em;
                 line-height: 1.2;
                 color: var(--white);
                 padding: 0;
@@ -47,11 +46,12 @@ import { FormsModule } from '@angular/forms';
                 gap: 8px;
             }
             .save-button {
-                padding: 8px 12px;
+                height: var(--control-height-md);
+                padding: 0 12px;
                 border: none;
                 background-color: var(--accent-color);
                 color: var(--white);
-                border-radius: 6px;
+                border-radius: var(--radius-lg);
                 cursor: pointer;
                 font-size: 0.875rem;
             }
@@ -66,12 +66,12 @@ import { FormsModule } from '@angular/forms';
             }
             .input-with-toggle input {
                 padding: 8px 36px 8px 12px;
-                border-radius: 6px;
+                border-radius: var(--radius-lg);
                 border: 1px solid var(--gray-600);
                 background-color: rgba(255, 255, 255, 0.05);
                 color: var(--white);
                 width: 240px;
-                height: 38px;
+                height: var(--control-height-md);
                 font-size: 0.875rem;
                 transition: all 0.2s ease;
             }

@@ -1,5 +1,9 @@
 <div class="table__wrapper">
-    <div class="table__files-wrapper">
+    <!-- cdkScrollable: a row's pickers follow their field when the rows scroll. -->
+    <div
+        class="table__files-wrapper"
+        cdkScrollable
+    >
         <div class="table__sticky-head">
             <!-- HEADER ROW -->
             <div
@@ -129,7 +133,10 @@
         </div>
 
         <!-- DATA ROWS -->
-        <ol class="table__rows">
+        <ol
+            class="table__rows"
+            [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardConfigureFilesTable"
+        >
             @for (d of filteredDocuments(); track d.naive_rag_document_id; let odd = $odd; let i = $index) {
                 <div
                     class="table__row-wrapper"

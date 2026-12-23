@@ -117,7 +117,7 @@ import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.co
             .output-map-diff {
                 min-height: 300px;
                 border: 1px solid var(--color-divider-subtle);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 overflow: hidden;
             }
         `,

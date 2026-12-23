@@ -1,0 +1,52 @@
+<app-dialog-shell
+    [dialogTitle]="title"
+    [closeDisabled]="isBusy()"
+    [closeOnBackdrop]="false"
+    (appEnterSubmit)="save()"
+    [appEnterSubmitDisabled]="isBusy()"
+>
+    <p class="read-token__lead text-body">
+        EpicStaff sends the token with every request to <code>{{ data.source.url }}</code> and to nothing else. Saving
+        syncs the source with it.
+    </p>
+    @if (current.configured) {
+        <p class="read-token__current text-body-small">
+            The current token ends with …{{ current.tail }}; it was set on {{ current.set_at | date: 'medium' }}. The
+            new one replaces it.
+        </p>
+    }
+
+    <app-market-read-token-field
+        label="New read token"
+        [inputId]="inputId"
+        [hint]="tokenHint"
+        [control]="tokenControl"
+        [problem]="tokenState().problem"
+    />
+
+    @if (error(); as message) {
+        <div
+            class="dialog__error text-body"
+            role="alert"
+        >
+            {{ message }}
+        </div>
+    }
+
+    <app-button
+        dialogFooter="cancel"
+        type="outline-primary"
+        [disabled]="isBusy()"
+        (click)="close()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogFooter
+        type="primary"
+        [disabled]="!canSave()"
+        (click)="save()"
+    >
+        {{ saveLabel }}
+    </app-button>
+</app-dialog-shell>

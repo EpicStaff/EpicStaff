@@ -19,8 +19,10 @@ import {
     ConfirmationDialogService,
     createColumnWidthState,
     CustomInputComponent,
+    dialogShellConfig,
     HelpTooltipComponent,
     HintMessageComponent,
+    largeDialogShellConfig,
     SelectComponent,
     SelectItem,
     ValidationErrorsComponent,
@@ -325,20 +327,15 @@ export class TelegramTriggerNodePanelComponent extends BaseSidePanel<TelegramTri
     }
 
     protected triggerCreateSecrets(): void {
-        this.dialog.open(AddSecretDialogComponent, {
-            width: '480px',
-        });
+        this.dialog.open(AddSecretDialogComponent, dialogShellConfig());
     }
 
     onEditing(): void {
         if (this.isReadOnly()) return;
-        const dialog = this.dialog.open(TelegramTriggerEditingDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            autoFocus: true,
-            disableClose: true,
-            data: this.selectedFields(),
-        });
+        const dialog = this.dialog.open(
+            TelegramTriggerEditingDialogComponent,
+            largeDialogShellConfig({ autoFocus: true, data: this.selectedFields() })
+        );
 
         dialog.closed
             .pipe(

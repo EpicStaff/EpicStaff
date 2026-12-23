@@ -99,6 +99,11 @@ class RagConfigurationSummarySerializer(serializers.Serializer):
         required=False,
         help_text="Token usage and cost of the last indexing run and the total across runs.",
     )
+    processed_at = serializers.DateTimeField(
+        allow_null=True,
+        required=False,
+        help_text="When the last successful indexing run finished; null if never successfully indexed.",
+    )
     created_at = serializers.DateTimeField(help_text="When this RAG configuration was created")
     updated_at = serializers.DateTimeField(help_text="When this RAG configuration was last updated")
 
@@ -550,17 +555,6 @@ class UpdateSourceCollectionSerializer(serializers.ModelSerializer):
 
 class CopySourceCollectionSerializer(serializers.Serializer):
     new_collection_name = serializers.CharField(required=False)
-
-
-class RagInputSerializer(serializers.Serializer):
-    """
-    Input serializer for rag field in Agent create/update.
-    """
-
-    rag_type = serializers.ChoiceField(
-        choices=["naive", "graph"], help_text="Type of RAG implementation"
-    )
-    rag_id = serializers.IntegerField(min_value=1, help_text="ID of the RAG instance")
 
 
 class NestedSearchConfigSerializer(serializers.Serializer):

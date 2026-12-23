@@ -1,0 +1,27 @@
+@if (showsInstall()) {
+    @if (isBeta()) {
+        <span
+            class="install-action__beta text-body-small"
+            [id]="betaNoticeId()"
+            >This is a beta version</span
+        >
+    }
+    <app-button
+        type="outline-primary"
+        mod="small"
+        [ariaLabel]="flow.installLabel(target())"
+        [ariaDisabled]="waitReason() !== null || flow.installing() !== null"
+        [ariaDescribedby]="describedBy()"
+        [tooltip]="tooltip()"
+        (click)="requestInstall()"
+    >
+        {{ flow.isInstalling(target()) ? 'Downloading…' : 'Install' }}
+    </app-button>
+} @else if (isUninstalled()) {
+    <a
+        class="install-action__link text-body-small"
+        [routerLink]="[flow.pluginsRoute, target().plugin_identifier]"
+        [attr.aria-label]="uninstalledLinkLabel()"
+        >Uninstalled — data kept</a
+    >
+}

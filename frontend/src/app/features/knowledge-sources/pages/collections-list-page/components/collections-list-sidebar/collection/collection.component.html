@@ -66,7 +66,6 @@
 
             @if (!selectMode()) {
                 <div
-                    *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Export]"
                     class="card-control card-control--more"
                     (click)="$event.stopPropagation()"
                 >
@@ -90,8 +89,17 @@
                             cdkMenu
                             class="card-menu"
                         >
+                            <button
+                                cdkMenuItem
+                                type="button"
+                                class="card-menu__item"
+                                (cdkMenuItemTriggered)="onViewDetails()"
+                            >
+                                View details
+                            </button>
                             <!-- An export is a job: while it runs, a second one is not started. -->
                             <button
+                                *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Export]"
                                 cdkMenuItem
                                 type="button"
                                 class="card-menu__item"
@@ -99,6 +107,15 @@
                                 (cdkMenuItemTriggered)="exportRequested.emit()"
                             >
                                 {{ exporting() ? 'Exporting…' : 'Export' }}
+                            </button>
+                            <button
+                                *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Delete]"
+                                cdkMenuItem
+                                type="button"
+                                class="card-menu__item"
+                                (cdkMenuItemTriggered)="onDelete()"
+                            >
+                                Delete
                             </button>
                         </div>
                     </ng-template>

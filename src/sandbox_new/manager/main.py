@@ -12,10 +12,13 @@ from litestar.openapi.plugins import (
 import manager.bootstrap
 import manager.bootstrap.runtime  # noqa: F401  registers the manager's runtime (queues + runners)
 from manager import settings
+from manager.bootstrap.source_build_sandbox import isolate_source_builds
 from manager.presentation.rest import controllers
 from manager.presentation.rest.worker_controller import WorkerController
 
 configure_logging()
+# Before Litestar(): it starts a thread, and the capability drop needs to be the only one.
+isolate_source_builds()
 
 app = Litestar(
     debug=settings.DEBUG,

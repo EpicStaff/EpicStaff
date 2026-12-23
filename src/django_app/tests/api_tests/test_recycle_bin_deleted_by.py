@@ -11,11 +11,11 @@ from rest_framework.test import APIClient
 
 from agents.models import AgentDefinition, Surface
 from rbac.authorship import record_last_edit
+from rbac.authorship.policy import has_author_field
 from rbac.governance.authorship import AuthorshipReleaseService
 from rbac.governance.memberships import MembershipManagementService
 from rbac.models import OrganizationUser, ResourceLastEdit
-from tables.models import Graph, PythonCode, PythonCodeTool, StorageFile
-from tables.models.mcp_models import McpTool
+from tables.models import Graph, PythonCode, StorageFile
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.purge_service import PurgeService
 from tables.services.storage_service.manager import StorageManager
@@ -23,6 +23,7 @@ from tests.api_tests.recycle_bin_cases import AGENTS_URL, CASES, FLOWS_URL, SURF
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 from tests.user_summary_helpers import expected_user_summary
+from tools.models import McpTool, PythonCodeTool
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("retention_seven_days")]
 
@@ -98,9 +99,15 @@ def _deleter_id(row) -> int | None:
 
 def _make(case, org, author=None, suffix=""):
     row = case.make(org, f"deleted-by-{case.key}{suffix}")
-    if author is not None:
+    if author is not None and has_author_field(case.model):
         case.model.all_objects.filter(pk=row.pk).update(created_by=author)
     return row
+
+
+def _expected_authorship_lines(case, author, deleter) -> list[dict]:
+    # A model with no author column (a flow version) has no "Created by" line at all.
+    created_by = [_user_line(CREATED_BY, author)] if has_author_field(case.model) else []
+    return [*created_by, _user_line(DELETED_BY, deleter)]
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case.key for case in CASES])
@@ -110,20 +117,18 @@ class TestEveryBinResource:
     ):
         row = _make(case, acme, author)
 
-        assert acme_admin_client.delete(f"{case.url}{row.pk}/").status_code == case.delete_status
+        assert acme_admin_client.delete(f"{case.rows_url}{row.pk}/").status_code == case.delete_status
 
         assert _deleter_id(row) == admin_acme.pk
-        assert _authorship_lines(_bin(acme_admin_client, case.url)[0]) == [
-            _user_line(CREATED_BY, author),
-            _user_line(DELETED_BY, admin_acme),
-        ]
+        expected = _expected_authorship_lines(case, author, admin_acme)
+        assert _bin(acme_admin_client, case.url)[0]["details"][: len(expected)] == expected
 
     def test_every_purge_removes_the_record(self, case, acme_admin_client, superadmin_in_acme, acme):
         single = _make(case, acme, suffix="-single")
         selected = _make(case, acme, suffix="-selected")
         rest = _make(case, acme, suffix="-rest")
         for row in (single, selected, rest):
-            acme_admin_client.delete(f"{case.url}{row.pk}/")
+            acme_admin_client.delete(f"{case.rows_url}{row.pk}/")
 
         one = superadmin_in_acme.delete(f"{case.url}{single.pk}/purge/")
         by_id = superadmin_in_acme.post(

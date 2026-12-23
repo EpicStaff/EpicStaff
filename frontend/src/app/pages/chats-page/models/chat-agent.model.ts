@@ -1,5 +1,6 @@
 import { AgentDefinition } from '../../../features/agent-definitions/models/agent-definition.model';
 import { RealtimeAgentDefinition } from '../../../features/agent-definitions/models/realtime-agent-definition.model';
+import { activeRealtimeConfig } from '../../../features/agent-definitions/utils/realtime-provider.util';
 
 // An agent definition plus its realtime row. Without a provider config on that
 // row the definition cannot connect, so it never reaches the list.
@@ -13,9 +14,8 @@ export interface ChatAgent {
 export interface ChatAgentVM {
     id: number;
     title: string;
-    realtimeConfigId: number | null;
-    modelName: string | null;
-    customName: string | null;
+    /** The provider config's custom name, else its model name; null while that config loads. */
+    caption: string | null;
 }
 
 // Payload for POST /init-realtime/. The backend requires agent_definition_id.
@@ -28,7 +28,7 @@ export function chatAgentTitle(a: ChatAgent): string {
 }
 
 export function chatAgentRealtimeConfigId(a: ChatAgent): number | null {
-    return a.realtime.openai_config ?? a.realtime.elevenlabs_config ?? a.realtime.gemini_config ?? null;
+    return activeRealtimeConfig(a.realtime)?.configId ?? null;
 }
 
 export function toInitRealtimePayload(a: ChatAgent): InitRealtimePayload {

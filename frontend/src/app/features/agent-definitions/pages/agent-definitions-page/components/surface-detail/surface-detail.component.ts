@@ -25,8 +25,12 @@ export class SurfaceDetailComponent {
     surface = input<Surface | null>(null);
     isCreating = input<boolean>(false);
     readOnly = input<boolean>(false);
+    /** Tools dropped from the explorer are still added while read-only (see SurfaceCardComponent). */
+    acceptDrops = input<boolean>(false);
     isShared = input<boolean>(false);
     showMeta = input<boolean>(false);
+    /** Shows the projected `app-labels-field` as the card's Labels field. */
+    showLabels = input<boolean>(false);
     currentPlace = input<SurfaceCategoryId | null>(null);
     surfacePlaces = input<AgentSurfacePlace[]>([]);
     placesBusy = input<boolean>(false);

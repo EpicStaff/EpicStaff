@@ -6,41 +6,11 @@
 .detail-header {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    --sidebar-toggle-gap: 0.5rem;
+    gap: var(--sidebar-toggle-gap);
     height: 40px;
     padding: 0 60px 0 40px;
     border-bottom: 1px solid var(--color-divider-subtle);
-}
-
-.detail-header__toggle {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    box-sizing: border-box;
-    background: transparent;
-    border: 1px solid var(--color-text-secondary);
-    border-radius: 4px;
-    color: var(--color-text-secondary);
-    cursor: pointer;
-    flex-shrink: 0;
-
-    &:is(:hover, :focus-visible) {
-        color: var(--color-text-primary);
-        border-color: var(--color-text-primary);
-    }
-
-    &--active {
-        color: var(--accent-color);
-        border-color: var(--accent-color);
-
-        &:is(:hover, :focus-visible) {
-            color: var(--accent-color);
-            border-color: var(--accent-color);
-        }
-    }
 }
 
 .crumbs {
@@ -94,40 +64,4 @@
     gap: 0.5rem;
     margin-left: auto;
     flex-shrink: 0;
-}
-
-.crumbs__group {
-    padding: 0;
-    background: transparent;
-    border: none;
-    border-radius: 4px;
-    font: inherit;
-    color: var(--color-text-secondary);
-    cursor: pointer;
-
-    &:hover,
-    &[aria-expanded='true'] {
-        color: var(--color-text-primary);
-    }
-
-    // The picker hands focus back on close, which browsers can show as keyboard focus after a
-    // mouse pick; the focus monitor tells the two apart, so the ring shows for the keyboard only.
-    &:focus-visible {
-        outline: none;
-    }
-
-    &.cdk-keyboard-focused {
-        outline: 1px solid var(--accent-color);
-        outline-offset: 2px;
-    }
-}
-
-.crumbs__caret {
-    flex-shrink: 0;
-    color: var(--color-text-secondary);
-}
-
-// The picker's panel opens in an overlay; its host only anchors the component.
-app-label-dropdown {
-    display: none;
 }

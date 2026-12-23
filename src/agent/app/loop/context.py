@@ -3,7 +3,9 @@ AgentContext: mutable conversation state for one loop run.
 
 ``AgentContext`` is created by ``AgentResolver`` before calling
 ``AgentLoop.run`` and is mutated in-place by the loop as assistant messages
-and tool results are appended.  It is not shared across loop invocations.
+and tool results are appended.  It is not shared across tasks, but one task may
+run the loop more than once on it: ``StructuredOutputEnforcer`` does, once per
+attempt.
 """
 
 from __future__ import annotations
@@ -26,6 +28,13 @@ class AgentContext:
     loop checks it before every LLM and tool call.  ``active_llm`` is the LLM
     the loop calls: ``agent.llm`` until ``switch_to_fallback``, then
     ``agent.fallback_llm`` for the rest of this context.
+    ``reported_message_count`` is how many of ``messages`` the loop already handed
+    to ``Emitter.on_llm_request`` (or skipped as replies and tool results), so each
+    prompt message reaches the audit once.  ``llm_call_count`` numbers the LLM
+    calls made in this context (1 for the first); ``Emitter.on_llm_request`` and
+    ``Emitter.on_llm_reply`` carry it to pair a prompt with its reply.  It lives
+    here, not in the loop's per-run state, because ``StructuredOutputEnforcer``
+    runs the loop again on the same context for each attempt.
     """
 
     def __init__(
@@ -37,6 +46,9 @@ class AgentContext:
         tool_choice: dict | None = None,
         *,
         is_cancelled: CancellationCheck,
+        org_id: int | None = None,
+        session_id: int | None = None,
+        token_budget: int | None = None,
     ) -> None:
         self.agent = agent
         self.attachments = attachments
@@ -44,8 +56,13 @@ class AgentContext:
         self.messages: list[dict] = messages if messages is not None else []
         self.tool_choice = tool_choice
         self.is_cancelled = is_cancelled
+        self.org_id = org_id
+        self.session_id = session_id
+        self.token_budget = token_budget
         self.active_llm: LLMData = agent.llm
         self.on_fallback = False
+        self.reported_message_count = 0
+        self.llm_call_count = 0
 
     def append_message(self, message: dict) -> None:
         """Append a single message dict (OpenAI chat format) to the conversation history."""

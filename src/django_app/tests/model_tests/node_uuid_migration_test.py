@@ -1,13 +1,26 @@
 """Migration 0262 on a database that already holds nodes: every row, soft-deleted ones
 included, gets its own uuid, and no content hash changes."""
 
+from importlib import import_module
+
 import pytest
+from django.apps import apps
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
 from tables.models import Graph
-from tests.graph_node_builders import MULTIPLE_PER_GRAPH_NODE_MODELS, NODE_MODELS, create_node
+from tests.graph_node_builders import MULTIPLE_PER_GRAPH_NODE_MODELS, create_node
+
+# The models frozen in the migration, not the current node registry: a node type added
+# later has no table before the migration, so it cannot hold rows the migration gives a uuid.
+NODE_MODELS = tuple(
+    apps.get_model("tables", name)
+    for name in import_module("tables.migrations.0262_node_uuid").NODE_MODEL_NAMES
+)
+MULTIPLE_PER_GRAPH_NODE_MODELS = tuple(
+    model for model in MULTIPLE_PER_GRAPH_NODE_MODELS if model in NODE_MODELS
+)
 
 # The migrations run outside a test transaction: a later one adds an index concurrently,
 # which Postgres refuses inside a transaction block.

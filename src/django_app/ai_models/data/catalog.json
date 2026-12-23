@@ -1,6 +1,354 @@
 {
-  "litellm_version": "1.108.12",
+  "litellm_version": "1.108.31",
   "models": {
+    "decision": {
+      "azure_ai": {
+        "azure_ai/Microsoft-Decision-1": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "bespoke": {
+        "bespoke/bespokelabs/Bespoke-Nimble-9B": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 8192
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "bespoke/nimble": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 8192
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "bespoke/nimble-latest": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 8192
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "cloudflare": {
+        "cloudflare/@cf/cloudflare/clef": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 65536
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "cloudflare/@cf/cloudflare/clef-flash": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 65536
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "cloudflare/@cf/cloudflare/clef-omni": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 64000
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "cloudflare/clef": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 65536
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "cloudflare/clef-flash": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 65536
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "cloudflare/clef-omni": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 64000
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "databricks": {
+        "databricks/ai_decide": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "databricks/databricks-openjev-qwen35-4b": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "fireworks_ai": {
+        "fireworks_ai/accounts/fireworks/routers/rune": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 262144
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "gemini": {
+        "gemini/gemini-decision-1": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 262144
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "laya": {
+        "laya/english": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "laya/multilingual": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "laya/typed-decisions": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "nace": {
+        "nace/drex-latest": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 131072
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "nace/drex-v1.0": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 32768
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "nace/drex-v1.5": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 131072
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "nace/drex-v2.0": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 131072
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "openai": {
+        "gpt-6-luna": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 922000,
+            "max_output_tokens": 128000
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": true
+        }
+      },
+      "perplexity": {
+        "perplexity/pplx-decider-flash-latest": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 262144
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "perplexity/pplx-decider-flash-v1.2": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 262144
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "perplexity/pplx-decider-latest": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 262144
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "perplexity/pplx-decider-v1-27b": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 262144
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "perplexity/pplx-decider-v1.1-27b": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 262144
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "perplexity/pplx-decider-v1.2": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 262144
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "strands_decider": {
+        "strands_decider/strands-decider-2B-hobson-v19": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "typesafe": {
+        "typesafe/jev-1.13.0": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 65536
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "typesafe/jev-1.14.0": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 65536
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "typesafe/jev-latest": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 65536
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "typesafe/jev-preview": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 65536
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "vercel_ai_gateway": {
+        "vercel_ai_gateway/openai/gpt-6-luna-decisions": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1050000
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "vercel_ai_gateway/typesafe-ai/jev": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 32000
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "vercel_ai_gateway/typesafe-ai/jev-1.13.0": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 32000
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "vercel_ai_gateway/typesafe-ai/jev-1.14.0": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 32000
+          },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      }
+    },
     "embedding": {
       "azure": {
         "azure/ada": {
@@ -1026,7 +1374,7 @@
           "recommended": false
         },
         "together_ai/BAAI/bge-base-en-v1.5": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-02-25",
           "limits": {
             "max_input_tokens": 512
           },
@@ -2335,7 +2683,6 @@
           "options": {
             "reasoning_effort": [
               "none",
-              "low",
               "medium",
               "high"
             ]
@@ -2932,6 +3279,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -2959,6 +3307,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -2980,6 +3329,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3003,6 +3353,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3033,6 +3384,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3060,6 +3412,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3087,6 +3440,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3094,6 +3448,11 @@
           "recommended": false
         },
         "claude-mythos-preview": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": "2026-06-09",
           "limits": {
             "max_input_tokens": 1000000,
@@ -3101,7 +3460,6 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high",
@@ -3110,6 +3468,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3131,6 +3490,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3154,6 +3514,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3178,6 +3539,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3202,6 +3564,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3227,6 +3590,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3250,6 +3614,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3273,6 +3638,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3301,6 +3667,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3328,6 +3695,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3349,6 +3717,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3372,6 +3741,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3396,6 +3766,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -3426,6 +3797,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3454,6 +3826,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -3704,16 +4077,11 @@
             ]
           },
           "parameter_names": [
-            "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
-            "presence_penalty",
+            "reasoning_effort",
             "seed",
-            "stop",
             "temperature",
-            "top_logprobs",
-            "top_p"
+            "verbosity"
           ],
           "recommended": false
         },
@@ -6660,16 +7028,11 @@
             ]
           },
           "parameter_names": [
-            "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
-            "presence_penalty",
+            "reasoning_effort",
             "seed",
-            "stop",
             "temperature",
-            "top_logprobs",
-            "top_p"
+            "verbosity"
           ],
           "recommended": false
         },
@@ -7889,16 +8252,11 @@
             ]
           },
           "parameter_names": [
-            "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
-            "presence_penalty",
+            "reasoning_effort",
             "seed",
-            "stop",
             "temperature",
-            "top_logprobs",
-            "top_p"
+            "verbosity"
           ],
           "recommended": false
         },
@@ -9325,6 +9683,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9352,6 +9711,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9373,6 +9733,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9403,6 +9764,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9424,6 +9786,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9448,6 +9811,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9473,6 +9837,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9496,6 +9861,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9524,6 +9890,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9551,6 +9918,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9578,6 +9946,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9601,6 +9970,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9625,6 +9995,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -9655,6 +10026,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -9683,6 +10055,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -10281,23 +10654,15 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
-              "low",
-              "medium",
-              "high"
+              "medium"
             ]
           },
           "parameter_names": [
-            "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
-            "presence_penalty",
+            "reasoning_effort",
             "seed",
-            "stop",
             "temperature",
-            "top_logprobs",
-            "top_p"
+            "verbosity"
           ],
           "recommended": false
         },
@@ -11976,6 +12341,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -12006,6 +12372,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -12028,6 +12395,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12051,6 +12419,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12095,6 +12464,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12122,6 +12492,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12143,6 +12514,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12166,6 +12538,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12196,6 +12569,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12238,6 +12612,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12245,6 +12620,11 @@
           "recommended": false
         },
         "anthropic.claude-mythos-preview": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12252,13 +12632,13 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12282,6 +12662,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12305,6 +12686,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12328,6 +12710,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12352,6 +12735,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12377,6 +12761,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12400,6 +12785,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12428,6 +12814,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12455,6 +12842,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12476,6 +12864,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12499,6 +12888,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12523,6 +12913,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12553,6 +12944,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12581,6 +12973,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12729,6 +13122,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12750,6 +13144,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12780,6 +13175,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12787,6 +13183,11 @@
           "recommended": false
         },
         "apac.anthropic.claude-mythos-preview": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -12794,13 +13195,13 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12826,6 +13227,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12849,6 +13251,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12877,6 +13280,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12904,6 +13308,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -12925,6 +13330,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12949,6 +13355,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -12979,6 +13386,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13007,6 +13415,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13034,6 +13443,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13055,6 +13465,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13085,6 +13496,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13092,6 +13504,11 @@
           "recommended": false
         },
         "au.anthropic.claude-mythos-preview": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -13099,13 +13516,13 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13130,6 +13547,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13155,6 +13573,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13178,6 +13597,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13206,6 +13626,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13233,6 +13654,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13254,6 +13676,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13278,6 +13701,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -13308,6 +13732,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -13336,6 +13761,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14017,6 +14443,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14044,6 +14471,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14065,6 +14493,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14095,6 +14524,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14116,6 +14546,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14140,6 +14571,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14165,6 +14597,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14188,6 +14621,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14216,6 +14650,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14243,6 +14678,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14264,6 +14700,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14288,6 +14725,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -14318,6 +14756,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -14346,6 +14785,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -15909,25 +16349,6 @@
           ],
           "recommended": false
         },
-        "bedrock/us-gov-east-1/claude-sonnet-4-5-20250929-v1:0": {
-          "deprecation_date": null,
-          "limits": {
-            "max_input_tokens": 200000,
-            "max_output_tokens": 8192
-          },
-          "options": {
-            "reasoning_effort": [
-              "none",
-              "low",
-              "medium",
-              "high"
-            ]
-          },
-          "parameter_names": [
-            "max_tokens"
-          ],
-          "recommended": false
-        },
         "bedrock/us-gov-east-1/meta.llama3-70b-instruct-v1:0": {
           "deprecation_date": null,
           "limits": {
@@ -16394,25 +16815,6 @@
             "max_tokens",
             "reasoning_effort",
             "stop"
-          ],
-          "recommended": false
-        },
-        "bedrock/us-gov-west-1/claude-sonnet-4-5-20250929-v1:0": {
-          "deprecation_date": null,
-          "limits": {
-            "max_input_tokens": 200000,
-            "max_output_tokens": 8192
-          },
-          "options": {
-            "reasoning_effort": [
-              "none",
-              "low",
-              "medium",
-              "high"
-            ]
-          },
-          "parameter_names": [
-            "max_tokens"
           ],
           "recommended": false
         },
@@ -16911,6 +17313,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -17140,6 +17543,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -17170,6 +17574,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -17192,6 +17597,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17236,6 +17642,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17263,6 +17670,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17284,6 +17692,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17314,6 +17723,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17335,6 +17745,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17358,6 +17769,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17381,6 +17793,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17405,6 +17818,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17430,6 +17844,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17453,6 +17868,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17481,6 +17897,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17508,6 +17925,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17529,6 +17947,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17552,6 +17971,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17576,6 +17996,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17606,6 +18027,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17634,6 +18056,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17718,6 +18141,27 @@
           ],
           "recommended": false
         },
+        "global.amazon.ergo-1.0": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 868928,
+            "max_output_tokens": 131072
+          },
+          "options": {
+            "reasoning_effort": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "parameter_names": [
+            "max_tokens",
+            "reasoning_effort"
+          ],
+          "recommended": false
+        },
         "global.amazon.nova-2-lite-v1:0": {
           "deprecation_date": null,
           "limits": {
@@ -17762,6 +18206,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17789,6 +18234,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17810,6 +18256,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17840,6 +18287,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17867,6 +18315,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17888,6 +18337,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17912,6 +18362,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -17937,6 +18388,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17960,6 +18412,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -17988,6 +18441,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18015,6 +18469,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18036,6 +18491,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18059,6 +18515,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18083,6 +18540,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18113,6 +18571,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18141,6 +18600,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18621,6 +19081,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18651,6 +19112,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18675,6 +19137,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18698,6 +19161,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18726,6 +19190,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18753,6 +19218,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18774,6 +19240,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18798,6 +19265,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -18828,6 +19296,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -18856,6 +19325,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19752,6 +20222,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19780,6 +20251,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19803,6 +20275,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19831,6 +20304,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19858,6 +20332,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19879,6 +20354,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -19909,6 +20385,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -19937,6 +20414,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20084,6 +20562,27 @@
           ],
           "recommended": false
         },
+        "us.amazon.ergo-1.0": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 868928,
+            "max_output_tokens": 131072
+          },
+          "options": {
+            "reasoning_effort": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          },
+          "parameter_names": [
+            "max_tokens",
+            "reasoning_effort"
+          ],
+          "recommended": false
+        },
         "us.amazon.nova-2-lite-v1:0": {
           "deprecation_date": null,
           "limits": {
@@ -20198,6 +20697,7 @@
           },
           "options": {},
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "stop",
             "temperature",
@@ -20220,6 +20720,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20264,6 +20765,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20291,6 +20793,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20312,6 +20815,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20342,6 +20846,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20369,6 +20874,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20396,6 +20902,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20403,6 +20910,11 @@
           "recommended": false
         },
         "us.anthropic.claude-mythos-preview": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": null
+          },
           "deprecation_date": null,
           "limits": {
             "max_input_tokens": 1000000,
@@ -20410,13 +20922,13 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
               "medium",
               "high"
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20440,6 +20952,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20463,6 +20976,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20486,6 +21000,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20510,6 +21025,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20535,6 +21051,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20558,6 +21075,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20586,6 +21104,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20613,6 +21132,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20634,6 +21154,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20657,6 +21178,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20681,6 +21203,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -20711,6 +21234,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -20739,6 +21263,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -21484,6 +22009,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -21514,6 +22040,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -21541,6 +22068,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -21569,6 +22097,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -22087,6 +22616,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -22114,6 +22644,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -22142,6 +22673,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -23374,6 +23906,24 @@
           ],
           "recommended": false
         },
+        "c4ai-aya-vision-32b": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 16384,
+            "max_output_tokens": 4000
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
         "command-a-03-2025": {
           "deprecation_date": null,
           "limits": {
@@ -23406,6 +23956,69 @@
               "high"
             ]
           },
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "command-a-reasoning-08-2025": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 288768,
+            "max_output_tokens": 32000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "command-a-translate-08-2025": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 8992,
+            "max_output_tokens": 8000
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "command-a-vision-07-2025": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 128000,
+            "max_output_tokens": 8000
+          },
+          "options": {},
           "parameter_names": [
             "frequency_penalty",
             "max_tokens",
@@ -23458,6 +24071,139 @@
           "limits": {
             "max_input_tokens": 128000,
             "max_output_tokens": 4096
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "command-r7b-arabic-02-2025": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 128000
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "north-mini-code-1.0": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 436000,
+            "max_output_tokens": 64000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "north-small-translate-1.0": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 32768,
+            "max_output_tokens": 16000
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "tiny-aya-earth": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 8192,
+            "max_output_tokens": 8000
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "tiny-aya-fire": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 8192,
+            "max_output_tokens": 8000
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "tiny-aya-global": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 8192,
+            "max_output_tokens": 8000
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "tiny-aya-water": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 8192,
+            "max_output_tokens": 8000
           },
           "options": {},
           "parameter_names": [
@@ -25370,6 +26116,34 @@
             "default_effort": "high",
             "provider_accepts_thinking": true,
             "thinking_type_to_turn_off": "disabled"
+          },
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "max_tokens",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "databricks/databricks-claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": true,
+            "thinking_type_to_turn_off": "between_tools"
           },
           "deprecation_date": null,
           "limits": {
@@ -45833,6 +46607,29 @@
           ],
           "recommended": false
         },
+        "mistral/zai-glm-5-4": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "low",
+              "high",
+              "max"
+            ]
+          },
+          "parameter_names": [
+            "max_tokens",
+            "reasoning_effort",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
         "mistral/zai-glm-latest": {
           "deprecation_date": null,
           "limits": {
@@ -51134,6 +51931,74 @@
           "recommended": false
         }
       },
+      "nvidia_nim": {
+        "nvidia_nim/mistralai/mistral-large-4-1t-a52b": {
+          "deprecation_date": null,
+          "limits": {
+            "max_output_tokens": 262144
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "nvidia_nim/moonshotai/kimi-k3.1-pro": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "nvidia_nim/nvidia/nemotron-3.5-bolt-e4b": {
+          "deprecation_date": null,
+          "limits": {
+            "max_output_tokens": 65536
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "nvidia_nim/poolside/laguna-xs-2.1": {
+          "deprecation_date": null,
+          "limits": {
+            "max_output_tokens": 16384
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        }
+      },
       "oci": {
         "oci/cohere.command-a-03-2025": {
           "deprecation_date": null,
@@ -52414,16 +53279,11 @@
             ]
           },
           "parameter_names": [
-            "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
-            "presence_penalty",
+            "reasoning_effort",
             "seed",
-            "stop",
             "temperature",
-            "top_logprobs",
-            "top_p"
+            "verbosity"
           ],
           "recommended": false
         },
@@ -55350,6 +56210,1262 @@
             "frequency_penalty",
             "max_tokens",
             "presence_penalty",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        }
+      },
+      "perplexity_orchestrator": {
+        "perplexity_orchestrator/anthropic/claude-fable-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": null
+          },
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-fable-5-1": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": null
+          },
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-fable-5-2": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-haiku-4-5": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 200000,
+            "max_output_tokens": 64000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-haiku-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": "disabled"
+          },
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-opus-4-5": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 200000,
+            "max_output_tokens": 64000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-opus-4-6": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-opus-4-7": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-opus-4-8": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-opus-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": "disabled"
+          },
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-opus-5-5": {
+          "default_thinking": {
+            "default_effort": "medium",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": null
+          },
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-sonnet-4-5": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 200000,
+            "max_output_tokens": 64000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-sonnet-4-6": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 64000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-sonnet-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": "disabled"
+          },
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 64000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/anthropic/claude-sonnet-5-5": {
+          "default_thinking": {
+            "default_effort": "high",
+            "provider_accepts_thinking": false,
+            "thinking_type_to_turn_off": "between_tools"
+          },
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/google/gemini-3.5-flash": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 65536
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/google/gemini-3.5-flash-lite": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 65536
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/google/gemini-3.6-flash": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 65536
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/google/gemini-3.7-flash": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 65536
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/google/gemini-3.8-flash": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 65536
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 272000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5-mini": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 272000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5-nano": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 272000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5.1": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 272000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5.2": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 272000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5.3-codex": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 272000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5.4": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 272000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5.4-mini": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 272000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5.4-nano": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 272000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5.5": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 272000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5.6-luna": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 272000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5.6-sol": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 922000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-5.6-terra": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 922000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-6-astra": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 922000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-6-luna": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 922000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-6-sol": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 922000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-6.1-sol": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 922000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-6.1-terra": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 922000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-6.2-astra": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 872000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/openai/gpt-6.2-sol": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 872000,
+            "max_output_tokens": 128000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/perplexity/deepseek-v4-pro-0813": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 131072
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/perplexity/glm-5.3": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 131072
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/perplexity/glm-5.3-flash": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1000000,
+            "max_output_tokens": 131072
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/perplexity/kimi-k3": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 131072
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/xai/grok-4.5": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 500000,
+            "max_output_tokens": 65536
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/xai/grok-4.6": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 500000,
+            "max_output_tokens": 500000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
+            "temperature",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "perplexity_orchestrator/xai/grok-4.7": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 500000,
+            "max_output_tokens": 500000
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "stop",
             "temperature",
             "top_p"
           ],
@@ -58793,6 +60909,137 @@
           "recommended": false
         }
       },
+      "resetdata": {
+        "resetdata/deepseek/deepseek-v4-flash": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 1048576,
+            "max_output_tokens": 65536
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "seed",
+            "stop",
+            "temperature",
+            "top_logprobs",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "resetdata/google/gemma-4-26b-a4b-it": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 262144,
+            "max_output_tokens": 8192
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_logprobs",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "resetdata/qwen/qwen3-coder-30b-a3b-instruct": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 262144,
+            "max_output_tokens": 65536
+          },
+          "options": {},
+          "parameter_names": [
+            "frequency_penalty",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_logprobs",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "resetdata/qwen/qwen3.8-27b": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 262144,
+            "max_output_tokens": 32768
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "seed",
+            "stop",
+            "temperature",
+            "top_logprobs",
+            "top_p"
+          ],
+          "recommended": false
+        },
+        "resetdata/zai/glm-5.3": {
+          "deprecation_date": null,
+          "limits": {
+            "max_input_tokens": 524288,
+            "max_output_tokens": 32768
+          },
+          "options": {
+            "reasoning_effort": [
+              "none",
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "parameter_names": [
+            "frequency_penalty",
+            "logit_bias",
+            "logprobs",
+            "max_tokens",
+            "presence_penalty",
+            "reasoning_effort",
+            "seed",
+            "stop",
+            "temperature",
+            "top_logprobs",
+            "top_p"
+          ],
+          "recommended": false
+        }
+      },
       "sagemaker": {
         "sagemaker/meta-textgeneration-llama-2-13b-f": {
           "deprecation_date": null,
@@ -61077,7 +63324,7 @@
           "recommended": false
         },
         "together_ai/MiniMaxAI/MiniMax-M2.7": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-07-28",
           "limits": {
             "max_input_tokens": 196608
           },
@@ -61185,7 +63432,7 @@
           "recommended": false
         },
         "together_ai/Qwen/Qwen2-1.5B-Instruct": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-07-29",
           "limits": {
             "max_input_tokens": 32768
           },
@@ -61245,7 +63492,7 @@
           "recommended": false
         },
         "together_ai/Qwen/Qwen2.5-14B-Instruct": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-07-29",
           "limits": {
             "max_input_tokens": 32768
           },
@@ -61265,7 +63512,7 @@
           "recommended": false
         },
         "together_ai/Qwen/Qwen2.5-72B-Instruct": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-07-29",
           "limits": {
             "max_input_tokens": 32768
           },
@@ -61305,7 +63552,7 @@
           "recommended": false
         },
         "together_ai/Qwen/Qwen2.5-7B-Instruct-Turbo": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-11-23",
           "limits": {
             "max_input_tokens": 32768
           },
@@ -61641,7 +63888,7 @@
           "recommended": false
         },
         "together_ai/arcee-ai/trinity-mini": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-11-23",
           "limits": {
             "max_input_tokens": 128000
           },
@@ -61681,7 +63928,7 @@
           "recommended": false
         },
         "together_ai/deepseek-ai/DeepSeek-R1-0528": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-07-29",
           "limits": {
             "max_input_tokens": 163840
           },
@@ -61761,7 +64008,7 @@
           "recommended": false
         },
         "together_ai/deepseek-ai/DeepSeek-V3": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-10-30",
           "limits": {
             "max_input_tokens": 65536,
             "max_output_tokens": 8192
@@ -61970,7 +64217,7 @@
           "recommended": false
         },
         "together_ai/meta-llama/Llama-3.1-405B-Instruct": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-11-23",
           "limits": {
             "max_input_tokens": 4096
           },
@@ -61990,7 +64237,7 @@
           "recommended": false
         },
         "together_ai/meta-llama/Llama-3.2-1B-Instruct": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-07-29",
           "limits": {
             "max_input_tokens": 131072
           },
@@ -62010,7 +64257,7 @@
           "recommended": false
         },
         "together_ai/meta-llama/Llama-3.2-3B-Instruct": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-07-29",
           "limits": {
             "max_input_tokens": 131072
           },
@@ -62190,7 +64437,7 @@
           "recommended": false
         },
         "together_ai/mistralai/Ministral-3-14B-Instruct-2512": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-02-25",
           "limits": {
             "max_input_tokens": 262144
           },
@@ -62230,7 +64477,7 @@
           "recommended": false
         },
         "together_ai/mistralai/Mistral-7B-Instruct-v0.3": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-01-29",
           "limits": {
             "max_input_tokens": 32768
           },
@@ -62290,7 +64537,7 @@
           "recommended": false
         },
         "together_ai/moonshotai/Kimi-K2-Instruct": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-10-30",
           "limits": {},
           "options": {},
           "parameter_names": [
@@ -62308,7 +64555,7 @@
           "recommended": false
         },
         "together_ai/moonshotai/Kimi-K2.5-fp4": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-11-23",
           "limits": {
             "max_input_tokens": 262144
           },
@@ -62591,7 +64838,7 @@
           "recommended": false
         },
         "together_ai/togethercomputer/CodeLlama-34b-Instruct": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-10-30",
           "limits": {},
           "options": {},
           "parameter_names": [
@@ -62629,7 +64876,7 @@
           "recommended": false
         },
         "together_ai/zai-org/GLM-4.6": {
-          "deprecation_date": null,
+          "deprecation_date": "2026-07-29",
           "limits": {
             "max_input_tokens": 202752
           },
@@ -65332,6 +67579,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65359,6 +67607,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65386,6 +67635,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65413,6 +67663,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65434,6 +67685,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65457,6 +67709,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65487,6 +67740,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65515,6 +67769,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65536,6 +67791,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65559,6 +67815,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65583,6 +67840,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65607,6 +67865,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65632,6 +67891,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65655,6 +67915,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65678,6 +67939,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65701,6 +67963,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65729,6 +67992,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65756,6 +68020,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65783,6 +68048,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65811,6 +68077,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65832,6 +68099,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65855,6 +68123,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65879,6 +68148,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65903,6 +68173,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop",
@@ -65933,6 +68204,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65961,6 +68233,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -65989,6 +68262,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -66017,6 +68291,7 @@
             ]
           },
           "parameter_names": [
+            "cache_control",
             "max_tokens",
             "reasoning_effort",
             "stop"
@@ -67199,14 +69474,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67220,14 +69492,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67241,14 +69510,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67262,14 +69528,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67283,14 +69546,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67304,14 +69564,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67325,14 +69582,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67346,14 +69600,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67367,14 +69618,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67388,14 +69636,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67408,15 +69653,10 @@
           },
           "options": {},
           "parameter_names": [
-            "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
-            "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67429,15 +69669,10 @@
           },
           "options": {},
           "parameter_names": [
-            "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
-            "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67451,14 +69686,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -67472,14 +69704,11 @@
           "options": {},
           "parameter_names": [
             "frequency_penalty",
-            "logit_bias",
-            "logprobs",
             "max_tokens",
             "presence_penalty",
             "seed",
             "stop",
             "temperature",
-            "top_logprobs",
             "top_p"
           ],
           "recommended": false
@@ -70764,6 +72993,7 @@
           },
           "parameter_names": [
             "max_tokens",
+            "reasoning_effort",
             "stop",
             "temperature",
             "top_p"
@@ -70786,6 +73016,7 @@
           },
           "parameter_names": [
             "max_tokens",
+            "reasoning_effort",
             "stop",
             "temperature",
             "top_p"
@@ -70808,6 +73039,7 @@
           },
           "parameter_names": [
             "max_tokens",
+            "reasoning_effort",
             "stop",
             "temperature",
             "top_p"
@@ -70830,6 +73062,7 @@
           },
           "parameter_names": [
             "max_tokens",
+            "reasoning_effort",
             "stop",
             "temperature",
             "top_p"
@@ -70852,6 +73085,7 @@
           },
           "parameter_names": [
             "max_tokens",
+            "reasoning_effort",
             "stop",
             "temperature",
             "top_p"
@@ -70874,6 +73108,7 @@
           },
           "parameter_names": [
             "max_tokens",
+            "reasoning_effort",
             "stop",
             "temperature",
             "top_p"
@@ -70896,6 +73131,7 @@
           },
           "parameter_names": [
             "max_tokens",
+            "reasoning_effort",
             "stop",
             "temperature",
             "top_p"
@@ -70910,14 +73146,14 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
-              "medium",
-              "high"
+              "high",
+              "max"
             ]
           },
           "parameter_names": [
             "max_tokens",
+            "reasoning_effort",
             "stop",
             "temperature",
             "top_p"
@@ -70932,14 +73168,14 @@
           },
           "options": {
             "reasoning_effort": [
-              "none",
               "low",
-              "medium",
-              "high"
+              "high",
+              "max"
             ]
           },
           "parameter_names": [
             "max_tokens",
+            "reasoning_effort",
             "stop",
             "temperature",
             "top_p"
@@ -71393,6 +73629,42 @@
             "temperature"
           ],
           "recommended": false
+        },
+        "elevenlabs/scribe_v2_realtime": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [
+            "temperature"
+          ],
+          "recommended": false
+        },
+        "elevenlabs/scribe_v2_realtime/keyterms": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [
+            "temperature"
+          ],
+          "recommended": false
+        },
+        "elevenlabs/scribe_v3_live": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [
+            "temperature"
+          ],
+          "recommended": false
+        },
+        "elevenlabs/scribe_v3_live/keyterms": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [
+            "temperature"
+          ],
+          "recommended": false
         }
       },
       "fireworks_ai": {
@@ -71434,6 +73706,22 @@
             "max_input_tokens": 131072,
             "max_output_tokens": 65536
           },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "gnani": {
+        "gnani/prisma-v2.5": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "gnani/prisma-v3.0": {
+          "deprecation_date": null,
+          "limits": {},
           "options": {},
           "parameter_names": [],
           "recommended": false
@@ -71600,6 +73888,15 @@
           "recommended": false
         }
       },
+      "resetdata": {
+        "resetdata/openai/whisper-large-v3-turbo": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
       "scaleway": {
         "scaleway/openai/whisper-large-v3": {
           "deprecation_date": null,
@@ -71626,6 +73923,22 @@
           "limits": {
             "max_output_tokens": 8000
           },
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
+      },
+      "together_ai": {
+        "together_ai/nvidia/parakeet-tdt-0.6b-v3": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "together_ai/openai/whisper-large-v3": {
+          "deprecation_date": null,
+          "limits": {},
           "options": {},
           "parameter_names": [],
           "recommended": false
@@ -71710,10 +74023,146 @@
           "parameter_names": [],
           "recommended": false
         }
+      },
+      "zoom_ai": {
+        "zoom_ai/add-on/diarization": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/add-on/language_detection": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/add-on/text_polishing": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/auto": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/whisper": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-ar": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-de": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-en": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-en-pro": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-es": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-fr": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-it": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-ja": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-ko": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-multilingual": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-pt": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        },
+        "zoom_ai/zoom-scribe-zh": {
+          "deprecation_date": null,
+          "limits": {},
+          "options": {},
+          "parameter_names": [],
+          "recommended": false
+        }
       }
     }
   },
   "parameters": {
+    "cache_control": {
+      "control": "toggle",
+      "default": null,
+      "draft": false,
+      "group": "advanced",
+      "help_text": "Reuse the unchanged start of prompts for 5 minutes. The first request costs 25% more on input; repeats within 5 minutes cost about 10% of the input price.",
+      "label": "Prompt caching",
+      "limit_from": null,
+      "maximum": null,
+      "minimum": null,
+      "options": [],
+      "overrides": {},
+      "step": null,
+      "value_type": "boolean"
+    },
     "context_length_exceeded_behavior": {
       "control": "select",
       "default": null,
@@ -72338,12 +74787,16 @@
       "custom_models": false,
       "kinds": [
         "llm",
-        "embedding"
+        "embedding",
+        "decision"
       ],
       "label": "Azure AI",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": false
     },
     "bedrock": {
@@ -72417,6 +74870,31 @@
       "main_secret_label": "Provider key",
       "recommended": false
     },
+    "bespoke": {
+      "aliases": [],
+      "common_parameters": {},
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": true,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": false,
+      "kinds": [
+        "decision"
+      ],
+      "label": "Bespoke",
+      "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
+      "recommended": false
+    },
     "clarifai": {
       "aliases": [],
       "common_parameters": {
@@ -72476,18 +74954,25 @@
           "litellm_argument": "api_base",
           "name": "base_url",
           "required": false,
+          "required_for": [
+            "decision"
+          ],
           "secret": false,
           "value_type": "text"
         }
       ],
       "custom_models": false,
       "kinds": [
-        "llm"
+        "llm",
+        "decision"
       ],
       "label": "Cloudflare Workers AI",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": false
     },
     "cohere": {
@@ -72632,12 +75117,16 @@
       "custom_models": false,
       "kinds": [
         "llm",
-        "embedding"
+        "embedding",
+        "decision"
       ],
       "label": "Databricks",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": false
     },
     "deepinfra": {
@@ -72783,12 +75272,16 @@
       "custom_models": false,
       "kinds": [
         "llm",
-        "embedding"
+        "embedding",
+        "decision"
       ],
       "label": "Fireworks AI",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": true
     },
     "friendliai": {
@@ -72901,12 +75394,16 @@
       "custom_models": false,
       "kinds": [
         "llm",
-        "embedding"
+        "embedding",
+        "decision"
       ],
       "label": "Gemini",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": true
     },
     "github": {
@@ -73174,6 +75671,31 @@
         "llm"
       ],
       "label": "Lambda AI",
+      "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
+      "recommended": false
+    },
+    "laya": {
+      "aliases": [],
+      "common_parameters": {},
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": true,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": false,
+      "kinds": [
+        "decision"
+      ],
+      "label": "Laya",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
@@ -73524,12 +76046,16 @@
       "kinds": [
         "llm",
         "embedding",
-        "transcription"
+        "transcription",
+        "decision"
       ],
       "label": "OpenAI",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": true
     },
     "openrouter": {
@@ -73603,12 +76129,16 @@
       "custom_models": false,
       "kinds": [
         "llm",
-        "embedding"
+        "embedding",
+        "decision"
       ],
       "label": "Perplexity",
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": false
     },
     "petals": {
@@ -73783,6 +76313,31 @@
       "main_secret_label": "Provider key",
       "recommended": false
     },
+    "strands_decider": {
+      "aliases": [],
+      "common_parameters": {},
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": true,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": false,
+      "kinds": [
+        "decision"
+      ],
+      "label": "Strands Decider",
+      "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
+      "recommended": false
+    },
     "together_ai": {
       "aliases": [
         "together-ai"
@@ -73825,6 +76380,34 @@
       "main_secret_label": "Provider key",
       "recommended": false
     },
+    "typesafe": {
+      "aliases": [],
+      "common_parameters": {},
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": false,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": false,
+      "kinds": [
+        "decision"
+      ],
+      "label": "TypeSafe",
+      "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
+      "recommended": false
+    },
     "v0": {
       "aliases": [],
       "common_parameters": {
@@ -73850,6 +76433,34 @@
       "main_secret_argument": "api_key",
       "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
       "main_secret_label": "Provider key",
+      "recommended": false
+    },
+    "vercel_ai_gateway": {
+      "aliases": [],
+      "common_parameters": {},
+      "connection_fields": [
+        {
+          "control": "text",
+          "endpoint": true,
+          "label": "Base URL",
+          "litellm_argument": "api_base",
+          "name": "base_url",
+          "required": false,
+          "secret": false,
+          "value_type": "text"
+        }
+      ],
+      "custom_models": false,
+      "kinds": [
+        "decision"
+      ],
+      "label": "Vercel AI Gateway",
+      "main_secret_argument": "api_key",
+      "main_secret_help_text": "The stored secret that holds the provider key: the API key from your AI provider",
+      "main_secret_label": "Provider key",
+      "main_secret_required_for": [
+        "decision"
+      ],
       "recommended": false
     },
     "vertex_ai": {

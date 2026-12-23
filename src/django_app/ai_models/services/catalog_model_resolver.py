@@ -86,7 +86,7 @@ class CatalogModelResolver:
         if matching:
             return min(matching, key=lambda row: (row.org_id is not None, row.pk))
 
-        if provider_spec is None or not provider_spec.custom_models:
+        if provider_spec is None or not provider_spec.takes_custom_models(kind):
             raise UnknownCatalogModelError(
                 "model_name", f"Unknown model '{model_name}' for provider '{provider}'."
             )
@@ -112,7 +112,7 @@ class CatalogModelResolver:
         once the catalog model is past its deprecation date.
         """
         provider_spec = self._repository.provider(provider)
-        if provider_spec is None or not provider_spec.custom_models:
+        if provider_spec is None or not provider_spec.takes_custom_models(kind):
             return []
         model_class = _MODEL_CLASSES[kind]
         names = (
@@ -181,6 +181,18 @@ class CatalogModelResolver:
             return row.name == model_name
         provider_row = getattr(row, provider_field)
         return self._repository.model(kind, provider_row.name, row.name) == catalog_model
+
+
+def catalog_names(model: LLMModel | EmbeddingModel | None) -> tuple[str, str]:
+    """Return the provider row's name and the model row's name, as the catalog looks them up.
+
+    The provider name is empty when the row has no provider; both are empty without a model. Reads the
+    provider foreign key, so select it with the row to avoid a query per call.
+    """
+    if model is None:
+        return "", ""
+    provider = getattr(model, _PROVIDER_FIELDS[type(model)])
+    return (provider.name if provider else ""), model.name
 
 
 def _stored_name_forms(model_name: str, catalog_model) -> set[str]:

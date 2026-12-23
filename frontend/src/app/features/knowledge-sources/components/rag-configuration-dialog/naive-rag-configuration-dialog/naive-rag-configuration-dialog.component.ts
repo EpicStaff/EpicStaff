@@ -1,10 +1,10 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ButtonComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { extractHttpErrorMessage } from '@shared/utils';
+import { extractHttpErrorMessage, isSpendLimitRefusal } from '@shared/utils';
 import { EMPTY, Observable, of } from 'rxjs';
 import { filter, finalize, switchMap } from 'rxjs/operators';
 
@@ -16,7 +16,7 @@ import { RagConfigurationDialogComponent } from '../rag-configuration-dialog.com
     selector: 'app-naive-rag-configuration-dialog',
     templateUrl: './naive-rag-configuration-dialog.component.html',
     styleUrls: ['../rag-configuration-dialog.component.scss'],
-    imports: [NaiveRagConfigurationComponent, ButtonComponent, HasPermissionDirective],
+    imports: [NaiveRagConfigurationComponent, ButtonComponent, DialogShellComponent, HasPermissionDirective],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class NaiveRagConfigurationDialog extends RagConfigurationDialogComponent {
@@ -36,26 +36,6 @@ export class NaiveRagConfigurationDialog extends RagConfigurationDialogComponent
     });
 
     isIndexing = computed(() => this.processingDocIds().length > 0);
-
-    onClose(): void {
-        if (!this.hasUnsavedChanges()) {
-            this.dialogRef.close();
-            return;
-        }
-
-        this.confirmation
-            .confirm({
-                title: 'Unsaved Changes',
-                message: 'You have unsaved changes in your Naive RAG Configuration. Would you like to leave?',
-                type: 'warning',
-                cancelText: 'Cancel',
-                confirmText: 'Leave',
-            })
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((result) => {
-                if (result === true) this.dialogRef.close();
-            });
-    }
 
     runIndexing(): void {
         if (this.isPreparingIndexing()) return;
@@ -102,7 +82,10 @@ export class NaiveRagConfigurationDialog extends RagConfigurationDialogComponent
                 error: (error: unknown) => {
                     const fallback = 'Files re-indexing failed';
                     this.toast.error(
-                        error instanceof HttpErrorResponse ? extractHttpErrorMessage(error, fallback) : fallback
+                        error instanceof HttpErrorResponse ? extractHttpErrorMessage(error, fallback) : fallback,
+                        undefined,
+                        undefined,
+                        { fullText: isSpendLimitRefusal(error) }
                     );
                     // If bulkDeletePending() was the stage that failed, its documents are
                     // still optimistically hidden from the table with nothing left to
@@ -114,6 +97,7 @@ export class NaiveRagConfigurationDialog extends RagConfigurationDialogComponent
     }
 
     protected override readonly estimatesIndexing = true;
+    protected readonly ragLabel = 'Naive RAG';
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
 }

@@ -1,40 +1,33 @@
-<div class="files-dialog">
-    <div class="files-dialog__header">
-        <h2 class="files-dialog__title">Select Files From Storage</h2>
-        <div class="files-dialog__header-actions">
-            <button
-                type="button"
-                class="files-dialog__icon-btn files-dialog__icon-btn--cancel"
-                aria-label="Cancel"
-                matTooltip="Cancel"
-                (click)="onCancel()"
-            >
-                <app-svg-icon
-                    icon="x-fill"
-                    size="16px"
-                ></app-svg-icon>
-            </button>
-            <button
-                type="button"
-                class="files-dialog__icon-btn files-dialog__icon-btn--confirm"
-                aria-label="Save changes"
-                matTooltip="Save changes"
-                [disabled]="isSaving() || !canUpdateFlows()"
-                (click)="onConfirm()"
-            >
-                @if (isSaving()) {
-                    <app-spinner2 [size]="20" />
-                } @else {
-                    <app-svg-icon
-                        icon="check-fill"
-                        size="16px"
-                    ></app-svg-icon>
-                }
-            </button>
-        </div>
-    </div>
+<app-dialog-shell
+    #shell
+    dialogTitle="Select Files From Storage"
+    size="large"
+    bodyLayout="fill"
+    [showClose]="false"
+    [closeResult]="closeResult()"
+    [beforeClose]="confirmCloseDuringUpload"
+>
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="shell.close()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogHeaderActions
+        type="primary"
+        [disabled]="!canUpdateFlows()"
+        [ariaDisabled]="isSaving()"
+        (click)="onConfirm()"
+    >
+        {{ isSaving() ? 'Saving…' : 'Save' }}
+    </app-button>
 
-    <div class="files-dialog__toolbar">
+    <div
+        class="files-dialog__toolbar"
+        dialogBodyHeader
+    >
         <div class="files-dialog__selected-info">
             <span class="files-dialog__selected-label">Selected Files:</span>
             <span class="files-dialog__selected-count">({{ selectedSizeBytes() | fileSize: 'auto' }})</span>
@@ -79,7 +72,11 @@
             [actionCode]="ActionCode.Create"
             (filesDropped)="onFilesDropped($event)"
         >
-            <div class="files-dialog__file-list">
+            <!-- cdkScrollable: tooltips opened from a row follow the list when it scrolls. -->
+            <div
+                class="files-dialog__file-list"
+                cdkScrollable
+            >
                 @if (isUploading()) {
                     <div class="files-dialog__state">Uploading files...</div>
                 } @else if (isLoadingRoot()) {
@@ -171,4 +168,4 @@
             </p>
         }
     </div>
-</div>
+</app-dialog-shell>

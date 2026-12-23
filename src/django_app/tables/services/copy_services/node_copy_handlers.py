@@ -24,6 +24,7 @@ from tables.models.graph_models import (
     EndNode,
     FileExtractorNode,
     GraphNote,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -268,6 +269,7 @@ def copy_schedule_trigger_node(
         is_active=False,
         current_runs=0,
         next_run_date_time=None,
+        missed_run_at=None,
     )
 
 
@@ -300,6 +302,31 @@ def copy_decision_table_node(
                 order=condition.order,
                 condition=condition.condition,
             )
+    return new_node
+
+
+def copy_human_approval_node(
+    graph: Graph, node: HumanApprovalNode, user, node_number: int | None, actor: SecretActor | None
+) -> HumanApprovalNode:
+    """Copy the node with its approvers; its routes are remapped by GraphCopyService."""
+    new_node = HumanApprovalNode.objects.create(
+        graph=graph,
+        node_number=node_number,
+        created_by=resolve_author(user),
+        **get_base_node_fields(node),
+        message=node.message,
+        response_type=node.response_type,
+        choices=node.choices,
+        allow_multiple_choices=node.allow_multiple_choices,
+        allow_other_answer=node.allow_other_answer,
+        timeout_enabled=node.timeout_enabled,
+        timeout_seconds=node.timeout_seconds,
+        approved_next_node_id=node.approved_next_node_id,
+        rejected_next_node_id=node.rejected_next_node_id,
+        answered_next_node_id=node.answered_next_node_id,
+        timeout_next_node_id=node.timeout_next_node_id,
+    )
+    new_node.approver_users.set(node.approver_users.all())
     return new_node
 
 
@@ -345,7 +372,7 @@ def copy_classification_decision_table_node(
                 prompt_text=pc.prompt_text,
                 llm_config_id=pc.llm_config_id,
                 kind=pc.kind,
-                system_one_config_id=pc.system_one_config_id,
+                decision_config_id=pc.decision_config_id,
                 questions=pc.questions,
                 input_map=pc.input_map,
                 output_schema=pc.output_schema,
@@ -474,6 +501,7 @@ NODE_COPY_HANDLERS: dict[NodeType, tuple[str, Callable]] = {
         copy_classification_decision_table_node,
     ),
     NodeType.TASK_NODE: ("task_node_list", copy_task_node),
+    NodeType.HUMAN_APPROVAL_NODE: ("human_approval_node_list", copy_human_approval_node),
     NodeType.AGENT_NODE: ("agent_node_list", copy_agent_node),
     NodeType.KNOWLEDGE_NODE: (
         "knowledge_node_list",

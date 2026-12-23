@@ -24,8 +24,10 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     DeleteButtonComponent,
+    dialogShellConfig,
     EditButtonComponent,
     FetchErrorStateComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectComponent,
@@ -206,14 +208,12 @@ export class SecretsSectionComponent implements OnInit {
     }
 
     public onAddSecret(): void {
-        this.dialog.open(AddSecretDialogComponent, {
-            width: '480px',
-        });
+        this.dialog.open(AddSecretDialogComponent, dialogShellConfig());
     }
 
     public onChangeSecretValue(row: TableRow): void {
         const data: AddSecretDialogData = { secret: { id: row['id'] as number, name: row['name'] as string } };
-        this.dialog.open(AddSecretDialogComponent, { width: '480px', data });
+        this.dialog.open(AddSecretDialogComponent, dialogShellConfig({ data }));
     }
 
     public onSelectionChange(rows: TableRow[]): void {
@@ -311,11 +311,12 @@ export class SecretsSectionComponent implements OnInit {
     }
 
     public onOpenUsage(row: TableRow): void {
-        this.dialog.open(SecretUsageDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { secretId: row['id'] as number, secretName: row['name'] as string },
-        });
+        this.dialog.open(
+            SecretUsageDialogComponent,
+            largeDialogShellConfig({
+                data: { secretId: row['id'] as number, secretName: row['name'] as string },
+            })
+        );
     }
 
     /** The deleted row's button, or the bulk Delete gone with the selection, had the focus: it goes to Add Secret. */

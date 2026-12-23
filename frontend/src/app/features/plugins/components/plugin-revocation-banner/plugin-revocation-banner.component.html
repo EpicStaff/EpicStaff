@@ -1,0 +1,57 @@
+<section
+    class="revocation text-body"
+    [attr.aria-labelledby]="titleId"
+>
+    <!--
+        The market name and the reason come from the market: interpolated, never markup. The short title names the
+        region; the reason (up to 200 characters) is its own line, so it is not read out as the region's name.
+    -->
+    <p
+        class="revocation__title text-body-medium"
+        [id]="titleId"
+    >
+        Revoked by {{ revocation().market_name }}
+    </p>
+    <p class="revocation__reason">{{ revocation().reason }}</p>
+    <p class="revocation__line">
+        The market revoked {{ pluginName() }} {{ revocation().version }} on
+        {{ revocation().revoked_at | date: 'mediumDate' }}. It keeps running: EpicStaff never suspends a plugin by
+        itself.
+    </p>
+    <p class="revocation__line">{{ outlook() }}</p>
+    @if (hasActions()) {
+        <div class="revocation__actions">
+            @if (offersUpdate()) {
+                <app-button
+                    type="primary"
+                    mod="small"
+                    [disabled]="updateBlockedBy() !== null"
+                    [ariaDisabled]="downloading()"
+                    [ariaDescribedby]="updateBlockedBy()"
+                    (click)="reviewUpdate.emit()"
+                >
+                    {{ updateLabel() }}
+                </app-button>
+            }
+            @if (canSuspend()) {
+                <app-button
+                    type="outline-primary"
+                    mod="small"
+                    (click)="suspendInOrganizations.emit()"
+                >
+                    Suspend in organizations
+                </app-button>
+            }
+            @if (canUninstall()) {
+                <app-button
+                    type="outline-danger"
+                    mod="small"
+                    [disabled]="busy()"
+                    (click)="uninstall.emit()"
+                >
+                    Uninstall…
+                </app-button>
+            }
+        </div>
+    }
+</section>

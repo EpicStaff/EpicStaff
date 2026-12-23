@@ -2,7 +2,7 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from common.humanize import Rate
@@ -632,7 +632,7 @@ class ConversationOrchestrator:
             # Handed off meanwhile with the slot left alone: the late reply of a run released
             # as unconfirmed asked for a human. The message is for a person now, not a run.
             if conversation.mode != Mode.BOT:
-                self._release(conversation)
+                conversation.release_run()
                 return await self._forward_to_operator(
                     uow, conversation, content, action, chat_extra_data
                 )
@@ -646,7 +646,7 @@ class ConversationOrchestrator:
                 message = await self._store_user_message(
                     uow, emitter, conversation, content, action, chat_extra_data
                 )
-                self._release(conversation)
+                conversation.release_run()
                 handed_off = (
                     binding.on_budget_exhausted == OnBudgetExhausted.HANDOFF
                     and await hand_off(
@@ -741,14 +741,17 @@ class ConversationOrchestrator:
             # Only the reconciler's release names the run as the one whose reply may come late.
             released_unconfirmed = conversation.late_reply_run_id == run_id
             emitter = Emitter(uow, self._fanout)
-            if not aborted:
+            if aborted:
+                if released_unconfirmed:
+                    # The visitor gets a 503 for this run below; its reply must not appear later.
+                    conversation.late_reply_run_id = None
+                    await uow.conversations.update(conversation)
+            # A "session paused" notice that beat this response already made the run running
+            # and announced it.
+            elif conversation.run_state == RunState.STARTING:
                 conversation.run_state = RunState.RUNNING
                 await emitter.conversation(conversation, "run.started", {})
                 await emitter.conversation_updated(conversation)
-                await uow.conversations.update(conversation)
-            elif released_unconfirmed:
-                # The visitor gets a 503 for this run below; its reply must not appear later.
-                conversation.late_reply_run_id = None
                 await uow.conversations.update(conversation)
             await uow.commit()
             await emitter.flush()
@@ -826,12 +829,6 @@ class ConversationOrchestrator:
                 raise RateLimitedError(retry_after)
 
     @staticmethod
-    def _release(conversation: Conversation) -> None:
-        conversation.run_state = RunState.IDLE
-        conversation.active_run_id = None
-        conversation.active_since = None
-
-    @staticmethod
     async def _bind_session(
         uow: AbstractUnitOfWork, receipt: CallbackReceipt, session_id: int
     ) -> None:
@@ -872,7 +869,7 @@ class ConversationOrchestrator:
                 raise ConversationClosedError(conversation.close_reason.value)
             emitter = Emitter(uow, self._fanout)
             await store_message(uow, emitter, conversation, Role.SYSTEM, notice)
-            self._release(conversation)
+            conversation.release_run()
             await emitter.conversation(conversation, "run.finished", {"status": "error"})
             await emitter.conversation_updated(conversation)
             await uow.conversations.update(conversation)
@@ -891,6 +888,9 @@ class ConversationOrchestrator:
     async def release_unconfirmed_start(self, conversation_id: UUID, run_id: UUID | None) -> bool:
         """Free a slot whose run Django never confirmed. False when the conversation moved on meanwhile.
 
+        A "session paused" notice confirms the run too: it makes the slot `running`, so it is
+        never released here.
+
         The receipt stays: if Django did start the run, its late callback still counts the tokens,
         and the conversation names the run as the one whose reply may still arrive late. Such a
         run is no longer watched by the reconciler, so CHAT_RUN_TIMEOUT does not stop it; crew's
@@ -905,7 +905,7 @@ class ConversationOrchestrator:
             await store_message(
                 uow, emitter, conversation, Role.SYSTEM, "The flow could not be started."
             )
-            self._release(conversation)
+            conversation.release_run()
             conversation.late_reply_run_id = run_id
             await emitter.conversation(conversation, "run.finished", {"status": "error"})
             await emitter.conversation_updated(conversation)
@@ -1036,7 +1036,7 @@ class ConversationOrchestrator:
                 handoff_reason = f"run {status}"
             conversation.count_turn(today)
             if holds_slot:
-                self._release(conversation)
+                conversation.release_run()
                 await emitter.conversation(conversation, "run.finished", {"status": status})
             if handoff_reason:
                 await hand_off(emitter, conversation, binding, handoff_reason)
@@ -1045,3 +1045,112 @@ class ConversationOrchestrator:
             await uow.commit()
             await emitter.flush()
         return ApplyOutcome.APPLIED
+
+    async def apply_run_notice(
+        self,
+        run_id: UUID,
+        session_id: int,
+        *,
+        sequence: int,
+        paused_at: datetime,
+        expires_at: datetime | None,
+    ) -> ApplyOutcome:
+        """Show that a run waits for a person in EpicStaff, from Django's "session paused" notice.
+
+        Applied only while the run holds the slot and `sequence` is above the last one applied
+        to it; anything else (a stale or repeated notice, or one for a run that already finished
+        or was stopped) is ignored. The receipt is never marked received: the run's final
+        callback still comes and ends the pause with the run. A run still `starting` is proven
+        started, so it becomes `running` and the visitor's stream gets `run.started` before
+        `run.paused`; the start response then announces nothing.
+
+        Args:
+            paused_at: Django's clock, like `expires_at`.
+            expires_at: When the wait times out in EpicStaff; None when it never does.
+
+        Raises:
+            SessionMismatchError: The run is already bound to another session id.
+        """
+        async with self._uow() as uow:
+            receipt = await uow.receipts.get(run_id)
+            if receipt is None:
+                return ApplyOutcome.IGNORED
+            # The conversation lock comes first, as on every path that writes a receipt.
+            conversation = await uow.conversations.get(receipt.conversation_id, for_update=True)
+            await self._bind_session(uow, receipt, session_id)
+            if not conversation.is_new_notice(run_id, sequence):
+                logger.info(
+                    "Paused notice {} of run {} (session {}) is stale; ignored",
+                    sequence,
+                    run_id,
+                    session_id,
+                )
+                await uow.commit()
+                return ApplyOutcome.IGNORED
+            emitter = Emitter(uow, self._fanout)
+            if conversation.run_state == RunState.STARTING:
+                await emitter.conversation(conversation, "run.started", {})
+            conversation.pause_run(sequence, paused_at, expires_at)
+            await emitter.conversation(
+                conversation,
+                "run.paused",
+                {
+                    "paused_at": paused_at.isoformat(),
+                    "expires_at": expires_at.isoformat() if expires_at else None,
+                },
+            )
+            await emitter.conversation_updated(conversation)
+            await uow.conversations.update(conversation)
+            await uow.commit()
+            await emitter.flush()
+        return ApplyOutcome.APPLIED
+
+    async def resume_paused_run(
+        self, conversation_id: UUID, run_id: UUID, notice_sequence: int | None, now: datetime
+    ) -> bool:
+        """End the pause of a run Django reports running again; the run timeout restarts at `now`.
+
+        Django sends no notice when a person decides or the wait times out, so the reconcile
+        loop calls this when it sees the run going on. Emits `run.resumed` to the visitor.
+
+        Args:
+            notice_sequence: The pause the caller saw before asking Django. A newer notice that
+                arrived meanwhile is a later pause, which this poll says nothing about.
+
+        Returns:
+            False when the run no longer holds the slot, is not paused, or paused again.
+        """
+        async with self._uow() as uow:
+            conversation = await uow.conversations.get(conversation_id, for_update=True)
+            if (
+                conversation.active_run_id != run_id
+                or conversation.run_paused_at is None
+                or conversation.run_notice_sequence != notice_sequence
+            ):
+                return False
+            emitter = Emitter(uow, self._fanout)
+            conversation.resume_run(now)
+            await emitter.conversation(conversation, "run.resumed", {})
+            await emitter.conversation_updated(conversation)
+            await uow.conversations.update(conversation)
+            await uow.commit()
+            await emitter.flush()
+        return True
+
+    async def restart_run_timeout(self, conversation_id: UUID, run_id: UUID, now: datetime) -> bool:
+        """Count the run timeout from `now` for a run Django reports waiting for a person.
+
+        The reconcile loop calls this on each such poll, so a run whose pause notice was lost
+        is not stopped right after a person answers. Records no pause: no deadline is known.
+
+        Returns:
+            False when the run no longer holds the slot.
+        """
+        async with self._uow() as uow:
+            conversation = await uow.conversations.get(conversation_id, for_update=True)
+            if conversation.active_run_id != run_id:
+                return False
+            conversation.restart_run_timeout(now)
+            await uow.conversations.update(conversation)
+            await uow.commit()
+        return True

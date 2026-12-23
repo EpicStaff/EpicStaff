@@ -34,11 +34,11 @@ const EMBEDDING_CONFIGS = [
 ];
 
 /** What the Embedder shows for each config: its model name first, then the config name. */
-const SMALL_EMBEDDER = 'text-embedding-3-small (Small embedder)';
-const LARGE_EMBEDDER = 'text-embedding-3-large (Large embedder)';
+const SMALL_EMBEDDER = ['text-embedding-3-small', 'Small embedder'];
+const LARGE_EMBEDDER = ['text-embedding-3-large', 'Large embedder'];
 
 /** What the Embedder shows while nothing is selected. */
-const EMPTY_EMBEDDER = 'Select embedding model';
+const EMPTY_EMBEDDER = ['Select embedding model'];
 
 function defaultsWithEmbedder(embeddingConfigId: number | null): GetDefaultModelsResponse {
     return {
@@ -47,8 +47,6 @@ function defaultsWithEmbedder(embeddingConfigId: number | null): GetDefaultModel
         flow_assistant_llm_config: null,
         cdt_llm_config: null,
         embedding_config: embeddingConfigId,
-        voice_llm_config: null,
-        transcription_llm_config: null,
     };
 }
 
@@ -110,12 +108,14 @@ describe('StepSelectRagComponent default embedder of a new RAG', () => {
         )!;
     }
 
-    /** The Embedder's text once the form control has written its value (ngModel writes it asynchronously). */
-    async function embedderText(): Promise<string> {
+    /** The Embedder's shown names once the form control has written its value (ngModel writes it asynchronously). */
+    async function embedderNames(): Promise<string[]> {
         fixture.detectChanges();
         await fixture.whenStable();
         fixture.detectChanges();
-        return embedderTrigger().textContent!.replace(/\s+/g, ' ').trim();
+        return Array.from(embedderTrigger().querySelectorAll('.model-name, .custom-name, .placeholder-text'), (name) =>
+            name.textContent!.trim()
+        );
     }
 
     function pickEmbedder(configName: string): void {
@@ -125,7 +125,7 @@ describe('StepSelectRagComponent default embedder of a new RAG', () => {
             TestBed.inject(OverlayContainer)
                 .getContainerElement()
                 .querySelectorAll<HTMLElement>('[data-test="llm-model-selector-option"]')
-        ).find((candidate) => candidate.querySelector('.custom-name')?.textContent?.trim() === `(${configName})`);
+        ).find((candidate) => candidate.querySelector('.custom-name')?.textContent?.trim() === configName);
         expect(option, `option "${configName}"`).toBeDefined();
         option!.querySelector('button')!.click();
         fixture.detectChanges();
@@ -173,7 +173,7 @@ describe('StepSelectRagComponent default embedder of a new RAG', () => {
             fixture.detectChanges();
         }
 
-        expect(await embedderText()).toBe(LARGE_EMBEDDER);
+        expect(await embedderNames()).toEqual(LARGE_EMBEDDER);
     });
 
     it('keeps the embedder the user picked before the defaults arrived', async () => {
@@ -184,7 +184,7 @@ describe('StepSelectRagComponent default embedder of a new RAG', () => {
 
         defaultsRequest().flush(defaultsWithEmbedder(6));
 
-        expect(await embedderText()).toBe(SMALL_EMBEDDER);
+        expect(await embedderNames()).toEqual(SMALL_EMBEDDER);
     });
 
     it('shows the default the server answers now, not an older one the app still holds', async () => {
@@ -196,7 +196,7 @@ describe('StepSelectRagComponent default embedder of a new RAG', () => {
 
         defaultsRequest().flush(defaultsWithEmbedder(6));
 
-        expect(await embedderText()).toBe(LARGE_EMBEDDER);
+        expect(await embedderNames()).toEqual(LARGE_EMBEDDER);
     });
 
     it.each<[string, (request: TestRequest) => void]>([
@@ -212,7 +212,7 @@ describe('StepSelectRagComponent default embedder of a new RAG', () => {
 
         answerDefaults(defaultsRequest());
 
-        expect(await embedderText()).toBe(EMPTY_EMBEDDER);
+        expect(await embedderNames()).toEqual(EMPTY_EMBEDDER);
         // What the wizard receives: no embedder, so Next stays disabled (a deleted id would show empty yet enable it).
         expect(fixture.componentInstance.selectedEmbedder()).toBeNull();
     });
@@ -224,12 +224,12 @@ describe('StepSelectRagComponent default embedder of a new RAG', () => {
         openStep();
         embeddingConfigsRequest().flush(page(EMBEDDING_CONFIGS));
         defaultsRequest().flush(defaultsWithEmbedder(6));
-        expect(await embedderText()).toBe(LARGE_EMBEDDER);
+        expect(await embedderNames()).toEqual(LARGE_EMBEDDER);
         clearEmbedder();
 
         changeSharedList();
 
-        expect(await embedderText()).toBe(EMPTY_EMBEDDER);
+        expect(await embedderNames()).toEqual(EMPTY_EMBEDDER);
         expect(fixture.componentInstance.selectedEmbedder()).toBeNull();
     });
 
@@ -271,7 +271,7 @@ describe('StepSelectRagComponent default embedder of a new RAG', () => {
     ])("does not preselect a default missing from the step's own reload when %s", async (_case, openAndAnswer) => {
         openAndAnswer();
 
-        expect(await embedderText()).toBe(EMPTY_EMBEDDER);
+        expect(await embedderNames()).toEqual(EMPTY_EMBEDDER);
         expect(fixture.componentInstance.selectedEmbedder()).toBeNull();
     });
 
@@ -286,6 +286,6 @@ describe('StepSelectRagComponent default embedder of a new RAG', () => {
         expect(TestBed.inject(ToastService).error).toHaveBeenCalledWith(
             'Failed to load embedding model configurations.'
         );
-        expect(await embedderText()).toBe(EMPTY_EMBEDDER);
+        expect(await embedderNames()).toEqual(EMPTY_EMBEDDER);
     });
 });

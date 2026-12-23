@@ -19,7 +19,7 @@ from collections import Counter
 from typing import Any
 
 from rest_framework import serializers
-from src.shared.models.system_one import LLM_PROMPT_KIND, SYSTEM_ONE_PROMPT_KIND
+from src.shared.models.decision_models import DECISION_PROMPT_KIND, LLM_PROMPT_KIND
 from tables.exceptions import (
     PromptNotFoundError,
     SectionIdConflictError,
@@ -130,12 +130,38 @@ def _assert_prompt_kind_fields(prompt_data, existing):
     if existing is not None and sent_kind is not None and sent_kind != existing.kind:
         errors["kind"] = "Delete the entry and add a new one to change its kind."
     effective_kind = sent_kind or (existing.kind if existing else LLM_PROMPT_KIND)
-    if effective_kind == LLM_PROMPT_KIND and prompt_data.get("system_one_config") is not None:
-        errors.setdefault("kind", "Set kind to system_one to use a System One config.")
-    if effective_kind == SYSTEM_ONE_PROMPT_KIND and prompt_data.get("llm_config") is not None:
-        errors["llm_config"] = "A System One entry can't have an LLM config."
+    if effective_kind == LLM_PROMPT_KIND and prompt_data.get("decision_config") is not None:
+        errors.setdefault("kind", "Set kind to decision to use a decision model config.")
+    if effective_kind == DECISION_PROMPT_KIND and prompt_data.get("llm_config") is not None:
+        errors["llm_config"] = "A decision model entry can't have an LLM config."
     if errors:
         raise serializers.ValidationError({"prompt_configs": {prompt_data["prompt_key"]: errors}})
+
+
+def assert_distinct_section_ids(sections_data):
+    """Refuse validated sections that lack an id or repeat one.
+
+    Sections are upserted by id, so a repeat would silently overwrite the earlier one.
+    Shared by the single-node service and graph bulk save, which call it before any write.
+    """
+    if any("id" not in section for section in sections_data):
+        raise serializers.ValidationError({"sections": ["Each section must have an id."]})
+    if len({section["id"] for section in sections_data}) != len(sections_data):
+        raise serializers.ValidationError({"sections": ["Section ids must be unique."]})
+
+
+def assert_unique_route_codes(condition_groups_data):
+    """Refuse validated condition groups that repeat a route code.
+
+    Groups are upserted by route code, so a repeat would overwrite the earlier group or
+    violate the unique constraint. Groups without a code are never a repeat.
+    Shared by the single-node service and graph bulk save, which call it before any write.
+    """
+    route_codes = [
+        group["route_code"] for group in condition_groups_data if group.get("route_code")
+    ]
+    if len(set(route_codes)) != len(route_codes):
+        raise serializers.ValidationError({"condition_groups": ["Route codes must be unique."]})
 
 
 def _sync_condition_group_sections(node, sections_data):

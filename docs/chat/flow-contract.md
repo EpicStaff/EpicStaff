@@ -36,3 +36,16 @@ Read from the end node's result. The `output_map` must contain `reply`.
 | `reply` | The bot's answer, a non-empty string. Missing or blank: the visitor sees "The flow finished without a reply." |
 | `actions` | Optional list of actions the widget offers with the reply. |
 | `request_human` | Optional; `true` hands the conversation to a person, if the desk allows hand-offs. |
+
+## Human approval nodes
+
+A flow with a Human approval node pauses at it until someone answers in EpicStaff or the request
+times out. The conversation stays `processing` and the visitor cannot send another message
+meanwhile. The widget sees the pause as a `run.paused` event (`paused_at`, `expires_at`, null
+when the request never times out) and as `run_pause` in the conversation state. Django sends no
+notice when the flow goes on. The reconcile loop notices it within `CHAT_STALE_RUN_AFTER` plus
+`CHAT_RECONCILE_INTERVAL` and sends `run.resumed`; a flow that finishes before that sends its
+reply and `run.finished` without one. The wait does not count against `CHAT_RUN_TIMEOUT`: each
+check that finds the flow waiting restarts the timeout, also when the pause notice was lost.
+A request with no timeout holds the conversation until someone answers. The visitor's Stop, a new
+chat, or an operator's take over or resolve stops the run and cancels the approval request.

@@ -4,7 +4,7 @@ import pytest
 from ai_models.domain.specs import ModelKind
 from ai_models.repository import CatalogRepository
 
-from tests.ai_models_tests.factories import make_runtime_catalog
+from tests.ai_models_tests.factories import make_model, make_provider, make_runtime_catalog
 
 
 @pytest.fixture
@@ -25,6 +25,12 @@ def test_providers_lists_runnable_providers_recommended_first_then_by_label(repo
         "bedrock",
         "ollama",
     ]
+
+
+def test_providers_include_one_with_only_deprecated_models_on_request(repository):
+    names = _names(repository.providers(ModelKind.LLM, include_deprecated=True))
+
+    assert sorted(names) == ["anthropic", "bedrock", "legacy_ai", "ollama", "openai"]
 
 
 def test_models_are_recommended_first_then_by_name_and_deprecated_only_on_request(repository):
@@ -97,6 +103,27 @@ def test_model_matches_a_stored_name_the_way_litellm_looks_it_up(
     model = aliased_repository.model(ModelKind.LLM, provider, stored_name)
 
     assert (model and model.name) == expected
+
+
+def test_a_provider_registered_only_for_decisions_is_unknown_for_llms():
+    # Otherwise the LLM limit would judge a custom OpenAI model of this name as the gateway's.
+    provider, name = "vercel_ai_gateway", "vercel_ai_gateway/openai/gpt-4o"
+    catalog = make_runtime_catalog()
+    gateway = make_provider(name=provider, kinds=(ModelKind.DECISION,), custom_models=False)
+    models = {
+        kind: {
+            **catalog.models.get(kind, {}),
+            provider: {name: make_model(name=name, provider=provider, kind=kind)},
+        }
+        for kind in (ModelKind.LLM, ModelKind.DECISION)
+    }
+    repository = CatalogRepository(
+        replace(catalog, providers={**catalog.providers, provider: gateway}, models=models)
+    )
+
+    assert repository.models(ModelKind.LLM, provider, include_deprecated=True) == []
+    assert repository.model(ModelKind.LLM, provider, name) is None
+    assert _names(repository.models(ModelKind.DECISION, provider)) == [name]
 
 
 def test_committed_catalog_resolves_database_provider_names():

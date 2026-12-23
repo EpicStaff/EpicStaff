@@ -14,9 +14,13 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { TooltipOnOverflowDirective } from '@shared/directives';
+import { chatSendKeyLabel, isChatSendKeydown } from '@shared/utils';
 import { MarkdownComponent } from 'ngx-markdown';
 
+import { PLATFORM_IS_MAC } from '../../../../core/services/platform-is-mac.token';
+import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { FlowAssistantService } from '../../flow-assistant.service';
 import { ActionItem, EfTable, FlowAssistantMessage } from '../../models/flow-assistant.model';
 import { stripTrailingEllipsis, toolStatusFor } from '../../services/tool-labels';
@@ -44,7 +48,9 @@ type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
         OverlayModule,
         CdkTrapFocus,
         MatTooltip,
+        TooltipOnOverflowDirective,
         AppSvgIconComponent,
+        ButtonComponent,
         FlowAssistantSettingsComponent,
         FlowAssistantSidebarComponent,
         FlowAssistantTableComponent,
@@ -87,6 +93,7 @@ export class FlowAssistantPanelComponent {
         this.mode() === 'docked' ? this.assistantService.dockWidth() : this.floatSize().width
     );
     readonly sendDisabled = computed(() => this.isStreaming() || !this.inputText().trim());
+    readonly sendTooltip = computed(() => `Send (${chatSendKeyLabel(this.userPreferences.chatSendKey(), this.isMac)})`);
     readonly currentStatus = computed(() => this.assistantService.currentStatus());
     readonly displayChips = computed(() => {
         const pending = this.assistantService.pendingPromptChips();
@@ -174,6 +181,8 @@ export class FlowAssistantPanelComponent {
     private dragStartHeight = 0;
     private dragStartPositionX = 0;
     private dragStartPositionY = 0;
+    private readonly userPreferences = inject(UserPreferencesService);
+    private readonly isMac = inject(PLATFORM_IS_MAC);
 
     isToolMessage(message: FlowAssistantMessage): message is {
         role: 'tool';
@@ -276,10 +285,9 @@ export class FlowAssistantPanelComponent {
     }
 
     onKeydown(event: KeyboardEvent): void {
-        if (event.key === 'Enter' && !event.shiftKey) {
-            event.preventDefault();
-            this.sendMessage();
-        }
+        if (!isChatSendKeydown(event, this.userPreferences.chatSendKey())) return;
+        event.preventDefault();
+        this.sendMessage();
     }
 
     sendMessage(): void {

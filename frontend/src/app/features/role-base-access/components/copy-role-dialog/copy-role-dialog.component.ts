@@ -1,14 +1,12 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { hasModifierKey } from '@angular/cdk/keycodes';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
     CustomInputComponent,
+    DialogShellComponent,
     HelpTooltipComponent,
     SelectComponent,
     SelectItem,
@@ -17,7 +15,7 @@ import {
 import { EnterSubmitDirective } from '@shared/directives';
 import { ActionCode, GetRoleResponse, ResourceCode } from '@shared/models';
 import { extractErrorCode, extractServerMessage } from '@shared/utils';
-import { filter, finalize, switchMap } from 'rxjs';
+import { finalize, switchMap } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
@@ -34,15 +32,14 @@ export interface CopyRoleDialogData {
     styleUrls: ['./copy-role-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        AppSvgIconComponent,
         ButtonComponent,
         CustomInputComponent,
+        DialogShellComponent,
         EnterSubmitDirective,
         HelpTooltipComponent,
         ReactiveFormsModule,
         SelectComponent,
         ValidationErrorsComponent,
-        MatTooltip,
     ],
 })
 export class CopyRoleDialogComponent {
@@ -71,17 +68,6 @@ export class CopyRoleDialogComponent {
 
     constructor() {
         this.loadCreatableOrgs();
-        // disableClose keeps a stray backdrop click from losing the form; Escape is asked for, so it cancels.
-        // A dropdown that closed on this Escape has taken it.
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape' && !hasModifierKey(event) && !event.defaultPrevented),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe((event) => {
-                event.preventDefault();
-                this.onCancel();
-            });
     }
 
     private loadCreatableOrgs(): void {

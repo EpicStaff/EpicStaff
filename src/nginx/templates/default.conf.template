@@ -1,3 +1,7 @@
+# No nginx version in the Server header or on nginx's own error pages. At http level, so it covers
+# every server rendered into this file, the plugin hosts and listeners included.
+server_tokens off;
+
 map $http_upgrade $connection_upgrade {
     default upgrade;
     ''      close;
@@ -12,11 +16,10 @@ map $http_upgrade $connection_upgrade {
 # every request: $http_x_forwarded_proto also matches the underscore spellings (X_Forwarded_Proto,
 # underscores_in_headers is on), so a proxy that only deletes the dash spelling lets a client's
 # X_Forwarded_Proto through as the value (docs/setup/ssl.md). Keyed on $realip_remote_addr, the
-# address the connection comes from: NGINX_REAL_IP_ENABLED (real-ip-true.snippet) turns
-# $remote_addr into the client's, which would stop the load balancer being recognised. Every
-# location sends $forwarded_proto, never $scheme, except the plugin listeners'
-# (plugins-api-listener.snippet), which no proxy is ever in front of (tests/check_templates.sh
-# checks it).
+# address the connection comes from: the real-IP lines below turn $remote_addr into the client's,
+# which would stop the load balancer being recognised. Every location sends $forwarded_proto,
+# never $scheme, except the plugin listeners' (plugins-api-listener.snippet), which no proxy is
+# ever in front of (tests/check_templates.sh checks it).
 geo $realip_remote_addr $trusted_proxy {
     default 0;
 ${NGINX_TRUSTED_PROXY_GEO_ENTRIES}}
@@ -27,9 +30,16 @@ map "$trusted_proxy:$http_x_forwarded_proto" $forwarded_proto {
     default   $scheme;
 }
 
-# NGINX_REAL_IP_ENABLED (18-check-trusted-proxies.envsh): the client's address from the trusted
-# proxies' X-Forwarded-For, or nothing.
-include /etc/nginx/conf.d/real-ip-${NGINX_REAL_IP_ENABLED}.snippet;
+# The real-IP module (18-check-trusted-proxies.envsh renders the lines, nothing for none): a
+# connection from a proxy in NGINX_TRUSTED_PROXIES gets, as $remote_addr, the last address of its
+# X-Forwarded-For that is not itself in NGINX_TRUSTED_PROXIES (recursive), on every route and in
+# every server rendered into this file. Every listed proxy must append the address it received the
+# request from, or clients choose their own; a proxy in the chain that is not listed is taken as
+# the client. List exact addresses: a client inside a listed range can name any address.
+# $proxy_add_x_forwarded_for appends this $remote_addr, so the last entry upstreams see is the
+# client's. Only here, at http level: a server or location with real-IP lines of its own would
+# replace this list there.
+${NGINX_REAL_IP_DIRECTIVES}
 
 # django_app runs single-worker servers, each on a port of its own from DJANGO_PORT + 1 up;
 # 19-render-django-upstream.envsh renders one line per server from DJANGO_SGI_WORKERS. least_conn
@@ -57,11 +67,6 @@ upstream frontend_server {
     server ${FRONTEND_HOST}:${FRONTEND_PORT} resolve;
 }
 
-upstream realtime_server {
-    zone realtime_server 64k;
-    server ${REALTIME_HOST}:${REALTIME_PORT} resolve;
-}
-
 # keepalive 0: as for backend_server; Uvicorn closes idle connections after 5 s.
 # WEBHOOK_HOST is webhook-upstream in the stack (src/docker-compose.yaml), the webhook service's
 # name on webhook-network alone: nginx then always connects from its address there, the one the
@@ -80,7 +85,8 @@ upstream storage_server {
 
 # Docker's embedded DNS. The upstreams above re-resolve through it (`resolve`), so a
 # recreated container's new IP is picked up without restarting nginx; the
-# /auditor/ location also resolves the auditor through it at request time.
+# /auditor/ location, and the realtime and chat snippets, also resolve their upstream through it
+# at request time.
 resolver 127.0.0.11 valid=10s ipv6=off;
 
 # Every location that proxies must include strip-underscore-forwarding-headers.snippet:
@@ -135,6 +141,27 @@ server {
         include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
         include /etc/nginx/conf.d/strip-plugin-internal-headers.snippet;
         
+        proxy_buffering off;
+        proxy_cache off;
+
+        proxy_set_header Connection '';
+        proxy_http_version 1.1;
+        proxy_read_timeout 24h;
+        chunked_transfer_encoding on;
+
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-API-Key $http_x_api_key;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $forwarded_proto;
+    }
+    # The Approvals page's event stream: as long-lived as the session stream above.
+    location ^~ /api/approval-requests/subscribe/ {
+        proxy_pass http://backend_stream_server;
+        include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
+        include /etc/nginx/conf.d/strip-plugin-internal-headers.snippet;
+
         proxy_buffering off;
         proxy_cache off;
 
@@ -280,27 +307,27 @@ server {
         proxy_set_header X-Forwarded-Proto $forwarded_proto;
     }
 
-    # /webhooks/ and /voice/: the routes outside services call (public-routes.snippet).
+    # /webhooks/: the route outside services call (public-routes.snippet). /voice/, the other
+    # one, is in the realtime snippet with /realtime/.
     include /etc/nginx/conf.d/public-routes.snippet;
 
-    location /realtime/ {
-        proxy_pass http://realtime_server;
-        include /etc/nginx/conf.d/strip-underscore-forwarding-headers.snippet;
-        include /etc/nginx/conf.d/cookie-free-upstream.snippet;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $forwarded_proto;
-    }
+    include /etc/nginx/conf.d/realtime-${REALTIME_ENABLED}.snippet;
 
     include /etc/nginx/conf.d/chat-${CHAT_ENABLED}.snippet;
 
     include /etc/nginx/conf.d/plugins-main-${PLUGINS_ENABLED}.snippet;
 
+    # The auditor's ingest route takes events from crew and Django over the compose network only.
     location ~ ^/auditor/api/audit/[^/]+/events/?$ {
+        return 404;
+    }
+
+    # /auditor/ below strips one /auditor, and the auditor (FastAPI, root_path="/auditor") strips
+    # another from a path that still starts with it, so /auditor/auditor/<path> would reach the
+    # auditor's <path> with no location above seeing it: the ingest route too. Both this match and
+    # the URI nginx forwards after the rewrite come from the normalised $uri (decoded, `//` and
+    # `/./` resolved), so no other spelling of the doubled prefix gets past it.
+    location ~ ^/auditor/auditor(/|$) {
         return 404;
     }
 

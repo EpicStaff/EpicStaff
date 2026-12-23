@@ -3,7 +3,6 @@ from collections import Counter, defaultdict
 from copy import deepcopy
 
 from agents.models import AgentDefaultSurface, AgentDefinition
-from agents.services.prompt_caching import agent_prompt_caching_available
 from ai_models.models import LLMConfig
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db.models import Q
@@ -24,6 +23,7 @@ from tables.import_export.serializers.surface_knowledge import KNOWLEDGE_PREFETC
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.strategies.surface import SurfaceStrategy
 from tables.import_export.utils import (
+    attach_labels,
     compared_values,
     create_filters,
     ensure_unique_identifier,
@@ -31,11 +31,12 @@ from tables.import_export.utils import (
     import_values,
     resolve_import_organization,
 )
+from tables.models.label_models import Label
 
 # Scalar fields compared for reuse, next to the rename-aware name match, the
-# llm configs and the owned/default surfaces. Explicit allowlist (not
-# create_filters over the whole dict) so the comparison stays self-documenting
-# and immune to serializer/field additions.
+# llm configs and the owned/default surfaces. Explicit allowlist (not every
+# exported key) so the comparison stays self-documenting and immune to
+# serializer/field additions.
 COMPARED_FIELDS = (
     "description",
     "use_default_llm_config",
@@ -44,7 +45,6 @@ COMPARED_FIELDS = (
     "max_iter",
     "max_rpm",
     "max_execution_time",
-    "prompt_caching_enabled",
     "max_retry_limit",
     "default_temperature",
     "max_tool_calls",
@@ -160,6 +160,7 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         owned_surface_ids = set(instance.owned_surfaces.values_list("id", flat=True))
         default_surface_ids = set(instance.default_surface_list.values_list("id", flat=True))
         deps[EntityType.SURFACE] = list(owned_surface_ids | default_surface_ids)
+        deps[EntityType.LABEL] = list(instance.labels.values_list("id", flat=True))
 
         return deps
 
@@ -171,7 +172,9 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         return deps
 
     def export_entity(self, instance: AgentDefinition) -> dict:
-        return self.serializer_class(instance).data
+        data = self.serializer_class(instance).data
+        data["labels"] = list(instance.labels.values_list("id", flat=True))
+        return data
 
     def export_entity_org_scoped(self, instance: AgentDefinition, org_id: int) -> dict:
         """Export the agent with the default config it runs on, for another organization.
@@ -225,6 +228,7 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         default_surfaces = data.pop("default_surfaces", [])
         old_llm_config_id = data.pop("llm_config", None)
         old_fallback_llm_config_id = data.pop("fallback_llm_config", None)
+        labels_data = data.pop("labels", [])
         data.pop("id", None)
         normalize_legacy_agent_entry(data)
 
@@ -251,6 +255,8 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
             old_fallback_llm_config_id,
             id_mapper,
         )
+        if kwargs.get("import_labels", True) and labels_data:
+            attach_labels(agent_definition, id_mapper, labels_data, Label.Scope.AGENT)
         # Owned surfaces are always created fresh for a new agent: a reused row
         # is never re-owned, and each agent's owned surfaces are its own. They are
         # created here rather than by the import service, so their last edit is
@@ -279,7 +285,8 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         filters, null_filters = create_filters(
             compared_values(
                 AgentDefinition, self.serializer_class, normalized_data, COMPARED_FIELDS
-            )
+            ),
+            COMPARED_FIELDS,
         )
 
         new_llm_config_id = id_mapper.get_or_none(EntityType.LLM_CONFIG, data.get("llm_config"))
@@ -296,22 +303,6 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
             null_filters["fallback_llm_config_id__isnull"] = True
         else:
             filters["fallback_llm_config_id"] = new_fallback_llm_config_id
-
-        # Compare what create_entity would store for these configs.
-        if filters.get("prompt_caching_enabled"):
-            uses_default = filters["use_default_llm_config"]
-            configs_by_id = LLMConfig.objects.select_related("model__llm_provider").in_bulk(
-                [new_llm_config_id, new_fallback_llm_config_id]
-            )
-            # Only an agent on the default reads the organization it would be created in.
-            organization = resolve_import_organization(org_id) if uses_default else None
-            if not agent_prompt_caching_available(
-                configs_by_id.get(new_llm_config_id),
-                configs_by_id.get(new_fallback_llm_config_id),
-                use_default_llm_config=uses_default,
-                org_id=organization.id if organization else None,
-            ):
-                filters["prompt_caching_enabled"] = False
 
         # SQL narrows on stored columns; whether the owned and default surfaces
         # match is decided in Python.
@@ -466,20 +457,10 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
         if not has_primary or new_fallback_llm_config_id == new_llm_config_id:
             new_fallback_llm_config_id = None
 
-        configs_with_models = LLMConfig.objects.select_related("model__llm_provider")
-        agent_definition.llm_config = configs_with_models.filter(id=new_llm_config_id).first()
-        agent_definition.fallback_llm_config = configs_with_models.filter(
+        agent_definition.llm_config = LLMConfig.objects.filter(id=new_llm_config_id).first()
+        agent_definition.fallback_llm_config = LLMConfig.objects.filter(
             id=new_fallback_llm_config_id
         ).first()
-        # The configs resolved here, and the target organization's default, may run other
-        # models than in the source organization.
-        if agent_definition.prompt_caching_enabled and not agent_prompt_caching_available(
-            agent_definition.llm_config,
-            agent_definition.fallback_llm_config,
-            use_default_llm_config=agent_definition.use_default_llm_config,
-            org_id=agent_definition.org_id,
-        ):
-            agent_definition.prompt_caching_enabled = False
         agent_definition.save()
 
     def _assign_default_surfaces(

@@ -243,12 +243,13 @@
             align-items: center;
             justify-content: center;
             pointer-events: all;
-            transform: translate(-30px, -8px);
+            // Offsets keep the 28px button centred where the former 24px one sat.
+            transform: translate(-32px, -10px);
 
             .icon-button {
-                width: 24px;
-                height: 24px;
-                border-radius: 4px;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
+                border-radius: var(--radius-sm);
                 display: flex;
                 align-items: center;
                 justify-content: center;
@@ -528,6 +529,22 @@
     right: calc(var(--node-panel-width) + 2rem);
 }
 
+.issues-panel-slot {
+    position: absolute;
+    top: calc(1.5rem + 38px);
+    right: 1rem;
+    max-height: calc(100% - 2.5rem - 38px);
+    z-index: 11;
+}
+
+.editor-wrapper.panel-open .issues-panel-slot {
+    right: calc(var(--node-panel-width) + 2rem);
+}
+
+.editor-wrapper.panel-expanded .issues-panel-slot {
+    right: 1rem;
+}
+
 .unused-nodes-bar-slot {
     position: absolute;
     bottom: 1rem;
@@ -567,7 +584,7 @@ app-nodes-search {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 6px;
+    gap: var(--space-lg);
 }
 
 .top-left-actions > .top-left-actions__column {
@@ -578,20 +595,15 @@ app-nodes-search {
     pointer-events: auto;
 }
 
-.shortcuts-wrapper {
-    position: relative;
-    display: inline-block;
-}
-
 .domain-button {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 0.5rem;
-    padding: 0.4rem 1rem;
+    padding: 0 0.75rem;
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     border: 1.5px solid var(--color-divider-subtle);
     background: var(--color-surface-card);
     color: var(--color-text-primary);
@@ -600,7 +612,7 @@ app-nodes-search {
         background 0.15s,
         color 0.15s,
         border 0.15s;
-    height: 36px;
+    height: var(--control-height-md);
 
     &:is(:hover, :focus-visible) {
         background: var(--graphite-822);
@@ -649,54 +661,17 @@ app-nodes-search {
     }
 }
 
-.show-inputs-btn {
-    padding: 0.5rem 1.25rem;
-    font-size: 0.75rem;
-    border-radius: 4px;
-    border: 1.5px solid var(--color-divider-subtle);
-    background: var(--color-surface-card);
-    color: var(--color-text-primary);
-    cursor: pointer;
-    transition:
-        background 0.15s,
-        color 0.15s,
-        border 0.15s;
-    height: 36px;
-    white-space: nowrap;
-}
-.show-inputs-btn:is(:hover, :focus-visible) {
-    background: var(--graphite-822);
-    color: var(--white);
-}
-.show-inputs-btn.active {
-    background: var(--graphite-822);
-    border-color: var(--gray-540);
-    color: var(--white);
-    font-weight: 500;
-    box-shadow: 0 0 0 2px var(--graphite-822) inset;
-}
-
-.routing-toggle-block {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.4rem 1rem;
-    background: var(--color-surface-card);
-    border: 1.5px solid var(--color-divider-subtle);
-    border-radius: 4px;
-}
-
 .arrange-btn {
     --arrange-icon-left: var(--fog-alpha-60);
     --arrange-icon-right: var(--fog-200);
 
-    width: 38px;
-    height: 38px;
-    min-width: 38px;
+    width: var(--control-height-md);
+    height: var(--control-height-md);
+    min-width: var(--control-height-md);
     padding: 1px;
     background-color: var(--gray-800);
     border: 1px solid var(--gray-750);
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -731,6 +706,15 @@ app-nodes-search {
     }
 }
 
+.issues-btn {
+    color: var(--success-color);
+    font-size: 1.25rem;
+
+    &.has-issues {
+        color: var(--color-error);
+    }
+}
+
 .extract-subflow-btn {
     color: var(--fog-alpha-70);
     font-size: 1.125rem;
@@ -738,4 +722,14 @@ app-nodes-search {
     &:is(:hover, :focus-visible) {
         color: var(--fog-200);
     }
+}
+
+[data-editor-chrome-lock] {
+    // The Create Flow tour steps `open-node-palette` and `connect-nodes` freeze all six editor-chrome buttons
+    // (Domain, Keyboard shortcuts in `.top-left-actions__column`; Extract to Subflow, Export & Import nodes,
+    // Add files, Flow settings in `.top-right-actions`) so they look inert and ignore clicks. `!important` is
+    // needed because both parent columns set `pointer-events: none` with `> * { pointer-events: auto }`
+    // sibling rules that would otherwise re-enable interaction on these children.
+    pointer-events: none !important;
+    opacity: 0.4;
 }

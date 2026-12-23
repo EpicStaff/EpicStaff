@@ -19,7 +19,10 @@ from tables.models.graph_models import ClassificationDecisionTableNode
 from ai_models.models import LLMConfig, LLMModel, Provider
 from tables.services.secrets import secret_service
 
-from tests.error_envelope import error_codes
+from rbac.models.enums import Permission, ResourceType
+
+from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.error_envelope import error_codes, error_text
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 BLOCK_ID = "spine:pre-computation"
@@ -248,3 +251,240 @@ def test_a_non_string_text_from_the_model_is_reported_as_a_failure(
     body = response.json()
     assert body["explanations"] == []
     assert [failure["id"] for failure in body["failures"]] == [BLOCK_ID]
+
+
+# ── Spend limits ──────────────────────────────────────────────────────────────
+
+COMPUTATION_STEP = "spine:pre-computation"
+CONDITION_STEP = "rule:condition"
+# One block per prompt section, so each is its own batch and its own model call.
+TWO_BATCH_BLOCKS = [
+    {"id": COMPUTATION_STEP, "block": "pre_computation", "code": "score = 1", "input_map": {}},
+    {"id": CONDITION_STEP, "block": "condition", "expression": "score > 0"},
+]
+
+
+@pytest.fixture
+def spend_redis():
+    import fakeredis
+
+    from tables.services.redis_service import RedisService
+
+    redis = fakeredis.FakeRedis(server=fakeredis.FakeServer())
+    with mock.patch.object(RedisService(), "_redis_client", redis):
+        yield redis
+
+
+@pytest.fixture
+def priced_config(acme, openai_model):
+    # 1000 prompt tokens x 5e-6 + 500 completion tokens x 1e-5 = $0.01 per call.
+    secret = secret_service.create(text="sk-cdt-priced", org=acme, name="cdt-priced-key")
+    return LLMConfig.objects.create(
+        custom_name="priced",
+        model=openai_model,
+        org=acme,
+        api_key_secret=secret,
+        input_cost_per_token=5e-6,
+        output_cost_per_token=1e-5,
+    )
+
+
+async def _answering_with_usage(**kwargs):
+    """A model that explains every step it is sent, then reports its usage after the finish chunk."""
+
+    async def stream():
+        content = json.dumps(
+            {"explanations": [{"id": block["id"], "text": "Explained."} for block in TWO_BATCH_BLOCKS]}
+        )
+        yield _chunk(content, None)
+        yield _chunk(None, "stop")
+        yield SimpleNamespace(
+            choices=[], usage=litellm.Usage(prompt_tokens=1000, completion_tokens=500, total_tokens=1500)
+        )
+
+    return stream()
+
+
+@pytest.mark.django_db
+def test_explaining_is_refused_with_429_at_the_spend_limit(acme_client, cdt_node, acme, priced_config, spend_redis):
+    from datetime import UTC, datetime
+
+    spend_redis.hset(f"org:{acme.id}:spend:limits", mapping={"year": "100.00"})
+    spend_redis.set(f"org:{acme.id}:spend:year:{datetime.now(UTC).year}", "150")
+
+    with mock.patch("litellm.acompletion", side_effect=_answering_with_usage) as acompletion:
+        response = acme_client.post(
+            _url(cdt_node.id), {**_body(priced_config.id), "blocks": TWO_BATCH_BLOCKS}, format="json"
+        )
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, response.content
+    assert error_codes(response.json()) == ["spend_limit_reached"]
+    acompletion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_each_batchs_cost_is_added_to_the_organisations_spend_as_flow_assistant(
+    acme_client, cdt_node, acme, priced_config, spend_redis
+):
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from src.shared.spend import counter_usd
+
+    today = datetime.now(UTC).date().isoformat()
+
+    with mock.patch("litellm.acompletion", side_effect=_answering_with_usage):
+        response = acme_client.post(
+            _url(cdt_node.id), {**_body(priced_config.id), "blocks": TWO_BATCH_BLOCKS}, format="json"
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert [item["id"] for item in response.json()["explanations"]] == [COMPUTATION_STEP, CONDITION_STEP]
+    assert counter_usd(spend_redis.get(f"org:{acme.id}:spend:day:{today}")) == Decimal("0.02")
+    by_source = spend_redis.hgetall(f"org:{acme.id}:spend:day:{today}:by_source")
+    assert {source.decode(): counter_usd(spent) for source, spent in by_source.items()} == {
+        "flow_assistant": Decimal("0.02")
+    }
+
+
+@pytest.mark.django_db
+def test_cdt_explain_surfaces_model_not_allowed(acme_client, cdt_node, config_with_key, acme):
+    from ai_models.models import OrganizationModelPolicy
+
+    OrganizationModelPolicy.objects.create(org=acme, enabled_llm_models=[])
+
+    with mock.patch("litellm.acompletion") as completion:
+        response = acme_client.post(_url(cdt_node.id), _body(config_with_key.id), format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert error_codes(response.json()) == ["cdt_explain_llm_config_invalid"]
+    assert error_text(response.json()) == (
+        f"LLM config 'with-key' uses model '{MODEL_NAME}'. Model is not allowed in this "
+        "organization. Choose another model in Settings → AI Models and try again."
+    )
+    completion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_an_environment_reference_in_the_config_is_refused_without_calling_the_provider(
+    acme_client, cdt_node, acme, openai_model
+):
+    # litellm would send the server's environment variable to the endpoint in its place.
+    config = LLMConfig.objects.create(
+        custom_name="environment-reference",
+        model=openai_model,
+        org=acme,
+        connection={"base_url": "os.environ/DATABASE_PASSWORD"},
+    )
+
+    with mock.patch("litellm.acompletion") as completion:
+        response = acme_client.post(_url(cdt_node.id), _body(config.id), format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert error_codes(response.json()) == ["cdt_explain_llm_config_invalid"]
+    assert "DATABASE_PASSWORD" not in error_text(response.json())
+    completion.assert_not_called()
+
+
+# -- RBAC gates --------------------------------------------------------------
+# explain requires BOTH Flows:UPDATE and LLM_CONFIGS:READ. Flows:UPDATE matches the
+# write-level trust the view encodes by design — the action spends the org's LLM budget
+# and its output lands in the node (via the `explanations` PUT that follows). LLM_CONFIGS:READ
+# makes the caller able to see the config whose org key the call will spend. Either gate
+# missing is a 403 with no provider call; the two can be told apart by the message, which
+# the HasOrgPermission gate rewrites per resource ("… update flows.") while
+# assert_org_permission leaves generic.
+
+
+def _rbac_client(custom_role_member, org_client_as, acme, name, flows_perm, llm_configs_perm):
+    permissions = {}
+    if flows_perm:
+        permissions[ResourceType.FLOWS] = flows_perm
+    if llm_configs_perm:
+        permissions[ResourceType.LLM_CONFIGS] = llm_configs_perm
+    user = custom_role_member(acme, permissions, name)
+    return org_client_as(user, acme)
+
+
+@pytest.mark.django_db
+def test_explain_is_forbidden_without_flows_update_and_llm_configs_read(
+    custom_role_member, org_client_as, acme, cdt_node, config_without_key
+):
+    client = _rbac_client(
+        custom_role_member, org_client_as, acme, "flows-read-only",
+        flows_perm=Permission.READ, llm_configs_perm=None,
+    )
+    with mock.patch("litellm.acompletion", side_effect=_answering()) as acompletion:
+        response = client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    assert "update flows" in error_text(response.json())
+    acompletion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_explain_is_forbidden_with_flows_read_and_llm_configs_read_but_no_flows_update(
+    custom_role_member, org_client_as, acme, cdt_node, config_without_key
+):
+    client = _rbac_client(
+        custom_role_member, org_client_as, acme, "flows-read-llm-read",
+        flows_perm=Permission.READ, llm_configs_perm=Permission.READ,
+    )
+    with mock.patch("litellm.acompletion", side_effect=_answering()) as acompletion:
+        response = client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    # Flows gate is the one that refused — not LLM_CONFIGS — so the message names flows.
+    assert "update flows" in error_text(response.json())
+    acompletion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_explain_is_forbidden_with_flows_update_but_no_llm_configs_read(
+    custom_role_member, org_client_as, acme, cdt_node, config_without_key
+):
+    client = _rbac_client(
+        custom_role_member, org_client_as, acme, "flows-update-no-llm",
+        flows_perm=Permission.READ | Permission.UPDATE, llm_configs_perm=None,
+    )
+    with mock.patch("litellm.acompletion", side_effect=_answering()) as acompletion:
+        response = client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+    # Flows gate passed; assert_org_permission on LLM_CONFIGS refused with the generic message.
+    assert error_text(response.json()) == "You do not have permission to perform this action."
+    acompletion.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_explain_succeeds_with_flows_update_and_llm_configs_read(
+    custom_role_member, org_client_as, acme, cdt_node, config_without_key
+):
+    client = _rbac_client(
+        custom_role_member, org_client_as, acme, "flows-update-llm-read",
+        flows_perm=Permission.READ | Permission.UPDATE, llm_configs_perm=Permission.READ,
+    )
+    with mock.patch("litellm.acompletion", side_effect=_answering()):
+        response = client.post(_url(cdt_node.id), _body(config_without_key.id), format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    assert "explanations" in body and "failures" in body
+    assert [item["id"] for item in body["explanations"]] == [BLOCK_ID]
+
+
+@pytest.mark.django_db
+def test_explain_cross_org_llm_config_still_returns_404_with_both_permissions(
+    custom_role_member, org_client_as, acme, beta, cdt_node, openai_model
+):
+    beta_config = LLMConfig.objects.create(custom_name="beta-cfg", model=openai_model, org=beta)
+    client = _rbac_client(
+        custom_role_member, org_client_as, acme, "cross-org-both-perms",
+        flows_perm=Permission.READ | Permission.UPDATE, llm_configs_perm=Permission.READ,
+    )
+    with mock.patch("litellm.acompletion", side_effect=_answering()) as acompletion:
+        response = client.post(_url(cdt_node.id), _body(beta_config.id), format="json")
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    assert response.json()["errors"][0]["code"] == "cdt_explain_llm_config_not_found"
+    acompletion.assert_not_called()

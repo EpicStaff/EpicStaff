@@ -1,12 +1,12 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { formatDate } from '@angular/common';
 import { Component, computed, DestroyRef, inject, LOCALE_ID, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
-import { filter, finalize } from 'rxjs';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
+import { formatInZone } from '@shared/utils';
+import { finalize } from 'rxjs';
 
+import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { PluginBackup, PluginRestore } from '../../models/plugin-admin.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import { pluginBackupTitle } from '../../utils/plugin-display.util';
@@ -23,9 +23,6 @@ export interface PluginRestoreDialogData {
     verificationPhrase: string;
 }
 
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const PLUGIN_RESTORE_DIALOG_TITLE_ID = 'plugin-restore-dialog-title';
-
 /**
  * Restores a backup of a plugin's database during an upgrade that failed: says what it replaces and that a backup of
  * the current database comes first, and asks for the phrase the server sent. Restore is enabled only when the phrase is
@@ -35,7 +32,7 @@ export const PLUGIN_RESTORE_DIALOG_TITLE_ID = 'plugin-restore-dialog-title';
  */
 @Component({
     selector: 'app-plugin-restore-dialog',
-    imports: [MatTooltip, AppSvgIconComponent, ButtonComponent, ReactiveFormsModule],
+    imports: [ButtonComponent, ReactiveFormsModule, DialogShellComponent],
     templateUrl: './plugin-restore-dialog.component.html',
     styleUrl: './plugin-restore-dialog.component.scss',
 })
@@ -47,8 +44,7 @@ export class PluginRestoreDialogComponent {
     );
 
     protected readonly data = inject<PluginRestoreDialogData>(DIALOG_DATA);
-    protected readonly titleId = PLUGIN_RESTORE_DIALOG_TITLE_ID;
-    protected readonly backupTitle = pluginBackupTitle(this.data.backup);
+    protected readonly title = `Restore the backup "${pluginBackupTitle(this.data.backup)}"`;
     protected readonly phraseControl = new FormControl('', { nonNullable: true });
     protected readonly question: string;
 
@@ -58,16 +54,15 @@ export class PluginRestoreDialogComponent {
     private readonly typedPhrase = toSignal(this.phraseControl.valueChanges, { initialValue: '' });
 
     constructor() {
-        const takenAt = formatDate(this.data.backup.created_at, 'medium', inject(LOCALE_ID));
+        const takenAt = formatInZone(
+            this.data.backup.created_at,
+            'medium',
+            inject(LOCALE_ID),
+            inject(UserPreferencesService).displayZone()
+        );
         this.question =
             `Replace ${this.data.databaseName} with this backup from ${takenAt}? Changes since then are lost. ` +
             'A backup of the current database is taken first, so you can undo this.';
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape'),
-                takeUntilDestroyed()
-            )
-            .subscribe(() => this.close());
     }
 
     protected close(): void {

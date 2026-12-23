@@ -3,7 +3,7 @@
     flex-direction: column;
     height: 100%;
     width: 100%;
-    padding: 2rem 0 0 2.5rem;
+    padding: 2rem 0 0 var(--space-4xl);
 
     &__title {
         display: flex;
@@ -129,7 +129,7 @@
     border: none;
     background: none;
     color: inherit;
-    border-radius: 50%;
+    border-radius: var(--radius-sm);
     cursor: pointer;
     &:is(:hover, :focus-visible) {
         transition: 0.3s;

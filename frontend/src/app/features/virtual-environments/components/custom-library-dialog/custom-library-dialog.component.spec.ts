@@ -2,11 +2,11 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { CustomLibrary, Wheel, WheelStatus } from '../../models/custom-library.model';
 import { CustomLibraryDialogComponent, CustomLibraryDialogData } from './custom-library-dialog.component';
 
@@ -28,6 +28,7 @@ function library(): CustomLibrary {
         error: null,
         created_at: '2026-01-02T03:04:05Z',
         updated_at: '2026-01-02T03:04:05Z',
+        is_favorite: false,
     };
 }
 
@@ -51,7 +52,7 @@ describe('CustomLibraryDialogComponent', () => {
     let fixture: ComponentFixture<CustomLibraryDialogComponent>;
     let host: HTMLElement;
     let http: HttpTestingController;
-    let close: ReturnType<typeof vi.fn>;
+    let dialogRef: FakeDialogRef;
     let toastError: ReturnType<typeof vi.fn>;
 
     function open(data: CustomLibraryDialogData | null): void {
@@ -61,7 +62,10 @@ describe('CustomLibraryDialogComponent', () => {
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } },
-                { provide: DialogRef, useValue: { close, keydownEvents: new Subject<KeyboardEvent>() } },
+                {
+                    provide: DialogRef,
+                    useValue: dialogRef,
+                },
                 { provide: DIALOG_DATA, useValue: data },
                 { provide: ToastService, useValue: { success: vi.fn(), error: toastError } },
                 { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
@@ -82,9 +86,13 @@ describe('CustomLibraryDialogComponent', () => {
     }
 
     function footerButton(caption: string): HTMLButtonElement {
-        return Array.from(host.querySelectorAll<HTMLButtonElement>('.custom-library-dialog__footer button')).find(
-            (button) => button.textContent!.includes(caption)
+        return Array.from(host.querySelectorAll<HTMLButtonElement>('footer button')).find((button) =>
+            button.textContent!.includes(caption)
         )!;
+    }
+
+    function closeButton(): HTMLButtonElement {
+        return host.querySelector<HTMLButtonElement>('[data-test="dialog-shell-close-button"] button')!;
     }
 
     function submit(caption = 'Create library'): void {
@@ -119,7 +127,7 @@ describe('CustomLibraryDialogComponent', () => {
     beforeEach(() => {
         vi.useFakeTimers();
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        close = vi.fn();
+        dialogRef = createFakeDialogRef();
         toastError = vi.fn();
     });
 
@@ -144,7 +152,7 @@ describe('CustomLibraryDialogComponent', () => {
 
         upload[0].flush(wheel(2, 'declared', null));
         fixture.detectChanges();
-        expect(close).toHaveBeenCalledWith(library());
+        expect(dialogRef.close).toHaveBeenCalledWith(library());
     });
 
     it.each([
@@ -160,7 +168,7 @@ describe('CustomLibraryDialogComponent', () => {
         fixture.detectChanges();
 
         expect(uploadRequests()).toHaveLength(0);
-        expect(close).not.toHaveBeenCalled();
+        expect(dialogRef.close).not.toHaveBeenCalled();
         answerWheels([wheel(1, 'completed', '1.0')]);
         expect(rowFilenames()).toEqual(['acme_utils-1.0-py3-none-any.whl', filename]);
     });
@@ -182,18 +190,35 @@ describe('CustomLibraryDialogComponent', () => {
         uploadRequests()[0].flush(wheel(2, 'completed', '2.0'));
         fixture.detectChanges();
 
-        expect(close).toHaveBeenCalledWith('changed');
+        expect(dialogRef.close).toHaveBeenCalledWith('changed');
     });
 
-    it('deletes nothing when the dialog is cancelled after a version was removed', () => {
+    it.each([
+        ['Cancel', (): HTMLButtonElement => footerButton('Cancel')],
+        ['the close button', (): HTMLButtonElement => closeButton()],
+    ])('deletes nothing and reports no change when %s is pressed after a version was removed', (_how, button) => {
         open({ library: library() });
         answerWheels([wheel(1, 'completed', '1.0')]);
 
         removeRow(0);
-        footerButton('Cancel').click();
+        button().click();
         fixture.detectChanges();
 
         expect(http.match(() => true)).toHaveLength(0);
-        expect(close).toHaveBeenCalledWith(null);
+        expect(dialogRef.close).toHaveBeenCalledExactlyOnceWith(null);
+    });
+
+    it('tells the list behind about a library it created when the close button is pressed after a refused file', () => {
+        open(null);
+        choose(chosenFile('acme_utils-1.0-py3-none-any.whl'), chosenFile('setup.exe'));
+        submit();
+        http.expectOne({ method: 'POST', url: LIBRARIES_URL }).flush(library());
+        fixture.detectChanges();
+        answerWheels([wheel(1, 'completed', '1.0')]);
+        expect(dialogRef.close).not.toHaveBeenCalled();
+
+        closeButton().click();
+
+        expect(dialogRef.close).toHaveBeenCalledExactlyOnceWith('changed');
     });
 });

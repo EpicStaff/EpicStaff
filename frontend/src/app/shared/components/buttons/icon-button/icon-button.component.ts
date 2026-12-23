@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, EventEmitter, Input, input, Output } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    ElementRef,
+    EventEmitter,
+    Input,
+    input,
+    Output,
+    viewChild,
+} from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 
 import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
@@ -8,10 +18,9 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
     imports: [AppSvgIconComponent, MatTooltip],
     template: `
         <button
+            #button
             type="button"
             class="icon-button"
-            [style.width]="size"
-            [style.height]="size"
             (click)="onButtonClick()"
             [disabled]="disabled"
             [attr.aria-label]="ariaLabel() || tooltip() || null"
@@ -19,7 +28,7 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
         >
             <app-svg-icon
                 [icon]="icon"
-                [size]="iconSize"
+                size="16px"
             />
         </button>
     `,
@@ -30,10 +39,12 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
                 border: none;
                 background: transparent;
                 cursor: pointer;
-                border-radius: 4px;
+                border-radius: var(--radius-sm);
                 transition: background-color 0.2s ease;
                 padding: 0;
 
@@ -60,19 +71,18 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
 })
 export class IconButtonComponent {
     @Input() icon: string = '';
-    @Input() size: string = '1.5rem';
     readonly ariaLabel = input('');
     /** Shown on hover and keyboard focus; falls back to `ariaLabel`, so each one alone names the button. */
     readonly tooltip = input('');
     @Input() disabled: boolean = false;
     @Output() onClick = new EventEmitter<void>();
 
+    private readonly button = viewChild.required<ElementRef<HTMLButtonElement>>('button');
+
     protected readonly tooltipText = computed(() => this.tooltip() || this.ariaLabel());
 
-    get iconSize(): string {
-        const sizeValue = parseFloat(this.size);
-        const unit = this.size.replace(/[\d.]/g, '');
-        return `${sizeValue * 0.6}${unit}`;
+    focus(): void {
+        this.button().nativeElement.focus();
     }
 
     onButtonClick(): void {

@@ -1,6 +1,6 @@
 """Runs the recycle-bin purge when manager asks for it through a Redis stream.
 
-Manager owns the daily clock and adds one entry per run. All django_app containers read
+Manager owns the daily clock and adds one entry per run. Every consumer reads
 the stream through one consumer group, so a request reaches exactly one of them.
 
 Requests that piled up while the consumer was away are served by a single purge: the

@@ -1,136 +1,177 @@
-.dialog {
-    height: 100%;
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    background-color: var(--color-nodes-sidepanel-bg);
-    border-radius: 12px;
-    border: 1px solid var(--color-divider-subtle);
+// One grid so labels and fields line up across rows; the edge tracks are the rows' 40px side padding.
+.subheader {
+    display: grid;
+    grid-template-columns:
+        [row-start] var(--space-4xl) [label-start] minmax(134px, max-content) [label-end] 32px [field-start] 1fr
+        [field-end] var(--space-4xl) [row-end];
 
-    .header {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        align-items: center;
-        padding: 20px 40px;
-        border-bottom: 1px solid var(--color-divider-subtle);
-
-        .title {
-            font-size: 1.25rem;
-        }
-
-        .actions {
-            display: flex;
-            flex-wrap: wrap;
-            column-gap: 1rem;
-        }
+    .control {
+        display: contents;
     }
 
-    .subheader {
+    .label {
+        grid-column: label;
+        white-space: nowrap;
+        color: var(--color-ks-transparent-text-60);
+    }
+
+    .required {
+        color: var(--accent-color);
+    }
+
+    .organization-name {
+        grid-column: row;
         display: grid;
-        // a 134px label column, wider only while a longer label still sits in it
-        grid-template-columns: minmax(134px, max-content) 1fr;
+        grid-template-columns: subgrid;
         align-items: center;
-        column-gap: 24px;
-        padding: 20px 40px;
+        padding: 20px 0;
         border-bottom: 1px solid var(--color-divider-subtle);
-
-        .control {
-            display: contents;
-        }
-
-        .label {
-            grid-column: 1;
-            justify-self: end;
-            text-align: right;
-            white-space: nowrap;
-        }
 
         app-custom-input,
         app-validation-errors {
-            grid-column: 2;
+            grid-column: field;
         }
 
         app-validation-errors:empty {
             display: none;
         }
+    }
 
-        .required {
-            color: var(--accent-color);
+    .organization-name__label {
+        color: var(--color-text-primary);
+    }
+
+    .additional-settings__section {
+        border-bottom: 1px solid var(--color-divider-subtle);
+    }
+
+    .additional-settings__toggle {
+        grid-column: row;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 20px var(--space-4xl);
+        background: none;
+        border: none;
+        color: var(--color-text-primary);
+        font-family: inherit;
+        text-align: left;
+        cursor: pointer;
+        user-select: none;
+        transition: background-color 0.15s ease;
+
+        &:hover {
+            background: var(--transparent-white-8);
         }
 
-        // the same top margin on both cells keeps the label centred on the controls, not on the row with the gap
-        .retention,
-        .retention__label {
-            margin-top: 16px;
+        &:focus-visible {
+            outline-offset: -2px;
         }
+    }
 
-        .retention {
-            grid-column: 2;
-            display: flex;
-            gap: 8px;
-        }
+    .additional-settings__section,
+    .additional-settings,
+    .additional-settings__body {
+        grid-column: row;
+        grid-template-columns: subgrid;
+    }
 
-        .retention__hint {
-            grid-column: 2;
-            margin-top: 8px;
-        }
+    .additional-settings__section,
+    .additional-settings__body {
+        display: grid;
+    }
 
-        // top-aligned with the column labels, so the audit hint below its select leaves the row label in place
-        .data-retention__label,
-        .data-retention,
-        .data-retention-status {
-            margin-top: 20px;
-        }
+    // No vertical padding: it would hold the collapsed row open (styles/_collapsible.scss).
+    .additional-settings__body {
+        align-items: center;
+    }
 
-        .data-retention__label {
-            align-self: start;
-        }
+    .additional-settings.expanded > .additional-settings__body {
+        padding-bottom: 20px;
+    }
 
-        .data-retention,
-        .data-retention-status {
-            grid-column: 2;
-        }
+    .control + .control > :not(.retention__hint) {
+        margin-top: 16px;
+    }
 
-        .data-retention {
-            display: flex;
-            align-items: flex-start;
-            gap: 24px;
-        }
+    .retention {
+        grid-column: field;
+        display: flex;
+        gap: 8px;
+    }
 
-        .data-retention-status {
-            display: block;
-        }
+    .retention__hint {
+        grid-column: field;
+        margin-top: 8px;
+    }
 
-        .data-retention__column {
-            flex: 1 0 0;
-            min-width: 0;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
+    .data-retention__label {
+        align-self: start;
+    }
 
-        .data-retention__column-label,
-        .data-retention__hint,
-        .retention__hint {
-            color: var(--color-ks-transparent-text-60);
-        }
+    .data-retention,
+    .data-retention__timezone,
+    .data-retention-status {
+        grid-column: field;
+    }
 
-        // fixed with flex, not width alone: app-select grows to fill a flex row, and the stepper's native
-        // input keeps its default ~20-character width unless min-width lets the item shrink below it
-        .retention__unit,
-        .retention__amount {
-            flex: 0 0 160px;
-            min-width: 0;
-        }
+    .data-retention__timezone {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
 
-        .retention__unit {
-            flex-basis: 240px;
-        }
+    .data-retention + .data-retention__timezone {
+        margin-top: 16px;
+    }
 
-        .dashboard-schedule__unit {
-            align-self: center;
-            color: var(--color-ks-transparent-text-60);
-        }
+    .data-retention {
+        display: flex;
+        align-items: flex-start;
+        gap: 32px;
+    }
+
+    .data-retention-status {
+        display: block;
+    }
+
+    .data-retention__column {
+        flex: 1 0 0;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .data-retention__column-label,
+    .data-retention__hint,
+    .retention__hint {
+        color: var(--color-ks-transparent-text-60);
+    }
+
+    .allowed-models__label {
+        align-self: start;
+        padding-top: 19px;
+    }
+
+    .allowed-models {
+        grid-column: field;
+    }
+
+    // flex, not width: app-select grows in a flex row; min-width lets the stepper's input shrink
+    .retention__unit,
+    .retention__amount {
+        flex: 0 0 160px;
+        min-width: 0;
+    }
+
+    .retention__unit {
+        flex-basis: 240px;
+    }
+
+    .dashboard-schedule__unit {
+        align-self: center;
+        color: var(--color-ks-transparent-text-60);
     }
 }

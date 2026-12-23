@@ -50,7 +50,7 @@ both services):
   `payload: dict`.
 - **`AgentSpec`** — `id`, `name`, `instructions`, `llm`, `fallback_llm`, `max_iter`,
   `max_rpm`, `max_execution_time`, `max_retry_limit`, `default_temperature`,
-  `prompt_caching_enabled`, `max_tool_calls`, `tool_timeout`, `max_consecutive_failures`, and ref
+  `max_tool_calls`, `tool_timeout`, `max_consecutive_failures`, and ref
   lists `tool_refs` / `collection_refs` / `s3_refs` into the pools. A node runs
   **one** agent.
 - **`AgentTaskSpec`** (LIST_OF_TASKS payload entry) — `name`, `instructions`,
@@ -191,10 +191,24 @@ the `submit_final_answer` system tool with schema-valid args, validating via
 `jsonschema` and retrying up to `AGENT_SCHEMA_MAX_RETRIES` (default 2) → at most
 `retries + 1` LLM calls, each with an internal `max_iter=1`. Non-object schemas
 are auto-wrapped under a `result` key and unwrapped on return
-(`app/output/schema.py`). On success `final_text = json.dumps(parsed)`,
-`stop_reason="schema_satisfied"`; after retries fail →
+(`app/output/schema.py`). On success `final_text = json.dumps(parsed)` and
+`structured_output = parsed`; `stop_reason="schema_satisfied"` only when the
+plain loop ended on its own (or no plain loop ran) — a loop cut off by a limit
+(`max_iter_reached`, `max_tool_calls_reached`, `max_consecutive_failures`) keeps
+that stop reason. After retries fail →
 `SchemaValidationError` → `on_error`. This retry budget is **independent** of
 `max_iter`.
+
+Each validation runs in a child process (`app/output/validation_worker.py`
+starts `app/output/validation_child.py`), so a slow schema `pattern` cannot
+block the event loop shared by every run. The child is killed after
+`AGENT_SCHEMA_VALIDATION_TIMEOUT`; a timeout fails the run with
+`InvalidOutputSchemaError` and no LLM retry. `$ref` resolves only inside the
+schema (`#/...`); any other reference also fails the run with
+`InvalidOutputSchemaError`, as does reaching the stack limit: a `$ref` that
+loops and output nested too deeply both end there, and are not told apart.
+Crew shows that error as `output_schema_unusable` with its message, which
+describes only the schema.
 
 ## Emitters
 
@@ -245,6 +259,7 @@ boot.
 | `AGENT_MCP_DESCRIBE_CACHE_TTL` | `5m` | how long an MCP tool's description and schema are reused before the server is asked again; failures are not cached |
 | `AGENT_DEFAULT_MAX_ITER` | `25` | fallback tool-turn cap |
 | `AGENT_SCHEMA_MAX_RETRIES` | `2` | structured-output correction retries |
+| `AGENT_SCHEMA_VALIDATION_TIMEOUT` | `5s` | max time one output_schema validation runs in its child process before it is killed and the run fails |
 | `AGENT_DEFAULT_MAX_RETRIES` | `5` | LLM retry policy |
 | `AGENT_CONTEXT_WARNING_RATIO` | `0.8` | emit context-window warning at this fraction |
 | `AGENT_DROP_UNSUPPORTED_LLM_PARAMS` | `true` | strip params a provider rejects |

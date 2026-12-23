@@ -20,14 +20,16 @@ a definition only reads their validated data.
 
 import io
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
 from agents.models import AgentDefinition
 from django.db.models import Model, Q, QuerySet
+from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
 from rbac.models.enums import Permission, ResourceType
 from tables.import_export.archive import ExportArchiveWriter
+from tables.import_export.constants import TOOL_ENTITY_TYPES, TOOLS_MAIN_ENTITY
 from tables.import_export.enums import EntityType
 from tables.import_export.export_exclusions import ExcludedEntity
 from tables.import_export.export_format_strategies import (
@@ -52,8 +54,6 @@ from tables.models import (
     AuditFilterPreset,
     ClassificationDecisionTableNode,
     Graph,
-    McpTool,
-    PythonCodeTool,
     Session,
     SourceCollection,
     TransferJob,
@@ -61,6 +61,7 @@ from tables.models import (
 from tables.models.audit_filter_preset_models import AUDIT_PRESET_DOMAIN_RESOURCE_TYPES
 from tables.models.user import User
 from tables.utils.helpers import generate_file_name
+from tools.models import McpTool, PythonCodeTool
 
 SESSIONS_JSON_MEMBER = "sessions.json"
 SESSIONS_CSV_MEMBER = "sessions.csv"
@@ -95,8 +96,9 @@ class ExportArtifact:
 class ExportJobDefinition(ABC):
     """How one main entity is exported as a job.
 
-    A job's request always holds `ids`: the items `selected_items` must find, all
-    of them, both when the job is started and again when it runs.
+    A job's request names the items `selected_items` must find, all of them, both when
+    the job is started and again when it runs. They are its `ids`, unless the definition
+    overrides `selected_items`, `build_request` and `item_count`.
     """
 
     main_entity: TransferJob.MainEntity
@@ -126,9 +128,13 @@ class ExportJobDefinition(ABC):
     def selected_items(self, *, user: User, org_id: int, request: dict) -> QuerySet:
         """The items of the job's `request` that `user` may export from `org_id`.
 
-        The job is started, and run, only when this finds every id of `request`.
+        The job is started, and run, only when this finds `item_count` items.
         """
         return self.scoped_queryset(user=user, org_id=org_id).filter(pk__in=request["ids"])
+
+    def item_count(self, request: dict) -> int:
+        """How many distinct items the job's `request` names."""
+        return len(set(request["ids"]))
 
     def build_request(self, validated_data: dict) -> dict:
         """The job's stored request, from the validated body of its `export-jobs` action."""
@@ -140,7 +146,7 @@ class ExportJobDefinition(ABC):
         Args:
             selected: The requested items, already checked to all be found.
         """
-        count = len(request["ids"])
+        count = self.item_count(request)
         if count == 1:
             return self.item_name(selected.get())
         return f"{count} {self.plural_label}"
@@ -163,7 +169,7 @@ class ExportJobDefinition(ABC):
         """
 
     def base_name(self, selected: QuerySet, request: dict) -> str:
-        count = len(request["ids"])
+        count = self.item_count(request)
         return self.item_name(selected.get()) if count == 1 else f"bulk_{count}"
 
 
@@ -211,7 +217,10 @@ class EnvelopeExportDefinition(ExportJobDefinition):
 
     def item_name(self, instance) -> str:
         strategy = entity_registry.get_strategy(self.entity_type)
-        return str(strategy.get_preview_data(instance)["name"])
+        name = strategy.get_preview_data(instance)["name"]
+        # A custom library no build has named yet has no name; the job list then
+        # names the job by what it exports.
+        return "" if name is None else str(name)
 
     def write_archive(
         self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
@@ -327,8 +336,9 @@ class SessionExportDefinition(ExportJobDefinition):
 class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
     """One classification decision table node, as partial-export JSON or a readable CSV.
 
-    The JSON is `export.json` holding what a partial export of the node holds, so
-    the archive imports into a flow through `partial-import`.
+    The JSON is `export.json` holding what a partial export of the node holds, next
+    to the wheels of the custom libraries its venvs install, so the archive imports
+    into a flow through `partial-import`.
     """
 
     main_entity = TransferJob.MainEntity.CLASSIFICATION_DECISION_TABLE_NODE
@@ -371,13 +381,16 @@ class ClassificationDecisionTableExportDefinition(ExportJobDefinition):
         )
         if result.has_errors:
             raise TransferJobError("not_found", _partial_export_errors(result.errors))
-        with ExportArchiveWriter() as writer:
-            writer.write_envelope(result.data)
-        return ExportArtifact(path=writer.path, base_name=node.node_name, excluded=result.excluded)
+        return ExportArtifact(
+            path=ArchiveExportFormatStrategy().render_to_file(result),
+            base_name=node.node_name,
+            excluded=result.excluded,
+        )
 
 
 class FlowNodesExportDefinition(ExportJobDefinition):
-    """Nodes picked in the flow editor with their dependencies, as `export.json`.
+    """Nodes picked in the flow editor with their dependencies, as `export.json` next
+    to the wheels of the custom libraries their venvs install.
 
     The archive imports into a flow through `partial-import`. The job's `ids` hold
     the one flow the nodes belong to; the node and edge ids are checked when it runs.
@@ -429,13 +442,74 @@ class FlowNodesExportDefinition(ExportJobDefinition):
         )
         if result.has_errors:
             raise TransferJobError("not_found", _partial_export_errors(result.errors))
-        with ExportArchiveWriter() as writer:
-            writer.write_envelope(result.data)
         return ExportArtifact(
-            path=writer.path,
+            path=ArchiveExportFormatStrategy().render_to_file(result),
             base_name=self.base_name(selected, job.request),
             excluded=result.excluded,
         )
+
+
+class ToolsExportDefinition(ExportJobDefinition):
+    """Tools of several types in one `export.json`, which imports through `tools/import/`.
+
+    The job's request holds the ids of each type under its `TOOL_ENTITY_TYPES` key, and
+    who may export which is what the definition of that type says.
+    """
+
+    main_entity = TransferJob.MainEntity.TOOLS
+    file_prefix = "tools"
+    resource_type = ResourceType.TOOLS
+    plural_label = "tools"
+
+    def scoped_queryset(self, *, user: User, org_id: int) -> QuerySet:
+        return _union_of_names(
+            export_definition(entity_type).scoped_queryset(user=user, org_id=org_id)
+            for entity_type in TOOL_ENTITY_TYPES.values()
+        )
+
+    def selected_items(self, *, user: User, org_id: int, request: dict) -> QuerySet:
+        return _union_of_names(
+            export_definition(entity_type).selected_items(
+                user=user, org_id=org_id, request={"ids": request.get(key, [])}
+            )
+            for key, entity_type in TOOL_ENTITY_TYPES.items()
+        )
+
+    def item_count(self, request: dict) -> int:
+        return sum(len(set(request.get(key, []))) for key in TOOL_ENTITY_TYPES)
+
+    def build_request(self, validated_data: dict) -> dict:
+        return {
+            key: list(validated_data[key]) for key in TOOL_ENTITY_TYPES if validated_data.get(key)
+        }
+
+    def item_name(self, instance) -> str:
+        return instance["name"]
+
+    def write_archive(
+        self, job: TransferJob, selected: QuerySet, *, user: User, org_id: int
+    ) -> ExportArtifact:
+        result = ExportService(entity_registry).export_selection(
+            {
+                entity_type: job.request[key]
+                for key, entity_type in TOOL_ENTITY_TYPES.items()
+                if key in job.request
+            },
+            main_entity=TOOLS_MAIN_ENTITY,
+            org_id=org_id,
+            policy=ExportAccessPolicy.for_user(user, org_id),
+        )
+        return ExportArtifact(
+            path=ArchiveExportFormatStrategy().render_to_file(result),
+            base_name=self.base_name(selected, job.request),
+            excluded=result.excluded,
+        )
+
+
+def _union_of_names(querysets: Iterable[QuerySet]) -> QuerySet:
+    # UNION ALL: two tools may share a name, and each must be counted.
+    first, *others = (queryset.order_by().values("name") for queryset in querysets)
+    return first.union(*others, all=True)
 
 
 def _partial_export_errors(errors: list[dict]) -> str:
@@ -500,10 +574,26 @@ EXPORT_JOB_DEFINITIONS: dict[str, ExportJobDefinition] = {
             lane=TransferLane.HEAVY,
             carries_knowledge_flag=True,
         ),
+        # A venv's archive carries the custom libraries it installs.
+        EnvelopeExportDefinition(
+            entity_type=EntityType.VENV,
+            model=SandboxVenvBinding,
+            file_prefix="venv",
+            plural_label="venvs",
+            scope=_in_org,
+        ),
+        EnvelopeExportDefinition(
+            entity_type=EntityType.CUSTOM_LIBRARY,
+            model=SandboxCustomLibraryBinding,
+            file_prefix="custom_library",
+            plural_label="custom libraries",
+            scope=_in_org,
+        ),
         AuditFilterPresetExportDefinition(),
         SessionExportDefinition(),
         ClassificationDecisionTableExportDefinition(),
         FlowNodesExportDefinition(),
+        ToolsExportDefinition(),
     )
 }
 

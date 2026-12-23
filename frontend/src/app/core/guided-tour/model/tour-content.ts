@@ -25,6 +25,7 @@ export interface TourContent {
     readonly titleEmoji?: string;
     readonly body: readonly TourParagraph[];
     readonly media?: TourMedia;
+    readonly width?: number;
 }
 
 /** The side of the target the popover prefers; it flips to another side when there is no room. */

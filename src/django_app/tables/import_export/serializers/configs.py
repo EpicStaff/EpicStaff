@@ -1,6 +1,7 @@
 import math
 
 from ai_models.models import (
+    DecisionConfig,
     EmbeddingConfig,
     EmbeddingModel,
     LLMConfig,
@@ -10,27 +11,16 @@ from ai_models.models.llm_models import (
     LLM_CONFIG_TIMEOUT_MAX_SECONDS,
     LLM_CONFIG_TIMEOUT_MIN_SECONDS,
 )
+from ai_models.serializers.model_serializers.decision_config_serializers import (
+    decision_config_value_errors,
+)
 from rest_framework import serializers
 
-from tables.models import (
-    RealtimeConfig,
-    RealtimeModel,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
-    SystemOneConfig,
-)
-from tables.models.realtime_models import (
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
-    OpenAIRealtimeConfig,
-)
-from tables.serializers.base_serializer import OpenAIRealtimeModelNameValidationMixin
-from tables.serializers.model_serializers.llm_serializers import (
-    SYSTEM_ONE_FORBIDDEN_FIELDS,
-    system_one_model_error,
-)
 from tables.validators.extra_headers_validator import validate_extra_headers
-from tables.validators.token_price_validator import validate_token_prices_set_together
+from tables.validators.token_price_validator import (
+    validate_cache_prices_need_base_prices,
+    validate_token_prices_set_together,
+)
 
 
 class BaseConfigImportSerializer(serializers.ModelSerializer):
@@ -80,9 +70,8 @@ class LLMConfigImportSerializer(BaseConfigImportSerializer):
 
     class Meta(BaseConfigImportSerializer.Meta):
         model = LLMConfig
-        # Keep created_at out of the export: BaseConfigStrategy.find_existing filters on
-        # every exported key, and an equivalent config created by an earlier import has
-        # its own creation time, so re-imports would stop matching it and duplicate it.
+        # Keep created_at out of the export: it is the source system's creation time,
+        # which the config an import creates never has.
         exclude = [*BaseConfigImportSerializer.Meta.exclude, "created_at"]
         extra_kwargs = {"extra_headers": {"validators": [validate_extra_headers]}}
 
@@ -90,6 +79,12 @@ class LLMConfigImportSerializer(BaseConfigImportSerializer):
         attrs = super().validate(attrs)
         validate_token_prices_set_together(
             attrs.get("input_cost_per_token"), attrs.get("output_cost_per_token")
+        )
+        validate_cache_prices_need_base_prices(
+            attrs.get("input_cost_per_token"),
+            attrs.get("output_cost_per_token"),
+            attrs.get("cache_read_cost_per_token"),
+            attrs.get("cache_write_cost_per_token"),
         )
         return attrs
 
@@ -104,92 +99,29 @@ class EmbeddingConfigImportSerializer(BaseConfigImportSerializer):
 
     class Meta(BaseConfigImportSerializer.Meta):
         model = EmbeddingConfig
-        # Keep created_at out of the export: BaseConfigStrategy.find_existing filters on
-        # every exported key, and an equivalent config created by an earlier import has
-        # its own creation time, so re-imports would stop matching it and duplicate it.
+        # Keep created_at out of the export: it is the source system's creation time,
+        # which the config an import creates never has.
         exclude = [*BaseConfigImportSerializer.Meta.exclude, "created_at"]
         extra_kwargs = {"extra_headers": {"validators": [validate_extra_headers]}}
 
 
-class RealtimeConfigImportSerializer(BaseConfigImportSerializer):
-    model_class = RealtimeModel
-    provider_field = "provider"
-    model_fk_field = "realtime_model"
-    config_model = RealtimeConfig
+class DecisionConfigImportSerializer(serializers.ModelSerializer):
+    """Secrets never travel through import/export. An imported config lands with no key;
+    the destination org's admin must assign one after import."""
 
-    realtime_model = serializers.PrimaryKeyRelatedField(read_only=True)
-
-    class Meta(BaseConfigImportSerializer.Meta):
-        model = RealtimeConfig
-
-
-class RealtimeTranscriptionConfigImportSerializer(BaseConfigImportSerializer):
-    model_class = RealtimeTranscriptionModel
-    provider_field = "provider"
-    model_fk_field = "realtime_transcription_model"
-    config_model = RealtimeTranscriptionConfig
-
-    realtime_transcription_model = serializers.PrimaryKeyRelatedField(read_only=True)
-
-    class Meta(BaseConfigImportSerializer.Meta):
-        model = RealtimeTranscriptionConfig
-
-
-# The provider realtime config serializers below keep created_at out of the export, as
-# LLMConfig does: the import never writes it (it is auto_now_add), so exporting it would
-# only carry the source config's creation time into the file.
-class OpenAIRealtimeConfigImportSerializer(
-    OpenAIRealtimeModelNameValidationMixin, serializers.ModelSerializer
-):
-    """Secrets never travel through import/export -- same convention as
-    BaseConfigImportSerializer's `exclude = [..., "api_key_secret"]` for
-    LLMConfig/EmbeddingConfig. The imported config lands with no key; the
-    destination org's admin must assign one after import."""
+    model_name = serializers.CharField(max_length=255, required=False, allow_null=True)
 
     class Meta:
-        model = OpenAIRealtimeConfig
-        exclude = [
-            "created_by",
-            "created_at",
-            "api_key_secret",
-            "transcription_api_key_secret",
-        ]
-
-
-class ElevenLabsRealtimeConfigImportSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ElevenLabsRealtimeConfig
-        exclude = ["created_by", "created_at", "api_key_secret"]
-
-
-class GeminiRealtimeConfigImportSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = GeminiRealtimeConfig
-        exclude = ["created_by", "created_at", "api_key_secret"]
-
-
-class SystemOneConfigImportSerializer(serializers.ModelSerializer):
-    """Secrets never travel through import/export. An imported TypeSafe or OpenAI config
-    lands with no key; the destination org's admin must assign one after import."""
-
-    model_name = serializers.CharField(max_length=64, required=False, allow_null=True)
-
-    class Meta:
-        model = SystemOneConfig
+        model = DecisionConfig
         exclude = ["created_by", "created_at", "api_key_secret"]
 
     def validate(self, attrs):
-        # The database forbids the other provider's fields, and DRF does not run
+        # The database forbids the other option's fields, and DRF does not run
         # check constraints: reject them here so a crafted file is a 400, not a 500.
-        # Required fields are not checked: an imported config has no key.
-        errors = {
-            field: message
-            for field, message in SYSTEM_ONE_FORBIDDEN_FIELDS[attrs["provider"]].items()
-            if attrs.get(field) is not None
-        }
-        model_error = system_one_model_error(attrs["provider"], attrs.get("model_name"))
-        if model_error:
-            errors["model_name"] = model_error
+        # Required fields are not checked: the strategy may have cleared the model or the
+        # LLM link. Neither is an empty provider: it was cleared with every value it governs.
+        config = DecisionConfig(**attrs)
+        errors = decision_config_value_errors(config) if config.provider else {}
         if errors:
             raise serializers.ValidationError(errors)
         return attrs

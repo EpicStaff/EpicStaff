@@ -1,0 +1,24 @@
+.build-origin {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2xs);
+
+    &__note,
+    &__declared {
+        margin: 0;
+        color: var(--color-text-secondary);
+    }
+
+    &__link {
+        color: var(--accent-color);
+
+        &:is(:hover, :focus-visible) {
+            color: var(--accent-color-hover);
+        }
+    }
+
+    &__commit {
+        word-break: break-all;
+    }
+}

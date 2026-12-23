@@ -1,7 +1,9 @@
 from clients.key_value import KeyValueClient
 from clients.subflow_dispatch import SubflowDispatchClient
 from foundation.cryptographer import AbstractCryptographer
-from langgraph.graph import StateGraph
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import StreamWriter
 from models.state import State
@@ -17,6 +19,7 @@ from services.graph.nodes import (
     PythonNode,
 )
 from services.graph.nodes.agent_node import AgentNode
+from services.graph.nodes.human_approval_node import HumanApprovalNode, PendingResume
 from services.graph.nodes.schedule_trigger_node import ScheduleTriggerNode
 from services.graph.nodes.task_node import TaskNode
 from services.graph.nodes.telegram_trigger_node import TelegramTriggerNode
@@ -36,6 +39,7 @@ from src.crew.services.graph.subgraphs.classification_decision_table_node import
 from src.shared.models import (
     ClassificationDecisionTableNodeData,
     DecisionTableNodeData,
+    HumanApprovalNodeData,
     SessionData,
     SubGraphData,
 )
@@ -54,6 +58,8 @@ class SessionGraphBuilder:
         agent_task_service: AgentTaskService | None = None,
         key_value_client: KeyValueClient | None = None,
         subflow_dispatch_client: SubflowDispatchClient | None = None,
+        resumed_checkpointer: InMemorySaver | None = None,
+        token_budget: int | None = None,
     ):
         """
         Initializes the SessionGraphBuilder with the required services and session details.
@@ -70,6 +76,10 @@ class SessionGraphBuilder:
                 key-value table entries. Required if the graph schema contains Key-Value nodes.
             subflow_dispatch_client (SubflowDispatchClient | None): The client a Subflow node
                 uses to start its child flow as a separate session instead of waiting for it.
+            resumed_checkpointer (InMemorySaver | None): A resumed session's checkpoint, loaded
+                by the caller with `load_checkpoint`. Required when the session data has `resume`.
+            token_budget (int | None): The session's resolved token budget, checked before every
+                LLM call crew makes itself (Classification Decision Table prompts). None means no budget.
         """
 
         self.session_id = session_id
@@ -79,7 +89,9 @@ class SessionGraphBuilder:
         self.agent_task_service = agent_task_service
         self.key_value_client = key_value_client
         self.subflow_dispatch_client = subflow_dispatch_client
+        self.resumed_checkpointer = resumed_checkpointer
         self.secrets_cryptographer = secrets_cryptographer
+        self.token_budget = token_budget
         self.remembered_outputs_store = RememberedOutputsStore(redis_service=redis_service)
 
         self._graph_builder = StateGraph(State)
@@ -102,6 +114,7 @@ class SessionGraphBuilder:
         self,
         decision_table_node_data: DecisionTableNodeData,
         storage_credentials: StorageCredentials | None = None,
+        org_id: int | None = None,
     ) -> str:
         """
         Adds a decision table node to the graph builder.
@@ -119,6 +132,7 @@ class SessionGraphBuilder:
             run_code_execution_service=self.python_code_executor_service,
             storage_credentials=storage_credentials,
             redis_service=self.redis_service,
+            org_id=org_id,
         )
         subgraph: CompiledStateGraph = builder.build()
 
@@ -136,6 +150,7 @@ class SessionGraphBuilder:
         storage_credentials: StorageCredentials | None = None,
         storage_credentials_by_grant: dict[str, StorageCredentials] | None = None,
         graph_id: int | None = None,
+        org_id: int | None = None,
     ) -> str:
         subgraph_builder = StateGraph(State)
         builder = ClassificationDecisionTableNodeSubgraph(
@@ -148,6 +163,8 @@ class SessionGraphBuilder:
             storage_credentials=storage_credentials,
             storage_credentials_by_grant=storage_credentials_by_grant or {},
             graph_id=graph_id,
+            org_id=org_id,
+            token_budget=self.token_budget,
         )
         subgraph: CompiledStateGraph = builder.build()
 
@@ -164,6 +181,25 @@ class SessionGraphBuilder:
             return result_node or _default_next_node
 
         self._graph_builder.add_conditional_edges(node_data.node_name, condition)
+
+    def add_human_approval_node(
+        self, node_data: HumanApprovalNodeData, pending_resume: PendingResume
+    ) -> None:
+        """Add the node and its route: the outcome's next node, or END when it has none."""
+        self.add_node(
+            HumanApprovalNode(
+                session_id=self.session_id,
+                stop_event=self.stop_event,
+                node_data=node_data,
+                pending_resume=pending_resume,
+            )
+        )
+        node_name = node_data.node_name
+
+        async def condition(state: State, writer: StreamWriter):
+            return state["system_variables"]["nodes"][node_name]["result_node"] or END
+
+        self._graph_builder.add_conditional_edges(node_name, condition)
 
     def add_subgraph_node(
         self,
@@ -212,9 +248,8 @@ class SessionGraphBuilder:
             raise TypeError("end_node_result must be a dict")
         self._end_node_result = value
 
-    def compile(self) -> CompiledStateGraph:
-        # checkpointer = MemorySaver()
-        return self._graph_builder.compile()  # checkpointer=checkpointer
+    def compile(self, checkpointer: BaseCheckpointSaver | None = None) -> CompiledStateGraph:
+        return self._graph_builder.compile(checkpointer=checkpointer)
 
     def compile_from_schema(self, session_data: SessionData) -> CompiledStateGraph:
         """
@@ -231,7 +266,10 @@ class SessionGraphBuilder:
                 and edges definitions.
 
         Returns:
-            CompiledStateGraph: The compiled state graph ready for execution.
+            CompiledStateGraph: The compiled state graph ready for execution. A flow with a
+                Human approval node gets a new `InMemorySaver` checkpointer, a resumed one
+                the `resumed_checkpointer` given to the builder; any other flow gets none and
+                runs as before.
         """
 
         schema = session_data.graph
@@ -315,6 +353,7 @@ class SessionGraphBuilder:
                 embedder_main_secret_argument=knowledge_node_data.embedder_main_secret_argument,
                 llm_main_secret_argument=knowledge_node_data.llm_main_secret_argument,
                 continue_on_search_error=knowledge_node_data.continue_on_search_error,
+                org_id=session_data.org_id,
             )
             self.add_node(knowledge_node)
 
@@ -368,6 +407,7 @@ class SessionGraphBuilder:
             self.add_decision_table_node(
                 decision_table_node_data=decision_table_node_data,
                 storage_credentials=session_data.storage_credentials,
+                org_id=session_data.org_id,
             )
         for ct_node_data in schema.classification_decision_table_node_list:
             self.add_classification_decision_table_node(
@@ -375,7 +415,12 @@ class SessionGraphBuilder:
                 storage_credentials=session_data.storage_credentials,
                 storage_credentials_by_grant=session_data.storage_credentials_by_grant,
                 graph_id=schema.graph_id,
+                org_id=session_data.org_id,
             )
+
+        pending_resume = PendingResume(pending=session_data.resume is not None)
+        for human_approval_node_data in schema.human_approval_node_list:
+            self.add_human_approval_node(human_approval_node_data, pending_resume)
 
         for subgraph_node_data in schema.subgraph_node_list:
             self.add_subgraph_node(
@@ -432,4 +477,14 @@ class SessionGraphBuilder:
             )
             self.add_node(end_node)
 
-        return self.compile()
+        return self.compile(self._checkpointer_for(session_data))
+
+    def _checkpointer_for(self, session_data: SessionData) -> BaseCheckpointSaver | None:
+        if session_data.resume is not None:
+            # Without its checkpoint a resume would run the flow from an empty state.
+            if self.resumed_checkpointer is None:
+                raise ValueError(f"Session {self.session_id} resumes without its checkpoint")
+            return self.resumed_checkpointer
+        if session_data.graph.human_approval_node_list:
+            return InMemorySaver()
+        return None

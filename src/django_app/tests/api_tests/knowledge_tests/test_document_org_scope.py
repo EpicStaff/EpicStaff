@@ -1,6 +1,6 @@
-"""Document download and copy: what they return or write, and the permission each needs.
+"""Document download, preview and copy: what they return or write, and the permission each needs.
 
-Cross-organization 404s for both actions live in test_document_copy_org_scoping.py.
+Cross-organization 404s for download and copy live in test_document_copy_org_scoping.py.
 """
 
 import pytest
@@ -90,10 +90,17 @@ def test_download_of_a_document_whose_file_is_gone_is_404(
 
 
 @pytest.mark.django_db
-def test_download_denied_without_export_permission(acme_member_client, acme_document):
-    response = _download(acme_member_client, acme_document)
+def test_a_reader_without_export_previews_but_cannot_download(acme_member_client, acme_document):
+    """Preview needs only READ by design; taking the file away (download, bulk ZIP) needs EXPORT."""
+    preview = acme_member_client.get(
+        reverse("document-preview", kwargs={"pk": acme_document.document_id})
+    )
+    download = _download(acme_member_client, acme_document)
 
-    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert preview.status_code == status.HTTP_200_OK
+    assert preview.content == ACME_CONTENT
+    assert preview["Content-Disposition"] == 'inline; filename="acme.txt"'
+    assert download.status_code == status.HTTP_403_FORBIDDEN
 
 
 # ---- copy --------------------------------------------------------------------

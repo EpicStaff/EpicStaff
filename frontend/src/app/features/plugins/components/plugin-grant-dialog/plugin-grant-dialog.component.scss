@@ -1,6 +1,6 @@
 @use '../plugin-dialog' as plugin-dialog;
 
-@include plugin-dialog.plugin-dialog(480px);
+@include plugin-dialog.plugin-refusal(dialog__error);
 
 .grant__hint {
     margin: 0;

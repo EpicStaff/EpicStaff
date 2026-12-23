@@ -45,6 +45,19 @@
     margin-bottom: 1rem;
 }
 
+.voice-note {
+    margin: 0.5rem 0 0;
+    color: var(--color-ks-transparent-text-60);
+
+    &--error {
+        color: var(--color-error);
+    }
+
+    &--warning {
+        color: var(--color-warning);
+    }
+}
+
 .lock-notice {
     display: flex;
     align-items: center;
@@ -116,10 +129,10 @@
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
-        width: 42px;
-        height: 42px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         border: 1px solid transparent;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         background: var(--accent-color);
         color: var(--color-text-primary);
         cursor: pointer;

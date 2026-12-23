@@ -1,36 +1,4 @@
 .venv-dialog {
-    display: flex;
-    flex-direction: column;
-    width: 95vw;
-    height: 95vh;
-    background-color: var(--color-modals-background);
-    border: 1px solid var(--color-divider-subtle);
-    border-radius: 10px;
-    box-shadow: 0 8px 24px var(--black-alpha-60);
-    color: var(--color-text-primary);
-    overflow: hidden;
-
-    &__header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        flex-shrink: 0;
-        height: 84px;
-        box-sizing: border-box;
-        padding: 24px 40px 20px;
-        border-bottom: 1px solid var(--color-divider-subtle);
-    }
-
-    &__title {
-        margin: 0;
-    }
-
-    &__header-actions {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-    }
-
     &__body {
         flex: 1;
         min-height: 0;
@@ -41,7 +9,7 @@
         display: flex;
         flex-direction: column;
         gap: 16px;
-        padding: 24px 40px;
+        padding: 24px var(--space-4xl);
 
         &--name {
             border-bottom: 1px solid var(--color-divider-subtle);
@@ -59,7 +27,7 @@
         align-items: center;
         gap: 8px;
         flex-shrink: 0;
-        min-height: 36px;
+        min-height: var(--control-height-md);
 
         label {
             margin: 0;
@@ -85,6 +53,19 @@
         color: var(--color-text-secondary);
     }
 
+    &__libs-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    &__version-cell {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
     &__libs-table {
         border: 1px solid var(--color-table-border);
         border-radius: 10px;
@@ -100,7 +81,7 @@
 
         th,
         td {
-            height: 32px;
+            height: var(--control-height-sm);
             padding: 0;
             border: 1px solid var(--color-table-border);
         }
@@ -169,7 +150,7 @@
 
     &__cell-input {
         width: 100%;
-        height: 32px;
+        height: var(--control-height-sm);
         padding: 0 8px;
         background-color: transparent;
         border: 1px solid transparent;
@@ -208,11 +189,11 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 24px;
-        height: 24px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         padding: 0;
         border: none;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         background: transparent;
         cursor: pointer;
         vertical-align: middle;
@@ -241,9 +222,9 @@
 
     &__add-lib {
         width: 100%;
-        height: 32px;
+        height: var(--control-height-sm);
         border: 1px dashed var(--color-input-border);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         background: transparent;
         color: var(--color-ks-transparent-text-60);
         text-align: center;

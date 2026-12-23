@@ -34,12 +34,12 @@ export interface AgentDefinition extends AuthorshipFields {
     agent_definition_realtime_config_id: number | null;
     has_realtime_definition: boolean;
     default_surfaces: AgentDefaultSurface[];
-    group: number | null;
+    /** Ids of the agent's labels (`agent-labels/`). */
+    labels: number[];
     metadata: AgentMetadata;
     max_iter: number;
     max_rpm: number;
     max_execution_time: number;
-    prompt_caching_enabled: boolean;
     max_retry_limit: number;
     default_temperature: number | null;
     max_tool_calls: number;
@@ -59,12 +59,12 @@ export interface CreateAgentDefinitionRequest {
     use_default_llm_config?: boolean;
     fallback_llm_config?: number | null;
     default_surfaces?: AgentDefaultSurface[];
-    group?: number | null;
+    /** Omitted: the labels stay as they are. */
+    labels?: number[];
     metadata?: AgentMetadata;
     max_iter?: number;
     max_rpm?: number;
     max_execution_time?: number;
-    prompt_caching_enabled?: boolean;
     max_retry_limit?: number;
     default_temperature?: number | null;
     max_tool_calls?: number;

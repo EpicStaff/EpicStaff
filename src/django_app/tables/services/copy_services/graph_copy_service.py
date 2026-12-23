@@ -2,7 +2,7 @@ from django.db import transaction
 from rbac.authorship import record_last_edits, resolve_author
 from tables.models import Graph, Label
 from tables.models.base_models import NumberedNode
-from tables.models.graph_models import Edge, StartNode
+from tables.models.graph_models import Edge, HumanApprovalNode, StartNode
 from tables.services.copy_services.base_copy_service import BaseCopyService
 from tables.services.copy_services.helpers import next_copy_name
 from tables.services.copy_services.node_copy_handlers import NODE_COPY_HANDLERS
@@ -14,9 +14,9 @@ from tables.services.secrets.secret_use_service import SecretActor
 class GraphCopyService(BaseCopyService):
     """Copy a Graph with its nodes (via NODE_COPY_HANDLERS) and its edges, remapping node ids.
 
-    Node ids stored inside decision-table nodes are remapped to the copies too. The copied
-    nodes are numbered 1..K in the source's number order. The acting user is recorded as
-    the last editor of the new graph and of every new node.
+    Node ids stored inside decision-table and Human approval nodes are remapped to the
+    copies too. The copied nodes are numbered 1..K in the source's number order. The acting
+    user is recorded as the last editor of the new graph and of every new node.
 
     Runs in one transaction: a node whose code declares a secret the user may not use
     (`copy_python_code`) refuses the whole copy, and nothing of it is left. The copy
@@ -88,6 +88,7 @@ class GraphCopyService(BaseCopyService):
 
         self._remap_decision_table_references(new_graph, node_id_map)
         self._remap_classification_decision_table_references(new_graph, node_id_map)
+        self._remap_human_approval_routes(new_graph, node_id_map)
         record_last_edits([new_graph, *new_nodes], user)
 
         return new_graph
@@ -133,3 +134,14 @@ class GraphCopyService(BaseCopyService):
                 if group.next_node_id and group.next_node_id in node_id_map:
                     group.next_node_id = node_id_map[group.next_node_id]
                     group.save(update_fields=["next_node_id"])
+
+    def _remap_human_approval_routes(self, graph: Graph, node_id_map: dict[int, int]) -> None:
+        for node in graph.human_approval_node_list.all():
+            updated_fields = []
+            for field_name in HumanApprovalNode.ROUTE_FIELDS:
+                target_id = getattr(node, field_name)
+                if target_id and target_id in node_id_map:
+                    setattr(node, field_name, node_id_map[target_id])
+                    updated_fields.append(field_name)
+            if updated_fields:
+                node.save(update_fields=updated_fields)

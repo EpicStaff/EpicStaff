@@ -6,13 +6,13 @@ no secret has. The API returns the markers as stored, never the values they name
 """
 
 import pytest
-from ai_models.models import LLMConfig, LLMModel, Provider
+from ai_models.models import LLMConfig, LLMModel, Provider, DecisionConfig
 from rbac.models.enums import Permission, ResourceType
 from tables.services.secrets import secret_service
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
-from tests.error_envelope import error_codes, error_text
+from tests.error_envelope import details_by_attr, error_codes, error_text
 
 pytestmark = pytest.mark.django_db
 
@@ -77,6 +77,20 @@ def _create(client, model, connection, name="bedrock-config"):
 
 def _stored_config(acme, model, connection):
     return LLMConfig.objects.create(custom_name="stored", model=model, connection=connection, org=acme)
+
+
+def _usage_item_names(usage):
+    return [item["name"] for category in usage["categories"] for item in category["items"]]
+
+
+def _without_item_identity(usage):
+    return {
+        **usage,
+        "categories": [
+            {**category, "items": [{**item, "id": None, "name": None} for item in category["items"]]}
+            for category in usage["categories"]
+        ],
+    }
 
 
 def test_creating_with_a_connection_marker_without_use_is_refused(no_use_client, bedrock_model, aws_key):
@@ -181,8 +195,10 @@ def test_a_marker_in_an_endpoint_field_is_refused_even_with_use(use_client, gpt_
 def test_a_connection_marker_shows_in_usage_and_delete_as_a_header_marker_does(
     org_client_as, admin_acme, acme, bedrock_model, gpt_4o
 ):
-    # Usage and the bin treat both kinds of marker alike; a difference means one of the
-    # two marker fields was left out where the other is followed.
+    # Usage and delete treat both kinds of marker alike: each secret's usage lists the
+    # config whose marker names it, and the answers differ only by that name. A
+    # difference means one of the two marker fields was left out where the other is
+    # followed. A marker is not a foreign key, so deleting a used secret still bins it.
     header_secret = secret_service.create(text="header-value", org=acme, name="HEADER_KEY")
     connection_secret = secret_service.create(text="connection-value", org=acme, name="CONNECTION_KEY")
     LLMConfig.objects.create(
@@ -203,5 +219,63 @@ def test_a_connection_marker_shows_in_usage_and_delete_as_a_header_marker_does(
     deleted = [client.delete(f"/api/secrets/{secret.pk}/") for secret in (header_secret, connection_secret)]
 
     assert [response.status_code for response in usage] == [200, 200]
-    assert usage[0].data == usage[1].data
+    assert [_usage_item_names(response.data) for response in usage] == [
+        ["header-user"],
+        ["connection-user"],
+    ]
+    assert _without_item_identity(usage[0].data) == _without_item_identity(usage[1].data)
     assert deleted[0].status_code == deleted[1].status_code
+
+
+# ---- Decision model configs ----
+
+DECISION_CONFIGS = "/api/decision-configs/"
+
+
+# Choosing another key is covered with every other key field in test_secret_use_fk_fields.py.
+@pytest.mark.parametrize(
+    ("change", "attr"),
+    [
+        ({"connection": {"base_url": "https://elsewhere.example"}}, "connection.base_url"),
+        ({"provider": "perplexity", "model_name": "perplexity/pplx-decider-latest"}, "provider"),
+    ],
+    ids=["base-url", "provider-keeping-the-key"],
+)
+def test_sending_a_decision_model_key_elsewhere_needs_use(no_use_client, use_client, acme, change, attr):
+    key = secret_service.create(text="ts-key", org=acme, name="TYPESAFE_KEY")
+    config = DecisionConfig.objects.create(
+        custom_name="jev", provider="typesafe", model_name="typesafe/jev-1.14.0", api_key_secret=key, org=acme
+    )
+    url = f"{DECISION_CONFIGS}{config.pk}/"
+
+    refused = no_use_client.patch(url, change, format="json")
+    config.refresh_from_db()
+    provider_after_refusal = config.provider
+    allowed = use_client.patch(url, change, format="json")
+
+    assert refused.status_code == 400, refused.data
+    assert list(details_by_attr(refused.data)) == [attr]
+    assert provider_after_refusal == "typesafe"
+    assert allowed.status_code == 200, allowed.data
+    assert {name: allowed.data[name] for name in change} == change
+    assert allowed.data["api_key_secret_id"] == key.pk
+
+
+def test_a_decision_model_base_url_without_a_key_needs_no_use(no_use_client):
+    body = {
+        "custom_name": "laya",
+        "provider": "laya",
+        "model_name": "laya/english",
+        "connection": {"base_url": "https://laya.example"},
+    }
+
+    created = no_use_client.post(DECISION_CONFIGS, body, format="json")
+    assert created.status_code == 201, created.data
+    moved = no_use_client.patch(
+        f"{DECISION_CONFIGS}{created.data['id']}/",
+        {"connection": {"base_url": "https://laya-2.example"}},
+        format="json",
+    )
+
+    assert moved.status_code == 200, moved.data
+    assert moved.data["connection"] == {"base_url": "https://laya-2.example"}

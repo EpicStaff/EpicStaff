@@ -9,18 +9,20 @@ from django.utils.dateparse import parse_datetime
 from rest_framework import status
 
 from tables.models import (
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
     Graph,
-    OpenAIRealtimeConfig,
     PythonCode,
-    PythonCodeTool,
     SubGraphNode,
     TelegramTriggerNode,
     WebhookTrigger,
     WebhookTriggerNode,
 )
+from realtime.models import (
+    ElevenLabsRealtimeConfig,
+    GeminiRealtimeConfig,
+    OpenAIRealtimeConfig,
+)
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool
 
 OLD_CREATED_AT = datetime(2001, 1, 1, tzinfo=UTC)
 

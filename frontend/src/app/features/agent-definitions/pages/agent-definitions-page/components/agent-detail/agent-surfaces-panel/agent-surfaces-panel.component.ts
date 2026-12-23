@@ -26,10 +26,11 @@ import {
     HasPermissionDirective,
     TooltipWhenCollapsedDirective,
 } from '@shared/directives';
-import { ActionCode, LabelDto, ResourceCode } from '@shared/models';
+import { ActionCode, ResourceCode } from '@shared/models';
 import { computeUniqueName } from '@shared/utils';
 
 import { PermissionsService } from '../../../../../../../services/auth/permissions.service';
+import { ConfigService } from '../../../../../../../services/config';
 import { AgentDefaultSurface, AgentSurfacePlace } from '../../../../../models/agent-definition.model';
 import {
     CreateSurfaceRequest,
@@ -71,6 +72,7 @@ import { SurfaceCardComponent } from './surface-card/surface-card.component';
 export class AgentSurfacesPanelComponent {
     private readonly surfaceDrag = inject(SurfaceDragService);
     private readonly permissionService = inject(PermissionsService);
+    private readonly isRealtimeEnabled = inject(ConfigService).isRealtimeEnabled;
 
     readonly canCreateSurfaces = computed(() => this.permissionService.can(ResourceCode.Surfaces, ActionCode.Create));
     readonly canEditSurfaces = computed(() => this.permissionService.can(ResourceCode.Surfaces, ActionCode.Update));
@@ -82,8 +84,6 @@ export class AgentSurfacesPanelComponent {
     llmConfigId = input<number | null>(null);
     defaultSurfaces = input<AgentDefaultSurface[]>([]);
     sharedSurfaceIds = input<ReadonlySet<number>>(new Set<number>());
-    /** The groups in explorer order; "Add from shared" lists the shared surfaces under them. */
-    groups = input<LabelDto[]>([]);
     saving = input<boolean>(false);
     /** Last surface-save failure from the store; forwarded to each card for per-id revert. */
     saveError = input<SurfaceSaveError | null>(null);
@@ -105,7 +105,11 @@ export class AgentSurfacesPanelComponent {
     readonly surfaceChange = output<{ id: number; patch: PartialUpdateSurfaceRequest }>();
     readonly viewSummary = output<{ place: SurfaceCategoryId; surfaceIds: number[] }>();
 
-    readonly categories = SURFACE_CATEGORIES;
+    /**
+     * Without voice there is no Realtime category. Its stored places stay: every place change starts from the agent's
+     * full place list, not from the categories shown here.
+     */
+    readonly categories = SURFACE_CATEGORIES.filter((category) => this.isRealtimeEnabled || category.id !== 'realtime');
     readonly searchQuery = signal('');
     readonly expandedSurfaceId = signal<number | null>(null);
     private readonly activeTabBySurfaceId = signal<ReadonlyMap<number, SurfaceTabId>>(new Map());
@@ -261,24 +265,12 @@ export class AgentSurfacesPanelComponent {
         return this.sharedSurfaceIds().has(surface.id);
     }
 
-    /**
-     * Shared surfaces under their group's title, groups in explorer order and the ungrouped last under
-     * "No group". No titles at all while none of them is in a group.
-     */
+    /** The shared surfaces offered to attach. */
     private readonly sharedItems = computed<SelectDropdownListItem<number>[]>(() => {
         const shared = this.sharedSurfaceIds();
-        const sharedSurfaces = this.surfaces().filter((s) => shared.has(s.id));
-        const groups = this.groups();
-        // A group missing from the list (just deleted) counts as no group, as in the explorer.
-        const rankByGroupId = new Map(groups.map((group, index) => [group.id, index]));
-        const rankOf = (surface: Surface): number =>
-            (surface.group == null ? undefined : rankByGroupId.get(surface.group)) ?? groups.length;
-        if (sharedSurfaces.every((s) => rankOf(s) === groups.length)) {
-            return sharedSurfaces.map((s) => ({ name: s.name, value: s.id }));
-        }
-        return [...sharedSurfaces]
-            .sort((a, b) => rankOf(a) - rankOf(b))
-            .map((s) => ({ name: s.name, value: s.id, group: groups[rankOf(s)]?.name ?? 'No group' }));
+        return this.surfaces()
+            .filter((s) => shared.has(s.id))
+            .map((s) => ({ name: s.name, value: s.id }));
     });
 
     private readonly attachedSharedByCategory = computed<Map<SurfaceCategoryId, number[]>>(() => {

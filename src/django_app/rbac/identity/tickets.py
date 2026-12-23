@@ -8,6 +8,18 @@ from django.contrib.auth import get_user_model
 from django_redis import get_redis_connection
 
 
+def reload_active_user(user_id: int):
+    """Return the user `user_id` as stored now, or None when deactivated or deleted.
+
+    The one rule for who may hold a stream: a ticket applies it when the stream opens,
+    and a stream that re-checks access while open applies it again, since the user
+    object it was opened with is a snapshot and a deactivation, a deletion or a revoked
+    superadmin flag since then is visible only on a fresh row. An inactive user counts
+    as missing, as an API key of theirs would be refused.
+    """
+    return get_user_model().objects.filter(pk=user_id, is_active=True).first()
+
+
 def ticket_digest(ticket: str) -> str:
     """Derive the storage form of a ticket. Pure - no I/O."""
     return hashlib.sha256(ticket.encode("utf-8")).hexdigest()
@@ -78,7 +90,7 @@ class TicketService:
             api_key_org_id = int(org_part) if separator else None
         except ValueError:
             return None
-        user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+        user = reload_active_user(user_id)
         if user is None:
             return None
         return TicketHolder(user=user, api_key_org_id=api_key_org_id)

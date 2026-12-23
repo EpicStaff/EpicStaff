@@ -79,8 +79,9 @@ StorageAPIView (REST endpoints)
 - `upload_chunks(path, chunks, size_guard, before_commit)` -- store an async stream as multipart parts of `part_size`; `before_commit` runs before the object becomes visible and aborts it by raising
 - `upload_stream(path, file)` -- store a readable of unknown size, one part in memory
 - `put_bytes(path, data)` -- store bytes in one request
-- `download(path)` -- download a file
-- `download_range(path, first, last)` -- a byte range and its `Content-Range`
+- `download(path)` -- the whole file as bytes, for server-side readers
+- `iter_object(path, chunk_size)` -- yield a file in chunks, never whole in memory
+- `open_object(path, first, last)` -- open a file, or a byte range of it, as an `ObjectStream` (chunks, `content_length`, `content_range`); raises `FileNotFoundError` / `RangeNotSatisfiable` when called, not while iterating. A view streaming these chunks must wrap them in `tables.utils.streaming.async_chunks`: on ASGI Django buffers a sync iterator whole before sending the first byte
 - `unique_key(key, is_folder)` -- the key, or its first free `name (n)` variant
 - `delete(path)` -- delete a file or folder
 - `mkdir(path)` -- create a folder
@@ -405,18 +406,26 @@ Minting itself (`_mint_and_persist()`):
   IAM reads them as wildcards or a policy variable, so a folder named `*`
   would grant the whole org prefix. A bare `$` is allowed.
 - Calls `create_service_account()` with that policy and an expiration derived
-  from `STORAGE_TEMP_CREDENTIALS_TTL_HOURS` (default 24h; `<= 0` means no
-  expiration — the `expiration` argument is omitted from the request
-  entirely, not set to some very long value).
+  from `STORAGE_TEMP_CREDENTIALS_TTL_HOURS` (default 24h). Every account gets
+  one: the backend's own expiry is what ends an account whose revoke failed.
+  A value `<= 0` is not supported — `django_app/settings/storage.py` logs a
+  warning at startup and uses 24h. Accounts minted before that, while a
+  deployment ran with a value `<= 0`, have no expiration: if their revoke
+  failed they stay valid until an admin deletes them in the storage backend's
+  service-account list.
 - Persists `(access_key, issued_at)` in the `TemporaryStorageAccount` Postgres
   table (`storage_credentials/models.py`), keyed to exactly one of
   `session` / `python_code_result` / `realtime_agent_chat` via a
   `CheckConstraint`. `secret_key` is never persisted — it only ever travels
   in the in-memory/Redis payload for that one execution.
-- Minting is not best-effort: a failure (scope validation, the Admin API
-  call, or the DB write) raises and stops the caller (session startup, the
-  Test-run request, or realtime chat init) — there is no silent fallback to
-  an unscoped or missing credential.
+- A failure (scope validation, the Admin API call, or the DB write) raises and
+  leaves no account behind; nothing falls back to a wider credential. For a
+  node or code slot with its own storage grant it stops the session or the
+  Test run. Python tool code has no grant, and whether it touches files is
+  unknown, so there the failure is logged and the tools run without storage
+  (session, realtime chat, and bare tool Test run): a storage call in them
+  raises `StoragePermissionError`. A session also records a warning with the
+  reason.
 
 ### Revocation
 
@@ -431,11 +440,31 @@ natural end-of-life signal for its owner:
 
 Each looks up the row by its owner's id, calls
 `StorageAdminGateway.delete_service_account()`, and deletes the
-`TemporaryStorageAccount` row only after a successful revoke — a failed
-revoke leaves the row in place for the manager's daily cleanup job
-(`src/manager/services/storage_account_cleanup_service.py`) to retry later.
+`TemporaryStorageAccount` row only after a successful revoke. A failed
+revoke leaves the row in place and is not retried: the backend ends that
+service account when it expires after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`.
+The manager's daily cleanup job
+(`src/manager/services/storage_account_cleanup_service.py`) and its session
+retention delete remove rows of finished owners without calling the storage
+backend.
 Revocation failure is logged and swallowed: it never blocks the caller's own
 completion (status update, result persistence, or chat teardown).
+
+Deleting an owner also revokes its accounts. Its `TemporaryStorageAccount` rows
+cascade away with it (a session bulk delete, a flow purge, a test-run eviction,
+a voice chat delete), and the `pre_delete` receiver in
+`storage_credentials/signals.py` reads each row's organization while the owner
+still exists. After the delete commits, `session_credential_service.revoke_access_key()`
+deletes each of those service accounts; a delete that rolls back revokes nothing. This
+revoke is also best-effort and never fails the delete, but with the row gone a
+failure is not retried: it is logged with the access key, and the account ends
+when it expires after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`. An owner that reaches no
+organization (a session without a graph) is logged and not revoked. In an
+organization delete the org's storage credential goes in the same transaction, so
+nothing is revoked one by one: deprovisioning the org's storage user after commit
+removes every account it minted. The receiver
+skips deletes that start at `TemporaryStorageAccount` itself — that is the
+revoke-then-drop-the-row path above, which already revoked the account.
 
 ### Deny Statement Verification
 
@@ -465,7 +494,7 @@ calls the storage backend itself.
 
 The storage server is a core service — it starts with every `docker compose up`. No profiles are needed.
 
-- **`storage`** — RustFS (`rustfs/rustfs:1.0.4`, pinned by digest), volume: `rustfs_data`.
+- **`storage`** — RustFS (`rustfs/rustfs:1.0.4`, pinned by digest), volume: `storage_data`. The volume is external, like `crew_pgdata`, so `docker compose down -v` keeps the stored files the database points at; create it once before the first start. When `docker volume ls` lists the old project volume `src_rustfs_data` but not `<INSTANCE_PREFIX>storage_data` (releases up to v1.7.x and `developer` checkouts from before this change), the stored files need a one-time copy: see step 5 of [Upgrading to a newer release](../../.github/release-bundle/INSTALL.md#upgrading-to-a-newer-release).
 - **`storage-init`** — one-shot container (`curlimages/curl:8.23.0`, pinned by digest) that creates the bucket with a SigV4-signed `curl` request; restarts on failure until successful
 
 The `django_app` and `knowledge_new` services depend on `storage` being healthy before starting.

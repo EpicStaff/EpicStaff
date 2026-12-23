@@ -1,20 +1,21 @@
 from typing import Any, NamedTuple
 
 from agents.validators.surface_validator import agent_tool_name
-from ai_models.models import EmbeddingConfig, LLMConfig
+from ai_models.models import DecisionConfig, EmbeddingConfig, LLMConfig
 from ai_models.services.config_parameters import (
     embedding_config_parameters,
     llm_config_parameters,
 )
 from ai_models.services.connection_arguments import (
+    decision_config_connection,
     embedding_config_connection,
     embedding_config_main_secret_argument,
     llm_config_connection,
     llm_config_main_secret_argument,
     provider_main_secret_argument,
 )
+from ai_models.services.decision_config_review import DecisionConfigReviewService
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
-from django.core.exceptions import ValidationError
 from django.db.models import Prefetch
 from loguru import logger
 from src.shared.models import (
@@ -33,6 +34,7 @@ from src.shared.models import (
     EndNodeData,
     FileExtractorNodeData,
     GraphRagSearchConfig,
+    HumanApprovalNodeData,
     KeyValueNodeData,
     KnowledgeNodeData,
     LLMConfigData,
@@ -44,7 +46,6 @@ from src.shared.models import (
     PythonCodeToolData,
     PythonNodeData,
     RagSearchConfig,
-    RealtimeAgentChatData,
     ScheduleTriggerNodeData,
     SubGraphNodeData,
     TelegramTriggerNodeData,
@@ -54,13 +55,15 @@ from src.shared.models import (
     WebhookTriggerNodeData,
     variables_to_args_schema,
 )
+from src.shared.models.decision_models import DECISION_PROMPT_KIND, DecisionConfigData
 from src.shared.models.storage_scope import StorageGrant
-from src.shared.models.system_one import SYSTEM_ONE_PROMPT_KIND, SystemOneConfigData
-from storage_credentials.exceptions import StorageCredentialError, TemporaryCredentialIssueError
 from storage_credentials.resource_names import org_storage_prefix
-from storage_credentials.services.session_credential_service import session_credential_service
-from tables.exceptions import ConfigNeedsReviewError, ConfigProviderMissingError
-from tables.models import PythonCode, PythonCodeTool, Secret
+from tables.exceptions import (
+    ConfigNeedsReviewError,
+    ConfigProviderMissingError,
+    ModelNotAllowedError,
+)
+from tables.models import PythonCode, Secret
 from tables.models.graph_models import (
     AudioTranscriptionNode,
     ClassificationDecisionTableNode,
@@ -72,6 +75,7 @@ from tables.models.graph_models import (
     FileExtractorNode,
     Graph,
     GraphStorageFile,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -80,22 +84,12 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.llm_models import SystemOneConfig
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeToolConfig
-from tables.models.realtime_models import (
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
-    OpenAIRealtimeConfig,
-    RealtimeAgentChat,
-)
 from tables.models.webhook_models import (
     WebhookTrigger,
     WebhookTriggerAuth,
 )
 from tables.services.rag_assignment_service import SearchConfigService
 from tables.services.rag_registry import resolve_rag_in_collection
-from tables.services.realtime_surface_service import RealtimeSurfaceService
 from tables.services.secrets import (
     SecretResolutionError,
     assert_tool_secrets_declared,
@@ -105,6 +99,7 @@ from tables.services.secrets.declaration_validator import binned_secret_names
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
 from tables.services.storage_grants.flags import storage_grant_of
 from tables.services.webhook_allowed_senders import published_allowed_senders
+from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
 from utils.graph_utils import (
     SINGLE_LOOKUP_RESOLVER,
     NodeNameResolver,
@@ -143,9 +138,6 @@ def secret_names_prefetch(lookup: str) -> Prefetch:
 
 
 class ConverterService(metaclass=SingletonMeta):
-    def __init__(self):
-        self.realtime_surface_service = RealtimeSurfaceService(converter_service=self)
-
     def build_rag_search_config(
         self, rag_type_id: str | None, all_search_configs: dict | None
     ) -> RagSearchConfig | None:
@@ -364,144 +356,6 @@ class ConverterService(metaclass=SingletonMeta):
 
         return BaseToolData(unique_name=unique_name, data=data)
 
-    def convert_rt_agent_definition_chat_to_pydantic(
-        self, rt_agent_chat: RealtimeAgentChat, user_id: int | None = None
-    ) -> RealtimeAgentChatData:
-        ad = rt_agent_chat.rt_agent_definition.agent_definition.fill_with_defaults()
-        llm_config = ad.resolve_llm_config(
-            OrgDefaultModelResolver(ad.org_id, roles=(ad.default_model_role,)), org_id=ad.org_id
-        )
-
-        surface_resolution = self.realtime_surface_service.resolve(ad)
-
-        # Resolve provider-specific fields from the active config FK snapshot
-        rt_model_name = None
-        rt_api_key_secret_id = None
-        rt_base_url = None
-        rt_provider = None
-        transcript_model_name = None
-        transcript_api_key_secret_id = None
-
-        if rt_agent_chat.openai_config_id is not None:
-            cfg: OpenAIRealtimeConfig = rt_agent_chat.openai_config
-            rt_provider = "openai"
-            rt_model_name = cfg.model_name
-            rt_api_key_secret_id = cfg.api_key_secret_id
-            rt_base_url = cfg.base_url
-            transcript_model_name = cfg.transcription_model_name
-            transcript_api_key_secret_id = cfg.transcription_api_key_secret_id
-        elif rt_agent_chat.elevenlabs_config_id is not None:
-            cfg: ElevenLabsRealtimeConfig = rt_agent_chat.elevenlabs_config
-            rt_provider = "elevenlabs"
-            rt_model_name = cfg.model_name
-            rt_api_key_secret_id = cfg.api_key_secret_id
-        elif rt_agent_chat.gemini_config_id is not None:
-            cfg: GeminiRealtimeConfig = rt_agent_chat.gemini_config
-            rt_provider = "gemini"
-            rt_model_name = cfg.model_name
-            rt_api_key_secret_id = cfg.api_key_secret_id
-
-        if rt_provider is None or rt_model_name is None or rt_api_key_secret_id is None:
-            raise ValidationError(
-                f"RealtimeAgentChat ID {rt_agent_chat.pk} has no resolvable "
-                "provider config (openai_config, elevenlabs_config, and "
-                "gemini_config are all null on this session snapshot, or the "
-                "active config has no api_key_secret assigned) — cannot build "
-                "realtime session data. The referenced provider config was "
-                "likely deleted after this chat was created."
-            )
-
-        # The LLM config is where the user sets temperature; the agent's
-        # default_temperature only covers an LLM config that leaves it unset.
-        # Read through the catalog like every run path, so a config whose settings the
-        # model no longer accepts refuses the session.
-        llm_temperature = (
-            llm_config_parameters(llm_config).get("temperature") if llm_config is not None else None
-        )
-        temperature = ad.default_temperature if llm_temperature is None else llm_temperature
-
-        rt_agent_chat_data = RealtimeAgentChatData(
-            role=ad.name,
-            goal=ad.description or "assist the user",
-            backstory=ad.instructions or "You are a helpful voice assistant",
-            org_id=ad.org_id,
-            user_id=user_id,
-            rt_agent_definition_id=rt_agent_chat.rt_agent_definition_id,
-            knowledge_collection_id=surface_resolution.knowledge_collection_id,
-            rag_type_id=surface_resolution.rag_type_id,
-            rag_search_config=surface_resolution.rag_search_config,
-            rag_embedder_api_key_secret_id=surface_resolution.rag_embedder_api_key_secret_id,
-            rag_llm_api_key_secret_id=surface_resolution.rag_llm_api_key_secret_id,
-            rag_embedder_extra_headers=surface_resolution.rag_embedder_extra_headers,
-            rag_llm_extra_headers=surface_resolution.rag_llm_extra_headers,
-            rag_embedder_connection=surface_resolution.rag_embedder_connection,
-            rag_embedder_parameters=surface_resolution.rag_embedder_parameters,
-            rag_llm_connection=surface_resolution.rag_llm_connection,
-            rag_llm_parameters=surface_resolution.rag_llm_parameters,
-            rag_embedder_main_secret_argument=surface_resolution.rag_embedder_main_secret_argument,
-            rag_llm_main_secret_argument=surface_resolution.rag_llm_main_secret_argument,
-            llm=self.convert_llm_config_to_pydantic(llm_config),
-            memory=False,
-            tools=surface_resolution.tools,
-            rt_model_name=rt_model_name,
-            rt_api_key_secret_id=rt_api_key_secret_id,
-            rt_base_url=rt_base_url,
-            transcript_model_name=transcript_model_name,
-            transcript_api_key_secret_id=transcript_api_key_secret_id,
-            temperature=temperature,
-            connection_key=rt_agent_chat.connection_key,
-            wake_word=rt_agent_chat.wake_word,
-            stop_prompt=rt_agent_chat.stop_prompt,
-            language=rt_agent_chat.language,
-            voice_recognition_prompt=rt_agent_chat.voice_recognition_prompt,
-            voice=rt_agent_chat.voice,
-            input_audio_format=rt_agent_chat.input_audio_format,
-            output_audio_format=rt_agent_chat.output_audio_format,
-            rt_provider=rt_provider,
-        )
-
-        # Check if any tools require storage and mint credentials if needed
-        try:
-            union_allowed_paths = set()
-            needs_storage = False
-
-            for tool in surface_resolution.tools:
-                tool_data = tool.data
-                if isinstance(tool_data, PythonCodeToolData) and tool_data.python_code.use_storage:
-                    needs_storage = True
-                    if tool_data.python_code.storage_allowed_paths:
-                        union_allowed_paths.update(tool_data.python_code.storage_allowed_paths)
-
-            if needs_storage and not union_allowed_paths:
-                # A realtime chat has no folder of its own, so nothing can be
-                # granted: start the chat without an account. The realtime
-                # service answers a storage tool call with a clear error.
-                logger.warning(
-                    "Realtime chat {} has storage tools but no attached files; "
-                    "starting without storage credentials",
-                    rt_agent_chat.id,
-                )
-            elif needs_storage:
-                rt_agent_chat_data.storage_credentials = (
-                    session_credential_service.issue_for_realtime_chat(
-                        realtime_agent_chat=rt_agent_chat,
-                        storage_allowed_paths=list(union_allowed_paths),
-                        org_id=ad.org_id,
-                    )
-                )
-        except StorageCredentialError:
-            # Already a coded storage error, such as a missing org credential.
-            raise
-        except Exception as error:
-            logger.exception(
-                "Failed to mint temporary storage credentials for realtime chat {}: {}",
-                rt_agent_chat.id,
-                error,
-            )
-            raise TemporaryCredentialIssueError() from error
-
-        return rt_agent_chat_data
-
     def convert_python_code_to_pydantic(
         self,
         python_code: PythonCode,
@@ -545,6 +399,30 @@ class ConverterService(metaclass=SingletonMeta):
             and var.get("default_value") is not None
         }
 
+    def _tool_storage_allowed_paths(
+        self,
+        graph_id: int | None,
+        session_id: int | None,
+        granted_paths_override: list[str] | None,
+    ) -> list[str] | None:
+        """Return the storage paths a python tool's run may reach, or None for no storage.
+
+        A tool has storage exactly when what hands it to the agent grants at least one
+        file or folder: the surface's granted paths (`granted_paths_override`), else the
+        flow's attached files. The session folder `sessions/<id>/` is added only to a run
+        that already has a grant, so on its own it never gives a tool storage.
+        """
+        granted_paths = granted_paths_override
+        if granted_paths is None and graph_id is not None:
+            granted_paths = self._resolve_allowed_paths_for_graph(graph_id)
+        if not granted_paths:
+            return None
+        if session_id is None:
+            return granted_paths
+        # Rebuild rather than `.append()`: the override may be one list shared across
+        # several tool conversions (see `base_node_payload_service._build_tool_pool`).
+        return [*granted_paths, f"sessions/{session_id}/"]
+
     def convert_python_code_tool_to_pydantic(
         self,
         python_code_tool: PythonCodeTool,
@@ -563,19 +441,11 @@ class ConverterService(metaclass=SingletonMeta):
         secrets travel and the tool reads it through `resolve_setting`. An empty name
         or description falls back to the tool's own.
         """
-        storage_allowed_paths = None
+        storage_allowed_paths = self._tool_storage_allowed_paths(
+            graph_id, session_id, storage_allowed_paths_override
+        )
         storage_org_prefix = None
-        if python_code_tool.use_storage:
-            if storage_allowed_paths_override is not None:
-                storage_allowed_paths = storage_allowed_paths_override
-            elif graph_id is not None:
-                storage_allowed_paths = self._resolve_allowed_paths_for_graph(graph_id)
-            if session_id is not None and storage_allowed_paths is not None:
-                # `storage_allowed_paths_override` may be a list shared across
-                # several tool conversions in the same caller loop (see
-                # `base_node_payload_service._build_tool_pool`) -- rebuild rather
-                # than `.append()` so we never mutate a caller-owned list.
-                storage_allowed_paths = [*storage_allowed_paths, f"sessions/{session_id}/"]
+        if storage_allowed_paths:
             if storage_org_prefix_override is not None:
                 storage_org_prefix = storage_org_prefix_override
             elif graph_id is not None:
@@ -589,7 +459,7 @@ class ConverterService(metaclass=SingletonMeta):
         user_defaults = self._get_user_input_defaults(variables)
         python_code_data = self.convert_python_code_to_pydantic(
             python_code_tool.python_code,
-            use_storage=python_code_tool.use_storage,
+            use_storage=bool(storage_allowed_paths),
             storage_allowed_paths=storage_allowed_paths,
             storage_org_prefix=storage_org_prefix,
             session_id=session_id,
@@ -639,19 +509,12 @@ class ConverterService(metaclass=SingletonMeta):
             "Error reading python tool configuration. How did you even pass validation?"
         )
 
-        storage_allowed_paths = None
+        storage_allowed_paths = self._tool_storage_allowed_paths(
+            graph_id, session_id, storage_allowed_paths_override
+        )
         storage_org_prefix = None
-        if python_code_tool.use_storage:
-            if storage_allowed_paths_override is not None:
-                storage_allowed_paths = storage_allowed_paths_override
-            elif graph_id is not None:
-                storage_allowed_paths = self._resolve_allowed_paths_for_graph(graph_id)
-            if session_id is not None and storage_allowed_paths is not None:
-                # See `convert_python_code_tool_to_pydantic` -- rebuild instead of
-                # `.append()` to avoid mutating a caller-owned override list.
-                storage_allowed_paths = [*storage_allowed_paths, f"sessions/{session_id}/"]
-            if graph_id is not None:
-                storage_org_prefix = self._resolve_org_prefix_for_graph(graph_id)
+        if storage_allowed_paths and graph_id is not None:
+            storage_org_prefix = self._resolve_org_prefix_for_graph(graph_id)
 
         org_id = None
         if graph_id is not None:
@@ -665,7 +528,7 @@ class ConverterService(metaclass=SingletonMeta):
         python_code.global_kwargs = global_kwargs
         python_code_data = self.convert_python_code_to_pydantic(
             python_code_tool.python_code,
-            use_storage=python_code_tool.use_storage,
+            use_storage=bool(storage_allowed_paths),
             storage_allowed_paths=storage_allowed_paths,
             storage_org_prefix=storage_org_prefix,
             session_id=session_id,
@@ -709,6 +572,7 @@ class ConverterService(metaclass=SingletonMeta):
         Raises:
             ConfigProviderMissingError: The config's model has no provider, because
                 the provider was deleted.
+            ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept.
         """
         if not config or not config.model:
@@ -729,7 +593,8 @@ class ConverterService(metaclass=SingletonMeta):
 
         A broken fallback must not stop a run that works without it, unlike the primary.
         It is dropped when it has no model, its model lost its provider, its settings need
-        review or a secret it references cannot be resolved in `org_id`: its API key, or
+        review, the organization's model policy does not allow its model or a secret it
+        references cannot be resolved in `org_id`: its API key, or
         an `epicstaff_secret(<name>)` marker in its extra headers or connection. The
         secrets are only probed here: the payload keeps the secret id and the markers, and
         `redis_service` resolves them when the run is published.
@@ -758,7 +623,12 @@ class ConverterService(metaclass=SingletonMeta):
                 )
             # Resolves every secret slot exactly as the run's publish will, on a copy.
             secret_resolver.resolve_payload(payload=fallback_llm, org_id=org_id)
-        except (ConfigProviderMissingError, ConfigNeedsReviewError, SecretResolutionError) as error:
+        except (
+            ConfigProviderMissingError,
+            ConfigNeedsReviewError,
+            ModelNotAllowedError,
+            SecretResolutionError,
+        ) as error:
             error_name = type(error).__name__
             logger.warning(
                 "Fallback LLM config {} of {} is unavailable ({}), skipping it.",
@@ -774,15 +644,34 @@ class ConverterService(metaclass=SingletonMeta):
 
         return fallback_llm, None
 
-    def convert_system_one_config_to_pydantic(self, config: SystemOneConfig) -> SystemOneConfigData:
-        """Convert a System One config into the payload sent to crew.
+    def convert_decision_config_to_pydantic(
+        self, config: DecisionConfig, review: DecisionConfigReviewService
+    ) -> DecisionConfigData:
+        """Convert a decision model config into the payload sent to crew.
 
         `api_key` stays empty here: SecretResolver fills it from `api_key_secret_id`.
+        Issues no query of its own when the caller selected `api_key_secret`; a linked LLM
+        config is converted, and refused, as on an agent.
+
+        Args:
+            review: Shared by the entries of a run, so it reads the organization's limit once.
+
+        Raises:
+            ModelNotAllowedError: The organization does not allow the model, the LLM option
+                or the linked LLM config's model.
+            ConfigNeedsReviewError: The config lacks something it needs to run, or the
+                linked LLM config has a setting its model does not accept.
+            ConfigProviderMissingError: The linked LLM config's provider was deleted.
         """
-        return SystemOneConfigData(
+        # Security control: crew does not check the base URL, and LiteLLM signs a request
+        # to an AWS address with the server's own credentials. Must run before the payload
+        # is built.
+        review.assert_can_run(config)
+        return DecisionConfigData(
             id=config.id,
             provider=config.provider,
             model_name=config.model_name,
+            connection=decision_config_connection(config),
             api_key_secret_id=config.api_key_secret_id,
             llm_data=(
                 self.convert_llm_config_to_pydantic(config.llm_config)
@@ -795,11 +684,12 @@ class ConverterService(metaclass=SingletonMeta):
         """Convert an LLMConfig that has a model into its LLMConfigData.
 
         Sends the stored settings that are set, as they are. A model whose provider was
-        deleted (NULL) converts without raising, with no settings and only the connection
-        keys sent before the catalog existed. Issues no query when the caller selected
-        `model__llm_provider`.
+        deleted (NULL) converts with no settings and only the connection keys sent before
+        the catalog existed, unless the organization's model policy does not allow it.
+        Issues no query when the caller selected `model__llm_provider`.
 
         Raises:
+            ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept: a
                 catalog update lowered its limit, dropped the choice or dropped the setting.
         """
@@ -816,6 +706,8 @@ class ConverterService(metaclass=SingletonMeta):
             extra_headers=config.extra_headers,
             input_cost_per_token=config.input_cost_per_token,
             output_cost_per_token=config.output_cost_per_token,
+            cache_read_cost_per_token=config.cache_read_cost_per_token,
+            cache_write_cost_per_token=config.cache_write_cost_per_token,
         )
 
     def convert_embedding_config_to_pydantic(
@@ -829,6 +721,7 @@ class ConverterService(metaclass=SingletonMeta):
         Raises:
             ConfigProviderMissingError: The config has no model, or its model has no
                 provider, because the model or provider was deleted.
+            ModelNotAllowedError: The organization's model policy does not allow the model.
             ConfigNeedsReviewError: A stored setting is one the model does not accept.
         """
         if not embedding_config:
@@ -950,6 +843,7 @@ class ConverterService(metaclass=SingletonMeta):
         org_id: int | None = None,
         attached_storage_paths: list[str] | None = None,
         default_model_resolver: OrgDefaultModelResolver,
+        decision_config_review: DecisionConfigReviewService | None = None,
     ):
         """Convert a Classification Decision Table node into its crew payload.
 
@@ -957,7 +851,11 @@ class ConverterService(metaclass=SingletonMeta):
         node's own config, or, while the node uses the organization default, the current
         Classification Decision Table default of the flow's organization (`org_id`), from
         `default_model_resolver`. A prompt left without an LLM fails in crew as before.
+
+        A decision model entry whose config cannot run refuses the conversion. Pass one
+        `decision_config_review` for all nodes of a run, so the organization's limit is read once.
         """
+        decision_config_review = decision_config_review or DecisionConfigReviewService()
         condition_groups = [
             ClassificationConditionGroupData(
                 group_name=cg.group_name,
@@ -978,9 +876,9 @@ class ConverterService(metaclass=SingletonMeta):
         default_llm_config = node.resolve_llm_config(default_model_resolver, org_id=org_id)
 
         for pc in node.prompt_configs.all():
-            if pc.kind == SYSTEM_ONE_PROMPT_KIND:
+            if pc.kind == DECISION_PROMPT_KIND:
                 prompts_dict[pc.prompt_key] = PromptConfigData(
-                    kind=SYSTEM_ONE_PROMPT_KIND,
+                    kind=DECISION_PROMPT_KIND,
                     prompt_text="",
                     llm_id=None,
                     llm_data=None,
@@ -988,9 +886,11 @@ class ConverterService(metaclass=SingletonMeta):
                     variable_mappings=pc.variable_mappings or {},
                     questions=pc.questions or {},
                     input_map=pc.input_map or {},
-                    system_one_config=(
-                        self.convert_system_one_config_to_pydantic(pc.system_one_config)
-                        if pc.system_one_config
+                    decision_config=(
+                        self.convert_decision_config_to_pydantic(
+                            pc.decision_config, decision_config_review
+                        )
+                        if pc.decision_config
                         else None
                     ),
                 )
@@ -1072,6 +972,42 @@ class ConverterService(metaclass=SingletonMeta):
             conditional_group_list=condition_group_list,
             default_next_node=resolver(decision_table_node.default_next_node_id),
             next_error_node=resolver(decision_table_node.next_error_node_id),
+        )
+
+    def convert_human_approval_node_to_pydantic(
+        self,
+        human_approval_node: HumanApprovalNode,
+        *,
+        resolver: NodeNameResolver,
+        has_approvers: bool,
+    ) -> HumanApprovalNodeData:
+        """Build the node crew runs: its routes by runtime name, without its approvers.
+
+        Args:
+            has_approvers: Whether an approver of the node is still an active member of the
+                flow's organization; without one crew runs past the node without pausing.
+        """
+        return HumanApprovalNodeData(
+            id=human_approval_node.id,
+            node_name=resolver(human_approval_node.id),
+            input_map=human_approval_node.input_map,
+            output_variable_path=human_approval_node.output_variable_path,
+            message=human_approval_node.message,
+            has_approvers=has_approvers,
+            response_type=human_approval_node.response_type,
+            choices=human_approval_node.choices,
+            allow_multiple_choices=human_approval_node.allow_multiple_choices,
+            allow_other_answer=human_approval_node.allow_other_answer,
+            timeout_enabled=human_approval_node.timeout_enabled,
+            approved_next_node=resolver(human_approval_node.approved_next_node_id),
+            rejected_next_node=resolver(human_approval_node.rejected_next_node_id),
+            answered_next_node=resolver(human_approval_node.answered_next_node_id),
+            # A route left from before the timeout was turned off never runs.
+            timeout_next_node=(
+                resolver(human_approval_node.timeout_next_node_id)
+                if human_approval_node.timeout_enabled
+                else None
+            ),
         )
 
     def convert_end_node_to_pydantic(

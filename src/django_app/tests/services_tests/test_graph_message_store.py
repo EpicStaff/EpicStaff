@@ -185,7 +185,7 @@ def test_each_message_is_published_unchanged_only_on_its_own_sessions_channel(
     ]
 
 
-def test_message_repeated_within_a_batch_is_stored_published_and_counted_once(
+def test_message_repeated_within_a_batch_is_stored_and_published_once(
     graph, store, redis_client
 ):
     session = _session(graph)
@@ -201,12 +201,9 @@ def test_message_repeated_within_a_batch_is_stored_published_and_counted_once(
     subscriber.close()
     assert _stored_uuids(session) == [_uuid_of(payloads[0]), _uuid_of(payloads[1])]
     assert [message["data"] for message in published] == payloads[:2]
-    assert redis_client.hget(f"session:{session.id}:token_usage", "total_tokens") == "5"
 
 
-def test_redelivered_batch_is_stored_counted_and_finished_once(
-    graph, child_graph, store, redis_client
-):
+def test_redelivered_batch_is_stored_and_finished_once(graph, child_graph, store):
     session = _session(graph)
     payloads = [
         _payload(session.id, **_usage(100, 0.5)),
@@ -221,10 +218,6 @@ def test_redelivered_batch_is_stored_counted_and_finished_once(
     assert Session.objects.filter(parent_session=session).count() == 1
     child_session = Session.objects.get(parent_session=session)
     assert GraphSessionMessage.objects.filter(session=child_session).count() == 1
-    session.refresh_from_db()
-    assert session.token_usage["total_tokens"] == 110
-    assert session.token_usage["total_cost_usd"] == pytest.approx(0.5)
-    assert redis_client.hget(f"session:{session.id}:token_usage", "total_tokens") == "110"
 
 
 def test_messages_of_a_deleted_session_are_skipped_and_the_others_stored(
@@ -248,7 +241,6 @@ def test_messages_of_a_deleted_session_are_skipped_and_the_others_stored(
     assert _stored_uuids(session) == [_uuid_of(payloads[1])]
     assert not GraphSessionMessage.objects.filter(session_id=deleted_session_id).exists()
     assert published == []
-    assert not redis_client.exists(f"session:{deleted_session_id}:token_usage")
 
 
 def test_message_the_database_rejects_is_dropped_alone_and_its_sessions_graph_end_lands(
@@ -271,14 +263,12 @@ def test_message_the_database_rejects_is_dropped_alone_and_its_sessions_graph_en
 
     published = _published(subscriber)
     subscriber.close()
-    session_with_bad_row.refresh_from_db()
     assert _stored_uuids(session) == [_uuid_of(payloads[0]), _uuid_of(payloads[3])]
     assert _stored_uuids(session_with_bad_row) == [_uuid_of(payloads[1]), _uuid_of(payloads[4])]
     assert [message["data"] for message in published] == [payloads[1], payloads[4]]
-    assert session_with_bad_row.token_usage["total_tokens"] == 9
 
 
-def test_session_whose_rows_all_fail_does_not_lose_other_sessions(graph, store, redis_client):
+def test_session_whose_rows_all_fail_does_not_lose_other_sessions(graph, store):
     session = _session(graph)
     rejected_session = _session(graph)
     payloads = [
@@ -292,7 +282,6 @@ def test_session_whose_rows_all_fail_does_not_lose_other_sessions(graph, store, 
 
     assert _stored_uuids(session) == [_uuid_of(payloads[0]), _uuid_of(payloads[2])]
     assert not GraphSessionMessage.objects.filter(session=rejected_session).exists()
-    assert not redis_client.exists(f"session:{rejected_session.id}:token_usage")
 
 
 @pytest.mark.parametrize(
@@ -393,79 +382,6 @@ def test_subgraph_copies_are_not_truncated_for_a_large_run(graph, child_graph, s
     assert GraphSessionMessage.objects.filter(session=child_session).count() == 1201
 
 
-def test_token_usage_of_a_session_is_summed_across_batches(graph, store, redis_client):
-    session = _session(graph)
-    other_session = _session(graph)
-
-    store.persist_batch(
-        [
-            _payload(session.id, **_usage(100, 0.25)),
-            _payload(session.id, "start"),
-            _payload(other_session.id, **_usage(1)),
-        ]
-    )
-    store.persist_batch([_payload(session.id, "finish", output=_usage(50, 0.5))])
-
-    stored = redis_client.hgetall(f"session:{session.id}:token_usage")
-    assert int(stored["total_tokens"]) == 150
-    assert int(stored["prompt_tokens"]) == 148
-    assert int(stored["successful_requests"]) == 2
-    assert float(stored["total_cost_usd"]) == pytest.approx(0.75)
-    assert redis_client.hget(f"session:{other_session.id}:token_usage", "total_tokens") == "1"
-
-
-def test_every_addition_keeps_the_usage_keys_alive_for_another_day(graph, store, redis_client):
-    session = _session(graph)
-    total_key = f"session:{session.id}:token_usage"
-    counted_key = f"session:{session.id}:token_usage:counted_messages"
-    store.persist_batch([_payload(session.id, **_usage(100))])
-    # As if the run had been going for almost a day.
-    redis_client.expire(total_key, 5)
-    redis_client.expire(counted_key, 5)
-
-    store.persist_batch([_payload(session.id, **_usage(1))])
-
-    assert redis_client.ttl(total_key) > 23 * 60 * 60
-    assert redis_client.ttl(counted_key) > 23 * 60 * 60
-    assert redis_client.hget(total_key, "total_tokens") == "101"
-
-
-def test_usage_of_rows_an_earlier_attempt_stored_is_counted_on_redelivery(
-    graph, store, redis_client
-):
-    session = _session(graph)
-    payloads = [_payload(session.id, **_usage(100)), _payload(session.id, **_usage(20))]
-    store.persist_batch(payloads)
-    # The rows are committed, but their usage never reached Redis (restarted empty).
-    redis_client.flushall()
-
-    store.persist_batch([*payloads, _payload(session.id, "graph_end")])
-
-    session.refresh_from_db()
-    assert session.token_usage["total_tokens"] == 120
-    assert redis_client.hget(f"session:{session.id}:token_usage", "total_tokens") == "120"
-
-
-def test_redelivery_after_a_crash_before_storing_the_total_stores_it_counted_once(
-    graph, store, redis_client, monkeypatch
-):
-    session = _session(graph, status=Session.SessionStatus.ERROR)
-    payloads = [_payload(session.id, **_usage(30))]
-
-    def crash(*args, **kwargs):
-        raise OperationalError("connection lost")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(store, "_store_token_totals", crash)
-        with pytest.raises(OperationalError):
-            store.persist_batch(payloads)
-    store.persist_batch(payloads)
-
-    session.refresh_from_db()
-    assert session.token_usage["total_tokens"] == 30
-    assert session.status_data["total_token_usage"]["total_tokens"] == 30
-
-
 def test_graph_end_is_published_when_creating_subgraph_sessions_fails_for_good(
     graph, store, redis_client
 ):
@@ -489,10 +405,8 @@ def test_graph_end_is_published_when_creating_subgraph_sessions_fails_for_good(
 
     published = _published(subscriber)
     subscriber.close()
-    session.refresh_from_db()
     assert [message["data"] for message in published] == payloads
     assert not Session.objects.filter(parent_session=session).exists()
-    assert session.token_usage["total_tokens"] == 7
 
 
 def test_transient_failure_creating_subgraph_sessions_holds_back_graph_end(
@@ -529,54 +443,48 @@ def _status(session_id, status):
     }
 
 
-def test_end_status_before_graph_end_still_ends_with_the_full_total(
+# The session total as the spend ledger writes it, one LLM call at a time.
+LEDGER_SESSION_TOTAL = {
+    "total_tokens": "1270",
+    "prompt_tokens": "1200",
+    "completion_tokens": "70",
+    "successful_requests": "2",
+    "cached_prompt_tokens": "440",
+    "cache_write_prompt_tokens": "160",
+    "total_cost_usd": "0.000765",
+}
+
+
+def test_finish_messages_leave_the_ledger_total_alone_and_the_session_stores_it(
     graph, store, redis_client, status_pubsub
 ):
     session = _session(graph)
-    redis_client.set(f"session:{session.id}:final_variables", json.dumps({"result": "done"}))
-    store.persist_batch([_payload(session.id, **_usage(100))])
+    total_key = f"session:{session.id}:token_usage"
+    redis_client.hset(total_key, mapping=LEDGER_SESSION_TOTAL)
 
-    # The status channel is not held back by the stream's backlog.
-    status_pubsub.session_status_handler(_status(session.id, "end"))
-    session.refresh_from_db()
-    total_at_end_status = session.token_usage["total_tokens"]
-    store.persist_batch([_payload(session.id, **_usage(50)), _payload(session.id, "graph_end")])
-
-    session.refresh_from_db()
-    assert total_at_end_status == 100
-    assert session.status == Session.SessionStatus.END
-    assert session.token_usage["total_tokens"] == 150
-    assert session.status_data["total_token_usage"]["total_tokens"] == 150
-    assert session.status_data["variables"] == {"result": "done"}
-
-
-def test_graph_end_before_end_status_also_ends_with_the_full_total(
-    graph, store, status_pubsub
-):
-    session = _session(graph)
-    store.persist_batch([_payload(session.id, **_usage(100)), _payload(session.id, "graph_end")])
-
+    store.persist_batch(
+        [
+            _payload(session.id, **_usage(100, 0.25)),
+            _payload(session.id, "finish", output=_usage(50, 0.5)),
+            _payload(session.id, "graph_end"),
+        ]
+    )
     status_pubsub.session_status_handler(_status(session.id, "end"))
 
+    assert redis_client.hgetall(total_key) == LEDGER_SESSION_TOTAL
     session.refresh_from_db()
+    expected_total = {
+        "total_tokens": 1270,
+        "prompt_tokens": 1200,
+        "completion_tokens": 70,
+        "successful_requests": 2,
+        "cached_prompt_tokens": 440,
+        "cache_write_prompt_tokens": 160,
+        "total_cost_usd": 0.000765,
+    }
     assert session.status == Session.SessionStatus.END
-    assert session.token_usage["total_tokens"] == 100
-    assert session.status_data["total_token_usage"]["total_tokens"] == 100
-
-
-def test_usage_arriving_after_an_error_status_reaches_the_stored_total(
-    graph, store, status_pubsub
-):
-    session = _session(graph)
-    store.persist_batch([_payload(session.id, **_usage(100))])
-    status_pubsub.session_status_handler(_status(session.id, "error"))
-
-    store.persist_batch([_payload(session.id, **_usage(30))])
-
-    session.refresh_from_db()
-    assert session.status == Session.SessionStatus.ERROR
-    assert session.token_usage["total_tokens"] == 130
-    assert session.status_data["total_token_usage"]["total_tokens"] == 130
+    assert session.token_usage == expected_total
+    assert session.status_data["total_token_usage"] == expected_total
 
 
 def _old_subgraph_copies(root_rows: list[dict]) -> dict[str, dict]:
@@ -769,7 +677,7 @@ def test_storing_a_token_total_does_not_block_message_inserts_of_that_session(
 
     monkeypatch.setattr(store.token_usage_counter, "read", insert_while_the_session_is_locked)
 
-    store.persist_batch([_payload(session.id, **_usage(5))])
+    store.persist_batch([_payload(session.id, "graph_end")])
 
     assert outcomes == [{"result": "inserted"}]
 

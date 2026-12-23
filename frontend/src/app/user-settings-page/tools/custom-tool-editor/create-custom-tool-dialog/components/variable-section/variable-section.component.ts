@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, effect, input, output, si
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, DynamicTableComponent } from '@shared/components';
 
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../../../features/create-tool-tour/create-tool-tour-anchors';
 import { TableColumnDef, TableRow } from '../../../../../../shared/components/dynamic-table/dynamic-table.models';
 import {
     createCellExtraValidators,
@@ -29,6 +30,9 @@ export class VariableSectionComponent {
     rowDropListConnectedTo = input<string[]>([]);
     rowSyncRevision = input<number>(0);
 
+    /** Forwarded straight to `app-dynamic-table.getCellTourAnchor`. See the table's input for the contract. */
+    getCellTourAnchor = input<((row: TableRow, colKey: string, rowIndex: number) => string | null) | null>(null);
+
     mode = input<VariableSectionMode>('rows');
     readOnly = input<boolean>(false);
 
@@ -45,6 +49,19 @@ export class VariableSectionComponent {
 
     private readonly indexRevision = signal(0);
     readonly effectiveRowSyncRevision = computed(() => this.rowSyncRevision() + this.indexRevision());
+
+    /** The Create Tool tour points at the top-level Agent values section; drilled-in views are not part of it. */
+    private readonly isTourAgentValuesSection = computed(
+        () => this.mode() === 'rows' && this.config().inputType === 'agent_input'
+    );
+    /** `data-tour` anchor on the section header. */
+    readonly sectionHeaderTourAnchor = computed(() =>
+        this.isTourAgentValuesSection() ? CREATE_TOOL_TOUR_ANCHORS.agentValuesSection : null
+    );
+    /** `data-tour` anchor on the section's add-row button. */
+    readonly sectionAddButtonTourAnchor = computed(() =>
+        this.isTourAgentValuesSection() ? CREATE_TOOL_TOUR_ANCHORS.agentValuesAddButton : null
+    );
 
     readonly effectiveColumnDefs = computed<TableColumnDef[]>(() => {
         const base = this.config().columnDefs;

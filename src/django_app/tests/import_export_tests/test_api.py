@@ -4,14 +4,16 @@ import pytest
 
 from django.urls import reverse
 
-from ai_models.models import LLMConfig
-from tables.models import Graph, PythonCode, PythonCodeTool, PythonNode
+from ai_models.models import LLMConfig, LLMConfigTag
+from tables.models import Graph, PythonCode, PythonNode
 from tables.import_export.services.export_service import ExportService
 from tables.import_export.registry import entity_registry
 from tables.import_export.enums import EntityType
+from tools.models import PythonCodeTool
 
 from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
+from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 
 
 def _not_a_flow_file():
@@ -94,3 +96,48 @@ def test_a_malformed_unversioned_flow_file_is_refused_and_writes_nothing(
     assert response.status_code == 400, response.content
     counts_after = (Graph.objects.count(), LLMConfig.objects.count(), PythonCodeTool.objects.count())
     assert counts_after == counts_before
+
+
+CRAFTED_TAG_KEY = "llm_configs__connection__base_url__startswith"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "guess",
+    ["https://beta-private", "https://wrong-guess"],
+    ids=["right-guess", "wrong-guess"],
+)
+def test_flow_import_result_does_not_answer_a_lookup_path_into_another_org(
+    auth_client, rich_seeded_db, beta, guess
+):
+    """The reused/created split of an import must not depend on another org's data."""
+    shared_tag = LLMConfigTag.objects.create(name="shared-tag")
+    beta_config = LLMConfig.objects.create(
+        custom_name="beta config",
+        model=rich_seeded_db["llm_config"].model,
+        org=beta,
+        connection={"base_url": "https://beta-private.example/v1"},
+    )
+    beta_config.tags.add(shared_tag)
+    # The path does tell the guesses apart; the import must not let it.
+    assert LLMConfigTag.objects.filter(**{CRAFTED_TAG_KEY: "https://beta-private"}).exists()
+    assert not LLMConfigTag.objects.filter(**{CRAFTED_TAG_KEY: "https://wrong-guess"}).exists()
+    export_data = ExportService(entity_registry).export_entities(
+        EntityType.GRAPH, [rich_seeded_db["graph"].id], policy=UNRESTRICTED_EXPORT_POLICY
+    ).data
+    export_data[EntityType.LLM_CONFIG_TAG] = [
+        {"id": 9001, "name": "shared-tag", "predefined": False, CRAFTED_TAG_KEY: guess}
+    ]
+    tag_count_before = LLMConfigTag.objects.count()
+
+    response = auth_client.post(
+        reverse("graphs-import-entity"),
+        {"file": data_to_json_file(data=export_data, filename="flow.json")},
+        format="multipart",
+    )
+
+    assert response.status_code == 200, response.content
+    tag_summary = response.json()[EntityType.LLM_CONFIG_TAG]
+    assert tag_summary["created"]["count"] == 0
+    assert [item["id"] for item in tag_summary["reused"]["items"]] == [shared_tag.id]
+    assert LLMConfigTag.objects.count() == tag_count_before

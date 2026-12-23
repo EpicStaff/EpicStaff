@@ -40,10 +40,11 @@ import { UndoRedoService } from '../../../services/undo-redo.service';
 import { createFlowConnection } from '../../../utils/connection.factory';
 import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from '../../../utils/save/diff';
 import { buildBulkSavePayload } from '../../../utils/save/payload';
+import { provideChangesTabDiff } from '../../missing-reference-note/missing-reference-note.testing';
 import { StorageGrantsFieldComponent } from '../shared/storage-grants-field/storage-grants-field.component';
+import { CdtDecisionModelEntryComponent } from './cdt-decision-model-entry/cdt-decision-model-entry.component';
 import { CdtDecisionTreeBlockComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-block/cdt-decision-tree-block.component';
 import { CdtDecisionTreeDialogComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-dialog.component';
-import { CdtSystemOneEntryComponent } from './cdt-system-one-entry/cdt-system-one-entry.component';
 import {
     CdtEnableContinueRequest,
     CdtRuleIdentityEdit,
@@ -189,8 +190,6 @@ function answerDefaultModels(models: Partial<GetDefaultModelsResponse>): void {
             flow_assistant_llm_config: null,
             cdt_llm_config: null,
             embedding_config: null,
-            voice_llm_config: null,
-            transcription_llm_config: null,
             ...models,
         } satisfies GetDefaultModelsResponse);
 }
@@ -373,7 +372,7 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
         }
     );
 
-    it('sends a new System One entry as a System One entry with the config its card emits', () => {
+    it('sends a new decision model entry as a decision model entry with the config its card emits', () => {
         configurePanelTestBed();
         const flowService = TestBed.inject(FlowService);
         flowService.setFlow({ nodes: [tableNode()], connections: [] });
@@ -384,20 +383,20 @@ describe('ClassificationDecisionTableNodePanelComponent', () => {
         fixture.detectChanges();
 
         [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.prompt-section-header button')]
-            .find((button) => button.textContent?.trim() === 'System One')!
+            .find((button) => button.textContent?.trim() === 'Decision model')!
             .click();
         fixture.detectChanges();
         (
-            fixture.debugElement.query(By.directive(CdtSystemOneEntryComponent))
-                .componentInstance as CdtSystemOneEntryComponent
-        ).promptChange.emit({ system_one_config: 7 });
+            fixture.debugElement.query(By.directive(CdtDecisionModelEntryComponent))
+                .componentInstance as CdtDecisionModelEntryComponent
+        ).promptChange.emit({ decision_config: 7 });
 
         expect(sentTableItem(panel.onSaveSilently()!)['prompt_configs']).toEqual([
             expect.objectContaining({
-                prompt_key: 'System One',
-                result_variable: 'system_one_1',
-                kind: 'system_one',
-                system_one_config: 7,
+                prompt_key: 'Decision model',
+                result_variable: 'decision_1',
+                kind: 'decision',
+                decision_config: 7,
                 questions: {},
                 llm_config: null,
             }),
@@ -723,16 +722,16 @@ describe('ClassificationDecisionTableNodePanelComponent — the pre-computation 
     });
 });
 
-describe('ClassificationDecisionTableNodePanelComponent — naming a new System One entry', () => {
-    const SYSTEM_ONE_ENTRY = {
+describe('ClassificationDecisionTableNodePanelComponent — naming a new decision model entry', () => {
+    const DECISION_ENTRY = {
         prompt_text: '',
         llm_config: null,
         output_schema: null,
         variable_mappings: {},
-        kind: 'system_one' as const,
+        kind: 'decision' as const,
     };
 
-    function addSystemOneEntry(
+    function addDecisionEntry(
         prompts: ClassificationDecisionTableNodeModel['data']['table']['prompts']
     ): ClassificationDecisionTableNodePanelComponent {
         configurePanelTestBed();
@@ -747,26 +746,26 @@ describe('ClassificationDecisionTableNodePanelComponent — naming a new System 
         fixture.componentInstance.activeTab.set('prompts');
         fixture.detectChanges();
         [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.prompt-section-header button')]
-            .find((button) => button.textContent?.trim() === 'System One')!
+            .find((button) => button.textContent?.trim() === 'Decision model')!
             .click();
         fixture.detectChanges();
         return fixture.componentInstance;
     }
 
     it('names a further entry after the first free number and keeps its result variable an identifier', () => {
-        const panel = addSystemOneEntry({
-            'System One': { ...SYSTEM_ONE_ENTRY, result_variable: 'system_one_1' },
-            'System One 3': { ...SYSTEM_ONE_ENTRY, result_variable: 'system_one_2' },
+        const panel = addDecisionEntry({
+            'Decision model': { ...DECISION_ENTRY, result_variable: 'decision_1' },
+            'Decision model 3': { ...DECISION_ENTRY, result_variable: 'decision_2' },
         });
 
-        expect(Object.keys(panel.prompts())).toEqual(['System One', 'System One 3', 'System One 2']);
-        expect(panel.prompts()['System One 2'].result_variable).toBe('system_one_3');
+        expect(Object.keys(panel.prompts())).toEqual(['Decision model', 'Decision model 3', 'Decision model 2']);
+        expect(panel.prompts()['Decision model 2'].result_variable).toBe('decision_3');
     });
 
     it('does not reuse a result variable that another entry already holds', () => {
-        const panel = addSystemOneEntry({ checker: { ...SYSTEM_ONE_ENTRY, result_variable: 'system_one_1' } });
+        const panel = addDecisionEntry({ checker: { ...DECISION_ENTRY, result_variable: 'decision_1' } });
 
-        expect(panel.prompts()['System One'].result_variable).toBe('system_one_2');
+        expect(panel.prompts()['Decision model'].result_variable).toBe('decision_2');
     });
 });
 
@@ -870,7 +869,7 @@ describe('ClassificationDecisionTableNodePanelComponent — the Default LLM sele
         const shownNames = Array.from(trigger(root).querySelectorAll('.model-name, .custom-name'), (name) =>
             name.textContent?.trim()
         );
-        expect(shownNames).toEqual(['Use Default', 'org-default-model (Org default model)']);
+        expect(shownNames).toEqual(['Use Default', 'org-default-model · Org default model']);
     });
 
     it.each([
@@ -1046,5 +1045,111 @@ describe('ClassificationDecisionTableNodePanelComponent — the LLM Override sel
 
         expect(document.getElementById(secondLabelId)?.textContent?.trim()).toBe('LLM Override');
         expect(secondLabelId).not.toBe(firstLabelId);
+    });
+});
+
+describe('ClassificationDecisionTableNodePanelComponent — the fallback LLM', () => {
+    function llmConfig(id: number, modelName: string): FullLLMConfig {
+        return {
+            id,
+            custom_name: '',
+            api_key_secret_id: 1,
+            modelDetails: { name: modelName },
+            providerDetails: null,
+        } as FullLLMConfig;
+    }
+
+    const LLM_CONFIGS = [llmConfig(4, 'gpt-primary'), llmConfig(5, 'claude-backup')];
+
+    function render({
+        fallbackLlmConfig = null as number | null,
+        isPreview = false,
+        providers = [] as Provider[],
+    } = {}): {
+        fixture: ComponentFixture<ClassificationDecisionTableNodePanelComponent>;
+        field: HTMLElement;
+    } {
+        configurePanelTestBed({
+            isPreview,
+            providers: [
+                {
+                    provide: FullLLMConfigService,
+                    useValue: { fullLLMConfigs: signal(LLM_CONFIGS), getFullLLMConfigs: () => of(LLM_CONFIGS) },
+                },
+                ...providers,
+            ],
+        });
+        const node = tableNode();
+        const fixture = renderPanel({
+            ...node,
+            data: { ...node.data, table: { ...node.data.table, fallback_llm_config: fallbackLlmConfig } },
+        } as ClassificationDecisionTableNodeModel);
+        // The header holds two model selects (Default and Fallback); this is the Fallback one's diff mark.
+        const field = (fixture.nativeElement as HTMLElement)
+            .querySelector('.fallback-llm-field')!
+            .closest<HTMLElement>('app-diff-field-mark')!;
+        return { fixture, field };
+    }
+
+    function sentFallback(fixture: ComponentFixture<ClassificationDecisionTableNodePanelComponent>): unknown {
+        return sentTableItem(fixture.componentInstance.onSaveSilently()!)['fallback_llm_config'];
+    }
+
+    it('saves the fallback LLM picked in the selector, and none after Clear', () => {
+        const { fixture, field } = render({ fallbackLlmConfig: 4 });
+        const overlay = TestBed.inject(OverlayContainer).getContainerElement();
+        const openSelector = (): void => {
+            field.querySelector<HTMLButtonElement>('button.selected-model')!.click();
+            fixture.detectChanges();
+        };
+
+        openSelector();
+        Array.from(overlay.querySelectorAll<HTMLButtonElement>('app-llm-model-item button'))
+            .find((option) => option.textContent?.includes('claude-backup'))!
+            .click();
+        fixture.detectChanges();
+        expect(sentFallback(fixture)).toBe(5);
+
+        openSelector();
+        overlay.querySelector<HTMLButtonElement>('.dropdown-footer button')!.click();
+        fixture.detectChanges();
+        expect(sentFallback(fixture)).toBeNull();
+    });
+
+    it('names a saved fallback LLM that is no longer listed by its id, not as none', () => {
+        const { field } = render({ fallbackLlmConfig: 99 });
+
+        const shown = field.querySelector('button.selected-model')!.textContent!;
+        expect(shown).toContain('99');
+        expect(shown).not.toContain('None');
+    });
+
+    it('shows the fallback LLM without a selector to open in a read-only editor', () => {
+        const { field } = render({ fallbackLlmConfig: 4, isPreview: true });
+
+        expect(field.querySelector('app-llm-model-selector button')).toBeNull();
+        expect(field.querySelector('.selected-model.readonly')!.textContent).toContain('gpt-primary');
+    });
+
+    it('marks the fallback LLM on the Changes tab when a restore changes it', () => {
+        const { field } = render({
+            fallbackLlmConfig: 5,
+            isPreview: true,
+            providers: [
+                provideChangesTabDiff({
+                    fields: [
+                        {
+                            path: 'fallback_llm_config',
+                            field: 'fallback_llm_config',
+                            status: 'changed',
+                            current: 4,
+                            version: 5,
+                        },
+                    ],
+                }),
+            ],
+        });
+
+        expect(field.classList).toContain('diff-field-mark--shown');
     });
 });

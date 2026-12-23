@@ -1,6 +1,6 @@
 """Reading a Redis stream of requests through one consumer group.
 
-Every django_app container reads the stream through the same group, so an entry
+Every consumer reads the stream through the same group, so an entry
 reaches exactly one of them. A subclass says which stream and group, and what
 to do with a batch of entries; it must acknowledge every entry it was handed.
 
@@ -18,6 +18,7 @@ from typing import Self
 
 import redis
 from django.conf import settings
+from django.db import close_old_connections
 from utils.logger import logger
 
 READ_BLOCK_MILLISECONDS = 5000
@@ -40,7 +41,7 @@ class StreamRequestConsumer(ABC):
     # How the consumer names itself in log messages.
     description: str
     # Entries read per XREADGROUP; None lets Redis return everything new. A consumer
-    # whose entries take long sets 1, so the others are left for other containers.
+    # whose entries take long sets 1, so the others are left for other consumers.
     read_count: int | None = None
 
     def __init__(
@@ -79,6 +80,9 @@ class StreamRequestConsumer(ABC):
             try:
                 self.start()
                 while True:
+                    # As Django does between requests: a connection the database dropped
+                    # or one past its age is not reused for the next batch.
+                    close_old_connections()
                     self.process_new(block_milliseconds=READ_BLOCK_MILLISECONDS)
                     consecutive_failures = 0
             except redis.RedisError:

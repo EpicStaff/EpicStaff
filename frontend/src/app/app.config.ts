@@ -20,10 +20,11 @@ import { forbiddenInterceptor } from './core/interceptors/forbidden.interceptor'
 import { networkConnectionInterceptor } from './core/interceptors/network-connection.interceptor';
 import { preflightPermissionInterceptor } from './core/interceptors/preflight-permission.interceptor';
 import { TooltipAriaDescriber } from './core/services/tooltip-aria-describer';
-import { TooltipLastKeyboardDispatcher } from './core/services/tooltip-last-keyboard-dispatcher';
+import { TooltipOverlayDispatcher } from './core/services/tooltip-overlay-dispatcher';
 import { provideAgentDefinitionsStorages } from './features/agent-definitions/agent-definitions.providers';
 import { provideAuditStorages } from './features/audit/audit.providers';
 import { provideChatStorages } from './features/chat/chat.providers';
+import { provideConfigureModelsStorages } from './features/configure-models/configure-models.providers';
 import { provideFlowsStorages } from './features/flows/flows.providers';
 import { provideKeyValueTablesStorages } from './features/key-value-tables/key-value-tables.providers';
 import { provideKnowledgeSourcesStorages } from './features/knowledge-sources/knowledge-sources.providers';
@@ -83,7 +84,7 @@ export const appConfig: ApplicationConfig = {
                 position: 'above',
             } satisfies MatTooltipDefaultOptions,
         },
-        { provide: OverlayKeyboardDispatcher, useClass: TooltipLastKeyboardDispatcher },
+        { provide: OverlayKeyboardDispatcher, useClass: TooltipOverlayDispatcher },
         { provide: AriaDescriber, useClass: TooltipAriaDescriber },
 
         { provide: APP_STORAGE, useExisting: ActiveOrgService, multi: true },
@@ -93,6 +94,7 @@ export const appConfig: ApplicationConfig = {
         ...provideFlowsStorages(),
         ...provideToolsStorages(),
         ...provideAgentDefinitionsStorages(),
+        ...provideConfigureModelsStorages(),
         ...provideKnowledgeSourcesStorages(),
         ...provideKeyValueTablesStorages(),
         ...provideChatStorages(),

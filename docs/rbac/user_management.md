@@ -111,13 +111,14 @@ Links an **existing** account to an organization.
 ```
 
 Provide `org_id`, `role_id`, and **exactly one** of `user_id` or `email`. Pick
-`user_id` from the assignable-users list; use `email` to reach an account outside
-that list.
+`user_id` from the assignable-users list; either field also reaches an account
+outside that list.
 
 - Unknown email/user_id → **404 `user_not_found`**.
 - Already a member → **400 `membership_already_exists`**.
 - Target is a superadmin → **400 `superadmin_not_assignable`**.
 - Target account is deactivated → **400 `user_not_active`**.
+- Unknown role_id → **404 `role_not_found`**.
 - Non-assignable role (the global Superadmin role, or a custom role from another
   org) → **400 `invalid_role_assignment`**.
 - Role grants permissions you do not hold in that org → **403
@@ -127,10 +128,12 @@ that list.
 **201** → the membership row.
 
 **By design:** anyone with `MEMBERSHIPS.CREATE` in an organization can add
-**any** active, non-superadmin user on the deployment to it, by email — not only
-people they can already see. After the add, that user is a member, so the caller
-sees their email and display name like any other member. Grant
-`MEMBERSHIPS.CREATE` only to people you trust with this.
+**any** active, non-superadmin user on the deployment to it, by email or by
+`user_id`, not only people they can already see, and without that user's
+consent. After the add, that user is a member, so the caller sees their email and
+display name like any other member. The distinct errors above also tell such a
+caller whether an email or id is an account, and whether it is a superadmin or
+deactivated. Grant `MEMBERSHIPS.CREATE` only to people you trust with this.
 
 ### PATCH `/api/admin/memberships/{id}/`
 
@@ -309,10 +312,16 @@ identified by `user_id`. An avatar file, if present, appears as
 Flows, agents, tools and secrets they authored stay in their organization
 with `created_by` set to null — but since no rows are destroyed by this,
 it is not reported in `affected_resources` at all. What is destroyed, and
-does appear: memberships, API keys, password-reset tokens, tool
+does appear: memberships, API keys, password-reset tokens, LLM model
 favorites, and flow-assistant conversations. Their avatar file is deleted.
 Any refresh token they hold is blacklisted, so existing sessions cannot be
 renewed.
+
+The flow sessions the account started are kept, and the copy of its email is
+removed from them and from the dashboard's session statistics, also when
+every account is wiped by `reset_user`. Statistics rows for past days may
+still show the account's numeric id, and exports downloaded earlier are not
+changed.
 
 - `400 cannot_delete_self` — a superadmin cannot delete their own account.
 - `400 last_superadmin` — cannot delete the last active superadmin.

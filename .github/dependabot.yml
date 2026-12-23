@@ -45,6 +45,12 @@ updates:
       docker:
         patterns:
           - "*"
+        # A pgvector bump updates crewdb's `vector` extension in place, and that cannot be
+        # rolled back (docs/db/CREWDB_ENTRYPOINT.md, "Base image"), so it gets a PR of its own
+        # instead of riding along with unrelated images. The leading * also matches the
+        # docker.io/ prefix the Dockerfile writes.
+        exclude-patterns:
+          - "*pgvector/pgvector"
         update-types:
           - minor
           - patch

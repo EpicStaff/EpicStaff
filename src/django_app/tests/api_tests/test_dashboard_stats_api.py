@@ -308,3 +308,102 @@ def test_flows_sorted_by_tokens(client_as, admin_acme, acme):
     flows = _get_flows(client_as(admin_acme), acme, ordering="-total").data["results"]
 
     assert [flow["graph_id"] for flow in flows] == [2, 1]
+
+
+def _starters_of_two_flows(org):
+    webhook = {"source_kind": "trigger", "source_ref": "", "trigger_type": "webhook"}
+    _stat(org, date(2026, 11, 3), "end", 4, graph_id=1, total_tokens=40, **webhook)
+    _stat(org, date(2026, 11, 3), "end", 2, graph_id=2, graph_name="Billing", total_tokens=20, **webhook)
+    _stat(org, date(2026, 11, 3), "end", 3, graph_id=1, source_ref="7", total_tokens=30)
+    _stat(org, date(2026, 11, 3), "end", 1, graph_id=2, graph_name="Billing", source_ref="8")
+
+
+def test_flows_of_one_trigger_type(client_as, admin_acme, acme):
+    _starters_of_two_flows(acme)
+
+    data = _get_flows(
+        client_as(admin_acme), acme, source_kind="trigger", source_ref="webhook"
+    ).data
+
+    assert [(flow["graph_id"], flow["runs"]) for flow in data["results"]] == [(1, 4), (2, 2)]
+    assert data["results"][0]["tokens"]["total"] == 40
+
+
+def test_flows_of_one_user(client_as, admin_acme, acme):
+    _starters_of_two_flows(acme)
+
+    data = _get_flows(client_as(admin_acme), acme, source_kind="user", source_ref="7").data
+
+    assert [(flow["graph_id"], flow["runs"]) for flow in data["results"]] == [(1, 3)]
+    assert [flow["graph_id"] for flow in data["flows"]] == [1]
+
+
+def test_sources_of_one_flow(client_as, admin_acme, acme):
+    _starters_of_two_flows(acme)
+
+    sources = _get_sources(client_as(admin_acme), acme, graph_id=[2], ordering="-sessions").data
+
+    assert [(s["source_ref"], s["sessions"]) for s in sources["results"]] == [
+        ("webhook", 2),
+        ("8", 1),
+    ]
+
+
+# (group, first day, last day of exactly 1000 periods, last day of 1001 periods)
+PERIOD_LIMIT_RANGES = [
+    ("day", "2026-01-01", "2028-09-26", "2028-09-27"),
+    ("month", "2000-01-15", "2083-04-10", "2083-05-10"),
+    ("year", "1000-03-01", "1999-06-01", "2000-06-01"),
+]
+
+
+@pytest.mark.parametrize(("group", "first", "last", "_over"), PERIOD_LIMIT_RANGES)
+def test_range_of_exactly_1000_periods_is_served(client_as, admin_acme, acme, group, first, last, _over):
+    response = _get(client_as(admin_acme), acme, **{"from": first, "to": last}, group=group)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert len(response.data["periods"]) == 1000
+
+
+@pytest.mark.parametrize(("group", "first", "_last", "over"), PERIOD_LIMIT_RANGES)
+def test_range_of_1001_periods_is_400(client_as, admin_acme, acme, group, first, _last, over):
+    response = _get(client_as(admin_acme), acme, **{"from": first, "to": over}, group=group)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.parametrize(
+    ("group", "first", "last", "count", "first_period", "last_period"),
+    [
+        # widest day range the page sends: 62 days
+        ("day", "2026-10-15", "2026-12-15", 62, "2026-10-15", "2026-12-15"),
+        # previous range of a 36-month window can touch 37 calendar months
+        ("month", "2024-12-30", "2027-12-15", 37, "2024-12-01", "2027-12-01"),
+    ],
+)
+def test_widest_dashboard_page_ranges_stay_served(
+    client_as, admin_acme, acme, group, first, last, count, first_period, last_period
+):
+    response = _get(client_as(admin_acme), acme, **{"from": first, "to": last}, group=group)
+
+    assert response.status_code == status.HTTP_200_OK
+    periods = [p["period"] for p in response.data["periods"]]
+    assert len(periods) == count
+    assert (periods[0], periods[-1]) == (first_period, last_period)
+
+
+@pytest.mark.parametrize(
+    ("group", "first", "last_period"),
+    [
+        ("day", "9999-12-01", "9999-12-31"),
+        ("month", "9999-10-15", "9999-12-01"),
+        ("year", "9998-06-01", "9999-01-01"),
+    ],
+)
+def test_range_ending_at_the_last_supported_day_is_served(
+    client_as, admin_acme, acme, group, first, last_period
+):
+    response = _get(client_as(admin_acme), acme, **{"from": first, "to": "9999-12-31"}, group=group)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data["periods"][-1]["period"] == last_period

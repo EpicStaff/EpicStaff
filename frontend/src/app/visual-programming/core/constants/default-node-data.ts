@@ -1,6 +1,9 @@
-import { NODE_COLORS, NodeType } from '@shared/models';
+import { DEFAULT_PYTHON_NODE_CODE } from '@shared/constants';
+import { CustomPythonCode, NODE_COLORS, NodeType } from '@shared/models';
+import { browserTimeZone } from '@shared/utils';
 
 import { AgentNodeData } from '../models/agent-node.model';
+import { HumanApprovalNodeData } from '../models/human-approval-node.model';
 import { KeyValueMode, KeyValueNodeData } from '../models/key-value-node.model';
 import { TelegramTriggerNodeModel } from '../models/node.model';
 import { ScheduleTriggerNodeData } from '../models/schedule-trigger.model';
@@ -41,9 +44,9 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         inline_surface: null,
         tasks: [],
     }),
-    [NodeType.PYTHON]: () => ({
+    [NodeType.PYTHON]: (): CustomPythonCode => ({
         name: 'Python Node',
-        code: 'def main():\n    return\n',
+        code: DEFAULT_PYTHON_NODE_CODE,
         entrypoint: 'main',
     }),
     [NodeType.TASK]: (): TaskNodeData => ({
@@ -122,22 +125,19 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         fields: [],
         test_payload: {},
     }),
-    [NodeType.SCHEDULE_TRIGGER]: (): ScheduleTriggerNodeData => {
-        const rawTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        return {
-            isActive: false,
-            runMode: 'once',
-            startDateTime: '',
-            intervalEvery: null,
-            intervalUnit: null,
-            weekdays: [],
-            endType: 'never',
-            endDateTime: null,
-            maxRuns: null,
-            currentRuns: 0,
-            timezone: rawTz === 'Europe/Kiev' ? 'Europe/Kyiv' : rawTz,
-        };
-    },
+    [NodeType.SCHEDULE_TRIGGER]: (): ScheduleTriggerNodeData => ({
+        isActive: false,
+        runMode: 'once',
+        startDateTime: '',
+        intervalEvery: null,
+        intervalUnit: null,
+        weekdays: [],
+        endType: 'never',
+        endDateTime: null,
+        maxRuns: null,
+        currentRuns: 0,
+        timezone: browserTimeZone(),
+    }),
     [NodeType.END]: () => ({
         output_map: { context: 'variables' },
     }),
@@ -153,5 +153,16 @@ export const DEFAULT_NODE_DATA: Partial<Record<NodeType, () => unknown>> = {
         key_value_table: null,
         mode: DEFAULT_KEY_VALUE_MODE,
         entries: [],
+    }),
+    [NodeType.HUMAN_APPROVAL]: (): HumanApprovalNodeData => ({
+        message: '',
+        approver_user_ids: [],
+        approvers: [],
+        response_type: 'boolean',
+        choices: [],
+        allow_multiple_choices: false,
+        allow_other_answer: false,
+        timeout_enabled: false,
+        timeout_seconds: null,
     }),
 };

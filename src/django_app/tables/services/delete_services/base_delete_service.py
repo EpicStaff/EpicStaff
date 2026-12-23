@@ -85,6 +85,14 @@ class BaseDeleteService(ABC):
         report = self.collect_usage([instance.pk])[instance.pk]
         if report.blocked:
             raise InUseRestrictedError()
+        self.before_delete([instance.pk])
+
+    def before_delete(self, ids: list[int]) -> None:
+        """Run inside the delete's transaction, once the rows to delete are known and locked.
+
+        For an entity whose delete must first end or refuse something else; raising
+        rolls the whole delete back. Does nothing by default.
+        """
 
     def delete(self, ids: list[int]) -> BulkDeleteResult:
         """Delete every requested id this caller may delete, and report the rest.
@@ -112,6 +120,7 @@ class BaseDeleteService(ABC):
             usage = self.collect_usage(found_ids)
             deletable, skipped = self._partition(found, usage)
             deletable_ids = [obj.pk for obj in deletable]
+            self.before_delete(deletable_ids)
             deleted_ids, blocked_at_delete = self._delete_rows(deletable, self.user)
 
         # Usage was needed above to decide what to skip, but it is the preview
@@ -220,9 +229,7 @@ class BaseDeleteService(ABC):
         Revisit this the moment a PROTECT lands on any of them.
 
         A recycle-bin root (last-edit tracked) goes through move_to_recycle_bin,
-        the same call a single DELETE makes, so the deleter is recorded. A
-        soft-delete root outside the bin (GraphVersion) is soft-deleted with
-        nothing to record.
+        the same call a single DELETE makes, so the deleter is recorded.
 
         ImproperlyConfigured is deliberately NOT caught: it means a broken FK
         declaration, which is a bug to surface, not a row to skip.

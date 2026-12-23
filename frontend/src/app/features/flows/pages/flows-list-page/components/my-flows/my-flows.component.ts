@@ -18,12 +18,14 @@ import { Router, RouterLink } from '@angular/router';
 import {
     AuthorshipDetailsDialogService,
     AuthorshipDetailsSource,
+    dialogShellConfig,
     FetchErrorStateComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
 } from '@shared/components';
 import { DragScrollDirective } from '@shared/directives';
 import { BulkDeleteService, LABELS_STORE } from '@shared/services';
-import { httpFailureReason } from '@shared/utils';
+import { httpFailureReason, isSpendLimitRefusal } from '@shared/utils';
 import { filter, switchMap } from 'rxjs/operators';
 
 import { ToastService } from '../../../../../../services/notifications';
@@ -203,10 +205,7 @@ export class MyFlowsComponent implements AfterViewChecked {
             case 'viewSessions':
                 this.flowApiService.getGraphById(event.flow.id, false).subscribe({
                     next: (graph) => {
-                        this.dialog.open(FlowSessionsListComponent, {
-                            data: { flow: graph },
-                            panelClass: 'custom-dialog-panel',
-                        });
+                        this.dialog.open(FlowSessionsListComponent, largeDialogShellConfig({ data: { flow: graph } }));
                     },
                     error: () => {
                         this.toastService.error('Failed to load flow');
@@ -266,20 +265,22 @@ export class MyFlowsComponent implements AfterViewChecked {
     }
 
     private openRenameDialog(flow: GetGraphLightRequest): void {
-        const dialogRef = this.dialog.open<GraphDto | string>(FlowRenameDialogComponent, {
-            data: {
-                flowName: flow.name,
-                flow: {
-                    id: flow.id,
-                    name: flow.name,
-                    description: flow.description,
-                    label_ids: flow.label_ids,
-                    save_version: flow.save_version,
+        const dialogRef = this.dialog.open<GraphDto | string>(
+            FlowRenameDialogComponent,
+            dialogShellConfig({
+                data: {
+                    flowName: flow.name,
+                    flow: {
+                        id: flow.id,
+                        name: flow.name,
+                        description: flow.description,
+                        label_ids: flow.label_ids,
+                        save_version: flow.save_version,
+                    },
                 },
-            },
-            width: '500px',
-            providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
-        });
+                providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
+            })
+        );
 
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (!result) return;
@@ -288,11 +289,14 @@ export class MyFlowsComponent implements AfterViewChecked {
     }
 
     private openCopyDialog(flow: GetGraphLightRequest): void {
-        const dialogRef = this.dialog.open<string>(FlowRenameDialogComponent, {
-            // The backend appends " #N" when the name is taken, so the source name is the default.
-            data: { flowName: flow.name, title: 'Copy Flow' },
-            providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
-        });
+        const dialogRef = this.dialog.open<string>(
+            FlowRenameDialogComponent,
+            dialogShellConfig({
+                // The backend appends " #N" when the name is taken, so the source name is the default.
+                data: { flowName: flow.name, title: 'Copy Flow' },
+                providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
+            })
+        );
 
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((newName) => {
             if (newName && newName.trim().length > 0) {
@@ -324,7 +328,14 @@ export class MyFlowsComponent implements AfterViewChecked {
             },
             error: (err: HttpErrorResponse) => {
                 console.error(`Error running flow ${flow.id}`, err);
-                this.toastService.error(`Couldn't run "${flow.name}". ${httpFailureReason(err)}`);
+                this.toastService.error(
+                    `Couldn't run "${flow.name}". ${httpFailureReason(err)}`,
+                    undefined,
+                    undefined,
+                    {
+                        fullText: isSpendLimitRefusal(err),
+                    }
+                );
             },
         });
     }

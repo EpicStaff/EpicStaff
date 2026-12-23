@@ -1,6 +1,7 @@
 import { NodeType } from '@shared/models';
 
 import { GraphDto } from '../../../features/flows/models/graph.model';
+import { GraphVersionSnapshot } from '../../../features/flows/models/graph-version-preview.model';
 import { TEST_EXECUTION_TIMEOUT_LIMITS } from '../../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
 import { PromptConfig } from '../../core/models/classification-decision-table.model';
 import {
@@ -14,8 +15,16 @@ import {
 } from '../../core/models/node.model';
 import { ScheduleTriggerNodeData } from '../../core/models/schedule-trigger.model';
 import { buildFlowModelFromGraphDto } from '../load';
+import { buildPreviewFlowModel } from '../load/snapshot/map-snapshot-to-graph-dto';
 import { getNodeDiff } from '../save';
-import { liveAgent, liveClassificationTable, liveGraph, liveTask } from '../testing/live-graph.fixture';
+import {
+    liveAgent,
+    liveClassificationTable,
+    liveGraph,
+    liveHumanApproval,
+    liveTask,
+} from '../testing/live-graph.fixture';
+import { exported } from '../testing/version-snapshot.fixture';
 import { diffProjections } from './diff-fields';
 import { IGNORED_NODE_PATHS, ProjectionContext, projectNode, SEMANTIC_PROJECTIONS } from './semantic-projections';
 
@@ -57,7 +66,7 @@ const richGraph: GraphDto = {
                     result_variable: 'answer',
                     variable_mappings: {},
                     kind: 'llm',
-                    system_one_config: null,
+                    decision_config: null,
                     questions: {},
                     input_map: {},
                 },
@@ -69,8 +78,8 @@ const richGraph: GraphDto = {
                     output_schema: {},
                     result_variable: 'checked',
                     variable_mappings: {},
-                    kind: 'system_one',
-                    system_one_config: 4,
+                    kind: 'decision',
+                    decision_config: 4,
                     questions: {
                         correct: { type: 'noul', instructions: 'Is it correct?', criteria: { true: 'yes' } },
                         tone: { type: 'choice', instructions: 'Which tone?', criteria: { calm: 'Calm' } },
@@ -100,6 +109,7 @@ function expectedSavedPath(type: NodeType): string {
 const stubContext: ProjectionContext = {
     nodeKey: (canvasId) => (canvasId ? `key:${canvasId}` : null),
     executionTimeoutLimits: TEST_EXECUTION_TIMEOUT_LIMITS,
+    canViewMembers: true,
 };
 
 function recordReads<T extends object>(target: T, reads: Set<string>, path = ''): T {
@@ -259,7 +269,7 @@ describe('classification decision table prompt projection', () => {
     const table = buildFlowModelFromGraphDto(liveGraph).nodes.find(
         (node): node is ClassificationDecisionTableNodeModel => node.type === NodeType.CLASSIFICATION_TABLE
     )!;
-    // As the editor creates them: an LLM prompt has no kind or System One fields; a System One entry has them all.
+    // As the editor creates them: an LLM prompt has no kind or decision model fields; a decision model entry has them all.
     const llmPrompt: PromptConfig = {
         prompt_text: 'Which team?',
         llm_config: 3,
@@ -267,9 +277,9 @@ describe('classification decision table prompt projection', () => {
         result_variable: 'team',
         variable_mappings: {},
     };
-    const systemOneEntry: PromptConfig = {
-        kind: 'system_one',
-        system_one_config: 4,
+    const decisionEntry: PromptConfig = {
+        kind: 'decision',
+        decision_config: 4,
         questions: {
             correct: { type: 'noul', instructions: 'Is it correct?' },
             tone: { type: 'choice', instructions: 'Which tone?', criteria: { calm: 'Calm', angry: 'Angry' } },
@@ -294,44 +304,44 @@ describe('classification decision table prompt projection', () => {
     }
 
     const questionsWith = (changes: Record<string, unknown>): PromptConfig['questions'] =>
-        ({ ...systemOneEntry.questions, ...changes }) as PromptConfig['questions'];
+        ({ ...decisionEntry.questions, ...changes }) as PromptConfig['questions'];
 
     it.each<[string, PromptConfig, PromptConfig, string[]]>([
         // Load paths and stored defaults: the same prompt, never a change.
         [
-            'an LLM prompt saved before System One (no kind) and one the editor holds as llm',
+            'an LLM prompt saved before decision models (no kind) and one the editor holds as llm',
             llmPrompt,
-            { ...llmPrompt, kind: 'llm', system_one_config: null, questions: {}, input_map: {} },
+            { ...llmPrompt, kind: 'llm', decision_config: null, questions: {}, input_map: {} },
             [],
         ],
         ['an output schema stored empty and one never set', llmPrompt, { ...llmPrompt, output_schema: {} }, []],
         [
-            'stale System One values on an LLM prompt',
+            'stale decision model values on an LLM prompt',
             llmPrompt,
-            { ...llmPrompt, kind: 'llm', system_one_config: 9, questions: questionsWith({}), input_map: { a: 'b' } },
+            { ...llmPrompt, kind: 'llm', decision_config: 9, questions: questionsWith({}), input_map: { a: 'b' } },
             [],
         ],
         [
-            'stale LLM values on a System One entry',
-            systemOneEntry,
-            { ...systemOneEntry, prompt_text: 'Old prompt', llm_config: 5, output_schema: { type: 'object' } },
+            'stale LLM values on a decision model entry',
+            decisionEntry,
+            { ...decisionEntry, prompt_text: 'Old prompt', llm_config: 5, output_schema: { type: 'object' } },
             [],
         ],
         [
             'an input map stored empty and one never set',
-            { ...systemOneEntry, input_map: undefined },
-            { ...systemOneEntry, input_map: {} },
+            { ...decisionEntry, input_map: undefined },
+            { ...decisionEntry, input_map: {} },
             [],
         ],
         [
             'no config stored as null and one never set',
-            { ...systemOneEntry, system_one_config: undefined },
-            { ...systemOneEntry, system_one_config: null },
+            { ...decisionEntry, decision_config: undefined },
+            { ...decisionEntry, decision_config: null },
             [],
         ],
         [
             'Choice options in another order',
-            systemOneEntry,
+            decisionEntry,
             questionsEntry({
                 tone: { type: 'choice', instructions: 'Which tone?', criteria: { angry: 'Angry', calm: 'Calm' } },
             }),
@@ -345,66 +355,61 @@ describe('classification decision table prompt projection', () => {
         ],
         // Real changes.
         [
-            'the kind: an LLM prompt becomes a System One entry',
+            'the kind: an LLM prompt becomes a decision model entry',
             llmPrompt,
-            systemOneEntry,
+            decisionEntry,
             [
                 'prompts[key=check].kind',
                 'prompts[key=check].prompt_text',
                 'prompts[key=check].llm_config',
                 'prompts[key=check].result_variable',
-                'prompts[key=check].system_one_config',
+                'prompts[key=check].decision_config',
                 'prompts[key=check].input_map',
                 'prompts[key=check].questions',
             ],
         ],
         [
-            'the kind: a System One entry becomes an LLM prompt',
-            systemOneEntry,
+            'the kind: a decision model entry becomes an LLM prompt',
+            decisionEntry,
             llmPrompt,
             [
                 'prompts[key=check].kind',
                 'prompts[key=check].prompt_text',
                 'prompts[key=check].llm_config',
                 'prompts[key=check].result_variable',
-                'prompts[key=check].system_one_config',
+                'prompts[key=check].decision_config',
                 'prompts[key=check].input_map',
                 'prompts[key=check].questions',
             ],
         ],
-        [
-            'the config',
-            systemOneEntry,
-            { ...systemOneEntry, system_one_config: 6 },
-            ['prompts[key=check].system_one_config'],
-        ],
+        ['the config', decisionEntry, { ...decisionEntry, decision_config: 6 }, ['prompts[key=check].decision_config']],
         [
             'an input map row',
-            systemOneEntry,
-            { ...systemOneEntry, input_map: { text: 'variables.body' } },
+            decisionEntry,
+            { ...decisionEntry, input_map: { text: 'variables.body' } },
             ['prompts[key=check].input_map'],
         ],
         [
             'the instructions of a question',
-            systemOneEntry,
+            decisionEntry,
             questionsEntry({ correct: { type: 'noul', instructions: 'Is it right?' } }),
             ['prompts[key=check].questions'],
         ],
         [
             'a Noul meaning',
-            systemOneEntry,
+            decisionEntry,
             questionsEntry({ correct: { type: 'noul', instructions: 'Is it correct?', criteria: { false: 'no' } } }),
             ['prompts[key=check].questions'],
         ],
         [
             'a Choice option',
-            systemOneEntry,
+            decisionEntry,
             questionsEntry({ tone: { type: 'choice', instructions: 'Which tone?', criteria: { calm: 'Calm' } } }),
             ['prompts[key=check].questions'],
         ],
         [
             'the order of Score levels',
-            systemOneEntry,
+            decisionEntry,
             questionsEntry({ quality: { type: 'score', instructions: 'How good?', criteria: ['high', 'mid', 'low'] } }),
             ['prompts[key=check].questions'],
         ],
@@ -413,7 +418,7 @@ describe('classification decision table prompt projection', () => {
     });
 
     function questionsEntry(changes: Record<string, unknown>): PromptConfig {
-        return { ...systemOneEntry, questions: questionsWith(changes) };
+        return { ...decisionEntry, questions: questionsWith(changes) };
     }
 });
 
@@ -546,5 +551,62 @@ describe('text the backend stores trimmed', () => {
         ],
     ])('%s typed with a trailing newline is not a change; an edit is', (_case, stored, edit) => {
         expect(changedPaths(stored, edit)).toEqual([]);
+    });
+});
+
+describe('human approval approvers projection', () => {
+    const MIA = { id: 5, name: 'Mia Member', email: 'mia@example.com' };
+    const ZOE = { id: 6, name: 'Zoe Admin', email: 'zoe@example.com' };
+    const LIAM = { id: 9, name: 'Liam Lee', email: 'liam@example.com' };
+
+    /**
+     * The live node as the graph GET sends it: the approvers' names and emails only to a reader who may view members,
+     * their ids to everyone.
+     */
+    function liveNode(approvers: (typeof MIA)[], canViewMembers: boolean): NodeModel {
+        const graph: GraphDto = {
+            ...liveGraph,
+            human_approval_node_list: [
+                {
+                    ...liveHumanApproval,
+                    approver_user_ids: approvers.map((approver) => approver.id),
+                    approvers: canViewMembers ? approvers : [],
+                },
+            ],
+        };
+        return buildFlowModelFromGraphDto(graph).nodes.find((node) => node.type === NodeType.HUMAN_APPROVAL)!;
+    }
+
+    /** The version's node as the preview loads it; the preview sends `null` emails to a reader who may not view members. */
+    function versionNode(approvers: (typeof MIA)[], canViewMembers: boolean): NodeModel {
+        const row: Record<string, unknown> = { ...liveHumanApproval };
+        delete row['approver_user_ids'];
+        delete row['approvers'];
+        const emails = approvers.map((approver) => (canViewMembers ? approver.email : null));
+        const snapshot = {
+            nodes: [exported('HumanApprovalNode', { ...row, approver_member_emails: emails })],
+            edge_list: [],
+        } as unknown as GraphVersionSnapshot;
+        return buildPreviewFlowModel(snapshot, new Map(), []).flow.nodes.find(
+            (node) => node.type === NodeType.HUMAN_APPROVAL
+        )!;
+    }
+
+    function changedFields(current: (typeof MIA)[], version: (typeof MIA)[], canViewMembers: boolean): string[] {
+        const context: ProjectionContext = { ...stubContext, canViewMembers };
+        return diffProjections(
+            projectNode(liveNode(current, canViewMembers), context),
+            projectNode(versionNode(version, canViewMembers), context)
+        ).map((change) => change.field);
+    }
+
+    it.each([
+        // Without Members:Read only the count is known, so the same count is no change.
+        ['without Members:Read, the same number of approvers is no change', false, [MIA, ZOE], [ZOE, MIA], 0],
+        ['without Members:Read, another number of approvers is a change', false, [MIA], [MIA, ZOE], 1],
+        ['with Members:Read, the same approvers is no change', true, [MIA, ZOE], [ZOE, MIA], 0],
+        ['with Members:Read, another approver is a change', true, [MIA, ZOE], [MIA, LIAM], 1],
+    ])('%s', (_case, canViewMembers, current, version, changes) => {
+        expect(changedFields(current, version, canViewMembers)).toHaveLength(changes);
     });
 });

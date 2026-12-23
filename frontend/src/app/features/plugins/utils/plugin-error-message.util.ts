@@ -74,15 +74,125 @@ export const PLUGIN_ERROR_MESSAGES: Readonly<Record<PluginErrorCode, string>> = 
     invalid_restore_phrase: 'The confirmation text does not match. Type it exactly as shown.',
     plugin_development_mode_off: 'Plugin development mode is off on this deployment.',
     throttled: 'Too many requests. Wait a moment and try again.',
+    market_listing_not_found:
+        'The market source no longer lists this plugin, or no longer offers a stable version of it.',
+    market_listing_changed:
+        'The market no longer offers this version since the Store was loaded. Install the version the Store lists now.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_package_mismatch:
+        "The package the market sent does not match the market's listing of it, so EpicStaff refused it. Nothing was " +
+        'stored.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_package_untrusted:
+        'The package is not signed by a key its market source pins now, so EpicStaff will not install it.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    plugin_identifier_taken:
+        'A plugin with this identifier is already installed, or waiting for review, from an upload or another source.',
+    market_source_removed:
+        'The market source this package came from was removed, so its keys can no longer be checked. Reject the ' +
+        'package.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES), which says which case applies.
+    plugin_bound_to_market:
+        'This plugin was installed from a market source, so an upload cannot replace it. Update it from its market ' +
+        'source on the plugin\'s page. If its source was removed, it cannot be updated: use "Delete permanently" on ' +
+        'the plugin, which deletes its data, and install it again.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_release_revoked: 'The market revoked this version, so EpicStaff will not install it.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_index_expired:
+        "This market source's list of plugins has expired. Sync the source again once the market publishes a fresh " +
+        'one.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_url_refused:
+        'This address cannot be used for a market. Use an https address of a public host, without a query or fragment.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_unreachable: "EpicStaff couldn't reach the market. Check the address and try again.",
+    market_file_too_large: 'A market file is larger than EpicStaff accepts.',
+    market_invalid: "The market's files do not follow the market protocol.",
+    market_signature_invalid:
+        "A market file's signature does not verify with the market's key. The file may have been changed after it " +
+        'was signed.',
+    market_key_changed:
+        "The market's signing key changed since you checked its fingerprint. Check the market again and compare the " +
+        'new fingerprint.',
+    market_source_exists: 'This market is already added.',
+    market_source_not_found: 'This market source no longer exists. Reload the list.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES), which says whether a token was
+    // missing, refused, or can no longer be decrypted.
+    market_access_denied:
+        "The market refused EpicStaff's request: it is private and needs a valid read token. Enter the market's read " +
+        'token, or replace the one the source has.',
+    // Recorded on a source by its sync only. Shown only when the server sends no message of its own (see
+    // SERVER_MESSAGE_CODES), which names the key and its fingerprint.
+    market_key_unconfirmed:
+        'The market now signs with a new key that you have not confirmed, so EpicStaff refused its files and kept the ' +
+        'last good listing. Confirm the new key on the Sources page only if its operator gave you its fingerprint.',
+    market_rolled_back:
+        'The market served older files than the ones EpicStaff already has, so EpicStaff kept the last good copy. ' +
+        "This can mean the market's host was tampered with.",
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_protocol_unsupported:
+        'The market uses a version of the market protocol this EpicStaff cannot read. Update EpicStaff to read this ' +
+        'market.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_over_limit:
+        'Checking a market file used more CPU time, memory or time than EpicStaff allows, so EpicStaff stopped it.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES).
+    market_sync_error: 'An unexpected error stopped the sync. The last good listing is kept.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES), which names the setting.
+    market_internal_network_disabled:
+        'This EpicStaff does not allow markets on the internal network. The server administrator must enable ' +
+        'PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED first.',
+    // The problem itself comes in `errors[]`, at `internal_ca_certificates`.
+    market_internal_ca_invalid: 'The CA certificates are not valid. Fix the problem listed and try again.',
+    market_internal_ca_refused:
+        'CA certificates are allowed only for a market on the internal network. Mark the market as on the internal ' +
+        'network, or remove the certificates.',
+    // The Store's organization actions answer it when the plugin declares access the caller's role does not have.
+    permission_escalation_denied:
+        "This plugin needs access your role doesn't have in this organization, so you can't turn it on. Ask a " +
+        'SuperAdmin.',
+    grant_suspended_by_superadmin:
+        'A SuperAdmin suspended this plugin in your organization, so only a SuperAdmin can bring it back.',
+    plugin_request_not_needed: 'You can add this plugin to your organization yourself, so there is no need to ask.',
+    // Shown only when the server sends no message of its own (see SERVER_MESSAGE_CODES), which says which limit
+    // applies.
+    plugin_request_too_soon: 'You asked for this plugin recently. Try again later.',
+    plugin_request_no_recipient:
+        'Your organization has no admin with an email address, so nobody can be asked. Ask your SuperAdmin.',
+    plugin_request_email_unavailable:
+        "Email isn't set up on this EpicStaff, so requests can't be sent. Ask your SuperAdmin.",
+    plugin_request_not_delivered:
+        "The email to your organization's admins could not be sent, so nothing was recorded. Try again later.",
 };
 
 /**
- * Codes whose server message is what the UI shows, because it names what only the server knows: the plugin, or the
- * versions it compared.
+ * Codes whose server message is what the UI shows, because it names what only the server knows: the plugin, the
+ * versions it compared, the rule a market address breaks, where the market redirected to, which field of a market
+ * package differs from its listing, which source and key a market package was judged against, where the plugin of a
+ * taken identifier came from, which market revoked a release and why, which file uses which market protocol, which
+ * file went over which check limit, the reference an unexpected sync error is logged under, why a market refused
+ * access (no token, a refused one, or one EpicStaff can no longer decrypt), which new key waits for confirmation,
+ * which request limit a plugin request ran into, or which server setting allows markets on the internal network.
  */
 const SERVER_MESSAGE_CODES: ReadonlySet<PluginErrorCode> = new Set<PluginErrorCode>([
     'plugin_suspended',
     'plugin_version_not_newer',
+    'market_url_refused',
+    'market_unreachable',
+    'market_package_mismatch',
+    'market_package_untrusted',
+    'plugin_identifier_taken',
+    'plugin_bound_to_market',
+    'market_release_revoked',
+    'market_index_expired',
+    'market_protocol_unsupported',
+    'market_over_limit',
+    'market_sync_error',
+    'market_access_denied',
+    'market_key_unconfirmed',
+    'plugin_request_too_soon',
+    'market_internal_network_disabled',
 ]);
 
 /**
@@ -103,10 +213,29 @@ function isPluginErrorCode(code: unknown): code is PluginErrorCode {
 }
 
 /**
- * Turns a failed plugin request into what the UI shows: the message for a known `code` (the server's own for a code
- * whose message names the plugin), the server's own message for an unknown code, else `fallback`; and the problems
- * the server listed: the located ones, and for a problem-list code also those of the whole request. Any 413 is
- * `package_too_large`, because nginx may refuse an oversized upload before Django, with an HTML body.
+ * What the UI says for an error `code` and the server's message about it: the message for a known code (the server's
+ * own for a code whose message names what only the server knows), the server's own message for an unknown code, else
+ * `fallback`. Without a server message it is the code's own text.
+ */
+export function pluginErrorMessage(code: unknown, serverMessage: string | null, fallback: string): string {
+    const message = serverMessage || null;
+    if (!isPluginErrorCode(code)) return message ?? fallback;
+    return SERVER_MESSAGE_CODES.has(code) && message ? message : PLUGIN_ERROR_MESSAGES[code];
+}
+
+/**
+ * The server's own sentence in a failed plugin request's body, for a caller that must show it whatever the code; `null`
+ * when the answer has none.
+ */
+export function pluginServerMessage(error: unknown): string | null {
+    return extractServerMessage(error);
+}
+
+/**
+ * Turns a failed plugin request into what the UI shows: the message of `pluginErrorMessage`, and the problems the
+ * server listed: the located ones, and for a problem-list code (a refused package, an invalid market, refused CA
+ * certificates) also those of the whole request. Any 413 is `package_too_large`, because nginx may refuse an
+ * oversized upload before Django, with an HTML body.
  */
 export function toPluginErrorView(error: unknown, fallback: string): PluginErrorView {
     if (!(error instanceof HttpErrorResponse)) return { code: null, message: fallback, items: [] };
@@ -116,10 +245,6 @@ export function toPluginErrorView(error: unknown, fallback: string): PluginError
     const code = extractErrorCode(error);
     const listsWholeRequestProblems = code !== null && PROBLEM_LIST_CODES.has(code);
     const items = extractApiErrors(error).filter((item) => item.attr !== null || listsWholeRequestProblems);
-    const serverMessage = extractServerMessage(error);
-    if (isPluginErrorCode(code)) {
-        const message = SERVER_MESSAGE_CODES.has(code) && serverMessage ? serverMessage : PLUGIN_ERROR_MESSAGES[code];
-        return { code, message, items };
-    }
-    return { code: null, message: serverMessage ?? fallback, items };
+    const message = pluginErrorMessage(code, extractServerMessage(error), fallback);
+    return { code: isPluginErrorCode(code) ? code : null, message, items };
 }

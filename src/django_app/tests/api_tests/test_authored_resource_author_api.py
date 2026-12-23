@@ -10,11 +10,12 @@ from rbac.models import Organization
 from tables.models import Graph, Label
 from ai_models.models import EmbeddingConfig, LLMConfig
 from tables.models.graph_models import GraphNote
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
-from tables.models.webhook_models import RealtimeChannel, WebhookTrigger
+from tables.models.python_models import PythonCode
+from tables.models.webhook_models import WebhookTrigger
+from realtime.models import RealtimeChannel
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.user_summary_helpers import expected_user_summary
+from tools.models import McpTool, PythonCodeTool
 
 _PYTHON_CODE_DATA = {"code": "def main(): return 1", "entrypoint": "main", "libraries": []}
 

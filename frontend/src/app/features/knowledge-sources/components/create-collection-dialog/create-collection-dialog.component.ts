@@ -1,5 +1,5 @@
-import { CdkMonitorFocus } from '@angular/cdk/a11y';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { NgComponentOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -7,27 +7,30 @@ import {
     Component,
     computed,
     DestroyRef,
+    EnvironmentInjector,
     inject,
     signal,
     ViewChild,
     viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltipModule } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
+    DialogShellBeforeClose,
+    DialogShellComponent,
     StepConfig,
     StepperComponent,
 } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { extractFieldErrors, extractServerMessage } from '@shared/utils';
+import { extractFieldErrors, extractServerMessage, isSpendLimitRefusal } from '@shared/utils';
 import { EMPTY, filter, Observable, of } from 'rxjs';
-import { catchError, finalize, map, switchMap } from 'rxjs/operators';
+import { catchError, finalize, map, switchMap, tap } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import { CreateKnowledgeTourActions } from '../../../create-knowledge-tour/create-knowledge-tour-actions.service';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { RAG_TYPE_CONFIG } from '../../constants/constants';
 import { RagType } from '../../models/base-rag.model';
 import { CreateCollectionStep } from '../../models/collection.model';
@@ -58,10 +61,9 @@ export interface CreateCollectionDialogData {
         StepperComponent,
         StepUploadFilesComponent,
         StepSelectRagComponent,
-        AppSvgIconComponent,
+        CdkScrollable,
+        DialogShellComponent,
         NgComponentOutlet,
-        MatTooltipModule,
-        CdkMonitorFocus,
         GraphRagTabbedViewComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -79,6 +81,10 @@ export class CreateCollectionDialogComponent {
     private indexingConfirmation = inject(IndexingConfirmationDialogService);
     private ragDeleteRegistry = inject(RagDeleteRegistryService);
     private permissionService = inject(PermissionsService);
+    private tourActions = inject(CreateKnowledgeTourActions);
+    // Root environment injector — indexing kicks off fire-and-forget (see `handleIndexing`) and must
+    // outlive this dialog, which the tour closes the moment indexing starts.
+    private rootInjector = inject(EnvironmentInjector);
 
     currentStepIndex = signal(0);
     selectedRagType = signal<RagType | null>(null);
@@ -105,6 +111,43 @@ export class CreateCollectionDialogComponent {
             .uploadingDocuments()
             .some((document) => document.source_collection === this.data.collection_id)
     );
+
+    protected isTourLockingHeaderNext = this.tourActions.isHeaderNextLockedByTour;
+    protected isTourLockingHeaderBack = this.tourActions.isHeaderBackLockedByTour;
+
+    /** Releases the strategy once the user agrees to drop the edit. */
+    readonly confirmClose: DialogShellBeforeClose = () =>
+        this.confirmLeavingUpload().pipe(
+            tap((canClose) => {
+                if (canClose) this.strategy()?.dispose?.();
+            })
+        );
+
+    constructor() {
+        const pickedFileCount = computed(() => this.selectedDocuments().length);
+        const invalidPickedFileCount = computed(
+            () => this.selectedDocuments().filter((d) => !d.isValidType || !d.isValidSize).length
+        );
+        const removeInvalidPickedFiles = () => {
+            this.selectedDocuments.update((docs) => docs.filter((d) => d.isValidType && d.isValidSize));
+        };
+        const unregisterDialog = this.tourActions.registerCreateCollectionDialog(() => this.dialogRef.close());
+        const unregisterCount = this.tourActions.registerPickedFileCount(pickedFileCount);
+        const unregisterInvalid = this.tourActions.registerInvalidPickedFiles(
+            invalidPickedFileCount,
+            removeInvalidPickedFiles
+        );
+
+        const unregisterRag = this.tourActions.registerSelectedRag(this.selectedRagType);
+        const unregisterEmbedder = this.tourActions.registerSelectedEmbedder(this.selectedEmbedder);
+        this.destroyRef.onDestroy(() => {
+            unregisterDialog();
+            unregisterCount();
+            unregisterInvalid();
+            unregisterRag();
+            unregisterEmbedder();
+        });
+    }
 
     canProceedSelectRag = computed(() => {
         const type = this.selectedRagType();
@@ -136,7 +179,7 @@ export class CreateCollectionDialogComponent {
         {
             id: CreateCollectionStep.CONFIGURE,
             label: 'Configure',
-            proceedLabel: 'Save & run indexing',
+            proceedLabel: 'Index selected',
             onProceed: () => this.handleIndexing(),
             canProceed: () => this.strategy()?.canIndex() ?? false,
             hideProceed: () => !this.permissionService.can(ResourceCode.KnowledgeSources, ActionCode.Update),
@@ -305,19 +348,36 @@ export class CreateCollectionDialogComponent {
                     this.toastService.error('Some documents failed to save. Fix the errors and retry.');
                     return EMPTY;
                 }
-                return strategy.startIndexing({ ...componentData, configIds, shouldSave, pendingDeleteIds }).pipe(
-                    catchError((err: HttpErrorResponse) => {
-                        const fieldErrors = extractFieldErrors(err);
-                        const isShownInline =
-                            fieldErrors.length > 0 && !!componentInstance.showsServerErrorsInline?.(fieldErrors);
-                        if (isShownInline) {
-                            componentInstance.setServerValidationErrors?.(fieldErrors);
+                // Fire-and-forget: the guided tour closes this dialog the moment indexing starts, so we return
+                // `true` immediately and let indexing finish in the background. The subscription is tied to the
+                // root `DestroyRef` (not the dialog's) so it survives dialog teardown; `ToastService` is also
+                // root-scoped, so error toasts from a backend failure still surface after close.
+                const rootDestroyRef = this.rootInjector.get(DestroyRef);
+                strategy
+                    .startIndexing({ ...componentData, configIds, shouldSave, pendingDeleteIds })
+                    .pipe(
+                        takeUntilDestroyed(rootDestroyRef),
+                        catchError((err: HttpErrorResponse) => {
+                            const fieldErrors = extractFieldErrors(err);
+                            const isShownInline =
+                                fieldErrors.length > 0 && !!componentInstance.showsServerErrorsInline?.(fieldErrors);
+                            if (isShownInline) {
+                                componentInstance.setServerValidationErrors?.(fieldErrors);
+                                return of(false);
+                            }
+                            this.toastService.error(
+                                extractServerMessage(err) ?? 'Indexing failed',
+                                undefined,
+                                undefined,
+                                {
+                                    fullText: isSpendLimitRefusal(err),
+                                }
+                            );
                             return of(false);
-                        }
-                        this.toastService.error(extractServerMessage(err) ?? 'Indexing failed');
-                        return of(false);
-                    })
-                );
+                        })
+                    )
+                    .subscribe();
+                return of(true);
             })
         );
     }
@@ -361,19 +421,11 @@ export class CreateCollectionDialogComponent {
             .subscribe();
     }
 
-    onClose() {
-        this.confirmLeavingUpload()
-            .pipe(filter(Boolean), takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => {
-                this.strategy()?.dispose?.();
-                this.dialogRef.close();
-            });
-    }
-
     /** An unsaved document edit on the upload step is dropped only when the user agrees. */
     private confirmLeavingUpload(): Observable<boolean> {
         return this.uploadStep()?.confirmLeave() ?? of(true);
     }
 
     protected readonly CreateCollectionStep = CreateCollectionStep;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }

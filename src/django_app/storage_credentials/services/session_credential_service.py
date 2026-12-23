@@ -11,6 +11,8 @@ synchronously via `_mint_and_persist`, keyed to its own
 point per owner type, each resolving the owning organization through its own
 FK path and then sharing `_revoke_and_delete`, which is the single place that
 talks to the storage backend to delete a service account and drop its row.
+Deleting an owner instead cascades its rows away; `storage_credentials.signals` then
+revokes each of those accounts after commit through `revoke_access_key`.
 
 Python code writes to storage without telling django, so each account records the
 folders its policy grants, and a revocation that ends a run first reconciles them into
@@ -19,19 +21,21 @@ the file index (`_reconcile_granted_folders`).
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import F
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from loguru import logger
 from rbac.models import Organization
+from realtime.models import RealtimeAgentChat
 from src.shared.models.sessions import SessionData
 from src.shared.models.storage_scope import StorageAction, StorageCredentials
-from tables.models import PythonCodeResult, RealtimeAgentChat, Session
+from tables.models import PythonCodeResult, Session
 from tables.services.storage_service import get_storage_backend
 from tables.services.storage_service.reconciler import StorageReconciler
 
@@ -39,6 +43,7 @@ from storage_credentials.clients.minio_admin_client import StorageAdminGateway
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
     OrgStorageCredentialMissingError,
+    StorageCredentialError,
     TemporaryCredentialIssueError,
 )
 from storage_credentials.models import TemporaryStorageAccount
@@ -58,14 +63,23 @@ class SessionStorageCredentials:
 
     Attributes:
         default: The account for code with no storage grant of its own (an agent's python
-            tool). None when no such code needs storage.
+            tool). None when no such code needs storage, or when it could not be issued.
         by_grant: The account of each `storage_account_key` (grant and flow) used by a
             storage-using node or code slot. Several keys may share one account when they
             allow the same actions on the same files.
+        default_failure: Why the default account could not be issued, in words for the
+            user. None when it was issued or not needed.
     """
 
     default: StorageCredentials | None = None
     by_grant: dict[str, StorageCredentials] = field(default_factory=dict)
+    default_failure: str | None = None
+
+    @property
+    def access_keys(self) -> set[str]:
+        """The access key of every account, each once."""
+        accounts = [*self.by_grant.values(), *([self.default] if self.default else [])]
+        return {account.access_key for account in accounts}
 
 
 @dataclass(frozen=True)
@@ -112,16 +126,23 @@ class SessionCredentialService:
         persisted in TemporaryStorageAccount.
 
         Entries that end up with the same actions on the same paths share one account.
-        The accounts are minted concurrently. Nothing here reads who started the run.
+        The accounts of the grants are minted concurrently. Nothing here reads who started
+        the run.
+
+        A grant's account must be issued, or the session does not start. The default one is
+        best-effort: whether a tool touches files at all is unknown here, so when it can't
+        be issued the code without a grant runs without storage (its storage fields in
+        `session_data` are cleared) and `default_failure` says why.
 
         Returns:
             The accounts; empty when no node needs storage.
 
         Raises:
-            CredentialScopeValidationError: If the collected scope is missing,
-            malformed, or escapes the org's own prefix.
-            OrgStorageCredentialMissingError: If the org has no stored storage credential.
-            TemporaryCredentialIssueError: If minting or DB persistence fails.
+            CredentialScopeValidationError: If a grant's scope is missing, malformed, or
+            escapes the org's own prefix.
+            OrgStorageCredentialMissingError: If a grant needs an account and the org has no
+            stored storage credential.
+            TemporaryCredentialIssueError: If minting or persisting a grant's account fails.
             Failure here propagates and stops the session startup.
         """
         needs_storage, union_allowed_paths, node_declared_org_prefix = collect_storage_demand(
@@ -140,30 +161,54 @@ class SessionCredentialService:
         )
         demand = collect_storage_grant_demand(session_data)
         keys_by_request: dict[_AccountRequest, list[str]] = defaultdict(list)
-        # Every action for ungranted tool code is an accepted risk. See `_visit_tools` in
-        # storage_demand_collector.py.
-        default_request = _AccountRequest(frozenset(StorageAction), demand.ungranted_paths)
-        if demand.has_ungranted:
-            keys_by_request[default_request] = []
         for key, (grant, paths) in sorted(demand.accounts.items()):
             keys_by_request[_AccountRequest(grant.actions, paths)].append(key)
-        requests = list(keys_by_request)
-        credentials = self._mint_accounts(
-            requests=requests,
-            org_id=org.id,
-            fk_field="session",
-            fk_value=session_orm,
-            owner_label=f"session {session_orm.id}",
-            own_paths=[f"sessions/{session_orm.id}/"],
-        )
-        credentials_by_request = dict(zip(requests, credentials, strict=True))
+
+        def mint(requests: list[_AccountRequest]) -> list[StorageCredentials]:
+            return self._mint_accounts(
+                requests=requests,
+                org_id=org.id,
+                fk_field="session",
+                fk_value=session_orm,
+                owner_label=f"session {session_orm.id}",
+                own_paths=[f"sessions/{session_orm.id}/"],
+            )
+
+        credentials_by_request: dict[_AccountRequest, StorageCredentials] = {}
+        if keys_by_request:
+            requests = list(keys_by_request)
+            credentials_by_request = dict(zip(requests, mint(requests), strict=True))
+
+        default = None
+        default_failure = None
+        if demand.has_ungranted:
+            # Every action for ungranted tool code is an accepted risk. See `_visit_tools`
+            # in storage_demand_collector.py.
+            default_request = _AccountRequest(frozenset(StorageAction), demand.ungranted_paths)
+            default = credentials_by_request.get(default_request)
+            if default is None:
+                # A mint of its own, after the others: one failed mint undoes every account
+                # of its call, and the grants' accounts must outlive this one's failure.
+                try:
+                    default = mint([default_request])[0]
+                except StorageCredentialError as error:
+                    logger.warning(
+                        "Session {} starts with its agents' tools without storage: {}",
+                        session_orm.id,
+                        error,
+                    )
+                    default_failure = str(error)
+                    for code in demand.ungranted_code:
+                        code.drop_storage()
+
         return SessionStorageCredentials(
-            default=credentials_by_request[default_request] if demand.has_ungranted else None,
+            default=default,
             by_grant={
                 key: credentials_by_request[request]
                 for request, keys in keys_by_request.items()
                 for key in keys
             },
+            default_failure=default_failure,
         )
 
     def issue_for_test_run(
@@ -262,12 +307,14 @@ class SessionCredentialService:
         and is persisted with its own actions and folders.
 
         Not best-effort: any failure here -- minting or persisting -- raises
-        `TemporaryCredentialIssueError`, and the caller's own execution does not
-        proceed. A service account that did mint before a DB-write failure is
-        never rolled back; with a positive TTL it stops authenticating on its own
-        regardless of the missing row, and with `STORAGE_TEMP_CREDENTIALS_TTL_HOURS
-        <= 0` it is left to the revocation path and the manager's cleanup job. When one
-        of several concurrent mints fails, the ones that succeeded are revoked at once.
+        `TemporaryCredentialIssueError` and leaves no account of this call; whether the
+        execution goes on without storage is the caller's decision. A service account that
+        did mint before a DB-write failure has no row, so it is revoked at once
+        (`_revoke_unpersisted`); if that revoke fails too, the backend still ends it after
+        `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`. When one of several concurrent mints fails,
+        the ones that succeeded are revoked at once. A persisted account is revoked when its
+        run ends (`revoke_for_*`) or when its owner is deleted (`revoke_access_key`, from the
+        `pre_delete` receiver in `storage_credentials.signals`).
 
         `allowed_paths` are namespaced under the prefix of the org named by
         `org_id` -- the org whose credentials do the minting -- never under a
@@ -337,8 +384,7 @@ class SessionCredentialService:
             )
             raise TemporaryCredentialIssueError() from error
 
-        ttl_hours = settings.STORAGE_TEMP_CREDENTIALS_TTL_HOURS
-        expiration = timedelta(hours=ttl_hours) if ttl_hours > 0 else None
+        expiration = timedelta(hours=settings.STORAGE_TEMP_CREDENTIALS_TTL_HOURS)
         try:
             minted = asyncio.run(
                 self._mint_temporary_service_accounts(
@@ -384,8 +430,10 @@ class SessionCredentialService:
                     )
                 )
             # One INSERT: it either persists every row or none, so a failure leaves every
-            # minted account for `_revoke_unpersisted`.
-            TemporaryStorageAccount.objects.bulk_create(rows)
+            # minted account for `_revoke_unpersisted`. The savepoint keeps a failure from
+            # aborting a transaction the caller runs in and goes on with.
+            with transaction.atomic():
+                TemporaryStorageAccount.objects.bulk_create(rows)
             persisted_keys.update(row.access_key for row in rows)
             logger.info(
                 "Persisted {} temporary storage account(s) for {}", len(credentials), owner_label
@@ -404,7 +452,7 @@ class SessionCredentialService:
     def _revoke_unpersisted(self, org_id, org_creds, minted, persisted_keys: set[str]) -> None:
         """Revoke the minted accounts that have no row, which nothing else would ever revoke.
 
-        Best-effort: a failure is logged, and with a TTL the account expires on its own.
+        Best-effort: a failure is logged, and the account expires on its own.
         """
         orphaned = [access_key for access_key, _ in minted if access_key not in persisted_keys]
         if not orphaned:
@@ -426,7 +474,7 @@ class SessionCredentialService:
         return sorted(folder.removeprefix(org_prefix) for folder in scoped_folders)
 
     async def _mint_temporary_service_accounts(
-        self, org_creds, policies: list[dict], expiration: timedelta | None
+        self, org_creds, policies: list[dict], expiration: timedelta
     ) -> list[tuple[str, str]]:
         """Mint one account per policy concurrently; returns (access key, secret key) in order.
 
@@ -451,12 +499,9 @@ class SessionCredentialService:
         return list(results)
 
     async def _mint_temporary_service_account(
-        self, org_creds, policy: dict, expiration: timedelta | None
+        self, org_creds, policy: dict, expiration: timedelta
     ) -> tuple[str, str]:
-        """Async helper to mint a temporary service account.
-
-        A `None` expiration mints a non-expiring account, which only
-        `STORAGE_TEMP_CREDENTIALS_TTL_HOURS <= 0` produces.
+        """Mint one temporary service account; the backend expires it after `expiration`.
 
         Raises:
             TemporaryCredentialIssueError: If the storage backend rejects the request.
@@ -476,7 +521,9 @@ class SessionCredentialService:
             # connection pool leaks when the event loop exits.
             await gateway.close()
 
-    def revoke_for_session(self, session_id: int) -> None:
+    def revoke_for_session(
+        self, session_id: int, *, account_ids: Collection[int] | None = None
+    ) -> None:
         """Revoke the temporary storage account issued for a graph session.
 
         Best-effort: a session reaching a terminal status must not be held up by
@@ -490,9 +537,32 @@ class SessionCredentialService:
 
         Args:
             session_id: Session whose account should be revoked.
+            account_ids: Only these `TemporaryStorageAccount` rows of the session; None
+                means all of them. A paused session keeps the accounts a resume issued
+                after the pause.
         """
+        owner_filter: dict = {"session_id": session_id}
+        if account_ids is not None:
+            owner_filter["pk__in"] = list(account_ids)
         self._revoke_and_delete(
-            owner_filter={"session_id": session_id},
+            owner_filter=owner_filter,
+            org_id_path="session__graph__org_id",
+            owner_label=f"session {session_id}",
+        )
+
+    def revoke_issued_session_accounts(
+        self, session_id: int, accounts: SessionStorageCredentials
+    ) -> None:
+        """Revoke the accounts one `issue_session_accounts` call returned, and no other.
+
+        For a run that never reached crew: an earlier attempt of the same session may
+        still be running with its own accounts. Best-effort, like `revoke_for_session`.
+        """
+        access_keys = accounts.access_keys
+        if not access_keys:
+            return
+        self._revoke_and_delete(
+            owner_filter={"session_id": session_id, "access_key__in": sorted(access_keys)},
             org_id_path="session__graph__org_id",
             owner_label=f"session {session_id}",
         )
@@ -552,6 +622,78 @@ class SessionCredentialService:
         finally:
             await gateway.close()
 
+    def org_id_of_account(self, account_pk: int) -> int | None:
+        """The organization that owns an account's run, or None when its owner reaches none.
+
+        Must be read while the owner row still exists: the org comes through it. A session
+        with no graph, or a chat whose agent definition is gone, reaches no organization.
+        """
+        return (
+            TemporaryStorageAccount.objects.filter(pk=account_pk)
+            .annotate(owner_org_id=self._owner_org_id())
+            .values_list("owner_org_id", flat=True)
+            .first()
+        )
+
+    def revoke_access_key(self, org_id: int, access_key: str) -> None:
+        """Delete a service account in the storage backend whose row is already gone.
+
+        For an account deleted together with its owner (a session, test run or realtime
+        chat): with no row left, nothing else would ever revoke it, and it would live until
+        it expires after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`. Writes nothing to the
+        database, and does not reconcile the run's folders into the file index: the run
+        is being deleted, not finished.
+
+        One account per call, on purpose: the `pre_delete` receiver registers one
+        after-commit callback per account, so a rolled-back savepoint drops exactly its
+        own revokes. Each call therefore does its own credential lookup and opens its
+        own gateway.
+
+        Best-effort: every failure is logged, never raised, so it cannot fail the delete
+        that came before it.
+
+        Args:
+            org_id: The organization that minted the account.
+            access_key: The access key of the account to revoke.
+        """
+        try:
+            org_creds = org_credential_store.get(org_id=org_id)
+            revoked_keys = asyncio.run(
+                self._delete_service_accounts(org_creds=org_creds, access_keys=[access_key])
+            )
+        except OrgStorageCredentialMissingError:
+            # The organization's storage user is deprovisioned, or is being deprovisioned
+            # by an organization delete, and that removes every account it minted.
+            logger.warning(
+                "Not revoking temporary storage account {} of org {}: the org has no "
+                "storage user left, and its accounts go with it",
+                access_key,
+                org_id,
+            )
+            return
+        except Exception as error:
+            logger.error(
+                "Failed to revoke temporary storage account {} of org {} after its owner "
+                "was deleted: {}",
+                access_key,
+                org_id,
+                error,
+            )
+            return
+        if access_key not in revoked_keys:
+            logger.error(
+                "Temporary storage account {} of org {} was not revoked after its owner "
+                "was deleted; it stays usable until it expires",
+                access_key,
+                org_id,
+            )
+            return
+        logger.info(
+            "Revoked temporary storage account {} of org {} deleted with its owner",
+            access_key,
+            org_id,
+        )
+
     @staticmethod
     def _owner_org_id():
         return Coalesce(
@@ -567,8 +709,10 @@ class SessionCredentialService:
         carry different storage grants or live in flows with different files. The accounts
         of one organization are revoked together, with one credential lookup and one
         gateway. Deletes the `TemporaryStorageAccount` rows, in one query, only for the
-        accounts the backend confirms are gone, so a failed revocation leaves that row for
-        the manager's cleanup job to retry; the others are still revoked.
+        accounts the backend confirms are gone; the others are still revoked. A failed
+        revocation leaves its row and is not retried: the backend ends the account when it
+        expires after `STORAGE_TEMP_CREDENTIALS_TTL_HOURS`, and the manager's daily cleanup
+        job deletes the rows of finished owners without calling the storage backend.
 
         `org_id_path` is an ORM lookup from `TemporaryStorageAccount` to the owning
         organization. It is resolved in the same query as the row via `F()`, so a

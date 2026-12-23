@@ -11,10 +11,10 @@
     gap: 12px;
     background: var(--color-input-background);
     border: 1px solid var(--color-input-border);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     cursor: pointer;
     padding: 4px 0;
-    height: 28px;
+    height: var(--control-height-sm);
     width: 100%;
 
     &:is(:hover, :focus-visible) {
@@ -67,6 +67,28 @@
         width: 14px;
         height: 14px;
         transition: box-shadow 0.1s;
+    }
+
+    &:hover {
+        background: var(--color-ghost-btn-hover);
+
+        .color-dot {
+            box-shadow:
+                0 0 0 2px var(--color-sidenav-background),
+                0 0 0 3px var(--color-text-secondary);
+        }
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--accent-color);
+        outline-offset: -2px;
+    }
+
+    // The current colour keeps its accent ring, hovered or not.
+    &.selected .color-dot {
+        box-shadow:
+            0 0 0 2px var(--color-sidenav-background),
+            0 0 0 3px var(--accent-color);
     }
 }
 

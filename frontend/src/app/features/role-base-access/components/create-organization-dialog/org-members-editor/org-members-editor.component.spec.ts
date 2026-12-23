@@ -51,6 +51,7 @@ function user(id: number): AdminCreateUserResponse {
         display_name: `User ${id}`,
         is_superadmin: false,
         is_active: true,
+        last_login: null,
         memberships: [],
         created_at: '2026-01-01T00:00:00Z',
         updated_at: '2026-01-01T00:00:00Z',
@@ -87,6 +88,13 @@ function removed(userId: number): SentRequest {
     return { method: 'DELETE', url: `${MEMBERSHIPS_URL}${membershipIdOf(userId)}/`, body: null };
 }
 
+const ALL_BUILT_IN_ROLES = [
+    role(UserRole.SUPER_ADMIN, 'Super Admin'),
+    role(UserRole.ORG_ADMIN, 'Org Admin'),
+    role(UserRole.MEMBER, 'Member'),
+    role(UserRole.VIEWER, 'Viewer'),
+];
+
 const CREATE_MODE = { isEditMode: false, organizationId: null };
 const EDIT_MODE = { isEditMode: true, organizationId: ORG_ID };
 
@@ -102,7 +110,11 @@ describe('OrgMembersEditorComponent', () => {
         vi.unstubAllGlobals();
     });
 
-    function render(users: AdminCreateUserResponse[], mode: { isEditMode: boolean; organizationId: number | null }) {
+    function render(
+        users: AdminCreateUserResponse[],
+        mode: { isEditMode: boolean; organizationId: number | null },
+        assignableBuiltInRoles: GetRoleResponse[] = ALL_BUILT_IN_ROLES
+    ) {
         TestBed.configureTestingModule({
             providers: [
                 provideHttpClient(),
@@ -121,12 +133,7 @@ describe('OrgMembersEditorComponent', () => {
                     useValue: {
                         loadAssignableRoles: () =>
                             of({
-                                built_in_roles: [
-                                    role(UserRole.SUPER_ADMIN, 'Super Admin'),
-                                    role(UserRole.ORG_ADMIN, 'Org Admin'),
-                                    role(UserRole.MEMBER, 'Member'),
-                                    role(UserRole.VIEWER, 'Viewer'),
-                                ],
+                                built_in_roles: assignableBuiltInRoles,
                                 results: [],
                                 count: 0,
                                 next: null,
@@ -345,5 +352,44 @@ describe('OrgMembersEditorComponent', () => {
         search('');
 
         expect(commit()).toEqual([added(3, UserRole.VIEWER)]);
+    });
+
+    describe('member whose role is above the assignable roles', () => {
+        // The caller may grant only Member (shown as "Editor") and Viewer; user 2 already holds Org Admin.
+        const ASSIGNABLE_BELOW_ORG_ADMIN = [role(UserRole.MEMBER, 'Member'), role(UserRole.VIEWER, 'Viewer')];
+        const USERS = [user(SELF_ID), member(2, UserRole.ORG_ADMIN, 'Org Admin'), member(3, UserRole.VIEWER, 'Viewer')];
+
+        function normalizedText(node: Element): string {
+            return (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+        }
+
+        function rowRoleTrigger(userId: number): HTMLButtonElement {
+            return rowOf(userId).querySelector<HTMLButtonElement>('app-select .selector__btn')!;
+        }
+
+        it('shows the role name, not its id or the placeholder, in the chip and in the row', () => {
+            render(USERS, EDIT_MODE, ASSIGNABLE_BELOW_ORG_ADMIN);
+
+            expect({
+                chips: Array.from(element.querySelectorAll('.role-chip')).map(normalizedText),
+                rowRole: normalizedText(rowRoleTrigger(2).querySelector('.selector__text')!),
+            }).toEqual({ chips: ['Org Admin 1', 'Viewer 1'], rowRole: 'Org Admin' });
+        });
+
+        it('offers that role only as a disabled option in the row, and not in "Role for selected"', () => {
+            render(USERS, EDIT_MODE, ASSIGNABLE_BELOW_ORG_ADMIN);
+
+            openSelect(rowRoleTrigger(2));
+            const rowOptions = Array.from(document.querySelectorAll<HTMLButtonElement>('.selector__option'));
+            expect(rowOptions.map((option) => [normalizedText(option), option.disabled]).sort()).toEqual([
+                ['Editor', false],
+                ['Org Admin', true],
+                ['Viewer', false],
+            ]);
+            openSelect(rowRoleTrigger(2)); // a second click closes it
+
+            openSelect(bulkRoleTrigger());
+            expect(optionNames()).toEqual(['Editor', 'Viewer']);
+        });
     });
 });

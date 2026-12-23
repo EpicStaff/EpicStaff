@@ -1,5 +1,6 @@
 from rest_framework.exceptions import APIException, PermissionDenied
 
+from rbac.access.effective import EffectivePermissions
 from rbac.access.resolver import PermissionResolver
 from rbac.exceptions import OrgMembershipRequiredError, PermissionEscalationError
 from rbac.models.enums import Permission
@@ -25,6 +26,36 @@ def assert_org_permission(user, org_id: int, resource_type, action: Permission) 
     effective = _resolver.resolve(user=user, org_id=org_id)
     if not effective.can(resource_type, action):
         raise PermissionDenied("You do not have permission to perform this action.")
+
+
+def assert_org_member(
+    user,
+    org_id: int,
+    *,
+    not_found: APIException,
+    api_key_org_id: int | None,
+) -> EffectivePermissions:
+    """Assert `user` is an active member of `org_id`, and return their effective permissions.
+
+    For surfaces that need membership but no verb, or that check the verb themselves
+    afterwards. A caller outside the org gets `not_found`, so a foreign org is
+    indistinguishable from a missing one. Superadmin bypasses (handled in
+    PermissionResolver).
+
+    Args:
+        api_key_org_id: The org of the caller's USER API key, or None for any other
+            credential. Required, so no caller can forget it. A key acts only in its
+            own org, so any other org is `not_found` even for a member or a superadmin.
+
+    Raises:
+        not_found: caller is not a member of `org_id` (or the org is inactive).
+    """
+    if api_key_org_id is not None and org_id != api_key_org_id:
+        raise not_found
+    try:
+        return _resolver.resolve(user=user, org_id=org_id)
+    except OrgMembershipRequiredError:
+        raise not_found from None
 
 
 def assert_row_org_permission(
@@ -55,12 +86,9 @@ def assert_row_org_permission(
         not_found: caller is not a member of `owner_org_id` (or the org is inactive).
         PermissionDenied (403): the caller's role lacks `action` on `resource_type`.
     """
-    if api_key_org_id is not None and owner_org_id != api_key_org_id:
-        raise not_found
-    try:
-        effective = _resolver.resolve(user=user, org_id=owner_org_id)
-    except OrgMembershipRequiredError:
-        raise not_found from None
+    effective = assert_org_member(
+        user, owner_org_id, not_found=not_found, api_key_org_id=api_key_org_id
+    )
     if not effective.can(resource_type, action):
         raise PermissionDenied("You do not have permission to perform this action.")
 

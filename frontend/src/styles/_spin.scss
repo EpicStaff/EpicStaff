@@ -1,0 +1,11 @@
+// A loader icon turning about its centre. Global, because a component's @keyframes are scoped to that component and
+// every spinning loader would otherwise repeat them.
+.spinning-icon {
+    animation: spinning-icon 1s linear infinite;
+}
+
+@keyframes spinning-icon {
+    to {
+        transform: rotate(360deg);
+    }
+}

@@ -1,9 +1,9 @@
 import {
     CustomPythonCode,
+    DecisionQuestion,
     effectiveExecutionTimeoutSeconds,
     ExecutionTimeoutLimits,
     NodeType,
-    SystemOneQuestion,
     toLlmConfigSelection,
 } from '@shared/models';
 
@@ -16,6 +16,7 @@ import {
 import { findCdtSection } from '../../core/models/cdt-section.model';
 import { ComputationConfig, PromptConfig } from '../../core/models/classification-decision-table.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
+import { HumanApprovalNodeData } from '../../core/models/human-approval-node.model';
 import { AgentNodeModel, BaseNodeModel, NodeModel, NoteLinkedRegion } from '../../core/models/node.model';
 import { ScheduleTriggerNodeData } from '../../core/models/schedule-trigger.model';
 import { StorageGrants } from '../../core/models/storage-grants.model';
@@ -82,6 +83,11 @@ export interface ProjectionContext {
      * its own (a new node on the canvas, a version saved before code had one), and the maximum it caps a timeout at.
      */
     executionTimeoutLimits: ExecutionTimeoutLimits;
+    /**
+     * Whether the user holds Members:Read. Without it the live node lists the approvers' ids only and a version their
+     * emails as `null`, so only the count of approvers compares.
+     */
+    canViewMembers: boolean;
 }
 
 export interface NodeProjection<TNode extends NodeModel> {
@@ -363,6 +369,26 @@ export const SEMANTIC_PROJECTIONS = {
             explanations: 'generated step explanations shown in the editor, not part of how the table routes',
         },
     },
+    // The routes are canvas connections, so the version diff shows them as edges (`collectSemanticEdges`).
+    [NodeType.HUMAN_APPROVAL]: {
+        project: (node, context) => ({
+            node_name: nodeName(node),
+            ...inputOutput(node),
+            message: storedText(node.data.message ?? ''),
+            approver_members: approverMembers(node.data, context.canViewMembers),
+            response_type: node.data.response_type ?? 'boolean',
+            // The author's order is the answer order, so it counts.
+            choices: node.data.choices ?? [],
+            allow_multiple_choices: node.data.allow_multiple_choices ?? false,
+            allow_other_answer: node.data.allow_other_answer ?? false,
+            timeout_enabled: node.data.timeout_enabled ?? false,
+            timeout_seconds: node.data.timeout_seconds ?? null,
+        }),
+        ignored: {
+            'data.approver_user_ids':
+                'members are compared by email in `approver_members`; only their count when the user may not view members',
+        },
+    },
     // Never loaded from or saved to the backend; kept so the registry covers every node type.
     [NodeType.TOOL]: {
         project: (node) => ({ node_name: nodeName(node) }),
@@ -390,6 +416,19 @@ function nodeName(node: BaseNodeModel): string {
  */
 function storageGrants(grants: StorageGrants | undefined): Projection {
     return { read: grants?.read ?? true, write: grants?.write ?? true, delete: grants?.delete ?? true };
+}
+
+/**
+ * A version keeps the members by email (user ids differ between organizations), so both sides compare emails. A
+ * reader who may not view members gets no emails: the live node lists ids without `approvers`, a version lists
+ * members with empty emails. Then only the count compares, so a hidden list never reads as changed.
+ */
+function approverMembers(data: HumanApprovalNodeData, canViewMembers: boolean): string[] | string {
+    const approvers = data.approvers ?? [];
+    if (canViewMembers) return sortedStrings(approvers.map((approver) => approver.email));
+    // The live node counts by id, a version (no ids) by its listed members.
+    const count = Math.max(approvers.length, (data.approver_user_ids ?? []).length);
+    return count === 1 ? '1 user' : `${count} users`;
 }
 
 function inputOutput(node: BaseNodeModel): Projection {
@@ -580,7 +619,7 @@ function sortedByOrder<TGroup extends { order?: number }>(groups: readonly TGrou
 
 /**
  * A prompt of a Classification Decision Table, as its kind runs it: an LLM prompt reads its text, LLM and output
- * schema; a System One entry its config, input map and questions; both store the result under the result variable and
+ * schema; a decision model entry its config, input map and questions; both store the result under the result variable and
  * apply the variable mappings. The other kind's fields are projected as their empty values, whatever is stored, so a
  * value a kind switch left behind is not a change, and a prompt whose kind changes shows only the values it really
  * gains or loses. All fields are read up front, though: whether one counts depends on the kind (as in
@@ -594,32 +633,32 @@ function promptProjection(prompt: PromptConfig): Projection {
         output_schema,
         result_variable,
         variable_mappings,
-        system_one_config,
+        decision_config,
         questions,
         input_map,
     } = prompt;
-    // A prompt saved before System One has no kind: it is an LLM prompt.
-    const isSystemOne = (kind ?? 'llm') === 'system_one';
+    // A prompt saved before decision models has no kind: it is an LLM prompt.
+    const isDecisionModel = (kind ?? 'llm') === 'decision';
     return {
-        kind: isSystemOne ? 'system_one' : 'llm',
-        prompt_text: isSystemOne ? '' : storedText(prompt_text ?? ''),
-        llm_config: isSystemOne ? null : (llm_config ?? null),
+        kind: isDecisionModel ? 'decision' : 'llm',
+        prompt_text: isDecisionModel ? '' : storedText(prompt_text ?? ''),
+        llm_config: isDecisionModel ? null : (llm_config ?? null),
         // The run reads a missing schema as an empty one (`output_schema or {}`).
-        output_schema: isSystemOne ? {} : (output_schema ?? {}),
+        output_schema: isDecisionModel ? {} : (output_schema ?? {}),
         result_variable: storedText(result_variable ?? ''),
         variable_mappings: variable_mappings ?? {},
-        system_one_config: isSystemOne ? (system_one_config ?? null) : null,
-        input_map: isSystemOne ? (input_map ?? {}) : {},
-        questions: isSystemOne ? systemOneQuestions(questions ?? {}) : {},
+        decision_config: isDecisionModel ? (decision_config ?? null) : null,
+        input_map: isDecisionModel ? (input_map ?? {}) : {},
+        questions: isDecisionModel ? decisionModelQuestions(questions ?? {}) : {},
     };
 }
 
 /**
- * System One questions by name, each as the run reads it. A Choice question's options are a map, so their order does
+ * Decision model questions by name, each as the run reads it. A Choice question's options are a map, so their order does
  * not count; a Score question's levels are a list in order (the index is the score). A Noul question with no meaning
  * for true or false stores no `criteria` (or `null`, or a blank meaning): all mean the same.
  */
-function systemOneQuestions(questions: Readonly<Record<string, SystemOneQuestion>>): Record<string, Projection> {
+function decisionModelQuestions(questions: Readonly<Record<string, DecisionQuestion>>): Record<string, Projection> {
     const projected: Record<string, Projection> = Object.create(null);
     for (const [name, question] of Object.entries(questions)) {
         projected[name] = {
@@ -631,7 +670,7 @@ function systemOneQuestions(questions: Readonly<Record<string, SystemOneQuestion
     return projected;
 }
 
-function questionCriteria(question: SystemOneQuestion): unknown {
+function questionCriteria(question: DecisionQuestion): unknown {
     switch (question.type) {
         case 'noul':
             return Object.fromEntries(

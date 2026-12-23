@@ -21,7 +21,9 @@
     } @else {
         <app-collection-basics
             [collection]="fullCollection()!"
+            [exporting]="isExporting()"
             (viewDetailsClick)="openDetails($event)"
+            (exportRequested)="onExportRequested()"
             (deleteClick)="onCollectionDelete()"
         />
 
@@ -36,7 +38,10 @@
                 [appCollectionDropTarget]="fullCollection()?.collection_id"
             >
                 <!-- RAGS -->
-                <div class="details__section">
+                <div
+                    class="details__section"
+                    [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.ragTypesSection"
+                >
                     <div class="details__section-header">
                         <span class="details__section-title">RAG Types</span>
 
@@ -121,6 +126,7 @@
                                     *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Create]"
                                     type="button"
                                     class="details__action details__action--medium"
+                                    [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.addFileButton"
                                     aria-label="Add file"
                                     matTooltip="Add file"
                                     (click)="fileInput.click()"

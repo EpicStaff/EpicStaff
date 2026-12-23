@@ -23,9 +23,13 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rbac",
     "tables",
+    "tools",
     "dashboard",
     "ai_models",
     "agents",
+    # Before "plugins": PluginsConfig.ready() reads the recycle-bin registry into cached
+    # ownable_models() and owned_purge_order(), so the voice channel bin must be registered.
+    "realtime",
     "plugins",
     "proxies",
     "rest_framework",
@@ -106,6 +110,10 @@ SESSION_CALLBACK_ALLOWED_HOSTS = parse_callback_hosts(
 CHAT_ENABLED = env.bool("CHAT_ENABLED")
 CHAT_UPSTREAM_URL = env.str("CHAT_UPSTREAM_URL")
 CHAT_INTERNAL_API_KEY = env.secret("CHAT_INTERNAL_API_KEY")
+# Exposes voice: the realtime app's URLs and the `voice` resource in the permission catalog. The
+# realtime app stays installed while it is off, so its tables and data are kept; the realtime
+# service itself is a separate container under the realtime compose profile.
+REALTIME_ENABLED = env.bool("REALTIME_ENABLED")
 
 # Off: litellm's model map is the one bundled with the pinned litellm release, and the web
 # server makes no request to GitHub (ai_models/utils/litellm_model_info.py).
@@ -130,6 +138,12 @@ ORG_STORAGE_QUOTA = env.byte_size("DJANGO_ORG_STORAGE_QUOTA")
 MAX_STREAM_UPLOAD_FILE_SIZE = env.byte_size("DJANGO_MAX_STREAM_UPLOAD_FILE_SIZE")
 MAX_ARCHIVE_FILE_SIZE = env.byte_size("DJANGO_MAX_ARCHIVE_FILE_SIZE")
 MAX_VOICE_RECORDING_SIZE = env.byte_size("MAX_VOICE_RECORDING_SIZE")
+# Largest pause body crew may send for a session reaching a Human approval node.
+SESSION_CHECKPOINT_MAX_BYTES = env.byte_size("DJANGO_SESSION_CHECKPOINT_MAX_SIZE")
+if SESSION_CHECKPOINT_MAX_BYTES is None:
+    raise ImproperlyConfigured("DJANGO_SESSION_CHECKPOINT_MAX_SIZE cannot be none.")
+# The manager's resume retry sweep reads it too: both must agree when a retry is due.
+SESSION_RESUME_RETRY_AFTER_SECONDS = env.int("SESSION_RESUME_RETRY_AFTER_SECONDS")
 MAX_KNOWLEDGE_ARCHIVE_SIZE = env.byte_size("DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE")
 MAX_KNOWLEDGE_ARCHIVE_ENTRIES = env.int("DJANGO_MAX_KNOWLEDGE_ARCHIVE_ENTRIES")
 MAX_KNOWLEDGE_ARCHIVE_UNCOMPRESSED_SIZE = env.byte_size(

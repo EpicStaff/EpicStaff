@@ -10,10 +10,10 @@ from rest_framework.test import APIClient
 
 from ai_models.models import EmbeddingModel, LLMModel
 from tables.models.graph_models import Graph, SubGraphNode
-from tables.models.llm_models import RealtimeModel, RealtimeTranscriptionModel
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture
@@ -63,16 +63,6 @@ def _llm_model(org, *, is_custom, name="llm"):
 
 def _embedding_model(org, *, is_custom, name="emb"):
     return EmbeddingModel.objects.create(name=name, is_custom=is_custom, org=org)
-
-
-def _realtime_model(org, *, is_custom, name="rt"):
-    return RealtimeModel.objects.create(name=name, is_custom=is_custom, org=org)
-
-
-def _realtime_transcription_model(org, *, is_custom, name="rtt"):
-    return RealtimeTranscriptionModel.objects.create(
-        name=name, is_custom=is_custom, org=org
-    )
 
 
 def _rejected(resp):
@@ -133,18 +123,6 @@ HYBRID_REFERENCES = {
         lambda org, built_in: _embedding_model(org, is_custom=not built_in, name="xorg-emb"),
         {"custom_name": "c"},
     ),
-    "realtime-config": (
-        "/api/realtime-model-configs/",
-        "realtime_model",
-        lambda org, built_in: _realtime_model(org, is_custom=not built_in, name="xorg-rt"),
-        {"custom_name": "c"},
-    ),
-    "realtime-transcription-config": (
-        "/api/realtime-transcription-model-configs/",
-        "realtime_transcription_model",
-        lambda org, built_in: _realtime_transcription_model(org, is_custom=not built_in, name="xorg-rtt"),
-        {"custom_name": "c"},
-    ),
     "python-code-tool-config": (
         "/api/python-code-tool-configs/",
         "tool",
@@ -167,7 +145,7 @@ def test_config_rejects_another_orgs_custom_reference(client_admin_a, org_b, cas
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "case", ["llm-config", "embedding-config", "realtime-config", "python-code-tool-config"]
+    "case", ["llm-config", "embedding-config", "python-code-tool-config"]
 )
 def test_config_accepts_a_built_in_reference(client_admin_a, case):
     url, field, make, extra = HYBRID_REFERENCES[case]

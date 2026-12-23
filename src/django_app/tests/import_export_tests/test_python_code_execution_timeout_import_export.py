@@ -23,9 +23,10 @@ from rbac.models import Organization
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.registry import entity_registry
-from tables.models import Graph, PythonCode, PythonCodeTool
+from tables.models import Graph, PythonCode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.python_code_slots import PYTHON_CODE_SLOT_IDS, PYTHON_CODE_SLOTS
+from tools.models import PythonCodeTool
 
 MIN_SECONDS = 3
 MAX_SECONDS = 600

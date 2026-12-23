@@ -17,7 +17,9 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
     ConfirmationDialogService,
+    dialogShellConfig,
     DragDropAreaComponent,
+    largeDialogShellConfig,
     SelectComponent,
     SelectItem,
     SpinnerComponent,
@@ -28,9 +30,11 @@ import { movedToRecycleBinMessage } from '@shared/utils';
 import { filter, switchMap, throwError } from 'rxjs';
 import { catchError, finalize } from 'rxjs/operators';
 
+import { TransferExportService } from '../../../../../../core/services/transfer-export.service';
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../../services/notifications';
 import { RecycleBinSettingsService } from '../../../../../../services/recycle-bin';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { CopyCollectionFilesDialogComponent } from '../../../../components/copy-collection-files-dialog/copy-collection-files-dialog.component';
 import { CreateCollectionDialogComponent } from '../../../../components/create-collection-dialog/create-collection-dialog.component';
 import { NewCollectionDropZoneComponent } from '../../../../components/new-collection-drop-zone/new-collection-drop-zone.component';
@@ -44,6 +48,7 @@ import { CollectionsStorageService } from '../../../../services/collections-stor
 import { DocumentsApiService } from '../../../../services/documents-api.service';
 import { DocumentsStorageService } from '../../../../services/documents-storage.service';
 import { FileListService } from '../../../../services/files-list.service';
+import { UploadLimitsStorageService } from '../../../../services/upload-limits-storage.service';
 import { CollectionBasicsComponent } from './collection-basics/collection-basics.component';
 import { CollectionFilesComponent } from './collection-files/collection-files.component';
 import { CollectionRagsComponent } from './collection-rags/collection-rags.component';
@@ -80,8 +85,10 @@ export class CollectionDetailsComponent {
     private toastService = inject(ToastService);
     private permissionsService = inject(PermissionsService);
     private collectionDetailsDialog = inject(CollectionDetailsDialogService);
+    private transferExport = inject(TransferExportService);
     private dialog = inject(Dialog);
     private destroyRef = inject(DestroyRef);
+    private readonly uploadLimitsStorage = inject(UploadLimitsStorageService);
 
     private readonly createRagButton = viewChild<ElementRef<HTMLButtonElement>>('createRagButton');
 
@@ -90,6 +97,11 @@ export class CollectionDetailsComponent {
     fullCollection = signal<CreateCollectionDtoResponse | null>(null);
     documents = signal<DisplayedListDocument[]>([]);
     selectedCollectionId = this.collectionsStorageService.selectedCollectionId;
+
+    protected readonly isExporting = computed(() => {
+        const id = this.fullCollection()?.collection_id;
+        return id !== undefined && this.transferExport.exportingCollectionIds().has(id);
+    });
 
     private readonly fileTypes = computed(() => collectFileTypes(this.documents()));
     /** The "Filter by type" choice; cleared once the collection has no files of that type any more. */
@@ -102,6 +114,8 @@ export class CollectionDetailsComponent {
         ALL_FILE_TYPES_ITEM,
         ...this.fileTypes().map((fileType) => ({ name: `.${fileType}`, value: fileType })),
     ]);
+    /** One-line size-cap hint for the drop area; null when the limits are unknown. */
+    protected readonly uploadLimitsHint = this.uploadLimitsStorage.knowledgeUploadLimitHint;
 
     constructor() {
         effect(() => {
@@ -110,9 +124,9 @@ export class CollectionDetailsComponent {
                 .fullCollections()
                 .find((c) => c.collection_id === selectedId);
 
-            if (collection) {
-                this.fullCollection.set(collection);
-            }
+            // Also clear when the selection disappears (e.g. the open collection was deleted from the sidebar's
+            // menu), so the panel does not keep rendering the stale collection until another card is clicked.
+            this.fullCollection.set(collection ?? null);
         });
 
         effect(() => {
@@ -163,6 +177,12 @@ export class CollectionDetailsComponent {
         const collection = this.fullCollection();
         if (!collection) return;
         this.collectionDetailsDialog.open(collection, this.documents(), trigger);
+    }
+
+    protected onExportRequested(): void {
+        const id = this.fullCollection()?.collection_id;
+        if (id === undefined) return;
+        this.transferExport.exportCollections([id]).subscribe();
     }
 
     private getCollectionData(id: number): void {
@@ -220,14 +240,19 @@ export class CollectionDetailsComponent {
         if (!this.permissionsService.can(ResourceCode.KnowledgeSources, ActionCode.Create)) return;
         const collectionId = this.fullCollection()?.collection_id;
         if (!collectionId) return;
+        const maxFileBytes = this.uploadLimitsStorage.maxKnowledgeFileBytes();
         // 1: filter duplicates by file name
         const filteredByName = this.fileListService.filterDuplicatesByName(files, this.documents());
         // 2: transform File[] to DisplayedListDocument[]
-        const transformed = this.fileListService.transformFilesToDisplayedDocuments(filteredByName, collectionId);
+        const transformed = this.fileListService.transformFilesToDisplayedDocuments(
+            filteredByName,
+            collectionId,
+            maxFileBytes
+        );
         // 3: display both valid and invalid files
         this.documents.update((d) => [...d, ...transformed]);
         // 4: filter valid files for upload to backend
-        const toUpload = this.fileListService.filterValidFiles(filteredByName);
+        const toUpload = this.fileListService.filterValidFiles(filteredByName, maxFileBytes);
         if (!toUpload.length) {
             return;
         }
@@ -252,24 +277,27 @@ export class CollectionDetailsComponent {
             .documents()
             .filter((d) => d.source_collection === collection.collection_id);
 
-        this.dialog.open(CopyCollectionFilesDialogComponent, {
-            data: {
-                sourceCollectionId: collection.collection_id,
-                documents,
-                allCollections: this.collectionsStorageService.collections(),
-            },
-        });
+        this.dialog.open(
+            CopyCollectionFilesDialogComponent,
+            dialogShellConfig({
+                data: {
+                    sourceCollectionId: collection.collection_id,
+                    documents,
+                    allCollections: this.collectionsStorageService.collections(),
+                },
+            })
+        );
     }
 
     onFilePreview(id: number): void {
         const collection = this.fullCollection();
         if (!collection) return;
-        this.dialog.open(CreateCollectionDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { collection_id: collection.collection_id, isUpdate: true, initialDocumentId: id },
-            disableClose: true,
-        });
+        this.dialog.open(
+            CreateCollectionDialogComponent,
+            largeDialogShellConfig({
+                data: { collection_id: collection.collection_id, isUpdate: true, initialDocumentId: id },
+            })
+        );
     }
 
     onFileDownload(id: number): void {
@@ -313,12 +341,12 @@ export class CollectionDetailsComponent {
 
         if (!collection) return;
 
-        const dialog = this.dialog.open(CreateCollectionDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { collection_id: collection.collection_id, isUpdate: true },
-            disableClose: true,
-        });
+        const dialog = this.dialog.open(
+            CreateCollectionDialogComponent,
+            largeDialogShellConfig({
+                data: { collection_id: collection.collection_id, isUpdate: true },
+            })
+        );
 
         dialog.closed
             .pipe(
@@ -337,4 +365,5 @@ export class CollectionDetailsComponent {
     protected readonly FILE_TYPES = FILE_TYPES;
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 }

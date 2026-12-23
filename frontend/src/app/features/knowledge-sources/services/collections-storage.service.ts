@@ -77,7 +77,7 @@ export class CollectionsStorageService implements StorageService {
             const rag = collection.rag_configurations.find(
                 (configuration) => configuration.rag_id === ragId && configuration.rag_type === 'graph'
             );
-            if (rag) return 'indexed_at' in rag && rag.indexed_at != null;
+            if (rag) return 'processed_at' in rag && rag.processed_at != null;
         }
         return false;
     }

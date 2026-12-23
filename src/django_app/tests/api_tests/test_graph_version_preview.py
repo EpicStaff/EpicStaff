@@ -18,6 +18,7 @@ from tables.models.graph_models import Edge, Graph, SubGraphNode
 from tables.services.secrets import secret_service
 from tests.api_tests.graph_version_api_fixtures import *  # noqa: F401,F403
 from tests.api_tests.graph_version_api_fixtures import save_version
+from tests.human_approval_helpers import add_human_node, flow_with_start, org_client
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 
@@ -352,6 +353,50 @@ def test_preview_counts_a_name_that_exists_only_in_another_org_as_missing(
     assert [warning["missing_name"] for warning in response.data["warnings"]] == [
         "SHARED_NAME"
     ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("caller", "sees_emails"),
+    [
+        pytest.param("admin_acme", True, id="with-member-view"),
+        pytest.param("viewer_only", False, id="without-member-view"),
+    ],
+)
+def test_preview_shows_approver_emails_only_to_a_caller_who_may_view_members(
+    request, acme, admin_acme, member_only, caller, sees_emails
+):
+    """The stored snapshot keeps the emails either way: a restore re-links approvers by them."""
+    graph, _start = flow_with_start(acme, "Refunds")
+    add_human_node(
+        org_client(admin_acme, acme), graph, approver_user_ids=[admin_acme.id, member_only.id]
+    )
+    version = GraphVersioningService().save_version(graph, name="v1")
+    approver_emails = sorted([admin_acme.email, member_only.email])
+
+    response = _preview(
+        client=org_client(request.getfixturevalue(caller), acme), version_id=version.id
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    (node,) = [
+        snapshot_node
+        for snapshot_node in response.data["snapshot"]["nodes"]
+        if snapshot_node["node_type"] == "HumanApprovalNode"
+    ]
+    if sees_emails:
+        assert sorted(node["approver_member_emails"]) == approver_emails
+    else:
+        # The count stays visible, the emails do not.
+        assert node["approver_member_emails"] == [None, None]
+        assert admin_acme.email not in response.content.decode()
+        assert member_only.email not in response.content.decode()
+    (stored_node,) = [
+        snapshot_node
+        for snapshot_node in GraphVersion.objects.get(pk=version.pk).snapshot["nodes"]
+        if snapshot_node["node_type"] == "HumanApprovalNode"
+    ]
+    assert sorted(stored_node["approver_member_emails"]) == approver_emails
 
 
 @pytest.mark.django_db

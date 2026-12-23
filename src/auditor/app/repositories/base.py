@@ -46,7 +46,7 @@ class AuditRepository(ABC, Generic[T]):  # noqa: UP046 - T is imported by implem
         Query audit events using a fully-compiled, backend-native
         query clause (see repositories/compiler.py) - the
         output of compiling a FilterNode AST plus the always-injected
-        org_id/retention_days clauses.
+        scope clauses (org_id, org_created_at, retention_days).
 
         Paginated by cursor/size: returns (events for this page, next
         cursor or None if there are no more pages).

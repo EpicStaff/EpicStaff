@@ -38,7 +38,7 @@
         gap: 0.5rem;
         justify-content: flex-start;
         position: relative;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--color-input-border);
         background-color: var(--color-input-background);
         color: var(--color-text-primary);
@@ -63,14 +63,15 @@
         }
 
         &--default {
-            height: 40px;
+            height: var(--control-height-md);
             padding: 0.5rem 2rem 0.5rem 1rem;
             font-size: 0.875rem;
             line-height: var(--text-body-line-height);
         }
 
         &--small {
-            height: 28px;
+            height: var(--control-height-sm);
+            border-radius: var(--radius-sm);
             font-weight: var(--text-caption-weight);
             font-size: var(--text-caption-size);
             padding: 0.25rem 1.5rem 0.25rem 0.5rem;
@@ -95,7 +96,6 @@
             gap: 1rem;
             padding: 0 0.75rem 0 1rem;
             border-color: var(--graphite-750);
-            border-radius: var(--radius-xl);
             background-color: transparent;
             color: var(--color-text-primary);
             font-size: var(--text-body-medium-size);
@@ -116,6 +116,20 @@
             .selector__chevron {
                 position: static;
                 flex-shrink: 0;
+            }
+        }
+
+        // The trigger as a search field (searchInTrigger): the box of the button, with the field filling it.
+        &--search {
+            cursor: text;
+
+            &:focus-within {
+                border-color: var(--accent-color);
+            }
+
+            &.selector__btn--disabled {
+                cursor: not-allowed;
+                opacity: 0.7;
             }
         }
 
@@ -231,6 +245,21 @@
         scrollbar-gutter: stable;
     }
 
+    // The `clearLabel` button, under the list on a strip of its own across the panel, at its right end.
+    &__footer {
+        display: flex;
+        flex-shrink: 0;
+        justify-content: flex-end;
+        padding: 10px 1rem;
+        border-top: 1px solid var(--color-divider-subtle);
+        background-color: var(--color-modals-background);
+    }
+
+    // The boxed panel's padding is taken back, so the strip reaches its edges.
+    &__dropdown--boxed &__footer {
+        margin: 0 -1rem -1rem;
+    }
+
     &__dropdown--boxed &__search {
         background-color: var(--color-ks-line);
     }
@@ -295,9 +324,9 @@
     &__search {
         flex: 1;
         min-width: 0;
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0 0.75rem;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--color-input-border);
         background-color: var(--color-input-background);
         color: var(--color-text-primary);
@@ -313,15 +342,35 @@
         }
     }
 
+    &__trigger-search {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        padding: 0;
+        border: none;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        outline: none;
+
+        &::placeholder {
+            color: var(--color-input-text-placeholder);
+        }
+
+        &:disabled {
+            cursor: not-allowed;
+        }
+    }
+
     &__add-btn {
         flex-shrink: 0;
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         display: inline-flex;
         align-items: center;
         justify-content: center;
         border: none;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         background-color: var(--purple-primary);
         color: var(--white);
         cursor: pointer;
@@ -416,10 +465,10 @@
 
         &--boxed {
             padding: 0.25rem 1rem;
-            height: 40px;
+            height: var(--control-height-md);
             flex-shrink: 0;
             font-size: 0.875rem;
-            border-radius: 4px;
+            border-radius: var(--radius-lg);
             border: 1px solid var(--color-divider-subtle);
             background-color: var(--color-ks-line);
             transition: border-color 0.15s ease;
@@ -489,11 +538,11 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 2rem;
-        height: 2rem;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         padding: 0;
         border: none;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         background: transparent;
         color: var(--color-ks-transparent-text-60);
         cursor: pointer;

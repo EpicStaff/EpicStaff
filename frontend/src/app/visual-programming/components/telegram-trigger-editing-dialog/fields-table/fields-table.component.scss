@@ -17,7 +17,8 @@
     }
 
     &__rows {
-        margin: 0.5rem 2.5rem;
+        // Sides line up with the dialog title and the search box above.
+        margin: 0.5rem var(--space-4xl);
         min-width: 880px;
         border-radius: 10px;
         border: 1px solid var(--color-divider-subtle);
@@ -54,7 +55,8 @@
         font-weight: var(--text-body-bold-weight);
         font-size: var(--text-body-bold-size);
         min-width: calc(880px - 1.25rem);
-        margin: 0 3.125rem 0.5rem 3.125rem;
+        // The list's side margin plus a row's inline padding, so each heading sits over its column.
+        margin: 0 calc(var(--space-4xl) + 0.625rem) 0.5rem;
         padding: 0;
         color: var(--color-ks-text);
         border-bottom: unset;
@@ -100,12 +102,12 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         padding: 0;
         background: transparent;
         border: 1px solid var(--accent-color);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         color: var(--accent-color);
         text-decoration: none;
         cursor: pointer;

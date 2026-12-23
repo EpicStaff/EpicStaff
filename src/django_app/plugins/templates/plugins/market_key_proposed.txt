@@ -1,0 +1,27 @@
+{% autoescape off %}The plugin market "{{ name }}" lists {% if keys|length == 1 %}a signing key{% else %}{{ keys|length }} signing keys{% endif %} this EpicStaff does not trust yet.
+
+Market: {{ name }}
+Address: {{ url }}
+{% for key in keys %}
+New key: {{ key.key_id }}
+Fingerprint: {{ key.fingerprint }}
+Announced in a market.json signed by the trusted key: {{ key.endorsed_by_key_id }}
+{% endfor %}
+A market announces a new key this way when it replaces its old one. Confirm a key only if the
+market's operator gave you this exact fingerprint through a channel other than the market: whoever
+holds the market's old key can announce any key. Once confirmed, EpicStaff accepts files and
+packages signed with it from this market.
+
+Until you confirm it, EpicStaff keeps syncing with the old key. Once the market signs with the new
+key only, syncs fail and the last good listing is kept. If you don't trust the key, leave it
+unconfirmed and remove the source when the market finishes its rotation.
+
+Confirm or review the key on the Sources page:
+
+{{ sources_link }}
+
+You get this email because you are a Superadmin of this EpicStaff. It is sent once for each key a
+market proposes.
+
+— EpicStaff
+{% endautoescape %}

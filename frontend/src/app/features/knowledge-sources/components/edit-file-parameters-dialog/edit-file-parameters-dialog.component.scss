@@ -1,31 +1,4 @@
 .dialog {
-    height: 100%;
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    background-color: var(--color-nodes-sidepanel-bg);
-    border-radius: 12px;
-    border: 1px solid var(--color-divider-subtle);
-
-    &__header {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        align-items: center;
-        padding: 1.25rem 2.5rem;
-        border-bottom: 1px solid var(--color-divider-subtle);
-    }
-
-    &__header-title {
-        font-size: 1.25rem;
-    }
-
-    &__actions {
-        display: flex;
-        flex-wrap: wrap;
-        column-gap: 1rem;
-    }
-
     &__actions-switcher {
         display: flex;
         justify-content: space-between;
@@ -33,17 +6,16 @@
         column-gap: 1rem;
         font-size: 0.875rem;
         line-height: 130%;
-        margin-right: 1.875rem;
     }
 
     &__action {
         display: flex;
         align-items: center;
         justify-content: center;
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         padding: 0;
-        border-radius: 50%;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--accent-color);
         background: transparent;
         color: var(--accent-color);
@@ -62,6 +34,7 @@
 
     &__content {
         flex-grow: 1;
+        min-width: 0;
         overflow: auto;
         min-height: 0;
         display: flex;

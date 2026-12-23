@@ -35,6 +35,7 @@ import {
     HelpTooltipComponent,
     HintMessageComponent,
     JsonEditorComponent,
+    largeDialogShellConfig,
     LlmModelSelectorComponent,
     SelectComponent,
     SelectItem,
@@ -53,11 +54,11 @@ import {
     useDefaultConfigLabel,
 } from '@shared/models';
 import {
+    DecisionConfigStorageService,
     DefaultModelsStorageService,
     ExecutionTimeoutLimitsStorageService,
     FullLLMConfigService,
     SecretsStorageService,
-    SystemOneConfigStorageService,
 } from '@shared/services';
 import {
     codeSuggestionKeyLabel,
@@ -131,12 +132,12 @@ import {
     CDT_HEADER_EXPAND_AT,
     CDT_ROUTE_CONTINUE_COPY,
 } from './cdt.constants';
+import { CdtDecisionModelEntryComponent } from './cdt-decision-model-entry/cdt-decision-model-entry.component';
 import { routePortIdsWithTarget } from './cdt-decision-tree-dialog/cdt-decision-tree.builder';
 import { CdtDecisionTreeInput, CdtTreeLlmOption } from './cdt-decision-tree-dialog/cdt-decision-tree.model';
 import { CdtDecisionTreeDialogComponent } from './cdt-decision-tree-dialog/cdt-decision-tree-dialog.component';
 import { explainKeyMovesForRuleEdit } from './cdt-decision-tree-dialog/cdt-explain.identity';
 import { cdtPromptCardChanges, CdtPromptCardMark, KEPT_PROMPT_CARD } from './cdt-prompt-card-changes';
-import { CdtSystemOneEntryComponent } from './cdt-system-one-entry/cdt-system-one-entry.component';
 import { cdtRowChanges } from './classification-decision-table-grid/cdt-row-changes';
 import {
     CdtEnableContinueRequest,
@@ -155,7 +156,7 @@ type TabType = 'table' | 'precomputation' | 'postcomputation' | 'prompts';
         NgTemplateOutlet,
         CustomInputComponent,
         ClassificationDecisionTableGridComponent,
-        CdtSystemOneEntryComponent,
+        CdtDecisionModelEntryComponent,
         LlmModelSelectorComponent,
         InputMapComponent,
         CodeEditorComponent,
@@ -262,7 +263,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     );
     /** Id of the Default LLM label, which names its model select for screen readers. */
     protected readonly defaultLlmLabelId = inject(_IdGenerator).getId('cdt-default-llm-label-');
-    /** How a diff tooltip names the Default LLM: a config as `llmFormat` does, or "Use Default · model (config)". */
+    /** How a diff tooltip names the Default LLM: a config as `llmFormat` does, or "Use Default · model · config". */
     protected readonly defaultLlmFormat = (value: unknown): string => {
         if (value !== USE_DEFAULT_CONFIG) return this.llmFormat(value);
         const defaultId = this.orgDefaultLlmId();
@@ -301,7 +302,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
     });
     private cdr = inject(ChangeDetectorRef);
     private fullLlmConfigService = inject(FullLLMConfigService);
-    private readonly systemOneConfigStorage = inject(SystemOneConfigStorageService);
+    private readonly decisionConfigStorage = inject(DecisionConfigStorageService);
     private sanitizer = inject(DomSanitizer);
 
     public activeTab = signal<TabType>('table');
@@ -521,23 +522,8 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             hasApiKey: c.api_key_secret_id != null,
         }))
     );
-    /**
-     * The fallback LLM picker: "None" first, then the org's configs. A saved config missing from the list stays
-     * listed by `llmFormat`, so the picker never claims there is no fallback when there is one.
-     */
-    protected readonly fallbackLlmItems = computed<SelectItem[]>(() => {
-        const options = this.llmConfigOptions();
-        const savedId = this.node().data.table?.fallback_llm_config;
-        const missingSaved =
-            savedId != null && !options.some((option) => option.id === savedId)
-                ? [{ name: this.llmFormat(savedId), value: savedId }]
-                : [];
-        return [
-            { name: 'None', value: null },
-            ...missingSaved,
-            ...options.map((option) => ({ name: option.label, value: option.id })),
-        ];
-    });
+    /** Names the fallback LLM selector: the id of its label's text. */
+    protected readonly fallbackLlmLabelId = inject(_IdGenerator).getId('cdt-fallback-llm-label-');
 
     constructor() {
         super();
@@ -561,7 +547,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             .pipe(debounceTime(300), takeUntilDestroyed(this.destroyRef))
             .subscribe(() => this.sidePanelService.triggerAutosave());
         this.fullLlmConfigService.getFullLLMConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
-        this.systemOneConfigStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
+        this.decisionConfigStorage.getAllConfigs().pipe(takeUntilDestroyed(this.destroyRef)).subscribe();
         // A failed load leaves the defaults unknown: "Use Default" stays usable and shows no hint.
         this.defaultModelsStorage
             .loadDefaultModels()
@@ -954,10 +940,10 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         this.sidePanelService.triggerAutosave();
     }
 
-    public addSystemOnePrompt(): void {
+    public addDecisionModelPrompt(): void {
         const existing = this.prompts();
-        let newId = 'System One';
-        for (let nameNumber = 2; newId in existing; nameNumber++) newId = `System One ${nameNumber}`;
+        let newId = 'Decision model';
+        for (let nameNumber = 2; newId in existing; nameNumber++) newId = `Decision model ${nameNumber}`;
 
         // Conditions read `<result_variable>.answers…`, so this stays an identifier, unlike the name.
         const takenVariables = new Set([
@@ -965,17 +951,17 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             ...Object.values(existing).map((prompt) => prompt.result_variable),
         ]);
         let variableNumber = 1;
-        while (takenVariables.has(`system_one_${variableNumber}`)) variableNumber++;
+        while (takenVariables.has(`decision_${variableNumber}`)) variableNumber++;
 
         const newConfig: PromptConfig = {
-            kind: 'system_one',
-            system_one_config: null,
+            kind: 'decision',
+            decision_config: null,
             questions: {},
             input_map: {},
             prompt_text: '',
             llm_config: null,
             output_schema: null,
-            result_variable: `system_one_${variableNumber}`,
+            result_variable: `decision_${variableNumber}`,
             variable_mappings: {},
         };
         this.prompts.update((p) => ({ ...p, [newId]: newConfig }));
@@ -1096,10 +1082,10 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
         this.toggleEditPrompt(promptId);
     }
 
-    /** An open side editor follows the expanded entry; a System One entry has no prompt text or schema to show, so it closes. */
+    /** An open side editor follows the expanded entry; a decision model entry has no prompt text or schema to show, so it closes. */
     private followSideEditorTo(promptId: string): void {
         if (this.sideEditorPromptId() === null) return;
-        this.sideEditorPromptId.set(this.prompts()[promptId]?.kind === 'system_one' ? null : promptId);
+        this.sideEditorPromptId.set(this.prompts()[promptId]?.kind === 'decision' ? null : promptId);
     }
 
     public openSideEditor(promptId: string, view: 'schema' | 'prompt'): void {
@@ -1138,6 +1124,15 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
 
     public getLlmIdAsNumber(llmConfig: number | null): number | null {
         return llmConfig ?? null;
+    }
+
+    /**
+     * The selector shows its placeholder for an id it does not list (a deleted config): name it by `llmFormat`, so
+     * the picker never claims there is no fallback when there is one.
+     */
+    protected fallbackLlmPlaceholder(): string {
+        const id: number | null = this.form.get('fallback_llm_config')?.value ?? null;
+        return id == null ? 'None' : this.llmFormat(id);
     }
 
     public getPromptSchemaText(promptId: string, schema: PromptConfig['output_schema']): string {
@@ -1234,24 +1229,17 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
      * stored explanations, but no way to generate one.
      */
     public openDecisionTree(): void {
-        this.dialog.open(CdtDecisionTreeDialogComponent, {
-            data: this.buildDecisionTreeInput(),
-            // The panel's injector, not the root one: inside a version preview the
-            // dialog has to reach that editor's FlowService and explanation store.
-            injector: this.injector,
-            // The tree is the point of this dialog, so it takes the screen: a wide
-            // table needs the width, and the vertical chain of rules needs the
-            // height. `maxWidth` has to be set explicitly — the CDK's own default
-            // is 80vw and would otherwise clamp the width back down.
-            width: '96vw',
-            height: '95vh',
-            maxWidth: '96vw',
-            maxHeight: '95vh',
-            // ESC and the backdrop are handled by the dialog itself so the search
-            // panel, the detail window and the dialog close in the right order.
-            disableClose: true,
-            ariaLabel: 'Decision tree',
-        });
+        this.dialog.open(
+            CdtDecisionTreeDialogComponent,
+            largeDialogShellConfig({
+                data: this.buildDecisionTreeInput(),
+                // The panel's injector, not the root one: inside a version preview the
+                // dialog has to reach that editor's FlowService and explanation store.
+                injector: this.injector,
+                // The one dialog that handles Esc and the backdrop itself: an Esc closes the innermost layer first.
+                disableClose: true,
+            })
+        );
     }
 
     private buildDecisionTreeInput(): CdtDecisionTreeInput {
@@ -1280,7 +1268,7 @@ export class ClassificationDecisionTableNodePanelComponent extends BaseSidePanel
             // Resolved here: the explanation runs on this config, and the server does not resolve a table's default.
             defaultLlmConfig: this.effectiveDefaultLlmId(),
             llmConfigOptions: this.llmConfigOptions(),
-            systemOneConfigs: this.systemOneConfigStorage.configs(),
+            decisionConfigs: this.decisionConfigStorage.configs(),
             readOnly: this.isReadOnly(),
         };
     }

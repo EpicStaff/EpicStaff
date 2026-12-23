@@ -45,8 +45,12 @@
         color: var(--color-text-secondary);
     }
 
+    &__build-change,
     &__warning {
         margin: 0;
+    }
+
+    &__warning {
         color: var(--color-warning);
     }
 

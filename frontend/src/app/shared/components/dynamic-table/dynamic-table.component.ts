@@ -1,15 +1,18 @@
 import { CdkDragDrop, DragDropModule, moveItemInArray } from '@angular/cdk/drag-drop';
 import {
+    afterRenderEffect,
     ChangeDetectionStrategy,
     Component,
     computed,
     DestroyRef,
     effect,
+    ElementRef,
     inject,
     input,
     OnInit,
     output,
     signal,
+    viewChildren,
 } from '@angular/core';
 import { FormControl, FormsModule, ReactiveFormsModule, ValidatorFn } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -17,7 +20,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { CheckboxComponent } from '../checkbox/checkbox.component';
-import { SelectComponent } from '../select/select.component';
+import { SelectComponent, SelectItem } from '../select/select.component';
 import { TableColumnDef, TableRow } from './dynamic-table.models';
 
 @Component({
@@ -72,12 +75,68 @@ export class DynamicTableComponent implements OnInit {
     // Optionally disable a cell input based on row and column key
     isCellDisabled = input<((row: TableRow, colKey: string) => boolean) | null>(null);
 
+    // A view-only table: an unticked checkbox cell shows a dash instead of an empty disabled box.
+    readOnly = input<boolean>(false);
+
     // Per-column set of values that are also considered duplicates (e.g. coming from sibling tables)
     externalDuplicates = input<Map<string, Set<string>> | null>(null);
 
     // Optional callback to provide extra row-aware validators for a cell. Useful when one column's
     // validators depend on another column's value (e.g. default_value validation depending on type).
     getCellExtraValidators = input<((row: TableRow, colKey: string) => ValidatorFn[]) | null>(null);
+
+    /**
+     * Optional callback that returns a `data-tour` anchor for a cell, or null for cells not part of any tour. Lets
+     * callers (e.g. the Create Tool tour spotlighting the first user-input row's Name/Type/Desc/Required cells) anchor
+     * specific cells without the table knowing anything about those tours.
+     */
+    getCellTourAnchor = input<((row: TableRow, colKey: string, rowIndex: number) => string | null) | null>(null);
+
+    /**
+     * Optional `data-tour` anchor for a select cell's dropdown panel. The panel renders in a CDK overlay, so the
+     * attribute must flow in via `app-select.dropdownDataAnchor`.
+     */
+    getCellDropdownTourAnchor = input<((row: TableRow, colKey: string, rowIndex: number) => string | null) | null>(
+        null
+    );
+
+    /**
+     * Optional `data-tour` anchor for a specific option inside a select cell's dropdown. The callback gets the row,
+     * column key, the select item and the row index, so the tour can spotlight one option (e.g. the 'object' type)
+     * for just the first row of a given section.
+     */
+    getCellOptionTourAnchor = input<
+        ((row: TableRow, colKey: string, item: SelectItem, rowIndex: number) => string | null) | null
+    >(null);
+
+    /**
+     * Curries `getCellOptionTourAnchor` into the per-item shape `app-select.optionDataAnchorFor` expects, bound to
+     * this specific row/column/rowIndex. Null when the caller hasn't provided a callback, so `app-select` adds no
+     * `data-tour` attribute by default.
+     */
+    getCellOptionTourAnchorFn(
+        row: TableRow,
+        colKey: string,
+        rowIndex: number
+    ): ((item: SelectItem) => string | null) | null {
+        const cb = this.getCellOptionTourAnchor();
+        if (!cb) return null;
+        return (item: SelectItem) => cb(row, colKey, item, rowIndex);
+    }
+
+    /**
+     * True when a cell renders an element that owns the tour anchor itself (an app-select trigger button, a navigate
+     * button) — the `<td>` then suppresses the anchor so a `clicksTarget` tour click lands on the clickable element
+     * instead of the wrapping cell, which has no click handler.
+     */
+    isCellTourAnchorOnOwnElement(col: TableColumnDef, row: TableRow): boolean {
+        if (col.type === 'select') return true;
+        if (col.type === 'input' && this.navigateCellKey() === col.key) {
+            const navigable = this.rowNavigable();
+            return navigable ? navigable(row) : false;
+        }
+        return false;
+    }
 
     /** Stable id for the row tbody `cdkDropList` (cross-list drag). Column header list uses a different id. */
     rowDropListId = input<string | null>(null);
@@ -97,6 +156,8 @@ export class DynamicTableComponent implements OnInit {
 
     /** Emitted when a row is dropped onto another connected table; parent updates model and bumps `rowSyncRevision`. */
     crossListDrop = output<CdkDragDrop<TableRow[]>>();
+
+    private readonly headerCells = viewChildren<ElementRef<HTMLElement>>('headerCell');
 
     // Internal state
     columns = signal<TableColumnDef[]>([]);
@@ -137,6 +198,29 @@ export class DynamicTableComponent implements OnInit {
     );
     private resizeMoveHandler: ((e: MouseEvent) => void) | null = null;
     private resizeUpHandler: (() => void) | null = null;
+    /** `fitHeader` columns already sized to their header: measured once, so a resize by hand sticks. */
+    private fittedColumnKeys = new Set<string>();
+
+    /** Sizes each `fitHeader` column to its header cell the first time that cell renders. */
+    private readonly fitHeaderWidths = afterRenderEffect({
+        read: () => {
+            const fitKeys = new Set(
+                this.columns()
+                    .filter((col) => col.fitHeader)
+                    .map((col) => col.key)
+            );
+            const fitted: Record<string, number> = {};
+            for (const { nativeElement: cell } of this.headerCells()) {
+                const key = cell.dataset['colKey'];
+                if (!key || !fitKeys.has(key) || this.fittedColumnKeys.has(key)) continue;
+                // A hidden table has nothing to measure yet: try again once it shows.
+                if (cell.getClientRects().length === 0) continue;
+                this.fittedColumnKeys.add(key);
+                fitted[key] = headerCellFitWidth(cell);
+            }
+            if (Object.keys(fitted).length > 0) this.colWidths.update((widths) => ({ ...widths, ...fitted }));
+        },
+    });
 
     /** Stable id for thead horizontal column drag list (never connect to row lists). */
     readonly columnDropListId = computed(() => {
@@ -468,6 +552,7 @@ export class DynamicTableComponent implements OnInit {
     }
 
     getDefaultColWidth(col: TableColumnDef): number {
+        if (col.fitHeader) return this.getColWidth(col.key);
         const parsed = col.width ? parseInt(col.width, 10) : 120;
         return isNaN(parsed) ? 120 : parsed;
     }
@@ -502,6 +587,7 @@ export class DynamicTableComponent implements OnInit {
             widths[col.key] = isNaN(parsed) ? 120 : parsed;
         }
         this.colWidths.set(widths);
+        this.fittedColumnKeys = new Set();
     }
 
     trackByRowId(_: number, row: TableRow): string {
@@ -511,4 +597,20 @@ export class DynamicTableComponent implements OnInit {
     trackByColKey(_: number, col: TableColumnDef): string {
         return col.key;
     }
+}
+
+/**
+ * The width a header cell needs to show its content untruncated: its padding, the full width of each child of its
+ * content row (`scrollWidth` counts the header text an ellipsis cuts off) and the gaps between them.
+ */
+function headerCellFitWidth(cell: HTMLElement): number {
+    const content = cell.querySelector<HTMLElement>('.dt__th-content, .dt__th-header');
+    if (!content) return 0;
+    const children = content.classList.contains('dt__th-header') ? [content] : Array.from(content.children);
+    const gap = parseFloat(getComputedStyle(content).columnGap) || 0;
+    const cellStyle = getComputedStyle(cell);
+    const padding = parseFloat(cellStyle.paddingLeft) + parseFloat(cellStyle.paddingRight);
+    const childrenWidth = children.reduce((sum, child) => sum + child.scrollWidth, 0);
+    // scrollWidth is rounded: one pixel more keeps a fractional text width from being cut by the ellipsis.
+    return Math.ceil(padding + childrenWidth + gap * Math.max(children.length - 1, 0)) + 1;
 }

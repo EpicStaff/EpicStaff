@@ -1,11 +1,14 @@
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Generic, Protocol, TypeVar
 
 from app.filtering.ast import FieldSpec, FilterNode
 from app.filtering.constants import FLATTENED_OPS, SELECT_OPS
 from pydantic import BaseModel
+from src.shared.audit.token import AUDIT_TOKEN_ORG_CREATED_AT_CLAIM
 from src.shared.models import BaseAuditEvent
 
 EventT = TypeVar("EventT", bound=BaseAuditEvent)
@@ -36,6 +39,19 @@ class IndexSpec:
         The hyphen is load-bearing: `audit_events-*` never matches a bare `audit_events`.
         """
         return f"{self.name}-*"
+
+    @property
+    def flat_object_fields(self) -> frozenset[str]:
+        """Return the top-level fields the mapping types as `flat_object`.
+
+        Read from the mapping file on every access; callers read it once.
+        """
+        mapping = json.loads(self.mapping_path.read_text(encoding="utf-8"))
+        return frozenset(
+            name
+            for name, field_mapping in mapping["mappings"]["properties"].items()
+            if field_mapping.get("type") == "flat_object"
+        )
 
 
 @dataclass(frozen=True)
@@ -102,25 +118,55 @@ class DictFieldCatalog:
         return self._wildcard_subfields.get(field.lower())
 
 
-@dataclass
+@dataclass(frozen=True)
 class BaseScopeArgs:
+    """The slice of audit events one caller may read, taken from their audit token.
+
+    Attributes:
+        org_id: Organization whose events are read.
+        retention_days: How many days back the caller may read; 0 means no window.
+        org_created_at: The organization's creation time in epoch seconds. Events
+            older than it belong to an earlier organization that had the same id
+            (a database restored from an older backup, or reset while the
+            OpenSearch data was kept), so they are never read.
+    """
+
     org_id: int
     retention_days: int
+    org_created_at: float
+
+    @classmethod
+    def from_claims(cls, claims: Mapping) -> "BaseScopeArgs":
+        """Build the scope from audit token claims already checked by `verify_user_jwt`."""
+        return cls(
+            org_id=claims["org_id"],
+            retention_days=claims["retention_days"],
+            org_created_at=claims[AUDIT_TOKEN_ORG_CREATED_AT_CLAIM],
+        )
 
 
 class MissingScopeError(RuntimeError):
     """Raised instead of silently compiling an unscoped query. BaseAuditEvent.org_id
     is a required field on every event this service stores, so a query compiled
-    without an org_id filter term would return every organization's rows. This is
-    the single tenancy gate in the service - it must fail closed, not skip the
-    filter, whenever org_id is missing (no base_args at all, or a base_args built
-    with org_id=None)."""
+    without an org_id filter term would return every organization's rows, and one
+    compiled without the organization's creation time would return the rows of a
+    deleted organization that had the same id. This is the single tenancy gate in
+    the service - it must fail closed, not skip the filter, whenever either is
+    missing (no base_args at all, or a base_args built with None)."""
 
 
 class ScopingPolicy:
     @staticmethod
     def _get_org_scope(org_id: int) -> dict:
         return {"term": {"org_id": org_id}}
+
+    @staticmethod
+    def _get_org_lifetime_scope(org_created_at: float) -> dict:
+        # ISO 8601 in UTC, as the other absolute event_time ranges are written
+        # (see the sessions expansion); the field is a plain `date`, so OpenSearch
+        # parses it with its default strict_date_optional_time format.
+        created_at = datetime.fromtimestamp(org_created_at, UTC).isoformat()
+        return {"range": {"event_time": {"gte": created_at}}}
 
     @staticmethod
     def _get_retention_days_scope(days: int) -> dict:
@@ -134,8 +180,13 @@ class ScopingPolicy:
     ) -> dict:
         if base_args is None or base_args.org_id is None:
             raise MissingScopeError("Refusing to compile an audit query with no org_id scope.")
+        if base_args.org_created_at is None:
+            raise MissingScopeError(
+                "Refusing to compile an audit query with no organization creation time."
+            )
         filter_clauses: list[dict] = list(extra_clauses)
         filter_clauses.append(self._get_org_scope(base_args.org_id))
+        filter_clauses.append(self._get_org_lifetime_scope(base_args.org_created_at))
         if base_args.retention_days and base_args.retention_days > 0:
             filter_clauses.append(self._get_retention_days_scope(base_args.retention_days))
         for field, value in kwargs.items():
@@ -145,7 +196,7 @@ class ScopingPolicy:
 
 @dataclass(frozen=True)
 class ScopedQueryBuilder:
-    """A domain's ScopingPolicy bound to one request's org/retention scope.
+    """A domain's ScopingPolicy bound to one request's BaseScopeArgs.
     Handed to expanders and computed fields so their follow-up queries are
     scoped by the same policy as the main query, never a hardcoded default."""
 

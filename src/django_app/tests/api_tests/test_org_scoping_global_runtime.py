@@ -7,8 +7,8 @@ from rest_framework.test import APIClient
 
 from agents.models import AgentDefinition
 from ai_models.models import DefaultModels, EmbeddingConfig, LLMConfig
-from tables.models.python_models import PythonCode, PythonCodeResult, PythonCodeTool
-from tables.models.realtime_models import (
+from tables.models.python_models import PythonCode, PythonCodeResult
+from realtime.models import (
     ConversationRecording,
     RealtimeAgentChat,
     RealtimeAgentDefinition,
@@ -16,7 +16,9 @@ from tables.models.realtime_models import (
 )
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tests.services_tests.test_run_code_storage_credentials import gateway  # noqa: F401
 from tests.voice_recording_files import wav_upload
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture
@@ -117,7 +119,7 @@ def test_default_models_kept_separately_per_org(django_user_model, org_a, org_b)
     assert client_b.get("/api/default-models/").data["agent_llm_config"] == config_b.id
 
 
-# ---- RealtimeAgentChat: scoped via rt_agent -> agent -> org ----
+# ---- RealtimeAgentChat: scoped via rt_agent_definition -> agent_definition -> org ----
 
 
 def _chat(org):
@@ -312,8 +314,9 @@ def _built_in_tool_code(org_b):
     ids=["another-orgs-code", "unattached-code", "built-in-tool-code"],
 )
 def test_run_python_code_runs_only_code_visible_to_the_org(
-    client_member, org_b, sandbox_intake, make_code, expected_status
+    client_member, org_b, sandbox_intake, gateway, make_code, expected_status  # noqa: F811
 ):
+    # `gateway` stands in for the storage backend: a tool's test run always gets a scratch folder.
     code = make_code(org_b)
 
     resp = client_member.post(

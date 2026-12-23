@@ -1,0 +1,82 @@
+@use '../../../../../styles/accordion';
+
+// The tabs and provider groups are those of the allowed-models editor.
+.tabs {
+    display: flex;
+    flex-shrink: 0;
+    gap: 16px;
+    border-bottom: 1px solid var(--color-divider-regular);
+}
+
+.content {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.policy-switch {
+    margin: 0;
+}
+
+.status {
+    display: block;
+    margin: 0;
+    color: var(--color-ks-transparent-text-60);
+}
+
+.groups {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    @include accordion.frame;
+
+    &__empty {
+        margin: 0;
+        padding: 16px;
+        color: var(--color-ks-transparent-text-60);
+    }
+}
+
+.group {
+    display: flex;
+    flex-direction: column;
+    @include accordion.divider;
+
+    &__header {
+        @include accordion.header;
+    }
+
+    &__chevron {
+        @include accordion.chevron;
+    }
+
+    &__icon {
+        color: var(--color-text-primary);
+
+        // a multi-colour logo, painted in the text colour as the AI Models page does (filter in index.html's sprite)
+        &--tinted {
+            filter: url(#filter-monochrome-text-primary);
+        }
+    }
+
+    &__label {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    &__count {
+        color: var(--color-ks-transparent-text-60);
+    }
+
+    &__models {
+        margin: 0;
+        padding: 4px 0;
+        list-style: none;
+        @include accordion.body;
+    }
+}
+
+.model {
+    padding: 8px 16px;
+    overflow-wrap: anywhere;
+}

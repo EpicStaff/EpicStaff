@@ -1,15 +1,21 @@
-"""The `{code, detail}` crew shows for a failed run: the only place that words one.
+"""The `{code, detail}` crew shows for a failed run: the place that words one.
 
 Words what the loop recorded (``LoopFailure``) or what a runner raised. Every detail is
-built from structured fields (agent and model names, the secret's config and field),
-never from an exception's text, which can quote a provider's message or the prompt.
+built from structured fields (agent and model names, the secret's config and field, the
+name of a setting and the prefix it starts with), never from an exception's text, which
+can quote a provider's message or the prompt. The one exception is
+``InvalidOutputSchemaError``: its text is written by the agent service and describes
+only the task's own output_schema, which the user has to change. The end of the
+sentence for a setting that is not accepted comes from `describe_environment_reference`,
+which Django uses too.
 """
 
 from foundation.schemas import ErrorDetailSchema
 
-from app.exceptions import LoopFailedError
+from app.exceptions import InvalidOutputSchemaError, LoopFailedError
 from app.llm.failure_kinds import LlmFailureKind
 from app.loop.result import LoopCallFailed, LoopFailure, LoopTimedOut
+from shared.litellm_environment_references import describe_environment_reference
 
 # What crew shows when a failure has no user-safe fact of its own.
 AGENT_FAILED = ErrorDetailSchema(code="agent_failed", detail="The agent failed.")
@@ -67,11 +73,13 @@ def loop_failure_detail(failure: LoopFailure) -> ErrorDetailSchema:
 def run_error_detail(error: Exception) -> ErrorDetailSchema:
     """Return the user-safe `{code, detail}` for an exception that ended a run.
 
-    Only a failed loop run has a fact of its own; any other error's text is internal, so
-    it reads as the generic "The agent failed."
+    A failed loop run and an unusable output_schema have a fact of their own; any other
+    error's text is internal, so it reads as the generic "The agent failed."
     """
     if isinstance(error, LoopFailedError):
         return loop_failure_detail(error.failure)
+    if isinstance(error, InvalidOutputSchemaError):
+        return ErrorDetailSchema(code="output_schema_unusable", detail=str(error))
     return AGENT_FAILED
 
 
@@ -84,6 +92,14 @@ def _call_failure_detail(failure: LoopCallFailed) -> ErrorDetailSchema:
             detail=(
                 f'LLM config "{failure.secret.config_name}": '
                 f"{failure.secret.field_name} could not be decrypted."
+            ),
+        )
+    if failure.environment_reference_prefix is not None:
+        return ErrorDetailSchema(
+            code="llm_setting_not_accepted",
+            detail=(
+                f'Setting "{failure.setting_name}" of model "{failure.model_name}" '
+                f"{describe_environment_reference(failure.environment_reference_prefix)}"
             ),
         )
     code, detail = _LLM_FAILURE_WORDING[failure.kind]

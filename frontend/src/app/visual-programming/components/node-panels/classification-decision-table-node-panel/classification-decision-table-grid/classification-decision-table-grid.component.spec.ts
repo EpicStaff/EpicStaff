@@ -1,6 +1,8 @@
+import { Dialog, DialogConfig, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { of } from 'rxjs';
 
 import { ConditionGroup } from '../../../../core/models/decision-table.model';
 import {
@@ -180,12 +182,12 @@ describe(
                 await clickContinue(ROW.approve);
                 expect(dialog()).not.toBeNull();
                 expect(continueBox(ROW.approve).checked).toBe(false);
-                await pressInDialog('.cancel-button');
+                await pressInDialog('.cancel-button button');
                 expect(dialog()).toBeNull();
                 expect(enableRequests).toEqual([]);
 
                 await clickContinue(ROW.approve);
-                await pressInDialog('.confirm-button');
+                await pressInDialog('.confirm-button button');
 
                 expect(enableRequests).toHaveLength(1);
                 const [request] = enableRequests;
@@ -208,7 +210,7 @@ describe(
                 await render();
 
                 await clickContinue(ROW.approve);
-                await pressInDialog('.close-button');
+                await pressInDialog('[data-test="dialog-shell-close-button"] button');
 
                 expect(dialog()).toBeNull();
                 expect(continueBox(ROW.approve).checked).toBe(false);
@@ -221,7 +223,7 @@ describe(
                 await clickContinue(ROW.approve);
                 fixture.componentRef.setInput('conditionGroups', rows());
                 await settle();
-                await pressInDialog('.confirm-button');
+                await pressInDialog('.confirm-button button');
 
                 expect(enableRequests).toEqual([]);
             });
@@ -302,3 +304,21 @@ describe(
         });
     }
 );
+
+describe('ClassificationDecisionTableGridComponent group dialog', () => {
+    // The group dialog has no Esc of its own: an opener's disableClose would leave Esc doing nothing.
+    it('opens the edit group dialog without disableClose, and keeps the groups when it closes with nothing', () => {
+        TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+        const open = vi
+            .spyOn(TestBed.inject(Dialog), 'open')
+            .mockReturnValue({ closed: of(undefined) } as unknown as DialogRef<unknown, unknown>);
+        const grid = TestBed.createComponent(ClassificationDecisionTableGridComponent).componentInstance;
+        const sections = grid.sectionsState();
+
+        grid.openEditGroupDialog('billing', new MouseEvent('click'));
+
+        expect(open).toHaveBeenCalledOnce();
+        expect((open.mock.calls[0][1] as DialogConfig).disableClose).not.toBe(true);
+        expect(grid.sectionsState()).toBe(sections);
+    });
+});

@@ -20,6 +20,14 @@ from .ai_providers import (
     LLMConfigData,
     LLMData,
 )
+from .approval import (
+    CHECKPOINT_FORMAT,
+    CrewEnvelope,
+    DecidedBy,
+    Decision,
+    PauseRequest,
+    ResumeData,
+)
 from .audit.base import (
     BaseAuditEvent,
 )
@@ -45,6 +53,7 @@ from .graph_nodes import (
     EndNodeData,
     FileExtractorNodeData,
     GraphData,
+    HumanApprovalNodeData,
     KeyValueNodeData,
     KnowledgeNodeData,
     PromptConfigData,
@@ -97,6 +106,7 @@ from .knowledge_new import (
 from .sandbox_execution import (
     ExecutionRequest,
     ExecutionStorageCredentials,
+    sandbox_scope,
 )
 from .sessions import (
     GraphSessionMessageData,
@@ -168,6 +178,7 @@ from .webhook_triggers import (
 )
 
 __all__ = [
+    "CHECKPOINT_FORMAT",
     "TRIGGER_CONFIG_CHANNEL",
     # agents
     "AgentData",
@@ -205,6 +216,9 @@ __all__ = [
     "ConditionData",
     "ConditionGroupData",
     "ContextAttachment",
+    "CrewEnvelope",
+    "DecidedBy",
+    "Decision",
     "DecisionTableNodeData",
     "EdgeData",
     "EmbedderConfigData",
@@ -222,6 +236,7 @@ __all__ = [
     "GraphRagSearchConfig",
     "GraphSearchConfig",
     "GraphSessionMessageData",
+    "HumanApprovalNodeData",
     "IndexRequest",
     "InvalidInputTypeError",
     "KeyValueNodeData",
@@ -242,6 +257,7 @@ __all__ = [
     "NumberVariable",
     "ObjectNestedVariable",
     "ObjectVariable",
+    "PauseRequest",
     "PrechunkRequest",
     "PrechunkResponse",
     "PreviewChunk",
@@ -253,6 +269,7 @@ __all__ = [
     "PythonNodeData",
     "RagSearchConfig",  # anotation
     "RealtimeAgentChatData",
+    "ResumeData",
     # agent_service
     "RunType",
     "S3FileSpec",
@@ -311,6 +328,7 @@ __all__ = [
     "json_schema_node_to_nested_variable",
     "nested_variable_to_json_schema_node",
     "parse_trigger_config_id",
+    "sandbox_scope",
     "trigger_config_id",
     "variable_adapter",
     "variables_to_args_schema",

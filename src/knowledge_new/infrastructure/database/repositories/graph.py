@@ -1,4 +1,4 @@
-from domain.enums import DocumentStatusEnum, SlotEnum
+from domain.enums import DocumentStatusEnum, IndexStatusEnum, SlotEnum
 from domain.models import GraphDocument, GraphPricingConfig, Rag
 from domain.ports.repositories import AbstractGraphRagRepository
 from domain.usage import IndexingRunUsage, merge_indexing_usage
@@ -22,7 +22,7 @@ from infrastructure.database.models import (
 )
 from infrastructure.database.models import EmbeddingConfig as ORMEmbeddingConfig
 from infrastructure.database.repositories.base import BaseSQLAlchemyRepositoryMixin
-from sqlalchemy import delete, exists, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.orm import joinedload
 
 
@@ -35,6 +35,20 @@ class GraphRagSQLAlchemyRepository(BaseSQLAlchemyRepositoryMixin, AbstractGraphR
         if (data := result.scalar_one_or_none()) is not None:
             return graph_rag_orm_to_rag(data)
         return None
+
+    async def get_interrupted_rags(self) -> list[Rag]:
+        result = await self._session.execute(
+            select(GraphRag)
+            .where(
+                or_(
+                    GraphRag.rag_status == IndexStatusEnum.PROCESSING,
+                    func.cardinality(GraphRag.indexing_document_config_ids) > 0,
+                )
+            )
+            .order_by(GraphRag.graph_rag_id)
+            .with_for_update()
+        )
+        return [graph_rag_orm_to_rag(orm_rag) for orm_rag in result.scalars().all()]
 
     async def update_rag(self, rag: Rag):
         await self._session.execute(

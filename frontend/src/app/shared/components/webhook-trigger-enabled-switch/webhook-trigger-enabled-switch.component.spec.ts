@@ -47,7 +47,7 @@ describe('WebhookTriggerEnabledSwitchComponent', () => {
 
     beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
     afterEach(() => {
-        overlay.querySelector<HTMLButtonElement>('.cancel-button')?.click();
+        overlay.querySelector<HTMLButtonElement>('.cancel-button button')?.click();
         fixture.destroy();
         httpMock.verify();
         vi.unstubAllGlobals();

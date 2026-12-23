@@ -37,9 +37,16 @@ import { SystemInfoService } from '../../../features/about/services/system-info.
 import { auditTabsFor } from '../../../features/audit/guards/audit-domain-enabled.guard';
 import { ChatInboxStreamService } from '../../../features/chat/services/chat-inbox-stream.service';
 import { CREATE_AGENT_TOUR_ANCHORS } from '../../../features/create-agent-tour/create-agent-tour-anchors';
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../features/create-flow-tour/create-flow-tour-anchors';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../features/create-knowledge-tour/create-knowledge-tour-anchors';
+import {
+    CREATE_TOOL_TOUR_ANCHORS,
+    CREATE_TOOL_TOUR_KEY,
+} from '../../../features/create-tool-tour/create-tool-tour-anchors';
 import { AppsListComponent } from '../../../features/plugins/components/apps-list/apps-list.component';
 import { PluginIconComponent } from '../../../features/plugins/components/plugin-icon/plugin-icon.component';
 import { PluginMenuIconComponent } from '../../../features/plugins/components/plugin-menu-icon/plugin-menu-icon.component';
+import { PLUGIN_STORE_URL } from '../../../features/plugins/constants/plugin-store.constants';
 import { AppNavigationService, MANAGE_APPS_URL } from '../../../features/plugins/services/app-navigation.service';
 import { QUICK_START_TOUR_ANCHORS } from '../../../features/quick-start-tour/quick-start-tour-anchors';
 import { visibleRecycleBinTabs } from '../../../features/recycle-bin/utils/visible-recycle-bin-tabs.util';
@@ -169,6 +176,7 @@ export class LeftSidebarComponent {
         return context.kind === 'app' ? context : null;
     });
     protected readonly apps = this.appNavigation.apps;
+    protected readonly isAppsListLoaded = this.appNavigation.isAppsListLoaded;
     protected readonly currentApp = this.appNavigation.currentApp;
     /** An app missing from the list (not granted here, or gone) shows its identifier. */
     protected readonly currentAppName = computed(() => this.currentApp()?.name ?? this.appContext()?.identifier ?? '');
@@ -223,12 +231,20 @@ export class LeftSidebarComponent {
     public user = this.currentUserService.currentUserSignal;
     public isUserMenuOpen = signal<boolean>(false);
     protected readonly quickStartTourAnchors = QUICK_START_TOUR_ANCHORS;
-    protected readonly createAgentTourAnchors = CREATE_AGENT_TOUR_ANCHORS;
+    protected readonly createFlowTourAnchors = CREATE_FLOW_TOUR_ANCHORS;
+    protected readonly createKnowledgeTourAnchors = CREATE_KNOWLEDGE_TOUR_ANCHORS;
+    /** Two tours point at the Agents row; an element holds one anchor, so it follows the tour that runs. */
+    protected readonly agentsNavTourAnchor = computed(() =>
+        this.guidedTourService.activeTour()?.key === CREATE_TOOL_TOUR_KEY
+            ? CREATE_TOOL_TOUR_ANCHORS.sidenavAgents
+            : CREATE_AGENT_TOUR_ANCHORS.sidenavAgents
+    );
     protected readonly backToEpicStaffLabel = BACK_TO_EPICSTAFF_LABEL;
     protected readonly jobsLabel = JOBS_LABEL;
     /** Names the account row when collapsed, and is its tooltip. */
     protected readonly accountTooltip = 'Account';
     protected readonly manageAppsUrl = MANAGE_APPS_URL;
+    protected readonly pluginStoreUrl = PLUGIN_STORE_URL;
     protected readonly popoverPositions = RIGHT_OF_ROW;
 
     private router = inject(Router);
@@ -320,11 +336,15 @@ export class LeftSidebarComponent {
             },
             {
                 id: 'tools',
-                routeLink: 'tools',
-                activePaths: ['/tools'],
+                // The Agents page shows only its tools to someone who may not read agents; everyone else finds them there
+                // through the Agents item.
+                routeLink: 'agents',
+                activePaths: ['/agents'],
                 icon: 'tools',
                 label: 'Tools',
-                isPermitted: () => this.permissionService.can(ResourceCode.Tools, ActionCode.Read),
+                isPermitted: () =>
+                    !this.permissionService.can(ResourceCode.Agents, ActionCode.Read) &&
+                    this.permissionService.can(ResourceCode.Tools, ActionCode.Read),
             },
             {
                 id: 'venvs',
@@ -345,17 +365,26 @@ export class LeftSidebarComponent {
             {
                 id: 'flows',
                 routeLink: 'flows',
-                activePaths: ['/flows', '/sessions', '/graph'],
+                activePaths: ['/flows', '/sessions', '/approvals', '/graph'],
                 icon: 'flows',
                 label: 'Flows',
                 isPermitted: () => this.permissionService.can(ResourceCode.Flows, ActionCode.Read),
+            },
+            {
+                // Listed approvers need no flow permission; with it, the Flows page links to Approvals instead.
+                id: 'approvals',
+                routeLink: 'approvals',
+                activePaths: ['/approvals'],
+                icon: 'list-check',
+                label: 'Approvals',
+                isPermitted: () => !this.permissionService.can(ResourceCode.Flows, ActionCode.Read),
             },
             {
                 id: 'chats',
                 routeLink: 'chats',
                 activePaths: ['/chats'],
                 icon: 'chats',
-                isPermitted: () => true,
+                isPermitted: () => this.configService.isRealtimeEnabled,
                 label: 'Agent Chats',
             },
             {
@@ -399,7 +428,10 @@ export class LeftSidebarComponent {
             activePaths: ['/recycle-bin'],
             label: 'Recycle Bin',
             isPermitted: () =>
-                visibleRecycleBinTabs((resource, action) => this.permissionService.can(resource, action)).length > 0,
+                visibleRecycleBinTabs(
+                    (resource, action) => this.permissionService.can(resource, action),
+                    this.configService.isRealtimeEnabled
+                ).length > 0,
         };
     }
 

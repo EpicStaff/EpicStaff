@@ -31,7 +31,6 @@ x-retention-env: &retention-env
 
 x-communication-env: &communication-env
   CODE_RESULT_CHANNEL: ${CODE_RESULT_CHANNEL:?}
-  CODE_EXEC_CHANNEL: ${CODE_EXEC_CHANNEL:?}
   SESSION_EVENT_UPDATE_CHANNEL: ${SESSION_EVENT_UPDATE_CHANNEL:?}
   SESSION_EVENT_CHANNEL: ${SESSION_EVENT_CHANNEL:?}
   SESSION_SCHEMA_CHANNEL: ${SESSION_SCHEMA_CHANNEL:?}
@@ -106,7 +105,7 @@ services:
     pids_limit: 64
     logging: *bounded-logs
     restart: "no"
-    image: ghcr.io/epicstaff/django_app:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/django_app:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}volume-permissions
     user: "0"
     read_only: true
@@ -132,16 +131,15 @@ services:
     <<: *hardened
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/django_app:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/django_app:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./django_app/Dockerfile.dj
     container_name: ${INSTANCE_PREFIX?}django_app
-    # The graph message stream consumer is named after the hostname; a fixed one lets a
-    # recreated container resume the entries its predecessor left unacknowledged at once.
     hostname: django_app
     command: ./entrypoint.sh
-    environment:
+    # django_jobs runs the same code and takes this environment as it is.
+    environment: &django-app-environment
       <<: [*docker-env, *database-env, *redis-env, *storage-env, *communication-env, *retention-env, *secrets-encryption-env, *secrets-transport-env]
       DJANGO_HOST: ${DJANGO_HOST:?}
       DJANGO_PORT: ${DJANGO_PORT:?}
@@ -177,6 +175,7 @@ services:
       CHAT_ENABLED: ${CHAT_ENABLED:?}
       CHAT_UPSTREAM_URL: ${CHAT_UPSTREAM_URL:?}
       CHAT_INTERNAL_API_KEY: ${CHAT_INTERNAL_API_KEY:?}
+      REALTIME_ENABLED: ${REALTIME_ENABLED:?}
       DJANGO_TIMEZONE: ${DJANGO_TIMEZONE:?}
       DJANGO_JWT_ACCESS_LIFETIME: ${DJANGO_JWT_ACCESS_LIFETIME:?}
       DJANGO_JWT_REFRESH_LIFETIME: ${DJANGO_JWT_REFRESH_LIFETIME:?}
@@ -193,8 +192,8 @@ services:
       DJANGO_PASSWORD_RESET_REQUEST_THROTTLE_RATE: ${DJANGO_PASSWORD_RESET_REQUEST_THROTTLE_RATE:?}
       DJANGO_PASSWORD_RESET_REQUEST_IP_THROTTLE_RATE: ${DJANGO_PASSWORD_RESET_REQUEST_IP_THROTTLE_RATE:?}
       DJANGO_PASSWORD_RESET_CONFIRM_THROTTLE_RATE: ${DJANGO_PASSWORD_RESET_CONFIRM_THROTTLE_RATE:?}
-      DJANGO_NOTIFY_EMAIL_THROTTLE_RATE: ${DJANGO_NOTIFY_EMAIL_THROTTLE_RATE:?}
       DJANGO_TRANSFER_JOB_CREATE_THROTTLE_RATE: ${DJANGO_TRANSFER_JOB_CREATE_THROTTLE_RATE:?}
+      DJANGO_RUN_PYTHON_CODE_THROTTLE_RATE: ${DJANGO_RUN_PYTHON_CODE_THROTTLE_RATE:?}
       DJANGO_LOGIN_THROTTLE_RATE: ${DJANGO_LOGIN_THROTTLE_RATE:?}
       DJANGO_LOGIN_IP_THROTTLE_RATE: ${DJANGO_LOGIN_IP_THROTTLE_RATE:?}
       DJANGO_LOGIN_ACCOUNT_THROTTLE_RATE: ${DJANGO_LOGIN_ACCOUNT_THROTTLE_RATE:?}
@@ -210,6 +209,8 @@ services:
       DJANGO_MAX_UPLOAD_FILE_SIZE: ${DJANGO_MAX_UPLOAD_FILE_SIZE:?}
       DJANGO_MAX_UPLOAD_TOTAL_SIZE: ${DJANGO_MAX_UPLOAD_TOTAL_SIZE:?}
       DJANGO_MAX_ARCHIVE_ENTRIES: ${DJANGO_MAX_ARCHIVE_ENTRIES:?}
+      DJANGO_SESSION_CHECKPOINT_MAX_SIZE: ${DJANGO_SESSION_CHECKPOINT_MAX_SIZE:?}
+      SESSION_RESUME_RETRY_AFTER_SECONDS: ${SESSION_RESUME_RETRY_AFTER_SECONDS:?}
       DJANGO_MAX_ARCHIVE_UNCOMPRESSED_SIZE: ${DJANGO_MAX_ARCHIVE_UNCOMPRESSED_SIZE:?}
       DJANGO_ORG_STORAGE_QUOTA: ${DJANGO_ORG_STORAGE_QUOTA:?}
       DJANGO_MAX_STREAM_UPLOAD_FILE_SIZE: ${DJANGO_MAX_STREAM_UPLOAD_FILE_SIZE:?}
@@ -256,6 +257,9 @@ services:
       PLUGINS_TRUSTED_SIGNING_KEYS: ${PLUGINS_TRUSTED_SIGNING_KEYS:?}
       PLUGINS_MAX_PACKAGE_MB: ${PLUGINS_MAX_PACKAGE_MB:?}
       PLUGINS_GRACE_PERIOD_DAYS: ${PLUGINS_GRACE_PERIOD_DAYS:?}
+      PLUGINS_MARKET_SYNC_INTERVAL_MINUTES: ${PLUGINS_MARKET_SYNC_INTERVAL_MINUTES:?}
+      PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED: ${PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED:?}
+      PLUGINS_MARKET_INTERNAL_NETWORKS: ${PLUGINS_MARKET_INTERNAL_NETWORKS:?}
       PLUGINS_STORAGE_BUCKET: ${PLUGINS_STORAGE_BUCKET:?}
       PLUGINS_GATEWAY_SECRET: ${PLUGINS_GATEWAY_SECRET:?}
       PLUGINS_NODE_NAME: ${PLUGINS_NODE_NAME:?}
@@ -307,6 +311,47 @@ services:
       timeout: 10s
       retries: 100
 
+  # Django's background commands (the Redis listeners, export and import jobs, the recycle-bin
+  # purge, dashboard builds, the plugin market sync, session callbacks), each a child forked
+  # by one launcher that loads Django once. Exactly one container: listen_redis gets every
+  # pub/sub message, so each copy would act on it, and the callback sender expects to be alone.
+  # The launcher is PID 1 and restarts a failed command; Docker restarts the container if the
+  # launcher itself dies.
+  django_jobs:
+    mem_limit: ${DJANGO_JOBS_MEMORY:?}
+    pids_limit: 1024
+    cpus: ${DJANGO_JOBS_CPUS:?}
+    <<: *hardened
+    logging: *bounded-logs
+    restart: unless-stopped
+    image: ${IMAGE_REGISTRY:?}/django_app:${IMAGE_TAG:?}
+    container_name: ${INSTANCE_PREFIX?}django_jobs
+    # The stream consumers are named after the hostname; a fixed one lets a recreated
+    # container resume the entries its predecessor left unacknowledged at once.
+    hostname: django_jobs
+    # /tmp is a volume, so a killed export's spill files outlive it; find logs what it can't
+    # delete.
+    command: ["sh", "-c", "find /tmp -mindepth 1 -delete || true; exec python manage.py run_background_jobs"]
+    environment:
+      <<: *django-app-environment
+      # Each command queries from a single thread: one connection, plus one spare.
+      DJANGO_DB_POOL_MIN_SIZE: "1"
+      DJANGO_DB_POOL_MAX_SIZE: "2"
+    volumes:
+      # On disk, not tmpfs: exports and imports spill their archives here.
+      - django_jobs_tmp:/tmp
+    networks:
+      - backend-network
+      # Imports and exports of venvs and custom libraries call sandbox_new.
+      - sandbox-producer-network
+    depends_on:
+      # django_app applies the migrations at its start.
+      django_app:
+        condition: service_healthy
+
+  # Voice service. Gated behind profiles: ["realtime"]: it starts only when COMPOSE_PROFILES
+  # includes "realtime"; REALTIME_ENABLED=true then exposes voice in Django, nginx and the UI.
+  # Nothing outside the profile may depend_on it, or a stack without voice would not start.
   realtime:
     mem_limit: 256m
     pids_limit: 256
@@ -315,8 +360,9 @@ services:
       - /tmp:size=64m
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/realtime:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/realtime:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}realtime
+    profiles: ["realtime"]
     build:
       context: .
       dockerfile: ./realtime/Dockerfile.realtime
@@ -330,7 +376,6 @@ services:
       MAX_VOICE_RECORDING_SIZE: ${MAX_VOICE_RECORDING_SIZE:?}
       DJANGO_HOST: ${DJANGO_HOST:?}
       DJANGO_PORT: ${DJANGO_PORT:?}
-      DJANGO_API_URL: ${DJANGO_API_URL:?}
       DJANGO_AUTH_URL: ${DJANGO_AUTH_URL:?}
       DJANGO_AUTH_TIMEOUT: ${DJANGO_AUTH_TIMEOUT:?}
       DJANGO_API_KEY: ${DJANGO_API_KEY:?}
@@ -367,7 +412,7 @@ services:
       - /tmp:size=64m
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/manager:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/manager:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./manager/Dockerfile.man
@@ -377,6 +422,7 @@ services:
       MANAGER_DB_USER: ${MANAGER_DB_USER:?}
       MANAGER_DB_PASSWORD: ${MANAGER_DB_PASSWORD:?}
       MANAGER_LOG_LEVEL: ${MANAGER_LOG_LEVEL:?}
+      SESSION_RESUME_RETRY_AFTER_SECONDS: ${SESSION_RESUME_RETRY_AFTER_SECONDS:?}
       DJANGO_TIMEZONE: ${DJANGO_TIMEZONE:?}
       AUDITOR_REDIS_DB: ${AUDITOR_REDIS_DB:?}
       AUDITOR_EXPORT_DATA_DIR: ${AUDITOR_EXPORT_DATA_DIR:?}
@@ -412,7 +458,7 @@ services:
     cpus: ${CREWDB_CPUS:?}
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/crewdb:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/crewdb:${IMAGE_TAG:?}
     build:
       context: ./crewdb
       dockerfile: Dockerfile.crewdb
@@ -463,7 +509,7 @@ services:
     mem_limit: ${REDIS_MEMORY:?}
     pids_limit: 1024
     cpus: ${REDIS_CPUS:?}
-    image: redis:8.10.3@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/library/redis:8.10.3@sha256:1f88291b4c57bdf249f02eb085a8669889b2d2954e91d4de5118a5da6b78dd53
     container_name: ${INSTANCE_PREFIX?}redis
     logging: *bounded-logs
     restart: unless-stopped
@@ -521,7 +567,7 @@ services:
       - /tmp:size=64m
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/crew:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/crew:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./crew/Dockerfile.crew
@@ -535,7 +581,6 @@ services:
       GRAPH_RAG_SEARCH_TIMEOUT: ${GRAPH_RAG_SEARCH_TIMEOUT:?}
       KNOWLEDGE_HOST: ${KNOWLEDGE_HOST:?}
       KNOWLEDGE_PORT: ${KNOWLEDGE_PORT:?}
-      CREW_LLM_HEADERS: ${CREW_LLM_HEADERS:?}
       CREW_REMEMBERED_OUTPUTS_TTL: ${CREW_REMEMBERED_OUTPUTS_TTL:?}
       AGENT_REQUEST_STREAM: ${AGENT_REQUEST_STREAM:?}
       AGENT_RESULT_STREAM: ${AGENT_RESULT_STREAM:?}
@@ -546,6 +591,7 @@ services:
       AUDITOR_INGEST_API_KEY: ${AUDITOR_INGEST_API_KEY:?}
       CREW_KEY_VALUE_TIMEOUT: ${CREW_KEY_VALUE_TIMEOUT:?}
       CREW_SUBFLOW_DISPATCH_TIMEOUT: ${CREW_SUBFLOW_DISPATCH_TIMEOUT:?}
+      CREW_SESSION_PAUSE_TIMEOUT: ${CREW_SESSION_PAUSE_TIMEOUT:?}
       CREW_CODE_RESULT_TIMEOUT: ${CREW_CODE_RESULT_TIMEOUT:?}
       CREW_GRAPH_MESSAGE_STREAM_MAXLEN: ${CREW_GRAPH_MESSAGE_STREAM_MAXLEN:?}
       DJANGO_HOST: ${DJANGO_HOST:?}
@@ -568,73 +614,10 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-  # The old sandbox is replaced by sandbox_new and is not started any more.
-  # Kept, commented out, until it is deleted; the body below is developer's
-  # current one, so uncommenting it would not hit a removed env var.
-  # sandbox:
-  #   restart: unless-stopped
-  #   image: ghcr.io/epicstaff/sandbox:${IMAGE_TAG:?}
-  #   build:
-  #     context: .
-  #     dockerfile: ./sandbox/Dockerfile.sandbox
-  #   container_name: sandbox
-  #   init: true
-  #   environment:
-  #     # Deliberately no *storage-env here: sandbox must never hold the admin
-  #     # STORAGE_USER/STORAGE_PASSWORD credential. Only the non-secret
-  #     # endpoint/bucket connection details are passed explicitly below;
-  #     # per-execution credentials arrive inside the task payload, already
-  #     # minted and scoped by django_app.
-  #     <<: [*docker-env, *redis-env, *communication-env]
-  #     SANDBOX_BASE_VENV_PATH: ${SANDBOX_BASE_VENV_PATH:?}
-  #     SANDBOX_OUTPUT_PATH: ${SANDBOX_OUTPUT_PATH:?}
-  #     SANDBOX_MASK_SECRET: ${SANDBOX_MASK_SECRET:?}
-  #     SANDBOX_REQUIRE_ISOLATION: ${SANDBOX_REQUIRE_ISOLATION:?}
-  #     SANDBOX_REQUIRE_SIGNAL_ISOLATION: ${SANDBOX_REQUIRE_SIGNAL_ISOLATION:?}
-  #     SANDBOX_BLOCK_NETWORK: ${SANDBOX_BLOCK_NETWORK:?}
-  #     SANDBOX_BLOCK_PRIVATE_NETWORK: ${SANDBOX_BLOCK_PRIVATE_NETWORK:?}
-  #     SANDBOX_MAX_EXECUTION_TIMEOUT: ${SANDBOX_MAX_EXECUTION_TIMEOUT:?}
-  #     SANDBOX_DEFAULT_EXECUTION_TIMEOUT: ${SANDBOX_DEFAULT_EXECUTION_TIMEOUT:?}
-  #     SANDBOX_LOG_LEVEL: ${SANDBOX_LOG_LEVEL:?}
-  #     STORAGE_HOST: ${STORAGE_HOST:?}
-  #     STORAGE_PORT: ${STORAGE_PORT:?}
-  #     STORAGE_SSL: ${STORAGE_SSL:?}
-  #     STORAGE_BUCKET: ${STORAGE_BUCKET:?}
-  #   volumes:
-  #     - sandbox_venvs:${SANDBOX_BASE_VENV_PATH:?}
-  #   networks:
-  #     - sandbox-network
-  #   tty: true
-  #   stdin_open: true
-  #   mem_limit: "2g"
-  #   # Security hardening: drop all Linux capabilities except those the root
-  #   # parent process needs. pip/venv run as root (they install internal local
-  #   # packages from root-owned /app/src/shared/* source dirs where egg-info is
-  #   # written in-place, and sandboxuser cannot write there). Only the final
-  #   # code-execution subprocess is dropped to sandboxuser.
-  #   security_opt:
-  #     - no-new-privileges:true
-  #   cap_drop:
-  #     - ALL
-  #   cap_add:
-  #     - SETUID  # setuid/setgid before spawning the user-code child.
-  #     - SETGID
-  #     - CHOWN  # chown per-exec output and home dirs to sandboxuser.
-  #     - DAC_OVERRIDE  # read/write/cleanup across the root<->sandboxuser ownership boundary.
-  #     - FOWNER  # rmtree of sandboxuser-owned files during per-exec cleanup.
-  #     - KILL  # signal the dropped-privilege user-code child's process group on execution timeout.
-  #     - NET_ADMIN  # install the per-uid egress firewall at startup. User code drops to sandboxuser and never holds it; root pip does (same accepted risk as pip itself).
-  #   depends_on:
-  #     redis:
-  #       condition: service_healthy
-  #     # The egress firewall resolves the storage IP once at startup for its carve-out.
-  #     storage:
-  #       condition: service_started
-
   storage:
     mem_limit: 256m
     pids_limit: 512
-    image: rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/rustfs/rustfs:1.0.4@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
     container_name: ${INSTANCE_PREFIX?}storage
     environment:
       RUSTFS_ACCESS_KEY: ${STORAGE_USER:?}
@@ -642,7 +625,7 @@ services:
       RUSTFS_ADDRESS: ":${STORAGE_PORT:?}"
       RUSTFS_CONSOLE_ENABLE: "false"
     volumes:
-      - rustfs_data:/data
+      - storage_data:/data
     networks:
       - backend-network
       - sandbox-worker-network
@@ -658,7 +641,7 @@ services:
   storage-init:
     mem_limit: 64m
     pids_limit: 64
-    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
     container_name: ${INSTANCE_PREFIX?}storage-init
     networks:
       - backend-network
@@ -708,7 +691,7 @@ services:
       net.ipv4.ip_unprivileged_port_start: 0
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/frontend:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/frontend:${IMAGE_TAG:?}
     build:
       context: ../frontend
       dockerfile: Dockerfile.fe
@@ -720,6 +703,7 @@ services:
       AUDITOR_API_URL: ${AUDITOR_API_URL:?}
       CHAT_ENABLED: ${CHAT_ENABLED:?}
       CHAT_API_URL: ${CHAT_API_URL:?}
+      REALTIME_ENABLED: ${REALTIME_ENABLED:?}
       SESSION_AUDIT_TRAIL_ENABLED: ${SESSION_AUDIT_TRAIL_ENABLED:?}
       USER_AUDIT_TRAIL_ENABLED: ${USER_AUDIT_TRAIL_ENABLED:?}
       PLUGINS_ENABLED: ${PLUGINS_ENABLED:?}
@@ -735,7 +719,7 @@ services:
       - /tmp:size=64m
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/webhook:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/webhook:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}webhook
     build:
       context: .
@@ -774,7 +758,7 @@ services:
   epicstaff-nginx:
     mem_limit: 128m
     pids_limit: 256
-    image: nginx:1.31.9@sha256:08f354a3b44c422021a5c0f5efb3e27f8f90236b5447d3bac4053f5f50ab6760
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/library/nginx:1.31.9@sha256:08f354a3b44c422021a5c0f5efb3e27f8f90236b5447d3bac4053f5f50ab6760
     container_name: ${INSTANCE_PREFIX?}epicstaff-nginx
     # Long syntax: `docker compose config --no-interpolate` (src/nginx/tests/check_templates.sh)
     # still shows each container port, which it cannot read out of "${VAR}:80".
@@ -787,10 +771,9 @@ services:
       NGINX_SERVER_NAME: ${NGINX_SERVER_NAME:?}
       NGINX_SSL_MODE: ${NGINX_SSL_MODE:?}
       NGINX_HSTS_ENABLED: ${NGINX_HSTS_ENABLED:?}
-      # The load balancer whose X-Forwarded-Proto nginx passes on, or none.
+      # The load balancer whose X-Forwarded-Proto nginx passes on, and whose X-Forwarded-For
+      # gives the client's address, or none.
       NGINX_TRUSTED_PROXIES: ${NGINX_TRUSTED_PROXIES:?}
-      # Client addresses from that load balancer's X-Forwarded-For.
-      NGINX_REAL_IP_ENABLED: ${NGINX_REAL_IP_ENABLED:?}
       DJANGO_HOST: ${DJANGO_HOST:?}
       DJANGO_PORT: ${DJANGO_PORT:?}
       # django_app's server count: one upstream server per server's own port, DJANGO_PORT + 1 up.
@@ -809,6 +792,7 @@ services:
       AUDITOR_PORT: ${AUDITOR_PORT:?}
       CHAT_ENABLED: ${CHAT_ENABLED:?}
       CHAT_UPSTREAM_URL: ${CHAT_UPSTREAM_URL:?}
+      REALTIME_ENABLED: ${REALTIME_ENABLED:?}
       STORAGE_HOST: ${STORAGE_HOST:?}
       STORAGE_PORT: ${STORAGE_PORT:?}
       STORAGE_BUCKET: ${STORAGE_BUCKET:?}
@@ -840,6 +824,12 @@ services:
       - type: bind
         source: ./nginx/docker-entrypoint.d/15-normalize-chat-enabled.envsh
         target: /docker-entrypoint.d/15-normalize-chat-enabled.envsh
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./nginx/docker-entrypoint.d/15-normalize-realtime-enabled.envsh
+        target: /docker-entrypoint.d/15-normalize-realtime-enabled.envsh
         read_only: true
         bind:
           create_host_path: false
@@ -911,8 +901,6 @@ services:
         condition: service_healthy
       frontend:
         condition: service_started
-      realtime:
-        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:8081/nginx-health || exit 1"]
       interval: 30s
@@ -934,7 +922,7 @@ services:
     mem_limit: 128m
     pids_limit: 64
     container_name: ${INSTANCE_PREFIX?}mailpit
-    image: axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
     profiles: ["dev"]
     ports:
       - "1025:1025"   # SMTP
@@ -950,7 +938,7 @@ services:
     <<: *hardened
     tmpfs:
       - /tmp:size=64m
-    image: ghcr.io/epicstaff/agent:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/agent:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}agent
     build:
       context: .
@@ -974,6 +962,7 @@ services:
       AGENT_DEFAULT_MAX_RETRIES: ${AGENT_DEFAULT_MAX_RETRIES:?}
       AGENT_DEFAULT_MAX_ITER: ${AGENT_DEFAULT_MAX_ITER:?}
       AGENT_SCHEMA_MAX_RETRIES: ${AGENT_SCHEMA_MAX_RETRIES:?}
+      AGENT_SCHEMA_VALIDATION_TIMEOUT: ${AGENT_SCHEMA_VALIDATION_TIMEOUT:?}
       AGENT_DROP_UNSUPPORTED_LLM_PARAMS: ${AGENT_DROP_UNSUPPORTED_LLM_PARAMS:?}
       AGENT_CONTEXT_WARNING_RATIO: ${AGENT_CONTEXT_WARNING_RATIO:?}
       SANDBOX_HOST: ${SANDBOX_HOST:?}
@@ -1000,7 +989,7 @@ services:
     cpus: ${OPENSEARCH_CPUS:?}
     logging: *bounded-logs
     restart: unless-stopped
-    image: opensearchproject/opensearch:2.19.1@sha256:72fe2fc84be8295906b8efca020b46c58ed45c8da60cd9b8b49e1991e38e89a4
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/opensearchproject/opensearch:2.19.1@sha256:72fe2fc84be8295906b8efca020b46c58ed45c8da60cd9b8b49e1991e38e89a4
     container_name: ${INSTANCE_PREFIX?}opensearch
     profiles: ["auditor"]
     entrypoint: ["/bin/bash", "/opensearch-entrypoint.sh"]
@@ -1050,7 +1039,7 @@ services:
       - /tmp:size=64m
     logging: *bounded-logs
     restart: unless-stopped
-    image: ghcr.io/epicstaff/auditor:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/auditor:${IMAGE_TAG:?}
     container_name: ${INSTANCE_PREFIX?}auditor
     profiles: ["auditor"]
     build:
@@ -1103,7 +1092,7 @@ services:
     logging: *bounded-logs
     restart: unless-stopped
     container_name: ${INSTANCE_PREFIX?}knowledge_new
-    image: ghcr.io/epicstaff/knowledge_new:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/knowledge_new:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./knowledge_new/Dockerfile
@@ -1118,10 +1107,12 @@ services:
         condition: service_healthy
       django_app:
         condition: service_healthy
+      redis:
+        condition: service_healthy
       storage:
         condition: service_healthy
     environment:
-      <<: [*docker-env, *database-env, *storage-env, *communication-env, *secrets-transport-env]
+      <<: [*docker-env, *database-env, *redis-env, *storage-env, *communication-env, *secrets-transport-env]
       KNOWLEDGE_HOST: ${KNOWLEDGE_HOST:?}
       KNOWLEDGE_PORT: ${KNOWLEDGE_PORT:?}
       KNOWLEDGE_DEBUG: ${KNOWLEDGE_DEBUG:?}
@@ -1143,7 +1134,7 @@ services:
     <<: *hardened
     tmpfs:
       - /tmp:size=64m
-    image: ghcr.io/epicstaff/chat:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/chat:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./chat/Dockerfile
@@ -1215,8 +1206,8 @@ services:
   chatdb:
     mem_limit: 512m
     pids_limit: 512
-    # Same major as crewdb (ankane/pgvector v0.5.1 is Postgres 15); no extensions needed here.
-    image: postgres:15@sha256:c961aa287d8698297cb26cdfadfbe9fd2cbaf77e53cfffe9636e8d8a1e4d842c
+    # Same PostgreSQL major as crewdb (15); no extensions needed here.
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/library/postgres:15@sha256:c961aa287d8698297cb26cdfadfbe9fd2cbaf77e53cfffe9636e8d8a1e4d842c
     container_name: ${INSTANCE_PREFIX?}chatdb
     profiles: ["chat"]
     environment:
@@ -1240,7 +1231,7 @@ services:
   # It runs every plugin backend as its own Unix user: the launcher (PID 1) is root with only
   # SETUID, SETGID and CHOWN, the agent and the plugins have no capability at all.
   es_plugins:
-    image: ghcr.io/epicstaff/es_plugins:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/es_plugins:${IMAGE_TAG:?}
     build:
       context: .
       dockerfile: ./es_plugins/Dockerfile
@@ -1294,6 +1285,7 @@ services:
       PLUGINS_INTERNAL_API_URL: ${PLUGINS_INTERNAL_API_URL:?}
       ES_PLUGINS_DISK_MB_PER_PLUGIN: ${ES_PLUGINS_DISK_MB_PER_PLUGIN:?}
       ES_PLUGINS_FILES_PER_PLUGIN: ${ES_PLUGINS_FILES_PER_PLUGIN:?}
+      ES_PLUGINS_DB_TRANSACTION_SECONDS: ${ES_PLUGINS_DB_TRANSACTION_SECONDS:?}
       # Each plugin's cap on open connections to plugins_db, set by the entrypoint.
       PLUGINS_MAX_DB_CONNECTIONS: ${PLUGINS_MAX_DB_CONNECTIONS:?}
       # Provisions plugin databases on plugins_db; no process the agent starts gets it.
@@ -1336,7 +1328,7 @@ services:
     mem_limit: ${PLUGINS_DB_MEMORY:?}
     pids_limit: 512
     cpus: ${PLUGINS_DB_CPUS:?}
-    image: postgres:17.11@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3
+    image: ${THIRD_PARTY_IMAGE_REGISTRY:?}/library/postgres:17.11@sha256:2d2b8998d31037bf721cfdf764d76ba74171b4fab3431b7f72c27c56ddbdf9e3
     container_name: ${INSTANCE_PREFIX?}plugins_db
     hostname: plugins_db
     profiles: ["plugins"]
@@ -1378,7 +1370,7 @@ services:
   # writes its policy into plugin_egress_policy. The entrypoint installs a firewall against private
   # destinations in this container's network namespace before Squid starts (plugins_egress/).
   plugins_egress:
-    image: ghcr.io/epicstaff/plugins_egress:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/plugins_egress:${IMAGE_TAG:?}
     build:
       context: ./plugins_egress
       dockerfile: Dockerfile
@@ -1427,7 +1419,7 @@ services:
     mem_limit: ${SANDBOX_MEMORY:?}
     pids_limit: 1024
     cpus: ${SANDBOX_CPUS:?}
-    image: ghcr.io/epicstaff/sandbox_new:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/sandbox_new:${IMAGE_TAG:?}
     logging: *bounded-logs
     restart: unless-stopped
     container_name: ${INSTANCE_PREFIX?}sandbox_new
@@ -1481,23 +1473,37 @@ services:
       SANDBOX_QUEUE_TIMEOUT: ${SANDBOX_QUEUE_TIMEOUT:?}
       SANDBOX_MAX_ACCEPTED_EXECUTIONS: ${SANDBOX_MAX_ACCEPTED_EXECUTIONS:?}
       SANDBOX_MAX_HELD_EXECUTIONS: ${SANDBOX_MAX_HELD_EXECUTIONS:?}
+      SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION: ${SANDBOX_MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION:?}
       SANDBOX_HOLD_TIMEOUT: ${SANDBOX_HOLD_TIMEOUT:?}
+      SANDBOX_VENV_UPDATE_CHECK_ENABLED: ${SANDBOX_VENV_UPDATE_CHECK_ENABLED:?}
+      SANDBOX_VENV_UPDATE_CHECK_EVERY_DAYS: ${SANDBOX_VENV_UPDATE_CHECK_EVERY_DAYS:?}
+      SANDBOX_VENV_UPDATE_CHECK_TIME: ${SANDBOX_VENV_UPDATE_CHECK_TIME:?}
     volumes:
       # Long syntax: the short one splits on the colon inside ${...:?}, which an
       # uninterpolated `docker compose config` (older Compose) then refuses.
       - type: volume
         source: sandbox_venvs
         target: ${SANDBOX_VENVS_DIR:?}
+    # A custom library's source archive is built here, and its build backend is user
+    # code: the manager runs it as sandboxbuild in a Landlock jail behind a per-uid
+    # egress firewall (manager/infrastructure/providers/build_isolation.py).
+    # The build user holds none of these. No DAC_OVERRIDE/FOWNER: the build user empties
+    # its own files.
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    cap_add:
+      - SETUID  # run the build, and the kill of its leftovers, as sandboxbuild.
+      - SETGID  # set sandboxbuild's group and drop the supplementary groups.
+      - CHOWN  # hand the build's workspace to sandboxbuild.
+      - NET_ADMIN  # install the build user's egress firewall at startup; dropped once that setup ends, failed or not; the manager does not start if it cannot be.
 
   sandbox_worker:
     mem_limit: ${SANDBOX_WORKER_MEMORY:?}
     pids_limit: ${SANDBOX_WORKER_PIDS:?}
     cpus: ${SANDBOX_WORKER_CPUS:?}
-    image: ghcr.io/epicstaff/sandbox_worker:${IMAGE_TAG:?}
+    image: ${IMAGE_REGISTRY:?}/sandbox_worker:${IMAGE_TAG:?}
     logging: *bounded-logs
     restart: unless-stopped
     container_name: ${INSTANCE_PREFIX?}sandbox_worker
@@ -1544,7 +1550,7 @@ services:
         source: sandbox_venvs
         target: ${SANDBOX_VENVS_DIR:?}
         read_only: true
-    # Same hardening as the old sandbox: the root parent needs just enough to
+    # The root parent needs just enough to
     # drop the user-code child to sandboxuser, chown per-exec dirs, and kill its
     # process group on timeout. Everything else is dropped.
     security_opt:
@@ -1575,13 +1581,18 @@ volumes:
   opensearch_data:
     external: true
     name: ${INSTANCE_PREFIX?}opensearch_data
+  # The storage service's files (Storage, knowledge documents, avatars, plugin packages).
+  # crew_pgdata points at them, so they outlive a `down -v` like the database does.
+  storage_data:
+    external: true
+    name: ${INSTANCE_PREFIX?}storage_data
   redis_data: {}
   code_instances: {}
-  rustfs_data: {}
   auditor_data: {}
   chat_pgdata: {}
   plugin_spa: {}
   django_app_tmp: {}
+  django_jobs_tmp: {}
   knowledge_new_tmp: {}
   es_plugins_data: {}
   plugins_pgdata: {}

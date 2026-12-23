@@ -58,6 +58,21 @@ export function agentTaskSaveErrorKey(task: Pick<AgentNodeTaskUi, 'id' | 'tempId
     return String(task.id ?? task.tempId);
 }
 
+/** A save error with where it is: `Input map: …`, `Prompt configs 2 › Input map: …`, or the message alone for the node as a whole. */
+export function describeSaveError(error: SaveFieldError): string[] {
+    const place = [
+        ...(error.child ? [`${humanizeKey(error.child.list)} ${error.child.position + 1}`] : []),
+        ...(error.field !== null ? [humanizeKey(error.field)] : []),
+    ].join(' › ');
+    return error.messages.map((message) => (place ? `${place}: ${message}` : message));
+}
+
+/** `input_map` → `Input map`. */
+function humanizeKey(key: string): string {
+    const words = key.replace(/_/g, ' ');
+    return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 /**
  * Places the errors of a refused bulk save on the canvas nodes the payload sent. An error's `attr` names the item
  * as `<list key>.<index>` in the sent payload, then the field (`task_node_list.3.instructions`): a created item is

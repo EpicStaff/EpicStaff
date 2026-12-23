@@ -13,30 +13,41 @@ import {
     Secret,
 } from '@shared/models';
 import { SecretsApiService } from '@shared/services';
-import { of, Subject } from 'rxjs';
+import { of } from 'rxjs';
 
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef } from '../../dialog-shell/testing/fake-dialog-ref';
 import { ModelConfigDialogComponent, ModelConfigDialogData } from './model-config-dialog.component';
 
 const PROVIDER_KEY_HELP = 'The stored secret that holds the provider key: the API key from your AI provider';
-const OPENAI: CatalogProvider = {
+
+/** A provider that is not the LLM option, unless `fields` say so. */
+function catalogProvider(
+    fields: Omit<CatalogProvider, 'links_llm_config'> & { links_llm_config?: boolean }
+): CatalogProvider {
+    return { links_llm_config: false, ...fields };
+}
+
+const OPENAI = catalogProvider({
     name: 'openai',
     label: 'OpenAI',
     recommended: true,
     custom_models: true,
+    custom_models_allowed: true,
     main_secret_label: 'Provider key',
     main_secret_help_text: PROVIDER_KEY_HELP,
-};
+});
 /** Its main secret is a PEM private key, not an API key. */
-const OCI: CatalogProvider = {
+const OCI = catalogProvider({
     name: 'oci',
     label: 'Oracle Cloud',
     recommended: false,
     custom_models: true,
+    custom_models_allowed: true,
     main_secret_label: 'Private key',
     main_secret_help_text: 'The stored secret that holds your OCI API signing key: the full PEM private key',
-};
+});
 
 const LARGE_MODEL: CatalogModel = {
     name: 'gpt-large',
@@ -54,14 +65,15 @@ const SMALL_MODEL: CatalogModel = {
     custom: false,
     is_favorite: false,
 };
-const OTHER: CatalogProvider = {
+const OTHER = catalogProvider({
     name: 'other',
     label: 'Other',
     recommended: false,
     custom_models: false,
+    custom_models_allowed: false,
     main_secret_label: 'Provider key',
     main_secret_help_text: PROVIDER_KEY_HELP,
-};
+});
 const PROD_KEY = { id: 3, name: 'prod-key', tail: 'abcd' } as Secret;
 
 const NO_CONNECTION: ModelSchemas['connection'] = { type: 'object', properties: {}, additionalProperties: false };
@@ -141,6 +153,7 @@ const STORED_CONFIG: GetLlmConfigRequest = {
     connection: {},
     needs_review: false,
     review_reasons: [],
+    model_allowed: true,
     timeout: 120,
     is_visible: true,
     extra_headers: {},
@@ -165,7 +178,10 @@ class ResizeObserverStub {
 }
 
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+});
 
 interface Rendered {
     fixture: ComponentFixture<ModelConfigDialogComponent>;
@@ -181,7 +197,7 @@ function render(data: ModelConfigDialogData, secrets: Secret[] = []): Rendered {
             { provide: DIALOG_DATA, useValue: data },
             {
                 provide: DialogRef,
-                useValue: { keydownEvents: new Subject<KeyboardEvent>(), close: vi.fn() } as unknown as DialogRef,
+                useValue: createFakeDialogRef(),
             },
             {
                 provide: SecretsApiService,
@@ -243,7 +259,7 @@ function answerSchemasIfAsked(rendered: Rendered, model: string, schemas: ModelS
     rendered.fixture.detectChanges();
 }
 
-function refuse(rendered: Rendered, url: string, errors: { field: string; reason: string }[]): void {
+function refuse(rendered: Rendered, url: string, errors: { field: string | null; reason: string }[]): void {
     saveButton(rendered.fixture).click();
     rendered.http.expectOne(url).flush(
         {
@@ -313,15 +329,30 @@ function buttonLabelled(fixture: ComponentFixture<ModelConfigDialogComponent>, l
 
 /** The dialog's primary action: "Create configuration" or "Save changes". */
 function saveButton(fixture: ComponentFixture<ModelConfigDialogComponent>): HTMLButtonElement {
-    return Array.from(element(fixture).querySelectorAll<HTMLButtonElement>('.dialog__footer app-button button')).at(
-        -1
-    )!;
+    return element(fixture).querySelector<HTMLButtonElement>('[data-test="model-config-save-button"] button')!;
 }
 
-function save(rendered: Rendered, url: string, method: 'POST' | 'PUT'): Record<string, unknown> {
+function save(rendered: Rendered, url: string, method: 'POST' | 'PUT' | 'PATCH'): Record<string, unknown> {
     saveButton(rendered.fixture).click();
     const request = rendered.http.expectOne((candidate) => candidate.url === url && candidate.method === method);
     return request.request.body as Record<string, unknown>;
+}
+
+/** The price field a user finds by its label. */
+function priceInput(fixture: ComponentFixture<ModelConfigDialogComponent>, label: RegExp): HTMLInputElement {
+    const field = Array.from(element(fixture).querySelectorAll('app-input-number')).find((candidate) =>
+        label.test(candidate.querySelector('app-tooltip')?.textContent ?? '')
+    );
+    if (!field) throw new Error(`No price field labelled ${label}`);
+    return field.querySelector('input')!;
+}
+
+function typePrice(fixture: ComponentFixture<ModelConfigDialogComponent>, label: RegExp, text: string): void {
+    const input = priceInput(fixture, label);
+    input.value = text;
+    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
 }
 
 describe('ModelConfigDialogComponent', () => {
@@ -606,6 +637,184 @@ describe('ModelConfigDialogComponent', () => {
         });
     });
 
+    describe("a config whose model the organization's allowed models leave out", () => {
+        const BLOCKED: GetLlmConfigRequest = {
+            ...STORED_CONFIG,
+            model_allowed: false,
+            needs_review: true,
+            review_reasons: ['Model is not allowed in this organization.', 'The model left the catalog.'],
+        };
+
+        function modelButton(rendered: Rendered): HTMLButtonElement {
+            return element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!;
+        }
+
+        function providerButton(rendered: Rendered): HTMLButtonElement {
+            return element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__provider .selector__btn')!;
+        }
+
+        it('opens with no model and no Save, still says why, and saves the model picked next by name', () => {
+            const rendered = render({ kind: 'llm', configId: BLOCKED.id });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI]);
+            answer(rendered, '/api/llm-configs/3/', BLOCKED);
+            answer(rendered, '/api/ai-models/models/', [SMALL_MODEL], { provider: 'openai' });
+
+            rendered.http.expectNone((candidate) => candidate.url.startsWith('/api/ai-models/schemas/'));
+            expect(providerButton(rendered).textContent).toContain('OpenAI');
+            expect(modelButton(rendered).textContent).toContain('Select a model');
+            expect(saveButton(rendered.fixture).disabled).toBe(true);
+            const reviewIssues = issues(rendered.fixture).filter((item) => item.title === 'Configuration needs review');
+            expect(reviewIssues[0].message).toContain('Model is not allowed in this organization.');
+
+            choose(rendered.fixture, '.dialog__model', 'gpt-small');
+            answer(rendered, '/api/ai-models/schemas/', SMALL_SCHEMAS, { model: 'gpt-small' });
+
+            const body = save(rendered, '/api/llm-configs/3/', 'PUT');
+            expect(body).toEqual(
+                expect.objectContaining({
+                    provider: 'openai',
+                    model_name: 'gpt-small',
+                    custom_name: 'support assistant',
+                })
+            );
+            expect(body).not.toHaveProperty('model');
+        });
+
+        it.each([
+            { order: 'providers first', providersFirst: true },
+            { order: 'config first', providersFirst: false },
+        ])('clears its provider too when the organization no longer offers it ($order)', ({ providersFirst }) => {
+            const rendered = render({ kind: 'llm', configId: BLOCKED.id });
+            if (providersFirst) answer(rendered, '/api/ai-models/providers/', [OTHER]);
+            answer(rendered, '/api/llm-configs/3/', BLOCKED);
+            if (!providersFirst) answer(rendered, '/api/ai-models/providers/', [OTHER]);
+            rendered.http
+                .match((candidate) => candidate.url === '/api/ai-models/models/')
+                .forEach((request) => request.flush([SMALL_MODEL]));
+            rendered.fixture.detectChanges();
+
+            expect(providerButton(rendered).textContent).toContain('Select a provider');
+            expect(modelButton(rendered).disabled).toBe(true);
+            expect(saveButton(rendered.fixture).disabled).toBe(true);
+            rendered.http.expectNone((candidate) => candidate.url.startsWith('/api/ai-models/schemas/'));
+        });
+    });
+
+    describe('the hint under the model list of a provider that takes custom models', () => {
+        const NO_MODELS_HINT = 'No allowed models for this provider. Type a custom model name.';
+        const NOT_LISTED_HINT = "Not listed? Type the model's name in the search and pick it.";
+        const TYPED_OTHER: CatalogProvider = { ...OTHER, custom_models_allowed: true };
+
+        function modelHint(rendered: Rendered): string | undefined {
+            return element(rendered.fixture)
+                .querySelector('.dialog__model')!
+                .parentElement!.querySelector('app-hint-message')
+                ?.textContent?.trim();
+        }
+
+        function chooseProvider(rendered: Rendered, label: string): void {
+            choose(rendered.fixture, '.dialog__provider', label);
+        }
+
+        function renderProviders(): Rendered {
+            const rendered = render({ kind: 'llm' });
+            answer(rendered, '/api/ai-models/providers/', [OPENAI, TYPED_OTHER]);
+            return rendered;
+        }
+
+        it('says no model is allowed when the provider lists none, and still takes a typed name', () => {
+            const rendered = renderProviders();
+            typeName(rendered.fixture, 'support assistant');
+            chooseProvider(rendered, 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [], { provider: 'openai', search: '' });
+
+            expect(modelHint(rendered)).toBe(NO_MODELS_HINT);
+
+            element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.click();
+            rendered.fixture.detectChanges();
+            const search = document.querySelector<HTMLInputElement>('.selector__search')!;
+            search.value = 'my-finetune';
+            search.dispatchEvent(new Event('input'));
+            rendered.fixture.detectChanges();
+            Array.from(document.querySelectorAll<HTMLButtonElement>('.selector__option'))
+                .find((option) => option.textContent?.trim() === 'Use "my-finetune"')!
+                .click();
+            rendered.fixture.detectChanges();
+            answer(rendered, '/api/ai-models/schemas/', LARGE_SCHEMAS, { model: 'my-finetune' });
+
+            const body = save(rendered, '/api/llm-configs/', 'POST');
+            expect(body).toEqual(expect.objectContaining({ provider: 'openai', model_name: 'my-finetune' }));
+        });
+
+        it('keeps the "Not listed?" hint when the provider lists a model', () => {
+            const rendered = renderProviders();
+            chooseProvider(rendered, 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: 'openai', search: '' });
+
+            expect(modelHint(rendered)).toBe(NOT_LISTED_HINT);
+        });
+
+        it('keeps the "Not listed?" hint when a search finds nothing', () => {
+            vi.useFakeTimers();
+            const rendered = renderProviders();
+            chooseProvider(rendered, 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: 'openai', search: '' });
+            element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.click();
+            rendered.fixture.detectChanges();
+            const search = document.querySelector<HTMLInputElement>('.selector__search')!;
+            search.value = 'nothing-like-it';
+            search.dispatchEvent(new Event('input'));
+            vi.advanceTimersByTime(300);
+            answer(rendered, '/api/ai-models/models/', [], { provider: 'openai', search: 'nothing-like-it' });
+
+            expect(modelHint(rendered)).toBe(NOT_LISTED_HINT);
+        });
+
+        it("does not say it while the next provider's models load", () => {
+            const rendered = renderProviders();
+            chooseProvider(rendered, 'OpenAI');
+            answer(rendered, '/api/ai-models/models/', [], { provider: 'openai', search: '' });
+
+            chooseProvider(rendered, 'Other');
+
+            expect(modelHint(rendered)).toBe(NOT_LISTED_HINT);
+            answer(rendered, '/api/ai-models/models/', [], { provider: 'other', search: '' });
+            expect(modelHint(rendered)).toBe(NO_MODELS_HINT);
+        });
+    });
+
+    it('offers no typed model name where the organization does not allow custom models', () => {
+        const rendered = render({ kind: 'llm' });
+        answer(rendered, '/api/ai-models/providers/', [{ ...OPENAI, custom_models_allowed: false }]);
+        choose(rendered.fixture, '.dialog__provider', 'OpenAI');
+        answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { provider: 'openai', search: '' });
+
+        expect(element(rendered.fixture).textContent).not.toContain('Not listed?');
+        element(rendered.fixture).querySelector<HTMLButtonElement>('.dialog__model .selector__btn')!.click();
+        rendered.fixture.detectChanges();
+        const search = document.querySelector<HTMLInputElement>('.selector__search')!;
+        search.value = 'my-finetune';
+        search.dispatchEvent(new Event('input'));
+        rendered.fixture.detectChanges();
+
+        expect(
+            Array.from(document.querySelectorAll('.selector__option')).some((option) =>
+                option.textContent?.includes('Use "my-finetune"')
+            )
+        ).toBe(false);
+    });
+
+    it('says there is nothing to pick, instead of empty lists, when no provider is available', () => {
+        const rendered = render({ kind: 'llm' });
+        answer(rendered, '/api/ai-models/providers/', []);
+
+        const text = element(rendered.fixture).textContent!.replace(/\s+/g, ' ');
+        expect(text).toContain('No models available');
+        expect(text).toContain('Ask an organization admin to enable models.');
+        expect(element(rendered.fixture).querySelector('.dialog__provider')).toBeNull();
+        expect(saveButton(rendered.fixture).disabled).toBe(true);
+    });
+
     describe('favorite models', () => {
         /** A new LLM config with OpenAI chosen, its `models` listed and the model list open. */
         function openModelList(models: CatalogModel[]): Rendered {
@@ -725,6 +934,7 @@ describe('ModelConfigDialogComponent', () => {
             connection: {},
             needs_review: false,
             review_reasons: [],
+            model_allowed: true,
             created_at: null,
             created_by: null,
             last_edited_by: null,
@@ -789,6 +999,611 @@ describe('ModelConfigDialogComponent', () => {
                     parameters: { dimensions: 256 },
                 })
             );
+        });
+
+        it('stays open with its edits and says why when the server refuses it while its collections index', () => {
+            const reason =
+                'These collections are indexing with this embedding model now: docs, wiki. ' +
+                'Stop indexing, or wait for it to finish, before you change the model or its dimensions.';
+            const rendered = render({ kind: 'embedding', configId: 5 }, [PROD_KEY]);
+            answer(rendered, '/api/ai-models/providers/', [OPENAI], { kind: 'embedding' });
+            answer(rendered, '/api/embedding-configs/5/', STORED_EMBEDDING);
+            answer(rendered, '/api/ai-models/models/', [], { provider: 'openai' });
+            answer(rendered, '/api/ai-models/schemas/', EMBEDDING_SCHEMAS, { model: 'embed-large' });
+            // Only a change of the vectors (here, one more dimension) is refused while indexing.
+            element(rendered.fixture)
+                .querySelector<HTMLButtonElement>('[data-field="dimensions"] button[aria-label="Increase"]')!
+                .click();
+            rendered.fixture.detectChanges();
+
+            saveButton(rendered.fixture).click();
+            const refused = rendered.http.expectOne('/api/embedding-configs/5/');
+            expect(refused.request.body).toEqual(expect.objectContaining({ parameters: { dimensions: 257 } }));
+            refused.flush(
+                {
+                    type: 'client_error',
+                    errors: [
+                        {
+                            code: 'embedding_indexing_in_progress',
+                            detail: reason,
+                            attr: null,
+                            context: { collections: ['docs', 'wiki'] },
+                        },
+                    ],
+                },
+                { status: 409, statusText: 'Conflict' }
+            );
+            rendered.fixture.detectChanges();
+
+            expect(banner(rendered.fixture)).toContain(reason);
+            expect(element(rendered.fixture).querySelector('[data-field="dimensions"]')!.textContent).not.toContain(
+                reason
+            );
+            expect(TestBed.inject(ToastService).error).not.toHaveBeenCalled();
+            expect(TestBed.inject(ToastService).success).not.toHaveBeenCalled();
+            expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+
+            // Once indexing is stopped, the same edits can be saved again without retyping them.
+            const retried = save(rendered, '/api/embedding-configs/5/', 'PUT');
+            expect(retried).toEqual(
+                expect.objectContaining({
+                    id: 5,
+                    model: 21,
+                    custom_name: 'search index',
+                    parameters: { dimensions: 257 },
+                })
+            );
+        });
+    });
+
+    describe('a decision model config', () => {
+        // Widened first: the catalog's name of the kind is new to `ModelKind`.
+        const DECISION = 'decision' as string as ModelConfigDialogData['kind'];
+        const URL = '/api/decision-configs/';
+        const NO_CUSTOM_MODELS = {
+            recommended: false,
+            custom_models: false,
+            custom_models_allowed: false,
+            main_secret_label: 'Provider key',
+            main_secret_help_text: PROVIDER_KEY_HELP,
+        };
+        const TYPESAFE = catalogProvider({ ...NO_CUSTOM_MODELS, name: 'typesafe', label: 'TypeSafe' });
+        const CLOUDFLARE = catalogProvider({
+            ...NO_CUSTOM_MODELS,
+            name: 'cloudflare',
+            label: 'Cloudflare Workers AI',
+        });
+        const STRANDS = catalogProvider({ ...NO_CUSTOM_MODELS, name: 'strands_decider', label: 'Strands Decider' });
+        const LLM_OPTION = catalogProvider({
+            ...NO_CUSTOM_MODELS,
+            name: 'llm',
+            label: 'LLM',
+            links_llm_config: true,
+        });
+        const PROVIDERS = [TYPESAFE, CLOUDFLARE, STRANDS, LLM_OPTION];
+        const BASE_URL = 'https://decider.example.com';
+        const OPTIONAL_BASE_URL: ModelSchemas = {
+            parameters: { type: 'object', properties: {}, additionalProperties: false },
+            connection: {
+                type: 'object',
+                additionalProperties: false,
+                properties: { base_url: { type: 'string', title: 'Base URL', 'x-widget': 'text' } },
+            },
+            defaults: {},
+        };
+        const REQUIRED_BASE_URL: ModelSchemas = {
+            ...OPTIONAL_BASE_URL,
+            connection: { ...OPTIONAL_BASE_URL.connection, required: ['base_url'] },
+        };
+        const BLOCKED_REASON = 'Model is not allowed in this organization.';
+        const LLM_BLOCKED_REASON = 'LLM configurations are not allowed for decision models in this organization.';
+
+        const STORED = {
+            id: 11,
+            custom_name: 'Jev prod',
+            provider: 'typesafe',
+            model_name: 'typesafe/jev-1.14.0',
+            api_key_secret_id: 3 as number | null,
+            llm_config: null as number | null,
+            connection: {},
+            needs_review: false,
+            review_reasons: [] as string[],
+            model_allowed: true,
+        };
+        const STORED_LLM = {
+            ...STORED,
+            custom_name: 'Judge',
+            provider: 'llm',
+            model_name: null,
+            api_key_secret_id: null,
+            llm_config: 7,
+        };
+
+        function listOf(results: object[]): object {
+            return { count: results.length, next: null, previous: null, results };
+        }
+
+        /** A new config named, with the providers loaded. */
+        function renderNew(): Rendered {
+            const rendered = render({ kind: DECISION }, [PROD_KEY]);
+            answer(rendered, '/api/ai-models/providers/', PROVIDERS, { kind: 'decision' });
+            typeName(rendered.fixture, 'Judge');
+            return rendered;
+        }
+
+        /** The stored config opened; the dialog may read it by its id or from the list. */
+        function renderStored(
+            config: Omit<typeof STORED, 'model_name'> & { model_name: string | null },
+            providers = PROVIDERS
+        ): Rendered {
+            const rendered = render({ kind: DECISION, configId: config.id }, [PROD_KEY]);
+            answer(rendered, '/api/ai-models/providers/', providers, { kind: 'decision' });
+            const request = rendered.http.expectOne(
+                (candidate) => candidate.method === 'GET' && candidate.url.startsWith(URL)
+            );
+            request.flush(request.request.url === `${URL}${config.id}/` ? config : listOf([config]));
+            rendered.fixture.detectChanges();
+            return rendered;
+        }
+
+        function chooseModel(
+            rendered: Rendered,
+            provider: CatalogProvider,
+            model: string,
+            schemas = OPTIONAL_BASE_URL
+        ): void {
+            choose(rendered.fixture, '.dialog__provider', provider.label);
+            answer(rendered, '/api/ai-models/models/', [{ ...LARGE_MODEL, name: model }], {
+                kind: 'decision',
+                provider: provider.name,
+            });
+            choose(rendered.fixture, '.dialog__model', model);
+            answer(rendered, '/api/ai-models/schemas/', schemas, { kind: 'decision', model });
+        }
+
+        function chooseKey(rendered: Rendered): void {
+            choose(rendered.fixture, '[formcontrolname="api_key_secret_id"]', 'prod-key');
+        }
+
+        function typeBaseUrl(rendered: Rendered): void {
+            const input = element(rendered.fixture).querySelector<HTMLInputElement>('[data-field="base_url"] input')!;
+            input.value = BASE_URL;
+            input.dispatchEvent(new Event('input'));
+            rendered.fixture.detectChanges();
+        }
+
+        function answerLlmConfigs(rendered: Rendered): void {
+            answer(
+                rendered,
+                '/api/llm-configs/',
+                listOf([
+                    { ...STORED_CONFIG, id: 7, custom_name: 'gpt-judge' },
+                    { ...STORED_CONFIG, id: 8, custom_name: 'claude-judge' },
+                ])
+            );
+        }
+
+        function chooseLlmConfig(rendered: Rendered, name: string): void {
+            const field = Array.from(element(rendered.fixture).querySelectorAll('app-select')).find(
+                (select) => select.querySelector('.tooltip-label-text')?.textContent?.trim() === 'LLM configuration'
+            );
+            if (!field) throw new Error('No "LLM configuration" field');
+            field.querySelector<HTMLButtonElement>('.selector__btn')!.click();
+            rendered.fixture.detectChanges();
+            Array.from(document.querySelectorAll<HTMLButtonElement>('.selector__option'))
+                .find((option) => option.textContent?.includes(name))!
+                .click();
+            rendered.fixture.detectChanges();
+        }
+
+        function selected(rendered: Rendered, field: 'provider' | 'model'): string {
+            return element(rendered.fixture).querySelector(`.dialog__${field} .selector__btn`)!.textContent!.trim();
+        }
+
+        function reviewText(rendered: Rendered): string {
+            return issues(rendered.fixture)
+                .map((issue) => issue.message)
+                .join(' ');
+        }
+
+        /** The error the Model select is described by; null while it has none. */
+        function modelError(rendered: Rendered): string | null {
+            const id = element(rendered.fixture)
+                .querySelector('.dialog__model .selector__btn')!
+                .getAttribute('aria-describedby');
+            return id && element(rendered.fixture).querySelector(`[id="${id}"]`)!.textContent!.trim();
+        }
+
+        function expectSaveBlocked(rendered: Rendered): void {
+            saveButton(rendered.fixture).click();
+            rendered.http.expectNone((candidate) => candidate.method !== 'GET');
+        }
+
+        it.each([
+            { key: 'with', api_key_secret_id: 3 },
+            { key: 'without', api_key_secret_id: null },
+        ])('is created $key a key for a provider whose base URL is optional', ({ api_key_secret_id }) => {
+            const rendered = renderNew();
+            chooseModel(rendered, TYPESAFE, 'typesafe/jev-1.14.0');
+            if (api_key_secret_id) chooseKey(rendered);
+
+            expect(save(rendered, URL, 'POST')).toEqual({
+                custom_name: 'Judge',
+                provider: 'typesafe',
+                model_name: 'typesafe/jev-1.14.0',
+                api_key_secret_id,
+                llm_config: null,
+                connection: {},
+            });
+        });
+
+        it('is created without a key for a provider that needs only a base URL', () => {
+            const rendered = renderNew();
+            chooseModel(rendered, STRANDS, 'strands_decider/hobson', REQUIRED_BASE_URL);
+            typeBaseUrl(rendered);
+
+            expect(save(rendered, URL, 'POST')).toEqual({
+                custom_name: 'Judge',
+                provider: 'strands_decider',
+                model_name: 'strands_decider/hobson',
+                api_key_secret_id: null,
+                llm_config: null,
+                connection: { base_url: BASE_URL },
+            });
+        });
+
+        it('is created for the LLM option once an LLM configuration is picked', () => {
+            const rendered = renderNew();
+            choose(rendered.fixture, '.dialog__provider', 'LLM');
+            answerLlmConfigs(rendered);
+            expectSaveBlocked(rendered);
+
+            chooseLlmConfig(rendered, 'claude-judge');
+
+            expect(save(rendered, URL, 'POST')).toEqual({
+                custom_name: 'Judge',
+                provider: 'llm',
+                model_name: null,
+                api_key_secret_id: null,
+                llm_config: 8,
+                connection: {},
+            });
+        });
+
+        it('is linked to another LLM configuration', () => {
+            const rendered = renderStored(STORED_LLM);
+            answerLlmConfigs(rendered);
+
+            chooseLlmConfig(rendered, 'claude-judge');
+
+            const body = save(rendered, `${URL}11/`, 'PATCH');
+            expect({ ...STORED_LLM, ...body }).toEqual({ ...STORED_LLM, llm_config: 8 });
+        });
+
+        it('is not saved while the required base URL is empty', () => {
+            const rendered = renderNew();
+            chooseModel(rendered, CLOUDFLARE, 'cloudflare/clef', REQUIRED_BASE_URL);
+            chooseKey(rendered);
+
+            expectSaveBlocked(rendered);
+
+            typeBaseUrl(rendered);
+            expect(save(rendered, URL, 'POST')).toEqual(
+                expect.objectContaining({ api_key_secret_id: 3, connection: { base_url: BASE_URL } })
+            );
+        });
+
+        it('drops the model, the key and the base URL when switched to the LLM option', () => {
+            const rendered = renderNew();
+            chooseModel(rendered, TYPESAFE, 'typesafe/jev-1.14.0');
+            chooseKey(rendered);
+            typeBaseUrl(rendered);
+
+            choose(rendered.fixture, '.dialog__provider', 'LLM');
+            answerLlmConfigs(rendered);
+            chooseLlmConfig(rendered, 'gpt-judge');
+
+            expect(save(rendered, URL, 'POST')).toEqual({
+                custom_name: 'Judge',
+                provider: 'llm',
+                model_name: null,
+                api_key_secret_id: null,
+                llm_config: 7,
+                connection: {},
+            });
+        });
+
+        it('keeps the picked key when switched to another catalog provider', () => {
+            const rendered = renderNew();
+            chooseModel(rendered, TYPESAFE, 'typesafe/jev-1.14.0');
+            chooseKey(rendered);
+
+            chooseModel(rendered, CLOUDFLARE, 'cloudflare/clef', REQUIRED_BASE_URL);
+            typeBaseUrl(rendered);
+
+            expect(save(rendered, URL, 'POST')).toEqual({
+                custom_name: 'Judge',
+                provider: 'cloudflare',
+                model_name: 'cloudflare/clef',
+                api_key_secret_id: 3,
+                llm_config: null,
+                connection: { base_url: BASE_URL },
+            });
+        });
+
+        it('unlinks the LLM configuration when switched from the LLM option to a catalog provider', () => {
+            const rendered = renderStored(STORED_LLM);
+            answerLlmConfigs(rendered);
+
+            chooseModel(rendered, TYPESAFE, 'typesafe/jev-1.14.0');
+            chooseKey(rendered);
+
+            expect(save(rendered, `${URL}11/`, 'PATCH')).toEqual(
+                expect.objectContaining({ provider: 'typesafe', api_key_secret_id: 3, llm_config: null })
+            );
+        });
+
+        it('shows the key and the reasons the server has now, not the ones it was last opened with', () => {
+            const { fixture, http } = renderStored(STORED);
+            fixture.destroy();
+            const current = {
+                ...STORED,
+                api_key_secret_id: null,
+                needs_review: true,
+                review_reasons: ['No provider key is selected.'],
+            };
+
+            const reopened = { fixture: TestBed.createComponent(ModelConfigDialogComponent), http };
+            reopened.fixture.detectChanges();
+            answer(reopened, '/api/ai-models/providers/', PROVIDERS);
+            http.match((candidate) => candidate.url.startsWith(URL)).forEach((request) =>
+                request.flush(listOf([current]))
+            );
+            reopened.fixture.detectChanges();
+            answerSchemasIfAsked(reopened, 'typesafe/jev-1.14.0', OPTIONAL_BASE_URL);
+
+            expect(reviewText(reopened)).toContain('No provider key is selected.');
+            expect(
+                element(reopened.fixture).querySelector('[formcontrolname="api_key_secret_id"] .selector__btn')!
+                    .textContent
+            ).not.toContain('prod-key');
+        });
+
+        it('opens without the provider an import could not keep, and saves once everything missing is picked', () => {
+            const imported = {
+                ...STORED,
+                provider: '',
+                model_name: null,
+                api_key_secret_id: null,
+                needs_review: true,
+                review_reasons: ['No provider is selected.'],
+            };
+            const rendered = renderStored(imported);
+
+            expect(reviewText(rendered)).toContain('No provider is selected.');
+            expectSaveBlocked(rendered);
+
+            chooseModel(rendered, TYPESAFE, 'typesafe/jev-1.14.0');
+            chooseKey(rendered);
+
+            const body = save(rendered, `${URL}11/`, 'PATCH');
+            expect({ ...imported, ...body }).toEqual({
+                ...imported,
+                provider: 'typesafe',
+                model_name: 'typesafe/jev-1.14.0',
+                api_key_secret_id: 3,
+            });
+        });
+
+        it('opens without a model the organization blocks, says why, and saves the model picked next', () => {
+            const blocked = { ...STORED, needs_review: true, review_reasons: [BLOCKED_REASON], model_allowed: false };
+            const rendered = renderStored(blocked);
+            answer(rendered, '/api/ai-models/models/', [{ ...LARGE_MODEL, name: 'typesafe/jev-1.13.0' }], {
+                kind: 'decision',
+                provider: 'typesafe',
+            });
+
+            expect(selected(rendered, 'provider')).toBe('TypeSafe');
+            expect(selected(rendered, 'model')).not.toContain('jev-1.14.0');
+            expect(reviewText(rendered)).toContain(BLOCKED_REASON);
+            expectSaveBlocked(rendered);
+
+            choose(rendered.fixture, '.dialog__model', 'typesafe/jev-1.13.0');
+            answer(rendered, '/api/ai-models/schemas/', OPTIONAL_BASE_URL, { model: 'typesafe/jev-1.13.0' });
+
+            const body = save(rendered, `${URL}11/`, 'PATCH');
+            expect({ ...blocked, ...body }).toEqual({ ...blocked, model_name: 'typesafe/jev-1.13.0' });
+        });
+
+        it('opens without the LLM option the organization blocks, says why, and unlinks the LLM configuration', () => {
+            const blocked = {
+                ...STORED_LLM,
+                needs_review: true,
+                review_reasons: [LLM_BLOCKED_REASON],
+                model_allowed: false,
+            };
+            const rendered = renderStored(blocked, [TYPESAFE]);
+
+            expect(selected(rendered, 'provider').toLowerCase()).not.toContain('llm');
+            expect(reviewText(rendered)).toContain(LLM_BLOCKED_REASON);
+            expectSaveBlocked(rendered);
+
+            chooseModel(rendered, TYPESAFE, 'typesafe/jev-1.14.0');
+            chooseKey(rendered);
+
+            const body = save(rendered, `${URL}11/`, 'PATCH');
+            expect({ ...blocked, ...body }).toEqual({
+                ...blocked,
+                provider: 'typesafe',
+                model_name: 'typesafe/jev-1.14.0',
+                api_key_secret_id: 3,
+                llm_config: null,
+            });
+        });
+
+        describe('stored with a required value missing', () => {
+            const WITHOUT_BASE_URL = {
+                provider: 'cloudflare',
+                model_name: 'cloudflare/clef',
+                api_key_secret_id: null,
+                llm_config: null,
+                connection: {},
+            };
+            const WITHOUT_MODEL = {
+                provider: 'typesafe',
+                model_name: null,
+                api_key_secret_id: 3,
+                llm_config: null,
+                connection: {},
+            };
+            const WITHOUT_LINK = {
+                provider: 'llm',
+                model_name: null,
+                api_key_secret_id: null,
+                llm_config: null,
+                connection: {},
+            };
+
+            function answerModels(rendered: Rendered): void {
+                answer(rendered, '/api/ai-models/models/', [LARGE_MODEL], { kind: 'decision' });
+            }
+
+            function answerModelsAndSchemas(rendered: Rendered): void {
+                answerModels(rendered);
+                answer(rendered, '/api/ai-models/schemas/', REQUIRED_BASE_URL, { model: 'cloudflare/clef' });
+            }
+
+            it.each([
+                { missing: 'base URL', fields: WITHOUT_BASE_URL, answerOpening: answerModelsAndSchemas },
+                { missing: 'model', fields: WITHOUT_MODEL, answerOpening: answerModels },
+                { missing: 'LLM configuration', fields: WITHOUT_LINK, answerOpening: answerLlmConfigs },
+            ])('is renamed without its $missing, which is sent back as stored', ({ fields, answerOpening }) => {
+                const rendered = renderStored({ ...STORED, ...fields });
+                answerOpening(rendered);
+
+                typeName(rendered.fixture, 'Renamed');
+
+                expect(save(rendered, `${URL}11/`, 'PATCH')).toEqual({ custom_name: 'Renamed', ...fields });
+            });
+
+            it.each([
+                {
+                    refused: 'once another value changes',
+                    model_allowed: true,
+                    answerOpening: answerModelsAndSchemas,
+                    change: chooseKey,
+                },
+                {
+                    refused: 'under a new name while the organization blocks its model',
+                    model_allowed: false,
+                    answerOpening: answerModels,
+                    change: (rendered: Rendered) => typeName(rendered.fixture, 'Renamed'),
+                },
+            ])('is not saved $refused', ({ model_allowed, answerOpening, change }) => {
+                const rendered = renderStored({ ...STORED, ...WITHOUT_BASE_URL, model_allowed });
+                answerOpening(rendered);
+
+                change(rendered);
+
+                expectSaveBlocked(rendered);
+            });
+        });
+
+        it('keeps showing a model that left the catalog, and keeps it on a rename', () => {
+            const outdated = {
+                ...STORED,
+                model_name: 'typesafe/jev-0.1.0',
+                needs_review: true,
+                review_reasons: ['Model left the catalog.'],
+            };
+            const rendered = renderStored(outdated);
+            answer(rendered, '/api/ai-models/models/', [{ ...LARGE_MODEL, name: 'typesafe/jev-1.14.0' }]);
+            answer(rendered, '/api/ai-models/schemas/', OPTIONAL_BASE_URL, { model: 'typesafe/jev-0.1.0' });
+
+            expect(selected(rendered, 'model')).toContain('typesafe/jev-0.1.0');
+
+            typeName(rendered.fixture, 'Jev archive');
+            const body = save(rendered, `${URL}11/`, 'PATCH');
+            expect({ ...outdated, ...body }).toEqual({ ...outdated, custom_name: 'Jev archive' });
+        });
+
+        it('stays open and says a refusal under the field it names, until that field is edited', () => {
+            const rendered = renderStored(STORED);
+            answer(rendered, '/api/ai-models/models/', [
+                { ...LARGE_MODEL, name: 'typesafe/jev-1.14.0' },
+                { ...LARGE_MODEL, name: 'typesafe/jev-1.13.0' },
+            ]);
+            answer(rendered, '/api/ai-models/schemas/', OPTIONAL_BASE_URL, { model: 'typesafe/jev-1.14.0' });
+            expect(modelError(rendered)).toBeNull();
+
+            refuse(rendered, `${URL}11/`, [{ field: 'model_name', reason: BLOCKED_REASON }]);
+
+            expect(modelError(rendered)).toBe(BLOCKED_REASON);
+            expect(banner(rendered.fixture)).toBe('');
+            expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
+
+            choose(rendered.fixture, '.dialog__model', 'typesafe/jev-1.13.0');
+
+            expect(modelError(rendered)).toBeNull();
+            expect(element(rendered.fixture).textContent).not.toContain(BLOCKED_REASON);
+        });
+
+        it.each([
+            { refusal: 'alone', fieldErrors: [], shownUnderModel: null },
+            {
+                refusal: 'next to one that names a field',
+                fieldErrors: [{ field: 'model_name', reason: BLOCKED_REASON }],
+                shownUnderModel: BLOCKED_REASON,
+            },
+        ])('says a refusal that names no field in the banner, $refusal', ({ fieldErrors, shownUnderModel }) => {
+            const rendered = renderNew();
+            chooseModel(rendered, TYPESAFE, 'typesafe/jev-1.14.0');
+            chooseKey(rendered);
+
+            refuse(rendered, URL, [{ field: null, reason: LLM_BLOCKED_REASON }, ...fieldErrors]);
+
+            expect(banner(rendered.fixture)).toContain(LLM_BLOCKED_REASON);
+            expect(banner(rendered.fixture)).not.toContain(BLOCKED_REASON);
+            expect(modelError(rendered)).toBe(shownUnderModel);
+        });
+    });
+
+    describe('cache prices', () => {
+        it('are sent per token once the input and output prices are set', () => {
+            const rendered = renderEdit();
+
+            typePrice(rendered.fixture, /^Input price/, '2.5');
+            typePrice(rendered.fixture, /^Output price/, '10');
+            expect(priceInput(rendered.fixture, /cache read/i).disabled).toBe(false);
+            expect(priceInput(rendered.fixture, /cache write/i).disabled).toBe(false);
+            typePrice(rendered.fixture, /cache read/i, '0.1');
+            typePrice(rendered.fixture, /cache write/i, '1.25');
+
+            const body = save(rendered, '/api/llm-configs/3/', 'PUT');
+            expect(body['cache_read_cost_per_token']).toBeCloseTo(1e-7, 15);
+            expect(body['cache_write_cost_per_token']).toBeCloseTo(1.25e-6, 15);
+        });
+
+        it('are emptied and saved as null once the input price is cleared', () => {
+            const rendered = renderEdit({
+                ...STORED_CONFIG,
+                input_cost_per_token: 2.5e-6,
+                output_cost_per_token: 1e-5,
+                cache_read_cost_per_token: 1e-7,
+                cache_write_cost_per_token: 1.25e-6,
+            });
+
+            typePrice(rendered.fixture, /^Input price/, '');
+
+            for (const label of [/cache read/i, /cache write/i]) {
+                expect(priceInput(rendered.fixture, label).disabled).toBe(true);
+                expect(priceInput(rendered.fixture, label).value).toBe('');
+            }
+            // The server refuses an output price without an input price, so both go.
+            typePrice(rendered.fixture, /^Output price/, '');
+            const body = save(rendered, '/api/llm-configs/3/', 'PUT');
+            expect(body['cache_read_cost_per_token']).toBeNull();
+            expect(body['cache_write_cost_per_token']).toBeNull();
         });
     });
 });

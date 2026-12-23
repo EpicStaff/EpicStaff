@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from pydantic import ValidationError
+from src.shared.litellm_environment_references import (
+    EnvironmentReferenceError,
+    describe_environment_reference,
+)
 from src.shared.models.ai_providers import LLMConfigData
 from tables.services.converter_service import ConverterService
 from tables.services.secrets.pinned_principal_rules import assert_may_resolve_markers
@@ -75,10 +79,12 @@ def get_llm_client(
 
     Raises ``UnsupportedLLMProviderError`` when the config has no model or the
     model name is empty, ``InvalidLLMConfigError`` when a stored value (e.g.
-    ``extra_headers``) has a shape LLMConfigData rejects,
+    ``extra_headers``) has a shape LLMConfigData rejects or a resolved connection value
+    is a litellm environment reference (``os.environ/``, ``oidc/``),
     ``SecretMarkerNotReferenceableError`` when a marker names a secret
     ``principal`` may not reference, ``ConfigNeedsReviewError`` when a stored
-    setting is one the model does not accept, and ``SecretResolutionError`` when
+    setting is one the model does not accept, ``ModelNotAllowedError`` when the
+    organization's model policy does not allow the model, and ``SecretResolutionError`` when
     a secret cannot be resolved.
     """
     model = llm_config.model
@@ -98,6 +104,16 @@ def get_llm_client(
     resolved = _open_sealed_secrets(
         secret_resolver.resolve_payload(payload=config_data, org_id=llm_config.org_id)
     )
+    try:
+        # Checked here, on the resolved values, rather than when the call builds its
+        # arguments: the callers map InvalidLLMConfigError to their own invalid-config error.
+        resolved.connection_kwargs()
+    except EnvironmentReferenceError as exc:
+        raise InvalidLLMConfigError(
+            llm_config.pk,
+            [exc.argument_name],
+            reason=f"The value {describe_environment_reference(exc.prefix)}",
+        ) from exc
     provider = model.llm_provider
     return LiteLLMClient(
         resolved,

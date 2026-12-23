@@ -15,8 +15,8 @@ passes the listening socket in as the file descriptor `EPICSTAFF_PLUGIN_LISTEN_F
 no other process on the node can take the port while the plugin restarts. Without that
 variable the runner binds `0.0.0.0:$PORT` itself.
 
-`create_app` is the app both the node's runner and `epicstaff-plugin dev` serve; on an author's
-machine, run the backend with `epicstaff-plugin dev`, which serves it on a loopback address
+`create_app` is the app both the node's runner and `epicstaff-store dev` serve; on an author's
+machine, run the backend with `epicstaff-store dev`, which serves it on a loopback address
 and reloads it when the source changes.
 """
 
@@ -86,7 +86,7 @@ def create_app() -> ASGIApp:
 
     Reads the runtime file `EPICSTAFF_PLUGIN_RUNTIME_FILE` names and imports the app
     `EPICSTAFF_PLUGIN_ENTRYPOINT` names, then wraps it with `build_app`. A uvicorn app factory:
-    `epicstaff-plugin dev` serves `epicstaff_plugin.serve:create_app` with `factory=True`, so
+    `epicstaff-store dev` serves `epicstaff_plugin.serve:create_app` with `factory=True`, so
     each reload builds the app anew.
 
     Raises:

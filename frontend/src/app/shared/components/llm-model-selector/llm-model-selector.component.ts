@@ -1,8 +1,10 @@
 import { CdkTrapFocus } from '@angular/cdk/a11y';
 import { Dialog } from '@angular/cdk/dialog';
+import { hasModifierKey } from '@angular/cdk/keycodes';
 import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
-import { NgTemplateOutlet } from '@angular/common';
+import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
 import {
+    afterNextRender,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -10,17 +12,23 @@ import {
     ElementRef,
     forwardRef,
     inject,
+    Injector,
     Input,
     input,
     OnDestroy,
     OnInit,
     output,
     signal,
+    viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import {
+    HasPermissionDirective,
+    LinkOverlayToModalDialogDirective,
+    TooltipOnOverflowDirective,
+} from '@shared/directives';
 import {
     ActionCode,
     defaultConfigDetail,
@@ -34,27 +42,32 @@ import {
 } from '@shared/models';
 import {
     DropdownManagerService,
+    FullDecisionConfigService,
     FullEmbeddingConfigService,
     FullLLMConfigService,
-    FullRealtimeConfigService,
 } from '@shared/services';
-import { getProviderIconPath, providerDisplayName } from '@shared/utils';
+import { getProviderIconPath, isFocusWithinOrLost, providerDisplayName } from '@shared/utils';
 import { catchError, EMPTY, finalize, Observable } from 'rxjs';
 
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons/button/button.component';
-import { ModelConfigDialogComponent, ModelConfigDialogData, VoiceModelConfigDialogComponent } from '../llm-dialogs';
-import { LlmModelItemComponent, ModelSelectorConfig } from './llm-model-item/llm-model-item.component';
+import { dialogShellConfig } from '../dialog-shell/dialog-shell.config';
+import { ModelConfigDialogComponent, ModelConfigDialogData } from '../llm-dialogs';
+import {
+    getConfigReviewText,
+    LlmModelItemComponent,
+    ModelSelectorConfig,
+} from './llm-model-item/llm-model-item.component';
 
-export type ModelSelectorKind = 'llm' | 'realtime' | 'embedding';
+export type ModelSelectorKind = 'llm' | 'embedding' | 'decision';
 
 /** Search row + "Create LLM Model" need more room than a narrow trigger (e.g. side-by-side fallbacks). */
 const PANEL_MIN_WIDTH_PX = 280;
 
 const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
     llm: 'Create AI model',
-    realtime: 'Create realtime model',
     embedding: 'Create embedding model',
+    decision: 'Create decision model',
 };
 
 @Component({
@@ -67,6 +80,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
         ButtonComponent,
         LlmModelItemComponent,
         HasPermissionDirective,
+        LinkOverlayToModalDialogDirective,
         MatTooltip,
         TooltipOnOverflowDirective,
         NgTemplateOutlet,
@@ -91,6 +105,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 </div>
             } @else {
                 <button
+                    #triggerButton
                     type="button"
                     #trigger="cdkOverlayOrigin"
                     cdkOverlayOrigin
@@ -100,9 +115,11 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                     [class.open]="isDropdownOpen()"
                     [disabled]="isLoading"
                     [attr.aria-expanded]="isDropdownOpen()"
+                    [attr.aria-controls]="isDropdownOpen() ? listId : null"
                     [attr.id]="triggerLabelledBy() ? triggerId : null"
                     [attr.aria-labelledby]="triggerLabelledBy()"
-                    [matTooltip]="placeholder"
+                    matTooltipClass="multiline-tooltip"
+                    [matTooltip]="selectedReviewText() || placeholder"
                     [matTooltipDisabled]="followsDefault()"
                     (click)="toggleDropdown($event)"
                 >
@@ -132,6 +149,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 <!-- Dropdown Menu (rendered in an overlay so no parent overflow clips it) -->
                 <ng-template
                     cdkConnectedOverlay
+                    appLinkToModalDialog
                     [cdkConnectedOverlayOrigin]="trigger"
                     [cdkConnectedOverlayOpen]="isDropdownOpen()"
                     [cdkConnectedOverlayWidth]="overlayWidth()"
@@ -140,13 +158,22 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                     [cdkConnectedOverlayFlexibleDimensions]="true"
                     [cdkConnectedOverlayPush]="true"
                     [cdkConnectedOverlayViewportMargin]="8"
-                    (overlayOutsideClick)="onOverlayOutsideClick($event)"
+                    [cdkConnectedOverlayHasBackdrop]="true"
+                    cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+                    (backdropClick)="onBackdropClick()"
+                    (overlayKeydown)="onPanelKeydown($event)"
+                    (attach)="focusPanel()"
                     (detach)="closeDropdown()"
                 >
+                    <!--
+                        Takes the focus when it opens; Tab cycles inside. A pick, Escape or a click on the backdrop
+                        around it closes it and hands the focus back to the trigger.
+                    -->
                     <div
                         class="dropdown-menu"
+                        #popupList
                         cdkTrapFocus
-                        [cdkTrapFocusAutoCapture]="true"
+                        [attr.id]="listId"
                     >
                         <!-- Search Input -->
                         <div class="search-container">
@@ -279,9 +306,21 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                     <span class="model-text">
                         <span class="model-name">{{ selectedConfig()!.modelDetails?.name || 'Unknown Model' }}</span>
                         @if (selectedConfig()!.custom_name) {
-                            <span class="custom-name"> ({{ selectedConfig()!.custom_name }}) </span>
+                            <span class="custom-name">{{ selectedConfig()!.custom_name }}</span>
                         }
                     </span>
+                    @if (selectedReviewText()) {
+                        <!-- The trigger button shows the reasons in its own tooltip; only the read-only view needs one here. -->
+                        <app-svg-icon
+                            class="review-icon"
+                            icon="alert-circle"
+                            size="16px"
+                            matTooltipClass="multiline-tooltip"
+                            [matTooltip]="selectedReviewText()"
+                            [matTooltipDisabled]="!readonly()"
+                        />
+                        <span class="visually-hidden">{{ selectedReviewText() }}</span>
+                    }
                 </span>
             } @else {
                 @if (!isLoading) {
@@ -307,10 +346,10 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 display: flex;
                 align-items: center;
                 gap: 0.5rem;
-                height: 40px;
+                height: var(--control-height-md);
                 background-color: var(--color-input-background);
                 border: 1px solid var(--color-input-border);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 padding: 0.5rem 2rem 0.5rem 1rem;
                 font-size: 0.875rem;
                 line-height: var(--text-body-line-height);
@@ -383,6 +422,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 flex-direction: row;
                 align-items: center;
                 gap: 6px;
+                flex: 1;
                 min-width: 0;
                 overflow: hidden;
             }
@@ -396,9 +436,11 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 white-space: nowrap;
             }
 
-            /* The config name gives up its room first; the model name is cut only once it is gone. */
+            /* The config name gives up its room first; the model name is cut only once it is gone. On the right, as in
+               the list, with the review icon after it. */
             .model-text .custom-name {
                 flex-shrink: 1000;
+                margin-left: auto;
             }
 
             .model-name {
@@ -410,6 +452,10 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 font-size: 0.75rem;
                 color: var(--color-text-secondary);
                 opacity: 0.8;
+            }
+
+            .review-icon {
+                color: var(--color-warning);
             }
 
             .placeholder-text {
@@ -459,10 +505,10 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
             .search-container input {
                 flex: 1;
                 min-width: 0;
-                height: 40px;
+                height: var(--control-height-md);
                 background-color: var(--color-ks-line);
                 border: 1px solid var(--color-input-border);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 padding: 0 0.75rem;
                 color: var(--color-text-primary);
                 font-size: 0.875rem;
@@ -475,15 +521,15 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
 
             .search-container button {
                 flex-shrink: 0;
-                width: 40px;
-                height: 40px;
+                width: var(--control-height-md);
+                height: var(--control-height-md);
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
                 background: var(--purple-primary);
                 color: var(--white);
                 border: none;
-                border-radius: 8px;
+                border-radius: var(--radius-lg);
                 font-size: 1.125rem;
                 line-height: 1;
                 cursor: pointer;
@@ -533,10 +579,10 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
             .default-option__button {
                 display: block;
                 width: 100%;
-                height: 40px;
+                height: var(--control-height-md);
                 padding: 0.25rem 1rem;
                 border: 1px solid var(--color-divider-subtle);
-                border-radius: 4px;
+                border-radius: var(--radius-lg);
                 background-color: var(--color-ks-line);
                 color: var(--color-text-primary);
                 font-size: var(--text-body-size);
@@ -614,13 +660,20 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     /** The new value: a config id, `USE_DEFAULT_CONFIG`, or null once cleared. */
     readonly modelSelected = output<LlmConfigSelection>();
 
+    // Absent in readonly mode, which draws no trigger and opens no list.
+    private readonly triggerButton = viewChild<ElementRef<HTMLButtonElement>>('triggerButton');
+    private readonly panelFocusTrap = viewChild(CdkTrapFocus);
+    private readonly popupList = viewChild<ElementRef<HTMLElement>>('popupList');
+
     private readonly fullLLMConfigService = inject(FullLLMConfigService);
-    private readonly fullRealtimeConfigService = inject(FullRealtimeConfigService);
     private readonly fullEmbeddingConfigService = inject(FullEmbeddingConfigService);
+    private readonly fullDecisionConfigService = inject(FullDecisionConfigService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly dropdownManager = inject(DropdownManagerService);
     private readonly dialog = inject(Dialog);
     private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
+    private readonly injector = inject(Injector);
+    private readonly document = inject(DOCUMENT);
 
     public readonly searchTerm = signal('');
     public readonly selectedConfigId = signal<LlmConfigSelection>(null);
@@ -641,10 +694,10 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     public readonly configs = computed<ModelSelectorConfig[]>(() => {
         switch (this.kind()) {
-            case 'realtime':
-                return this.fullRealtimeConfigService.fullRealtimeConfigs();
             case 'embedding':
                 return this.fullEmbeddingConfigService.fullEmbeddingConfigs();
+            case 'decision':
+                return this.fullDecisionConfigService.fullDecisionConfigs();
             default:
                 return this.fullLLMConfigService.fullLLMConfigs();
         }
@@ -673,12 +726,12 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     protected readonly useDefaultLabel = USE_DEFAULT_CONFIG_LABEL;
     /**
      * The default the "Use Default" option follows, drawn in grey after it as a config row names a config:
-     * "model (config)", or whichever name is known; null while the default is unknown.
+     * "model · config", or whichever name is known; null while the default is unknown.
      */
     protected readonly defaultOptionDetail = computed<string | null>(() =>
         defaultConfigDetail(this.defaultConfigNames())
     );
-    /** The whole "Use Default" text, "Use Default · model (config)", for the tooltip once the ellipsis cuts the detail. */
+    /** The whole "Use Default" text, "Use Default · model · config", for the tooltip once the ellipsis cuts the detail. */
     protected readonly defaultOptionLabel = computed<string>(() => useDefaultConfigLabel(this.defaultConfigNames()));
     private readonly defaultConfigNames = computed<DefaultConfigNames>(() => {
         const defaultId = this.defaultConfigOption()?.configId ?? null;
@@ -692,6 +745,10 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
             ? "Couldn't load models. Try again later."
             : 'No matching models found'
     );
+    protected readonly selectedReviewText = computed(() => {
+        const config = this.selectedConfig();
+        return config ? getConfigReviewText(config) : '';
+    });
 
     public readonly filteredConfigs = computed<ModelSelectorConfig[]>(() => {
         const term = this.searchTerm().trim().toLowerCase();
@@ -717,6 +774,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     private readonly dropdownId: string;
     protected readonly defaultHintId: string;
     protected readonly triggerId: string;
+    protected readonly listId: string;
     protected readonly triggerLabelledBy = computed<string | null>(() => {
         const labelId = this.ariaLabelledby();
         return labelId ? `${labelId} ${this.triggerId}` : null;
@@ -731,6 +789,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.dropdownId = `llm-selector-${Math.random().toString(36).slice(2, 11)}`;
         this.defaultHintId = `${this.dropdownId}-default-hint`;
         this.triggerId = `${this.dropdownId}-trigger`;
+        this.listId = `${this.dropdownId}-list`;
     }
 
     ngOnInit(): void {
@@ -788,10 +847,9 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.dropdownManager.openDropdown(this.dropdownId);
     }
 
-    onOverlayOutsideClick(event: MouseEvent): void {
-        const container = this.elementRef.nativeElement.querySelector('.llm-selector-container');
-        if (container && container.contains(event.target as Node)) return;
-        this.closeDropdown();
+    /** A click outside lands on the backdrop, which takes the focus to the page; it goes back to the trigger. */
+    onBackdropClick(): void {
+        this.closeToTrigger();
     }
 
     closeDropdown(): void {
@@ -802,12 +860,23 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.dropdownManager.closeDropdown(this.dropdownId);
     }
 
+    /** Runs once the list is in the overlay; the focus trap inside it exists only after that render. */
+    focusPanel(): void {
+        afterNextRender(() => this.panelFocusTrap()?.focusTrap.focusInitialElement(), { injector: this.injector });
+    }
+
+    /** The CDK closes the list on Escape itself; the focus is inside it then and would fall to the page. */
+    onPanelKeydown(event: KeyboardEvent): void {
+        if (event.key !== 'Escape' || hasModifierKey(event)) return;
+        this.returnFocusToTrigger();
+    }
+
     deselectConfig(): void {
         this.selectedConfigId.set(null);
         this.onChange(null);
         this.onTouched();
         this.modelSelected.emit(null);
-        this.closeDropdown();
+        this.closeToTrigger();
     }
 
     selectConfig(config: ModelSelectorConfig): void {
@@ -815,7 +884,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.onChange(config.id);
         this.onTouched();
         this.modelSelected.emit(config.id);
-        this.closeDropdown();
+        this.closeToTrigger();
     }
 
     selectDefault(): void {
@@ -825,7 +894,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.onChange(USE_DEFAULT_CONFIG);
         this.onTouched();
         this.modelSelected.emit(USE_DEFAULT_CONFIG);
-        this.closeDropdown();
+        this.closeToTrigger();
     }
 
     getProviderIcon(config: ModelSelectorConfig): string {
@@ -841,12 +910,8 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     onCreateLlm(): void {
         const kind = this.kind();
-        if (kind === 'realtime') {
-            this.dialog.open(VoiceModelConfigDialogComponent, { autoFocus: false, height: '90vh', width: '600px' });
-            return;
-        }
         const data: ModelConfigDialogData = { kind };
-        this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
+        this.dialog.open(ModelConfigDialogComponent, dialogShellConfig({ autoFocus: false, data }));
     }
 
     // ControlValueAccessor implementation
@@ -866,12 +931,24 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         void isDisabled;
     }
 
+    private closeToTrigger(): void {
+        this.returnFocusToTrigger();
+        this.closeDropdown();
+    }
+
+    /** Only when the focus is inside the list or already fell to the page; focus the user put elsewhere stays. */
+    private returnFocusToTrigger(): void {
+        if (isFocusWithinOrLost(this.document, this.popupList()?.nativeElement)) {
+            this.triggerButton()?.nativeElement.focus();
+        }
+    }
+
     private loadConfigs(): Observable<unknown> {
         switch (this.kind()) {
-            case 'realtime':
-                return this.fullRealtimeConfigService.getFullRealtimeConfigs();
             case 'embedding':
                 return this.fullEmbeddingConfigService.getFullEmbeddingConfigs();
+            case 'decision':
+                return this.fullDecisionConfigService.getFullDecisionConfigs();
             default:
                 return this.fullLLMConfigService.getFullLLMConfigs();
         }

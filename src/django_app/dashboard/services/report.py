@@ -10,14 +10,10 @@ from django.db.models import Count, Exists, OuterRef, Q, Subquery, Sum
 from django.utils import timezone
 from loguru import logger
 from rbac.models import Organization, OrganizationUser, Role
+from realtime.models import ElevenLabsRealtimeConfig, GeminiRealtimeConfig, OpenAIRealtimeConfig
 from tables.models import (
     BaseRagType,
-    ElevenLabsRealtimeConfig,
-    GeminiRealtimeConfig,
     Graph,
-    McpTool,
-    OpenAIRealtimeConfig,
-    PythonCodeTool,
     ScheduleTriggerNode,
     Session,
     SessionTrigger,
@@ -27,6 +23,7 @@ from tables.models import (
     WebhookTriggerNode,
 )
 from tables.models.knowledge_models import GraphRag, NaiveRag
+from tools.models import McpTool, PythonCodeTool
 
 from dashboard.models import (
     DashboardActiveTrigger,

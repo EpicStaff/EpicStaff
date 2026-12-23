@@ -171,8 +171,9 @@ export interface DomainDialogData {
             }
 
             .dialog-title {
-                font-size: 1.2rem;
-                font-weight: 400;
+                font-size: var(--text-h3-size);
+                font-weight: var(--text-h3-weight);
+                line-height: var(--text-h3-line-height);
                 color: var(--color-text-primary, #fff);
                 margin: 0;
             }
@@ -182,8 +183,10 @@ export interface DomainDialogData {
                 border: none;
                 color: var(--color-text-secondary, #aaa);
                 cursor: pointer;
-                padding: 0.5rem;
-                border-radius: 4px;
+                width: var(--control-height-sm);
+                height: var(--control-height-sm);
+                padding: 0;
+                border-radius: var(--radius-sm);
                 transition: all 0.2s ease;
                 display: flex;
                 align-items: center;
@@ -770,7 +773,7 @@ export class DomainDialogComponent implements OnDestroy {
         const insertValue = `context.${item.path}`;
 
         const root = parseTree(text, [], this.parseOptions);
-        const nodeAtCursor = root ? findNodeAtOffset(root, offset, true) : undefined;
+        const nodeAtCursor = root ? findNodeAtOffset(root, offset) : undefined;
         const stringNode = this.findEnclosingStringNode(nodeAtCursor);
 
         if (stringNode) {

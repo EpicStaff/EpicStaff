@@ -16,6 +16,7 @@ import {
     viewChildren,
 } from '@angular/core';
 
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../../../features/create-tool-tour/create-tool-tour-anchors';
 import { TableRow } from '../../../../../../shared/components/dynamic-table/dynamic-table.models';
 import {
     rowDataToVariable,
@@ -155,6 +156,21 @@ export class ParametersTableViewComponent implements OnInit {
             untracked(() => this.drillStackChange.emit(stack));
         });
     }
+
+    /** `data-tour` anchors for the first Agent values row's cells, which the Create Tool tour points at one by one. */
+    readonly firstAgentValueRowTourAnchor = (_row: TableRow, colKey: string, rowIndex: number): string | null => {
+        if (rowIndex !== 0) return null;
+        switch (colKey) {
+            case 'name':
+                return CREATE_TOOL_TOUR_ANCHORS.agentValueName;
+            case 'type':
+                return CREATE_TOOL_TOUR_ANCHORS.agentValueType;
+            case 'required':
+                return CREATE_TOOL_TOUR_ANCHORS.agentValueRequired;
+            default:
+                return null;
+        }
+    };
 
     getSectionInitialRows(type: VariableInputType): Record<string, unknown>[] {
         return this.getSectionVariables(type).map(variableToRowData);

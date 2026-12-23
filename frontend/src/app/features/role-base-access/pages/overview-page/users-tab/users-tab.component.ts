@@ -22,6 +22,7 @@ import {
     ConfirmationDialogService,
     DeleteButtonComponent,
     EditButtonComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectItem,
@@ -37,13 +38,14 @@ import {
     OverflowItemsDirective,
 } from '@shared/directives';
 import { ActionCode, FullMembership, ListMembershipsParams, ResourceCode } from '@shared/models';
-import { escapeHtml, getRelativeTime, roleDisplayName } from '@shared/utils';
+import { escapeHtml, getRelativeTime, knownZone, roleDisplayName } from '@shared/utils';
 import { combineLatest, concat, debounceTime, EMPTY, Observable, of } from 'rxjs';
 import { catchError, distinctUntilChanged, filter, finalize, map, switchMap, tap, toArray } from 'rxjs/operators';
 
 import { ActiveOrgService } from '../../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../../services/auth/profile.service';
+import { UserPreferencesService } from '../../../../../services/auth/user-preferences.service';
 import { ToastService } from '../../../../../services/notifications';
 import {
     CreateMembershipDialogComponent,
@@ -68,9 +70,8 @@ import {
 } from '../../../utils';
 
 const STATUS_ITEMS: SelectItem[] = [
-    { name: 'Online', value: 'online' },
-    { name: 'Invited', value: 'invited' },
-    { name: 'Offline', value: 'offline' },
+    { name: 'Active', value: 'active' },
+    { name: 'Deactivated', value: 'deactivated' },
 ];
 
 @Component({
@@ -117,6 +118,7 @@ export class UsersTabComponent {
     private toast = inject(ToastService);
     private confirmation = inject(ConfirmationDialogService);
     private hardDeleteFlow = inject(HardDeleteFlowService);
+    private readonly displayZone = inject(UserPreferencesService).displayZone;
 
     private aggregatedUsers = signal<AggregatedUser[]>([]);
 
@@ -251,11 +253,16 @@ export class UsersTabComponent {
 
     formatDate(date: unknown): string {
         if (!(date instanceof Date)) return '';
-        return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        return date.toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+            timeZone: knownZone(this.displayZone()),
+        });
     }
 
     statusLabel(status: string): string {
-        const labels: Record<string, string> = { online: 'Online', invited: 'Invited', offline: 'Offline' };
+        const labels: Record<string, string> = { active: 'Active', deactivated: 'Deactivated' };
         return labels[status] ?? status;
     }
 
@@ -355,28 +362,42 @@ export class UsersTabComponent {
     /** Delegated admin: confirm + DELETE every membership in orgs where I hold `users:delete`. */
     onRemoveFromMyOrgs(row: TableRow): void {
         const userId = row['id'] as number;
-        const memberships = this.membershipsIManage(userId, ActionCode.Delete);
-        if (memberships.length === 0) return;
-
         const label = (row['name'] as string) || (row['email'] as string) || 'this user';
-        const orgNames = memberships.map((m) => m.organization.name).join(', ');
-        this.confirmation
-            .confirm({
-                title: 'Remove from your organizations?',
-                message: `<strong>${escapeHtml(label)}</strong> will lose access to: ${escapeHtml(orgNames)}.`,
-                confirmText: 'Remove',
-                cancelText: 'Cancel',
-                type: 'danger',
-            })
+        this.membershipsService
+            .listAll({ search: row['email'] as string })
             .pipe(
-                filter((result) => result === true),
-                switchMap(() => {
+                catchError((err: HttpErrorResponse) => {
+                    this.toast.error(rbacErrorMessage(err, 'Failed to remove user.'));
+                    return EMPTY;
+                }),
+                map((rows) =>
+                    rows.filter(
+                        (m) =>
+                            m.user.id === userId &&
+                            this.permissionsService.canInOrg(m.org.id, ResourceCode.Memberships, ActionCode.Delete)
+                    )
+                ),
+                filter((memberships) => memberships.length > 0),
+                switchMap((memberships) => {
+                    const orgNames = memberships.map((m) => m.org.name).join(', ');
+                    return this.confirmation
+                        .confirm({
+                            title: 'Remove from your organizations?',
+                            message: `<strong>${escapeHtml(label)}</strong> will lose access to: ${escapeHtml(orgNames)}.`,
+                            confirmText: 'Remove',
+                            cancelText: 'Cancel',
+                            type: 'danger',
+                        })
+                        .pipe(
+                            filter((result) => result === true),
+                            map(() => memberships)
+                        );
+                }),
+                switchMap((memberships) => {
                     const ops = memberships.map((m) =>
                         this.membershipsService.remove(m.id).pipe(
-                            map(() => ({ ok: true as const, org: m.organization.name })),
-                            catchError((err: HttpErrorResponse) =>
-                                of({ ok: false as const, org: m.organization.name, err })
-                            )
+                            map(() => ({ ok: true as const, org: m.org.name })),
+                            catchError((err: HttpErrorResponse) => of({ ok: false as const, org: m.org.name, err }))
                         )
                     );
                     return concat(...ops).pipe(toArray());
@@ -419,18 +440,18 @@ export class UsersTabComponent {
         // SA → Create User (email/password/superadmin + memberships).
         // Delegated → Create Membership (link existing account to org).
         const ref = this.permissionsService.isSuperadmin
-            ? this.dialog.open(CreateUserDialogComponent, {
-                  width: 'calc(100vw - 2rem)',
-                  height: 'calc(100vh - 2rem)',
-                  disableClose: true,
-                  data: { user } as UserDialogData,
-              })
-            : this.dialog.open(CreateMembershipDialogComponent, {
-                  width: 'calc(100vw - 2rem)',
-                  height: 'calc(100vh - 2rem)',
-                  disableClose: true,
-                  data: { user } as MembershipDialogData,
-              });
+            ? this.dialog.open(
+                  CreateUserDialogComponent,
+                  largeDialogShellConfig({
+                      data: { user } as UserDialogData,
+                  })
+              )
+            : this.dialog.open(
+                  CreateMembershipDialogComponent,
+                  largeDialogShellConfig({
+                      data: { user } as MembershipDialogData,
+                  })
+              );
 
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (result) {
@@ -448,7 +469,7 @@ export class UsersTabComponent {
         if (orgIds.length) params.orgIds = orgIds;
         const search = searchTerm.trim();
         if (search) params.search = search;
-        return this.adminUserService.getUsers(params).pipe(map((page) => adminUsersToAggregated(page.results)));
+        return this.adminUserService.getAllUsers(params).pipe(map(adminUsersToAggregated));
     }
 
     private loadFromMemberships(orgIds: number[], searchTerm: string): Observable<AggregatedUser[]> {
@@ -456,7 +477,7 @@ export class UsersTabComponent {
         if (orgIds.length) params.org_ids = orgIds;
         const search = searchTerm.trim();
         if (search) params.search = search;
-        return this.membershipsService.list(params).pipe(map((page) => aggregateMembershipsByUser(page.results)));
+        return this.membershipsService.listAll(params).pipe(map(aggregateMembershipsByUser));
     }
 
     private extractRoleFilterItems(users: AggregatedUser[]): SelectItem[] {
@@ -483,8 +504,8 @@ export class UsersTabComponent {
             roles,
             organization: orgs?.map((o) => o.id),
             organizationDetails: orgs,
-            lastActive: null,
-            status: user.isActive ? 'online' : 'offline',
+            lastActive: user.lastLogin ? new Date(user.lastLogin) : null,
+            status: user.isActive ? 'active' : 'deactivated',
         };
     }
 

@@ -33,7 +33,7 @@ export class MissingReferenceNoteComponent {
     readonly fields = input.required<readonly FieldName[]>();
     /**
      * The one item this note covers, by its path (`MissingReference.path`, e.g.
-     * `prompts[key=triage].system_one_config`), for a field shown once per item. Not set: every item of `fields`.
+     * `prompts[key=triage].decision_config`), for a field shown once per item. Not set: every item of `fields`.
      */
     readonly path = input<string | null>(null);
 
@@ -68,8 +68,8 @@ function describeMissingReference(reference: MissingReference): string {
             return usesNumbered('flow', 'a flow', missing);
         case 'python_code.venv_id':
             return usesNumbered('virtual environment', 'a virtual environment', missing);
-        case 'prompts[].system_one_config':
-            return usesNumbered('System One configuration', 'a System One configuration', missing);
+        case 'prompts[].decision_config':
+            return usesNumbered('decision model configuration', 'a decision model configuration', missing);
         case 'surface_list':
             return usesNumbered('surface', 'a surface', missing);
         // The warning names the tool's id only, not whether it is a Python or an MCP tool.

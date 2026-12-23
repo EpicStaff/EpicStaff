@@ -1,4 +1,8 @@
-<div class="configure">
+<!-- cdkScrollable: the pickers in the search bar and the table follow their fields when this pane scrolls. -->
+<div
+    class="configure"
+    cdkScrollable
+>
     <div class="configure__files-section">
         <div class="configure__files-searchbar">
             <app-search
@@ -52,6 +56,7 @@
             [showBulkRow]="showBulkRow()"
             [statusFilter]="statusFilter()"
             [ragId]="naiveRagId()"
+            [tourMode]="isTourMode()"
             [(selectedRagDocId)]="selectedRagDocId"
             (docsCheckChange)="filteredAndCheckedDocIds.set($event)"
             (applyBulkUpdate)="applyPendingBulkEdit($event)"

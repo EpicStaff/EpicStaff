@@ -1,66 +1,21 @@
-// Holds the 560px dialog alone; the issues panel hangs off the dialog's right edge via absolute positioning so
-// opening it does not grow this wrapper and the CDK overlay does not re-center the dialog.
+@use '../../../../../styles/header-action-buttons';
+
+// The shell is the dialog's frame and fills the overlay pane, 560px wide (`dialogShellConfig`). The issues panel hangs
+// off the shell's right edge, outside the pane: it is positioned absolutely against this wrapper, whose box is the
+// shell's own, so opening it neither grows the pane (the CDK overlay would re-center the dialog) nor narrows the shell.
 .dialog-wrapper {
     position: relative;
-    display: inline-block;
-    max-width: 100%;
+    display: block;
+    width: 100%;
     // The panel sits outside the dialog's box; the overlay pane must not clip it.
     overflow: visible;
 }
 
-// UI kit Dialog: 560 wide, at most 800 tall (and never past the viewport), header and footer fixed, the body scrolls.
-// `position: relative` makes it the positioning context for the absolutely positioned side panel, so the panel's
-// `height: 100%` tracks the dialog's own height without a `ResizeObserver`.
+// The form in the shell's body, which scrolls it.
 .dialog {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    box-sizing: border-box;
-    width: 560px;
-    max-width: 100%;
-    max-height: min(800px, 90vh);
-    overflow: hidden;
-    background: var(--color-background-body);
-    border: 1px solid var(--color-ks-line);
-    border-radius: 10px;
-    color: var(--color-text-primary);
-
-    &__header {
-        display: flex;
-        flex-shrink: 0;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        box-sizing: border-box;
-        height: 72px;
-        padding: 20px;
-        border-bottom: 1px solid var(--color-ks-line);
-    }
-
-    &__header-actions {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-    }
-
-    &__title {
-        margin: 0;
-        font-size: var(--text-h3-size);
-        font-weight: var(--text-h3-weight);
-        line-height: var(--text-h3-line-height);
-    }
-
-    &__banner {
-        margin: 16px 20px 0;
-    }
-
     &__body {
         display: flex;
-        flex: 1 1 auto;
         flex-direction: column;
-        min-height: 0;
-        overflow-y: auto;
-        padding: 20px;
     }
 
     // Sub-sections are split by a line with 24px above their title.
@@ -76,6 +31,11 @@
         }
     }
 
+    &__field-error {
+        margin: 8px 0 0;
+        color: var(--color-status-error);
+    }
+
     &__section-header {
         display: flex;
         align-items: center;
@@ -89,20 +49,10 @@
         font-weight: var(--text-body-medium-weight);
         line-height: var(--text-body-medium-line-height);
     }
-
-    &__footer {
-        display: flex;
-        flex-shrink: 0;
-        justify-content: flex-end;
-        gap: 8px;
-        padding: 16px 20px;
-    }
 }
 
-// The issues panel hangs off the dialog's right edge. Absolute positioning against `.dialog-wrapper` (whose box equals
-// the dialog's own, since it holds nothing else) means opening the panel does not grow the wrapper, so the CDK overlay
-// has nothing to re-center against and the dialog stays put. `max-height: 100%` caps the panel at the dialog's
-// height while letting it shrink to fit a short list of issues.
+// The issues panel, 12px right of the shell. `max-height: 100%` caps it at the dialog's height while letting it shrink
+// to fit a short list of issues.
 .dialog-wrapper__panel {
     position: absolute;
     top: 0;
@@ -114,4 +64,34 @@
 app-input-number {
     display: block;
     max-width: 50%;
+}
+
+// Input | Output on the first row, cache read | cache write on the second; each field fills its cell.
+.dialog__price-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+
+    app-input-number,
+    .dialog__tooltip-host {
+        max-width: none;
+    }
+}
+
+// The cache prices' "why disabled" tooltip: a disabled input gets no mouse events, so it lives on this wrapper, which
+// takes the stepper's half width so the tooltip shows only over the field.
+.dialog__tooltip-host {
+    @include header-action-buttons.tooltip-host;
+
+    display: block;
+    max-width: 50%;
+
+    app-input-number {
+        max-width: none;
+    }
+
+    // The disabled input and steps let the pointer through to this wrapper.
+    ::ng-deep :disabled {
+        pointer-events: none;
+    }
 }

@@ -93,13 +93,13 @@ These models use `SoftDeleteMixin` (their `.delete()` goes to the recycle bin an
 | `Graph` | `tables/models/graph_models.py` |
 | `GraphVersion` | `tables/models/graph_models.py` |
 | `SourceCollection` | `tables/models/knowledge_models/collection_models.py` |
-| `PythonCodeTool` | `tables/models/python_models.py` |
-| `McpTool` | `tables/models/mcp_models.py` |
+| `PythonCodeTool` | `tools/models/python_code_tool_models.py` |
+| `McpTool` | `tools/models/mcp_models.py` |
 | `AgentDefinition` | `agents/models/agent_models.py` |
 | `Surface` | `agents/models/surface_models.py` |
 | `KeyValueTable` | `tables/models/key_value_models.py` |
 | `Secret` | `tables/models/secret_models.py` |
-| `RealtimeChannel` | `tables/models/webhook_models.py` |
+| `RealtimeChannel` | `realtime/models/channel_models.py` |
 | `WebhookTrigger` | `tables/models/webhook_models.py` |
 
 Everything else that participates in soft delete (nodes, edges, condition groups, surface attachments, RAG documents, a voice channel's `TwilioChannel`, etc.) uses `SoftDeleteFields` only, and is soft-deleted purely as a side effect of a root's cascade.
@@ -178,5 +178,5 @@ This rejects any row where `active` and `soft_deleted_at` disagree (e.g. a stray
 - `src/django_app/django_app/settings/base.py` — `RECYCLE_BIN_RETENTION_DAYS`.
 - `src/django_app/tables/models/graph_models.py` — `Graph`, `GraphVersion` roots + the majority of `SoftDeleteFields` node/edge models.
 - `src/django_app/tables/models/knowledge_models/collection_models.py` — `SourceCollection` root.
-- `src/django_app/tables/models/python_models.py` — `PythonCodeTool` root.
+- `src/django_app/tools/models/python_code_tool_models.py` — `PythonCodeTool` root.
 - `src/django_app/tests/services_tests/test_soft_delete_cascade.py` — cascade behavior test suite (per-root full cascade, purge path, batches, PROTECT/RESTRICT/DO_NOTHING guards, forward-FK exclusions).

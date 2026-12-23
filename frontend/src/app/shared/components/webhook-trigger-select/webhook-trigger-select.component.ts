@@ -32,13 +32,14 @@ import {
     WebhookTriggerModel,
     webhookTriggerName,
 } from '@shared/models';
+import { linkOverlayToModalDialog } from '@shared/utils';
 import { catchError, EMPTY, filter, startWith, switchMap } from 'rxjs';
 
 import { PermissionsService } from '../../../services/auth/permissions.service';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
+import { dialogShellConfig } from '../dialog-shell/dialog-shell.config';
 import { WarningNoteComponent } from '../warning-note/warning-note.component';
 import {
-    WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
     WebhookTriggerDialogComponent,
     WebhookTriggerDialogData,
 } from '../webhook-trigger-dialog/webhook-trigger-dialog.component';
@@ -141,6 +142,7 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
     protected readonly isTriggerOffline = isWebhookTriggerOffline;
     protected readonly triggerName = webhookTriggerName;
     protected readonly buttonId = inject(_IdGenerator).getId('app-webhook-trigger-select-');
+    protected readonly dropdownId = inject(_IdGenerator).getId('webhook-trigger-select-dropdown-');
     protected readonly buttonLabelledBy = computed(() => {
         const labelId = this.ariaLabelledby();
         return labelId ? `${labelId} ${this.buttonId}` : null;
@@ -231,6 +233,7 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
                 backdropClass: 'transparent-backdrop',
                 width: this.triggerBtn.nativeElement.offsetWidth,
             });
+            linkOverlayToModalDialog(this.overlayRef, this.triggerBtn.nativeElement);
 
             this.overlayRef
                 .backdropClick()
@@ -275,11 +278,10 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
         if (!this.isInteractive()) return;
         this.close();
         this.dialog
-            .open<WebhookTriggerModel | null, WebhookTriggerDialogData>(WebhookTriggerDialogComponent, {
-                disableClose: true,
-                ariaLabelledBy: WEBHOOK_TRIGGER_DIALOG_TITLE_ID,
-                data: { trigger: null },
-            })
+            .open<WebhookTriggerModel | null, WebhookTriggerDialogData>(
+                WebhookTriggerDialogComponent,
+                dialogShellConfig({ data: { trigger: null } })
+            )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((created) => {
                 if (!created || created.id == null) return;

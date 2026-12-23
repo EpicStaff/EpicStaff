@@ -269,6 +269,14 @@ class BuiltInModelImmutableError(CustomAPIExeption):
     default_code = "built_in_model_immutable"
 
 
+class BuiltInLabelImmutableError(CustomAPIExeption):
+    """Raised when a write targets a built-in Tool label (org IS NULL)."""
+
+    status_code = 403
+    default_detail = "Built-in labels cannot be changed or deleted."
+    default_code = "built_in_label_immutable"
+
+
 class OrgContextRequiredError(CustomAPIExeption):
     """Raised by OrgContextService when an endpoint requires an
     X-Organization-Id header (or URL kwarg) and neither is present
@@ -350,6 +358,15 @@ class TourLimitExceededError(CustomAPIExeption):
     status_code = 400
     default_detail = "Maximum number of completed tours reached."
     default_code = "tour_limit_exceeded"
+
+
+class PreferenceSectionNotFoundError(CustomAPIExeption):
+    """Raised by UserPreferencesService.patch_section for a name no
+    preference section is registered under."""
+
+    status_code = 404
+    default_detail = "Preference section not found."
+    default_code = "preference_section_not_found"
 
 
 class FirstSetupDisabledError(CustomAPIExeption):

@@ -7,9 +7,7 @@ from tables.import_export.services.partial_export_service import (
     LIST_KEY_TO_ENTITY_TYPE,
 )
 from tables.models import PythonCode
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeTool, PythonCodeToolConfig
-from tables.models.session_models import Session
+from tables.models.session_models import Session, SessionTrigger
 from tables.serializers.naive_rag_serializers import DocumentConfigEstimateOverrideSerializer
 from tables.serializers.utils.bulk_ids import BULK_DELETE_MAX_IDS, BulkIdListField
 from tables.serializers.utils.list_fields import BoundedListField
@@ -17,6 +15,7 @@ from tables.services.code_run_targets import CODE_RUN_TARGETS
 from tables.services.delete_services.usage import SkipReason
 from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
 from tables.validators.trigger_payload_validator import validate_trigger_payload
+from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
 from utils.dry_run import DryRunQuerySerializer
 
 
@@ -125,25 +124,12 @@ class GetUpdatesSerializer(serializers.Serializer):
     session_id = serializers.IntegerField(required=True)
 
 
-class NotifyEmailSerializer(serializers.Serializer):
-    to = serializers.EmailField(required=True)
-    subject = serializers.CharField(
-        required=False, default="EpicStaff notification", max_length=200
-    )
-    message = serializers.CharField(required=True, max_length=1000)
-
-
-class InitRealtimeSerializer(serializers.Serializer):
-    agent_definition_id = serializers.IntegerField(required=True)
-    config = serializers.DictField(required=False, default=dict)
-
-
 class BaseToolSerializer(serializers.Serializer):
     unique_name = serializers.CharField(required=True)  # type + id
     data = serializers.DictField(required=True)
 
     def to_representation(self, instance):  # instance is a Tool instance
-        from tables.serializers.model_serializers import (
+        from tools.serializers import (
             McpToolSerializer,
             PythonCodeToolConfigSerializer,
             PythonCodeToolSerializer,
@@ -275,6 +261,15 @@ class UsageBucketSerializer(serializers.Serializer):
 class UsageReportSerializer(serializers.Serializer):
     blocked = serializers.BooleanField()
     by_resource_type = UsageBucketSerializer(many=True, source="buckets")
+    waiting_sessions = serializers.IntegerField(
+        required=False, help_text="Flows only: sessions of the flow waiting for approval."
+    )
+
+    def to_representation(self, instance):
+        representation = super().to_representation(instance)
+        if representation.get("waiting_sessions") is None:
+            representation.pop("waiting_sessions", None)
+        return representation
 
 
 class SkippedEntrySerializer(serializers.Serializer):
@@ -301,51 +296,15 @@ class BulkDeleteResultSerializer(serializers.Serializer):
 
 
 class GraphNodesPartialExportSerializer(serializers.Serializer):
-    python_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    audio_transcription_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    file_extractor_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    key_value_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    subgraph_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    webhook_trigger_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    telegram_trigger_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    decision_table_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    classification_decision_table_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    graph_note_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    schedule_trigger_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    knowledge_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    agent_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    task_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    edge_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
+    """Ids of the nodes and edges to export, one list per node list key."""
+
+    def get_fields(self):
+        return {
+            list_key: serializers.ListField(
+                child=serializers.IntegerField(min_value=1), required=False, default=list
+            )
+            for list_key in (*LIST_KEY_TO_ENTITY_TYPE, "edge_list")
+        }
 
     def validate(self, attrs):
         if not any(attrs.get(key) for key in LIST_KEY_TO_ENTITY_TYPE):
@@ -355,11 +314,20 @@ class GraphNodesPartialExportSerializer(serializers.Serializer):
 
 class SessionExportAllSerializer(serializers.Serializer):
     graph_id = serializers.IntegerField(required=False, min_value=1)
-    graph_name = serializers.CharField(required=False)
+    graph_name = serializers.ListField(child=serializers.CharField(), required=False, min_length=1)
     status = serializers.ListField(
         child=serializers.ChoiceField(choices=Session.SessionStatus.choices),
         required=False,
+        min_length=1,
     )
+    trigger_type = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=SessionTrigger.TriggerType.choices,
+        ),
+        required=False,
+        min_length=1,
+    )
+    is_test_run = serializers.BooleanField(required=False)
     node_name = serializers.CharField(required=False)
     is_error_cause = serializers.BooleanField(required=False)
     id_search = serializers.CharField(
@@ -372,8 +340,10 @@ class SessionExportAllSerializer(serializers.Serializer):
     )
     created_at_after = serializers.DateTimeField(required=False)
     created_at_before = serializers.DateTimeField(required=False)
-    finished_at_after = serializers.DateTimeField(required=False)
-    finished_at_before = serializers.DateTimeField(required=False)
+    duration_lt = serializers.IntegerField(min_value=0, required=False)
+    duration_gt = serializers.IntegerField(min_value=0, required=False)
+    duration_lte = serializers.IntegerField(min_value=0, required=False)
+    duration_gte = serializers.IntegerField(min_value=0, required=False)
 
 
 class ImportRequestSerializer(serializers.Serializer):

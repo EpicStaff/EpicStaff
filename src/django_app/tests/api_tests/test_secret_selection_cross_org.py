@@ -8,19 +8,14 @@ org-scoped field class, DRF would happily attach any org's secret.
 import pytest
 from rest_framework.test import APIClient
 
-from tables.models import McpTool, Secret
+from tables.models import Secret
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
-from tables.models.llm_models import (
-    RealtimeConfig,
-    RealtimeModel,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
-)
 from tables.models.graph_models import Graph, TelegramTriggerNode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tables.services.secrets import secret_service
 from tests.error_envelope import details_by_attr
+from tools.models import McpTool
 
 
 @pytest.fixture
@@ -69,18 +64,6 @@ def _mcp_tool(org):
     return "/api/mcp-tools/", payload, "auth_secret_id"
 
 
-def _realtime_config(org):
-    model = RealtimeModel.objects.create(name="gpt-4o-realtime-xorg", org=org)
-    payload = {"custom_name": "xorg", "realtime_model": model.id}
-    return "/api/realtime-model-configs/", payload, "api_key_secret_id"
-
-
-def _realtime_transcription_config(org):
-    model = RealtimeTranscriptionModel.objects.create(name="whisper-xorg", org=org)
-    payload = {"custom_name": "xorg", "realtime_transcription_model": model.id}
-    return "/api/realtime-transcription-model-configs/", payload, "api_key_secret_id"
-
-
 def _telegram_trigger_node(org):
     graph = Graph.objects.create(name="tg-xorg-graph", org=org)
     payload = {"node_name": "xorg", "graph": graph.id, "fields": []}
@@ -94,12 +77,6 @@ def _telegram_trigger_node(org):
         pytest.param(_llm_config, LLMConfig, id="llm-config"),
         pytest.param(_embedding_config, EmbeddingConfig, id="embedding-config"),
         pytest.param(_mcp_tool, McpTool, id="mcp-tool"),
-        pytest.param(_realtime_config, RealtimeConfig, id="realtime-config"),
-        pytest.param(
-            _realtime_transcription_config,
-            RealtimeTranscriptionConfig,
-            id="realtime-transcription-config",
-        ),
         pytest.param(_telegram_trigger_node, TelegramTriggerNode, id="telegram-trigger-node"),
     ],
 )

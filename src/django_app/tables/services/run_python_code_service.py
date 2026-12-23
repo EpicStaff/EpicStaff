@@ -21,7 +21,7 @@ from storage_credentials.resource_names import org_storage_prefix
 from storage_credentials.services.session_credential_service import session_credential_service
 from tables.clients import SandboxExecutionClient
 from tables.exceptions import CodeRunTargetNotFoundError
-from tables.models import PythonCode, PythonCodeResult, PythonCodeTool
+from tables.models import PythonCode, PythonCodeResult
 from tables.services.code_run_targets import CODE_RUN_TARGETS, storage_path_for_test_run
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted
 from tables.services.secrets import (
@@ -33,6 +33,7 @@ from tables.services.secrets.declaration_validator import (
     binned_secret_names,
     describe_unreadable_secrets,
 )
+from tools.models import PythonCodeTool
 from utils.singleton_meta import SingletonMeta
 
 MAX_STORED_RESULTS = 200
@@ -95,28 +96,24 @@ class RunPythonCodeService(metaclass=SingletonMeta):
 
         execution_id = self.gen_execution_id()
 
-        # A bare "Test run" has no graph/session context to resolve
-        # storage_allowed_paths from (unlike converter_service's node/tool
-        # conversions). use_storage is derived from whether this PythonCode
-        # is used by at least one storage-enabled PythonCodeTool belonging
-        # to *this* organization -- an org-scoped filter, since a different
-        # tenant's tool marked use_storage=True must never be able to flip
-        # storage on for this org's Test run.
-        #
-        # CredentialScopeValidator fails closed on an empty/missing
-        # storage_allowed_paths (no more "whole org prefix" default), so an
-        # explicit, narrow path scoped to this one execution is passed here
-        # rather than relying on any default.
-        use_storage = PythonCodeTool.objects.filter(
-            python_code=python_code, use_storage=True, org_id=organization_id
-        ).exists()
-        storage_org_prefix = org_storage_prefix(organization_id) if use_storage else None
-        storage_allowed_paths = [f"test-runs/{execution_id}/"] if use_storage else None
         # Built-in tool code runs in the sandbox's own venv, the way the real run sends it.
         built_in_tool = PythonCodeTool.objects.filter(
             python_code=python_code, built_in=True
         ).first()
         system_venv = built_in_tool.system_venv if built_in_tool is not None else None
+
+        # A bare Test run has no surface or flow to grant files, so the code of any
+        # python tool visible to this org gets storage on its own scratch folder only.
+        # Org-scoped: another tenant's tool on this code must not turn storage on here.
+        # CredentialScopeValidator fails closed on empty paths, so the folder is explicit.
+        use_storage = (
+            built_in_tool is not None
+            or PythonCodeTool.objects.filter(
+                python_code=python_code, org_id=organization_id
+            ).exists()
+        )
+        storage_org_prefix = org_storage_prefix(organization_id) if use_storage else None
+        storage_allowed_paths = [f"test-runs/{execution_id}/"] if use_storage else None
 
         python_code_result = self._create_pending_result(
             execution_id=execution_id,
@@ -125,17 +122,21 @@ class RunPythonCodeService(metaclass=SingletonMeta):
             python_code=python_code,
         )
 
-        storage_credentials, ok = self._mint_storage_credentials(
-            execution_id=execution_id,
-            use_storage=use_storage,
-            python_code_result=python_code_result,
-            storage_allowed_paths=storage_allowed_paths,
-            org_id=organization_id,
-            own_paths=storage_allowed_paths or [],
-            shared_actions=frozenset(),
-        )
-        if not ok:
-            return execution_id
+        try:
+            storage_credentials = self._issue_storage_credentials_if_needed(
+                use_storage=use_storage,
+                python_code_result=python_code_result,
+                storage_allowed_paths=storage_allowed_paths,
+                org_id=organization_id,
+                own_paths=storage_allowed_paths or [],
+                shared_actions=frozenset(),
+            )
+        except StorageCredentialError as error:
+            # Whether the tool touches files is unknown here, so it runs without storage:
+            # only code that does use files fails, in its own storage call.
+            logger.warning(self._CREDENTIAL_ISSUE_LOG, execution_id, error)
+            use_storage = False
+            storage_org_prefix = storage_allowed_paths = storage_credentials = None
 
         try:
             code_task_data = CodeTaskData(
@@ -152,7 +153,8 @@ class RunPythonCodeService(metaclass=SingletonMeta):
                 use_storage=use_storage,
                 storage_org_prefix=storage_org_prefix,
                 storage_allowed_paths=storage_allowed_paths,
-                org_id=organization_id if use_storage else None,
+                # Always set: the sandbox counts the run against this organization.
+                org_id=organization_id,
                 secrets=secrets,
                 storage_credentials=storage_credentials,
                 execution_timeout=python_code.execution_timeout,

@@ -67,8 +67,9 @@ def test_collection_is_created_uploaded_and_indexed(
     # journeys change; the quickstart embedder is chosen explicitly. Options open in an overlay.
     embedder_select = dialog.get_by_test_id("create-collection-embedder-select")
     embedder_select.get_by_role("button", name="Embedder").click()
-    page.get_by_test_id("llm-model-selector-option").filter(has_text=f"({embedder_name})").click()
-    expect(embedder_select).to_contain_text(f"({embedder_name})")
+    page.get_by_test_id("llm-model-selector-search-input").fill(embedder_name)
+    page.get_by_test_id("llm-model-selector-option").filter(has_text=embedder_name).click()
+    expect(embedder_select).to_contain_text(embedder_name)
     next_button.click()
 
     # "Select all files" selects only the rows already loaded.
@@ -91,7 +92,7 @@ def test_collection_is_created_uploaded_and_indexed(
     [rag] = collection["rag_configurations"]
     assert (rag["rag_type"], rag["status"]) == ("naive", "completed")
     assert user_client.get(f"/api/naive-rag/{rag['rag_id']}/").json()["embedder"] == quickstart.embedding_config_id
-    dialog.get_by_test_id("create-collection-close-button").click()
+    dialog.get_by_test_id("dialog-shell-close-button").click()
     expect(page.get_by_text("Completed", exact=True)).to_be_visible(timeout=PAGE_REFRESH_TIMEOUT_MILLISECONDS)
     configs = user_client.get(f"/api/naive-rag/{rag['rag_id']}/document-configs/").json()["configs"]
     chunks = [
@@ -118,7 +119,7 @@ def test_collection_is_deleted(editor_page: Page, user_client: ApiClient) -> Non
     page.get_by_text(collection_name, exact=True).first.click()
     page.get_by_test_id("collection-basics-menu-button").click()
     page.get_by_test_id("collection-basics-menu-delete").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
 
     expect(page.get_by_text(collection_name, exact=True)).to_have_count(0)
     user_client.get(f"/api/source-collections/{collection_id}/", expect=404)

@@ -36,9 +36,10 @@
     </div>
 </div>
 
-<!-- Table -->
+<!-- Table. cdkScrollable: tooltips opened from a row follow it when it scrolls inside a dialog. -->
 <div
     class="perm-table"
+    cdkScrollable
     [style.--perm-row-grid]="gridTemplate()"
 >
     <div class="perm-table-content">
@@ -231,7 +232,7 @@
                                 >
                                     @if (rec) {
                                         <app-svg-icon
-                                            icon="warning"
+                                            icon="alert-circle"
                                             size="12px"
                                             class="icon"
                                         />

@@ -21,10 +21,10 @@ import {
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
 import { AppSvgIconComponent } from '@shared/components';
-import { GraphSessionStatus } from '@shared/models';
+import { GraphSessionStatus, NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
 import { runtimeNodeNameToLabel } from '@shared/utils';
-import { Subject } from 'rxjs';
-import { exhaustMap, map, takeUntil } from 'rxjs/operators';
+import { EMPTY, forkJoin, interval, Subject, Subscription } from 'rxjs';
+import { catchError, exhaustMap, map, takeUntil } from 'rxjs/operators';
 
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
 import {
@@ -46,10 +46,10 @@ import { SessionWarningItem } from '../../models/warning-messages.model';
 import { RunSessionSSEService } from '../../services/graph-session-sse.service';
 import { RunGraphPageService } from '../../services/run-graph-page.service';
 import { WarningMessagesComponent } from '../warning-messages/warning-messages.component';
+import { ApprovalMessageComponent } from './components/approval-message/approval-message.component';
 import { ClassificationDtMessageComponent } from './components/classification-dt-message/classification-dt-message.component';
 import { ErrorMessageComponent } from './components/error-message/error-message.component';
 import { ExtractedChunksMessageComponent } from './components/extracted-chunks/extracted-chunks-message.component';
-import { FindingsMessageComponent } from './components/findings-message/findings-message.component';
 import { FinishMessageComponent } from './components/finish-message/finish-message.component';
 import { KeyValueMessageComponent } from './components/key-value-message/key-value-message.component';
 import { LlmMessageComponent } from './components/llm-message/llm-message.component';
@@ -96,8 +96,9 @@ const RENDERABLE_MESSAGE_TYPES: ReadonlySet<string> = new Set([
     MessageType.CONDITION_GROUP,
     MessageType.CONDITION_GROUP_MANIPULATION,
     MessageType.CLASSIFICATION_PROMPT,
-    MessageType.FINDINGS,
     MessageType.KEY_VALUE,
+    MessageType.APPROVAL_REQUESTED,
+    MessageType.APPROVAL_DECIDED,
 ]);
 
 const CDT_STEP_MESSAGE_TYPES: ReadonlySet<string> = new Set([
@@ -152,6 +153,9 @@ const TERMINAL_STATUSES = new Set<GraphSessionStatus>([
     GraphSessionStatus.EXPIRED,
 ]);
 
+// The server closes the live stream while a session waits for approval, so the view asks for its status instead.
+const WAITING_POLL_INTERVAL_MS = 5000;
+
 @Component({
     selector: 'app-graph-messages',
     imports: [
@@ -164,7 +168,6 @@ const TERMINAL_STATUSES = new Set<GraphSessionStatus>([
         ErrorMessageComponent,
         RunTransitionComponent,
         ExtractedChunksMessageComponent,
-        FindingsMessageComponent,
         KeyValueMessageComponent,
         ClassificationDtMessageComponent,
         WarningMessagesComponent,
@@ -172,6 +175,7 @@ const TERMINAL_STATUSES = new Set<GraphSessionStatus>([
         SubgraphDispatchMessageComponent,
         SubgraphFinishMessageComponent,
         NodeStreamMessageComponent,
+        ApprovalMessageComponent,
         AppSvgIconComponent,
         MatTooltip,
     ],
@@ -188,6 +192,10 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
     @Input() compact: boolean = false;
     @Output() sessionStatusChanged = new EventEmitter<GraphSessionStatus>();
     @Output() messagesChanged = new EventEmitter<GraphMessage[]>();
+
+    /** The waiting banner takes the Human approval node's icon and colour in the flow editor. */
+    protected readonly approvalNodeIcon = NODE_ICONS[NodeType.HUMAN_APPROVAL];
+    protected readonly approvalNodeColor = NODE_COLORS[NodeType.HUMAN_APPROVAL];
 
     // Data arrays and objects
     public session: GraphSession | null = null;
@@ -243,6 +251,9 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
     private graphNameById = new Map<number, string>();
 
     private destroy$ = new Subject<void>();
+    private waitingPoll: Subscription | null = null;
+    /** Top-level messages the server held at the last read; a waiting session that grows past it paused again. */
+    private serverMessageCount = 0;
 
     @ViewChild('messagesContainer')
     private messagesContainer!: ElementRef<HTMLElement>;
@@ -293,6 +304,11 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
         effect(() => {
             const status = this.sseService.status();
             this.sessionStatusChanged.emit(status);
+            if (status === GraphSessionStatus.WAITING_FOR_USER) {
+                this.startWaitingPoll();
+            } else {
+                this.stopWaitingPoll();
+            }
             this.checkIfFinish();
             if (TERMINAL_STATUSES.has(status)) {
                 this.rebuildMessageState(this.messages);
@@ -331,6 +347,19 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
         }
 
         return this.isLoading || this.sseService.isStreaming();
+    }
+
+    get isWaitingForApproval(): boolean {
+        return this.sseService.status() === GraphSessionStatus.WAITING_FOR_USER;
+    }
+
+    /** What the approvers were asked, from the latest approval request of the session; null before it has loaded. */
+    get waitingApprovalMessage(): string | null {
+        for (let index = this.messages.length - 1; index >= 0; index--) {
+            const data = this.messages[index].message_data;
+            if (data?.message_type === MessageType.APPROVAL_REQUESTED) return data.message;
+        }
+        return null;
     }
 
     public ngOnInit(): void {
@@ -452,6 +481,7 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
     }
 
     public ngOnDestroy(): void {
+        this.stopWaitingPoll();
         this.sseService.stopStream();
         if (this.finishTimer !== null) {
             clearTimeout(this.finishTimer);
@@ -468,6 +498,7 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
     public ngOnChanges(changes: SimpleChanges): void {
         if (changes['sessionId'] && !changes['sessionId'].firstChange) {
             this.destroy$.next();
+            this.stopWaitingPoll();
             this.sseService.reset();
             if (this.finishTimer !== null) {
                 clearTimeout(this.finishTimer);
@@ -489,6 +520,7 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
             this.visibleMessageEntries = [];
             this.seenKeys = new Set<string>();
             this.hasReconciledTerminal = false;
+            this.serverMessageCount = 0;
             this.currentOffset = 0;
             this.isLoadingMore = false;
             this.hasMore = true;
@@ -524,7 +556,11 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
             .pipe(takeUntil(this.destroy$))
             .subscribe({
                 next: (session) => {
-                    if (!TERMINAL_STATUSES.has(session.status)) {
+                    if (session.status === GraphSessionStatus.WAITING_FOR_USER) {
+                        // No live stream while waiting: the server would close it at once.
+                        this.sseService.setStatus(session.status);
+                        this.startWaitingPoll();
+                    } else if (!TERMINAL_STATUSES.has(session.status)) {
                         this.sseEnabled = true;
                         this.sseService.startStream(this.sessionId!);
                     } else {
@@ -634,6 +670,62 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
                 },
                 error: (err) => console.error(err),
             });
+    }
+
+    /** Reads the session's status every few seconds until it stops waiting for approval. */
+    private startWaitingPoll(): void {
+        if (this.waitingPoll || !this.sessionId) return;
+        const sessionId = this.sessionId;
+        this.waitingPoll = interval(WAITING_POLL_INTERVAL_MS)
+            .pipe(
+                // A failed read is retried on the next tick.
+                exhaustMap(() =>
+                    forkJoin({
+                        session: this.graphSessionService.getSessionById(+sessionId),
+                        messagesPage: this.graphSessionService.getSessionMessages(+sessionId, 1, 0),
+                    }).pipe(catchError(() => EMPTY))
+                ),
+                takeUntil(this.destroy$)
+            )
+            .subscribe(({ session, messagesPage }) => {
+                if (this.sessionId !== sessionId) return;
+                if (session.status !== GraphSessionStatus.WAITING_FOR_USER) {
+                    this.stopWaitingPoll();
+                    this.onWaitingEnded(session.status);
+                    return;
+                }
+                // A decision resumed the run and it paused again between two ticks: read the new request.
+                if (messagesPage.count > this.serverMessageCount) {
+                    this.serverMessageCount = messagesPage.count;
+                    this.reconcileMessagesFromServer();
+                }
+            });
+    }
+
+    private stopWaitingPoll(): void {
+        this.waitingPoll?.unsubscribe();
+        this.waitingPoll = null;
+    }
+
+    /**
+     * A decision resumed the session (pending, then run): open a new live stream and read the messages written since
+     * the old one closed. A stop or an error just ends the wait.
+     */
+    private onWaitingEnded(status: GraphSessionStatus): void {
+        if (TERMINAL_STATUSES.has(status)) {
+            this.sseService.setStatus(status);
+            return;
+        }
+        this.sseEnabled = true;
+        this.sseService.startStream(this.sessionId!);
+        this.sseService.setStatus(status);
+        this.reconcileMessagesFromServer();
+        this.cdr.markForCheck();
+    }
+
+    /** The host stopped the session: end the wait now instead of on the next status read. */
+    public markStopped(): void {
+        this.sseService.setStatus(GraphSessionStatus.STOP);
     }
 
     /** The graph node a message came from. Rendered as the heading of a finish card. */
@@ -787,8 +879,9 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
             case MessageType.SUBGRAPH_START:
             case MessageType.SUBGRAPH_FINISH:
             case MessageType.SUBGRAPH_DISPATCH:
-            case MessageType.FINDINGS:
             case MessageType.KEY_VALUE:
+            case MessageType.APPROVAL_REQUESTED:
+            case MessageType.APPROVAL_DECIDED:
                 return true;
             default:
                 return false;
@@ -1010,6 +1103,7 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
             .subscribe({
                 next: (response) => {
                     this.currentOffset += this.PAGE_SIZE;
+                    this.serverMessageCount = response.count;
                     this.mergeMessages(response.results);
                     this.rebuildMessageState(this.messages);
                     this.hasMore = response.next !== null;
@@ -1038,6 +1132,7 @@ export class GraphMessagesComponent implements OnInit, OnDestroy, OnChanges, Aft
             .pipe(takeUntil(this.destroy$))
             .subscribe({
                 next: (response) => {
+                    this.serverMessageCount = response.count;
                     this.mergeMessages(response.results);
                     this.rebuildMessageState(this.messages);
                     this.messagesChanged.emit(this.messages);

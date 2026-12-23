@@ -12,12 +12,16 @@ from tables.models import Graph
 from tables.models.graph_models import AgentNode, AgentNodeTask, TaskNode
 from tables.models.knowledge_models.collection_models import SourceCollection
 from ai_models.models import LLMConfig
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
-from tables.models.realtime_models import ElevenLabsRealtimeConfig, OpenAIRealtimeConfig, RealtimeAgentDefinition
+from realtime.models import (
+    ElevenLabsRealtimeConfig,
+    OpenAIRealtimeConfig,
+    RealtimeAgentDefinition,
+)
 from tests.error_envelope import error_text
+from tools.models import McpTool, PythonCodeTool
 
 pytestmark = pytest.mark.django_db
 

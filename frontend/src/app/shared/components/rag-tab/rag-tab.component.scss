@@ -58,8 +58,8 @@
     background: var(--color-input-background);
     font-size: 0.875rem;
 
-    &--error {
-        color: var(--color-ks-status-failed);
+    &--warning {
+        color: var(--color-warning);
     }
 
     &__spinner {
@@ -109,10 +109,10 @@
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
-        width: 42px;
-        height: 42px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
         border: 1px solid transparent;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         background: var(--accent-color);
         color: var(--color-text-primary);
         cursor: pointer;

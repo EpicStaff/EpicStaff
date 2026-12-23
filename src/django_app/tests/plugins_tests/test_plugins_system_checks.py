@@ -1,6 +1,9 @@
-"""Start-up checks plugins.E001-E014 and W001, which run only while the plugin platform is on."""
+"""Start-up checks plugins.E001-E016, W001 and W002, which run only while the plugin platform is on."""
+
+import ipaddress
 
 import pytest
+from django.core import checks
 from django.core.management import call_command
 from django.core.management.base import SystemCheckError
 from epicstaff_plugin.signing import generate_secret_key
@@ -35,6 +38,9 @@ def valid_platform(settings):
     for setting, value in PLATFORM_MAXIMUMS.items():
         setattr(settings, setting, value)
     settings.PLUGINS_GRACE_PERIOD_DAYS = "30"
+    settings.PLUGINS_MARKET_SYNC_INTERVAL_MINUTES = "60"
+    settings.PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED = False
+    settings.PLUGINS_MARKET_INTERNAL_NETWORKS = "none"
     return settings
 
 
@@ -65,6 +71,8 @@ def test_nothing_is_checked_while_the_platform_is_off(valid_platform):
     valid_platform.FRONTEND_BASE_URL = "not a url"
     valid_platform.PLUGINS_TRUSTED_SIGNING_KEYS = ["broken"]
     valid_platform.PLUGINS_GRACE_PERIOD_DAYS = "abc"
+    valid_platform.PLUGINS_MARKET_SYNC_INTERVAL_MINUTES = "abc"
+    valid_platform.PLUGINS_MARKET_INTERNAL_NETWORKS = "0.0.0.0/0"
     valid_platform.PLUGINS_DEV_MODE = True
     valid_platform.PLUGINS_DEV_API_PORT = "abc"
 
@@ -234,6 +242,126 @@ def test_e011_a_grace_period_of_one_to_3650_days(valid_platform, value, errors):
     valid_platform.PLUGINS_GRACE_PERIOD_DAYS = value
 
     assert _ids() == errors
+
+
+@pytest.mark.parametrize("value", ["4", "0", "-5", "abc", "1441", "7.5", ""])
+def test_e015_a_market_sync_interval_outside_five_to_1440_minutes(valid_platform, value):
+    valid_platform.PLUGINS_MARKET_SYNC_INTERVAL_MINUTES = value
+
+    errors = check_plugin_platform_settings(None)
+
+    assert [error.id for error in errors] == ["plugins.E015"]
+    assert errors[0].msg == "PLUGINS_MARKET_SYNC_INTERVAL_MINUTES must be a whole number from 5 to 1440."
+
+
+@pytest.mark.parametrize("value", ["5", "60", "1440", " 30 "])
+def test_e015_accepts_five_to_1440_minutes(valid_platform, value):
+    valid_platform.PLUGINS_MARKET_SYNC_INTERVAL_MINUTES = value
+
+    assert _ids() == []
+
+
+
+# Django's own container network as these checks see it, whatever host runs them.
+OWN_NETWORKS = (ipaddress.ip_network("172.18.0.0/16"), ipaddress.ip_network("172.18.0.1/32"))
+
+
+@pytest.fixture(autouse=True)
+def own_container_networks(monkeypatch):
+    monkeypatch.setattr("plugins.checks.container_networks", lambda: OWN_NETWORKS)
+
+
+@pytest.fixture
+def internal_networks_on(valid_platform):
+    valid_platform.PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED = True
+    valid_platform.PLUGINS_MARKET_INTERNAL_NETWORKS = "192.168.110.80/32"
+    return valid_platform
+
+
+@pytest.mark.parametrize(
+    ("entry", "problem"),
+    [
+        ("0.0.0.0/0", "covers every address"),
+        ("::/0", "covers every address"),
+        ("127.0.0.0/8", "covers loopback, link-local or unspecified addresses"),
+        ("0.0.0.0/1", "covers loopback, link-local or unspecified addresses"),
+        ("169.254.0.0/16", "covers loopback, link-local or unspecified addresses"),
+        ("169.254.169.254/32", "covers loopback, link-local or unspecified addresses"),
+        ("fe80::/10", "covers loopback, link-local or unspecified addresses"),
+        ("::/1", "covers loopback, link-local or unspecified addresses"),
+        ("192.168.1.0/16", "is not a network in CIDR form with its host bits zero, such as 192.168.0.0/16"),
+        ("market.internal.example", "is not a network in CIDR form with its host bits zero, such as 192.168.0.0/16"),
+        ("", "is not a network in CIDR form with its host bits zero, such as 192.168.0.0/16"),
+    ],
+)
+def test_e016_a_network_covering_loopback_link_local_or_everything_or_not_a_cidr(internal_networks_on, entry, problem):
+    internal_networks_on.PLUGINS_MARKET_INTERNAL_NETWORKS = f"192.168.110.80/32, {entry}"
+
+    errors = check_plugin_platform_settings(None)
+
+    assert [(error.id, error.msg) for error in errors] == [
+        ("plugins.E016", f"PLUGINS_MARKET_INTERNAL_NETWORKS lists {entry!r}, which {problem}.")
+    ]
+
+
+def test_e016_a_list_of_networks_while_the_switch_is_off(valid_platform):
+    valid_platform.PLUGINS_MARKET_INTERNAL_NETWORKS = "192.168.110.80/32"
+
+    errors = check_plugin_platform_settings(None)
+
+    assert [(error.id, error.msg) for error in errors] == [
+        (
+            "plugins.E016",
+            "PLUGINS_MARKET_INTERNAL_NETWORKS is set, but PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED is false: no "
+            "market source can be on the internal network.",
+        )
+    ]
+
+
+@pytest.mark.parametrize("value", ["none", "", "  "])
+def test_e016_the_switch_on_without_a_list_of_networks(internal_networks_on, value):
+    internal_networks_on.PLUGINS_MARKET_INTERNAL_NETWORKS = value
+
+    errors = check_plugin_platform_settings(None)
+
+    assert [(error.id, error.msg) for error in errors] == [
+        (
+            "plugins.E016",
+            "PLUGINS_MARKET_INTERNAL_NETWORKS_ENABLED is true, but PLUGINS_MARKET_INTERNAL_NETWORKS lists no "
+            "network: name the networks your markets are on.",
+        )
+    ]
+
+
+@pytest.mark.parametrize("value", ["192.168.110.80/32", " 10.0.0.0/8 , 100.64.0.0/10, fd00::/8 ", "8.8.8.0/24"])
+def test_e016_accepts_networks_that_leave_out_loopback_and_link_local(internal_networks_on, value):
+    internal_networks_on.PLUGINS_MARKET_INTERNAL_NETWORKS = value
+
+    assert _ids() == []
+
+
+@pytest.mark.parametrize("value", ["none", ""])
+def test_e016_the_switch_off_without_a_list_is_valid(valid_platform, value):
+    valid_platform.PLUGINS_MARKET_INTERNAL_NETWORKS = value
+
+    assert _ids() == []
+
+
+@pytest.mark.parametrize("entry", ["172.16.0.0/12", "172.18.5.0/24", "172.18.0.1/32"])
+def test_w002_a_network_overlapping_the_container_s_own_network_warns(internal_networks_on, entry):
+    internal_networks_on.PLUGINS_MARKET_INTERNAL_NETWORKS = f"192.168.110.80/32, {entry}"
+
+    [message] = check_plugin_platform_settings(None)
+
+    assert (message.id, message.level) == ("plugins.W002", checks.WARNING)
+    assert message.msg.startswith(f"PLUGINS_MARKET_INTERNAL_NETWORKS lists {entry!r}, which overlaps this container's own network (")
+
+
+def test_w002_is_quiet_on_a_host_whose_networks_are_unknown(internal_networks_on, monkeypatch):
+    monkeypatch.setattr("plugins.checks.container_networks", lambda: ())
+    internal_networks_on.PLUGINS_MARKET_INTERNAL_NETWORKS = "172.16.0.0/12"
+
+    assert _ids() == []
 
 
 # ---- plugin development mode: E012, E013 and W001 ----

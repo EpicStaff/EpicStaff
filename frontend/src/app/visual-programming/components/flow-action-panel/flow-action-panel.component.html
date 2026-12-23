@@ -12,7 +12,10 @@
                 [attr.aria-disabled]="isActionDisabled(action.action) || null"
                 (click)="handleAction(action.action)"
             >
-                <app-svg-icon [icon]="action.icon"></app-svg-icon>
+                <app-svg-icon
+                    [icon]="action.icon"
+                    size="20px"
+                ></app-svg-icon>
             </button>
         }
     </div>

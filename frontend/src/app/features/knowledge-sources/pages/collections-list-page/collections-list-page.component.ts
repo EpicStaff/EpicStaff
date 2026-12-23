@@ -2,7 +2,7 @@ import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
-import { FetchErrorStateComponent, SpinnerComponent } from '@shared/components';
+import { FetchErrorStateComponent, largeDialogShellConfig, SpinnerComponent } from '@shared/components';
 import { STORAGE_SIDEBAR_WIDTH_KEY } from '@shared/constants';
 import { ResizableSidebarDirective } from '@shared/directives';
 import { SidebarWidthService } from '@shared/services';
@@ -10,6 +10,7 @@ import { takeQueryParams } from '@shared/utils';
 import { finalize } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
+import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { NewCollectionDropZoneComponent } from '../../components/new-collection-drop-zone/new-collection-drop-zone.component';
 import { NaiveRagConfigurationDialog } from '../../components/rag-configuration-dialog/naive-rag-configuration-dialog/naive-rag-configuration-dialog.component';
 import { ChunkDeepLinkService } from '../../services/chunk-deep-link.service';
@@ -51,6 +52,7 @@ export class CollectionsListPageComponent implements OnInit, OnDestroy {
 
     protected readonly sidebarStorageKey = STORAGE_SIDEBAR_WIDTH_KEY;
     protected readonly sidebarWidth = inject(SidebarWidthService).getWidth(STORAGE_SIDEBAR_WIDTH_KEY);
+    protected readonly CREATE_KNOWLEDGE_TOUR_ANCHORS = CREATE_KNOWLEDGE_TOUR_ANCHORS;
 
     ngOnInit(): void {
         this.deepLinkService.initFromUrl();
@@ -165,11 +167,11 @@ export class CollectionsListPageComponent implements OnInit, OnDestroy {
     }
 
     private openDeepLinkDialog(collectionId: number, ragId: number): void {
-        this.dialog.open(NaiveRagConfigurationDialog, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { ragId, ragType: 'naive', collectionId },
-            disableClose: true,
-        });
+        this.dialog.open(
+            NaiveRagConfigurationDialog,
+            largeDialogShellConfig({
+                data: { ragId, ragType: 'naive', collectionId },
+            })
+        );
     }
 }

@@ -10,6 +10,7 @@ __all__ = [
     "ContentStorageUnavailableError",
     "DocumentContentMissingError",
     "DocumentNotFoundError",
+    "EmbedderRateLimitError",
     "EmbeddingConfigNotFoundError",
     "EmbeddingError",
     "EntityNotFoundError",
@@ -89,6 +90,13 @@ class InvalidChunkingConfigError(KnowledgeError):
 class EmbeddingError(KnowledgeError):
     code = KnowledgeErrorCode.EMBEDDING_FAILED
     message_template = "{embedder} failed to embed text with {provider} model '{model}'."
+
+
+class EmbedderRateLimitError(KnowledgeError):
+    """The provider rate limited the embedding call past every retry, or asked for a longer wait."""
+
+    code = KnowledgeErrorCode.EMBEDDER_RATE_LIMIT
+    message_template = "{provider} model '{model}' was rate limited by the provider."
 
 
 class SecretDecryptError(KnowledgeError):

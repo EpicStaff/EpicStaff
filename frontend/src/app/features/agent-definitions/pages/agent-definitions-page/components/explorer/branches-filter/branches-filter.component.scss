@@ -16,17 +16,12 @@
     box-sizing: border-box;
 }
 
-.filter__body {
-    display: flex;
-    flex-direction: column;
-    padding: 20px;
-}
-
 .filter__list {
     display: flex;
     flex-direction: column;
     gap: 8px;
     max-height: 280px;
+    padding: 20px;
     overflow-y: auto;
 }
 
@@ -34,12 +29,12 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    height: 40px;
+    height: var(--control-height-md);
     flex-shrink: 0;
     padding: 0 10px;
     background-color: var(--graphite-750);
     border: 1px solid var(--fog-alpha-16);
-    border-radius: 6px;
+    border-radius: var(--radius-lg);
     color: var(--color-text-primary);
     font-size: 0.85rem;
     cursor: pointer;
@@ -60,6 +55,28 @@
 
         &:is(:hover, :focus-visible) {
             border-color: var(--fog-alpha-16);
+        }
+    }
+}
+
+// Same handle as the audit condition filter (audit-condition-filter.component.scss): 12px icon, secondary colour.
+.filter__grip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 12px;
+    color: var(--color-text-secondary);
+
+    &:is(app-svg-icon) {
+        cursor: grab;
+
+        &:hover {
+            color: var(--color-text-primary);
+        }
+
+        &:active {
+            cursor: grabbing;
         }
     }
 }
@@ -98,45 +115,15 @@
     color: var(--color-text-secondary);
 }
 
-.filter__empty {
-    padding: 10px;
-    color: var(--color-text-secondary);
-    font-size: 0.85rem;
+.cdk-drag-preview {
+    box-shadow: 0 6px 16px var(--black-alpha-32);
 }
 
-.filter__footer {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 12px 20px;
-    border-top: 1px solid var(--graphite-750);
-    min-width: 0;
-    overflow: hidden;
-
-    &--hide-clear .filter__btn--clear {
-        display: none;
-    }
-
-    &--collapse-save .filter__btn--save .word--secondary {
-        display: none;
-    }
+.cdk-drag-placeholder {
+    opacity: 0.4;
 }
 
-.filter__footer-spacer {
-    flex: 1 1 auto;
-    min-width: 0;
-}
-.filter__btn {
-    display: block;
-    flex: 0 0 auto;
-    min-width: 0;
-    &--clear ::ng-deep .btn:disabled {
-        opacity: 1;
-        color: var(--purple-alpha-40);
-        border-color: var(--purple-alpha-40);
-    }
-}
-
-.word {
-    white-space: nowrap;
+.cdk-drag-animating,
+.filter__list.cdk-drop-list-dragging .filter__item:not(.cdk-drag-placeholder) {
+    transition: transform 0.2s cubic-bezier(0, 0, 0.2, 1);
 }

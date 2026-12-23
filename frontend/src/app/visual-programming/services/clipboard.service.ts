@@ -10,7 +10,12 @@ import { isNumberedNodeType } from '../core/helpers/node-number.util';
 import { capNodeStorageGrants } from '../core/helpers/storage-grants.util';
 import { CdtSection } from '../core/models/cdt-section.model';
 import { ConnectionModel } from '../core/models/connection.model';
-import { ClassificationDecisionTableNodeModel, DecisionTableNodeModel, NodeModel } from '../core/models/node.model';
+import {
+    ClassificationDecisionTableNodeModel,
+    DecisionTableNodeModel,
+    NodeModel,
+    ScheduleTriggerNodeModel,
+} from '../core/models/node.model';
 import { CustomPortId, ViewPort } from '../core/models/port.model';
 import { FlowService } from './flow.service';
 
@@ -144,6 +149,9 @@ export class ClipboardService {
             // copied node's sections within the same graph.
             this.regenerateCdtSectionIds(oldNode.type, newData);
             resetAgentTaskIds(oldNode.type, newData);
+            // The copy is a new schedule: it must not fire until the user turns it on, and the source's runs,
+            // next run and missed run are not its own.
+            this.resetScheduleRuntimeState(oldNode.type, newData);
 
             const newPorts: ViewPort[] = generatePortsForNode(newNodeId, oldNode.type, newData);
 
@@ -246,6 +254,16 @@ export class ClipboardService {
                 group.next_node = null;
             }
         }
+    }
+
+    private resetScheduleRuntimeState(type: NodeType, data: NodeModel['data'] | null): void {
+        if (type !== NodeType.SCHEDULE_TRIGGER || !data) return;
+
+        const scheduleData = data as ScheduleTriggerNodeModel['data'];
+        scheduleData.isActive = false;
+        scheduleData.currentRuns = 0;
+        scheduleData.nextRunDateTime = null;
+        scheduleData.missedRunAt = null;
     }
 
     private regenerateCdtSectionIds(type: NodeType, data: NodeModel['data'] | null): void {

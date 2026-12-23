@@ -15,6 +15,7 @@ import {
     Signal,
     signal,
     TemplateRef,
+    untracked,
     viewChild,
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -22,9 +23,14 @@ import { AppSvgIconComponent, AuthorshipDetailsDialogService } from '@shared/com
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
 
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../../features/create-flow-tour/create-flow-tour-anchors';
 import { ToastService } from '../../../../services/notifications';
 import { NODE_DIFF_BADGES } from '../../../core/constants/node-diff-badges';
-import { COMPACT_HEADER_NODE_TYPES, PANEL_COMPONENT_MAP } from '../../../core/enums/node-panel.map';
+import {
+    COMPACT_HEADER_NODE_TYPES,
+    NO_EXPAND_BUTTON_NODE_TYPES,
+    PANEL_COMPONENT_MAP,
+} from '../../../core/enums/node-panel.map';
 import { hasNodeDetails } from '../../../core/helpers/node-details.util';
 import { showsNodeNumber } from '../../../core/helpers/node-number.util';
 import { NodeModel } from '../../../core/models/node.model';
@@ -36,25 +42,10 @@ import { KeymapService } from '../../../services/keymap.service';
 import { NodeAuthorshipStore } from '../../../services/node-authorship.store';
 import { NodeSaveErrorsStore } from '../../../services/node-save-errors.store';
 import { SidePanelService } from '../../../services/side-panel.service';
-import { SaveFieldError } from '../../../utils/save/bulk-save-errors';
+import { describeSaveError } from '../../../utils/save/bulk-save-errors';
 import { NodeSaveErrorsComponent } from '../shared/node-save-errors/node-save-errors.component';
 
 const INVALID_FIELDS_NOT_SAVED_MESSAGE = "Changes weren't saved — this node has invalid fields.";
-
-/** `input_map` → `Input map`. */
-function humanizeKey(key: string): string {
-    const words = key.replace(/_/g, ' ');
-    return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** A save error with where it is: `Input map: …`, `Prompt configs 2 › Input map: …`, or the message alone for the node as a whole. */
-function describeSaveError(error: SaveFieldError): string[] {
-    const place = [
-        ...(error.child ? [`${humanizeKey(error.child.list)} ${error.child.position + 1}`] : []),
-        ...(error.field !== null ? [humanizeKey(error.field)] : []),
-    ].join(' › ');
-    return error.messages.map((message) => (place ? `${place}: ${message}` : message));
-}
 
 /** What the shell reads from the open panel (the component the outlet rendered). */
 interface PanelInstanceView {
@@ -88,8 +79,10 @@ interface PanelInstanceView {
                 class="node-panel"
                 data-test="node-panel"
                 [attr.aria-label]="nodeNameToDisplay() || 'Node panel'"
+                [attr.data-tour]="createFlowTourAnchors.nodeSettingsPanel"
                 [class.shake-attention]="isShaking()"
                 [class.expanded]="isExpanded()"
+                [class.tour-read-only]="readOnly()"
                 (keydown.escape)="onPanelEscape($event)"
             >
                 <header
@@ -169,6 +162,7 @@ interface PanelInstanceView {
                                 #closeButton
                                 type="button"
                                 class="close-btn"
+                                [attr.data-tour]="createFlowTourAnchors.nodeSettingsClose"
                                 aria-label="Close"
                                 matTooltip="Close"
                                 matTooltipPosition="below"
@@ -241,8 +235,16 @@ interface PanelInstanceView {
 export class NodePanelShellComponent {
     public readonly node = input<NodeModel | null>(null);
     public readonly currentFlowId = input<number | null>(null);
+    /**
+     * When true, the panel is shown but non-interactive — hover and clicks on its body do nothing. The Create Flow
+     * tour's `node-settings-fields` step and its four field-specific sub-steps turn this on so the user cannot edit
+     * or close the panel mid-walkthrough. Normal use leaves it false.
+     */
+    public readonly readOnly = input<boolean>(false);
     public readonly save = output<NodeModel>();
     public readonly autosave = output<NodeModel>();
+
+    protected readonly createFlowTourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 
     public readonly panelComponent = computed(() => {
         const node = this.node();
@@ -268,13 +270,7 @@ export class NodePanelShellComponent {
 
     public readonly shouldShowExpandButton = computed(() => {
         const node = this.node();
-        return (
-            node &&
-            node.type !== 'table' &&
-            node.type !== NodeType.SCHEDULE_TRIGGER &&
-            node.type !== NodeType.KEY_VALUE &&
-            node.type !== 'classification-decision-table'
-        );
+        return !!node && !NO_EXPAND_BUTTON_NODE_TYPES.has(node.type);
     });
 
     /** The open panel's header content is a 28px row (see COMPACT_HEADER_NODE_TYPES). */
@@ -333,7 +329,7 @@ export class NodePanelShellComponent {
     });
 
     protected readonly isShaking = signal(false);
-    protected readonly isExpanded = signal(false);
+    public readonly isExpanded = signal(false);
     private panelInstance:
         | (NodePanel & {
               onSaveSilently?: () => NodeModel | null;
@@ -449,10 +445,10 @@ export class NodePanelShellComponent {
 
         effect(() => {
             const shouldExpand = this.sidePanelService.expandRequest();
-            if (shouldExpand) {
-                this.isExpanded.set(true);
-                this.sidePanelService.clearExpandRequest();
-            }
+            if (!shouldExpand) return;
+            // A panel without the expand button could never be minimized again.
+            if (untracked(() => this.shouldShowExpandButton())) this.isExpanded.set(true);
+            this.sidePanelService.clearExpandRequest();
         });
     }
 

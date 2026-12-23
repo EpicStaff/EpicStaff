@@ -5,6 +5,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { BulkDeletePreviewGroup, BulkDeletePreviewItem } from '@shared/models';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { provideFakeDialogRef } from '../dialog-shell/testing/fake-dialog-ref';
 import { BulkDeleteDialogComponent, BulkDeleteDialogData } from './bulk-delete-dialog.component';
 
 // The confirm `app-button` collapses on overflow and observes its size; jsdom has no ResizeObserver.
@@ -26,7 +27,7 @@ function renderFixture(groups: BulkDeletePreviewGroup[]): ComponentFixture<BulkD
             provideHttpClient(),
             provideHttpClientTesting(),
             { provide: DIALOG_DATA, useValue: data },
-            { provide: DialogRef, useValue: { close: vi.fn() } },
+            provideFakeDialogRef(),
         ],
     });
     const fixture = TestBed.createComponent(BulkDeleteDialogComponent);
@@ -142,8 +143,9 @@ describe('BulkDeleteDialogComponent', () => {
 
         const listed = Array.from(element.querySelectorAll('section.breakdown .breakdown-list > .item .item-name'));
         expect(listed.map((name) => name.textContent?.trim())).toEqual(['Alpha', 'Beta']);
-        expect(element.querySelector('.confirm-button')).toBeNull();
-        element.querySelector<HTMLButtonElement>('.close-text-button')!.click();
+        const footerButtons = Array.from(element.querySelectorAll<HTMLButtonElement>('footer button'));
+        expect(footerButtons.map((button) => button.textContent?.trim())).toEqual(['Close']);
+        footerButtons[0].click();
         expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(false);
     });
 });

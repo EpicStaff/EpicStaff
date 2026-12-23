@@ -8,6 +8,8 @@ The checks about a model (`litellm_model_capability`, `litellm_refuses_sampling`
 `litellm_call_model(provider, model_name)` without a deployment id. An Azure deployment
 is a user-chosen label litellm has no metadata for, so only the string a call is made
 with carries it; the model catalog and a run then ask litellm about the same model.
+The identity of Claude on Bedrock carries the `invoke/` route; these checks drop it
+before asking litellm, which answers for the model only without it.
 """
 
 import functools
@@ -15,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import litellm
 from litellm.llms.anthropic.common_utils import supports_anthropic_cache_control
+from litellm.llms.bedrock.common_utils import get_bedrock_cross_region_inference_regions
 
 if TYPE_CHECKING:
     from .models.ai_providers import LLMConfigData
@@ -52,6 +55,11 @@ _SAMPLING_PROBE_VALUES = {"temperature": 0.5, "top_p": 0.9}
 # bedrock, vertex_ai or azure_ai shares a litellm provider prefix with non-Claude models,
 # so they cannot be keyed on the provider there.
 _ANTHROPIC_PROVIDER = "anthropic"
+
+_BEDROCK_PREFIX = "bedrock/"
+# Claude on Bedrock is called through the Invoke route: Converse does not take
+# `cache_control`, the request field prompt caching is switched on with.
+_BEDROCK_INVOKE_PREFIX = "bedrock/invoke/"
 
 
 def litellm_lookup_name(provider_name: str | None, model_name: str) -> str:
@@ -98,7 +106,8 @@ def litellm_call_model(
     model name, without its `azure/` prefix, when none is set). OpenAI rows and rows
     without a provider keep the model name as stored, except that an OpenAI row's name
     litellm cannot route (a bare name it does not know, or a prefix that is not a litellm
-    provider) becomes `openai/<name>`; every other provider follows `litellm_lookup_name`.
+    provider) becomes `openai/<name>`; every other provider follows `litellm_lookup_name`,
+    except that Claude on Bedrock becomes `bedrock/invoke/<name>`.
     """
     provider = (provider_name or "").lower().strip()
     if not provider:
@@ -108,7 +117,10 @@ def litellm_call_model(
     if provider in _AZURE_PROVIDERS:
         deployment = (deployment_id or "").strip() or model_name.strip().removeprefix("azure/")
         return f"azure/{deployment}"
-    return litellm_lookup_name(provider_name, model_name)
+    model = litellm_lookup_name(provider_name, model_name)
+    if provider == "bedrock" and _is_bedrock_claude(model.removeprefix(_BEDROCK_PREFIX)):
+        return _BEDROCK_INVOKE_PREFIX + model.removeprefix(_BEDROCK_PREFIX)
+    return model
 
 
 def litellm_routed_provider(model: str) -> str:
@@ -136,6 +148,7 @@ def litellm_model_capability(model: str, capability: str) -> bool | None:
     inherits the flags of the bare model name. Returns None when neither key carries the
     flag.
     """
+    model = _without_route(model)
     for key in (model, model.split("/", 1)[-1]):
         flag = litellm.model_cost.get(key, {}).get(capability)
         if flag is not None:
@@ -155,6 +168,7 @@ def litellm_refuses_sampling(model: str) -> bool:
     `litellm.drop_params = True` cannot change the answer. A probe that fails for any
     other reason (e.g. an unknown provider) answers False.
     """
+    model = _without_route(model)
     if litellm_model_capability(model, "supports_sampling_params") is not False:
         return False
     try:
@@ -181,7 +195,7 @@ def litellm_needs_cache_markers(model: str) -> bool:
     Any litellm failure, e.g. an unknown provider, answers False.
     """
     try:
-        model_name, provider = _model_and_provider(model)
+        model_name, provider = _model_and_provider(_without_route(model))
         return supports_anthropic_cache_control(model_name, provider)
     # Markers are an optimisation: a model litellm cannot place is sent without them.
     except Exception:
@@ -227,12 +241,29 @@ def litellm_generation_kwargs(
 
 
 def _drop_sampling_params_anthropic_rejects(kwargs: dict) -> None:
-    # litellm maps reasoning_effort "none" to no thinking block at all.
+    # The Claude models litellm knows to think by default take no sampling setting and never
+    # get here; for the others it maps reasoning_effort "none" to no thinking block at all.
     thinking_enabled = kwargs.get("reasoning_effort", "none") != "none"
     if thinking_enabled and kwargs.get("temperature", 1) != 1:
         del kwargs["temperature"]
     if thinking_enabled or "temperature" in kwargs:
         kwargs.pop("top_p", None)
+
+
+def _is_bedrock_claude(model_name: str) -> bool:
+    # A cross-region inference profile ("us.", "global.", ...) prefixes the Bedrock model id.
+    region, _, region_model_name = model_name.partition(".")
+    if region in get_bedrock_cross_region_inference_regions():
+        model_name = region_model_name
+    return model_name.startswith("anthropic.")
+
+
+def _without_route(model: str) -> str:
+    # litellm's model map and parameter mapping know Bedrock models by `bedrock/<name>`:
+    # asked about `bedrock/invoke/<name>`, they answer for no model or for another one.
+    if model.startswith(_BEDROCK_INVOKE_PREFIX):
+        return _BEDROCK_PREFIX + model.removeprefix(_BEDROCK_INVOKE_PREFIX)
+    return model
 
 
 def _model_and_provider(model: str) -> tuple[str, str]:

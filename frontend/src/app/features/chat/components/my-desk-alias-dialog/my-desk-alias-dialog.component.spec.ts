@@ -3,6 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Observable, of, Subject, throwError } from 'rxjs';
 
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { CHAT_BINDING_DEFAULTS, ChatBinding, ChatMyAliasResult } from '../../models/chat.model';
 import { ChatApiService } from '../../services/chat-api.service';
 import { ChatMyAliasesStorageService } from '../../services/chat-my-aliases-storage.service';
@@ -43,7 +44,7 @@ const refusal = (status: number, error: unknown): Observable<never> =>
 describe('MyDeskAliasDialogComponent', () => {
     let fixture: ComponentFixture<MyDeskAliasDialogComponent>;
     const chatApi = { setMyAlias: vi.fn() };
-    const dialogRef = { close: vi.fn() };
+    const dialogRef = createFakeDialogRef();
 
     const host = (): HTMLElement => fixture.nativeElement as HTMLElement;
     const field = (): HTMLInputElement => host().querySelector('input')!;
@@ -124,7 +125,7 @@ describe('MyDeskAliasDialogComponent', () => {
         const form = host().querySelector('form')!;
         form.dispatchEvent(new Event('submit'));
         fixture.detectChanges();
-        host().querySelectorAll<HTMLButtonElement>('.alias-dialog__actions button')[1].click();
+        host().querySelectorAll<HTMLButtonElement>('footer button')[1].click();
         form.dispatchEvent(new Event('submit'));
         expect(chatApi.setMyAlias).toHaveBeenCalledTimes(1);
     });

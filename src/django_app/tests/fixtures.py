@@ -8,20 +8,7 @@ import httpx
 import pytest
 from django.core.management import call_command
 from django.core.cache import cache
-from tables.validators.python_code_tool_config_validator import (
-    PythonCodeToolConfigValidator,
-)
-from tables.models.python_models import PythonCodeToolConfig
-from tables.models.realtime_models import OpenAIRealtimeConfig, RealtimeAgent
-from tables.models.llm_models import (
-    RealtimeConfig,
-    RealtimeModel,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
-)
-from tables.models.crew_models import (
-    DefaultAgentConfig,
-)
+from realtime.models import OpenAIRealtimeConfig
 from tables.clients import SandboxExecutionClient
 from tables.services import run_python_code_service
 from tables.services.redis_service import RedisService
@@ -30,9 +17,11 @@ from tables.services.trigger_spec import TriggerSpec
 from rbac.models import Organization
 from storage_credentials.services.org_credential_store import org_credential_store
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import Agent, Session, Graph, StartNode, PythonCodeTool, PythonCode, Secret
+from tables.models import Session, Graph, StartNode, PythonCode, Secret
 from ai_models.models import LLMConfig, EmbeddingConfig, EmbeddingModel, LLMModel, Provider
 from tables.services.secrets import secret_encryption
+from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.validators.python_code_tool_config_validator import PythonCodeToolConfigValidator
 
 from tests.helpers import data_to_json_file
 
@@ -54,20 +43,6 @@ def openai_provider() -> Provider:
     openai_provider = Provider(name="openai")
     openai_provider.save()
     return openai_provider
-
-
-@pytest.fixture
-def openai_realtime_builtin_model(openai_provider: Provider) -> RealtimeModel:
-    """Builtin RealtimeModel row the validate_model_name registry check
-    looks up for OpenAIRealtimeConfig.model_name == 'gpt-realtime-1.5'.
-
-    Distinct from `openai_realtime_model` below, which belongs to the older,
-    deprecated RealtimeConfig/RealtimeModel system and is unrelated to
-    OpenAIRealtimeConfig.model_name validation.
-    """
-    return RealtimeModel.objects.create(
-        name="gpt-realtime-1.5", provider=openai_provider, is_custom=False
-    )
 
 
 @pytest.fixture
@@ -98,15 +73,6 @@ def llm_config(gpt_4o_llm, default_org) -> LLMConfig:
 
 
 @pytest.fixture
-def default_agent_config(llm_config) -> DefaultAgentConfig:
-    default_agent_config = DefaultAgentConfig(
-        allow_delegation=False, memory=False, max_iter=25, llm_config=llm_config
-    )
-    default_agent_config.save()
-    return default_agent_config
-
-
-@pytest.fixture
 def new_llm_config(gpt_4o_llm, default_org):
     llm_config = LLMConfig(
         model=gpt_4o_llm,
@@ -116,28 +82,6 @@ def new_llm_config(gpt_4o_llm, default_org):
     )
     llm_config.save()
     return llm_config
-
-
-@pytest.fixture
-def wikipedia_agent(
-    gpt_4o_llm: LLMModel,
-    llm_config: LLMConfig,
-    default_org: Organization,
-) -> Agent:
-    agent = Agent(
-        role="Wikipedia searcher",
-        goal="Search in wikipedia and give short summary on what you found",
-        backstory="You are an experienced wikipedia user",
-        allow_delegation=True,
-        memory=True,
-        max_iter=25,
-        llm_config=llm_config,
-        fcm_llm_config=llm_config,
-        org=default_org,
-    )
-    agent.save()
-
-    return agent
 
 
 @pytest.fixture
@@ -265,6 +209,8 @@ def redis_client_mock() -> Generator[MagicMock, None, None]:
     redis_service = RedisService()
     mock_instance = MagicMock()
     mock_instance.publish.return_value = 2  # required_listeners == 2 in run_session
+    # Pipelines (the spend ledger's check) answer like an empty Redis: no limits, no spend.
+    mock_instance.pipeline.side_effect = fakeredis.FakeRedis(server=fakeredis.FakeServer()).pipeline
     with patch.object(redis_service, "_redis_client", mock_instance):
         yield mock_instance
 
@@ -301,52 +247,11 @@ def session_factory(db):
     return create_session
 
 
-@pytest.fixture
-def openai_realtime_model(openai_provider):
-    realtime_model = RealtimeModel.objects.create(
-        name="Test Realtime Model", provider=openai_provider
-    )
-    return realtime_model
-
-
 def _make_secret(org, name, text):
     secret = Secret(org=org, name=name)
     secret_encryption.encrypt(text=text).write_to(secret)
     secret.save()
     return secret
-
-
-@pytest.fixture
-def openai_realtime_model_config(openai_realtime_model, default_org):
-    # Create and return the `RealtimeModelConfig` instance
-    config = RealtimeConfig.objects.create(
-        custom_name="test",
-        api_key_secret=_make_secret(
-            default_org, "openai-realtime-model-config-key", "test"
-        ),
-        realtime_model=openai_realtime_model,
-        org=default_org,
-    )
-    return config
-
-
-@pytest.fixture
-def realtime_transcription_model(openai_provider):
-    return RealtimeTranscriptionModel.objects.create(
-        name="whisper-1", provider=openai_provider
-    )
-
-
-@pytest.fixture
-def realtime_transcription_config(realtime_transcription_model, default_org):
-    return RealtimeTranscriptionConfig.objects.create(
-        custom_name="test_realtime_transcription_config",
-        realtime_transcription_model=realtime_transcription_model,
-        api_key_secret=_make_secret(
-            default_org, "realtime-transcription-config-key", "mock key"
-        ),
-        org=default_org,
-    )
 
 
 @pytest.fixture
@@ -369,18 +274,6 @@ def openai_realtime_provider_config(default_org):
         transcription_api_key_secret=transcription_api_key_secret,
         org=default_org,
     )
-
-
-@pytest.fixture
-def wikipedia_agent_with_configured_realtime(
-    wikipedia_agent, openai_realtime_provider_config
-):
-    RealtimeAgent.objects.create(
-        agent=wikipedia_agent,
-        openai_config=openai_realtime_provider_config,
-    )
-
-    return wikipedia_agent
 
 
 @pytest.fixture
@@ -428,96 +321,6 @@ def llm_config_data(embedding_model, gpt_4o_llm):
         "api_version": None,
         "timeout": None,
     }
-
-
-@pytest.fixture
-def realtime_config_data(openai_realtime_model_config):
-    return {
-        "id": 3,
-        "model": "Test Realtime Model",
-        "custom_name": "RealtimeTest",
-    }
-
-
-@pytest.fixture
-def transcription_config_data(realtime_transcription_config):
-    return {
-        "id": 1,
-        "model": "whisper-1",
-        "custom_name": "TranscriptionModel",
-    }
-
-
-@pytest.fixture
-def agent():
-    return Agent.objects.create(role="tester", goal="goal1")
-
-
-@pytest.fixture
-def agents_map(agent):
-    return {123: agent}
-
-
-@pytest.fixture
-def realtime_agent_data():
-    return [
-        {
-            "id": 123,
-            "voice": "alloy",
-            "realtime_config": 3,
-            "realtime_transcription_config": 1,
-        }
-    ]
-
-
-@pytest.fixture
-def agents_data():
-    return [
-        {
-            "id": 679,
-            "tools": {"python_tools": [], "configured_tools": []},
-            "llm_config": None,
-            "fcm_llm_config": None,
-            "realtime_agent": 679,
-            "entity_type": "Agent",
-            "role": "Test",
-            "goal": "Test",
-            "backstory": "Test",
-            "max_iter": 10,
-            "max_rpm": 10,
-            "max_execution_time": 60,
-            "memory": True,
-            "allow_delegation": True,
-            "cache": True,
-            "allow_code_execution": True,
-            "max_retry_limit": 3,
-            "respect_context_window": True,
-            "default_temperature": 0.0,
-            "tags": [],
-        },
-        {
-            "id": 694,
-            "tools": {"python_tools": [1], "configured_tools": []},
-            "llm_config": 386,
-            "fcm_llm_config": 386,
-            "realtime_agent": 694,
-            "entity_type": "Agent",
-            "role": "Death Star operator",
-            "goal": "Perform Death Star attacks on selected planets",
-            "backstory": "Enjoying his work",
-            "max_iter": 20,
-            "max_rpm": 0,
-            "max_execution_time": 0,
-            "memory": True,
-            "allow_delegation": False,
-            "cache": False,
-            "allow_code_execution": False,
-            "max_retry_limit": 0,
-            "respect_context_window": False,
-            "default_temperature": 0.0,
-            "tags": [],
-        },
-    ]
 
 
 @pytest.fixture

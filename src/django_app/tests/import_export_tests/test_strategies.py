@@ -8,8 +8,24 @@ from rest_framework.exceptions import ValidationError
 
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
-from tables.models import AgentNode, Graph, McpTool, WebhookTrigger
-from ai_models.models import LLMConfig, LLMModel, Provider
+from tables.models import (
+    AgentNode,
+    Graph,
+    GraphTag,
+    RealtimeModel,
+    RealtimeTranscriptionModel,
+    WebhookTrigger,
+)
+from ai_models.models import (
+    EmbeddingConfig,
+    EmbeddingModel,
+    EmbeddingModelTag,
+    LLMConfig,
+    LLMConfigTag,
+    LLMModel,
+    LLMModelTag,
+    Provider,
+)
 from agents.models import (
     AgentDefinition,
     Surface,
@@ -31,6 +47,7 @@ from tables.import_export.strategies.llm_models import LLMModelStrategy
 from tables.import_export.utils import nest_owned_surface_entries
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import McpTool
 
 
 @pytest.fixture
@@ -513,7 +530,7 @@ class TestAgentDefinitionStrategyLegacyExecutionFields:
 
 @pytest.fixture
 def claude_agent_definition(agent_definition):
-    """`agent_definition`, its primary config switched to a model that takes cache markers."""
+    """`agent_definition`, its primary config switched to a Claude model."""
     provider = Provider.objects.get_or_create(name="anthropic")[0]
     model = LLMModel.objects.get_or_create(name="claude-sonnet-5-5", llm_provider=provider)[0]
     LLMConfig.objects.filter(pk=agent_definition.llm_config_id).update(model=model)
@@ -521,21 +538,21 @@ def claude_agent_definition(agent_definition):
 
 
 @pytest.mark.django_db
-class TestAgentDefinitionPromptCaching:
-    def test_export_and_import_keep_prompt_caching_enabled(
+class TestAgentDefinitionWithoutPromptCaching:
+    """Prompt caching is the LLM config's setting: an agent export no longer carries the
+    agent's switch, and a file made before still has it but imports as if it did not."""
+
+    def test_export_has_no_prompt_caching_switch(self, claude_agent_definition, export_service):
+        export_data = _export(export_service, EntityType.AGENT_DEFINITION, claude_agent_definition)
+
+        assert "prompt_caching_enabled" not in export_data[EntityType.AGENT_DEFINITION][0]
+
+    def test_an_old_file_with_the_switch_on_imports_without_turning_caching_on(
         self, claude_agent_definition, export_service, import_service, beta
     ):
-        agent_definition = claude_agent_definition
-        AgentDefinition.objects.filter(pk=agent_definition.pk).update(
-            prompt_caching_enabled=True
-        )
-        export_data = export_service.export_entities(
-            EntityType.AGENT_DEFINITION,
-            [agent_definition.id],
-            policy=UNRESTRICTED_EXPORT_POLICY,
-        ).data
+        export_data = _export(export_service, EntityType.AGENT_DEFINITION, claude_agent_definition)
+        export_data[EntityType.AGENT_DEFINITION][0]["prompt_caching_enabled"] = True
 
-        assert export_data[EntityType.AGENT_DEFINITION][0]["prompt_caching_enabled"] is True
         id_mapper, _ = import_service.import_data(
             export_data, export_data["main_entity"], org_id=beta.id
         )
@@ -544,56 +561,20 @@ class TestAgentDefinitionPromptCaching:
             id=id_mapper.get_created_ids(EntityType.AGENT_DEFINITION)[0]
         )
         assert imported.org_id == beta.id
-        assert imported.prompt_caching_enabled is True
+        assert "cache_control" not in imported.llm_config.parameters
 
-    @pytest.mark.parametrize(
-        ("source_fixture", "expected_reused"),
-        [("claude_agent_definition", False), ("agent_definition", True)],
-        # Without a Claude config the file's "on" is compared as the "off" it would be stored as.
-        ids=["claude-config-stored-off", "no-claude-config"],
-    )
-    def test_find_existing_compares_prompt_caching_as_it_would_be_stored(
-        self, request, export_service, default_org, source_fixture, expected_reused
+    def test_an_old_file_with_the_switch_on_matches_the_otherwise_identical_agent(
+        self, claude_agent_definition, export_service, default_org
     ):
-        agent_definition = request.getfixturevalue(source_fixture)
         data, mapper = _legacy_agent_definition_payload(
-            export_service, agent_definition, prompt_caching_enabled=True
+            export_service, claude_agent_definition, prompt_caching_enabled=True
         )
 
         found = _get_strategy(EntityType.AGENT_DEFINITION).find_existing(
             data, mapper, org_id=default_org.id
         )
 
-        assert found == (agent_definition if expected_reused else None)
-
-    @pytest.mark.parametrize(
-        ("claude_fallback", "expected"),
-        [(False, False), (True, True)],
-        ids=["no-claude-config", "claude-fallback"],
-    )
-    def test_create_entity_keeps_it_on_only_with_a_claude_config(
-        self, agent_definition, export_service, default_org, claude_fallback, expected
-    ):
-        if claude_fallback:
-            provider = Provider.objects.get_or_create(name="anthropic")[0]
-            claude_model = LLMModel.objects.get_or_create(
-                name="claude-sonnet-5-5", llm_provider=provider
-            )[0]
-            AgentDefinition.objects.filter(pk=agent_definition.pk).update(
-                fallback_llm_config=LLMConfig.objects.create(
-                    custom_name="claude fallback", model=claude_model, org=default_org
-                )
-            )
-        data, mapper = _legacy_agent_definition_payload(
-            export_service, agent_definition, prompt_caching_enabled=True
-        )
-
-        created = _get_strategy(EntityType.AGENT_DEFINITION).create_entity(
-            data, mapper, org_id=default_org.id
-        )
-
-        created.refresh_from_db()
-        assert created.prompt_caching_enabled is expected
+        assert found == claude_agent_definition
 
 
 # ──────────────────────────────────────────
@@ -1011,3 +992,350 @@ def test_llm_model_import_cannot_mint_a_predefined_row(org_a_ie):
     assert created.predefined is False
     assert created.is_custom is True
     assert created.org_id == org_a_ie.id
+
+
+# ──────────────────────────────────────────
+# Reuse lookups compare only the fields the strategy names
+# ──────────────────────────────────────────
+#
+# An import file is untrusted. Whether an entry is reused or created is reported
+# back to the importer, so a key of the file that reached the reuse lookup as an
+# ORM keyword (a path across relations, such as
+# `llm_configs__connection__base_url__startswith`) would answer a yes/no question
+# about another organization's rows.
+
+SHARED_TAG_NAME = "shared-tag"
+BETA_PRIVATE_TEXT = "beta private text"
+BETA_PRIVATE_URL = "https://beta-private.example/v1"
+
+
+def _graph_tagged_in(org, provider):
+    tag = GraphTag.objects.create(name=SHARED_TAG_NAME)
+    graph = Graph.objects.create(name=BETA_PRIVATE_TEXT, org=org)
+    graph.tags.add(tag)
+    return tag, "graph__name__startswith", "beta private", "acme guess"
+
+
+def _llm_model_tagged_in(org, provider):
+    tag = LLMModelTag.objects.create(name=SHARED_TAG_NAME)
+    model = LLMModel.objects.create(
+        name=BETA_PRIVATE_TEXT, llm_provider=provider, is_custom=True, org=org
+    )
+    model.tags.add(tag)
+    return tag, "llm_models__name__startswith", "beta private", "acme guess"
+
+
+def _embedding_model_tagged_in(org, provider):
+    tag = EmbeddingModelTag.objects.create(name=SHARED_TAG_NAME)
+    model = EmbeddingModel.objects.create(
+        name=BETA_PRIVATE_TEXT, embedding_provider=provider, is_custom=True, org=org
+    )
+    model.tags.add(tag)
+    return tag, "embedding_models__name__startswith", "beta private", "acme guess"
+
+
+def _llm_config_tagged_in(org, provider):
+    tag = LLMConfigTag.objects.create(name=SHARED_TAG_NAME)
+    model = LLMModel.objects.create(name="gpt-4o", llm_provider=provider)
+    config = LLMConfig.objects.create(
+        custom_name="beta config", model=model, org=org, connection={"base_url": BETA_PRIVATE_URL}
+    )
+    config.tags.add(tag)
+    return (
+        tag,
+        "llm_configs__connection__base_url__startswith",
+        "https://beta-private",
+        "https://acme-guess",
+    )
+
+
+# Each tag type, with a row of another organization carrying the tag and the
+# lookup path from the tag into that row.
+TAG_CASES = {
+    "graph-tag": (EntityType.GRAPH_TAG, _graph_tagged_in),
+    "llm-model-tag": (EntityType.LLM_MODEL_TAG, _llm_model_tagged_in),
+    "embedding-model-tag": (EntityType.EMBEDDING_MODEL_TAG, _embedding_model_tagged_in),
+    "llm-config-tag": (EntityType.LLM_CONFIG_TAG, _llm_config_tagged_in),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "entity_type", [entity_type for entity_type, _ in TAG_CASES.values()], ids=TAG_CASES.keys()
+)
+@pytest.mark.parametrize(
+    "entry_change, reused",
+    [
+        ({}, True),
+        ({"predefined": True}, False),
+        # A key the tag has no column for: a file from a newer version, or a forged one.
+        ({"bogus": 1}, True),
+    ],
+    ids=["same-entry", "other-predefined", "unknown-key"],
+)
+def test_tag_reuse_compares_name_and_predefined(entity_type, entry_change, reused, acme):
+    strategy = _get_strategy(entity_type)
+    tag = strategy.model_class.objects.create(name=SHARED_TAG_NAME, predefined=False)
+    entry = {**strategy.export_entity(tag), **entry_change}
+
+    found = strategy.find_existing(entry, IDMapper(), org_id=acme.id)
+
+    assert found == (tag if reused else None)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "entity_type, tag_a_row_of", TAG_CASES.values(), ids=TAG_CASES.keys()
+)
+def test_tag_reuse_does_not_answer_a_lookup_path_into_another_org(
+    entity_type, tag_a_row_of, acme, beta, openai_provider
+):
+    tag, crafted_key, right_guess, wrong_guess = tag_a_row_of(beta, openai_provider)
+    # The path does tell the guesses apart; reuse must not let it.
+    tag_model = type(tag)
+    assert tag_model.objects.filter(pk=tag.pk, **{crafted_key: right_guess}).exists()
+    assert not tag_model.objects.filter(pk=tag.pk, **{crafted_key: wrong_guess}).exists()
+    strategy = _get_strategy(entity_type)
+    entry = {"id": 1, "name": SHARED_TAG_NAME, "predefined": False}
+
+    found = {
+        guess: strategy.find_existing({**entry, crafted_key: guess}, IDMapper(), org_id=acme.id)
+        for guess in (right_guess, wrong_guess)
+    }
+
+    assert found == {right_guess: tag, wrong_guess: tag}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "entity_type, model_fixture, config_class, reverse_name",
+    [
+        (EntityType.LLM_MODEL, "gpt_4o_llm", LLMConfig, "llmconfig"),
+        (EntityType.EMBEDDING_MODEL, "embedding_model", EmbeddingConfig, "embeddingconfig"),
+    ],
+    ids=["llm-model", "embedding-model"],
+)
+def test_builtin_model_reuse_does_not_answer_a_lookup_path_into_another_orgs_config(
+    request, entity_type, model_fixture, config_class, reverse_name, acme, beta
+):
+    builtin_model = request.getfixturevalue(model_fixture)
+    config_class.objects.create(
+        custom_name="beta config",
+        model=builtin_model,
+        org=beta,
+        connection={"base_url": BETA_PRIVATE_URL},
+    )
+    right_guess = {
+        f"{reverse_name}__org_id": beta.id,
+        f"{reverse_name}__connection__base_url__startswith": "https://beta-private",
+    }
+    wrong_guess = {**right_guess, f"{reverse_name}__connection__base_url__startswith": "https://acme"}
+    # The path does tell the guesses apart; reuse must not let it.
+    model_class = type(builtin_model)
+    assert model_class.objects.filter(pk=builtin_model.pk, **right_guess).exists()
+    assert not model_class.objects.filter(pk=builtin_model.pk, **wrong_guess).exists()
+    strategy = _get_strategy(entity_type)
+    entry = dict(strategy.export_entity(builtin_model))
+
+    found_for_right_guess = strategy.find_existing(
+        {**entry, **right_guess}, IDMapper(), org_id=acme.id
+    )
+    found_for_wrong_guess = strategy.find_existing(
+        {**entry, **wrong_guess}, IDMapper(), org_id=acme.id
+    )
+
+    assert found_for_right_guess == builtin_model
+    assert found_for_wrong_guess == builtin_model
+
+
+# Each provider-model type: how to create one, and a change to a field its reuse compares.
+# The LLM model's change is a null: a file whose compared field is null matches only a
+# row holding null there, never one with any value.
+PROVIDER_MODEL_CASES = {
+    "llm-model": (
+        EntityType.LLM_MODEL,
+        lambda provider, **owner: LLMModel.objects.create(
+            name="reuse-model", llm_provider=provider, description="about", **owner
+        ),
+        {"description": None},
+    ),
+    "embedding-model": (
+        EntityType.EMBEDDING_MODEL,
+        lambda provider, **owner: EmbeddingModel.objects.create(
+            name="reuse-model", embedding_provider=provider, **owner
+        ),
+        {"is_visible": False},
+    ),
+    "realtime-model": (
+        EntityType.REALTIME_MODEL,
+        lambda provider, **owner: RealtimeModel.objects.create(
+            name="reuse-model", provider=provider, **owner
+        ),
+        {"name": "another-model"},
+    ),
+    "realtime-transcription-model": (
+        EntityType.REALTIME_TRANSCRIPTION_MODEL,
+        lambda provider, **owner: RealtimeTranscriptionModel.objects.create(
+            name="reuse-model", provider=provider, **owner
+        ),
+        {"name": "another-model"},
+    ),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "entity_type, create_model, compared_change",
+    PROVIDER_MODEL_CASES.values(),
+    ids=PROVIDER_MODEL_CASES.keys(),
+)
+@pytest.mark.parametrize(
+    "owning_org_fixture, reused",
+    [(None, True), ("acme", True), ("beta", False)],
+    ids=["built-in", "custom-of-importing-org", "custom-of-another-org"],
+)
+def test_provider_model_reuses_its_own_export_only_while_compared_fields_match(
+    request,
+    entity_type,
+    create_model,
+    compared_change,
+    owning_org_fixture,
+    reused,
+    acme,
+    openai_provider,
+):
+    # The import runs as acme. A custom model of another organization is never
+    # reused, even when its export is otherwise identical: acme gets its own copy.
+    owner = (
+        {"is_custom": True, "org": request.getfixturevalue(owning_org_fixture)}
+        if owning_org_fixture
+        else {}
+    )
+    model = create_model(openai_provider, **owner)
+    strategy = _get_strategy(entity_type)
+    entry = dict(strategy.export_entity(model))
+
+    assert strategy.find_existing(entry, IDMapper(), org_id=acme.id) == (model if reused else None)
+    assert strategy.find_existing({**entry, **compared_change}, IDMapper(), org_id=acme.id) is None
+
+
+def _a_different_value(value):
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, int):
+        return value + 987654
+    if isinstance(value, str):
+        return f"{value} changed"
+    if isinstance(value, list):
+        return [*value, 987654]
+    if value is None:
+        return "changed"
+    raise AssertionError(f"no different value defined for {value!r}")
+
+
+# Each tag and provider-model type: how to create a row of acme, and the exported keys
+# its reuse lookup deliberately leaves out. The id is the source system's primary key;
+# the tags are ids of other entries, which the import maps on its own.
+EXPORT_PARITY_CASES = {
+    **{
+        case_id: (
+            entity_type,
+            lambda strategy, provider, org: strategy.model_class.objects.create(
+                name=SHARED_TAG_NAME, predefined=False
+            ),
+            {"id"},
+        )
+        for case_id, (entity_type, _) in TAG_CASES.items()
+    },
+    **{
+        case_id: (
+            entity_type,
+            lambda strategy, provider, org, create_model=create_model: create_model(
+                provider, is_custom=True, org=org
+            ),
+            {"id", "tags"},
+        )
+        for case_id, (entity_type, create_model, _) in PROVIDER_MODEL_CASES.items()
+    },
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "entity_type, create_row, not_compared",
+    EXPORT_PARITY_CASES.values(),
+    ids=EXPORT_PARITY_CASES.keys(),
+)
+def test_every_exported_field_takes_part_in_the_reuse_lookup(
+    entity_type, create_row, not_compared, acme, openai_provider
+):
+    # Rule: every exported column takes part in the reuse lookup, so a new column
+    # cannot be exported without being compared. The export serializers emit every
+    # column (fields="__all__" / exclude=[...]) while the lookup names its fields by
+    # hand: a column the lookup missed would let an import reuse a row that differs
+    # in it. A field counts as compared when changing it alone stops the reuse; the
+    # provider is compared through provider_name.
+    strategy = _get_strategy(entity_type)
+    entry = dict(strategy.export_entity(create_row(strategy, openai_provider, acme)))
+    assert strategy.find_existing(entry, IDMapper(), org_id=acme.id) is not None
+
+    compared = {
+        key
+        for key, value in entry.items()
+        if strategy.find_existing(
+            {**entry, key: _a_different_value(value)}, IDMapper(), org_id=acme.id
+        )
+        is None
+    }
+
+    expected = set(entry) - not_compared
+    assert compared == expected, (
+        f"exported but not compared: {sorted(expected - compared)}; "
+        f"compared but meant to be left out: {sorted(compared - expected)}"
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "entity_type, config_fixture",
+    [
+        (EntityType.LLM_CONFIG, "llm_config_to_export"),
+        (EntityType.EMBEDDING_CONFIG, "embedding_config"),
+    ],
+    ids=["llm-config", "embedding-config"],
+)
+@pytest.mark.parametrize(
+    "entry_change, reused",
+    [
+        ({}, True),
+        # Columns an export never carries, with values no config here holds.
+        ({"api_key_secret_id": 987654}, True),
+        ({"created_by_id": 987654}, True),
+        ({"model_id": 987654}, True),
+        ({"created_at": "2001-01-01T00:00:00+00:00"}, True),
+        ({"org_id": 987654}, True),
+        # A column the import writes.
+        ({"custom_name": "another name"}, False),
+    ],
+    ids=[
+        "exported-entry",
+        "secret-column",
+        "author-column",
+        "model-column",
+        "creation-time",
+        "org-column",
+        "other-custom-name",
+    ],
+)
+def test_config_reuse_compares_only_the_columns_the_import_writes(
+    request, export_service, default_org, entity_type, config_fixture, entry_change, reused
+):
+    config = request.getfixturevalue(config_fixture)
+    export_data = _export(export_service, entity_type, config)
+    entry = {**export_data[entity_type][0], **entry_change}
+
+    found = _get_strategy(entity_type).find_existing(
+        entry, _build_identity_mapper(export_data), org_id=default_org.id
+    )
+
+    assert found == (config if reused else None)

@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { Overlay, OverlayModule, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import { NgClass, NgTemplateOutlet } from '@angular/common';
@@ -8,6 +8,7 @@ import {
     Component,
     computed,
     DestroyRef,
+    DOCUMENT,
     ElementRef,
     inject,
     input,
@@ -16,16 +17,18 @@ import {
     signal,
     TemplateRef,
     ViewChild,
+    viewChild,
     ViewContainerRef,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { deepEqual } from '@shared/utils';
+import { deepEqual, linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
+import { ButtonComponent } from '../buttons/button/button.component';
 import { TooltipComponent } from '../tooltip/tooltip.component';
 
 /**
@@ -93,6 +96,7 @@ let nextSelectId = 0;
         AppSvgIconComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
+        ButtonComponent,
     ],
     templateUrl: './select.component.html',
     styleUrls: ['./select.component.scss'],
@@ -128,7 +132,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     variant = input<SelectVariant>('default');
     /**
      * The list-page toolbar look, for both the trigger and the panel. `toolbar` makes the closed trigger hug-width and
-     * transparent, with the 10px radius and dim outline and the chevron in line 16px after the text; and it gives the
+     * transparent, with the dim outline and the chevron in line 16px after the text; and it gives the
      * open panel the bulk-select menu's frame (no height cap, the page background, the 8px radius, the elevated
      * shadow), its hover, and the picked option in the plain text colour. Its 40px row size applies only to the rows
      * of `variant="default"` at `mod="default"`: with `variant="boxed"` the panel takes the toolbar frame while its
@@ -143,6 +147,12 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
      */
     iconOnly = input<boolean>(false);
     showSearch = input<boolean>(false);
+    /**
+     * With `showSearch`: the trigger is the search field itself (placeholder: `placeholder`), and the panel has no
+     * search row of its own. Focus stays in the field while the panel is open; Tab moves it into the options. The
+     * field does not show the selection: it is for a caller that resets the value after each pick.
+     */
+    searchInTrigger = input<boolean>(false);
     showCreate = input<boolean>(false);
     /**
      * Render each item under a heading taken from its `group`. Off by default: panels that
@@ -150,6 +160,11 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
      */
     grouped = input<boolean>(false);
     searchPlaceholder = input<string>('Search...');
+    /**
+     * Narrow `items` to the names that hold the search text. Off for a caller that loads `items` by `searchChange`
+     * itself: its search can match more than the name, e.g. an email.
+     */
+    filterItems = input<boolean>(true);
     transparent = input<boolean>(false);
     searchNotFoundText = input<string>('No items available');
     /** When true, the selected item's tip is shown at the end of the closed trigger too, not only in the list. */
@@ -170,10 +185,26 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
      */
     ariaLabelledby = input<string | null>(null);
     /**
+     * `data-tour` anchor placed on the trigger button itself. Use when a tour's `clicksTarget` must programmatically
+     * open the dropdown — `target.click()` runs on the anchor, and the trigger button carries the `(click)="toggle()"`
+     * handler.
+     */
+    triggerDataAnchor = input<string | null>(null);
+    /**
      * Stable `data-tour` anchor for the dropdown panel. The panel renders in a CDK overlay outside this host, so an
      * attribute on the host cannot reach it.
      */
     dropdownDataAnchor = input<string | null>(null);
+    /**
+     * The text of a button under the open list that empties the value (writes and emits `null`), for a picker whose
+     * empty value is not an option of its own. Disabled while nothing is picked. `null` (the default): no button.
+     */
+    clearLabel = input<string | null>(null);
+    /**
+     * Per-option `data-tour` anchor, returned per item. A tour can spotlight one specific option inside the open
+     * dropdown panel, so the shield punches a hole over just that option while covering the others.
+     */
+    optionDataAnchorFor = input<((item: SelectItem) => string | null) | null>(null);
 
     changed = output<unknown>();
     opened = output<void>();
@@ -190,7 +221,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
 
     protected readonly filteredItems = computed<SelectItem[]>(() => {
         const term = this.search().toLowerCase().trim();
-        if (!term) return this.items();
+        if (!term || !this.filterItems()) return this.items();
         return this.items().filter((i) => i.name.toLowerCase().includes(term));
     });
     /**
@@ -228,12 +259,14 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     protected readonly hasVisibleItems = computed(() => this.groupedItems().some((group) => group.items.length > 0));
 
     protected readonly triggerId = `app-select-trigger-${nextSelectId++}`;
+    protected readonly dropdownId = inject(_IdGenerator).getId('app-select-dropdown-');
     protected readonly triggerLabelledBy = computed(() => {
         const labelId = this.ariaLabelledby();
         return labelId ? `${labelId} ${this.triggerId}` : null;
     });
     private controlDisabled = signal(false);
     isDisabled = computed(() => this.controlDisabled() || this.locked());
+    protected readonly hasValue = computed(() => this.selectedValue() !== null && this.selectedValue() !== undefined);
 
     selectedItem = computed(() => {
         const value = this.selectedValue();
@@ -256,6 +289,8 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
         return this.placeholder();
     });
 
+    protected readonly searchesInTrigger = computed(() => this.searchInTrigger() && this.showSearch());
+
     protected readonly showsOnlyIcon = computed(() => this.iconOnly() && !!this.triggerIcon());
     protected readonly triggerTooltip = computed(() => (this.showsOnlyIcon() ? this.displayText() : this.tooltip()));
 
@@ -275,21 +310,30 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     private onChange: (value: unknown) => void = () => {};
     private onTouched: () => void = () => {};
 
-    @ViewChild('triggerBtn') triggerBtn!: ElementRef<HTMLButtonElement>;
+    /** The trigger button, the search-field box (`searchInTrigger`), or the hidden anchor (`hideTrigger`). */
+    private readonly triggerBtn = viewChild<ElementRef<HTMLElement>>('triggerBtn');
+    private readonly triggerSearchInput = viewChild<ElementRef<HTMLInputElement>>('triggerSearchInput');
+    /** The panel's focus trap; the panel is a portal of a template declared here, so the query still finds it. */
+    private readonly panelFocusTrap = viewChild(CdkTrapFocus);
     @ViewChild('dropdownTemplate') dropdownTemplate!: TemplateRef<unknown>;
 
     readonly autofocus = input<boolean>(false);
 
     private overlayRef!: OverlayRef;
+    /** Set while the field is focused from code, so that focus does not reopen the panel. */
+    private focusingTriggerSearch = false;
 
     private overlay = inject(Overlay);
     private overlayPositionBuilder = inject(OverlayPositionBuilder);
     private vcr = inject(ViewContainerRef);
     private destroyRef = inject(DestroyRef);
+    private readonly document = inject(DOCUMENT);
 
     ngAfterViewInit(): void {
         if (this.autofocus()) {
-            queueMicrotask(() => this.triggerBtn?.nativeElement.focus());
+            queueMicrotask(() =>
+                this.searchesInTrigger() ? this.focusTriggerSearch() : this.triggerBtn()?.nativeElement.focus()
+            );
         }
     }
 
@@ -299,7 +343,8 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     }
 
     openDropdown() {
-        this.openAt(this.triggerBtn.nativeElement);
+        const trigger = this.triggerBtn();
+        if (trigger) this.openAt(trigger.nativeElement);
     }
 
     /** Opens the dropdown anchored to originElement. Useful with hideTrigger + a projected trigger. */
@@ -325,21 +370,34 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
         }
 
         const triggerWidth = originElement.offsetWidth || 0;
+        // A backdrop would cover the search field in the trigger, and a click into the field would close the panel.
+        const searchesInTrigger = this.searchesInTrigger();
 
         this.overlayRef = this.overlay.create({
             positionStrategy,
             scrollStrategy: this.overlay.scrollStrategies.reposition(),
-            hasBackdrop: true,
-            backdropClass: 'transparent-backdrop',
+            hasBackdrop: !searchesInTrigger,
+            backdropClass: 'cdk-overlay-transparent-backdrop',
             panelClass: this.panelClass() || undefined,
             minWidth: triggerWidth,
             maxWidth: Math.max(triggerWidth, minWidth),
         });
+        linkOverlayToModalDialog(this.overlayRef, originElement);
 
-        this.overlayRef
-            .backdropClick()
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.close());
+        if (searchesInTrigger) {
+            this.overlayRef
+                .outsidePointerEvents()
+                .pipe(
+                    filter((event) => !originElement.contains(event.target as Node | null)),
+                    takeUntilDestroyed(this.destroyRef)
+                )
+                .subscribe(() => this.close());
+        } else {
+            this.overlayRef
+                .backdropClick()
+                .pipe(takeUntilDestroyed(this.destroyRef))
+                .subscribe(() => this.close());
+        }
 
         this.overlayRef
             .keydownEvents()
@@ -355,18 +413,53 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
     }
 
     close() {
+        // Escape from an option of a panel opened from the field: focus goes back to the field, not to the page.
+        const focusWasInPanel =
+            this.searchesInTrigger() && !!this.overlayRef?.overlayElement.contains(this.document.activeElement);
         if (this.overlayRef) {
             this.overlayRef.detach();
         }
         this.onTouched();
         this.open.set(false);
         this.setSearch('');
+        if (focusWasInPanel) this.focusTriggerSearch();
     }
 
     protected setSearch(value: string): void {
         if (value === this.search()) return;
         this.search.set(value);
         this.searchChange.emit(value);
+    }
+
+    protected openFromTriggerSearch(): void {
+        if (this.focusingTriggerSearch || this.open()) return;
+        this.openDropdown();
+    }
+
+    protected onTriggerSearchClick(): void {
+        if (!this.open()) this.openDropdown();
+        this.focusTriggerSearch();
+    }
+
+    protected onTriggerSearchInput(value: string): void {
+        if (!this.open()) this.openDropdown();
+        this.setSearch(value);
+    }
+
+    /** Enter commits the search as the panel's own search row does; Tab moves into the options, or leaves and closes. */
+    protected onTriggerSearchKeydown(event: KeyboardEvent): void {
+        if (event.key === 'Enter') {
+            // The field sits in the caller's form: Enter must not submit it.
+            event.preventDefault();
+            this.commitCustomValue();
+            return;
+        }
+        if (event.key !== 'Tab' || !this.open()) return;
+        if (!event.shiftKey && this.panelFocusTrap()?.focusTrap.focusFirstTabbableElement()) {
+            event.preventDefault();
+            return;
+        }
+        this.close();
     }
 
     select(item: SelectItem) {
@@ -379,7 +472,19 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
 
         this.selectedValue.set(item.value);
         this.changed.emit(item.value);
+        this.closeAfterPick();
+    }
+
+    /** Empties the value, as the `clearLabel` button under the list does. */
+    protected clear(): void {
+        if (this.isDisabled() || this.readonly() || !this.hasValue()) return;
+        this.onChange(null);
+        this.onTouched();
+        this.selectedValue.set(null);
+        this.changed.emit(null);
         this.close();
+        // The panel and the button in it are gone; the focus goes back to the trigger it opened from.
+        this.triggerBtn()?.nativeElement.focus();
     }
 
     protected commitCustomValue() {
@@ -398,7 +503,7 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
         this.onTouched();
         this.selectedValue.set(value);
         this.changed.emit(value);
-        this.close();
+        this.closeAfterPick();
     }
 
     writeValue(value: unknown): void {
@@ -415,5 +520,17 @@ export class SelectComponent implements ControlValueAccessor, AfterViewInit {
 
     setDisabledState(isDisabled: boolean): void {
         this.controlDisabled.set(isDisabled);
+    }
+
+    /** A pick from the field's panel leaves the field focused and empty, ready for the next search. */
+    private closeAfterPick(): void {
+        this.close();
+        if (this.searchesInTrigger()) this.focusTriggerSearch();
+    }
+
+    private focusTriggerSearch(): void {
+        this.focusingTriggerSearch = true;
+        this.triggerSearchInput()?.nativeElement.focus();
+        this.focusingTriggerSearch = false;
     }
 }

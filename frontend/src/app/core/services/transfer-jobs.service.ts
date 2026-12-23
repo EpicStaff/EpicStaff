@@ -48,9 +48,18 @@ const IMPORT_TARGET_PATHS: Record<TransferImportTarget, string> = {
 /** The filters an export of every session that matches them takes, in place of the sessions' ids. */
 export interface SessionExportFilters {
     graph_id?: number;
+    graph_name?: string[];
     status?: string[];
+    trigger_type?: string[];
+    is_test_run?: boolean;
     is_error_cause?: boolean;
     id_search?: string;
+    created_at_after?: string;
+    created_at_before?: string;
+    duration_lt?: number;
+    duration_gt?: number;
+    duration_lte?: number;
+    duration_gte?: number;
 }
 
 /** The body each export job takes, by what it exports. */
@@ -59,11 +68,15 @@ export interface ExportJobRequests {
     collections: { ids: number[] };
     pythonCodeTools: { ids: number[] };
     mcpTools: { ids: number[] };
+    /** Python and MCP tools in one archive. */
+    tools: { python_code_tools: number[]; mcp_tools: number[] };
     auditFilterPresets: { ids: number[] };
     sessions: ({ ids: number[] } | SessionExportFilters) & { export_format: ExportFormat };
     /** One node at a time. */
     classificationDecisionTables: { ids: [number]; export_format: ExportFormat };
     agentDefinitions: { ids: number[]; include_knowledge: boolean };
+    venvs: { ids: number[] };
+    customLibraries: { ids: number[] };
 }
 
 export type ExportJobTarget = keyof ExportJobRequests;
@@ -73,10 +86,13 @@ const EXPORT_PATHS: Record<ExportJobTarget, string> = {
     collections: 'source-collections/export-jobs/',
     pythonCodeTools: 'python-code-tool/export-jobs/',
     mcpTools: 'mcp-tools/export-jobs/',
+    tools: 'tools/export-jobs/',
     auditFilterPresets: 'audit-filter-presets/export-jobs/',
     sessions: 'sessions/export-jobs/',
     classificationDecisionTables: 'classification-decision-table-node/export-jobs/',
     agentDefinitions: 'agent-definitions/export-jobs/',
+    venvs: 'venvs/export-jobs/',
+    customLibraries: 'custom-libraries/export-jobs/',
 };
 
 const TIMEOUT_MESSAGES: Record<TransferJobKind, string> = {

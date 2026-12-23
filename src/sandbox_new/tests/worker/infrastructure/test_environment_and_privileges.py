@@ -21,7 +21,17 @@ def test_the_base_environment_has_exactly_the_curated_keys():
         "PYTHONUNBUFFERED",
         "PYTHONDONTWRITEBYTECODE",
         "PATH",
+        "LITELLM_LOCAL_MODEL_COST_MAP",
     }
+
+
+def test_sandboxed_code_that_imports_litellm_uses_the_packaged_price_list_instead_of_fetching_it():
+    # LiteLLM skips the network fetch of its model price list only when this variable
+    # reads "true" case-insensitively; without it every ``import litellm`` in user or
+    # tool code calls out to raw.githubusercontent.com.
+    env = build_base_env("/venvs/venv-1abc/bin/python")
+
+    assert env["LITELLM_LOCAL_MODEL_COST_MAP"] == "True"
 
 
 def test_the_path_starts_with_the_venv_bin_directory():

@@ -1,42 +1,29 @@
+<!-- The shell is the dialog's frame; the issues panel hangs off its right edge, outside it (see the stylesheet). -->
 <div class="dialog-wrapper">
-    <div
-        class="dialog"
+    <app-dialog-shell
         data-test="model-config-dialog"
+        [dialogTitle]="title"
         (appEnterSubmit)="onSave()"
         [appEnterSubmitDisabled]="isSaveDisabled()"
     >
-        <div class="dialog__header">
-            <h2 class="dialog__title">{{ title }}</h2>
-            <div class="dialog__header-actions">
-                @if (!isLoading() && issues().length > 0) {
-                    <app-button
-                        iconSize="0.75rem"
-                        type="secondary"
-                        mod="small"
-                        leftIcon="exclamation-circle"
-                        [attr.aria-expanded]="isIssuesPanelOpen()"
-                        [attr.aria-label]="
-                            issues().length + ' issues. ' + (isIssuesPanelOpen() ? 'Hide' : 'Show') + ' issues panel'
-                        "
-                        (click)="toggleIssuesPanel()"
-                    >
-                        Show Issues
-                    </app-button>
-                }
-                <app-icon-button
-                    icon="x"
-                    ariaLabel="Close dialog"
-                    size="2rem"
-                    tooltip="Close"
-                    (onClick)="onCancel()"
-                />
-            </div>
-        </div>
+        @if (!isLoading() && issues().length > 0) {
+            <app-button
+                dialogHeaderActions
+                iconSize="0.75rem"
+                type="secondary"
+                mod="small"
+                leftIcon="exclamation-circle"
+                [attr.aria-expanded]="isIssuesPanelOpen()"
+                [attr.aria-label]="
+                    issues().length + ' issues. ' + (isIssuesPanelOpen() ? 'Hide' : 'Show') + ' issues panel'
+                "
+                (click)="toggleIssuesPanel()"
+            >
+                Show Issues
+            </app-button>
+        }
 
-        <app-error-banner
-            class="dialog__banner"
-            [message]="errorMessage()"
-        />
+        <app-error-banner [message]="errorMessage()" />
 
         @if (!isLoading()) {
             <div
@@ -53,52 +40,99 @@
                             tooltipText="A friendly name to identify this configuration across the app"
                             autocomplete="off"
                             [required]="true"
+                            [errorMessage]="controlErrors()['custom_name'] ?? ''"
                         />
                         <app-validation-errors [control]="form.controls.custom_name" />
                     </div>
-                    <div>
-                        <app-select
-                            class="dialog__provider"
-                            data-test="model-config-provider-select"
-                            formControlName="provider"
-                            label="Provider"
-                            variant="boxed"
-                            placeholder="Select a provider"
-                            tooltipText="The AI provider this configuration uses"
-                            searchPlaceholder="Search providers..."
-                            [required]="true"
-                            [showSearch]="true"
-                            [items]="providerItems()"
-                            (changed)="onProviderChange()"
-                        />
-                        <app-validation-errors [control]="form.controls.provider" />
-                    </div>
-                    <div>
-                        <app-select
-                            class="dialog__model"
-                            data-test="model-config-model-select"
-                            formControlName="model_name"
-                            label="Model"
-                            variant="boxed"
-                            placeholder="Select a model"
-                            tooltipText="The provider's model this configuration uses"
-                            searchPlaceholder="Search models..."
-                            [required]="true"
-                            [showSearch]="true"
-                            [allowCustomValue]="allowsCustomModel()"
-                            [items]="modelItems()"
-                            [grouped]="hasFavoriteModels()"
-                            (searchChange)="onModelSearch($event)"
-                            (changed)="onModelChange()"
-                            (itemAction)="onFavoriteToggle($event)"
-                        />
-                        @if (allowsCustomModel()) {
-                            <app-hint-message
-                                >Not listed? Type the model's name in the search and pick it.</app-hint-message
-                            >
+                    <!-- The organization allows no model of this kind: nothing to pick, and so nothing to save. -->
+                    @if (hasNoProviders()) {
+                        <app-hint-message tone="warning">
+                            <strong>No models available</strong><br />
+                            Ask an organization admin to enable models.
+                        </app-hint-message>
+                    } @else {
+                        <div>
+                            <app-select
+                                class="dialog__provider"
+                                data-test="model-config-provider-select"
+                                formControlName="provider"
+                                label="Provider"
+                                variant="boxed"
+                                placeholder="Select a provider"
+                                tooltipText="The AI provider this configuration uses"
+                                searchPlaceholder="Search providers..."
+                                [required]="true"
+                                [showSearch]="true"
+                                [invalid]="!!controlErrors()['provider']"
+                                [ariaDescribedby]="fieldErrorId('provider')"
+                                [items]="providerItems()"
+                                (changed)="onProviderChange()"
+                            />
+                            <app-validation-errors [control]="form.controls.provider" />
+                            <ng-container *ngTemplateOutlet="serverError; context: { $implicit: 'provider' }" />
+                        </div>
+                        @if (linksLlmConfig()) {
+                            <div>
+                                <app-select
+                                    data-test="model-config-llm-config-select"
+                                    formControlName="llm_config"
+                                    label="LLM configuration"
+                                    variant="boxed"
+                                    placeholder="Select an LLM configuration"
+                                    tooltipText="The LLM configuration that answers the questions"
+                                    searchPlaceholder="Search LLM configurations..."
+                                    [required]="true"
+                                    [showSearch]="true"
+                                    [invalid]="!!controlErrors()['llm_config']"
+                                    [ariaDescribedby]="fieldErrorId('llm_config')"
+                                    [items]="llmConfigItems()"
+                                />
+                                <app-hint-message>
+                                    @if (hasNoLlmConfigs()) {
+                                        No LLM configurations yet. Create one in the LLM section first.
+                                    } @else {
+                                        Its probabilities are the LLM's own estimate, not calibrated.
+                                    }
+                                </app-hint-message>
+                                <app-validation-errors [control]="form.controls.llm_config" />
+                                <ng-container *ngTemplateOutlet="serverError; context: { $implicit: 'llm_config' }" />
+                            </div>
+                        } @else {
+                            <div>
+                                <app-select
+                                    class="dialog__model"
+                                    data-test="model-config-model-select"
+                                    formControlName="model_name"
+                                    label="Model"
+                                    variant="boxed"
+                                    placeholder="Select a model"
+                                    tooltipText="The provider's model this configuration uses"
+                                    searchPlaceholder="Search models..."
+                                    [required]="true"
+                                    [invalid]="!!controlErrors()['model_name']"
+                                    [ariaDescribedby]="fieldErrorId('model_name')"
+                                    [showSearch]="true"
+                                    [allowCustomValue]="allowsCustomModel()"
+                                    [items]="modelItems()"
+                                    [grouped]="hasFavoriteModels()"
+                                    (searchChange)="onModelSearch($event)"
+                                    (changed)="onModelChange()"
+                                    (itemAction)="onFavoriteToggle($event)"
+                                />
+                                @if (allowsCustomModel()) {
+                                    <app-hint-message>
+                                        @if (hasNoListedModels()) {
+                                            No allowed models for this provider. Type a custom model name.
+                                        } @else {
+                                            Not listed? Type the model's name in the search and pick it.
+                                        }
+                                    </app-hint-message>
+                                }
+                                <app-validation-errors [control]="form.controls.model_name" />
+                                <ng-container *ngTemplateOutlet="serverError; context: { $implicit: 'model_name' }" />
+                            </div>
                         }
-                        <app-validation-errors [control]="form.controls.model_name" />
-                    </div>
+                    }
                 </section>
 
                 @if (schemas(); as current) {
@@ -113,6 +147,8 @@
                                 [label]="mainSecretLabel()"
                                 [tooltipText]="mainSecretHelpText()"
                                 searchPlaceholder="Search a secret..."
+                                [invalid]="!!controlErrors()['api_key_secret_id']"
+                                [ariaDescribedby]="fieldErrorId('api_key_secret_id')"
                                 [showSearch]="true"
                                 [items]="secretItems()"
                             />
@@ -123,6 +159,9 @@
                                 </app-hint-message>
                             }
                             <app-validation-errors [control]="form.controls.api_key_secret_id" />
+                            <ng-container
+                                *ngTemplateOutlet="serverError; context: { $implicit: 'api_key_secret_id' }"
+                            />
                         </div>
                         @if (hasConnectionFields()) {
                             <app-schema-form
@@ -131,7 +170,7 @@
                                 [schema]="current.connection"
                                 [value]="connection()"
                                 [errors]="fieldErrors()"
-                                [placeholders]="connectionPlaceholders"
+                                [placeholders]="connectionPlaceholders()"
                                 (valueChange)="onConnectionChange($event)"
                             />
                         }
@@ -149,14 +188,16 @@
                                 <app-validation-errors [control]="form.controls.timeout" />
                             </div>
                         }
-                        <app-key-value-list
-                            formControlName="extra_headers"
-                            label="Header Configuration"
-                            tooltipText="Custom HTTP headers sent with every API request, e.g. for proxies or extra auth"
-                            namePlaceholder="Header name"
-                            valuePlaceholder="Header value"
-                            addLabel="Add Header"
-                        />
+                        @if (!isDecision) {
+                            <app-key-value-list
+                                formControlName="extra_headers"
+                                label="Header Configuration"
+                                tooltipText="Custom HTTP headers sent with every API request, e.g. for proxies or extra auth"
+                                namePlaceholder="Header name"
+                                valuePlaceholder="Header value"
+                                addLabel="Add Header"
+                            />
+                        }
                     </section>
 
                     @if (hasSettings()) {
@@ -191,33 +232,75 @@
                             data-field-path="pricing"
                         >
                             <h3 class="dialog__section-title">Pricing</h3>
-                            <div data-field-path="pricing.input_price_per_million">
-                                <app-input-number
-                                    formControlName="input_price_per_million"
-                                    placeholder="Provider default"
-                                    label="Input price (USD / 1M tokens)"
-                                    [min]="0"
-                                    [allowDecimal]="true"
-                                    [alwaysShowSteps]="true"
-                                    [tooltipText]="INPUT_TOKEN_PRICE_HINT"
-                                />
-                                <app-validation-errors
-                                    [control]="form.controls.pricing.controls.input_price_per_million"
-                                />
-                            </div>
-                            <div data-field-path="pricing.output_price_per_million">
-                                <app-input-number
-                                    formControlName="output_price_per_million"
-                                    placeholder="Provider default"
-                                    label="Output price (USD / 1M tokens)"
-                                    [min]="0"
-                                    [allowDecimal]="true"
-                                    [alwaysShowSteps]="true"
-                                    [tooltipText]="TOKEN_PRICE_HINT"
-                                />
-                                <app-validation-errors
-                                    [control]="form.controls.pricing.controls.output_price_per_million"
-                                />
+                            <div class="dialog__price-grid">
+                                <div data-field-path="pricing.input_price_per_million">
+                                    <app-input-number
+                                        formControlName="input_price_per_million"
+                                        placeholder="Provider default"
+                                        label="Input price (USD / 1M tokens)"
+                                        [min]="0"
+                                        [allowDecimal]="true"
+                                        [alwaysShowSteps]="true"
+                                        [tooltipText]="INPUT_TOKEN_PRICE_HINT"
+                                    />
+                                    <app-validation-errors
+                                        [control]="form.controls.pricing.controls.input_price_per_million"
+                                    />
+                                </div>
+                                <div data-field-path="pricing.output_price_per_million">
+                                    <app-input-number
+                                        formControlName="output_price_per_million"
+                                        placeholder="Provider default"
+                                        label="Output price (USD / 1M tokens)"
+                                        [min]="0"
+                                        [allowDecimal]="true"
+                                        [alwaysShowSteps]="true"
+                                        [tooltipText]="TOKEN_PRICE_HINT"
+                                    />
+                                    <app-validation-errors
+                                        [control]="form.controls.pricing.controls.output_price_per_million"
+                                    />
+                                </div>
+                                <div data-field-path="pricing.cache_read_price_per_million">
+                                    <div
+                                        class="dialog__tooltip-host"
+                                        [matTooltip]="CACHE_PRICES_DISABLED_HINT"
+                                        [matTooltipDisabled]="!areCachePricesDisabled()"
+                                    >
+                                        <app-input-number
+                                            formControlName="cache_read_price_per_million"
+                                            placeholder="Provider default"
+                                            label="Cache read price per 1M tokens"
+                                            [min]="0"
+                                            [allowDecimal]="true"
+                                            [alwaysShowSteps]="true"
+                                            [tooltipText]="TOKEN_PRICE_HINT"
+                                        />
+                                    </div>
+                                    <app-validation-errors
+                                        [control]="form.controls.pricing.controls.cache_read_price_per_million"
+                                    />
+                                </div>
+                                <div data-field-path="pricing.cache_write_price_per_million">
+                                    <div
+                                        class="dialog__tooltip-host"
+                                        [matTooltip]="CACHE_PRICES_DISABLED_HINT"
+                                        [matTooltipDisabled]="!areCachePricesDisabled()"
+                                    >
+                                        <app-input-number
+                                            formControlName="cache_write_price_per_million"
+                                            placeholder="Provider default"
+                                            label="Cache write price per 1M tokens"
+                                            [min]="0"
+                                            [allowDecimal]="true"
+                                            [alwaysShowSteps]="true"
+                                            [tooltipText]="TOKEN_PRICE_HINT"
+                                        />
+                                    </div>
+                                    <app-validation-errors
+                                        [control]="form.controls.pricing.controls.cache_write_price_per_million"
+                                    />
+                                </div>
                             </div>
                             @if (form.controls.pricing.hasError('pricePair') && form.controls.pricing.touched) {
                                 <app-validation-errors [control]="form.controls.pricing" />
@@ -228,23 +311,23 @@
             </div>
         }
 
-        <div class="dialog__footer">
-            <app-button
-                type="outline-primary"
-                (click)="onCancel()"
-            >
-                Cancel
-            </app-button>
-            <app-button
-                type="primary"
-                data-test="model-config-save-button"
-                [disabled]="isSaveDisabled()"
-                (click)="onSave()"
-            >
-                {{ saveLabel }}
-            </app-button>
-        </div>
-    </div>
+        <app-button
+            dialogFooter="cancel"
+            type="outline-primary"
+            (click)="onCancel()"
+        >
+            Cancel
+        </app-button>
+        <app-button
+            dialogFooter
+            type="primary"
+            data-test="model-config-save-button"
+            [disabled]="isSaveDisabled()"
+            (click)="onSave()"
+        >
+            {{ saveLabel }}
+        </app-button>
+    </app-dialog-shell>
 
     @if (isIssuesPanelOpen() && issues().length > 0) {
         <app-issues-panel
@@ -255,3 +338,18 @@
         />
     }
 </div>
+
+<ng-template
+    #serverError
+    let-field
+>
+    @if (controlErrors()[field]; as reason) {
+        <p
+            class="dialog__field-error text-body-small"
+            [id]="fieldErrorId(field)"
+            role="alert"
+        >
+            {{ reason }}
+        </p>
+    }
+</ng-template>

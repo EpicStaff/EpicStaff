@@ -13,17 +13,18 @@ from django.conf import settings
 from rbac.models import Organization
 from src.shared.models.graph_nodes import EndNodeData, GraphData, PythonNodeData
 from src.shared.models.sessions import SessionData
-from src.shared.models.storage_scope import StorageAction
+from src.shared.models.storage_scope import StorageAction, StorageGrant
 from src.shared.models.tools import PythonCodeData
 from storage_credentials.exceptions import (
     CredentialScopeValidationError,
     OrgStorageCredentialMissingError,
     TemporaryCredentialIssueError,
 )
+from realtime.models import RealtimeAgentChat
 from storage_credentials.models import TemporaryStorageAccount
 from storage_credentials.services.org_credential_store import org_credential_store
 from storage_credentials.services.session_credential_service import session_credential_service
-from tables.models import Graph, PythonCodeResult, RealtimeAgentChat, Secret, Session
+from tables.models import Graph, PythonCodeResult, Secret, Session
 
 GATEWAY = "storage_credentials.services.session_credential_service.StorageAdminGateway"
 BUCKET = settings.STORAGE_BUCKET_NAME
@@ -65,7 +66,9 @@ def gateway():
         yield instances
 
 
-def _storage_node(name: str, paths: list[str], org_prefix: str = "org_123") -> PythonNodeData:
+def _storage_node(
+    name: str, paths: list[str], org_prefix: str = "org_123", grant: StorageGrant | None = None
+) -> PythonNodeData:
     return PythonNodeData(
         node_name=name,
         python_code=PythonCodeData(
@@ -76,9 +79,15 @@ def _storage_node(name: str, paths: list[str], org_prefix: str = "org_123") -> P
             use_storage=True,
             storage_allowed_paths=paths,
             storage_org_prefix=org_prefix,
+            storage_grant=grant,
         ),
         input_map={},
     )
+
+
+def _granted_node() -> PythonNodeData:
+    """A node with its own storage grant: the session does not start without its account."""
+    return _storage_node("node", ["test_path/"], grant=StorageGrant(read=True))
 
 
 def _session_data(session_id: int, nodes: list[PythonNodeData]) -> SessionData:
@@ -168,7 +177,7 @@ def test_a_failed_db_write_is_reported_without_the_db_error_or_the_key(session, 
     ):
         with pytest.raises(TemporaryCredentialIssueError) as exc_info:
             session_credential_service.issue_for_session(
-                session_data=_session_data(session.id, [_storage_node("node", ["test_path/"])]),
+                session_data=_session_data(session.id, [_granted_node()]),
                 session_orm=session,
                 org=org,
             )
@@ -216,14 +225,9 @@ def test_a_realtime_chat_account_is_scoped_under_the_minting_orgs_prefix_and_rec
     assert TemporaryStorageAccount.objects.filter(realtime_agent_chat=chat, access_key="key_1").exists()
 
 
-@pytest.mark.parametrize(
-    ("ttl_hours", "expected_expiration"),
-    [(0, None), (6, timedelta(hours=6))],
-    ids=["zero-means-no-expiration", "hours"],
-)
-def test_the_ttl_sets_the_account_lifetime(python_code_result, gateway, org, settings, ttl_hours, expected_expiration):
-    """The backend rejects a ~100-year expiration, so "no expiration" is an omitted one."""
-    settings.STORAGE_TEMP_CREDENTIALS_TTL_HOURS = ttl_hours
+def test_a_minted_account_expires_after_the_configured_ttl(python_code_result, gateway, org, settings):
+    """The backend expires the account itself, so a key whose revoke failed still ends."""
+    settings.STORAGE_TEMP_CREDENTIALS_TTL_HOURS = 6
 
     session_credential_service.issue_for_test_run(
         python_code_result=python_code_result,
@@ -234,7 +238,7 @@ def test_the_ttl_sets_the_account_lifetime(python_code_result, gateway, org, set
     )
 
     (minting_gateway,) = gateway
-    assert _minted_call(minting_gateway)["expiration"] == expected_expiration
+    assert _minted_call(minting_gateway)["expiration"] == timedelta(hours=6)
 
 
 @pytest.mark.parametrize(
@@ -287,7 +291,7 @@ def test_an_org_without_its_storage_credential_gets_the_missing_credential_error
 
     with pytest.raises(OrgStorageCredentialMissingError):
         session_credential_service.issue_for_session(
-            session_data=_session_data(session.id, [_storage_node("node", ["test_path/"])]),
+            session_data=_session_data(session.id, [_granted_node()]),
             session_orm=session,
             org=org,
         )
@@ -301,7 +305,7 @@ def test_an_unreadable_storage_credential_is_a_temporary_issue(session, gateway,
 
     with pytest.raises(TemporaryCredentialIssueError):
         session_credential_service.issue_for_session(
-            session_data=_session_data(session.id, [_storage_node("node", ["test_path/"])]),
+            session_data=_session_data(session.id, [_granted_node()]),
             session_orm=session,
             org=org,
         )

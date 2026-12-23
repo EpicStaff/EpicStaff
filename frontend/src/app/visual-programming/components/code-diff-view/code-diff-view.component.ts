@@ -1,6 +1,8 @@
-import { Component, computed, DestroyRef, ElementRef, inject, input, NgZone } from '@angular/core';
+import { Component, computed, DestroyRef, ElementRef, inject, Injector, input, NgZone } from '@angular/core';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { DiffEditorComponent, DiffEditorModel } from 'ngx-monaco-editor-v2';
+
+import { followCodeEditorPreferences } from '../../../services/code-editor-preferences.util';
 
 /** The languages a changed field is written in: code, or JSON (a Start node's variables, an End node's output map). */
 export type CodeDiffLanguage = 'python' | 'json';
@@ -9,7 +11,8 @@ export type CodeDiffLanguage = 'python' | 'json';
  * Inline (one column, removed lines above added ones): a side-by-side view has no room in a node panel. Both sides
  * read-only. Every whitespace difference is shown, as indentation is meaning in Python and the field mark counts it
  * too (JSON is indented the same on both sides, so it shows none of its own). Unchanged blocks are folded ("N hidden
- * lines", opened on click). The theme is the code editor's.
+ * lines", opened on click). The theme, word wrap and minimap are the code editor's; so is the font size, which the
+ * user's preferences set on each built editor, as they do on the code editor this view stands in for.
  */
 const DIFF_EDITOR_OPTIONS: MonacoEditor.IStandaloneDiffEditorConstructionOptions = {
     theme: 'vs-dark',
@@ -75,6 +78,7 @@ export class CodeDiffViewComponent {
 
     private editor: MonacoEditor.IStandaloneDiffEditor | null = null;
     private resizeObserver: ResizeObserver | null = null;
+    private readonly injector = inject(Injector);
     private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
     private readonly zone = inject(NgZone);
 
@@ -85,6 +89,7 @@ export class CodeDiffViewComponent {
     /** Called again for each rebuilt editor. */
     protected onEditorInit(editor: MonacoEditor.IStandaloneDiffEditor): void {
         this.editor = editor;
+        followCodeEditorPreferences(editor, this.injector);
         if (this.resizeObserver) return;
         this.zone.runOutsideAngular(() => {
             this.resizeObserver = new ResizeObserver(() => this.editor?.layout());

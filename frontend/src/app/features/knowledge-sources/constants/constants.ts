@@ -22,8 +22,6 @@ export const CSV_HEADERS_LEVEL_DEFAULT = 1;
 export const CSV_HEADERS_LEVEL_MIN = 0;
 export const CSV_HEADERS_LEVEL_MAX = 100;
 
-export const MAX_DOCUMENT_SIZE = 20 * 1024 * 1024; // 20 MB
-
 /** Longest "Guidance for Agents" (collection description) the backend accepts — keep in sync with
  * COLLECTION_DESCRIPTION_MAX_LENGTH in src/django_app/tables/serializers/knowledge_serializers.py. */
 export const COLLECTION_DESCRIPTION_MAX_LENGTH = 2000;

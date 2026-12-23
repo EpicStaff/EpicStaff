@@ -18,7 +18,6 @@ from agents.models.agent_models import (
     SurfacePlace,
 )
 from agents.models.surface_models import Surface
-from agents.services.prompt_caching import agent_prompt_caching_available
 from agents.services.surface_service import AgentDefinitionSurfaceService
 from agents.validators.surface_validator import SurfaceValidator
 
@@ -135,7 +134,6 @@ class AgentDefinitionReadSerializer(LastEditFieldsSerializerMixin, serializers.M
             "max_iter",
             "max_rpm",
             "max_execution_time",
-            "prompt_caching_enabled",
             "max_retry_limit",
             "default_temperature",
             "max_tool_calls",
@@ -143,7 +141,7 @@ class AgentDefinitionReadSerializer(LastEditFieldsSerializerMixin, serializers.M
             "max_consecutive_failures",
             "schema_max_retries",
             "metadata",
-            "group",
+            "labels",
             "default_surfaces",
             "agent_definition_realtime_config_id",
             "has_realtime_definition",
@@ -170,21 +168,20 @@ class AgentDefinitionWriteSerializer(
 
     last_edit_state_serializer_class = AgentDefinitionReadSerializer
 
-    # The model and provider are read by the prompt caching rule in `validate`.
     llm_config = OrgScopedPrimaryKeyRelatedField(
-        queryset=LLMConfig.objects.select_related("model__llm_provider"),
+        queryset=LLMConfig.objects.all(),
         required=False,
         allow_null=True,
     )
     fallback_llm_config = OrgScopedPrimaryKeyRelatedField(
-        queryset=LLMConfig.objects.select_related("model__llm_provider"),
+        queryset=LLMConfig.objects.all(),
         required=False,
         allow_null=True,
     )
-    group = OrgScopedPrimaryKeyRelatedField(
-        queryset=Label.objects.filter(scope=Label.Scope.AGENT),
+    labels = OrgScopedPrimaryKeyRelatedField(
+        many=True,
         required=False,
-        allow_null=True,
+        queryset=Label.objects.filter(scope=Label.Scope.AGENT),
     )
     default_surfaces = AgentDefaultSurfaceWriteSerializer(many=True, required=False)
     instruction_list = InstructionListField(required=False)
@@ -210,7 +207,6 @@ class AgentDefinitionWriteSerializer(
             "max_iter",
             "max_rpm",
             "max_execution_time",
-            "prompt_caching_enabled",
             "max_retry_limit",
             "default_temperature",
             "max_tool_calls",
@@ -218,7 +214,7 @@ class AgentDefinitionWriteSerializer(
             "max_consecutive_failures",
             "schema_max_retries",
             "metadata",
-            "group",
+            "labels",
             "default_surfaces",
         ]
 
@@ -239,7 +235,6 @@ class AgentDefinitionWriteSerializer(
         self.validate_default_model_choice(attrs)
         primary, uses_default, fallback = self._effective_llm_configs(attrs)
         self._validate_fallback_llm_config(primary, uses_default, fallback)
-        self._apply_prompt_caching_rule(attrs, primary, uses_default, fallback)
 
         default_surfaces_data = attrs.get("default_surfaces")
 
@@ -263,21 +258,6 @@ class AgentDefinitionWriteSerializer(
             "fallback_llm_config", self.instance.fallback_llm_config if self.instance else None
         )
         return primary, uses_default, fallback
-
-    def _apply_prompt_caching_rule(self, attrs, primary, uses_default, fallback):
-        # The form offers caching only for a model that takes markers, so a value it can
-        # no longer show is not kept: switching back to such a model leaves caching off.
-        caching_enabled = attrs.get(
-            "prompt_caching_enabled",
-            self.instance.prompt_caching_enabled if self.instance else False,
-        )
-        if caching_enabled and not agent_prompt_caching_available(
-            primary,
-            fallback,
-            use_default_llm_config=uses_default,
-            org_id=self.default_model_org_id(attrs),
-        ):
-            attrs["prompt_caching_enabled"] = False
 
     def _validate_fallback_llm_config(self, primary, uses_default, fallback):
         if fallback is None:

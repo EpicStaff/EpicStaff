@@ -12,6 +12,7 @@
     <div
         class="section__header"
         [class.section__header--with-table]="rows().length > 0"
+        [attr.data-tour]="sectionHeaderTourAnchor()"
     >
         <app-svg-icon
             [icon]="isArrayValuesMode() ? 'square-brackets' : config().icon"
@@ -24,6 +25,7 @@
                 type="button"
                 class="section__add-btn"
                 [attr.aria-label]="isArrayValuesMode() ? 'Add element' : 'Add row'"
+                [attr.data-tour]="sectionAddButtonTourAnchor()"
                 [matTooltip]="isArrayValuesMode() ? 'Add element' : 'Add row'"
                 (click)="addRow()"
             >
@@ -49,11 +51,13 @@
         [navigateCellKey]="'default_value'"
         [navigateCellLabel]="navigateCellLabel"
         [isCellDisabled]="isCellDisabled"
+        [readOnly]="readOnly()"
         [externalDuplicates]="externalDuplicates()"
         [getCellExtraValidators]="cellExtraValidators()"
         [rowDropListId]="!isArrayValuesMode() && rows().length > 0 ? rowDropListId() : null"
         [rowDropListConnectedTo]="!isArrayValuesMode() && rows().length > 0 ? rowDropListConnectedTo() : []"
         [rowSyncRevision]="effectiveRowSyncRevision()"
+        [getCellTourAnchor]="getCellTourAnchor()"
         (rowsChange)="onRowsChange($event)"
         (navigateRow)="onNavigate($event)"
         (crossListDrop)="onCrossListDrop($any($event))"

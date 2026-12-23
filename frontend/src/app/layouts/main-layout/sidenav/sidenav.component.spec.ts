@@ -36,7 +36,7 @@ describe('LeftSidebarComponent page shortcuts', () => {
     let leaveFlowAllowed: boolean;
     let workspaceAllowed: boolean;
     let settingsAllowed: boolean;
-    let config: { isSessionAuditEnabled: boolean; isUserAuditEnabled: boolean };
+    let config: { isSessionAuditEnabled: boolean; isUserAuditEnabled: boolean; isRealtimeEnabled: boolean };
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
@@ -44,7 +44,7 @@ describe('LeftSidebarComponent page shortcuts', () => {
         leaveFlowAllowed = true;
         workspaceAllowed = true;
         settingsAllowed = true;
-        config = { isSessionAuditEnabled: false, isUserAuditEnabled: false };
+        config = { isSessionAuditEnabled: false, isUserAuditEnabled: false, isRealtimeEnabled: true };
         TestBed.configureTestingModule({
             providers: [
                 {
@@ -60,6 +60,7 @@ describe('LeftSidebarComponent page shortcuts', () => {
                     { path: 'flows', children: [] },
                     { path: 'flows/:id', children: [], canDeactivate: [() => leaveFlowAllowed] },
                     { path: 'chats', children: [] },
+                    { path: 'approvals', children: [] },
                     { path: 'audit', children: [] },
                     { path: 'recycle-bin', children: [] },
                     { path: 'settings', children: [] },
@@ -79,7 +80,10 @@ describe('LeftSidebarComponent page shortcuts', () => {
                         isSuperadmin: false,
                     },
                 },
-                { provide: GuidedTourService, useValue: { replayableTours: signal([]), start: vi.fn() } },
+                {
+                    provide: GuidedTourService,
+                    useValue: { replayableTours: signal([]), activeTour: signal(null), start: vi.fn() },
+                },
                 { provide: ConfigService, useValue: config },
             ],
         });
@@ -118,12 +122,47 @@ describe('LeftSidebarComponent page shortcuts', () => {
     }
 
     /** A sidebar rendered after the test set the audit switches and permissions. */
-    function renderedAuditLink(): Element | null {
+    function renderedLink(label: string): Element | null {
         const sidebar = TestBed.createComponent(LeftSidebarComponent);
         sidebar.componentRef.setInput('width', 60);
         sidebar.detectChanges();
-        return (sidebar.nativeElement as HTMLElement).querySelector('.sidenav-nav-link[aria-label="Audit"]');
+        return (sidebar.nativeElement as HTMLElement).querySelector(`.sidenav-nav-link[aria-label="${label}"]`);
     }
+
+    /** The names of the links a sidebar rendered after the test set the switches and permissions shows. */
+    function renderedLinkNames(): string[] {
+        const sidebar = TestBed.createComponent(LeftSidebarComponent);
+        sidebar.componentRef.setInput('width', 60);
+        sidebar.detectChanges();
+        return Array.from((sidebar.nativeElement as HTMLElement).querySelectorAll('a[href]')).map(
+            (link) => link.getAttribute('aria-label') ?? link.textContent!.trim()
+        );
+    }
+
+    it.each([
+        { voice: true, shown: true },
+        { voice: false, shown: false },
+    ])('shows Agent Chats only while voice is on (voice on: $voice)', ({ voice, shown }) => {
+        config.isRealtimeEnabled = voice;
+
+        expect(renderedLinkNames().includes('Agent Chats')).toBe(shown);
+    });
+
+    // The Agents page has the tools; without agents it opens on them alone.
+    it.each([
+        { role: 'agents and tools', hidden: [] as ResourceCode[], link: null },
+        { role: 'tools but not agents', hidden: [ResourceCode.Agents], link: '/agents' },
+        { role: 'neither', hidden: [ResourceCode.Agents, ResourceCode.Tools], link: null },
+    ])('for a user who may read $role, the Tools item leads to $link', ({ hidden, link }) => {
+        hidden.forEach((resource) => hiddenResources.add(resource));
+        const sidebar = TestBed.createComponent(LeftSidebarComponent);
+        sidebar.componentRef.setInput('width', 60);
+        sidebar.detectChanges();
+
+        const item = (sidebar.nativeElement as HTMLElement).querySelector('.sidenav-nav-link[aria-label="Tools"]');
+
+        expect(item?.getAttribute('href') ?? null).toBe(link);
+    });
 
     it.each([
         {
@@ -155,18 +194,20 @@ describe('LeftSidebarComponent page shortcuts', () => {
             config.isUserAuditEnabled = userActions;
             hidden.forEach((resource) => hiddenResources.add(resource));
 
-            expect(renderedAuditLink() !== null).toBe(shown);
+            expect(renderedLink('Audit') !== null).toBe(shown);
         }
     );
 
     it.each([
-        {
-            name: 'Tools',
-            hide: () => hiddenResources.add(ResourceCode.Tools),
-            start: '/agents',
-            code: 'ArrowDown',
-            expected: '/venvs',
-        },
+        { name: 'without Flows read', hidden: [ResourceCode.Flows], shown: true },
+        { name: 'with Flows read', hidden: [] as ResourceCode[], shown: false },
+    ])('shows the Approvals item only to a user $name', ({ hidden, shown }) => {
+        hidden.forEach((resource) => hiddenResources.add(resource));
+
+        expect(renderedLink('Approvals') !== null).toBe(shown);
+    });
+
+    it.each([
         {
             name: 'Administration',
             hide: () => (workspaceAllowed = false),

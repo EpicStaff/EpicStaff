@@ -29,6 +29,7 @@ import { MAT_TOOLTIP_DEFAULT_OPTIONS, MatTooltipModule, TooltipPosition } from '
 import {
     AppSvgIconComponent,
     CustomInputComponent,
+    dialogShellConfig,
     SelectComponent,
     SelectDropdownComponent,
     SelectDropdownHeaderAction,
@@ -68,6 +69,7 @@ import { KeyValueTablesStorageService } from '../../../../features/key-value-tab
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { KEY_VALUE_MODE_LABELS } from '../../../core/constants/key-value-mode-visuals';
+import { canCreateVariableAtPath } from '../../../core/helpers/create-variable.validator';
 import {
     canConfigureMode,
     duplicateWriteKeys,
@@ -92,6 +94,17 @@ import {
     valuePathHint,
     writeSourcePath,
 } from '../../../core/helpers/key-value-node.helpers';
+import {
+    buildVariablePickerItems,
+    InsertResult,
+    isContainerAtPath,
+    isPlainEnter,
+    VariablePathPicker,
+    variablePathToSegments,
+    variablesDisplayToFormValue,
+    variablesFormValueToDisplay,
+    withoutUsedPaths,
+} from '../../../core/helpers/variable-path-picker';
 import { KeyValueEntry, KeyValueMode, KeyValueReadWriteEntry } from '../../../core/models/key-value-node.model';
 import { KeyValueNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
@@ -102,15 +115,7 @@ import { SidePanelService } from '../../../services/side-panel.service';
 import { keyedListRowChanges, linkedEntityFormat, reordersKeyedList } from '../../../utils/diff';
 import { DiffFieldMarkChange, DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { DiffTooltipSide, sideAwayFrom } from '../../diff-field-mark/diff-mark-tooltip.component';
-import { PickerItem } from '../../input-map/var-picker-flat.component';
-import {
-    buildVariablePickerItems,
-    isPlainEnter,
-    VariablePathPicker,
-    variablesDisplayToFormValue,
-    variablesFormValueToDisplay,
-    withoutUsedPaths,
-} from '../../input-map/variable-path-picker';
+import { CreateProposal, PickerItem } from '../../input-map/var-picker-flat.component';
 import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
 import { highlightVariablesHtml } from '../shared/variable-highlight-textarea/highlight-variables';
 import { VariableDropdownOverlayComponent } from '../shared/variable-highlight-textarea/variable-dropdown-overlay/variable-dropdown-overlay.component';
@@ -315,16 +320,45 @@ export class KeyValueNodePanelComponent extends BaseSidePanel<KeyValueNodeModel>
     // is still offered. Write rows may share a source, so each is offered every variable.
     protected readonly variablePicker = new VariablePathPicker({
         itemsFor: (rowIndex) => (this.mode() === 'read' ? this.readTargetItemsFor(rowIndex) : this.variableItems()),
-        insert: (rowIndex, path) => {
+        // Picking a container (object/array) appends `.` and keeps the picker open, so the user can
+        // descend into its children, as the Input List does.
+        insert: (rowIndex, path, input): InsertResult | void => {
+            const state = this.flowService.startNodeInitialState();
+            const segments = variablePathToSegments(path);
+            const isContainer = segments.length > 0 && isContainerAtPath(state, segments);
+            const nextPath = isContainer ? path + '.' : path;
             const control = this.entries.at(rowIndex).get('value');
-            control?.setValue(path);
+            control?.setValue(nextPath);
             control?.markAsDirty();
+            if (isContainer) {
+                input.value = variablesFormValueToDisplay(nextPath);
+                return { keepOpen: true };
+            }
         },
         pathOf: (displayValue: string) => {
             const rawPath = writeSourcePath(displayValue);
             if (!rawPath) return 'variables.';
             if (rawPath.startsWith('.')) return 'variables' + rawPath;
             return 'variables.' + rawPath;
+        },
+        proposeCreate: (_rowIndex, query): CreateProposal | null => {
+            if (this.mode() === 'write') return null;
+            const trimmed = query.trim();
+            if (trimmed === '' || trimmed.endsWith('.')) return null;
+            const segments = trimmed.split('.');
+            const state = this.flowService.startNodeInitialState();
+            if (!canCreateVariableAtPath(segments, state)) return null;
+            return { segments, label: trimmed };
+        },
+        create: (rowIndex, segments): void => {
+            const result = this.flowService.addVariableAtPath(segments, null);
+            if (!result.ok) return;
+            const fullPath = 'variables.' + segments.join('.');
+            const valueCtrl = this.entries.at(rowIndex).get('value');
+            valueCtrl?.setValue(fullPath);
+            valueCtrl?.markAsDirty();
+            this.sidePanelService.triggerAutosave();
+            this.variablePicker.close();
         },
     });
     // The same picker for a `{variables.…` placeholder at a key's caret; any flow variable may go into a key.
@@ -546,7 +580,7 @@ export class KeyValueNodePanelComponent extends BaseSidePanel<KeyValueNodeModel>
     protected openCreateTable(): void {
         this.tableDropdown()?.close();
         this.dialog
-            .open<KeyValueTable | null>(KeyValueTableDialogComponent, { width: '480px' })
+            .open<KeyValueTable | null>(KeyValueTableDialogComponent, dialogShellConfig())
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((table) => {
                 if (!table) return;

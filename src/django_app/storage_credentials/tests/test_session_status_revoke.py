@@ -9,6 +9,7 @@ import json
 from unittest import mock
 
 import pytest
+from django.db.models.query import QuerySet
 
 from rbac.models import Organization
 from storage_credentials.models import TemporaryStorageAccount
@@ -65,7 +66,7 @@ def test_terminal_status_revokes_the_sessions_credentials_and_drops_the_row(
 
 
 @pytest.mark.parametrize("failure", ["revoke-fails", "row-delete-fails"])
-def test_a_failed_cleanup_keeps_the_row_for_a_retry_and_still_ends_the_session(
+def test_a_failed_cleanup_keeps_the_row_and_still_ends_the_session(
     session, gateway, django_capture_on_commit_callbacks, failure
 ):
     account = TemporaryStorageAccount.objects.create(session=session, access_key="test_access_key")
@@ -73,9 +74,15 @@ def test_a_failed_cleanup_keeps_the_row_for_a_retry_and_still_ends_the_session(
         gateway.delete_service_account.side_effect = Exception("Revoke failed")
         _report_status(session, Session.SessionStatus.END, django_capture_on_commit_callbacks)
     else:
-        with mock.patch(
-            "django.db.models.query.QuerySet.delete", side_effect=Exception("Delete failed")
-        ):
+        real_delete = QuerySet.delete
+
+        def delete_failing_for_accounts(queryset):
+            # Only the account rows fail: the rest of the status update deletes rows too.
+            if queryset.model is TemporaryStorageAccount:
+                raise Exception("Delete failed")
+            return real_delete(queryset)
+
+        with mock.patch.object(QuerySet, "delete", delete_failing_for_accounts):
             _report_status(session, Session.SessionStatus.END, django_capture_on_commit_callbacks)
 
     assert TemporaryStorageAccount.objects.filter(id=account.id).exists()

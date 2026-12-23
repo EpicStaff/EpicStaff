@@ -17,7 +17,9 @@ Four terms are used throughout this guide.
   inside a collection.
 
 - **Document** — a file uploaded into a collection. Supported formats are **PDF, CSV, MD, DOCX, TXT,
-  JSON, HTML**. The maximum size of a single file is **20 MB**.
+  JSON, HTML**. The maximum size of a single file is set per deployment by the
+  `DJANGO_MAX_UPLOAD_FILE_SIZE` environment variable (default **50 MB**); ask your administrator
+  if you are unsure of your current cap.
 
 - **RAG** (Retrieval-Augmented Generation) — the method the system uses to find the relevant
   fragments of your documents for an agent's question. EpicStaff ships with two RAG types:
@@ -278,7 +280,11 @@ Steps:
 - **`Basic`** — vector search (like Naive RAG, but over the graph index).
 - **`Local`** — combines data from the knowledge graph with text chunks of the source documents.
   Suited to questions about specific entities mentioned in the documents.
-- **`Global`** and **`DRIFT`** — **not available yet** (`Not available yet`).
+- **`Global`** — reasons over the whole corpus using the community reports built during indexing.
+  Suited to high-level, thematic questions where the answer is not in any single document.
+- **`DRIFT`** — starts as a `Local` search and then expands into neighbouring communities when the
+  first answer is incomplete. Heavier than `Local`, but better for questions that need context
+  beyond the first-hit entities.
 
 **`Basic` parameters:**
 - **`Prompt`** — a custom general-knowledge instruction (up to 1000 characters). Empty = default.
@@ -310,7 +316,7 @@ Statuses appear on documents and on RAGs during and after indexing:
 | Status | Meaning |
 |---|---|
 | **`New`** | The RAG was just created; indexing has not run yet. |
-| **`Processing`** | Indexing is in progress (chunking + embeddings). Wait for it to finish. |
+| **`Processing`** | Indexing is in progress (chunking + embeddings). Wait for it to finish. If the service restarts meanwhile, the run ends as `Failed` (a document goes back to `New` or `Outdated`); start indexing again. |
 | **`Completed`** | Indexed successfully and ready for search. |
 | **`Outdated`** | The configuration changed after indexing (tooltip `Indexed config outdated`). A re-index is needed. |
 | **`Partial`** | Some documents were indexed, some were not. |
@@ -329,9 +335,9 @@ Statuses appear on documents and on RAGs during and after indexing:
 - **Graph RAG finds nothing in non-txt files.** Graph RAG reliably processes text files; PDF/DOCX/HTML
   may yield empty results. Upload text versions of documents for Graph RAG.
 
-- **`Failed` status.** Indexing failed. Check that the files are valid and under 20 MB, that a
-  suitable chunking strategy is selected, and run indexing again. If it keeps failing, contact the
-  team.
+- **`Failed` status.** Indexing failed. Check that the files are valid and under your deployment's
+  upload cap (see `DJANGO_MAX_UPLOAD_FILE_SIZE`, default **50 MB**), that a suitable chunking
+  strategy is selected, and run indexing again. If it keeps failing, contact the team.
 
 - **The agent doesn't search a collection even though it's attached.** Make sure `Guidance for Agents`
   clearly describes which questions the collection answers — the agent relies on this description to

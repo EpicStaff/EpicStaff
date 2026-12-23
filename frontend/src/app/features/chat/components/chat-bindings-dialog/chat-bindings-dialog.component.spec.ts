@@ -7,6 +7,11 @@ import { of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { FlowsApiService } from '../../../flows/services/flows-api.service';
 import {
     CHAT_BINDING_DEFAULTS,
@@ -165,7 +170,7 @@ describe('ChatBindingsDialogComponent', () => {
 
     function clickButton(label: string): void {
         const host: HTMLElement = fixture.nativeElement;
-        const button = Array.from(host.querySelectorAll<HTMLButtonElement>('.bindings-dialog__actions button')).find(
+        const button = Array.from(host.querySelectorAll<HTMLButtonElement>('footer button')).find(
             (candidate) => candidate.textContent?.trim() === label
         );
         if (!button) throw new Error(`No ${label} button`);
@@ -201,7 +206,10 @@ describe('ChatBindingsDialogComponent', () => {
             providers: [
                 { provide: ChatApiService, useValue: chatApi },
                 { provide: FlowsApiService, useValue: { getGraphsLight: () => of([{ id: 5, name: 'Support flow' }]) } },
-                { provide: DialogRef, useValue: { close: vi.fn() } },
+                {
+                    provide: DialogRef,
+                    useValue: createFakeDialogRef(),
+                },
                 { provide: ConfirmationDialogService, useValue: { confirm: vi.fn(), confirmDelete: vi.fn() } },
                 { provide: ToastService, useValue: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } },
                 { provide: PermissionsService, useValue: permissions },
@@ -355,6 +363,34 @@ describe('ChatBindingsDialogComponent', () => {
 
         clickButton('Cancel');
         expect(TestBed.inject(DialogRef).close).toHaveBeenCalledWith(expect.objectContaining({ public_key: 'pk-2' }));
+    });
+
+    it('hands the opener what was saved from the close button too, and nothing when nothing was saved', () => {
+        const close = vi.mocked(TestBed.inject(DialogRef).close);
+        const closeButton = (): HTMLButtonElement =>
+            (fixture.nativeElement as HTMLElement).querySelector('[data-test="dialog-shell-close-button"] button')!;
+        open(binding({}));
+        closeButton().click();
+        expect(close).toHaveBeenLastCalledWith(undefined);
+
+        vi.mocked(TestBed.inject(ConfirmationDialogService).confirm).mockReturnValue(of(true));
+        chatApi.rotateKey.mockReturnValue(of(binding({ public_key: 'pk-2' })));
+        open(binding({}));
+        clickButton('Rotate key');
+        closeButton().click();
+        expect(close).toHaveBeenLastCalledWith(expect.objectContaining({ public_key: 'pk-2' }));
+    });
+
+    it('hands the opener what was saved when Escape closes the dialog', () => {
+        const dialogRef = TestBed.inject(DialogRef) as unknown as FakeDialogRef;
+        vi.mocked(TestBed.inject(ConfirmationDialogService).confirm).mockReturnValue(of(true));
+        chatApi.rotateKey.mockReturnValue(of(binding({ public_key: 'pk-2' })));
+        open(binding({}));
+        clickButton('Rotate key');
+
+        dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+
+        expect(closeResults(dialogRef.close)).toEqual([expect.objectContaining({ public_key: 'pk-2' })]);
     });
 
     it("sends the General fields edited in the settings, the bot name not following the desk's name", () => {
@@ -563,6 +599,69 @@ describe('ChatBindingsDialogComponent', () => {
             typeNumber('response_time_minutes', 1441);
             clickSave();
             expect(chatApi.updateBinding).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('the hint on how fast one visitor uses up the desk budget', () => {
+        /** The hints the Limits tab shows, as read. */
+        function limitsHints(): string[] {
+            const host: HTMLElement = fixture.nativeElement;
+            const limitsTab = host
+                .querySelector('[formControlName="daily_token_budget"]')
+                ?.closest('.bindings-dialog__tab');
+            if (!limitsTab) throw new Error('No Limits tab');
+            return Array.from(limitsTab.querySelectorAll('app-hint-message')).map(
+                (hint) => hint.textContent?.replace(/\s+/g, ' ').trim() ?? ''
+            );
+        }
+
+        it("says it for the desk's stored budgets", () => {
+            open(binding({ token_budget_per_conversation: 200_000, daily_token_budget: 1_000_000 }));
+            expect(limitsHints()).toEqual([
+                "One visitor can use up this desk's daily budget in as few as 3 conversations.",
+            ]);
+        });
+
+        it.each([
+            { perConversation: 200_000, perDesk: 1_000_000, count: '3 conversations' },
+            { perConversation: 100_000, perDesk: 1_000_000, count: '5 conversations' },
+            { perConversation: 150_000, perDesk: 1_000_000, count: '4 conversations' },
+            { perConversation: 1_000, perDesk: 5_000_000, count: '2,500 conversations' },
+            { perConversation: 100_000, perDesk: 100_000, count: '1 conversation' },
+            { perConversation: 200_000, perDesk: 50_000, count: '1 conversation' },
+        ])(
+            'counts $count for $perConversation tokens per conversation and $perDesk per desk, as typed',
+            ({ perConversation, perDesk, count }) => {
+                open(binding({}));
+                typeNumber('token_budget_per_conversation', perConversation);
+                typeNumber('daily_token_budget', perDesk);
+                expect(limitsHints()).toEqual([
+                    `One visitor can use up this desk's daily budget in as few as ${count}.`,
+                ]);
+            }
+        );
+
+        it.each([
+            { field: 'token_budget_per_conversation', typed: '' },
+            { field: 'daily_token_budget', typed: '' },
+            { field: 'token_budget_per_conversation', typed: '0' },
+            { field: 'daily_token_budget', typed: '0' },
+        ])(
+            'hides it while $field is "$typed", and says it again once it holds a positive number',
+            ({ field, typed }) => {
+                open(binding({}));
+                typeText(field, typed);
+                expect(limitsHints()).toEqual([]);
+
+                typeNumber(field, 500_000);
+                expect(limitsHints()).toHaveLength(1);
+            }
+        );
+
+        it('hides it on a new desk while the limits failed to load, leaving both budgets empty', () => {
+            chatApi.getBindingLimits.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 500 })));
+            open(null);
+            expect(limitsHints()).toEqual([]);
         });
     });
 

@@ -1,11 +1,13 @@
 import asyncio
 import json
 import os
+import sys
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 from fakeredis import FakeAsyncRedis
+from loguru import logger
 
 # app.core.settings reads the process environment when it is imported and exits
 # when a required variable is missing, so these must be set before that import.
@@ -131,3 +133,29 @@ def lifespan_dependencies(redis_service):
         patch("app.main.TriggerConfigListener.run", new=AsyncMock()),
     ):
         yield close_redis_connection
+
+
+@pytest.fixture
+async def logging_as_run_configures_it():
+    """Configure the global loguru logger by running `run.main()` with the server stubbed,
+    so tests log through the production configuration.
+
+    Yields the list of formatted log lines a capturing sink receives. Teardown removes every
+    sink, replaces the escaping patcher `main()` installed with a no-op one, and adds back a
+    plain stderr sink, so later tests log unescaped as with loguru's default setup.
+    `configure(patcher=None)` would not do it: loguru skips a `None` patcher and keeps the
+    previous one.
+    """
+    import run
+
+    with patch.object(run.uvicorn, "Server") as server:
+        server.return_value.serve = AsyncMock()
+        await run.main()
+    logged: list[str] = []
+    logger.add(logged.append, format="{message}")
+    try:
+        yield logged
+    finally:
+        logger.remove()
+        logger.configure(patcher=lambda record: None)
+        logger.add(sys.stderr)

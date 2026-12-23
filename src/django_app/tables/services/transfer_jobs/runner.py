@@ -17,7 +17,7 @@ from tables.import_export.archive import temporary_archive
 from tables.import_export.enums import EntityType
 from tables.import_export.permissions import ENTITY_RESOURCE_MAP
 from tables.import_export.schemas import ImportSettings
-from tables.import_export.utils import flatten_error_detail
+from tables.import_export.utils import flatten_error_detail, raised_error_code
 from tables.models import TransferJob
 from tables.services.import_export_service import ViewSetImportExportService
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
@@ -62,10 +62,8 @@ def public_error(error: Exception, kind: str) -> dict:
     if isinstance(error, TransferJobError):
         return {"code": error.code, "message": error.message}
     if isinstance(error, ValidationError):
-        detail = error.detail
-        if isinstance(detail, dict) and "code" in detail:
-            return {"code": str(detail["code"]), "message": str(detail.get("detail", ""))}
-        return {"code": "invalid_file", "message": flatten_error_detail(detail)}
+        code = raised_error_code(error.detail) or "invalid_file"
+        return {"code": code, "message": flatten_error_detail(error.detail)}
     # PermissionDenied, and the 403 a creator who left the organization gets.
     if isinstance(error, PermissionDenied) or getattr(error, "status_code", None) == 403:
         return {"code": "permission_denied", "message": str(error.detail)}
@@ -182,9 +180,9 @@ class TransferJobRunner:
         resource_type = definition.resource_type_for(job.request)
         # Checked again here: the creator's rights may have changed since the job was queued.
         assert_org_permission(user, org_id, resource_type, definition.permission)
-        entity_ids = job.request["ids"]
+        item_count = definition.item_count(job.request)
         selected = definition.selected_items(user=user, org_id=org_id, request=job.request)
-        if not entity_ids or selected.count() != len(set(entity_ids)):
+        if not item_count or selected.count() != item_count:
             raise TransferJobError("not_found", "Some of the requested items do not exist.")
 
         artifact = definition.write_archive(job, selected, user=user, org_id=org_id)

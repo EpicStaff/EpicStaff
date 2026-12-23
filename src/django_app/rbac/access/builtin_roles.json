@@ -22,8 +22,8 @@
       "voice": [ "create", "read", "update", "delete" ],
       "webhooks": [ "create", "read", "update", "delete" ],
       "key_value_tables": [ "create", "read", "update", "delete" ],
-      "venvs": [ "create", "read", "update", "delete" ],
-      "custom_libraries": [ "create", "read", "update", "delete" ],
+      "venvs": [ "create", "read", "update", "delete", "export" ],
+      "custom_libraries": [ "create", "read", "update", "delete", "export" ],
       "chats": [ "create", "read", "update", "delete", "use" ],
       "audit": [ "read", "export" ],
       "user_audit": [ "read", "export" ],
@@ -44,8 +44,8 @@
       "voice": [ "read" ],
       "webhooks": [ "create", "read", "update", "delete" ],
       "key_value_tables": [ "read" ],
-      "venvs": [ "create", "read", "update" ],
-      "custom_libraries": [ "read" ],
+      "venvs": [ "create", "read", "update", "export" ],
+      "custom_libraries": [ "read", "export" ],
       "chats": [ "read", "use" ]
     }
   },

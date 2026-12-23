@@ -1,10 +1,10 @@
-"""run-level token budget hard stop.
+"""GraphSessionManagerService.run_session: statuses, stops and the session's end.
 
 These tests exercise GraphSessionManagerService.run_session() directly,
 stubbing out SessionGraphBuilder.compile_from_schema() so we can control
 exactly which "custom" chunks stream through the loop -- without building a
-real langgraph state machine. This keeps the tests focused on the budget
-accounting / stop-triggering logic that lives in run_session() itself.
+real langgraph state machine. This keeps the tests focused on the status and
+stop logic that lives in run_session() itself.
 """
 
 from __future__ import annotations
@@ -12,13 +12,17 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
-from datetime import datetime
+from datetime import UTC, datetime
+from decimal import Decimal
 from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
+import pytest_asyncio
 import redis
+from clients import KnowledgeClient
 from dotdict import DotDict
 from fakeredis import FakeAsyncRedis
 from loguru import logger
@@ -28,12 +32,19 @@ from models.graph_models import ErrorMessageData, FinishMessageData, GraphMessag
 from services.graph.events import StopEvent
 from services.graph.exceptions import StopSession
 from services.graph.graph_session_manager_service import GraphSessionManagerService
+from services.graph.nodes.knowledge_node import KnowledgeNode
+from services.knowledge_search_service import KnowledgeSearchService
 from services.redis_service import RedisService
 from src.crew.services.graph import session_audit_provider
 from src.crew.services.graph.session_audit_provider import emit_session_audit_event
 from src.shared.audit.writers.session_writer import SessionAuditWriter
-from src.shared.models import SessionData
+from src.shared.models import (
+    KnowledgeNodeData,
+    NaiveRagSearchConfig,
+    SessionData,
+)
 from src.shared.models.graph_nodes import GraphData
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from tests.graph.rebuild_counting_dict import RebuildCountingDict
 from tests.graph.recording_audit_client import RecordingAuditClient
 
@@ -191,45 +202,186 @@ async def test_session_graph_builder_receives_the_subflow_dispatch_client(servic
     assert [kwargs["subflow_dispatch_client"] for kwargs in built] == [dispatch_client]
 
 
+def _classification_check_refusing(refusal: Exception):
+    # json_llm's check raises inside the classification node, before its LLM call.
+    def build(session_id: int, stop_event: StopEvent):
+        async def run(state, writer):
+            raise refusal
+
+        return run
+
+    return build
+
+
+SPEND_LIMIT_REFUSAL = {
+    "type": "client_error",
+    "errors": [
+        {
+            "code": "spend_limit_reached",
+            "detail": "This organization reached its monthly spend limit ($500.00).",
+            "attr": None,
+            "context": {
+                "period": "month",
+                "limit_usd": "500.00",
+                "spent_usd": "500.210000",
+                "resets_at": "2027-01-01T00:00:00Z",
+            },
+        }
+    ],
+}
+
+
+def _knowledge_node_refused_by_knowledge(continue_on_search_error: bool):
+    # knowledge_new answers the search with the 429 of a reached spend limit.
+    def build(session_id: int, stop_event: StopEvent):
+        knowledge_client = KnowledgeClient(
+            base_url="http://knowledge.test/",
+            transport=httpx.MockTransport(lambda request: httpx.Response(429, json=SPEND_LIMIT_REFUSAL)),
+        )
+        node = KnowledgeNode(
+            session_id=session_id,
+            node_name="knowledge_node",
+            stop_event=stop_event,
+            input_map={},
+            output_variable_path=None,
+            collection_id=5,
+            rag_type_id="naive:2",
+            query="what is indexed",
+            rag_search_config=NaiveRagSearchConfig(),
+            knowledge_search_service=KnowledgeSearchService(
+                redis_service=Mock(), knowledge_client=knowledge_client
+            ),
+            continue_on_search_error=continue_on_search_error,
+        )
+        return lambda state, writer: node.run(state, writer=writer)
+
+    return build
+
+
+class _NodesThenLaterNode(FakeCompiledGraph):
+    """Runs ``first_node`` on the session state, then records that a later node ran."""
+
+    def __init__(self, first_node, later_node_runs: list):
+        super().__init__([])
+        self._first_node = first_node
+        self._later_node_runs = later_node_runs
+
+    async def astream(self, input, config, stream_mode):
+        # Like langgraph, what the node wrote streams out before its exception ends the run.
+        written = []
+        try:
+            await self._first_node(input, written.append)
+        except Exception as error:
+            for message in written:
+                yield ("custom", message)
+            raise error
+        for message in written:
+            yield ("custom", message)
+        self._later_node_runs.append("later_node")
+        yield ("values", self._final_state)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("finish_tokens", "budget", "default_budget", "expected_statuses"),
+    ("first_node", "stop_reason"),
     [
-        pytest.param([100, 100], 150, None, ["run", "stop"], id="over-budget-stops"),
-        pytest.param([60], 100, None, ["run", "end"], id="under-budget-ends"),
-        pytest.param([10_000_000], None, None, ["run", "end"], id="no-budget-never-stops"),
-        # A subgraph's finish messages are re-streamed through the parent and count too.
-        pytest.param([("nested", 90), 90], 150, None, ["run", "stop"], id="subgraph-tokens-count"),
-        pytest.param([100, 100], None, 150, ["run", "stop"], id="default-budget-applies"),
-        pytest.param([100, 100], 1000, 150, ["run", "end"], id="typed-budget-wins-over-default"),
+        pytest.param(
+            _classification_check_refusing(TokenBudgetReached(1000, 1000)),
+            "token budget exceeded",
+            id="budget-classification-check-raises",
+        ),
+        pytest.param(
+            _classification_check_refusing(
+                SpendLimitReached(
+                    "month", Decimal("500.00"), Decimal("500.210000"), datetime(2027, 1, 1, tzinfo=UTC)
+                )
+            ),
+            "spend limit reached",
+            id="spend-limit-classification-check-raises",
+        ),
+        pytest.param(
+            _knowledge_node_refused_by_knowledge(continue_on_search_error=False),
+            "spend limit reached",
+            id="spend-limit-knowledge-search-429",
+        ),
+        pytest.param(
+            # Skipping a busy knowledge service must not skip a reached spend limit.
+            _knowledge_node_refused_by_knowledge(continue_on_search_error=True),
+            "spend limit reached",
+            id="spend-limit-knowledge-search-429-continue-on-search-error",
+        ),
     ],
 )
-async def test_token_budget(
-    service, monkeypatch, finish_tokens, budget, default_budget, expected_statuses
+async def test_refusal_from_a_node_ends_the_session_stopped_before_the_next_node(
+    service, monkeypatch, first_node, stop_reason
 ):
-    monkeypatch.setattr(
-        "services.graph.graph_session_manager_service.DEFAULT_TOKEN_BUDGET", default_budget
-    )
     session_id = 1
-    chunks = [
-        make_finish_chunk(session_id, total_tokens=tokens[1], subgraph_execution_ids=["exec-1"])
-        if isinstance(tokens, tuple)
-        else make_finish_chunk(session_id, total_tokens=tokens)
-        for tokens in finish_tokens
-    ]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks))
     stop_event = StopEvent()
+    later_node_runs = []
+    _patch_builder(
+        monkeypatch, _NodesThenLaterNode(first_node(session_id, stop_event), later_node_runs)
+    )
 
-    await service.run_session(_session_data(session_id, token_budget=budget), stop_event)
+    await service.run_session(_session_data(session_id, token_budget=1000), stop_event)
 
     status_calls = service.redis_service.aupdate_session_status.call_args_list
-    assert [call.kwargs["status"] for call in status_calls] == expected_statuses
-    stopped = expected_statuses[-1] == "stop"
-    assert stop_event.is_set() is stopped
-    if stopped:
-        assert stop_event.reason == status_calls[-1].kwargs["reason"] == "token budget exceeded"
-        # A stopped session has no final variables to hand over.
-        service.redis_service.aset_session_final_variables.assert_not_called()
+    assert [call.kwargs["status"] for call in status_calls] == ["run", "stop"]
+    assert status_calls[-1].kwargs["reason"] == stop_reason
+    assert later_node_runs == []
+    service.redis_service.aset_session_final_variables.assert_not_called()
+    # A refusal is a stop, not a node failure: no error card reaches the client.
+    streamed_types = [
+        json.loads(call.args[1])["message_data"]["message_type"]
+        for call in service.redis_service.aadd_graph_message.call_args_list
+    ]
+    assert "error" not in streamed_types
+
+
+@pytest.mark.asyncio
+async def test_knowledge_search_refused_for_the_spend_limit_names_the_sessions_organisation_and_stops_it(
+    service,
+):
+    # The real graph builder runs, so how the organisation reaches the search is left to the code.
+    search_requests: list[dict] = []
+
+    def knowledge_service(request: httpx.Request) -> httpx.Response:
+        search_requests.append(json.loads(request.content))
+        return httpx.Response(429, json=SPEND_LIMIT_REFUSAL)
+
+    service.knowledge_search_service = KnowledgeSearchService(
+        redis_service=Mock(),
+        knowledge_client=KnowledgeClient(
+            base_url="http://knowledge.test/", transport=httpx.MockTransport(knowledge_service)
+        ),
+    )
+    session_data = SessionData(
+        id=9,
+        org_id=4,
+        graph=GraphData(
+            name="g",
+            entrypoint="knowledge_node",
+            end_node=None,
+            knowledge_node_list=[
+                KnowledgeNodeData(
+                    node_name="knowledge_node",
+                    collection_id=5,
+                    rag_type_id="naive:2",
+                    query="what is indexed",
+                    rag_search_config=NaiveRagSearchConfig(),
+                    input_map={},
+                )
+            ],
+        ),
+        initial_state={},
+        audit_retention_days=0,
+    )
+
+    await service.run_session(session_data, StopEvent())
+
+    assert [(body["org_id"], body["session_id"]) for body in search_requests] == [(4, 9)]
+    status_calls = service.redis_service.aupdate_session_status.call_args_list
+    assert [call.kwargs["status"] for call in status_calls] == ["run", "stop"]
+    assert status_calls[-1].kwargs["reason"] == "spend limit reached"
 
 
 @pytest.mark.parametrize("token_budget", [0, -5])
@@ -245,9 +397,6 @@ def test_session_data_with_a_non_positive_token_budget_is_rejected(token_budget)
 async def test_token_budget_in_flow_variables_is_an_ordinary_variable(service, monkeypatch):
     # A flow variable named like the old reserved transport key is not a budget:
     # it must neither stop the run nor be removed.
-    monkeypatch.setattr(
-        "services.graph.graph_session_manager_service.DEFAULT_TOKEN_BUDGET", None
-    )
     session_id = 2
     stream_inputs = []
 
@@ -277,44 +426,6 @@ async def test_token_budget_in_flow_variables_is_an_ordinary_variable(service, m
 
 
 @pytest.mark.asyncio
-async def test_budget_is_per_session_not_shared(service, monkeypatch):
-    """Two sessions each with a 100-token budget: session A stays under
-    budget, session B goes over. Session A must not be affected by
-    anything B does (regression item #1: no cross-session leakage of the
-    running total, since it's a local variable in run_session())."""
-    session_a_id, session_b_id = 10, 20
-
-    chunks_a = [make_finish_chunk(session_a_id, total_tokens=60)]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks_a))
-    stop_event_a = StopEvent()
-    await service.run_session(
-        _session_data(session_a_id, token_budget=100), stop_event_a
-    )
-    assert not stop_event_a.is_set()
-
-    chunks_b = [
-        make_finish_chunk(session_b_id, total_tokens=60),
-        make_finish_chunk(session_b_id, total_tokens=60),
-    ]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks_b))
-    stop_event_b = StopEvent()
-    await service.run_session(
-        _session_data(session_b_id, token_budget=100), stop_event_b
-    )
-    assert stop_event_b.is_set()
-
-    # Re-running session A's exact scenario again afterwards must still not
-    # trip -- proves B's overage never bled into a shared counter.
-    chunks_a_again = [make_finish_chunk(session_a_id, total_tokens=60)]
-    _patch_builder(monkeypatch, FakeCompiledGraph(chunks_a_again))
-    stop_event_a2 = StopEvent()
-    await service.run_session(
-        _session_data(session_a_id, token_budget=100), stop_event_a2
-    )
-    assert not stop_event_a2.is_set()
-
-
-@pytest.mark.asyncio
 async def test_handle_stop_session_skips_status_publish_when_not_in_pool(service):
     session_id = 999
     data = json.dumps({"session_id": session_id})
@@ -323,6 +434,19 @@ async def test_handle_stop_session_skips_status_publish_when_not_in_pool(service
 
     service.redis_service.aupdate_session_status.assert_not_called()
     assert session_id not in service.session_graph_pool
+
+
+@pytest.mark.asyncio
+async def test_timeout_of_a_session_crew_does_not_hold_publishes_expired(service):
+    # A session crew lost (its process restarted) is cleaned up this way. A session waiting
+    # for approval gets this too; Django's status listener ignores it for that one.
+    session_id = 997
+
+    await service._handle_session_timeout(json.dumps({"session_id": session_id, "action": "timeout"}))
+
+    service.redis_service.aupdate_session_status.assert_awaited_once_with(
+        session_id=session_id, status="expired"
+    )
 
 
 @pytest.mark.asyncio
@@ -935,3 +1059,202 @@ async def test_cleanup_failure_after_a_completed_run_audits_the_session_as_faile
         for call in service.redis_service.aupdate_session_status.call_args_list
     ]
     assert statuses == ["run", "end", "error"]
+
+
+# --- Intake: one run per session id, a resume acknowledged when it is queued -----------------
+
+RESUME = {
+    "checkpoint": "Y2hlY2twb2ludA==",
+    "checkpoint_format": "langgraph-jsonplus/1",
+    "envelope": {"remembered_outputs": []},
+    "decision": {
+        "decision": "approved",
+        "answer": True,
+        "comment": None,
+        "decided_by": {"kind": "member", "user_id": 5},
+        "decided_by_display": "Mia Member",
+        "decided_at": "2026-12-11T09:00:00+00:00",
+    },
+}
+
+
+class OneSlotCrew:
+    """A crew with one session slot whose runs block until `release()`.
+
+    Sessions arrive as the messages Django publishes on the session schema channel.
+    """
+
+    def __init__(self, monkeypatch):
+        self.runs: list[int] = []
+        self._released = asyncio.Event()
+        redis_service = Mock()
+        redis_service.aupdate_session_status = AsyncMock()
+        redis_service.aset_session_final_variables = AsyncMock()
+        redis_service.aadd_graph_message = AsyncMock()
+        redis_service.asubscribe = AsyncMock()
+        self.service = GraphSessionManagerService(
+            redis_service=redis_service,
+            python_code_executor_service=Mock(),
+            session_schema_channel="session_schema",
+            session_timeout_channel="session_timeout",
+            stop_session_channel="stop_session",
+            knowledge_search_service=Mock(),
+            secrets_cryptographer=Mock(),
+            max_concurrent_sessions=1,
+        )
+        crew = self
+
+        class BlockingGraph:
+            def __init__(self, session_data):
+                self._session_id = session_data.id
+                # A resumable checkpoint has its interrupt pending until the run continues.
+                self._interrupt_pending = session_data.resume is not None
+
+            async def astream(self, input, config, stream_mode, **options):
+                self._interrupt_pending = False
+                crew.runs.append(self._session_id)
+                await crew._released.wait()
+                yield ("values", {"variables": DotDict({}), "state_history": []})
+
+            async def aget_state(self, config):
+                return SimpleNamespace(
+                    interrupts=(SimpleNamespace(id="interrupt-1"),) if self._interrupt_pending else ()
+                )
+
+        class RememberedOutputs(FakeRememberedOutputsStore):
+            async def restore_entries(self, session_id, entries):
+                return None
+
+        class Builder:
+            def __init__(self, *args, **kwargs):
+                self.end_node_result = {}
+                self.remembered_outputs_store = RememberedOutputs()
+
+            def compile_from_schema(self, session_data):
+                return BlockingGraph(session_data)
+
+        monkeypatch.setattr(
+            "services.graph.graph_session_manager_service.SessionGraphBuilder", Builder
+        )
+        # A resumed session would load its checkpoint first; these tests are about intake.
+        monkeypatch.setattr(
+            "services.graph.graph_session_manager_service.load_checkpoint",
+            lambda *args: None,
+        )
+
+    async def receive(self, session_id: int, resume: dict | None = None) -> None:
+        session = SessionData.model_validate(
+            {**_session_data(session_id).model_dump(mode="json"), "resume": resume}
+        )
+        await self.service._listen_callback(
+            {"channel": "session_schema", "data": session.model_dump_json()}
+        )
+
+    def statuses_of(self, session_id: int) -> list[str]:
+        return [
+            call.kwargs["status"]
+            for call in self.service.redis_service.aupdate_session_status.await_args_list
+            if call.kwargs["session_id"] == session_id
+        ]
+
+    async def settle(self) -> None:
+        for _ in range(20):
+            await asyncio.sleep(0)
+
+    async def wait_until(self, condition) -> None:
+        async with asyncio.timeout(2):
+            while not condition():
+                await asyncio.sleep(0)
+
+    def release(self) -> None:
+        self._released.set()
+
+    async def finish(self) -> None:
+        """Release every run and wait until crew holds no session."""
+        self.release()
+        await self.wait_until(lambda: not self.service.session_graph_pool)
+        await self.settle()
+
+
+@pytest_asyncio.fixture
+async def one_slot_crew(monkeypatch):
+    crew = OneSlotCrew(monkeypatch)
+    crew.service.start()
+    yield crew
+    crew.service._worker_task.cancel()
+    crew.service._listener_task.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_resume_is_acknowledged_as_run_while_it_waits_for_a_slot(one_slot_crew):
+    await one_slot_crew.receive(1)
+    await one_slot_crew.wait_until(lambda: one_slot_crew.runs == [1])
+
+    await one_slot_crew.receive(2, resume=RESUME)
+    await one_slot_crew.settle()
+
+    # Session 1 still holds the only slot; session 2 is queued, and Django must stop
+    # counting it as a lost resume.
+    assert one_slot_crew.runs == [1]
+    assert one_slot_crew.statuses_of(2) == ["run"]
+    await one_slot_crew.finish()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("again", "resume"),
+    [
+        pytest.param(1, None, id="start-again-of-the-running-session"),
+        pytest.param(2, None, id="start-again-of-a-queued-session"),
+        pytest.param(2, RESUME, id="resume-again-of-a-queued-session"),
+    ],
+)
+async def test_a_session_crew_already_holds_is_not_run_twice(one_slot_crew, again, resume):
+    await one_slot_crew.receive(1)
+    await one_slot_crew.wait_until(lambda: one_slot_crew.runs == [1])
+    await one_slot_crew.receive(2, resume=resume)
+    await one_slot_crew.settle()
+
+    await one_slot_crew.receive(again, resume=resume if again == 2 else None)
+    await one_slot_crew.finish()
+
+    assert sorted(one_slot_crew.runs) == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_a_resume_whose_interrupt_is_not_in_the_flow_ends_as_error_without_running(
+    service, monkeypatch
+):
+    # The flow changed under the paused session: the graph built from it has no pending interrupt.
+    restored: list[int] = []
+    streamed: list[int] = []
+
+    class RememberedOutputs(FakeRememberedOutputsStore):
+        async def restore_entries(self, session_id, entries):
+            restored.append(session_id)
+
+    class GraphWithoutTheInterruptedNode:
+        async def astream(self, input, config, stream_mode, **options):
+            streamed.append(1)
+            yield ("values", {"variables": DotDict({}), "state_history": []})
+
+        async def aget_state(self, config):
+            return SimpleNamespace(interrupts=())
+
+    _patch_builder(
+        monkeypatch, GraphWithoutTheInterruptedNode(), remembered_outputs_store=RememberedOutputs()
+    )
+    monkeypatch.setattr(
+        "services.graph.graph_session_manager_service.load_checkpoint", lambda *args: None
+    )
+    resumed = SessionData.model_validate(
+        {**_session_data(65).model_dump(mode="json"), "resume": RESUME}
+    )
+
+    await service.session_runner(resumed, StopEvent())
+
+    statuses = service.redis_service.aupdate_session_status.await_args_list
+    assert [call.kwargs["status"] for call in statuses] == ["error"]
+    assert "The paused session can no longer be resumed." in json.dumps(statuses[0].kwargs)
+    assert restored == []
+    assert streamed == []

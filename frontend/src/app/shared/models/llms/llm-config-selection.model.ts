@@ -55,18 +55,18 @@ export interface DefaultConfigNames {
 }
 
 /**
- * The default's names as a config row shows them: "model (config)", only the name that is known, or null while
- * neither is. A select that can style text draws it in grey after "Use Default" (see `app-llm-model-selector`).
+ * The default's names, without brackets as a config row shows them: "model · config", only the name that is known, or
+ * null while neither is. A select that can style text draws it in grey after "Use Default" (see `app-llm-model-selector`).
  */
 export function defaultConfigDetail(names?: DefaultConfigNames | null): string | null {
     const modelName = names?.modelName || null;
     const configName = names?.configName || null;
-    if (modelName && configName) return `${modelName} (${configName})`;
+    if (modelName && configName) return `${modelName}${DEFAULT_CONFIG_DETAIL_SEPARATOR}${configName}`;
     return modelName ?? configName;
 }
 
 /**
- * The "Use Default" option as plain text, for a native option or a tooltip: "Use Default · model (config)", or
+ * The "Use Default" option as plain text, for a native option or a tooltip: "Use Default · model · config", or
  * just "Use Default" while the default is unknown.
  */
 export function useDefaultConfigLabel(names?: DefaultConfigNames | null): string {

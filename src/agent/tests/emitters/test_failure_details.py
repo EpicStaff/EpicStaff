@@ -4,7 +4,7 @@ import pytest
 from foundation.schemas import ErrorDetailSchema
 
 from app.emitters.failure_details import loop_failure_detail, run_error_detail
-from app.exceptions import AgentServiceError, LoopFailedError
+from app.exceptions import AgentServiceError, InvalidOutputSchemaError, LoopFailedError
 from app.llm.failure_kinds import LlmFailureKind
 from app.loop.result import LlmSecretReference, LoopCallFailed, LoopTimedOut
 
@@ -13,6 +13,12 @@ UNREADABLE_KEY = LoopCallFailed(
     kind=LlmFailureKind.SECRET_UNREADABLE,
     model_name="gpt-4o",
     secret=LlmSecretReference(config_name="Main LLM", field_name="api_key"),
+)
+ENVIRONMENT_REFERENCE_SETTING = LoopCallFailed(
+    kind=LlmFailureKind.ENVIRONMENT_REFERENCE,
+    model_name="gpt-4o",
+    setting_name="api_base",
+    environment_reference_prefix="os.environ/",
 )
 
 
@@ -35,8 +41,13 @@ def test_an_llm_failure_of_an_unknown_kind_reads_as_the_agent_failing():
     [
         kind
         for kind in LlmFailureKind
-        # One needs the secret it couldn't read; the other reads as the agent failing.
-        if kind not in {LlmFailureKind.SECRET_UNREADABLE, LlmFailureKind.UNKNOWN}
+        # Two need the secret or setting they name; the last reads as the agent failing.
+        if kind
+        not in {
+            LlmFailureKind.SECRET_UNREADABLE,
+            LlmFailureKind.ENVIRONMENT_REFERENCE,
+            LlmFailureKind.UNKNOWN,
+        }
     ],
 )
 def test_every_llm_failure_kind_has_a_fact_of_its_own_naming_the_model(kind):
@@ -82,13 +93,57 @@ def test_a_loop_failure_reads_as_its_code_and_fact(failure, expected):
         (RuntimeError("connection refused at internal-host:5432"), AGENT_FAILED),
         # The parent class of LoopFailedError has no fact of its own.
         (AgentServiceError("LIST_OF_TASKS payload missing 'tasks'"), AGENT_FAILED),
+        # The user has to fix their own output_schema, so they are told what is wrong with it.
+        (
+            InvalidOutputSchemaError("some schema message"),
+            ErrorDetailSchema(code="output_schema_unusable", detail="some schema message"),
+        ),
     ],
-    ids=["failed-loop", "runtime-error", "service-error"],
+    ids=["failed-loop", "runtime-error", "service-error", "unusable-output-schema"],
 )
 def test_an_error_that_ended_a_run_reads_as_its_code_and_fact(error, expected):
     assert run_error_detail(error) == expected
 
 
-def test_an_unreadable_secret_must_name_the_secret():
+def test_an_environment_reference_names_the_setting_and_the_model():
+    detail = loop_failure_detail(ENVIRONMENT_REFERENCE_SETTING)
+
+    assert detail.code == "llm_setting_not_accepted"
+    assert '"api_base"' in detail.detail
+    assert '"gpt-4o"' in detail.detail
+
+
+@pytest.mark.parametrize(
+    ("kind", "cause"),
+    [
+        (LlmFailureKind.SECRET_UNREADABLE, {}),
+        (LlmFailureKind.ENVIRONMENT_REFERENCE, {}),
+        (LlmFailureKind.ENVIRONMENT_REFERENCE, {"environment_reference_prefix": "os.environ/"}),
+        (LlmFailureKind.ENVIRONMENT_REFERENCE, {"setting_name": "api_base"}),
+        # Only a known prefix is kept: anything longer could carry the value itself.
+        (
+            LlmFailureKind.ENVIRONMENT_REFERENCE,
+            {"setting_name": "api_base", "environment_reference_prefix": "os.environ/SECRET"},
+        ),
+    ],
+    ids=[
+        "unreadable-secret-without-the-secret",
+        "environment-reference-without-setting-or-prefix",
+        "environment-reference-without-the-setting",
+        "environment-reference-without-the-prefix",
+        "environment-reference-with-an-unknown-prefix",
+    ],
+)
+def test_a_failure_kind_that_names_its_cause_cannot_be_recorded_without_it(kind, cause):
     with pytest.raises(ValueError):
-        LoopCallFailed(kind=LlmFailureKind.SECRET_UNREADABLE, model_name="gpt-4o")
+        LoopCallFailed(kind=kind, model_name="gpt-4o", **cause)
+
+
+@pytest.mark.parametrize(
+    "cause",
+    [{"setting_name": "api_base"}, {"environment_reference_prefix": "os.environ/"}],
+    ids=["setting-name", "prefix"],
+)
+def test_only_an_environment_reference_carries_a_setting_name_and_prefix(cause):
+    with pytest.raises(ValueError):
+        LoopCallFailed(kind=LlmFailureKind.AUTH, model_name="gpt-4o", **cause)

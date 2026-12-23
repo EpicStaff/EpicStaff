@@ -19,16 +19,17 @@ from tables.import_export.services.export_service import ExportService
 from tables.models import (
     GraphNote,
     Label,
-    OpenAIRealtimeConfig,
     StorageFile,
     WebhookTrigger,
 )
+from realtime.models import OpenAIRealtimeConfig
 from ai_models.models import EmbeddingConfig
 from tables.models.graph_models import ConditionGroup, DecisionTableNode, Edge, PythonNode
 from tables.models.knowledge_models import SourceCollection
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tests.fixtures import *  # noqa: F401,F403
 from tests.user_summary_helpers import expected_user_summary
+from tools.models import PythonCodeTool
 from utils import exception_handler
 
 PREVIOUS_EDIT_AT = timezone.now() - timedelta(days=1)

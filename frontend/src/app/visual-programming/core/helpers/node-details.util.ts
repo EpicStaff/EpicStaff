@@ -28,6 +28,7 @@ export const NODE_DETAILS_LIST_KEY = {
     [NodeType.KNOWLEDGE_RETRIEVER]: 'knowledge_node_list',
     [NodeType.FILE_EXTRACTOR]: 'file_extractor_node_list',
     [NodeType.KEY_VALUE]: 'key_value_node_list',
+    [NodeType.HUMAN_APPROVAL]: 'human_approval_node_list',
     [NodeType.AUDIO_TO_TEXT]: 'audio_transcription_node_list',
     [NodeType.TABLE]: 'decision_table_node_list',
     [NodeType.CLASSIFICATION_TABLE]: 'classification_decision_table_node_list',

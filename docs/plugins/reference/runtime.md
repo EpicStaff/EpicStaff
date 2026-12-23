@@ -222,45 +222,49 @@ Several plugins share a node. Each runs as a different user, so a plugin **canno
 
 - read another plugin's environment, runtime file, code, virtual environment or files;
 - send signals to or trace another plugin's processes;
-- reach the node's own supervisor.
+- reach the node's own supervisor;
+- connect to another plugin's port, or its own: a TCP connection from the plugin's user to a port
+  of the node's range (20001–20999) is refused at once ([connection limits](limits.md#connections)).
+  Only the node and the gateway reach those ports.
 
 But every plugin on the node **can**:
 
 - list every process, with its user number, memory use and **full command line**;
-- see which ports are listening, and which plugins are installed;
-- connect to every other plugin's port, within its own [connection limits](limits.md#connections).
+- see which ports are listening, and which plugins are installed.
 
-Hence two rules:
+Two rules follow:
 
 - **Never put a secret in a command line**, your own or a child process's: every plugin on the
   node can read it. That includes `DATABASE_URL` and the proxy URL (`psql "$DATABASE_URL"` puts
   the password on one). Pass secrets in environment variables of the child or in files under
   `HOME`.
-- **Trust a request only through its gateway context or hook assertion.** Another plugin can
-  call your port directly, but it can forge neither: `epicstaff_plugin.serve` refuses every
-  request without a valid one, which is why it cannot be turned off.
+- **Trust a request only through its gateway context or hook assertion.** The gateway context is
+  how your backend learns which organization and user a request is for, and a hook assertion
+  proves EpicStaff made the call: `epicstaff_plugin.serve` refuses every request without a valid
+  one, which is why it cannot be turned off.
 
 ## Limits
 
 The node caps the memory of all processes of the plugin's user together, and runs them at the CPU
 priority the plugin's limits give. Above the cap it stops every process of the plugin and restarts
-it. The cap counts the resident memory of those processes, and a plugin cannot keep memory outside
-that count: `memfd_create` and `memfd_secret` answer `ENOSYS`, and it cannot create files on the
-container's tmpfs mounts (`/tmp`, `/dev/shm`, `/run`). [Limits](limits.md) gives the details,
-including by how much the memory cap can be overshot.
+it. The cap counts the resident memory of those processes. A plugin cannot keep files in memory
+outside that count: `memfd_create` and `memfd_secret` answer `ENOSYS`, and it cannot create files
+on the container's tmpfs mounts (`/tmp`, `/dev/shm`, `/run`). Data a process wrote to a UNIX
+socket, a pipe or a network connection and that nothing has read yet is not counted.
+[Limits](limits.md) gives the details, including by how much the memory cap can be overshot.
 
 ## A development backend
 
 On a deployment in plugin development mode, which runs only on a developer's own machine, a
-SuperAdmin can point an installed plugin at a backend that `epicstaff-plugin dev` runs from the
+SuperAdmin can point an installed plugin at a backend that `epicstaff-store dev` runs from the
 plugin's source ([Local development](../how-to/local-development.md#develop-the-backend-on-your-machine),
-[`epicstaff-plugin dev`](cli.md#epicstaff-plugin-dev)). EpicStaff's gateway then sends the
+[`epicstaff-store dev`](cli.md#epicstaff-store-dev)). EpicStaff's gateway then sends the
 plugin's backend requests there, with the same checks and the same gateway contexts. What
 differs from the plugin node:
 
 | | On the plugin node | A development backend |
 |---|---|---|
-| Started by | The node: `python -I -m epicstaff_plugin.serve` | You: `epicstaff-plugin dev`, which composes the same app |
+| Started by | The node: `python -I -m epicstaff_plugin.serve` | You: `epicstaff-store dev`, which composes the same app |
 | Listens on | The socket the node hands it on `PORT` | `--host` and `--port`, which it binds itself (`127.0.0.1:8001` by default); EpicStaff reaches it at `host.docker.internal:<port>` |
 | Requests | Every request to the plugin's `/api/` | The same, while the backend port is set on the plugin's Development tab |
 | Hooks | Run here | Still run on the installed version on the node, which keeps running |
@@ -274,5 +278,5 @@ differs from the plugin node:
 
 The development runtime file is a runtime file like the node's, of the same format, holding the
 plugin's secret settings and keys that act for it in every organization it is granted to. Keep
-it outside your plugin's source, readable by you only: `epicstaff-plugin dev` refuses one inside
+it outside your plugin's source, readable by you only: `epicstaff-store dev` refuses one inside
 the source, and `pack`, `validate` and EpicStaff's upload refuse a package that holds one.

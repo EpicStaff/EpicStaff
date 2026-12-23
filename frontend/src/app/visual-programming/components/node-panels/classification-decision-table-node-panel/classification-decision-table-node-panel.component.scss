@@ -78,6 +78,13 @@
     min-width: 0;
 }
 
+// Laid out like the Default LLM field.
+.fallback-llm-field {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
 // Tab row
 .tabs-row {
     display: flex;
@@ -292,13 +299,13 @@
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 28px;
-            height: 28px;
+            width: var(--control-height-sm);
+            height: var(--control-height-sm);
             border: none;
             background: transparent;
             color: var(--white-alpha-50);
             cursor: pointer;
-            border-radius: 4px;
+            border-radius: var(--radius-sm);
             transition: background 0.15s ease;
 
             &:hover {
@@ -587,15 +594,15 @@
     }
 
     .icon-btn {
-        width: 28px;
-        height: 28px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
         display: inline-flex;
         align-items: center;
         justify-content: center;
         border: none;
         background: transparent;
         cursor: pointer;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         transition: background 0.15s ease;
 
         &:hover {
@@ -616,28 +623,26 @@
         gap: 0.4rem;
     }
 
-    // Beside the config select: same label gap and control height as that select, so the two line up.
+    // Beside the config select: same label gap as that select, so the two line up.
     .prompt-name--paired {
         .prompt-field {
             gap: 0.5rem;
         }
-
-        .field-input:not(:read-only) {
-            height: 40px;
-        }
     }
 
     .field-input {
+        height: var(--control-height-md);
         background: var(--graphite-800);
         border: 1px solid var(--white-alpha-15);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         color: var(--white);
-        padding: 0.55rem 0.75rem;
+        padding: 0 0.75rem;
         font-size: 0.875rem;
         outline: none;
         transition: border-color 0.2s ease;
 
         &:read-only {
+            height: auto;
             padding: 0;
             border: none;
             background: transparent;
@@ -656,7 +661,7 @@
     .prompt-textarea-wrapper {
         position: relative;
         border: 1px solid var(--white-alpha-15);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         background: var(--gray-850);
         overflow: hidden;
 
@@ -677,7 +682,7 @@
         word-break: break-word;
         overflow: hidden;
         pointer-events: none;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
     }
 
     .var-token {
@@ -688,7 +693,7 @@
     .prompt-textarea {
         background: var(--gray-850);
         border: 1px solid var(--white-alpha-15);
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         color: var(--white);
         padding: 0.75rem;
         font-family: 'Courier New', monospace;

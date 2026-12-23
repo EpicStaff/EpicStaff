@@ -14,9 +14,7 @@
         <button
             #bulkButton
             type="button"
-            class="settings-btn"
-            aria-label="Bulk actions"
-            matTooltip="Bulk actions"
+            class="menu-trigger"
             aria-haspopup="menu"
             [attr.aria-expanded]="isBulkMenuOpen()"
             [class.active]="selectedItems().length > 0"
@@ -27,8 +25,15 @@
             (click)="toggleBulkMenu()"
         >
             <app-svg-icon
-                icon="settings"
-                size="18px"
+                icon="bulk-menu"
+                size="0.875rem"
+            />
+            <span>Bulk Actions</span>
+            <app-svg-icon
+                icon="chevron-down"
+                size="0.875rem"
+                class="menu-chevron"
+                [class.open]="isBulkMenuOpen()"
             />
         </button>
 
@@ -36,7 +41,6 @@
             cdkConnectedOverlay
             [cdkConnectedOverlayOrigin]="bulkOrigin"
             [cdkConnectedOverlayOpen]="isBulkMenuOpen()"
-            [cdkConnectedOverlayWidth]="120"
             [cdkConnectedOverlayPositions]="[
                 { originX: 'end', originY: 'bottom', overlayX: 'end', overlayY: 'top', offsetY: 6 },
             ]"
@@ -143,7 +147,7 @@
         appTableCell="created"
         let-row
     >
-        <span class="cell-text">{{ row['created'] | date: 'mediumDate' }}</span>
+        <span class="cell-text">{{ row['created'] | userDate: 'mediumDate' }}</span>
     </ng-template>
 
     <!-- EXPIRES -->

@@ -19,10 +19,12 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { EFMarkerType, FCanvasChangeEvent, FCanvasComponent, FFlowModule, FZoomDirective } from '@foblex/flow';
-import { CheckboxComponent } from '@shared/components';
+import { CheckboxComponent, DialogShellComponent } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
+import { ActionCode, ResourceCode } from '@shared/models';
 import { concatMap, from, map, Subject, takeUntil } from 'rxjs';
 
+import { PermissionsService } from '../../../../../services/auth/permissions.service';
 import { AppSvgIconComponent } from '../../../../../shared/components/app-svg-icon/app-svg-icon.component';
 import { CdtExplainBlock, CdtExplainResponse } from '../../../../core/models/cdt-explain-api.model';
 import { CdtExplanation } from '../../../../core/models/classification-decision-table.model';
@@ -76,6 +78,7 @@ import { explainErrorMessage } from './cdt-explain-error.util';
         FZoomDirective,
         AppSvgIconComponent,
         CheckboxComponent,
+        DialogShellComponent,
         CdtDecisionTreeBlockComponent,
         CdtDecisionTreeShapeComponent,
         CdtDecisionTreeSearchComponent,
@@ -106,6 +109,7 @@ export class CdtDecisionTreeDialogComponent {
     private readonly searchPanel = viewChild(CdtDecisionTreeSearchComponent);
     private readonly searchTpl = viewChild.required<TemplateRef<unknown>>('searchTpl');
     private readonly explainMenuTpl = viewChild.required<TemplateRef<unknown>>('explainMenuTpl');
+    private readonly explainMenuTrap = viewChild(CdkTrapFocus);
 
     // -- state ---------------------------------------------------------------
 
@@ -228,14 +232,6 @@ export class CdtDecisionTreeDialogComponent {
 
     protected readonly legend = CDT_TREE_LEGEND;
     protected readonly copy = CDT_TREE_COPY;
-
-    /**
-     * Whether Explain is offered at all. Generating writes to the node and persists
-     * its explanations, so a read-only editor gets the stored explanations and
-     * nothing to press.
-     */
-    protected readonly canExplain = !this.data.readOnly;
-
     protected readonly explainLlmOptions = this.data.llmConfigOptions;
 
     /** The same icons the canvas blocks carry, so a legend entry is its block. */
@@ -263,6 +259,7 @@ export class CdtDecisionTreeDialogComponent {
     private readonly destroyRef = inject(DestroyRef);
     private readonly injector = inject(Injector);
     private readonly explainService = inject(CdtExplainApiService);
+    private readonly permissions = inject(PermissionsService);
 
     /**
      * The search panel's overlay. Mutually exclusive with the model picker only
@@ -317,11 +314,13 @@ export class CdtDecisionTreeDialogComponent {
     /** Cancels an in-flight pass without tearing the dialog down. */
     private readonly explainAllStopped = new Subject<void>();
 
+    protected readonly canExplain =
+        !this.data.readOnly && this.permissions.can(ResourceCode.LlmConfigs, ActionCode.Read);
+
     constructor() {
         this.explanations.set(this.seedFromStore());
 
-        // The dialog is opened with `disableClose`, so CDK closes it for neither
-        // the backdrop nor Escape — both are ours to handle.
+        // Opened with `disableClose`: the backdrop and Escape are ours; the shell only handles ✕.
         this.dialogRef.backdropClick.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.close());
 
         // CDK dispatches `keydownEvents` from a bubble-phase listener on
@@ -486,6 +485,7 @@ export class CdtDecisionTreeDialogComponent {
             // The toggle owns its own open/close and must not read as an outside
             // click — see `toggleSearch`.
             ignoreOutsideFor: toggle ? [toggle] : [],
+            returnFocusTo: () => this.searchInput()?.nativeElement,
         });
     }
 
@@ -609,7 +609,10 @@ export class CdtDecisionTreeDialogComponent {
             hasBackdrop: false,
             ignoreOutsideFor: [anchor],
             closeOnEscape: true,
+            returnFocusTo: () => anchor,
         });
+        // No auto-capture: its restore on destroy would steal the focus an outside click just set.
+        void this.explainMenuTrap()?.focusTrap.focusInitialElementWhenReady();
     }
 
     protected isExplainMenuOpen(): boolean {

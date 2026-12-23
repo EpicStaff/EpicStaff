@@ -1,0 +1,49 @@
+<app-dialog-shell
+    [dialogTitle]="title"
+    [closeDisabled]="isBusy()"
+    [closeOnBackdrop]="false"
+    (appEnterSubmit)="save()"
+    [appEnterSubmitDisabled]="!canSave()"
+>
+    <p class="ca-certificates__lead text-body">
+        EpicStaff trusts these certificates, on top of the public ones, only when it reads
+        <code>{{ data.source.url }}</code
+        >. Saving syncs the source with them.
+    </p>
+    @if (currentCount > 0) {
+        <p class="ca-certificates__current text-body-small">{{ replaceNote }}</p>
+    }
+
+    <app-market-ca-certificates-field
+        label="CA certificate (PEM)"
+        [inputId]="inputId"
+        [control]="certificatesControl"
+        [problem]="problem()"
+    />
+
+    @if (error(); as message) {
+        <div
+            class="dialog__error text-body"
+            role="alert"
+        >
+            {{ message }}
+        </div>
+    }
+
+    <app-button
+        dialogFooter="cancel"
+        type="outline-primary"
+        [disabled]="isBusy()"
+        (click)="close()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogFooter
+        type="primary"
+        [disabled]="!canSave()"
+        (click)="save()"
+    >
+        {{ saveLabel }}
+    </app-button>
+</app-dialog-shell>

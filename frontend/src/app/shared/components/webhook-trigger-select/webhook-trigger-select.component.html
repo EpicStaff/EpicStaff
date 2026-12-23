@@ -9,6 +9,7 @@
         [id]="buttonId"
         [disabled]="controlDisabled()"
         [attr.aria-expanded]="open()"
+        [attr.aria-controls]="open() ? dropdownId : null"
         [attr.aria-labelledby]="buttonLabelledBy()"
         (click)="toggle()"
     >
@@ -45,6 +46,7 @@
     <div
         class="wts__dropdown"
         cdkTrapFocus
+        [attr.id]="dropdownId"
         [cdkTrapFocusAutoCapture]="true"
     >
         <div class="wts__search-row">

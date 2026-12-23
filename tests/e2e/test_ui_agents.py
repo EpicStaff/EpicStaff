@@ -1,4 +1,4 @@
-"""Browser journeys for agents: create and edit an agent, duplicate (numbered copies) and delete one, group agents.
+"""Browser journeys for agents: create and edit an agent, duplicate (numbered copies) and delete one, label agents.
 
 The agent page has no Save button: leaving a field (Enter or Tab) saves it. So every step is
 confirmed on the server through the API, then the page is reloaded to see the stored values.
@@ -10,6 +10,14 @@ from playwright.sync_api import Locator, Page, expect
 from helpers.api import ApiClient, page_results
 from helpers.bootstrap import unique_suffix
 from helpers.polling import poll
+from helpers.ui import (
+    close_label_picker,
+    create_label_in_picker,
+    delete_label_in_filter,
+    explorer_section,
+    open_label_picker,
+    open_section_filter,
+)
 
 pytestmark = pytest.mark.ui
 
@@ -33,7 +41,7 @@ def test_agent_is_created_and_edited(editor_page: Page, user_client: ApiClient, 
     about = f"Answers questions about {unique_suffix()}."
 
     page.goto("/agents")
-    page.get_by_test_id("agents-create-button").locator("button").click()
+    explorer_section(page, "agents").get_by_role("button", name="Add", exact=True).click()
     page.get_by_test_id("agents-name-input").fill(agent_name)
     page.get_by_test_id("agents-name-input").press("Enter")
     [agent] = poll(
@@ -88,7 +96,7 @@ def test_agent_is_duplicated_and_deleted(editor_page: Page, user_client: ApiClie
 
     agent_tree_row(page, agent_name).get_by_test_id("agents-tree-agent-menu-button").click()
     page.get_by_test_id("agents-explorer-menu-item-delete").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(agent_tree_row(page, agent_name)).to_have_count(0)
     user_client.get(f"/api/agent-definitions/{agent_id}/", expect=404)
 
@@ -135,72 +143,75 @@ def test_agent_copies_are_numbered_and_keep_settings(
     assert len(agent_by_name(user_client, agent_name)) == 1
 
 
-def test_agent_is_grouped_and_ungrouped(editor_page: Page, user_client: ApiClient, e2e_llm_config: dict) -> None:
-    """Agents have groups (the agent labels), not label filters: create one, move agents in, remove it."""
+def test_agents_are_labelled_filtered_and_unlabelled(
+    editor_page: Page, user_client: ApiClient, e2e_llm_config: dict
+) -> None:
+    """Create a label on one agent, tick it on another, filter the list by it, delete it: the agents stay."""
     page = editor_page
     suffix = unique_suffix()
-    group_name = f"e2e-group-{suffix}"
+    label_name = f"e2e-agent-label-{suffix}"
     first_name = f"e2e-ui-agent-first-{suffix}"
     second_name = f"e2e-ui-agent-second-{suffix}"
+    plain_name = f"e2e-ui-agent-plain-{suffix}"
     agent_ids = {
         name: user_client.post(
             "/api/agent-definitions/", json={"name": name, "llm_config": e2e_llm_config["id"]}, expect=201
         ).json()["id"]
-        for name in (first_name, second_name)
+        for name in (first_name, second_name, plain_name)
     }
 
-    def stored_group(agent_name: str) -> int | None:
-        return user_client.get(f"/api/agent-definitions/{agent_ids[agent_name]}/").json()["group"]
+    def stored_labels(agent_name: str) -> list[int]:
+        return user_client.get(f"/api/agent-definitions/{agent_ids[agent_name]}/").json()["labels"]
 
-    group_header = page.get_by_test_id("agents-group-header").filter(has_text=group_name)
     page.goto("/agents")
-    # Create the group from the first agent's menu: the agent moves into it.
-    agent_tree_row(page, first_name).get_by_test_id("agents-tree-agent-menu-button").click()
-    page.get_by_test_id("agents-explorer-menu-item-new-group").click()
-    group_input = page.get_by_test_id("agents-new-group-input")
-    group_input.fill(group_name)
-    group_input.press("Enter")
-    [group] = poll(
+    # Create the label from the first agent's Labels field: the agent gets it.
+    agent_tree_row(page, first_name).get_by_text(first_name, exact=True).click()
+    expect(page.get_by_test_id("agents-name-input")).to_have_value(first_name)
+    picker = open_label_picker(page)
+    create_label_in_picker(picker, label_name)
+    [label] = poll(
         lambda: [
-            group
-            for group in page_results(user_client.get("/api/agent-labels/", params={"name": group_name}).json())
-            if group["name"] == group_name
+            label
+            for label in page_results(user_client.get("/api/agent-labels/", params={"name": label_name}).json())
+            if label["name"] == label_name
         ],
         lambda found: len(found) == 1,
         timeout=SAVE_TIMEOUT_SECONDS,
-        describe=f"group {group_name} to be created",
+        describe=f"agent label {label_name} to be created",
     )
     poll(
-        lambda: stored_group(first_name),
-        lambda stored: stored == group["id"],
+        lambda: stored_labels(first_name),
+        lambda labels: labels == [label["id"]],
         timeout=SAVE_TIMEOUT_SECONDS,
-        describe=f"agent {first_name} to join group {group_name}",
+        describe=f"agent {first_name} to carry label {label_name}",
     )
-    expect(group_header).to_be_visible()
+    close_label_picker(page, picker)
 
-    # Move the second agent in through "Move to group".
-    agent_tree_row(page, second_name).get_by_test_id("agents-tree-agent-menu-button").click()
-    page.get_by_test_id("agents-explorer-menu-item-move-to-group").click()
-    page.get_by_test_id(f"agents-explorer-menu-item-move-to-group:{group['id']}").click()
+    # Tick the existing label on the second agent.
+    agent_tree_row(page, second_name).get_by_text(second_name, exact=True).click()
+    expect(page.get_by_test_id("agents-name-input")).to_have_value(second_name)
+    picker = open_label_picker(page)
+    picker.get_by_role("checkbox", name=label_name).click()
     poll(
-        lambda: stored_group(second_name),
-        lambda stored: stored == group["id"],
+        lambda: stored_labels(second_name),
+        lambda labels: labels == [label["id"]],
         timeout=SAVE_TIMEOUT_SECONDS,
-        describe=f"agent {second_name} to join group {group_name}",
+        describe=f"agent {second_name} to carry label {label_name}",
     )
+    close_label_picker(page, picker)
 
-    # Remove the group ("Ungroup"): the agents stay, without a group. The header shows its
-    # actions only while the pointer is over it.
-    group_header.hover()
-    group_header.get_by_test_id("agents-group-menu-button").click()
-    page.get_by_test_id("agents-explorer-menu-item-delete-group").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").click()
-    expect(group_header).to_have_count(0)
-    poll(
-        lambda: (stored_group(first_name), stored_group(second_name)),
-        lambda groups: groups == (None, None),
-        timeout=SAVE_TIMEOUT_SECONDS,
-        describe=f"agents to leave group {group_name}",
-    )
-    user_client.get(f"/api/agent-labels/{group['id']}/", expect=404)
+    # Filter by the label: the agent without it leaves the list.
+    expect(agent_tree_row(page, plain_name)).to_be_visible()
+    label_filter = open_section_filter(page, "agents")
+    label_filter.get_by_role("checkbox", name=label_name).click()
+    expect(agent_tree_row(page, plain_name)).to_have_count(0)
     expect(agent_tree_row(page, first_name)).to_be_visible()
+    expect(agent_tree_row(page, second_name)).to_be_visible()
+
+    # Delete the label: the agents stay, without it, and nothing is filtered any more.
+    delete_label_in_filter(page, label_filter, label_name)
+    expect(agent_tree_row(page, plain_name)).to_be_visible()
+    expect(agent_tree_row(page, first_name)).to_be_visible()
+    user_client.get(f"/api/agent-labels/{label['id']}/", expect=404)
+    assert stored_labels(first_name) == []
+    assert stored_labels(second_name) == []

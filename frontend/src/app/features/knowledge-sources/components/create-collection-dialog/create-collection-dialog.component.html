@@ -1,73 +1,61 @@
-<div
-    class="dialog"
+<app-dialog-shell
     data-test="create-collection-dialog"
+    size="large"
+    bodyLayout="fill"
+    [dialogTitle]="data.isUpdate ? 'Update RAG in Collection' : 'Create New Collection'"
+    [closeOnBackdrop]="false"
+    [beforeClose]="confirmClose"
 >
-    <div class="dialog__header">
-        <span class="dialog__header-title">
-            {{ data.isUpdate ? 'Update RAG in Collection' : 'Create New Collection' }}
-        </span>
-
-        <div class="dialog__stepper">
-            <app-stepper
-                [steps]="stepLabels()"
-                [currentStep]="currentStepIndex()"
-            />
-        </div>
-
-        <div class="dialog__actions">
-            <app-button
-                type="outline-primary"
-                [leftIcon]="'arrow-left'"
-                [disabled]="!this.currentStepIndex()"
-                (click)="prevStep()"
-            >
-                Back
-            </app-button>
-            @if (activeTab() === 'configuration') {
-                @if (currentStepIndex() === 2 && isIndexing()) {
-                    <app-button
-                        type="primary"
-                        (click)="stopIndexing()"
-                    >
-                        Stop indexing
-                    </app-button>
-                } @else {
-                    @if (!nextHidden()) {
-                        <app-button
-                            type="primary"
-                            data-test="create-collection-next-button"
-                            [rightIcon]="currentStepIndex() < 2 ? 'arrow-right' : ''"
-                            [disabled]="nextDisabled()"
-                            (click)="nextStep()"
-                        >
-                            {{ nextText() }}
-                        </app-button>
-                    }
-                }
-            }
-
-            <button
-                type="button"
-                class="dialog__actions--close"
-                data-test="create-collection-close-button"
-                cdkMonitorElementFocus
-                aria-label="Close"
-                matTooltip="Close"
-                matTooltipPosition="below"
-                (click)="onClose()"
-            >
-                <app-svg-icon
-                    icon="x"
-                    size="1.5rem"
-                />
-            </button>
-        </div>
+    <div
+        dialogHeaderCenter
+        class="dialog__stepper"
+    >
+        <app-stepper
+            [steps]="stepLabels()"
+            [currentStep]="currentStepIndex()"
+        />
     </div>
+
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        [leftIcon]="'arrow-left'"
+        [disabled]="!this.currentStepIndex() || isTourLockingHeaderBack()"
+        (click)="prevStep()"
+    >
+        Back
+    </app-button>
+    @if (activeTab() === 'configuration' && currentStepIndex() === 2 && isIndexing()) {
+        <app-button
+            dialogHeaderActions
+            type="primary"
+            (click)="stopIndexing()"
+        >
+            Stop indexing
+        </app-button>
+    } @else if (activeTab() === 'configuration' && !nextHidden()) {
+        <app-button
+            dialogHeaderActions
+            type="primary"
+            data-test="create-collection-next-button"
+            [rightIcon]="currentStepIndex() < 2 ? 'arrow-right' : ''"
+            [disabled]="nextDisabled() || isTourLockingHeaderNext()"
+            (click)="nextStep()"
+            [attr.data-tour]="
+                currentStepIndex() === 2
+                    ? CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardSaveIndexingButton
+                    : CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardNextButton
+            "
+        >
+            {{ nextText() }}
+        </app-button>
+    }
 
     @switch (currentStep().id) {
         @case (CreateCollectionStep.UPLOAD_FILES) {
             <app-step-upload-files
                 class="dialog__content"
+                cdkScrollable
                 [collection]="collection()"
                 [(documents)]="selectedDocuments"
                 [initialDocumentId]="data.initialDocumentId"
@@ -76,6 +64,7 @@
         @case (CreateCollectionStep.SELECT_RAG) {
             <app-step-select-rag
                 class="dialog__content"
+                cdkScrollable
                 [collection]="collection()"
                 [(selectedRag)]="selectedRagType"
                 [(selectedEmbedder)]="selectedEmbedder"
@@ -85,7 +74,11 @@
         @case (CreateCollectionStep.CONFIGURE) {
             @if (showGraphTabs() && graphRagId(); as ragId) {
                 <app-graph-rag-tabbed-view [ragId]="ragId">
-                    <div class="dialog__content">
+                    <div
+                        class="dialog__content"
+                        cdkScrollable
+                        [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardConfigure"
+                    >
                         @if (configurationComponent()) {
                             <ng-container
                                 *ngComponentOutlet="configurationComponent(); inputs: configurationInputs()"
@@ -94,7 +87,11 @@
                     </div>
                 </app-graph-rag-tabbed-view>
             } @else {
-                <div class="dialog__content">
+                <div
+                    class="dialog__content"
+                    cdkScrollable
+                    [attr.data-tour]="CREATE_KNOWLEDGE_TOUR_ANCHORS.wizardConfigure"
+                >
                     @if (configurationComponent()) {
                         <ng-container
                             *ngComponentOutlet="configurationComponent(); inputs: configurationInputs()"
@@ -104,4 +101,4 @@
             }
         }
     }
-</div>
+</app-dialog-shell>

@@ -40,6 +40,7 @@ const NO_VERSION_INPUTS = {
     versionWarningReferences: new Map(),
     versionKeyValueTableNames: new Map(),
     executionTimeoutLimits: TIMEOUT_LIMITS,
+    canViewMembers: true,
 } as const;
 
 function loadLive(): FlowModel {
@@ -62,6 +63,7 @@ function diffVersion(
         versionWarningReferences: buildVersionWarningReferences(options.warnings ?? [], snapshotIdToCanvasId),
         versionKeyValueTableNames: buildVersionKeyValueTableNames(version.nodes, snapshotIdToCanvasId),
         executionTimeoutLimits: TIMEOUT_LIMITS,
+        canViewMembers: true,
     });
 }
 
@@ -293,6 +295,28 @@ describe('buildFlowDiff', () => {
         ]);
     });
 
+    // The version keeps member approvers as emails (user ids differ between organizations), the canvas as
+    // the `approvers` the graph GET shows.
+    it('compares Human approval members by email: the same members are no change', () => {
+        const entry = entryOf(diffVersion(snapshot), UUID.humanApproval);
+
+        expect(entry.fields).toEqual([]);
+        expect(entry.status).toBe('unchanged');
+    });
+
+    it('shows a Human approval node whose version lists other members as one change', () => {
+        const otherMembers = withSnapshotNode(snapshot, ID.humanApproval, {
+            approver_member_emails: ['ada@example.com', 'linus@example.com'],
+        });
+
+        const entry = entryOf(diffVersion(otherMembers), UUID.humanApproval);
+
+        expect(entry.status).toBe('changed');
+        expect(entry.fields).toHaveLength(1);
+        expect(JSON.stringify(entry.fields[0].version)).toContain('linus@example.com');
+        expect(JSON.stringify(entry.fields[0].current)).toContain('grace@example.com');
+    });
+
     it('reads a version saved before the option as not a separate session', () => {
         const oldVersion = withSnapshotNode(snapshot, ID.subgraph, { separate_session: undefined });
 
@@ -478,7 +502,10 @@ describe('buildFlowDiff', () => {
 
         it.each([
             { version: 'the stored rows', storedKindFields: true },
-            { version: 'a version saved before System One (no kind or System One fields)', storedKindFields: false },
+            {
+                version: 'a version saved before decision models (no kind or decision model fields)',
+                storedKindFields: false,
+            },
         ])('Classification table prompts as the editor created them match $version', ({ storedKindFields }) => {
             const liveFlow = updateNode(loadLive(), NodeType.CLASSIFICATION_TABLE, (node) => ({
                 ...node,
@@ -487,7 +514,7 @@ describe('buildFlowDiff', () => {
                     table: {
                         ...node.data.table,
                         prompts: {
-                            // As `addPrompt` creates it: no kind, no System One fields, no schema.
+                            // As `addPrompt` creates it: no kind, no decision model fields, no schema.
                             triage: {
                                 prompt_text: 'Which team?',
                                 llm_config: 3,
@@ -497,8 +524,8 @@ describe('buildFlowDiff', () => {
                             },
                             ...(storedKindFields && {
                                 check: {
-                                    kind: 'system_one' as const,
-                                    system_one_config: 4,
+                                    kind: 'decision' as const,
+                                    decision_config: 4,
                                     questions: {
                                         correct: {
                                             type: 'noul' as const,
@@ -530,12 +557,12 @@ describe('buildFlowDiff', () => {
             const version = withSnapshotNode(snapshot, ID.classificationTable, {
                 prompt_configs: storedKindFields
                     ? [
-                          { ...storedTriage, kind: 'llm', system_one_config: null, questions: {}, input_map: {} },
+                          { ...storedTriage, kind: 'llm', decision_config: null, questions: {}, input_map: {} },
                           {
                               id: 71,
                               prompt_key: 'check',
-                              kind: 'system_one',
-                              system_one_config: 4,
+                              kind: 'decision',
+                              decision_config: 4,
                               questions: {
                                   correct: { type: 'noul', instructions: 'Is it correct?', criteria: { true: 'Yes' } },
                               },
@@ -753,12 +780,12 @@ describe('buildFlowDiff', () => {
             added: 0,
             deleted: 0,
             changed: 0,
-            unchanged: 16,
+            unchanged: 17,
             edgesAdded: 0,
             edgesDeleted: 0,
         });
-        // 3 plain edges, 2 decision-table routes, 2 classification-table routes.
-        expect(diff.edges).toHaveLength(7);
+        // 3 plain edges, 2 decision-table routes, 2 classification-table routes, 1 Human approval route.
+        expect(diff.edges).toHaveLength(8);
         expect(diff.matchRate).toBe(1);
     });
 
@@ -1128,7 +1155,7 @@ describe('buildFlowDiff', () => {
             404,
         ],
         [
-            'system_one_config_ref_cleared',
+            'decision_config_ref_cleared',
             ID.classificationTable,
             UUID.classificationTable,
             {
@@ -1136,8 +1163,8 @@ describe('buildFlowDiff', () => {
                     {
                         id: 71,
                         prompt_key: 'Company check',
-                        kind: 'system_one',
-                        system_one_config: null,
+                        kind: 'decision',
+                        decision_config: null,
                         questions: {},
                         input_map: {},
                         prompt_text: '',
@@ -1149,8 +1176,8 @@ describe('buildFlowDiff', () => {
                 ],
             },
             { prompt_key: 'Company check', missing_id: 9 },
-            'prompts[key=Company check].system_one_config',
-            'prompts[].system_one_config',
+            'prompts[key=Company check].decision_config',
+            'prompts[].decision_config',
             9,
         ],
     ])(
@@ -1242,7 +1269,7 @@ describe('buildFlowDiff', () => {
         const diff = diffVersion(withoutUuids);
 
         expect(diff.matchRate).toBe(0);
-        expect(diff.summary).toMatchObject({ added: 15, deleted: 15 });
+        expect(diff.summary).toMatchObject({ added: 16, deleted: 16 });
         expect(diff.nodes.filter((entry) => entry.matchedBy !== null).map((entry) => entry.matchedBy)).toEqual([
             'start',
         ]);
@@ -1309,12 +1336,17 @@ describe('buildFlowDiff', () => {
                 },
             },
         }));
+        // A Human approval node's outcome ports are fixed (`<node id>_<outcome>`), so they are not regenerated.
+        const humanApprovalId = canvasIdOf(recoded, UUID.humanApproval);
         const liveFlow: FlowModel = {
             ...recoded,
             connections: recoded.connections.map((connection, index) => ({
                 ...connection,
                 id: `regenerated-${index}`,
-                sourcePortId: `${connection.sourceNodeId}_regenerated-port-${index}`,
+                sourcePortId:
+                    connection.sourceNodeId === humanApprovalId
+                        ? connection.sourcePortId
+                        : `${connection.sourceNodeId}_regenerated-port-${index}`,
             })),
         };
 

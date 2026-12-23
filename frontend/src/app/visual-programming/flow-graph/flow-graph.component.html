@@ -1,10 +1,12 @@
 <div
     class="editor-wrapper"
     [class.panel-open]="isNodePanelShown()"
+    [class.panel-expanded]="isNodePanelShown() && nodePanelShell.isExpanded()"
     [class.readonly]="flowReadOnly.isReadOnly()"
 >
     <f-flow
         #flowHost
+        [attr.data-tour]="createFlowTourAnchors.canvas"
         appMouseTracker
         (mousePosition)="updateMouseTrackerPosition($event)"
         (contextmenu)="onContextMenu($event)"
@@ -121,6 +123,9 @@
             @for (node of flowService.nodes(); track node.id) {
                 <app-flow-base-node
                     [node]="node"
+                    [attr.data-tour]="node.type === NodeType.PYTHON ? createFlowTourAnchors.pythonNodeOnCanvas : null"
+                    data-tour-no-padding
+                    data-tour-match-radius
                     [multiSelectActive]="selectionManager.multiSelectActive()"
                     [fMinimapClass]="getMinimapClasses(node)"
                     data-test="flow-editor-node"
@@ -259,7 +264,9 @@
         </f-canvas>
 
         <f-selection-area [fTrigger]="selectionManager.selectionAreaTrigger"></f-selection-area>
-        <f-minimap [fMinSize]="1000"></f-minimap>
+        @if (flowSettings.showMinimap()) {
+            <f-minimap [fMinSize]="1000"></f-minimap>
+        }
     </f-flow>
 
     <div
@@ -304,6 +311,8 @@
                 <button
                     type="button"
                     class="domain-button"
+                    [attr.data-tour]="createFlowTourAnchors.domainButton"
+                    [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                     [matTooltip]="keymap.withShortcut('Configure domain', 'flow.domain')"
                     matTooltipPosition="right"
                     (click)="onDomainClick()"
@@ -326,6 +335,7 @@
                 <div
                     #shortcutsAnchor
                     #shortcutsButton
+                    [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                 >
                     <app-flow-shortcuts-button
                         [tooltip]="keymap.withShortcut('Keyboard shortcuts', 'navigating.shortcuts')"
@@ -353,6 +363,7 @@
                         data-test="flow-editor-extract-subflow-button"
                         data-hide-on-overflow
                         aria-label="Extract to Subflow"
+                        [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                         [matTooltip]="keymap.withShortcut('Extract to Subflow', 'flow.extract-subflow')"
                         matTooltipPosition="below"
                         (click)="onExtractToSubflow()"
@@ -363,6 +374,7 @@
                 @if (!isPreview) {
                     <app-flow-export-import-button
                         data-hide-on-overflow
+                        [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                         [selectedCount]="selectionManager.selectedNodeCount()"
                         [allSelectedAreCdt]="selectionManager.allSelectedAreCdt()"
                         (exportSelectedJson)="onExportSelectedAsJson()"
@@ -374,6 +386,7 @@
                 @if (currentFlowId && !isPreview && canReadFiles()) {
                     <app-flow-files-button
                         data-hide-on-overflow
+                        [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                         [flowId]="currentFlowId"
                         [flowName]="flowName"
                     ></app-flow-files-button>
@@ -393,7 +406,7 @@
                     >
                         <app-svg-icon
                             icon="auto-arrange"
-                            size="38px"
+                            size="36px"
                         ></app-svg-icon>
                     </button>
                 }
@@ -402,6 +415,8 @@
                     type="button"
                     class="arrange-btn settings-icon-btn"
                     data-hide-on-overflow
+                    [attr.data-tour]="createFlowTourAnchors.flowSettingsButton"
+                    [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
                     (click)="openSettings()"
                     aria-label="Flow settings"
                     [matTooltip]="keymap.withShortcut('Flow settings', 'flow.settings')"
@@ -409,9 +424,35 @@
                 >
                     <i class="ti ti-settings"></i>
                 </button>
+                @if (!isPreview) {
+                    @let issueCount = flowIssues.issues().length;
+                    @let issuesLabel =
+                        issueCount ? issueCount + (issueCount === 1 ? ' issue' : ' issues') : 'No issues';
+                    <button
+                        type="button"
+                        class="arrange-btn issues-btn"
+                        [class.has-issues]="issueCount > 0"
+                        [attr.aria-label]="issuesLabel"
+                        [matTooltip]="issuesLabel"
+                        matTooltipPosition="below"
+                        [attr.aria-expanded]="flowIssues.isPanelOpen()"
+                        (click)="flowIssues.isPanelOpen.set(!flowIssues.isPanelOpen())"
+                    >
+                        <i [class]="issueCount ? 'ti ti-alert-circle' : 'ti ti-circle-check'"></i>
+                    </button>
+                }
             </div>
         </div>
     </div>
+
+    @if (!isPreview && flowIssues.isPanelOpen()) {
+        <app-issues-panel
+            class="issues-panel-slot"
+            [issues]="flowIssues.issues()"
+            (scrollTo)="onIssueClick($event)"
+            (closed)="flowIssues.isPanelOpen.set(false)"
+        />
+    }
 
     @if (!flowReadOnly.isReadOnly()) {
         <app-flow-action-panel (undoRedoPerformed)="onUndoRedoPerformed()"></app-flow-action-panel>
@@ -431,6 +472,7 @@
             [position]="contextMenuPosition()"
             [currentFlowId]="currentFlowId"
             [availableFlows]="availableFlows()"
+            [readOnly]="tourPaletteReadOnly()"
             (nodeSelected)="onAddNodeFromContextMenu($event)"
             (closed)="onCloseContextMenu()"
         >
@@ -439,6 +481,7 @@
 
     <app-node-panel-shell
         [node]="sidePanelService.selectedNode()"
+        [readOnly]="tourPanelReadOnly()"
         [currentFlowId]="currentFlowId"
         (save)="onNodePanelSaved($event)"
         (autosave)="onNodePanelAutosaved($event)"

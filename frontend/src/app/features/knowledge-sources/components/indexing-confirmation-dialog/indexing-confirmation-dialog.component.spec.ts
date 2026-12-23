@@ -1,11 +1,17 @@
 // Pins the confirm-before-indexing guard: the dialog answers true only from its confirm button.
+// The close button closes with no result; the service turns that into 'close' (its own spec).
 // Component layer, driven through the DOM with a stub DialogRef.
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 
+import {
+    clickBackdrop,
+    closeResults,
+    createFakeDialogRef,
+    pressEscape,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { IndexingDocumentInfo } from '../../models/rag-configuration';
 import { IndexingConfirmationDialogComponent } from './indexing-confirmation-dialog.component';
 
@@ -23,9 +29,9 @@ describe('IndexingConfirmationDialogComponent', () => {
         vi.unstubAllGlobals();
     });
 
-    it('closes with true only from the confirm button: false from Cancel, "close" from the close button', () => {
+    it('closes with true only from the confirm button: false from Cancel, nothing from the close button', () => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        const dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [IndexingConfirmationDialogComponent],
             providers: [
@@ -52,9 +58,34 @@ describe('IndexingConfirmationDialogComponent', () => {
         button('Start Indexing').click();
         button('Cancel').click();
         (fixture.nativeElement as HTMLElement)
-            .querySelector<HTMLButtonElement>('app-icon-button.dialog__close button')!
+            .querySelector<HTMLButtonElement>('[data-test="dialog-shell-close-button"] button')!
             .click();
 
-        expect(dialogRef.close.mock.calls).toEqual([[true], [false], ['close']]);
+        expect(dialogRef.close.mock.calls).toEqual([[true], [false], [undefined]]);
+    });
+
+    // The knowledge tour points at this dialog: a stray click must not dismiss it, Esc may.
+    it('closes with nothing on Esc and stays open on a backdrop click', () => {
+        vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+        const dialogRef = createFakeDialogRef();
+        TestBed.configureTestingModule({
+            imports: [IndexingConfirmationDialogComponent],
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                {
+                    provide: DIALOG_DATA,
+                    useValue: { documents: [NEW_FILE], ragType: 'naive', embedderName: null, llmName: null },
+                },
+                { provide: DialogRef, useValue: dialogRef },
+            ],
+        });
+        TestBed.createComponent(IndexingConfirmationDialogComponent).detectChanges();
+
+        clickBackdrop(dialogRef);
+        expect(dialogRef.close).not.toHaveBeenCalled();
+
+        pressEscape(dialogRef);
+        expect(closeResults(dialogRef.close)).toEqual([undefined]);
     });
 });

@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
@@ -311,6 +312,56 @@ async def test_cancelled_run_marks_rag_cancelled_and_restores_the_document(
     assert repo.saved_indexed_chunks == []
 
 
+class _UoWFailingAfterTheFinishingCommit(FakeUoW):
+    """Raises `error` once, when the unit of work that saved the finished RAG exits after
+    its commit: as a cancel or a lost connection while the transaction closes."""
+
+    def __init__(self, repo: FakeNaiveRagRepo, error: BaseException):
+        super().__init__(repo)
+        self._error: BaseException | None = error
+        self._first_event = 0
+
+    async def __aenter__(self):
+        self._first_event = len(self.naive_rag_repo.events)
+        return await super().__aenter__()
+
+    async def __aexit__(self, *exc):
+        events = self.naive_rag_repo.events[self._first_event :]
+        await super().__aexit__(*exc)
+        saved_completed = any(
+            isinstance(event, tuple) and event[:2] == ("update_rag", IndexStatusEnum.COMPLETED)
+            for event in events
+        )
+        if self._error is not None and saved_completed and events[-1] == "commit":
+            error, self._error = self._error, None
+            raise error
+        return False
+
+
+@pytest.mark.parametrize(
+    "error",
+    [asyncio.CancelledError(), RuntimeError("connection lost")],
+    ids=["cancelled", "failed"],
+)
+async def test_cancel_or_error_after_the_finishing_commit_leaves_the_rag_finished(
+    embedding_api, error
+):
+    repo = FakeNaiveRagRepo(documents=[_document()], rag=_new_rag())
+    request = RunIndex(rag_id=1, document_ids=frozenset({7}), embedding_api_key=seal("sk-test"))
+    orchestrator = NaiveIndexOrchestrator(
+        _UoWFailingAfterTheFinishingCommit(repo, error),
+        CRYPTOGRAPHER,
+        FakeDocumentContentReader(_STORED_FILES),
+    )
+
+    with pytest.raises(type(error)):
+        await orchestrator.execute(request)
+
+    assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.COMPLETED]
+    assert repo.doc_status_log == [DocumentStatusEnum.PROCESSING, DocumentStatusEnum.COMPLETED]
+    assert repo.saved_indexed_chunks == [(7, _indexed("alpha", "beta"))]
+
+
 CSV_CONFIG = ChunkingConfig(chunk_strategy=ChunkStrategyEnum.CSV, chunk_size=50, chunk_overlap=0)
 ZERO_ROWS_CSV_CONFIG = ChunkingConfig(
     chunk_strategy=ChunkStrategyEnum.CSV,
@@ -390,12 +441,20 @@ async def test_document_failure_marks_document_and_rag_failed(
     assert repo.saved_indexed_chunks == []
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
     assert rag.failure == IndexingFailure(code=KnowledgeErrorCode.ALL_DOCUMENTS_FAILED)
+    # The document's `processed_at` records the moment the last run touched it, success
+    # or failure: UI shows it for failed documents too, and migration 0324 backfilled the
+    # old `failed_at` into it for the same reason.
+    assert document.processed_at is not None
+    # The RAG itself never stamped: an all-failed run leaves no new index to search.
+    assert rag.processed_at is None
 
 
 async def test_one_failing_document_does_not_stop_the_others(embedding_api):
     good_document = _document(1)
     bad_document = _broken_json_document(2)
-    repo = FakeNaiveRagRepo(documents=[good_document, bad_document], rag=_new_rag())
+    rag = _new_rag()
+    repo = FakeNaiveRagRepo(documents=[good_document, bad_document], rag=rag)
+    started = datetime.now(UTC)
 
     await _index(repo, 1, 2)
 
@@ -403,6 +462,9 @@ async def test_one_failing_document_does_not_stop_the_others(embedding_api):
     assert bad_document.status == DocumentStatusEnum.FAILED
     assert repo.saved_indexed_chunks == [(1, _indexed("alpha", "beta"))]
     assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.PARTIAL]
+    # PARTIAL means one document was freshly indexed: the RAG has a new index to search,
+    # so `processed_at` advances just like on a fully COMPLETED run.
+    assert rag.processed_at is not None and started <= rag.processed_at <= datetime.now(UTC)
 
 
 @pytest.mark.parametrize(

@@ -21,6 +21,7 @@ import { AppSvgIconComponent, ConfirmationDialogService } from '@shared/componen
 import { copyWithFeedback } from '@shared/utils';
 import { DateRangeFilter } from 'src/app/shared/models';
 
+import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { ToastService } from '../../../../services/notifications';
 import {
     AUDIT_FIELD_CATALOG,
@@ -74,7 +75,7 @@ import { AuditFilterGroupComponent } from '../audit-filter-group/audit-filter-gr
 import { AuditFlowFilterComponent } from '../audit-flow-filter/audit-flow-filter.component';
 import { AuditIdFilterComponent } from '../audit-id-filter/audit-id-filter.component';
 import { AuditMatchScopeComponent } from '../audit-match-scope/audit-match-scope.component';
-import { AuditPresetsComponent, DIALOG_CONFIG } from '../audit-presets/audit-presets.component';
+import { AuditPresetsComponent } from '../audit-presets/audit-presets.component';
 import { AuditTokensFilterComponent } from '../audit-tokens-filter/audit-tokens-filter.component';
 
 export type AuditFilterTab = 'builder' | 'query' | AuditPresetScope;
@@ -160,6 +161,7 @@ export class AuditFiltersPanelComponent implements OnInit {
     public readonly sharedPresetsCount = computed(() => this.presetsStorage.presetsInScope('shared').length);
 
     private readonly toastService = inject(ToastService);
+    private readonly displayZone = inject(UserPreferencesService).displayZone;
     private readonly presetsStorage = inject(AuditPresetsStorageService);
     private readonly confirmationDialog = inject(ConfirmationDialogService);
     private readonly destroyRef = inject(DestroyRef);
@@ -275,11 +277,16 @@ export class AuditFiltersPanelComponent implements OnInit {
 
     // Each Builder card shows its applied value, worded like the preset chips.
     private readonly fieldSummaries = computed<Map<string, string>>(() => {
-        const chips = describeAuditFilter({ ...this.filter(), mode: 'builder' }, this.catalog, {
-            ...this.lookupOptions(),
-            agents: this.agentOptions(),
-            tools: this.toolOptions(),
-        });
+        const chips = describeAuditFilter(
+            { ...this.filter(), mode: 'builder' },
+            this.catalog,
+            {
+                ...this.lookupOptions(),
+                agents: this.agentOptions(),
+                tools: this.toolOptions(),
+            },
+            this.displayZone()
+        );
         return new Map(chips.map((chip) => [chip.key, chip.value]));
     });
 
@@ -409,17 +416,14 @@ export class AuditFiltersPanelComponent implements OnInit {
     // Closing the dialog with the X leaves the panel exactly as it was.
     private confirmClearComplexQuery(): void {
         this.confirmationDialog
-            .confirm(
-                {
-                    title: 'This query is too complex for Builder',
-                    message:
-                        'Some query settings are not supported in Builder. You can continue editing in Query Code or clear the current query to start fresh in Builder.',
-                    confirmText: 'Clear and start in Builder',
-                    cancelText: 'Keep editing in Query Code',
-                    type: 'warning',
-                },
-                DIALOG_CONFIG
-            )
+            .confirm({
+                title: 'This query is too complex for Builder',
+                message:
+                    'Some query settings are not supported in Builder. You can continue editing in Query Code or clear the current query to start fresh in Builder.',
+                confirmText: 'Clear and start in Builder',
+                cancelText: 'Keep editing in Query Code',
+                type: 'warning',
+            })
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (result === true) {

@@ -19,7 +19,7 @@ dependencies = [
     # lancedb from that platform so the two never share a venv.
     "lancedb-compat==0.41.0 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
     "langchain-text-splitters==1.1.2",
-    "litellm==1.108.12",
+    "litellm==1.108.31",
     "litestar==2.24.0",
     "loguru==0.7.3",
     "pandas==3.0.5",
@@ -29,6 +29,8 @@ dependencies = [
     "psycopg==3.3.4",
     "pydantic==2.13.4",
     "python-docx==1.2.0",
+    # The spend ledger in src/shared/spend, which knowledge_new charges its provider calls to.
+    "redis==5.3.1",
     "sqlalchemy==2.0.51",
     "tiktoken==0.13.0",
     "uvicorn==0.52.3",
@@ -36,6 +38,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "fakeredis==2.32.0",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
 ]
@@ -119,7 +122,7 @@ package = false
 # graphrag 3.1.1 pins litellm==1.92.0 exactly; override it to the version every other service ships
 # until graphrag releases a compatible pin.
 override-dependencies = [
-    "litellm==1.108.12",
+    "litellm==1.108.31",
     # graphrag-vectors pins lancedb~=0.34.0; lancedb-compat 0.41.0 is the first release whose
     # import works (earlier ones look up the "lancedb" distribution metadata and fail), so
     # every platform runs 0.41.0 and Linux x86_64 gets it from lancedb-compat (see dependencies).

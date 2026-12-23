@@ -1,5 +1,6 @@
 from django.db.models import Q
 from rbac.authorship import resolve_author
+from tools.models import PythonCodeTool
 
 from tables.import_export.constants import MAX_REUSE_CANDIDATES
 from tables.import_export.enums import EntityType
@@ -11,7 +12,7 @@ from tables.import_export.serializers.python_tools import (
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import (
-    attach_tool_labels,
+    attach_labels,
     compared_values,
     create_filters,
     ensure_unique_identifier,
@@ -20,16 +21,16 @@ from tables.import_export.utils import (
     python_code_venv_ids,
     remap_python_code_venv,
 )
-from tables.models import PythonCode, PythonCodeTool, User
+from tables.models import Label, PythonCode, User
 from tables.serializers.utils.description_sanitizer import sanitize_description
 
 # Scalar fields compared for reuse, next to the rename-aware name match,
-# get_org_scope_q and python_code_key. An explicit allowlist, not
-# create_filters over the whole exported dict: legacy files carry
-# created_at/updated_at (and the source org), which a re-created tool never
-# matches. built_in is left out because create_entity always stores False: a
-# built-in whose code changed would otherwise be copied again on every import.
-COMPARED_FIELDS = ("description", "variables", "use_storage")
+# get_org_scope_q and python_code_key. An explicit allowlist, not every
+# exported key: legacy files carry created_at/updated_at (and the source org),
+# which a re-created tool never matches. built_in is left out because
+# create_entity always stores False: a built-in whose code changed would
+# otherwise be copied again on every import.
+COMPARED_FIELDS = ("description", "variables")
 
 
 def python_code_key(code: str, venv_id: int | None, entrypoint: str) -> tuple:
@@ -57,7 +58,10 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
 
     def extract_dependencies_from_instance(self, instance) -> dict[str, list[int]]:
         return {
-            EntityType.LABEL: list(instance.labels.values_list("id", flat=True)),
+            # Built-in labels never travel: the importing organization already has them.
+            EntityType.LABEL: list(
+                instance.labels.filter(org__isnull=False).values_list("id", flat=True)
+            ),
             EntityType.VENV: python_code_venv_ids(instance.python_code),
         }
 
@@ -74,7 +78,9 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
     def export_entity(self, instance: PythonCodeTool) -> dict:
         """Export the tool without configs: with no org known, none can be attributed to the caller."""
         data = self.serializer_class(instance).data
-        data["labels"] = list(instance.labels.values_list("id", flat=True))
+        data["labels"] = list(
+            instance.labels.filter(org__isnull=False).values_list("id", flat=True)
+        )
         return data
 
     def export_entity_org_scoped(self, instance: PythonCodeTool, org_id: int) -> dict:
@@ -122,7 +128,7 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
         )
 
         if import_labels and labels_data:
-            attach_tool_labels(python_code_tool, id_mapper, labels_data)
+            attach_labels(python_code_tool, id_mapper, labels_data, Label.Scope.TOOL)
 
         return python_code_tool
 
@@ -137,7 +143,7 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
         # one out of the candidate window.
         compared = compared_values(PythonCodeTool, self.serializer_class, data, COMPARED_FIELDS)
         description = compared.pop("description", None)
-        filters, null_filters = create_filters(compared)
+        filters, null_filters = create_filters(compared, COMPARED_FIELDS)
         description_q = Q()
         if description is not None:
             stored_forms = [description, sanitize_description(description)]

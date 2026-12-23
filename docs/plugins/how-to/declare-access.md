@@ -64,7 +64,7 @@ secret uses the new value from its next run.
   a secret the plugin did not create.
 - **Nothing while it is suspended.** A suspended plugin's keys stop working in that organization,
   and runs that use what it owns there are refused ([the plugin lifecycle](../explanation/lifecycle.md)).
-- **Nothing that only people do.** Personal filter presets, tool favorites, the flow assistant,
+- **Nothing that only people do.** Personal filter presets, favorites, the flow assistant,
   voice sessions and notification mail refuse service accounts, whatever the declaration.
 - **Nothing beyond the declaration on behalf of a person.** Calling on behalf of an Org Admin
   does not add their rights. And calling on behalf of a Viewer does not remove yours: check the
@@ -74,6 +74,12 @@ secret uses the new value from its next run.
 ## What administrators see
 
 - The SuperAdmin reviews the declaration, with your reasons, before approving the package.
+- An organization's admin who adds your plugin from the Store sees the declaration too, and can
+  add it only when their own role in the organization holds every action it declares
+  ([The access ceiling](../operator/organization-plugins.md#the-access-ceiling)). The built-in
+  Org Admin holds every action you can declare; a custom role with `organizations.update` that
+  lacks some access you declare cannot add your plugin. The less you declare, the more admins can
+  add it.
 - Org Admins see, under **Settings → Plugin activity**, each plugin acting in their organization
   with its declaration, and every change it made there.
 - Everything the service account creates is recorded as the plugin's.

@@ -34,6 +34,8 @@ export interface LabelDto {
     full_path: string;
     created_at: string;
     metadata: { color?: LabelColor };
+    /** Ships with the product (no organization): nobody can change, delete or attach it. Absent means false. */
+    built_in?: boolean;
 }
 
 export interface CreateLabelRequest {
@@ -61,7 +63,7 @@ export function buildLabelTree(labels: LabelDto[]): LabelTreeNode[] {
     function getChildren(parentId: number | null): LabelTreeNode[] {
         return labels
             .filter((label) => label.parent === parentId)
-            .sort((a, b) => a.name.localeCompare(b.name))
+            .sort((a, b) => compareLabels(a, b))
             .map((label) => ({
                 ...label,
                 children: getChildren(label.id),
@@ -69,4 +71,9 @@ export function buildLabelTree(labels: LabelDto[]): LabelTreeNode[] {
     }
 
     return getChildren(null);
+}
+
+/** Sibling order: built-in labels first, then by name. */
+export function compareLabels(a: LabelDto, b: LabelDto): number {
+    return Number(b.built_in === true) - Number(a.built_in === true) || a.name.localeCompare(b.name);
 }

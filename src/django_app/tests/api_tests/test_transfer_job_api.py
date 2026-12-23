@@ -18,6 +18,7 @@ from tables.models.knowledge_models import SourceCollection
 from tables.services.transfer_jobs import job_service
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.views import transfer_job_views
+from tests.helpers import streamed_body
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
 
@@ -310,7 +311,7 @@ def test_a_completed_export_downloads_as_a_zip_stream(client_in, exporter, acme,
     assert response.streaming
     assert response["Content-Type"] == "application/zip"
     assert 'filename="flow_support.zip"' in response["Content-Disposition"]
-    assert b"".join(response.streaming_content) == archive
+    assert streamed_body(response) == archive
 
 
 @pytest.mark.parametrize(
@@ -333,17 +334,37 @@ def test_only_a_completed_export_can_be_downloaded(client_in, exporter, acme, ba
     assert response.json()["errors"][0]["code"] == "job_not_ready"
 
 
-def test_download_needs_export_rights_at_download_time(client_in, exporter, acme, backend):
-    job = _job(exporter, acme, status=TransferJob.Status.COMPLETED, archive_key="k")
-    from rbac.models.role import RolePermission
+@pytest.mark.parametrize(
+    ("main_entity", "resource_type"),
+    [
+        pytest.param(TransferJob.MainEntity.FLOW, ResourceType.FLOWS, id="flows"),
+        pytest.param(TransferJob.MainEntity.TOOLS, ResourceType.TOOLS, id="mixed tools"),
+    ],
+)
+def test_download_needs_export_rights_at_download_time(
+    client_in, custom_role_user, acme, backend, main_entity, resource_type
+):
+    export_right = Permission.READ | Permission.EXPORT
+    user = custom_role_user(
+        acme,
+        "downloader@example.com",
+        {ResourceType.FLOWS: export_right, ResourceType.TOOLS: export_right},
+    )
+    job = _job(user, acme, main_entity=main_entity, status=TransferJob.Status.COMPLETED)
+    job.archive_key = TransferArchiveStore(backend=backend).upload_file(
+        job.id, "export.zip", io.BytesIO(b"zip")
+    )
+    job.save(update_fields=["archive_key"])
+    url = reverse("transfer-jobs-download", args=[job.id])
+    allowed = client_in(user, acme).get(url)
 
+    # Only this export's own right goes; the other resource keeps its one.
     RolePermission.objects.filter(
-        role__organization_users__user=exporter, resource_type=ResourceType.FLOWS
+        role__organization_users__user=user, resource_type=resource_type
     ).update(permissions=int(Permission.READ))
+    refused = client_in(user, acme).get(url)
 
-    response = client_in(exporter, acme).get(reverse("transfer-jobs-download", args=[job.id]))
-
-    assert response.status_code == 403
+    assert (allowed.status_code, refused.status_code) == (200, 403)
 
 
 def test_a_missing_archive_is_not_found(client_in, exporter, acme, backend):
@@ -426,7 +447,7 @@ def test_a_ticket_downloads_once_without_any_credentials(
     second = api_client.get(url)
 
     assert first.status_code == 200
-    assert b"".join(first.streaming_content) == b"zip bytes"
+    assert streamed_body(first) == b"zip bytes"
     assert second.status_code == 404
 
 

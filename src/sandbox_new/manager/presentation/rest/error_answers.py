@@ -50,6 +50,9 @@ _ANSWERS: dict[str, str] = {
     errors.WheelNotBuiltError.code: (
         "This version has no wheel file: it is still being built, or its build failed."
     ),
+    errors.WheelFileMissingError.code: (
+        "This version's wheel file is missing from storage, so it can't be downloaded."
+    ),
     errors.UnsupportedUploadError.code: (
         "The file isn't a valid wheel (.whl) or source archive (.tar.gz, .tgz, .zip)."
     ),

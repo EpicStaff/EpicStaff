@@ -1,5 +1,4 @@
 import { Dialog, DialogRef } from '@angular/cdk/dialog';
-import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     ChangeDetectionStrategy,
@@ -21,15 +20,19 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     DeleteButtonComponent,
+    dialogShellConfig,
     EditButtonComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectItem,
     StopButtonComponent,
     TableColumnPickerComponent,
     TableRow,
+    ViewButtonComponent,
 } from '@shared/components';
 import { ActionCode, GetOrganizationResponse, ResourceCode } from '@shared/models';
+import { UserDatePipe } from '@shared/pipes';
 import { escapeHtml } from '@shared/utils';
 import { combineLatest, debounceTime, EMPTY, finalize } from 'rxjs';
 import { catchError, distinctUntilChanged, filter, switchMap, tap } from 'rxjs/operators';
@@ -37,13 +40,23 @@ import { catchError, distinctUntilChanged, filter, switchMap, tap } from 'rxjs/o
 import { CurrentUserRefreshService } from '../../../../../services/auth/current-user-refresh.service';
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../../services/notifications';
+import { SystemInfoService } from '../../../../about/services/system-info.service';
 import { AdminsCellComponent } from '../../../components/admins-cell/admins-cell.component';
+import {
+    AllowedModelsViewDialogComponent,
+    AllowedModelsViewDialogData,
+} from '../../../components/allowed-models-view-dialog/allowed-models-view-dialog.component';
 import { CreateOrganizationDialogComponent } from '../../../components/create-organization-dialog/create-organization-dialog.component';
 import { OrgAvatarComponent } from '../../../components/org-avatar/org-avatar.component';
 import { StatusBadgeComponent } from '../../../components/status-badge/status-badge.component';
 import { OrganizationsStorageService } from '../../../services/admin/organizations-storage.service';
 import { HardDeleteFlowService } from '../../../services/hard-delete-flow.service';
-import { buildOrganizationDeleteContent, formatRetentionDays, rbacErrorMessage } from '../../../utils';
+import {
+    buildOrganizationDeleteContent,
+    formatRetentionDays,
+    instanceDefaultTimezoneLabel,
+    rbacErrorMessage,
+} from '../../../utils';
 
 const MISSING_VALUE = '—';
 
@@ -70,7 +83,8 @@ const STATUS_ITEMS: SelectItem[] = [
         EditButtonComponent,
         ActivateButtonComponent,
         DeleteButtonComponent,
-        DatePipe,
+        ViewButtonComponent,
+        UserDatePipe,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -89,6 +103,8 @@ export class OrganizationsTabComponent {
     private permissionsService = inject(PermissionsService);
     private hardDeleteFlow = inject(HardDeleteFlowService);
     private currentUserRefresh = inject(CurrentUserRefreshService);
+    // loaded by the sidenav
+    private readonly systemInfo = inject(SystemInfoService).systemInfo;
 
     searchTerm = linkedSignal(() => this.search() ?? '');
     statusFilter = signal<boolean[]>([]);
@@ -105,6 +121,7 @@ export class OrganizationsTabComponent {
         { key: 'sessions', label: 'Sessions', width: 'minmax(120px, 1fr)', headerGroup: 'Retention' },
         { key: 'auditEvents', label: 'Audit Events', width: 'minmax(140px, 1fr)', headerGroup: 'Retention' },
         { key: 'conversations', label: 'Conversations', width: 'minmax(150px, 1fr)', headerGroup: 'Retention' },
+        { key: 'retentionTimezone', label: 'Timezone', width: 'minmax(190px, 1fr)', headerGroup: 'Retention' },
         { key: 'created', label: 'Created', width: 'minmax(120px, 1.5fr)' },
         {
             key: 'status',
@@ -166,24 +183,29 @@ export class OrganizationsTabComponent {
 
     onCreateOrganization(): void {
         if (!this.isSuperadmin) return;
-        const ref = this.dialog.open(CreateOrganizationDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-        });
+        const ref = this.dialog.open(CreateOrganizationDialogComponent, largeDialogShellConfig());
         this.refreshOnClose(ref);
     }
 
     onEditOrganization(row: TableRow): void {
         const org = this.organizations().find((o) => o.id === row['id']);
         if (!org) return;
-        const ref = this.dialog.open(CreateOrganizationDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-            data: org,
-        });
+        const ref = this.dialog.open(
+            CreateOrganizationDialogComponent,
+            largeDialogShellConfig({
+                data: org,
+            })
+        );
         this.refreshOnClose(ref);
+    }
+
+    onViewAllowedModels(row: TableRow): void {
+        this.dialog.open<void, AllowedModelsViewDialogData>(
+            AllowedModelsViewDialogComponent,
+            dialogShellConfig({
+                data: { organizationId: row['id'] as number, organizationName: row['name'] as string },
+            })
+        );
     }
 
     private refreshOnClose(ref: DialogRef<unknown, CreateOrganizationDialogComponent>): void {
@@ -301,6 +323,9 @@ export class OrganizationsTabComponent {
             sessions: retention(config?.sessions_effective_days),
             auditEvents: retention(config?.audit_effective_days),
             conversations: retention(config?.conversations_effective_days),
+            retentionTimezone: config
+                ? (config.retention_timezone ?? instanceDefaultTimezoneLabel(this.systemInfo()?.timezone))
+                : MISSING_VALUE,
             auditVisibility: retention(config?.audit_retention_days),
             created: org.created_at,
             status: org.is_active ? 'active' : 'deactivated',

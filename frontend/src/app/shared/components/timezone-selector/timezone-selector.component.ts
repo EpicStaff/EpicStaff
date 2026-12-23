@@ -18,9 +18,14 @@ import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/f
 import { MatTooltip } from '@angular/material/tooltip';
 
 import { nextListIndex } from '../../utils/list-navigation.util';
+import { linkOverlayToModalDialog } from '../../utils/modal-dialog-owns-overlay.util';
+import { browserTimeZone, IANA_ALIASES, normalizeIana } from '../../utils/timezone.util';
 
 interface TimezoneOption {
-    iana: string;
+    /** What picking the option writes to the control: an IANA name, or `null` for the first option of a list that offers one. */
+    value: string | null;
+    /** The option's main line in the list. */
+    label: string;
     offsetLabel: string;
     displayLabel: string;
     searchText: string;
@@ -43,14 +48,6 @@ function getUtcOffsetLabel(iana: string): string {
     } catch {
         return 'UTC+00:00';
     }
-}
-
-const IANA_ALIASES: Record<string, string> = {
-    'Europe/Kiev': 'Europe/Kyiv',
-};
-
-export function normalizeIana(iana: string): string {
-    return IANA_ALIASES[iana] ?? iana;
 }
 
 function buildTimezoneOptions(): TimezoneOption[] {
@@ -86,13 +83,17 @@ function buildTimezoneOptions(): TimezoneOption[] {
             .map(([alias]) => alias.toLowerCase());
         const searchText = [`${iana} ${offsetLabel}`.toLowerCase(), ...aliases].join(' ');
 
-        options.push({ iana, offsetLabel, displayLabel: `${iana} · ${offsetLabel}`, searchText });
+        options.push({ value: iana, label: iana, offsetLabel, displayLabel: `${iana} · ${offsetLabel}`, searchText });
     }
 
     return options;
 }
 
 const ALL_TIMEZONE_OPTIONS: TimezoneOption[] = buildTimezoneOptions();
+
+function buildEmptyValueOption(label: string, offsetLabel: string): TimezoneOption {
+    return { value: null, label, offsetLabel, displayLabel: label, searchText: label.toLowerCase() };
+}
 
 let nextSelectorId = 0;
 
@@ -107,6 +108,20 @@ let nextSelectorId = 0;
 export class TimezoneSelectorComponent implements ControlValueAccessor {
     /** Readonly mode: renders the current timezone as plain text (no dropdown). */
     readonly = input<boolean>(false);
+    /** Id of the element that labels the trigger button. */
+    readonly ariaLabelledby = input<string | null>(null);
+    /**
+     * Offers a first option with this label. It writes `null` to the control, like `offerBrowserZone`, for a field whose
+     * empty value means a default other than the browser's zone; it wins when both are set.
+     */
+    readonly defaultOptionLabel = input<string | null>(null);
+    /**
+     * Offers "Use browser timezone" as the first option. It writes `null` to the control, and a `null` value shows it
+     * as picked rather than as the placeholder. Off by default: a field that must hold a zone leaves it out.
+     */
+    readonly offerBrowserZone = input<boolean>(false);
+    /** A class for the dropdown's overlay pane, for a page that styles its pickers' panels alike. */
+    readonly panelClass = input<string | string[]>('');
 
     open = signal(false);
     isDisabled = signal(false);
@@ -116,15 +131,27 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
     readonly activeIndex = signal(-1);
     protected readonly listId = `tz-selector-list-${nextSelectorId++}`;
 
-    readonly allOptions = ALL_TIMEZONE_OPTIONS;
+    /** The first option, which stands for an empty value, if the list offers one. */
+    private readonly emptyValueOption = computed<TimezoneOption | null>(() => {
+        const defaultLabel = this.defaultOptionLabel();
+        if (defaultLabel) return buildEmptyValueOption(defaultLabel, '');
+        if (!this.offerBrowserZone()) return null;
+        const browserZone = browserTimeZone();
+        return buildEmptyValueOption(`Use browser timezone (${browserZone})`, getUtcOffsetLabel(browserZone));
+    });
+
+    readonly allOptions = computed(() => {
+        const emptyValueOption = this.emptyValueOption();
+        return emptyValueOption ? [emptyValueOption, ...ALL_TIMEZONE_OPTIONS] : ALL_TIMEZONE_OPTIONS;
+    });
 
     filteredOptions = computed(() => {
         const q = this.searchQuery().toLowerCase().trim();
-        if (!q) return this.allOptions;
-        return this.allOptions.filter((tz) => tz.searchText.includes(q));
+        if (!q) return this.allOptions();
+        return this.allOptions().filter((tz) => tz.searchText.includes(q));
     });
 
-    selectedOption = computed(() => this.allOptions.find((tz) => tz.iana === this.selectedValue()) ?? null);
+    selectedOption = computed(() => this.allOptions().find((tz) => tz.value === this.selectedValue()) ?? null);
 
     @ViewChild('triggerBtn') triggerBtn!: ElementRef<HTMLButtonElement>;
     @ViewChild('dropdownTemplate') dropdownTemplate!: TemplateRef<unknown>;
@@ -136,7 +163,7 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
     private readonly vcr = inject(ViewContainerRef);
     private readonly destroyRef = inject(DestroyRef);
 
-    private onChange: (value: string) => void = () => {};
+    private onChange: (value: string | null) => void = () => {};
     private onTouched: () => void = () => {};
 
     toggle(): void {
@@ -160,8 +187,10 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
                 scrollStrategy: this.overlay.scrollStrategies.reposition(),
                 hasBackdrop: true,
                 backdropClass: 'transparent-backdrop',
+                panelClass: this.panelClass() || undefined,
                 width: this.triggerBtn.nativeElement.offsetWidth,
             });
+            linkOverlayToModalDialog(this.overlayRef, this.triggerBtn.nativeElement);
 
             this.overlayRef
                 .backdropClick()
@@ -191,7 +220,7 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
         this.open.set(true);
         this.searchQuery.set('');
         // The list opens on the current timezone, so the arrows start from it.
-        this.activeIndex.set(this.filteredOptions().findIndex((tz) => tz.iana === this.selectedValue()));
+        this.activeIndex.set(this.filteredOptions().findIndex((tz) => tz.value === this.selectedValue()));
         setTimeout(() => {
             this.searchInput?.nativeElement?.focus();
             this.scrollToActive();
@@ -248,17 +277,17 @@ export class TimezoneSelectorComponent implements ControlValueAccessor {
 
     onSelect(tz: TimezoneOption): void {
         if (this.readonly()) return;
-        this.selectedValue.set(tz.iana);
-        this.onChange(tz.iana);
+        this.selectedValue.set(tz.value);
+        this.onChange(tz.value);
         this.onTouched();
         this.close();
     }
 
-    writeValue(value: string): void {
+    writeValue(value: string | null): void {
         this.selectedValue.set(value ?? null);
     }
 
-    registerOnChange(fn: (value: string) => void): void {
+    registerOnChange(fn: (value: string | null) => void): void {
         this.onChange = fn;
     }
 

@@ -95,10 +95,6 @@ class AgentDefinition(
         validators=[MinValueValidator(60), MaxValueValidator(1800)],
         help_text="Wall-clock budget in seconds for a single agent run.",
     )
-    prompt_caching_enabled = models.BooleanField(
-        default=False,
-        help_text="Send prompt-cache markers on supported Claude models. The first call of a prompt costs 25% more on input; repeats within 5 minutes cost 5-10%.",
-    )
     max_retry_limit = models.IntegerField(
         default=3,
         validators=[MinValueValidator(0), MaxValueValidator(10)],
@@ -131,14 +127,12 @@ class AgentDefinition(
         help_text="Max retries when enforcing structured-output schema validation.",
     )
 
-    group = models.ForeignKey(
+    labels = models.ManyToManyField(
         "tables.Label",
-        on_delete=models.SET_NULL,
-        null=True,
         blank=True,
         limit_choices_to={"scope": "agent"},
         related_name="agent_definitions",
-        help_text="Agent-scope label this agent is grouped under. Null means ungrouped; deleting the group un-groups the agent.",
+        help_text="Agent-scope labels of this agent, from the agent's own organization.",
     )
 
     # Surface linkage (through AgentDefaultSurface)

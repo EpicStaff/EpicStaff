@@ -143,7 +143,7 @@ def _invalidate_litellm_model_cost_caches() -> None:
     # An in-place update of litellm.model_cost leaves litellm's lookups stale: the LRU
     # caches behind get_model_info and _get_model_info_helper, and its lowercase key
     # map. This private litellm function clears all three; it is relied on at the
-    # pinned litellm version (1.108.12) and must be re-checked when litellm is upgraded.
+    # pinned litellm version (1.108.31) and must be re-checked when litellm is upgraded.
     litellm.utils._invalidate_model_cost_lowercase_map()
 
 
@@ -213,7 +213,7 @@ def resolve_context_window(
     )
 
 
-# Providers for which litellm 1.100.x answers capability questions over HTTP:
+# Providers for which litellm answers capability questions over HTTP:
 # Ollama/Ollama Chat ask the Ollama server (`/api/show`) for models missing from the
 # map, Lemonade asks its server for every model, and Hugging Face fetches the model's
 # config from the Hub for every model. Their answers come from the static map only.
@@ -229,8 +229,7 @@ NONE_EFFORT_FLAG_REQUIRED_PROVIDERS = frozenset({DEFAULT_LOOKUP_PROVIDER, "azure
 
 # Providers serving OpenAI's models under their OpenAI names next to models of their
 # own (Azure AI Foundry also hosts Claude, DeepSeek, Grok). litellm often puts the
-# effort flags on the bare OpenAI entry only, and get_model_info raises for azure_ai
-# OpenAI models, so a flag missing here is read from that bare entry.
+# effort flags on the bare OpenAI entry only, so a flag missing here is read from it.
 OPENAI_MODEL_HOSTING_PROVIDERS = frozenset({"azure", "azure_ai"})
 
 # litellm's map lists a model's levels outright when no set of flags can express them
@@ -248,7 +247,9 @@ LOW_EFFORT_FLAG = "supports_low_reasoning_effort"
 # opt-out (allowed unless flagged false), yet OpenAI rejects them on unflagged models
 # such as the o-series. Its resolve_supported_reasoning_efforts is not reused because
 # its rules differ (also: an unflagged model is "unknown", not a set of levels), so
-# re-check these rules against litellm on every litellm upgrade.
+# re-check these rules against litellm on every litellm upgrade. litellm also refuses
+# "none" for a Claude model that always thinks; the catalog leaves that level out through
+# `default_thinking` in parameter_registry.yaml, not through these flags.
 OPT_IN_EFFORT_FLAGS = {
     "minimal": "supports_minimal_reasoning_effort",
     "xhigh": "supports_xhigh_reasoning_effort",
@@ -368,6 +369,31 @@ def model_needs_prompt_cache_markers(model: "LLMModel | None") -> bool:
     return litellm_needs_cache_markers(litellm_call_model(provider.name, model.name))
 
 
+REALTIME_PRICE_KEYS = (
+    "input_cost_per_token",
+    "output_cost_per_token",
+    "input_cost_per_audio_token",
+    "output_cost_per_audio_token",
+    "cache_read_input_token_cost",
+    "cache_read_input_audio_token_cost",
+)
+
+
+def realtime_model_prices(provider: str, model_name: str) -> dict[str, float]:
+    """Return the per-token prices the realtime service prices a voice response with.
+
+    Looks the model up by its bare name, then as `provider/name`. Only the price keys
+    the model has are returned; a model litellm does not know gets `{}`.
+    """
+    _ensure_snapshot_loaded()
+    entry = (
+        litellm.model_cost.get(model_name)
+        or litellm.model_cost.get(f"{provider}/{model_name}")
+        or {}
+    )
+    return {key: entry[key] for key in REALTIME_PRICE_KEYS if entry.get(key) is not None}
+
+
 def _lookup_provider(lookup: str) -> str:
     if "/" not in lookup:
         return DEFAULT_LOOKUP_PROVIDER
@@ -413,8 +439,8 @@ def _model_info(lookup: str) -> dict:
     try:
         return litellm.get_model_info(lookup)
     except Exception as exc:
-        # litellm 1.100.x resolves azure_ai/<OpenAI model> as an Azure model and
-        # raises even when the azure_ai entry exists; that entry still carries flags.
+        # litellm raises for a name it cannot resolve; an entry the map has under that
+        # very name still carries the flags.
         logger.debug("litellm.get_model_info({!r}) failed: {!r}", lookup, exc)
         return _model_cost_entry(lookup) or {}
 

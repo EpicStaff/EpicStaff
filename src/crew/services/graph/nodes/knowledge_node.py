@@ -21,7 +21,7 @@ _SEARCH_UNAVAILABLE_OUTPUT = (
 
 
 class _SearchFailureCause(StrEnum):
-    """The causes a Knowledge node set to continue on a failed search shows on the session."""
+    """The causes a Knowledge node shows on the session when its search fails."""
 
     SERVICE_UNAVAILABLE = (
         "Knowledge search failed: the knowledge service is unavailable, busy "
@@ -47,12 +47,12 @@ _TRANSIENT_CLIENT_ERROR_CAUSES = {
 }
 
 
-def _skipped_search_failure(error: Exception) -> tuple[str, _SearchFailureCause] | None:
+def _skippable_search_failure(error: Exception) -> tuple[str, _SearchFailureCause] | None:
     """Return the log level and the session cause of a failure `continue_on_search_error`
-    skips, or None if it must still fail the run.
+    can skip, or None if it always fails the run.
 
-    A knowledge service that is down or failing logs at ERROR so alerting sees it; a busy
-    service or a RAG that is not ready yet logs at WARNING.
+    The level is for a skipped failure: a knowledge service that is down or failing logs at
+    ERROR so alerting sees it; a busy service or a RAG that is not ready yet logs at WARNING.
     """
     if isinstance(error, ClientConnectionError | TimeoutError):
         return "ERROR", _SearchFailureCause.SERVICE_UNAVAILABLE
@@ -93,6 +93,7 @@ class KnowledgeNode(BaseNode):
         llm_main_secret_argument: str = "api_key",
         custom_session_message_writer: CustomSessionMessageWriter | None = None,
         continue_on_search_error: bool = False,
+        org_id: int | None = None,
     ):
         super().__init__(
             session_id=session_id,
@@ -118,6 +119,7 @@ class KnowledgeNode(BaseNode):
         self.embedder_main_secret_argument = embedder_main_secret_argument
         self.llm_main_secret_argument = llm_main_secret_argument
         self.continue_on_search_error = continue_on_search_error
+        self.org_id = org_id
 
     def _build_query(self, input_: Any) -> str:
         """Interpolate mapped variables into the template (`{name}`, `{name[key]}`).
@@ -184,15 +186,18 @@ class KnowledgeNode(BaseNode):
                 session_id=self.session_id,
                 node_name=self.node_name,
                 execution_order=execution_order,
+                org_id=self.org_id,
             )
+        # SpendLimitReached is none of these: it stops the session, even when
+        # `continue_on_search_error` is set.
         except (ClientError, TimeoutError, RuntimeError, ValueError) as error:
             # The switch skips only a knowledge service that is unreachable, timed out,
             # failing (5xx), busy (408, 429) or whose RAG is not ready yet (409). Any other
             # 4xx, a RuntimeError or a ValueError (the node's own RAG id or search config)
             # still fails the run.
-            skipped = _skipped_search_failure(error) if self.continue_on_search_error else None
-            if skipped is not None:
-                log_level, cause = skipped
+            skippable = _skippable_search_failure(error)
+            if skippable is not None and self.continue_on_search_error:
+                log_level, cause = skippable
                 self._report_skipped_search(
                     error, log_level, cause, query, rag_search_config, writer, execution_order
                 )
@@ -204,9 +209,11 @@ class KnowledgeNode(BaseNode):
                 session_id=self.session_id,
                 node_name=self.node_name,
             )
-            raise KnowledgeSearchError(
-                f"{self._display_name()} couldn't search its collection."
-            ) from error
+            message = f"{self._display_name()} couldn't search its collection."
+            if skippable is not None:
+                _, cause = skippable
+                message = f"{message} {cause}"
+            raise KnowledgeSearchError(message) from error
 
         if not results:
             return "No relevant results were found in the knowledge collection."

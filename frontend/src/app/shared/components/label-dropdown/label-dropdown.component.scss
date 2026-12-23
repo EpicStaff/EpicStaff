@@ -1,58 +1,16 @@
+@use '../../../../styles/checklist-panel' as checklist;
+
 .label-dropdown-wrapper {
     position: relative;
     width: 100%;
 }
 
 .trigger-btn {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    width: 100%;
-    padding: 0.525rem 0.625rem;
-    background-color: var(--color-input-background);
-    border: 1px solid var(--color-input-border);
-    border-radius: 4px;
-    color: var(--color-text-primary);
-    font-size: 0.875rem;
-    cursor: pointer;
-    text-align: left;
-    transition: border-color 0.2s;
-
-    &:hover,
-    &:focus-visible {
-        border-color: var(--accent-color);
-    }
-
-    .trigger-text {
-        flex: 1;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        color: var(--color-text-primary);
-    }
-
-    .chevron {
-        flex-shrink: 0;
-        margin-left: 0.5rem;
-        color: var(--color-text-secondary);
-        transition: transform 0.15s ease;
-
-        &.rotated {
-            transform: rotate(180deg);
-        }
-    }
+    @include checklist.trigger;
 }
 
 .dropdown-panel {
-    display: flex;
-    flex-direction: column;
-    width: 450px;
-    background: var(--color-sidenav-background);
-    border: 1px solid var(--color-input-border);
-    border-radius: 10px;
-    box-shadow:
-        0px 6px 10px var(--black-alpha-15),
-        0px 2px 3px var(--black-alpha-30);
+    @include checklist.panel;
 }
 
 .labels-section-header {
@@ -81,12 +39,12 @@
     gap: 0.25rem;
     background: var(--accent-color);
     border: none;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     cursor: pointer;
     color: var(--color-text-primary);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    height: 28px;
+    height: var(--control-height-sm);
     padding: 0 0.5rem;
     white-space: nowrap;
     flex-shrink: 0;
@@ -99,131 +57,29 @@
 }
 
 .labels-search {
-    position: relative;
-    margin: 0 1.25rem 0.5rem;
-
-    &__input {
-        padding: 0.25rem 1rem;
-        font-size: 0.85rem;
-        width: 100%;
-        height: 40px;
-        background: var(--color-input-background);
-        border: 1px solid var(--color-input-border);
-        border-radius: 4px;
-        color: var(--color-text-primary);
-        outline: none;
-
-        &:focus {
-            border-color: var(--accent-color);
-        }
-
-        &::placeholder {
-            color: var(--color-text-secondary);
-            opacity: 0.7;
-        }
-    }
-
-    &__clear {
-        position: absolute;
-        top: 50%;
-        right: 0.5rem;
-        transform: translateY(-50%);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: 20px;
-        height: 20px;
-        padding: 0;
-        background: transparent;
-        border: none;
-        border-radius: 4px;
-        color: var(--color-text-secondary);
-        cursor: pointer;
-        transition: color 0.1s ease;
-
-        &:is(:hover, :focus-visible) {
-            color: var(--color-text-primary);
-        }
-    }
+    @include checklist.search;
 }
 
 .labels-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    max-height: 260px;
-    min-height: 0;
-    overflow-y: auto;
-    overflow-x: auto;
-    padding: 0 1.25rem 0.5rem;
-
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-text-secondary) transparent;
-
-    &::-webkit-scrollbar {
-        width: 6px;
-        height: 4px;
-    }
-    &::-webkit-scrollbar-track {
-        background: transparent;
-    }
-    &::-webkit-scrollbar-thumb {
-        background: var(--color-text-secondary);
-        border-radius: 4px;
-        opacity: 0.5;
-    }
+    @include checklist.list;
 }
 
 .empty-text {
-    font-size: 0.82rem;
-    color: var(--color-text-secondary);
-    text-align: center;
-    padding: 0.5rem 0.75rem 0.75rem;
+    @include checklist.empty-text;
 }
 
 .tree-row {
-    display: flex;
-    align-items: center;
-    gap: 0.625rem;
-    padding: 0 1rem 0 0.25rem;
-    cursor: pointer;
-    color: var(--color-text-primary);
-    font-size: 0.875rem;
-    position: relative;
-    height: 40px;
-    background: var(--color-input-background);
-    border: 1px solid var(--fog-alpha-16);
-    border-radius: 4px;
-    flex-shrink: 0;
-    transition: border-color 0.15s;
-    min-width: max-content;
+    @include checklist.row;
 
-    // Its checkbox and buttons take the keyboard focus; the row shows it as it shows the hover.
     &:hover,
     &:focus-within {
-        border-color: var(--accent-color);
-
         .add-child-btn {
             opacity: 1;
         }
     }
 
-    &:active {
-        background: var(--color-ghost-btn-active);
-        border-color: var(--accent-color);
-    }
-
-    &.selected {
-        border-color: var(--accent-color);
-        background: var(--purple-alpha-8);
-    }
-
     .label-name {
-        flex: 1;
-        white-space: nowrap;
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        @include checklist.row-text;
     }
 }
 
@@ -255,10 +111,6 @@
     }
 }
 
-.tree-row app-checkbox {
-    flex-shrink: 0;
-}
-
 .add-child-btn {
     background: transparent;
     border: none;
@@ -268,10 +120,10 @@
     align-items: center;
     justify-content: center;
     padding: 0;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     flex-shrink: 0;
-    width: 28px;
-    height: 28px;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     opacity: 0;
     transition:
         opacity 0.1s ease,
@@ -302,9 +154,11 @@
     .label-input {
         flex: 1;
         min-width: 100px;
+        height: var(--control-height-sm);
+        box-sizing: border-box;
         background: var(--color-input-background);
         border: 1px solid var(--color-input-border);
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         color: var(--color-text-primary);
         padding: 0.25rem 0.5rem;
         font-size: 0.85rem;
@@ -333,10 +187,10 @@
         align-items: center;
         justify-content: center;
         padding: 0.2rem;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         flex-shrink: 0;
-        width: 26px;
-        height: 26px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
 
         &:is(:hover, :focus-visible) {
             background: var(--accent-color-hover, var(--accent-color));
@@ -352,10 +206,10 @@
         align-items: center;
         justify-content: center;
         padding: 0.2rem;
-        border-radius: 4px;
+        border-radius: var(--radius-sm);
         flex-shrink: 0;
-        width: 26px;
-        height: 26px;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
 
         &:is(:hover, :focus-visible) {
             background: var(--color-ghost-btn-hover);
@@ -367,19 +221,22 @@
     padding-inline: 1.25rem;
 
     .label-input {
-        height: 40px;
+        height: var(--control-height-md);
         padding: 0.25rem 1rem;
+        border-radius: var(--radius-lg);
     }
 
     .confirm-btn,
     .cancel-btn-icon {
-        width: 40px;
-        height: 40px;
+        width: var(--control-height-md);
+        height: var(--control-height-md);
+        border-radius: var(--radius-lg);
     }
 
     app-label-color-picker ::ng-deep .color-trigger-btn {
-        height: 40px;
+        height: var(--control-height-md);
         border-color: var(--accent-color);
+        border-radius: var(--radius-lg);
     }
 
     + .label-error {
@@ -399,29 +256,18 @@
 }
 
 .dropdown-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.75rem 1.25rem;
-    border-top: 1px solid var(--color-input-border);
-    gap: 0.5rem;
-
-    .footer-right {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-    }
+    @include checklist.footer;
 }
 
 // Single-select mode: no title, only "+ New" on the right.
 .labels-section-header--single {
     justify-content: flex-end;
-    min-height: calc(28px + 2rem);
+    min-height: calc(var(--control-height-sm) + 2rem);
 }
 
 // Single-select mode: the new label row takes the header's place, aligned with the list below.
 .add-label-row--single {
-    min-height: calc(28px + 2rem);
+    min-height: calc(var(--control-height-sm) + 2rem);
     padding: 1.25rem 1.25rem 0.75rem;
 
     + .label-error {

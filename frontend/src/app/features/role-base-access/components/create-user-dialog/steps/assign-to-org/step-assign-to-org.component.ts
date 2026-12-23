@@ -29,7 +29,7 @@ import {
 } from '@shared/components';
 import { OverflowBadgeDirective, OverflowItemDirective, OverflowItemsDirective } from '@shared/directives';
 import { ActionCode, FullMembership, Organization, ResourceCode, UserRole } from '@shared/models';
-import { roleDisplayName } from '@shared/utils';
+import { linkOverlayToModalDialog, roleDisplayName } from '@shared/utils';
 import { catchError, forkJoin, of } from 'rxjs';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
@@ -318,6 +318,7 @@ export class StepAssignToOrgComponent implements OnInit, OnDestroy {
             backdropClass: 'transparent-backdrop',
             minWidth: 200,
         });
+        linkOverlayToModalDialog(this.overflowOverlayRef, origin);
 
         this.overflowOverlayRef
             .backdropClick()

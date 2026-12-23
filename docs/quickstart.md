@@ -32,7 +32,7 @@ These are intentionally separate actions so you can review what was created befo
 
 ## Supported Providers
 
-| Provider | LLM Model | Embedding Model | Voice (realtime / transcription) | System One |
+| Provider | LLM Model | Embedding Model | Voice (realtime / transcription) | Decision model |
 |----------|-----------|-----------------|----------------------------------|------------|
 | `openai` | gpt-6-luna | text-embedding-3-small | gpt-realtime-1.5 / whisper-1 | gpt-6-luna |
 | `gemini` | gemini-3.8-flash | gemini-embedding-001 | gemini-3.1-flash-live-preview / — | — |
@@ -54,7 +54,7 @@ For each run, quickstart creates the following configs in the database:
 - **EmbeddingConfig** — fills the embedding default
 - **OpenAIRealtimeConfig** — voice, with whisper-1 for transcription (OpenAI only)
 - **GeminiRealtimeConfig** — voice (Gemini only)
-- **SystemOneConfig** — System One decisions (OpenAI only)
+- **DecisionConfig** — decision model (OpenAI only), on the first recommended OpenAI decision model of the model catalog. Left out when the organization does not allow that model
 
 All configs share one secret holding the API key. The LLM and embedding configs receive the predefined tag `quickstart:latest`, which is automatically moved to the newest config on every subsequent quickstart run.
 
@@ -76,9 +76,7 @@ Returns the current quickstart status: supported providers, the last created qui
   "last_config": {
     "config_name": "quickstart_openai",
     "llm_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "embedding_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "realtime_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "realtime_transcription_config": { "id": 1, "custom_name": "quickstart_openai", ... }
+    "embedding_config": { "id": 1, "custom_name": "quickstart_openai", ... }
   },
   "is_synced": false
 }
@@ -110,9 +108,7 @@ Creates configs for the given provider and API key. Does **not** apply them to t
   "config_name": "quickstart_openai",
   "configs": {
     "llm_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "embedding_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "realtime_config": { "id": 1, "custom_name": "quickstart_openai", ... },
-    "realtime_transcription_config": { "id": 1, "custom_name": "quickstart_openai", ... }
+    "embedding_config": { "id": 1, "custom_name": "quickstart_openai", ... }
   }
 }
 ```
@@ -160,7 +156,7 @@ It fills these fields:
 | `cdt_llm_config` (Classification Decision Table) | LLMConfig with `quickstart:latest` |
 | `embedding_config` | EmbeddingConfig with `quickstart:latest` |
 
-`voice_llm_config` and `transcription_llm_config` are never changed by apply. Apply writes only the fields it changes, so a default another request saves at the same time is kept.
+Apply writes only the fields it changes, so a default another request saves at the same time is kept.
 
 **Request:**
 
@@ -182,9 +178,7 @@ The body may be omitted (same as `"overwrite": false`). The frontend sends `fals
   "agent_llm_config": 12,
   "flow_assistant_llm_config": 12,
   "cdt_llm_config": 12,
-  "embedding_config": 7,
-  "voice_llm_config": null,
-  "transcription_llm_config": null
+  "embedding_config": 7
 }
 ```
 

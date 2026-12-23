@@ -40,12 +40,12 @@ import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from 
                 font-size: var(--text-body-size);
                 font-weight: var(--text-body-weight);
                 padding: 0.4rem 1.2rem;
-                height: 36px;
+                height: var(--control-height-md);
                 line-height: 14px;
                 background-color: var(--accent-color);
                 color: var(--white);
                 border: none;
-                border-radius: 6px;
+                border-radius: var(--radius-lg);
                 cursor: pointer;
                 transition: all 0.2s ease;
 

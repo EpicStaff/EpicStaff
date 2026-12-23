@@ -25,7 +25,7 @@
     box-sizing: border-box;
     // min-width, not width: a single digit renders 33px wide, multi-digit pages must still grow
     min-width: 33px;
-    height: 40px;
+    height: var(--control-height-md);
     padding: 0 12px;
     display: inline-flex;
     align-items: center;
@@ -34,7 +34,7 @@
     background: var(--color-background-body);
     color: var(--accent-color);
     border: 1px solid var(--accent-color);
-    border-radius: 4px;
+    border-radius: var(--radius-lg);
     font-size: 0.9rem;
     cursor: pointer;
     transition:
@@ -54,7 +54,7 @@
     }
 
     &.nav {
-        width: 40px;
+        width: var(--control-height-md);
         background: var(--accent-color);
         border-color: var(--accent-color);
         color: var(--white);
@@ -82,9 +82,41 @@
     align-items: center;
     justify-content: center;
     min-width: 24px;
-    height: 40px;
+    height: var(--control-height-md);
     color: var(--accent-color);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
     line-height: 1;
+}
+
+// Small: 32px squares that grow with the digits, the height of the small steppers and buttons next to them.
+.pagination--sm {
+    gap: var(--space-md);
+
+    .page-btn {
+        min-width: 32px;
+        height: 32px;
+        padding: 0 var(--space-sm);
+        font-size: var(--text-body-medium-size);
+        font-weight: var(--text-body-medium-weight);
+        line-height: 1;
+
+        &.active {
+            color: var(--color-text-primary);
+        }
+
+        &.nav {
+            width: 32px;
+            padding: 0;
+            justify-content: center;
+        }
+    }
+
+    .dots {
+        min-width: 0;
+        height: 32px;
+        padding: 0 var(--space-sm);
+        font-size: var(--text-body-medium-size);
+        font-weight: var(--text-body-medium-weight);
+    }
 }

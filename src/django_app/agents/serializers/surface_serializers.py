@@ -49,10 +49,9 @@ from tables.constants.knowledge_constants import (
 from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.label_models import Label
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCodeTool
 from tables.validators.finite_number_validator import validate_finite_number
 from tables.validators.search_config_validator import validate_proportion_sum
+from tools.models import McpTool, PythonCodeTool
 
 from agents.models.agent_models import SurfacePlace
 from agents.models.surface_models import (
@@ -465,7 +464,7 @@ class SurfaceReadSerializer(LastEditFieldsSerializerMixin, serializers.ModelSeri
             "name",
             "instructions",
             "owner_agent",
-            "group",
+            "labels",
             "python_tools",
             "mcp_tools",
             "storage_items",
@@ -496,11 +495,11 @@ class SurfaceWriteSerializer(AuthorStampingSerializerMixin, serializers.Serializ
             allow_null=True,
             default=None,
         )
-        # No default: a PATCH that omits `group` must leave it untouched.
-        self.fields["group"] = OrgScopedPrimaryKeyRelatedField(
-            queryset=Label.objects.filter(scope=Label.Scope.AGENT),
+        # No default: a write that omits `labels` must leave them untouched.
+        self.fields["labels"] = OrgScopedPrimaryKeyRelatedField(
+            many=True,
+            queryset=Label.objects.filter(scope=Label.Scope.SURFACE),
             required=False,
-            allow_null=True,
         )
 
     def validate(self, attrs):

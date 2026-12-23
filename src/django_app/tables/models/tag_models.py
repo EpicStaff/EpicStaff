@@ -9,16 +9,4 @@ class Tag(models.Model):
         abstract = True
 
 
-class CrewTag(Tag): ...
-
-
-class AgentTag(Tag): ...
-
-
 class GraphTag(Tag): ...
-
-
-class RealtimeConfigTag(Tag): ...
-
-
-class RealtimeTranscriptionConfigTag(Tag): ...

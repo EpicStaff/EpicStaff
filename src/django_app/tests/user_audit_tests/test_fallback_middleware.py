@@ -18,12 +18,9 @@ from ai_models.models import DefaultModels, Provider
 from tables.models import AuditFilterPreset, Graph, Session, SourceCollection, StorageFile, TransferJob
 from tables.services.quickstart_service import QuickstartService
 from tables.services.storage_service.upload import admission, archive_upload, file_upload
-from tables.models.realtime_models import RealtimeAgentDefinition
-from tables.views.model_view_sets import (
-    AuditFilterPresetViewSet,
-    GraphViewSet,
-    RealtimeAgentDefinitionViewSet,
-)
+from realtime.models import RealtimeAgentDefinition
+from tables.views.model_view_sets import AuditFilterPresetViewSet, GraphViewSet
+from realtime.views import RealtimeAgentDefinitionViewSet
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
 from tests.storage_tests.storage_writes import stream_upload

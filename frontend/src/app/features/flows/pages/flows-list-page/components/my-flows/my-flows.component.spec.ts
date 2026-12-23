@@ -5,7 +5,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { AuthorshipDetailsDialogService, ConfirmationDialogService } from '@shared/components';
+import { AuthorshipDetailsDialogService, ConfirmationDialogService, ConfirmationResult } from '@shared/components';
 import { of, throwError } from 'rxjs';
 
 import { TransferExportService } from '../../../../../../core/services/transfer-export.service';
@@ -73,6 +73,8 @@ function chooseCardMenuItem({ fixture, host }: Rendered, label: string): void {
 }
 
 describe('MyFlowsComponent copy action', () => {
+    afterEach(() => vi.restoreAllMocks());
+
     /** Chooses Copy on the card; the name dialog answers with `answer` (undefined: the user closed it). */
     function copyWithName(rendered: Rendered, answer: string | undefined): void {
         // Spy on the Dialog instance the component actually injected (DialogModule provides its own).
@@ -102,6 +104,31 @@ describe('MyFlowsComponent copy action', () => {
         copyWithName(rendered, answer);
 
         expect(rendered.copyGraph).not.toHaveBeenCalled();
+    });
+
+    it('explains a refusal over Human approval node approvers in a dialog, not the generic failure toast', () => {
+        const rendered = render();
+        const confirm = vi
+            .spyOn(TestBed.inject(ConfirmationDialogService), 'confirm')
+            .mockReturnValue(of<ConfirmationResult>('close'));
+        rendered.copyGraph.mockReturnValue(
+            throwError(
+                () =>
+                    new HttpErrorResponse({
+                        status: 403,
+                        error: {
+                            type: 'client_error',
+                            errors: [{ code: 'approvers_need_run_permission', detail: 'Refused.', attr: null }],
+                        },
+                    })
+            )
+        );
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+        copyWithName(rendered, 'Test Flow 1');
+
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(TestBed.inject(ToastService).error).not.toHaveBeenCalled();
     });
 });
 
@@ -206,6 +233,9 @@ describe('MyFlowsComponent run action', () => {
     ])('names the flow and states %s', (_case, error, expected) => {
         const toastError = runFailingWith(error);
 
-        expect(toastError).toHaveBeenCalledExactlyOnceWith(expected);
+        expect(toastError).toHaveBeenCalledOnce();
+        const [message, , , options] = toastError.mock.calls[0];
+        expect(message).toBe(expected);
+        expect(options?.fullText ?? false).toBe(false);
     });
 });

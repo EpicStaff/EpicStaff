@@ -55,6 +55,24 @@ function comparable(flow: FlowModel): unknown {
     return JSON.parse(json);
 }
 
+/**
+ * A snapshot keeps member approvers as emails only (user ids differ between organizations), so the preview cannot
+ * know their ids or names. The version diff compares members by email instead (build-flow-diff.spec.ts, "compares
+ * Human approval members by email"); every other field of the node stays in the equality.
+ */
+function withoutMemberIdentity(flow: FlowModel): FlowModel {
+    return {
+        ...flow,
+        nodes: flow.nodes.map((node) => {
+            if (node.type !== NodeType.HUMAN_APPROVAL) return node;
+            const data: Record<string, unknown> = { ...node.data };
+            delete data['approver_user_ids'];
+            delete data['approvers'];
+            return { ...node, data } as unknown as NodeModel;
+        }),
+    };
+}
+
 function nodeWithSnapshotId(flow: FlowModel, snapshotIdToCanvasId: Map<number, string>, id: number): NodeModel {
     return flow.nodes.find((node) => node.id === snapshotIdToCanvasId.get(id))!;
 }
@@ -68,6 +86,13 @@ describe('mapSnapshotToGraphDto', () => {
             const [item] = graphDto[SNAPSHOT_NODE_LIST_KEY[node.node_type]] as object[];
             expect(item).toMatchObject({ created_by: null, last_edited_by: null, last_edited_at: null });
         }
+    });
+
+    it('reports no missed run for a schedule, since a preview never runs', () => {
+        const graphDto = mapSnapshotToGraphDto(snapshot, secretsByName);
+
+        const [schedule] = graphDto.schedule_trigger_node_list;
+        expect(schedule.schedule).toHaveProperty('missed_run_at', null);
     });
 
     it('gives a node of an old version without a uuid a null one', () => {
@@ -99,7 +124,7 @@ describe('buildPreviewFlowModel', () => {
         const liveFlow = buildFlowModelFromGraphDto(liveGraph, availableFlows);
         const detachedLiveFlow = { ...liveFlow, nodes: liveFlow.nodes.map((node) => ({ ...node, backendId: null })) };
 
-        expect(comparable(flow)).toEqual(comparable(detachedLiveFlow));
+        expect(comparable(withoutMemberIdentity(flow))).toEqual(comparable(withoutMemberIdentity(detachedLiveFlow)));
     });
 
     const { flow, snapshotIdToCanvasId } = buildPreviewFlowModel(snapshot, secretsByName, availableFlows);

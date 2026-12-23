@@ -13,12 +13,7 @@ import {
     LlmLibraryProviderGroup,
     ModelTypes,
 } from '@shared/models';
-import {
-    LLMLibraryService,
-    RealtimeConfigStorageService,
-    SystemOneConfigStorageService,
-    TranscriptionConfigStorageService,
-} from '@shared/services';
+import { DecisionConfigStorageService, LLMLibraryService } from '@shared/services';
 import { of } from 'rxjs';
 
 import { AI_MODELS_DEFAULTS_FRAGMENT } from '../../../../core/guards/settings.guard';
@@ -55,6 +50,7 @@ const LLM_CONFIG = {
     connection: {},
     needs_review: false,
     review_reasons: [],
+    model_allowed: true,
     timeout: null,
     is_visible: true,
     input_cost_per_token: null,
@@ -77,6 +73,7 @@ const EMBEDDING_CONFIG = {
     connection: {},
     needs_review: false,
     review_reasons: [],
+    model_allowed: true,
     api_key_secret_id: null,
     is_visible: true,
     extra_headers: {},
@@ -92,8 +89,6 @@ const NO_DEFAULTS: GetDefaultModelsResponse = {
     flow_assistant_llm_config: null,
     cdt_llm_config: null,
     embedding_config: null,
-    voice_llm_config: null,
-    transcription_llm_config: null,
 };
 
 const LLM_DEFAULTS: GetDefaultModelsResponse = {
@@ -178,16 +173,12 @@ describe('AiModelsPageComponent Default Models after a delete', () => {
                         ]),
                         loadLlmData: () => of(undefined),
                         loadEmbeddingData: () => of(undefined),
-                        loadRealtimeData: () => of(undefined),
-                        loadTranscriptionData: () => of(undefined),
                     },
                 },
                 { provide: OpenAIRealtimeConfigStorageService, useValue: emptyConfigStorage() },
                 { provide: ElevenLabsRealtimeConfigStorageService, useValue: emptyConfigStorage() },
                 { provide: GeminiRealtimeConfigStorageService, useValue: emptyConfigStorage() },
-                { provide: SystemOneConfigStorageService, useValue: emptyConfigStorage() },
-                { provide: RealtimeConfigStorageService, useValue: emptyConfigStorage() },
-                { provide: TranscriptionConfigStorageService, useValue: emptyConfigStorage() },
+                { provide: DecisionConfigStorageService, useValue: emptyConfigStorage() },
                 { provide: PermissionsService, useValue: { can: () => true } },
                 { provide: ToastService, useValue: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } },
                 {

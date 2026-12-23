@@ -7,6 +7,10 @@ from tables.import_export.export_exclusions import ExcludedEntity, ExcludedEntit
 from tables.import_export.permissions import ExportAccessPolicy
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.serializers.graph import EdgeImportSerializer
+from tables.import_export.strategies.custom_library import (
+    assert_custom_libraries_readable,
+    trim_custom_library_versions,
+)
 from tables.models.graph_models import Edge
 
 # Map bulk-save list_key -> EntityType for strategy lookup.
@@ -27,6 +31,7 @@ LIST_KEY_TO_ENTITY_TYPE: dict[str, EntityType] = {
     "knowledge_node_list": EntityType.KNOWLEDGE_NODE,
     "agent_node_list": EntityType.AGENT_NODE,
     "task_node_list": EntityType.TASK_NODE,
+    "human_approval_node_list": EntityType.HUMAN_APPROVAL_NODE,
 }
 
 
@@ -59,8 +64,10 @@ class GraphPartialExportService:
     ``org_id`` only: an id owned by another organisation is reported exactly
     like an id that does not exist.
 
-    Errors are collected rather than raised — callers should check
-    ``result.has_errors`` before using ``result.data``.
+    A node or edge id that is not found is collected rather than raised -- callers
+    should check ``result.has_errors`` before using ``result.data``. A custom library
+    the export cannot carry is raised (see ``trim_custom_library_versions`` and
+    ``assert_custom_libraries_readable``).
     """
 
     def __init__(self, registry: EntityRegistry):
@@ -132,6 +139,8 @@ class GraphPartialExportService:
         # Pass 4: serialize everything; the version lets the import convert the file
         # when a later release changes the format, as it does a full export.
         result.data = {**self._serialize(collected, org_id), "version": IMPORT_VERSION}
+        assert_custom_libraries_readable(result.data, policy)
+        trim_custom_library_versions(result.data)
         return result
 
     def _collect(
@@ -173,6 +182,10 @@ class GraphPartialExportService:
                     exclusions=exclusions,
                     exclude_graphs=exclude_graphs,
                 )
+
+        # Marked above so a cycle stops; moved after its dependencies here because
+        # the partial import goes in file order and maps a label's parent first.
+        collected[entity_type][entity_id] = collected[entity_type].pop(entity_id)
 
     # Dependencies reached from an org-owned node can be shared rows (built-in
     # tools) that carry other organisations' data, so strategies with an

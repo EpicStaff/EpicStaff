@@ -118,6 +118,11 @@ class Permission(IntFlag):
 | `flows` | Start and stop runs; write trigger nodes (§5.3) | `get_runnable_graph`, `get_accessible_session`, `trigger_node_access` |
 | `chats` | Operator support work: claim, release, reply, test conversation | the chat service, through the effective-permissions endpoint |
 
+On `files` and `knowledge_sources`, `EXPORT` gates download and the bulk ZIP (storage
+`download-zip`; several `document_ids` on knowledge `download`). Single-file preview, and the
+knowledge `content` text, return the same data inline and need only `READ`, by design: a role
+that can read a file can view it.
+
 ### 2.2 Built-in roles (declared in `rbac/access/builtin_roles.json`)
 
 The four built-in roles — name, description and every permission they hold — are declared in
@@ -233,7 +238,23 @@ atomically via `GETDEL`, passed as `?ticket=` on the stream URL. Redis stores on
 returns a `TicketHolder(user, api_key_org_id)`: a ticket issued with a USER key carries the
 key's org, and every stream must refuse a row of any other org as `not_found`.
 
-Throttling (`rbac/throttles.py`; `NotifyEmailThrottle` lives in `tables/throttles.py`) — every
+An open stream repeats its opening access check every `ACCESS_RECHECK_INTERVAL_SECONDS`
+(60 s, `tables/services/session_access.py`) against the user's current row, so a user who is
+deactivated, removed from the org or loses the permission stops receiving within about a
+minute. Only access is re-checked, never whether the run may start. An SSE stream
+(`SSEMixin`) calls the view's `recheck_access()` before its next frame, pings included, and
+on a refusal ends without another frame. Its default runs `authorize()` again; a view whose
+`authorize()` also admits the run overrides it. The Flow Assistant stream does: its re-check
+repeats only the conversation lookup (ownership and FLOWS READ in the conversation's org), and
+reply admission (spend limit, active organization, plugin suspension) is checked only when the
+reply starts, so a reply in progress is never cut for a user who still has access. The
+co-editing WebSocket re-checks on a timer and closes with the code `connect()` would use
+(`4401`, `4404`, `4403`), and with `1011` when the re-check itself fails (for example, the
+database is unreachable). Because the re-check repeats the opening check, a flow or session
+moved to the recycle bin closes its open streams the same way. The chat inbox stream is not a
+Django stream and does not re-check: it is bounded by `CHAT_STREAM_MAX_LIFETIME` instead (`docs/chat/configuration.md`).
+
+Throttling (`rbac/throttles.py`) — every
 anonymous credential-adjacent endpoint is covered. Exceeding any bucket returns `429` with
 `Retry-After`; where a view lists two throttles, a request must pass both.
 
@@ -246,7 +267,6 @@ anonymous credential-adjacent endpoint is covered. Exceeding any bucket returns 
 | `PasswordResetRequestIpThrottle` | password-reset request | `ip` | 20/hour |
 | `PasswordResetConfirmThrottle` | password-reset confirm | `ip` | 10/hour |
 | `TokenRefreshThrottle` | token refresh | `ip` | 30/min |
-| `NotifyEmailThrottle` | notify/email | authenticated user id | 10/hour |
 
 The `ip|email` buckets limit what one address can do to one account without one user's attempts
 using up the allowance of everyone behind the same NAT. They never stop an address that names a
@@ -652,9 +672,9 @@ All mixins live in `rbac/scoping/mixins.py` and share `OrgScopedResolverMixin`
 | Mixin | Use for | Declares | Behavior |
 |---|---|---|---|
 | `OrgScopedViewSetMixin` | Top-level resources owning an `org` FK (Graph, AgentDefinition, LLMConfig, SourceCollection, Label, …) | — | filters `org_id=active`, stamps `org_id` + `created_by` on create |
-| `OrgScopedChildViewSetMixin` | Children scoped through a parent FK (nodes, edges, sessions, RealtimeAgent, …) | `org_filter_path = "graph__org_id"` | filters through the path; on create asserts the parent is in the active org (404 otherwise); does NOT stamp org |
+| `OrgScopedChildViewSetMixin` | Children scoped through a parent FK (nodes, edges, sessions, …) | `org_filter_path = "graph__org_id"` | filters through the path; on create asserts the parent is in the active org (404 otherwise); does NOT stamp org |
 | `OrgScopedHybridViewSetMixin` | Shared built-ins + per-org custom rows (LLMModel via `is_custom`, PythonCodeTool via `built_in`, …) | `global_visibility_q`, `custom_create_values` | lists built-ins OR own-org rows; creates always stamped org + forced out of the built-in subset |
-| `BuiltInWriteProtectedMixin` | Any hybrid registry whose built-ins must be immutable via the API (the four provider `*Model` tables) | — | 403 `built_in_model_immutable` on update/destroy of an `org IS NULL` row, **including for superadmin**; place after the org mixin |
+| `BuiltInWriteProtectedMixin` | Any hybrid registry whose built-ins must be immutable via the API (the provider `*Model` tables: `LLMModel`, `EmbeddingModel`) | — | 403 `built_in_model_immutable` on update/destroy of an `org IS NULL` row, **including for superadmin**; place after the org mixin |
 | `OrgScopedQuerysetMixin` | Non-standard scope (multiple parents, hybrid-parent visibility) | `get_org_scope_q(org_id)`, optional `scope_distinct` | applies your Q |
 | `OrgScopedServiceViewSetMixin` | Views delegating to services with raw ids (knowledge endpoints) | — | `get_in_active_org_or_404(model, pk, org_path=...)` helper |
 
@@ -667,10 +687,10 @@ Queryset scoping protects reads; **FK references in writes** are protected by de
 fields (`rbac/scoping/fields.py`):
 
 - `OrgScopedPrimaryKeyRelatedField(queryset=..., org_lookup="org_id")` — strict targets
-  (AgentDefinition, Graph, LLMConfig, RealtimeConfig, McpTool, PythonCodeToolConfig…).
+  (AgentDefinition, Graph, LLMConfig, OpenAIRealtimeConfig, McpTool, PythonCodeToolConfig…).
   `org_lookup` accepts paths like `"graph__org_id"`.
 - `OrgVisiblePrimaryKeyRelatedField(queryset=...)` — hybrid targets (LLMModel,
-  EmbeddingModel, Realtime*Model, PythonCodeTool): built-ins (`built_in=True` /
+  EmbeddingModel, PythonCodeTool): built-ins (`built_in=True` /
   `is_custom=False`) OR own-org rows. Use this one for hybrid targets, otherwise built-ins
   become unreferenceable.
 - `org_visible_q(model, org_id)` / `org_visible_queryset(model, org_id)` — the same rule

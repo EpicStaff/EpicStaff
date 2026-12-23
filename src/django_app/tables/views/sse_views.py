@@ -7,6 +7,8 @@ from asgiref.sync import sync_to_async
 from drf_spectacular.utils import (
     extend_schema,
 )
+from rbac.access.asserts import assert_org_member
+from rbac.exceptions import OrganizationNotFoundError
 from rest_framework.exceptions import APIException
 from rest_framework.views import APIView
 from src.shared.redis_keys import (
@@ -16,8 +18,10 @@ from src.shared.redis_keys import (
 )
 from tables.models.graph_models import GraphSessionMessage
 from tables.models.session_models import Session
+from tables.services.approvals.approval_events import approval_requests_channel
 from tables.services.redis_service import RedisService
 from tables.services.session_access import get_accessible_session
+from tables.swagger_schemas.approval_schemas import APPROVAL_REQUESTS_SSE_GET
 from tables.swagger_schemas.sessions_schema import RUN_SESSION_SSE_GET
 from tables.utils.base64_preview import trim_base64_file_data
 from tables.utils.mixins import SerializedEvent, SSEMixin
@@ -36,6 +40,9 @@ FINISHED_STATUSES = frozenset(
         Session.SessionStatus.EXPIRED,
     }
 )
+# The stream also ends while the session waits for approval: a wait can last days, so the
+# session view polls the status and opens a new stream once the session runs again.
+STREAM_ENDING_STATUSES = FINISHED_STATUSES | {Session.SessionStatus.WAIT_FOR_USER}
 # Crew publishes the status itself, but a graph message is published only after
 # Django stores it, so the last messages can arrive after the final status.
 LATE_MESSAGE_SECONDS = 5.0
@@ -58,8 +65,8 @@ class RunSessionSSEView(SSEMixin):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._sent_message_uuids: set[str] = set()
-        # time.monotonic() when the stream first sent a finished status.
-        self._finished_at: float | None = None
+        # time.monotonic() when the stream first sent a status that ends it.
+        self._ending_at: float | None = None
 
     def _channel_handlers(self) -> dict:
         # Keyed by this session's own channels: whatever arrives on them belongs to it.
@@ -161,8 +168,8 @@ class RunSessionSSEView(SSEMixin):
         yield SerializedEvent(event="messages", data=raw_data)
 
     def _note_status(self, status: str) -> None:
-        if status in FINISHED_STATUSES and self._finished_at is None:
-            self._finished_at = time.monotonic()
+        if status in STREAM_ENDING_STATUSES and self._ending_at is None:
+            self._ending_at = time.monotonic()
 
     async def _handle_session_statuses(self, raw_data: str):
         data = json.loads(raw_data)
@@ -238,20 +245,20 @@ class RunSessionSSEView(SSEMixin):
         finally:
             await messages.aclose()
 
-        if self._finished_at is not None:
+        if self._ending_at is not None:
             # Tells the client the stream ended on purpose, so it does not reconnect.
             yield {"event": "done", "data": {"session_id": self.kwargs["session_id"]}}
 
     async def _next_live_message(self, messages) -> dict | None:
         """Wait for the next live message; None once the session's stream is over.
 
-        After a finished status, waits only until LATE_MESSAGE_SECONDS have passed
-        since it, so a finished session's stream does not stay open until the
-        client leaves.
+        After a status that ends the stream, waits only until LATE_MESSAGE_SECONDS
+        have passed since it, so a finished or waiting session's stream does not stay
+        open until the client leaves.
         """
-        if self._finished_at is None:
+        if self._ending_at is None:
             return await anext(messages, None)
-        remaining = self._finished_at + LATE_MESSAGE_SECONDS - time.monotonic()
+        remaining = self._ending_at + LATE_MESSAGE_SECONDS - time.monotonic()
         if remaining <= 0:
             return None
         try:
@@ -291,9 +298,63 @@ class RunSessionSSEView(SSEMixin):
         Returns events:
             - messages: for graph session messages
             - status: for session statuses
-            - done: once the session has finished, just before the stream closes
+            - done: once the session has finished or waits for approval, just before the
+              stream closes
 
         Append ?test=true to the URL for a finite sample response
         """
         logger.info("Started run session SSE")
         return await super().get(request, *args, **kwargs)
+
+
+class ApprovalRequestsSSEViewSwagger(APIView):
+    uses_organization_context = False
+
+    @extend_schema(**APPROVAL_REQUESTS_SSE_GET)
+    def get(self, request, *args, **kwargs):
+        pass  # Just for docs
+
+
+class ApprovalRequestsSSEView(SSEMixin):
+    """The caller's approval request events in one org, for the Approvals page to refresh.
+
+    Sends `ready` once subscribed, then an `approval` event per request opened or closed
+    that lists the caller as an approver.
+    """
+
+    async def authorize(self, request, *args, **kwargs):
+        """Refuse with 404 unless the caller is an active member of the org (or a superadmin)
+        and, for a USER API key ticket, the key's org is this org.
+
+        No verb gate: approvers need no flow permission, and the channel carries only
+        the caller's own requests.
+        """
+        try:
+            await sync_to_async(assert_org_member)(
+                self.user,
+                self.kwargs["org_id"],
+                not_found=OrganizationNotFoundError(),
+                api_key_org_id=self.api_key_org_id,
+            )
+        except APIException as exc:
+            return self.refuse(exc)
+        return None
+
+    def get_channels(self) -> list[str]:
+        return [approval_requests_channel(self.kwargs["org_id"], self.user.pk)]
+
+    async def get_initial_data(self):
+        yield {"event": "ready", "data": {}}
+
+    async def get_live_updates(self, pubsub):
+        held_messages, self.held_live_messages = self.held_live_messages, []
+        for message in held_messages:
+            yield SerializedEvent(event="approval", data=message["data"])
+
+        messages = redis_service.redis_get_message(channels=self.get_channels(), pubsub=pubsub)
+        try:
+            async for message in messages:
+                # The publisher already wrote the payload as JSON: sent as it is.
+                yield SerializedEvent(event="approval", data=message["data"])
+        finally:
+            await messages.aclose()

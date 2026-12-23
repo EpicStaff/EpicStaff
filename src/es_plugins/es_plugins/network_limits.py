@@ -19,6 +19,12 @@ At start-up, for each plugin UID:
 - **No `bind()` of an inet socket** (`bind_refusal`). A plugin serves on the socket the agent
   hands it as fd 3 and never needs to bind one.
 - **One nftables table** in the container's network namespace:
+  - no TCP connection to a port of the node's range (`NODE_PORT_RANGE`), another plugin's or its
+    own: only the agent and the gateway reach them. Each plugin serves on one worker, and a
+    request it refuses for want of a gateway context still costs that worker, so a plugin could
+    otherwise load another until its health checks time out and the node fails it. The rule
+    matches the port only, so it holds for the ports of other nodes too, and comes first, so a
+    refused attempt counts against no other limit;
   - at most `NEW_CONNECTIONS_PER_SECOND` new TCP connections a second, to anywhere, after a
     burst of `NEW_CONNECTIONS_BURST`;
   - at most `TCP_CONNECTIONS_PER_PLUGIN` TCP connections it opened open at once, to anywhere
@@ -51,6 +57,7 @@ import subprocess
 import sys
 
 from loguru import logger
+from src.shared.models.plugin_nodes import NODE_PORT_RANGE
 
 from es_plugins.bind_refusal import BindRefusalError, install_bind_refusal
 from es_plugins.egress.policy_writer import EGRESS_PROXY_PORT
@@ -95,7 +102,7 @@ def connection_limits_ruleset(uid_range: UidRange, database_connections: int) ->
         "    }\n"
         for name in ("new_connections", *(name for name, _, _ in caps))
     )
-    rules = f"        {_rate_rule(uids)}\n" + "".join(
+    rules = f"        {_plugin_ports_rule(uids)}\n        {_rate_rule(uids)}\n" + "".join(
         f"        {_cap_rule(uids, name, port, limit)}\n" for name, port, limit in caps
     )
     return (
@@ -118,6 +125,11 @@ def _caps(database_connections: int) -> tuple[tuple[str, int | None, int], ...]:
         ("database_connections", PLUGINS_DB_PORT, database_connections),
         ("proxy_connections", EGRESS_PROXY_PORT, PROXY_CONNECTIONS_PER_PLUGIN),
     )
+
+
+def _plugin_ports_rule(uids: str) -> str:
+    first, last = NODE_PORT_RANGE
+    return f"meta skuid {uids} tcp dport {first}-{last} ct state new counter reject with tcp reset"
 
 
 def _rate_rule(uids: str) -> str:
@@ -170,13 +182,15 @@ def install_connection_limits(uid_range: UidRange, database_connections: int) ->
 
 Rule = tuple
 """What a rule of the table does, read from `nft -j` (libnftables' documented JSON): the UID range,
-the port (None for every TCP connection), the set, the limit, and whether it resets."""
+the port (None for every TCP connection, a (first, last) tuple for a range), the set, the limit,
+and whether it resets."""
 
 
 def expected_rules(uid_range: UidRange, database_connections: int) -> set[Rule]:
     uids = (uid_range.first, uid_range.last)
     rate = ("rate", NEW_CONNECTIONS_PER_SECOND, NEW_CONNECTIONS_BURST, "second")
     return {
+        (uids, NODE_PORT_RANGE, None, None, True),
         (uids, None, "new_connections", rate, True),
         *(
             (uids, port, name, ("count", limit), True)
@@ -200,7 +214,7 @@ def installed_rules(listing: dict) -> set[Rule]:
                 if left == {"meta": {"key": "skuid"}} and isinstance(right, dict):
                     uids = tuple(right["range"])
                 elif left == {"payload": {"protocol": "tcp", "field": "dport"}}:
-                    port = right
+                    port = tuple(right["range"]) if isinstance(right, dict) else right
             elif "set" in expression:
                 set_name = expression["set"]["set"].removeprefix("@")
                 [statement] = expression["set"]["stmt"]
@@ -266,7 +280,7 @@ def main() -> int:
         return 1
     logger.info(
         "plugins.node.connection_limits uids={}-{} database={} proxy={} tcp={} new_per_second={} "
-        "bind=refused",
+        "plugin_ports=refused bind=refused",
         uid_range.first,
         uid_range.last,
         database_connections,

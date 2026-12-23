@@ -114,6 +114,7 @@ const NUMBERED_NODE_LISTS = [
     'python_node_list',
     'file_extractor_node_list',
     'key_value_node_list',
+    'human_approval_node_list',
     'audio_transcription_node_list',
     'subgraph_node_list',
     'classification_decision_table_node_list',
@@ -258,13 +259,14 @@ function patchWithBackendIds(
 
     const scheduleDataByBackendId = new Map<
         number,
-        { nextRunDateTime: string | null; isActive: boolean; currentRuns: number }
+        { nextRunDateTime: string | null; isActive: boolean; currentRuns: number; missedRunAt: string | null }
     >();
     for (const sn of responseGraph.schedule_trigger_node_list ?? []) {
         scheduleDataByBackendId.set(sn.id, {
             nextRunDateTime: sn.schedule?.next_run_date_time ?? null,
             isActive: sn.is_active,
             currentRuns: sn.current_runs,
+            missedRunAt: sn.schedule?.missed_run_at ?? null,
         });
     }
 
@@ -306,6 +308,8 @@ function patchWithBackendIds(
                         nextRunDateTime: scheduleData.nextRunDateTime ?? patched.data.nextRunDateTime,
                         isActive: scheduleData.isActive,
                         currentRuns: scheduleData.currentRuns,
+                        // Taken as is: the backend clears it on a save that re-enables or reschedules the node.
+                        missedRunAt: scheduleData.missedRunAt,
                     },
                 };
             }
@@ -390,6 +394,11 @@ function buildCreatedNodeIdMap(
         nodeDiff.keyValueNodes.toCreate,
         responseGraph.key_value_node_list ?? [],
         existingIdsByType(NodeType.KEY_VALUE)
+    );
+    mapByNewIds(
+        nodeDiff.humanApprovalNodes.toCreate,
+        responseGraph.human_approval_node_list ?? [],
+        existingIdsByType(NodeType.HUMAN_APPROVAL)
     );
     mapByNewIds(
         nodeDiff.audioToTextNodes.toCreate,

@@ -30,7 +30,9 @@ import { TooltipOnOverflowDirective } from '@shared/directives';
 import { escapeHtml, extractApiErrors } from '@shared/utils';
 import { filter, finalize, Observable, switchMap, tap } from 'rxjs';
 
+import { importEntityResult } from '../../../../core/models/import-result.model';
 import { TransferExportService } from '../../../../core/services/transfer-export.service';
+import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { ToastService } from '../../../../services/notifications';
 import { AUDIT_FIELD_CATALOG, AuditLookupOptions } from '../../models/audit-domain.models';
 import {
@@ -55,7 +57,6 @@ const MAX_CARD_CHIPS = 3;
 // Key of the presets block in the backend import summary.
 const PRESET_IMPORT_ENTITY = 'AuditFilterPreset';
 const SHARE_DIALOG_MESSAGE = 'This preset will become available to your team in Shared Presets.';
-export const DIALOG_CONFIG = { width: '485px', panelClass: 'audit-preset-dialog-panel' };
 
 interface AuditPresetEditor {
     presetId: number | null;
@@ -198,9 +199,12 @@ export class AuditPresetsComponent implements OnInit {
         if (editor === null) {
             return [];
         }
-        return describeAuditFilter({ ...editor.state, mode: 'builder' }, this.catalog, this.vocabularies()).filter(
-            (chip) => chip.key !== 'matchScope'
-        );
+        return describeAuditFilter(
+            { ...editor.state, mode: 'builder' },
+            this.catalog,
+            this.vocabularies(),
+            this.displayZone()
+        ).filter((chip) => chip.key !== 'matchScope');
     });
 
     protected readonly canSave = computed(() => {
@@ -220,6 +224,7 @@ export class AuditPresetsComponent implements OnInit {
     private readonly presetsStorage = inject(AuditPresetsStorageService);
     private readonly transferExport = inject(TransferExportService);
     private readonly toastService = inject(ToastService);
+    private readonly displayZone = inject(UserPreferencesService).displayZone;
     private readonly confirmationDialog = inject(ConfirmationDialogService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly injector = inject(Injector);
@@ -440,11 +445,10 @@ export class AuditPresetsComponent implements OnInit {
             )
             .subscribe({
                 next: (summary) => {
-                    const created = summary[PRESET_IMPORT_ENTITY]?.created.count ?? 0;
+                    const presets = importEntityResult(summary, PRESET_IMPORT_ENTITY);
+                    const created = presets?.created.count ?? 0;
                     // Two presets in the file can match the same existing one; name it once.
-                    const reusedNames = [
-                        ...new Set(summary[PRESET_IMPORT_ENTITY]?.reused.items.map((item) => item.name) ?? []),
-                    ];
+                    const reusedNames = [...new Set(presets?.reused.items.map((item) => item.name) ?? [])];
                     this.toastService.success(importSummaryMessage(created, reusedNames));
                 },
                 error: (error: HttpErrorResponse) => this.toastError(error, 'Could not import presets.'),
@@ -497,7 +501,7 @@ export class AuditPresetsComponent implements OnInit {
         request: () => Observable<T>
     ): Observable<T> {
         return this.confirmationDialog
-            .confirm({ ...dialog, cautionTitle: 'Attention', cancelText: 'Cancel', type: 'warning' }, DIALOG_CONFIG)
+            .confirm({ ...dialog, cautionTitle: 'Attention', cancelText: 'Cancel', type: 'warning' })
             .pipe(
                 filter((result) => result === true),
                 switchMap(request),
@@ -520,7 +524,8 @@ export class AuditPresetsComponent implements OnInit {
 
     private toCard(preset: AuditPreset): AuditPresetCard {
         const state = restorePresetState(preset.filter_body, this.catalog);
-        const chips = state === null ? [] : describeAuditFilter(state, this.catalog, this.vocabularies());
+        const chips =
+            state === null ? [] : describeAuditFilter(state, this.catalog, this.vocabularies(), this.displayZone());
         return {
             preset,
             state,

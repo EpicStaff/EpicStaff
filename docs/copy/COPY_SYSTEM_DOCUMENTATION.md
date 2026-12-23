@@ -20,7 +20,7 @@ This document covers the architecture and workflows of the copy system, and expl
 
 ## System Overview
 
-The copy system duplicates entities within the application. Each copyable entity has its own dedicated service class under `src/django_app/tables/services/copy_services/`. All copy operations are triggered through a `copy` action on the entity's ViewSet and are wrapped in `transaction.atomic()` — a failed copy leaves no partial data in the database.
+The copy system duplicates entities within the application. Each copyable entity has its own dedicated service class under `src/django_app/tables/services/copy_services/`, except the tool ones, which are in `src/django_app/tools/services/copy_services/`. All copy operations are triggered through a `copy` action on the entity's ViewSet and are wrapped in `transaction.atomic()` — a failed copy leaves no partial data in the database.
 
 ---
 
@@ -56,7 +56,6 @@ The copy system duplicates entities within the application. Each copyable entity
 
 - All scalar config fields are duplicated.
 - Tool relationships (`AgentConfiguredTools`, `AgentPythonCodeTools`, `AgentMcpTools`, etc.) are **re-linked** to the same tool objects — tools are not cloned.
-- `RealtimeAgent` is fully duplicated if present; the absence is handled silently.
 
 ### Crew — `CrewCopyService`
 

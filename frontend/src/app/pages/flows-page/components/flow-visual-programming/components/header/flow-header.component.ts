@@ -15,12 +15,13 @@ import { MatTooltip, MatTooltipModule } from '@angular/material/tooltip';
 import { Router, RouterModule } from '@angular/router';
 // import { RunGraphService } from '../../../../../../features/flows/services/run-graph-session.service';
 // import { ToastService } from '../../../../../../services/notifications';
-import { AppSvgIconComponent, Spinner2Component, StatusBadgeComponent } from '@shared/components';
+import { AppSvgIconComponent, dialogShellConfig, Spinner2Component, StatusBadgeComponent } from '@shared/components';
 import { CollapseOnOverflowDirective, HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 import { LABELS_STORE } from '@shared/services';
 import { PresentEditor } from 'src/app/features/flows/services/graph-collaboration.ws.service';
 
+import { CREATE_FLOW_TOUR_ANCHORS } from '../../../../../../features/create-flow-tour/create-flow-tour-anchors';
 import { FlowRenameDialogComponent } from '../../../../../../features/flows/components/flow-rename-dialog/flow-rename-dialog.component';
 import { GraphDto } from '../../../../../../features/flows/models/graph.model';
 import { LabelsStorageService } from '../../../../../../features/flows/services/labels-storage.service';
@@ -79,6 +80,7 @@ export class FlowHeaderComponent {
     /** Shows Run and Get cURL; their shortcuts check the same requirement. */
     protected readonly canUseFlow = computed(() => this.permissions.meets(FLOW_ACTION_PERMISSIONS.useFlow));
     protected readonly previewBlockedMessages = PREVIEW_BLOCKED_MESSAGES;
+    protected readonly tourAnchors = CREATE_FLOW_TOUR_ANCHORS;
 
     private readonly dialog = inject(CdkDialog);
     private readonly permissions = inject(PermissionsService);
@@ -141,20 +143,22 @@ export class FlowHeaderComponent {
 
     openRenameDialog(): void {
         if (!this.graph) return;
-        const dialogRef = this.dialog.open<GraphDto>(FlowRenameDialogComponent, {
-            data: {
-                flowName: this.graph.name,
-                flow: {
-                    id: this.graph.id,
-                    name: this.graph.name,
-                    description: this.graph.description || '',
-                    label_ids: this.graph.label_ids || [],
-                    save_version: this.graph.save_version,
+        const dialogRef = this.dialog.open<GraphDto>(
+            FlowRenameDialogComponent,
+            dialogShellConfig({
+                data: {
+                    flowName: this.graph.name,
+                    flow: {
+                        id: this.graph.id,
+                        name: this.graph.name,
+                        description: this.graph.description || '',
+                        label_ids: this.graph.label_ids || [],
+                        save_version: this.graph.save_version,
+                    },
                 },
-            },
-            width: '500px',
-            providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
-        });
+                providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
+            })
+        );
 
         dialogRef.closed.subscribe((result) => {
             if (result && typeof result === 'object' && 'id' in result) {

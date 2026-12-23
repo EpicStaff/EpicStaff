@@ -1,78 +1,7 @@
 .dialog {
-    height: 100%;
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    background-color: var(--color-nodes-sidepanel-bg);
-    border-radius: 12px;
-    border: 1px solid var(--color-divider-subtle);
-
-    &__header {
-        display: flex;
-        flex-wrap: nowrap;
-        justify-content: space-between;
-        align-items: center;
-        gap: 1rem;
-        padding: 1.25rem 2.5rem;
-        border-bottom: 1px solid var(--color-divider-subtle);
-        min-width: 0;
-    }
-
-    &__header-title {
-        font-size: 1.25rem;
-        min-width: 0;
-        flex-shrink: 1;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
     &__stepper {
-        width: 40%;
+        width: 100%;
         min-width: 0;
-        flex-shrink: 2;
-    }
-
-    &__actions {
-        display: flex;
-        flex-wrap: nowrap;
-        flex-shrink: 0;
-        column-gap: 0.5rem;
-
-        app-button {
-            flex-shrink: 0;
-        }
-
-        &--close {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            width: 40px;
-            height: 40px;
-            margin-left: 0.5rem;
-            padding: 0;
-            border-radius: 50%;
-            border: 1px solid var(--accent-color);
-            background: transparent;
-            color: var(--accent-color);
-            cursor: pointer;
-
-            &:is(:hover, :focus-visible) {
-                border-color: var(--accent-color-hover);
-                color: var(--accent-color-hover);
-            }
-
-            // The button takes the dialog's initial focus. After a mouse click the browser can still match
-            // :focus-visible for that programmatic focus, so a mouse origin (cdkMonitorElementFocus) never gets the ring.
-            &:focus {
-                outline: none;
-            }
-
-            &:focus-visible:not(.cdk-mouse-focused) {
-                outline: 2px solid var(--accent-color);
-                outline-offset: 2px;
-            }
-        }
     }
 
     &__content {

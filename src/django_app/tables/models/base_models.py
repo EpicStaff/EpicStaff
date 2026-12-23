@@ -1,9 +1,7 @@
 import hashlib
 import json
-import time
 from abc import abstractmethod
 from collections.abc import Mapping
-from enum import Enum
 from typing import TYPE_CHECKING, ClassVar, Self
 from uuid import UUID, uuid4
 
@@ -71,80 +69,12 @@ class AbstractDefaultFillableModel(models.Model):
         return self
 
 
-class Process(models.TextChoices):
-    """
-    Process TextChoices for Crew model
-    """
-
-    SEQUENTIAL = "sequential"
-    HIERARCHICAL = "hierarchical"
-
-
-class DefaultBaseModel(models.Model):
-    """Singleton base model for models intended to be platform-wide defaults."""
-
-    _load_cache: dict = {}
-    _CACHE_TTL_SECONDS = 60
-    # A SET_NULL FK into this singleton (e.g. an org's LLMConfig being hard-
-    # deleted) updates the DB with a raw UPDATE that save()'s cache-pop never
-    # sees. Other processes bound their staleness to this TTL instead of
-    # serving a dangling FK forever -- the same 60s tolerance this codebase
-    # already accepts for `realtime`'s channel-lookup cache (see
-    # RedisService.publish_channel_invalidation in redis_service.py).
-
-    class Meta:
-        abstract = True
-
-    def save(self, *args, **kwargs):
-        self.pk = 1
-        # Invalidate cache on save
-        DefaultBaseModel._load_cache.pop(self.__class__, None)
-        super().save(*args, **kwargs)
-
-    @classmethod
-    def load(cls):
-        cached = DefaultBaseModel._load_cache.get(cls)
-        if cached is not None:
-            obj, cached_at = cached
-            if time.monotonic() - cached_at < cls._CACHE_TTL_SECONDS:
-                return obj
-        obj, _ = cls.objects.get_or_create(pk=1)
-        DefaultBaseModel._load_cache[cls] = (obj, time.monotonic())
-        return obj
-
-
-class MessageType(Enum):
-    AGENT = "agent"
-    TASK = "task"
-    USER = "user"
-
-
 class EmbedderTask(models.TextChoices):
     """
     Task type for EmbeddingConfig model
     """
 
     RETRIEVAL_DOC = "retrieval_document"
-
-
-class BaseSessionMessage(models.Model):
-    session = models.ForeignKey("Session", on_delete=models.CASCADE)
-    created_at = models.DateTimeField(auto_now_add=True)
-    node_name = models.CharField(default="")
-    execution_order = models.IntegerField(default=0)
-
-    class Meta:
-        abstract = True
-        indexes = [
-            models.Index(fields=["session", "created_at"]),
-        ]
-
-
-class CrewSessionMessage(BaseSessionMessage):
-    crew = models.ForeignKey("Crew", on_delete=models.SET_NULL, null=True, default=None)
-
-    class Meta:
-        abstract = True
 
 
 def without_internal_rows(queryset):
@@ -186,7 +116,7 @@ class EnabledToggleManager(models.Manager):
 class EnabledToggleFields(models.Model):
     """
     Mixin for models with a reversible, operator-facing `is_enabled`
-    toggle -- e.g. RealtimeChannel, which an operator can switch off
+    toggle -- e.g. a voice channel, which an operator can switch off
     and back on at will.
 
     Deliberately separate from SoftDeleteFields: a soft-deleted row is
@@ -213,7 +143,9 @@ class EnabledToggleFields(models.Model):
         default_manager_name = "objects"
 
 
-def soft_delete_consistency_constraint() -> models.CheckConstraint:
+def soft_delete_consistency_constraint(
+    name: str = "%(app_label)s_%(class)s_soft_delete_consistency",
+) -> models.CheckConstraint:
     """
     Reject any row where active/soft_deleted_at disagree.
 
@@ -222,13 +154,18 @@ def soft_delete_consistency_constraint() -> models.CheckConstraint:
     Meta — confirmed empirically. Every concrete SoftDeleteFields
     model must therefore call this in its own Meta.constraints; it
     cannot be relied on from SoftDeleteFields.Meta alone.
+
+    Args:
+        name: Only for a model that moved to another app: the default name
+            embeds the app label, so a moved model passes the name its
+            database constraint already has instead of renaming it.
     """
     return models.CheckConstraint(
         check=(
             models.Q(active=True, soft_deleted_at__isnull=True)
             | models.Q(active=False, soft_deleted_at__isnull=False)
         ),
-        name="%(app_label)s_%(class)s_soft_delete_consistency",
+        name=name,
     )
 
 
@@ -366,8 +303,7 @@ class SoftDeleteFields(models.Model):
 class SoftDeleteMixin(SoftDeleteFields):
     """
     A recycle-bin root: every model in `bin_resources()`
-    (tables/services/recycle_bin/registry.py), plus GraphVersion, which is binned
-    on its own but has no bin tab.
+    (tables/services/recycle_bin/registry.py).
 
     `delete()` always moves the row and its soft-delete subtree to the recycle
     bin through DeleteService and returns the batch id (None if the row was

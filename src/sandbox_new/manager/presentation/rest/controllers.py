@@ -44,7 +44,8 @@ SUBMIT_RESPONSES = ERROR_RESPONSES_WITH_NOT_FOUND | {
         description=(
             "The sandbox is full, the job would wait in its queue longer than the "
             "queue timeout, or its venv is still building and the sandbox already holds "
-            "as many jobs as it may. Nothing was accepted; re-post the same body after the "
+            "as many jobs as it may, or the submission's organization already has its "
+            "share of the sandbox in flight. Nothing was accepted; re-post the same body after the "
             "`Retry-After` seconds."
         ),
         generate_examples=False,
@@ -262,7 +263,9 @@ class ExecutionController(Controller):
             "it answers 202 with that execution's current status.\n\n"
             "A full sandbox answers 503 with `Retry-After` instead of accepting work it "
             "could not start within its queue timeout. So does a submission that would be "
-            "held while the most jobs the sandbox holds are already waiting on venv builds."
+            "held while the most jobs the sandbox holds are already waiting on venv builds, "
+            "and one whose `scope` (its organization) already has as many executions in "
+            "flight as one organization may."
         ),
         response_description="The submission was accepted; the result arrives out of band.",
         responses=SUBMIT_RESPONSES,
@@ -305,6 +308,7 @@ class ExecutionController(Controller):
             ),
             timeout=data.timeout,
             reply_to_crew_channel=data.reply_to_crew_channel,
+            scope=data.scope,
         )
         return schemas.ExecutionAcceptedSchema(execution_id=data.execution_id, status=status)
 
@@ -559,7 +563,10 @@ class WheelController(Controller):
         response_description="The wheel.",
         responses=error_responses(
             not_found="No version with this id in this library.",
-            conflict="This version has no wheel file; its status says why.",
+            conflict=(
+                "This version has no wheel file: its status says why, or the file is "
+                "missing from storage."
+            ),
         ),
     )
     async def download(
@@ -574,6 +581,7 @@ class WheelController(Controller):
         Raises:
             WheelNotFoundError: No version with this id in this library, rendered as 404.
             WheelNotBuiltError: This version has no wheel file, rendered as 409.
+            WheelFileMissingError: Its file is gone from storage, rendered as 409.
         """
         orchestrator = WheelCRUDOrchestrator(uow, file_storage)
         content, filename = await orchestrator.download_wheel(library_id, id)

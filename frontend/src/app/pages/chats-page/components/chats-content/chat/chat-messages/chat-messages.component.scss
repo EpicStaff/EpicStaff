@@ -4,8 +4,8 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 6rem 0rem;
-    padding-top: 3rem;
+    // The bottom padding is bound on the host: it clears the controls bar floating over the list.
+    padding: 3rem 0 0;
     overflow-y: auto;
 }
 

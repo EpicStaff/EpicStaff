@@ -5,10 +5,10 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from .agent_service import CollectionSpec, S3FileSpec
 from .ai_providers import LLMData
+from .decision_models import DecisionConfigData, DecisionQuestion, PromptKind
 from .knowledge import RagSearchConfig
 from .storage_scope import StorageScopedData
 from .surfaces import CombinedSurfaceData
-from .system_one import PromptKind, SystemOneConfigData, SystemOneQuestion
 from .tools import BaseToolData, PythonCodeData
 
 
@@ -118,12 +118,12 @@ class PromptConfigData(BaseModel):
     variable_mappings: dict[str, str] = {}
     llm_data: LLMData | None = None
     kind: PromptKind = "llm"
-    # A System One entry whose config was deleted arrives with None; crew fails the entry at run time.
-    system_one_config: SystemOneConfigData | None = None
+    # A decision model entry whose config was deleted arrives with None; crew fails the entry at run time.
+    decision_config: DecisionConfigData | None = None
     # Each question is still validated here (strict discriminated model). Only the dict-level
     # rules (min_length, identifier names) of the save-time adapter are skipped: stored data
     # is safe because save and import both run that adapter.
-    questions: dict[str, SystemOneQuestion] = {}
+    questions: dict[str, DecisionQuestion] = {}
     input_map: dict[str, str] = {}
 
 
@@ -170,7 +170,6 @@ class AgentDefinitionData(BaseModel):
     max_iter: int | None = None
     max_rpm: int | None = None
     max_execution_time: int | None = None
-    prompt_caching_enabled: bool = False
     max_retry_limit: int | None = None
     default_temperature: float | None = None
     max_tool_calls: int | None = None
@@ -287,6 +286,36 @@ class SubGraphNodeData(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class HumanApprovalNodeData(BaseModel):
+    """A Human approval node as crew runs it.
+
+    The routes are runtime node names, or None for END. The approvers are not sent: crew
+    only pauses, and Django notifies them. `id` is the Django node id; crew sends it back
+    as the pause request's `node_id`. Without approvers (`has_approvers` False: none listed,
+    or none still an active member) crew does not pause: the node outputs status `skipped`
+    with no answer and takes the Approved route, or the Answered route of a Choices or
+    Text form.
+    """
+
+    id: int
+    node_name: str
+    input_map: dict[str, Any]
+    output_variable_path: str | None = None
+    message: str
+    has_approvers: bool = True
+    response_type: Literal["boolean", "choices", "text"] = "boolean"
+    choices: list[str] = []
+    allow_multiple_choices: bool = False
+    allow_other_answer: bool = False
+    timeout_enabled: bool = False
+    approved_next_node: str | None = None
+    rejected_next_node: str | None = None
+    answered_next_node: str | None = None
+    timeout_next_node: str | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class GraphData(BaseModel):
     graph_id: int | None = None
     name: str
@@ -302,6 +331,7 @@ class GraphData(BaseModel):
     edge_list: list[EdgeData] = []
     decision_table_node_list: list[DecisionTableNodeData] = []
     classification_decision_table_node_list: list[ClassificationDecisionTableNodeData] = []
+    human_approval_node_list: list[HumanApprovalNodeData] = []
     entrypoint: str
     end_node: EndNodeData | None
     telegram_trigger_node_data_list: list[TelegramTriggerNodeData] = []

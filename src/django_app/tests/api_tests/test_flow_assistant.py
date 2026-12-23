@@ -522,8 +522,11 @@ async def test_stream_reply_resolves_real_secret_for_real_litellm_client(
         # Rows saved before the API validated these fields can still hold them.
         ({"extra_headers": {"X-Retry": 3}}, "extra_headers"),
         ({"parameters": {"temperature": 5}}, "temperature"),
+        # litellm would send the server's environment variable in its place; the stored
+        # `base_url` is named as the `api_base` argument the call sends.
+        ({"connection": {"base_url": "os.environ/DATABASE_PASSWORD"}}, "api_base"),
     ],
-    ids=["malformed-extra-headers", "setting-the-model-does-not-accept"],
+    ids=["malformed-extra-headers", "setting-the-model-does-not-accept", "environment-reference"],
 )
 async def test_stream_reply_refuses_an_invalid_stored_llm_config(
     graph, gpt4_model, user_a, org_a, default_role, db, stored_fields, invalid_field
@@ -544,6 +547,35 @@ async def test_stream_reply_refuses_an_invalid_stored_llm_config(
             pass
 
     assert invalid_field in str(excinfo.value.detail)
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_flow_assistant_surfaces_model_not_allowed(
+    graph, gpt4_model, user_a, org_a, default_role, db
+):
+    from ai_models.models import OrganizationModelPolicy
+    from asgiref.sync import sync_to_async
+
+    from tables.exceptions import LLMConfigInvalidError
+
+    await sync_to_async(OrganizationModelPolicy.objects.create)(org=org_a, enabled_llm_models=[])
+    blocked_config = await sync_to_async(LLMConfig.objects.create)(
+        custom_name="blocked-model", model=gpt4_model, org=org_a
+    )
+    user_message = "hi"
+    conversation = await _create_conversation_for_stream(
+        graph, blocked_config, user_a, org_a, default_role, user_message
+    )
+
+    with pytest.raises(LLMConfigInvalidError) as excinfo:
+        async for _event in FlowAssistantService().stream_reply(conversation, user_message):
+            pass
+
+    assert str(excinfo.value.detail) == (
+        "LLM config 'blocked-model' uses model 'gpt-4o'. Model is not allowed in this "
+        "organization. Choose another model in Settings → AI Models and try again."
+    )
 
 
 @pytest.mark.asyncio
@@ -1285,7 +1317,7 @@ def test_get_node_trigger_never_exposes_test_payload(org_a, mock_telegram_servic
 
 @pytest.mark.django_db
 def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_a):
-    from tables.models import SystemOneConfig
+    from ai_models.models import DecisionConfig
     from tables.models.graph_models import (
         ClassificationDecisionTableNode,
         ClassificationDecisionTablePrompt,
@@ -1293,7 +1325,7 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
     from tables.services.flow_assistant import get_node
 
     node = ClassificationDecisionTableNode.objects.create(graph=graph, node_name="router")
-    config = SystemOneConfig.objects.create(
+    config = DecisionConfig.objects.create(
         org=org_a, custom_name="jev", provider="typesafe", model_name="jev-1.14.0"
     )
     llm_config = LLMConfig.objects.create(custom_name="llm", org=org_a)
@@ -1301,8 +1333,8 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
     ClassificationDecisionTablePrompt.objects.create(
         cdt_node=node,
         prompt_key="company_check",
-        kind="system_one",
-        system_one_config=config,
+        kind="decision",
+        decision_config=config,
         questions=questions,
         input_map={"company": "variables.company"},
         result_variable="company_check",
@@ -1326,9 +1358,9 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
         },
         {
             "prompt_key": "company_check",
-            "kind": "system_one",
+            "kind": "decision",
             "result_variable": "company_check",
-            "system_one_config": {
+            "decision_config": {
                 "name": "jev",
                 "provider": "typesafe",
                 "model_version": "jev-1.14.0",
@@ -1341,7 +1373,7 @@ def test_get_node_classification_decision_table_lists_prompt_entries(graph, org_
 
 @pytest.mark.django_db
 def test_get_node_prompt_entry_whose_config_was_deleted_has_no_config(graph, org_a):
-    from tables.models import SystemOneConfig
+    from ai_models.models import DecisionConfig
     from tables.models.graph_models import (
         ClassificationDecisionTableNode,
         ClassificationDecisionTablePrompt,
@@ -1349,17 +1381,17 @@ def test_get_node_prompt_entry_whose_config_was_deleted_has_no_config(graph, org
     from tables.services.flow_assistant import get_node
 
     node = ClassificationDecisionTableNode.objects.create(graph=graph, node_name="router")
-    config = SystemOneConfig.objects.create(
+    config = DecisionConfig.objects.create(
         org=org_a, custom_name="jev", provider="typesafe", model_name="jev-1.14.0"
     )
     ClassificationDecisionTablePrompt.objects.create(
-        cdt_node=node, prompt_key="company_check", kind="system_one", system_one_config=config
+        cdt_node=node, prompt_key="company_check", kind="decision", decision_config=config
     )
     config.delete()
 
     [entry] = get_node(graph.pk, str(node.pk))["prompt_entries"]
 
-    assert entry["system_one_config"] is None
+    assert entry["decision_config"] is None
 
 
 @pytest.mark.django_db
@@ -2297,3 +2329,183 @@ async def test_tool_use_failed_after_a_tool_call_is_retried(
     assert len(calls) == 3
     assert [e.message for e in events if e.type == "structured"] == ["Here is the flow"]
     assert events[-1].type == "done"
+
+
+# ── Spend limits ──────────────────────────────────────────────────────────────
+
+SPEND_YEARLY_LIMIT = "100.00"
+
+
+@pytest.fixture
+def spend_redis():
+    """RedisService's clients, sync and async, over one fake server: the ledger's limits and counters."""
+    import fakeredis
+
+    from tables.services.redis_service import RedisService
+
+    server = fakeredis.FakeServer()
+    redis = fakeredis.FakeRedis(server=server)
+    async_redis = fakeredis.aioredis.FakeRedis(server=server, decode_responses=True)
+    with (
+        patch.object(RedisService(), "_redis_client", redis),
+        patch.object(RedisService(), "_async_redis_client", async_redis),
+    ):
+        yield redis
+
+
+@pytest.mark.django_db
+def test_a_message_is_refused_with_429_and_not_stored_at_the_flows_spend_limit(
+    graph, flow_assistant, conversation_a, auth_client_a, spend_redis
+):
+    from datetime import UTC, datetime
+
+    year = datetime.now(UTC).year
+    spend_redis.hset(f"org:{graph.org_id}:spend:limits", mapping={"year": SPEND_YEARLY_LIMIT})
+    spend_redis.set(f"org:{graph.org_id}:spend:year:{year}", "150")
+    stored_before = conversation_a.message_rows.count()
+
+    response = auth_client_a.post(
+        reverse(
+            "flow-assistant-send-message",
+            kwargs={"graph_id": graph.pk, "conversation_id": conversation_a.pk},
+        ),
+        {"message": "What does this flow do?"},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS, response.content
+    body = response.json()
+    assert body["type"] == "client_error"
+    [refusal] = body["errors"]
+    assert (refusal["code"], refusal["attr"], refusal["context"]) == (
+        "spend_limit_reached",
+        None,
+        {
+            "period": "year",
+            "limit_usd": SPEND_YEARLY_LIMIT,
+            "spent_usd": "150.000000",
+            "resets_at": f"{year + 1}-01-01T00:00:00Z",
+        },
+    )
+    assert refusal["detail"]
+    assert conversation_a.message_rows.count() == stored_before
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_a_reply_adds_its_cost_to_the_organisations_spend_as_flow_assistant(
+    graph, gpt4_model, user_a, org_a, default_role, spend_redis
+):
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from asgiref.sync import sync_to_async
+    from litellm.types.utils import Delta, ModelResponseStream, StreamingChoices, Usage
+
+    from src.shared.spend import counter_usd
+
+    # Custom prices: 1000 prompt tokens x 5e-6 + 500 completion tokens x 1e-5 = $0.01.
+    priced_config = await sync_to_async(LLMConfig.objects.create)(
+        custom_name="priced-gpt4o",
+        model=gpt4_model,
+        org=org_a,
+        parameters={"temperature": 0.5},
+        input_cost_per_token=5e-6,
+        output_cost_per_token=1e-5,
+    )
+    user_message = "What does this flow do?"
+    conversation = await _create_conversation_for_stream(
+        graph, priced_config, user_a, org_a, default_role, user_message
+    )
+    today = datetime.now(UTC).date().isoformat()
+    day_key = f"org:{org_a.id}:spend:day:{today}"
+    by_source_key = f"org:{org_a.id}:spend:day:{today}:by_source"
+    # Earlier spend today, so the reply must add to it rather than overwrite it.
+    spend_redis.set(day_key, "1.5")
+    spend_redis.hset(by_source_key, "flow_assistant", "1.5")
+
+    async def fake_acompletion(**kwargs):
+        async def provider_stream():
+            # OpenAI's shape with include_usage: the usage comes last, after the finish chunk.
+            yield ModelResponseStream(
+                choices=[StreamingChoices(delta=Delta(content="It sends a report."))]
+            )
+            yield ModelResponseStream(choices=[StreamingChoices(delta=Delta(), finish_reason="stop")])
+            yield ModelResponseStream(
+                choices=[],
+                usage=Usage(prompt_tokens=1000, completion_tokens=500, total_tokens=1500),
+            )
+
+        return provider_stream()
+
+    with patch("litellm.acompletion", side_effect=fake_acompletion):
+        events = [event async for event in FlowAssistantService().stream_reply(conversation, user_message)]
+
+    assert events[-1].type == "done"
+    assert counter_usd(spend_redis.get(day_key)) == Decimal("1.51")
+    assert counter_usd(spend_redis.hget(by_source_key, "flow_assistant")) == Decimal("1.51")
+
+
+# Far below the 600 s model deadline, and finite, so a stream that waits for the provider to
+# close fails the test instead of hanging the suite.
+STREAM_LEFT_OPEN_ANSWERED_WITHIN_SECONDS = 15
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("usage_in_the_finish_chunk", [False, True], ids=["usage-after-finish", "usage-in-finish"])
+async def test_a_reply_ends_and_records_its_cost_when_the_provider_leaves_the_stream_open(
+    graph, gpt4_model, user_a, org_a, default_role, spend_redis, usage_in_the_finish_chunk
+):
+    import asyncio
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from asgiref.sync import sync_to_async
+    from litellm.types.utils import Delta, ModelResponseStream, StreamingChoices, Usage
+
+    from src.shared.spend import counter_usd
+
+    # Custom prices: 1000 prompt tokens x 5e-6 + 500 completion tokens x 1e-5 = $0.01.
+    priced_config = await sync_to_async(LLMConfig.objects.create)(
+        custom_name="priced-gpt4o-open-stream",
+        model=gpt4_model,
+        org=org_a,
+        parameters={"temperature": 0.5},
+        input_cost_per_token=5e-6,
+        output_cost_per_token=1e-5,
+    )
+    user_message = "What does this flow do?"
+    conversation = await _create_conversation_for_stream(
+        graph, priced_config, user_a, org_a, default_role, user_message
+    )
+    usage = Usage(prompt_tokens=1000, completion_tokens=500, total_tokens=1500)
+
+    async def fake_acompletion(**kwargs):
+        async def provider_stream():
+            # The assistant answers in structured JSON; only its `message` reaches the user.
+            reply = '{"message": "It sends a report.", "ef_tables": [], "action_message": []}'
+            yield ModelResponseStream(choices=[StreamingChoices(delta=Delta(content=reply))])
+            finish_choices = [StreamingChoices(delta=Delta(), finish_reason="stop")]
+            if usage_in_the_finish_chunk:
+                yield ModelResponseStream(choices=finish_choices, usage=usage)
+            else:
+                yield ModelResponseStream(choices=finish_choices)
+                yield ModelResponseStream(choices=[], usage=usage)
+            # The provider never closes the stream.
+            await asyncio.Event().wait()
+
+        return provider_stream()
+
+    async def reply():
+        return [event async for event in FlowAssistantService().stream_reply(conversation, user_message)]
+
+    with patch("litellm.acompletion", side_effect=fake_acompletion):
+        events = await asyncio.wait_for(reply(), timeout=STREAM_LEFT_OPEN_ANSWERED_WITHIN_SECONDS)
+
+    assert "".join(event.content for event in events if event.type == "token") == "It sends a report."
+    assert events[-1].type == "done"
+    today = datetime.now(UTC).date().isoformat()
+    assert counter_usd(spend_redis.hget(f"org:{org_a.id}:spend:day:{today}:by_source", "flow_assistant")) == Decimal(
+        "0.01"
+    )

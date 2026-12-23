@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import hashlib
 import types
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from domain.errors import (
     ContentStorageUnavailableError,
     DocumentContentMissingError,
     DocumentNotFoundError,
+    EmbeddingError,
     GraphRagConfigNotFoundError,
     InvalidChunkingConfigError,
     RagNotFoundError,
@@ -22,6 +24,11 @@ from domain.errors import (
 )
 from domain.models import EmbeddingConfig, GraphDocument, GraphPricingConfig, IndexingFailure, Rag
 from domain.usage import IndexingRunUsage
+from graphrag.config.models.graph_rag_config import GraphRagConfig
+from graphrag_llm.config import ModelConfig
+from graphrag_llm.types import LLMEmbeddingResponse
+from infrastructure.graphrag import vector_stores
+from infrastructure.graphrag.vector_stores import create_vector_store_config
 from loguru import logger
 from tests.fakes.document_content_reader import FakeDocumentContentReader
 from tests.orchestrators.conftest import CRYPTOGRAPHER, seal, sealed_marker
@@ -40,27 +47,94 @@ def _new_rag(rag_id: int = 1) -> Rag:
     return Rag(id=rag_id, status=IndexStatusEnum.NEW, indexing_document_ids=set())
 
 
+def _embedding_model() -> ModelConfig:
+    return ModelConfig(
+        model_provider="openai", model="text-embedding-3-small", api_key="set-by-request"
+    )
+
+
+def _completion_model() -> ModelConfig:
+    return ModelConfig(model_provider="openai", model="gpt-4o", api_key="set-by-request")
+
+
+def _graphrag_config() -> GraphRagConfig:
+    """A real GraphRagConfig shaped as the repository loads it, before a request reaches it.
+
+    graphrag's own validator fills `vector_store.index_schema` with one schema per embedded
+    field, each sized from the stored vector store config.
+    """
+    return GraphRagConfig(
+        completion_models={"default_completion_model": _completion_model()},
+        embedding_models={"default_embedding_model": _embedding_model()},
+        vector_store=create_vector_store_config(rag_id=1, subdir="a"),
+    )
+
+
+class _FakeEmbeddingModel:
+    """Stands in for a graphrag_llm embedding model: every vector it returns has `size` floats.
+
+    Given an `error`, every call raises it instead, as a provider that refuses the call.
+    """
+
+    def __init__(self, model_config: ModelConfig, size: int, error: Exception | None = None):
+        self.model_config = model_config
+        self._size = size
+        self._error = error
+
+    async def embedding_async(self, *, input: list[str], **kwargs) -> LLMEmbeddingResponse:
+        if self._error is not None:
+            raise self._error
+        return LLMEmbeddingResponse(
+            object="list",
+            model=self.model_config.model,
+            data=[
+                {"object": "embedding", "index": index, "embedding": [0.5] * self._size}
+                for index, _ in enumerate(input)
+            ],
+            usage={"prompt_tokens": len(input), "total_tokens": len(input)},
+        )
+
+
+def _embedding_provider_returning(
+    monkeypatch, size: int, error: Exception | None = None
+) -> list[_FakeEmbeddingModel]:
+    """Make the embedding models the vector store is sized from return `size`-long vectors.
+
+    Given an `error`, the models raise it instead. Returns the models created, so a test can
+    see which model config was asked.
+    """
+    created: list[_FakeEmbeddingModel] = []
+
+    def create_embedding(model_config: ModelConfig, *args, **kwargs) -> _FakeEmbeddingModel:
+        created.append(_FakeEmbeddingModel(model_config, size, error))
+        return created[-1]
+
+    monkeypatch.setattr(vector_stores, "create_embedding", create_embedding)
+    return created
+
+
+@pytest.fixture(autouse=True)
+def _embedding_provider(monkeypatch) -> None:
+    """No test in this file reaches a real embedding provider."""
+    _embedding_provider_returning(monkeypatch, 1536)
+
+
 def _make_config(
     *,
     input_storage=None,
     output_storage=None,
     update_output_storage=None,
-    vector_store=None,
     chunk_size: int = 1200,
     chunk_overlap: int = 100,
 ) -> types.SimpleNamespace:
     """Build a fake GraphRagConfig-like object with real models, as the repository loads it."""
-    from graphrag_llm.config import ModelConfig
-
-    embedding_model = ModelConfig(
-        model_provider="openai", model="text-embedding-3-small", api_key="set-by-request"
-    )
-    completion_model = ModelConfig(model_provider="openai", model="gpt-4o", api_key="set-by-request")
+    embedding_model = _embedding_model()
+    completion_model = _completion_model()
     return types.SimpleNamespace(
         input_storage=input_storage,
         output_storage=output_storage,
         update_output_storage=update_output_storage,
-        vector_store=vector_store,
+        vector_store=_graphrag_config().vector_store,
         chunking=types.SimpleNamespace(size=chunk_size, overlap=chunk_overlap),
         embedding_models={"default_embedding_model": embedding_model},
         completion_models={"default_completion_model": completion_model},
@@ -131,6 +205,8 @@ class FakeGraphRagRepo:
 
         self.rag_status_log: list[IndexStatusEnum] = []
         self.rag_slot_log: list[SlotEnum | None] = []
+        # (status, slot, processed_at) of every RAG save, in order: the last one is what stays.
+        self.saved_rags: list[tuple[IndexStatusEnum, SlotEnum | None, datetime | None]] = []
         self.status_updates: list[tuple[frozenset[int], str]] = []
         self.indexed_content_hashes: dict[int, str | None] = {}
         self.build_index_call_count: int = 0
@@ -173,6 +249,7 @@ class FakeGraphRagRepo:
         if not self.rag_status_log or self.rag_status_log[-1] != rag.status:
             self.rag_status_log.append(rag.status)
         self.rag_slot_log.append(rag.slot)
+        self.saved_rags.append((rag.status, rag.slot, rag.processed_at))
 
     async def update_status_of_documents(
         self,
@@ -254,6 +331,81 @@ async def test_index_builds_the_graph_from_the_documents_and_completes_the_rag(m
     assert row_ids == {"1", "2"}
     row_texts = set(df["text"].tolist())
     assert row_texts == {"first document text", "second document text"}
+
+
+@pytest.mark.parametrize("embedding_size", [768, 1024])
+async def test_the_vector_store_is_sized_to_the_vectors_the_embedding_model_returns(
+    monkeypatch, embedding_size
+):
+    """A model whose vectors are not the stored size must not fail graphrag's vector load."""
+    probed_models = _embedding_provider_returning(monkeypatch, embedding_size)
+    config = _graphrag_config()
+    repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
+    sizes_seen_by_build_index: list[tuple[int, dict[str, int]]] = []
+
+    async def fake_build_index(*, config, **kwargs):
+        # Copied now: graphrag creates the vector tables during build_index, so the sizes
+        # it sees when called are the ones that count, not what the config holds afterwards.
+        vector_store = config.vector_store
+        sizes_seen_by_build_index.append(
+            (
+                vector_store.vector_size,
+                {name: schema.vector_size for name, schema in vector_store.index_schema.items()},
+            )
+        )
+        return [_result("generate_text_embeddings")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(frozenset({7}))
+    )
+
+    assert sizes_seen_by_build_index == [
+        (
+            embedding_size,
+            {
+                "text_unit_text": embedding_size,
+                "community_full_content": embedding_size,
+                "entity_description": embedding_size,
+            },
+        )
+    ]
+    # The size is asked of the model with the request's key, as graphrag will call it.
+    assert {model.model_config.api_key for model in probed_models} == {"sk-test"}
+
+
+@pytest.mark.parametrize(
+    ("probe_size", "probe_error"),
+    [
+        (1536, Exception("Incorrect API key provided: sk-test")),
+        (0, None),
+    ],
+    ids=["probe-call-raises", "probe-returns-empty-vector"],
+)
+async def test_an_embedding_model_that_cannot_be_sized_fails_the_rag_without_the_key(
+    monkeypatch, probe_size, probe_error
+):
+    _embedding_provider_returning(monkeypatch, probe_size, probe_error)
+    rag = _new_rag()
+    repo = FakeGraphRagRepo(rag=rag, config=_graphrag_config(), documents=[_text_document(7)])
+    build_index_calls = []
+
+    async def fake_build_index(**kwargs):
+        build_index_calls.append(kwargs)
+        return [_result("generate_text_embeddings")]
+
+    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+
+    with pytest.raises(EmbeddingError):
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+            _make_request(frozenset({7}))
+        )
+
+    assert build_index_calls == []
+    assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
+    assert rag.failure.code == KnowledgeErrorCode.EMBEDDING_FAILED
+    assert "sk-test" not in repr(rag.failure.fields)
 
 
 async def test_reindex_claims_its_documents_and_reads_every_file_in_one_transaction(
@@ -483,7 +635,7 @@ async def test_successful_run_stamps_the_rag_as_indexed(monkeypatch):
         _make_request(frozenset({7}))
     )
 
-    assert started <= rag.indexed_at <= datetime.now(UTC)
+    assert started <= rag.processed_at <= datetime.now(UTC)
 
 
 EARLIER_INDEX = datetime(2026, 1, 15, 9, 30, tzinfo=UTC)
@@ -505,7 +657,7 @@ async def _cancelled_build_index(**kwargs):
     ],
     ids=["failed", "cancelled"],
 )
-async def test_unfinished_run_keeps_the_rag_indexed_at_of_the_earlier_index(
+async def test_unfinished_run_keeps_the_rag_processed_at_of_the_earlier_index(
     monkeypatch, build_index, raised
 ):
     """A run that adds a document and does not finish leaves the earlier index usable."""
@@ -513,7 +665,7 @@ async def test_unfinished_run_keeps_the_rag_indexed_at_of_the_earlier_index(
         id=1,
         status=IndexStatusEnum.COMPLETED,
         indexing_document_ids=set(),
-        indexed_at=EARLIER_INDEX,
+        processed_at=EARLIER_INDEX,
     )
     repo = FakeGraphRagRepo(rag=rag, config=_make_config(), documents=[_text_document(7)])
     monkeypatch.setattr(graph_indexer, "build_index", build_index)
@@ -523,7 +675,7 @@ async def test_unfinished_run_keeps_the_rag_indexed_at_of_the_earlier_index(
             _make_request(frozenset({7}))
         )
 
-    assert rag.indexed_at == EARLIER_INDEX
+    assert rag.processed_at == EARLIER_INDEX
 
 
 async def test_graph_rag_never_resolves_to_partial_when_failed_doc_exists(monkeypatch):
@@ -594,8 +746,17 @@ async def test_outdated_reasons_cleared_when_no_outdated_document_remains(monkey
     assert rag.status == IndexStatusEnum.COMPLETED
 
 
-def _make_slot_monkeypatches(monkeypatch) -> list[str]:
-    """Replace graphrag's S3 storage; returns the prefixes of every storage cleared."""
+def _make_slot_monkeypatches(
+    monkeypatch,
+    *,
+    failing_prefix: str | None = None,
+    clear_error: type[BaseException] = OSError,
+) -> list[str]:
+    """Replace graphrag's S3 storage; returns the prefixes of every storage cleared.
+
+    Clearing `failing_prefix` is recorded, then raises `clear_error`: an unreachable
+    bucket by default, or a cancel of the run while it clears.
+    """
     cleared_prefixes: list[str] = []
 
     class FakeStorage:
@@ -604,6 +765,8 @@ def _make_slot_monkeypatches(monkeypatch) -> list[str]:
 
         async def clear(self):
             cleared_prefixes.append(self.prefix)
+            if self.prefix == failing_prefix:
+                raise clear_error(f"could not clear {self.prefix}")
 
     monkeypatch.setattr(graph_indexer, "create_storage", FakeStorage)
     return cleared_prefixes
@@ -612,15 +775,13 @@ def _make_slot_monkeypatches(monkeypatch) -> list[str]:
 def _make_full_reindex_setup(*, rag_slot: SlotEnum = SlotEnum.A):
     """
     Return (rag, config, repo, uow, request) for a full-reindex scenario:
-    - rag is COMPLETED with rag.slot = rag_slot
+    - rag is COMPLETED with an index (`processed_at` set) in rag.slot = rag_slot
     - request contains a single doc (id=10) whose status is 'completed'
     This combination triggers the full-reindex branch in on_execute.
-
-    The config is a sentinel that the fake repo returns; the orchestrator no longer
-    mutates it — instead it requests a fresh config for the target slot via get_config.
     """
     rag = _completed_rag(rag_id=1)
     rag.slot = rag_slot
+    rag.processed_at = EARLIER_INDEX
     config = _make_config()
     completed_doc = _text_document(10, status="completed")
     extra_doc = _text_document(20, status="new")
@@ -631,89 +792,379 @@ def _make_full_reindex_setup(*, rag_slot: SlotEnum = SlotEnum.A):
     return rag, config, repo, uow, request
 
 
-@pytest.mark.parametrize(
-    ("current_slot", "target_slot"),
-    [(SlotEnum.A, SlotEnum.B), (SlotEnum.B, SlotEnum.A)],
-    ids=["a-to-b", "b-to-a"],
-)
-async def test_full_reindex_builds_into_the_other_slot_then_switches_and_clears_the_old_one(
-    monkeypatch, current_slot, target_slot
-):
-    rag, config, repo, uow, request = _make_full_reindex_setup(rag_slot=current_slot)
-    cleared_prefixes = _make_slot_monkeypatches(monkeypatch)
+# Every status a full run may start from. From COMPLETED a run is full only when it
+# reindexes a document the index already has; from the others every run is full.
+FULL_RUN_START_STATUSES = [
+    IndexStatusEnum.COMPLETED,
+    IndexStatusEnum.NEW,
+    IndexStatusEnum.OUTDATED,
+    IndexStatusEnum.FAILED,
+    IndexStatusEnum.CANCELLED,
+    IndexStatusEnum.PROCESSING,
+]
+
+
+def _slot_prefix(slot: SlotEnum) -> str:
+    return f"graphrag/rag_1/{slot.value}"
+
+
+def _full_run_setup(
+    status: IndexStatusEnum,
+    *,
+    processed_at: datetime | None,
+    slot: SlotEnum | None = SlotEnum.A,
+    submitted_status: str | None = None,
+    config: object | None = None,
+) -> tuple[Rag, FakeGraphRagRepo]:
+    """A graph RAG in `status` whose run is asked for document 10.
+
+    Document 20 is already in the index and is not part of the request. Document 10 is
+    'completed' when the RAG is (so the run reindexes it), 'new' otherwise, unless
+    `submitted_status` says.
+    """
+    if submitted_status is None:
+        submitted_status = "completed" if status == IndexStatusEnum.COMPLETED else "new"
+    rag = Rag(
+        id=1, status=status, indexing_document_ids=set(), slot=slot, processed_at=processed_at
+    )
+    repo = FakeGraphRagRepo(
+        rag=rag,
+        config=_make_config() if config is None else config,
+        documents=[
+            _text_document(10, status=submitted_status),
+            _text_document(20, status="completed"),
+        ],
+        other_document_statuses={20: DocumentStatusEnum.COMPLETED},
+    )
+    return rag, repo
+
+
+def _build_index_logging_to(storage_log: list[str], outcome: str = "built"):
+    """A `build_index` stand-in that adds "build" to `storage_log` when graphrag would run.
+
+    Returns it and the dict its keyword arguments are captured in. `outcome` is "built",
+    "failed" (a workflow error) or "cancelled".
+    """
     captured: dict = {}
 
-    async def fake_build_index(**kwargs):
+    async def build_index(**kwargs):
+        storage_log.append("build")
         captured.update(kwargs)
+        if outcome == "cancelled":
+            raise asyncio.CancelledError()
+        if outcome == "failed":
+            return [_result("extract_graph", ValueError("boom"))]
         return [_result("extract_graph")]
 
-    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+    return build_index, captured
 
-    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
-    assert repo.get_config_calls == [(rag.id, target_slot)]
-    assert captured["config"] is config
+@pytest.mark.parametrize(
+    ("status", "live_slot", "target_slot", "built_document_ids"),
+    [
+        # A reindex rebuilds the documents already in the index along with the request's.
+        (IndexStatusEnum.COMPLETED, SlotEnum.A, SlotEnum.B, {"10", "20"}),
+        (IndexStatusEnum.COMPLETED, SlotEnum.B, SlotEnum.A, {"10", "20"}),
+        # From any other status only the request's documents: the index keeps what it has.
+        (IndexStatusEnum.NEW, SlotEnum.A, SlotEnum.B, {"10"}),
+        (IndexStatusEnum.OUTDATED, SlotEnum.B, SlotEnum.A, {"10"}),
+        (IndexStatusEnum.FAILED, SlotEnum.A, SlotEnum.B, {"10"}),
+        (IndexStatusEnum.CANCELLED, SlotEnum.B, SlotEnum.A, {"10"}),
+        (IndexStatusEnum.PROCESSING, SlotEnum.A, SlotEnum.B, {"10"}),
+    ],
+    ids=[
+        "completed-a-to-b",
+        "completed-b-to-a",
+        "new-a-to-b",
+        "outdated-b-to-a",
+        "failed-a-to-b",
+        "cancelled-b-to-a",
+        "processing-a-to-b",
+    ],
+)
+async def test_full_run_with_a_live_index_builds_in_the_other_slot_then_switches_to_it(
+    monkeypatch, status, live_slot, target_slot, built_document_ids
+):
+    _rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=live_slot)
+    storage_log = _make_slot_monkeypatches(monkeypatch)
+    build_index, captured = _build_index_logging_to(storage_log)
+    monkeypatch.setattr(graph_indexer, "build_index", build_index)
+    started = datetime.now(UTC)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(frozenset({10}))
+    )
+
+    assert repo.get_config_calls == [(1, target_slot)]
     assert captured["is_update_run"] is False
-    # Already-indexed documents outside the request are rebuilt into the new slot too.
-    assert set(captured["input_documents"]["id"]) == {"10", "20"}
-    assert rag.slot == target_slot
-    assert repo.rag_slot_log[-1] == target_slot
-    assert cleared_prefixes == [f"graphrag/rag_1/{current_slot}"]
+    assert set(captured["input_documents"]["id"]) == built_document_ids
+    # The target is emptied before graphrag builds in it; the old slot only after the switch.
+    assert storage_log == [_slot_prefix(target_slot), "build", _slot_prefix(live_slot)]
+    saved_status, saved_slot, saved_processed_at = repo.saved_rags[-1]
+    assert (saved_status, saved_slot) == (IndexStatusEnum.COMPLETED, target_slot)
+    assert started <= saved_processed_at <= datetime.now(UTC)
 
 
-async def test_full_reindex_cancelled_clears_target_and_keeps_slot(monkeypatch):
-    rag, _config, _repo, uow, request = _make_full_reindex_setup(rag_slot=SlotEnum.A)
-    cleared_prefixes = _make_slot_monkeypatches(monkeypatch)
+@pytest.mark.parametrize("status", FULL_RUN_START_STATUSES, ids=lambda status: status.value)
+@pytest.mark.parametrize(
+    ("outcome", "raised", "final_status", "document_status_updates"),
+    [
+        (
+            "failed",
+            ExceptionGroup,
+            IndexStatusEnum.FAILED,
+            [(frozenset({10}), DocumentStatusEnum.FAILED)],
+        ),
+        ("cancelled", asyncio.CancelledError, IndexStatusEnum.CANCELLED, []),
+    ],
+    ids=["failed", "cancelled"],
+)
+async def test_unfinished_full_run_with_a_live_index_clears_only_its_target_and_keeps_the_index(
+    monkeypatch, status, outcome, raised, final_status, document_status_updates
+):
+    _rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    storage_log = _make_slot_monkeypatches(monkeypatch)
+    build_index, _captured = _build_index_logging_to(storage_log, outcome)
+    monkeypatch.setattr(graph_indexer, "build_index", build_index)
 
-    async def fake_build_index(**kwargs):
-        raise asyncio.CancelledError()
+    with pytest.raises(raised):
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+            _make_request(frozenset({10}))
+        )
 
-    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+    assert repo.get_config_calls == [(1, SlotEnum.B)]
+    assert storage_log == ["graphrag/rag_1/b", "build", "graphrag/rag_1/b"]
+    assert repo.saved_rags[-1] == (final_status, SlotEnum.A, EARLIER_INDEX)
+    assert repo.status_updates == document_status_updates
+
+
+@pytest.mark.parametrize(
+    ("status", "submitted_status", "processed_at", "slot", "is_update_run", "built_document_ids"),
+    [
+        # Only new documents into a live index: graphrag adds them to the slot the RAG has.
+        (IndexStatusEnum.COMPLETED, "new", EARLIER_INDEX, SlotEnum.A, True, {"10"}),
+        # No live index: a full run builds where the RAG is, nothing to keep.
+        (IndexStatusEnum.COMPLETED, "completed", None, SlotEnum.A, False, {"10", "20"}),
+        (IndexStatusEnum.NEW, "new", None, None, False, {"10"}),
+        (IndexStatusEnum.OUTDATED, "new", None, SlotEnum.A, False, {"10"}),
+        (IndexStatusEnum.FAILED, "new", None, SlotEnum.B, False, {"10"}),
+        (IndexStatusEnum.CANCELLED, "new", None, SlotEnum.A, False, {"10"}),
+        (IndexStatusEnum.PROCESSING, "new", None, None, False, {"10"}),
+    ],
+    ids=[
+        "update-run-into-live-index",
+        "completed-no-live-index",
+        "new-first-index",
+        "outdated-no-live-index",
+        "failed-no-live-index",
+        "cancelled-no-live-index",
+        "processing-no-live-index",
+    ],
+)
+async def test_run_without_a_slot_switch_builds_in_place_and_touches_no_slot_storage(
+    monkeypatch, status, submitted_status, processed_at, slot, is_update_run, built_document_ids
+):
+    _rag, repo = _full_run_setup(
+        status, processed_at=processed_at, slot=slot, submitted_status=submitted_status
+    )
+    storage_log = _make_slot_monkeypatches(monkeypatch)
+    build_index, captured = _build_index_logging_to(storage_log)
+    monkeypatch.setattr(graph_indexer, "build_index", build_index)
+    started = datetime.now(UTC)
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(frozenset({10}))
+    )
+
+    assert repo.get_config_calls == [(1, None)]
+    assert captured["is_update_run"] is is_update_run
+    assert set(captured["input_documents"]["id"]) == built_document_ids
+    assert storage_log == ["build"]
+    saved_status, saved_slot, saved_processed_at = repo.saved_rags[-1]
+    assert (saved_status, saved_slot) == (IndexStatusEnum.COMPLETED, slot)
+    assert started <= saved_processed_at <= datetime.now(UTC)
+
+
+@pytest.mark.parametrize(
+    "status", [IndexStatusEnum.COMPLETED, IndexStatusEnum.FAILED], ids=lambda status: status.value
+)
+@pytest.mark.parametrize(
+    ("clear_error", "raised"),
+    [(OSError, None), (asyncio.CancelledError, asyncio.CancelledError)],
+    ids=["unreachable-storage", "cancelled"],
+)
+async def test_old_slot_that_fails_to_clear_after_the_switch_keeps_the_finished_index(
+    monkeypatch, status, clear_error, raised
+):
+    """The switch is committed: a cancel while the old slot clears still ends the task
+    cancelled, but the RAG stays as the finished run saved it."""
+    _rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    storage_log = _make_slot_monkeypatches(
+        monkeypatch, failing_prefix="graphrag/rag_1/a", clear_error=clear_error
+    )
+    build_index, _captured = _build_index_logging_to(storage_log)
+    monkeypatch.setattr(graph_indexer, "build_index", build_index)
+    started = datetime.now(UTC)
+
+    with pytest.raises(raised) if raised else contextlib.nullcontext():
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+            _make_request(frozenset({10}))
+        )
+
+    # The new slot, which now holds the index, is never cleared after the build.
+    assert storage_log == ["graphrag/rag_1/b", "build", "graphrag/rag_1/a"]
+    saved_status, saved_slot, saved_processed_at = repo.saved_rags[-1]
+    assert (saved_status, saved_slot) == (IndexStatusEnum.COMPLETED, SlotEnum.B)
+    assert started <= saved_processed_at <= datetime.now(UTC)
+
+
+class _UoWFailingAfterTheFinishingCommit(FakeUoW):
+    """Raises `error` once, when the unit of work that saved the finished RAG exits after
+    its commit: as a cancel or a lost connection while the transaction closes."""
+
+    def __init__(self, repo: FakeGraphRagRepo, error: BaseException):
+        super().__init__(repo)
+        self._error: BaseException | None = error
+        self._first_event = 0
+
+    async def __aenter__(self):
+        self._first_event = len(self.graph_rag_repo.events)
+        return await super().__aenter__()
+
+    async def __aexit__(self, *exc):
+        events = self.graph_rag_repo.events[self._first_event :]
+        await super().__aexit__(*exc)
+        saved_completed = any(
+            isinstance(event, tuple) and event[:2] == ("update_rag", IndexStatusEnum.COMPLETED)
+            for event in events
+        )
+        if self._error is not None and saved_completed and events[-1] == "commit":
+            error, self._error = self._error, None
+            raise error
+        return False
+
+
+@pytest.mark.parametrize(
+    "error",
+    [asyncio.CancelledError(), RuntimeError("connection lost")],
+    ids=["cancelled", "failed"],
+)
+async def test_cancel_or_error_after_the_finishing_commit_leaves_the_rag_finished(
+    monkeypatch, error
+):
+    _rag, repo = _full_run_setup(
+        IndexStatusEnum.COMPLETED, processed_at=EARLIER_INDEX, slot=SlotEnum.A
+    )
+    storage_log = _make_slot_monkeypatches(monkeypatch)
+    build_index, _captured = _build_index_logging_to(storage_log)
+    monkeypatch.setattr(graph_indexer, "build_index", build_index)
+    started = datetime.now(UTC)
+
+    with pytest.raises(type(error)):
+        await GraphIndexOrchestrator(
+            _UoWFailingAfterTheFinishingCommit(repo, error), CRYPTOGRAPHER, CONTENT_READER
+        ).execute(_make_request(frozenset({10})))
+
+    assert storage_log == ["graphrag/rag_1/b", "build"]
+    saved_status, saved_slot, saved_processed_at = repo.saved_rags[-1]
+    assert (saved_status, saved_slot) == (IndexStatusEnum.COMPLETED, SlotEnum.B)
+    assert started <= saved_processed_at <= datetime.now(UTC)
+    assert repo.status_updates == [(frozenset({10}), DocumentStatusEnum.COMPLETED)]
+
+
+@pytest.mark.parametrize(
+    "status", [IndexStatusEnum.COMPLETED, IndexStatusEnum.OUTDATED], ids=lambda status: status.value
+)
+async def test_cancel_while_the_switch_is_saved_does_not_clear_the_new_slot(monkeypatch, status):
+    rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    storage_log = _make_slot_monkeypatches(monkeypatch)
+    build_index, _captured = _build_index_logging_to(storage_log)
+    monkeypatch.setattr(graph_indexer, "build_index", build_index)
+    save_rag = repo.update_rag
+    cancelled_saves: list[SlotEnum] = []
+
+    async def update_rag_cancelled_when_switching(rag: Rag) -> None:
+        if rag.slot == SlotEnum.B and not cancelled_saves:
+            cancelled_saves.append(rag.slot)
+            raise asyncio.CancelledError()
+        await save_rag(rag)
+
+    monkeypatch.setattr(repo, "update_rag", update_rag_cancelled_when_switching)
 
     with pytest.raises(asyncio.CancelledError):
-        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
-    assert rag.slot == SlotEnum.A
-    assert rag.status == IndexStatusEnum.CANCELLED
-    assert cleared_prefixes == ["graphrag/rag_1/b"]
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+            _make_request(frozenset({10}))
+        )
+
+    assert cancelled_saves == [SlotEnum.B]
+    assert storage_log == ["graphrag/rag_1/b", "build"]
+    assert repo.saved_rags[-1][0] == IndexStatusEnum.CANCELLED
 
 
-async def test_full_reindex_error_clears_target_and_keeps_slot(monkeypatch):
-    rag, _config, repo, uow, request = _make_full_reindex_setup(rag_slot=SlotEnum.A)
-    cleared_prefixes = _make_slot_monkeypatches(monkeypatch)
+def _missing_file_setup(status: IndexStatusEnum) -> tuple[Rag, FakeGraphRagRepo, dict]:
+    rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    for document in repo._documents:
+        if document.id == 10:
+            del _STORED_FILES[document.content_key]
+    return rag, repo, {}
 
-    async def fake_build_index(**kwargs):
-        return [_result("extract_graph", ValueError("boom"))]
 
-    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
+def _missing_config_setup(status: IndexStatusEnum) -> tuple[Rag, FakeGraphRagRepo, dict]:
+    rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    repo._config = None
+    return rag, repo, {}
 
-    with pytest.raises(ExceptionGroup):
-        await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(request)
 
-    assert rag.slot == SlotEnum.A
-    assert rag.status == IndexStatusEnum.FAILED
-    assert any(
-        ids == frozenset({10}) and status == DocumentStatusEnum.FAILED
-        for ids, status in repo.status_updates
+def _undecryptable_secret_setup(status: IndexStatusEnum) -> tuple[Rag, FakeGraphRagRepo, dict]:
+    rag, repo = _full_run_setup(status, processed_at=EARLIER_INDEX, slot=SlotEnum.A)
+    return rag, repo, {"llm_api_key": "sk-never-sealed"}
+
+
+def _chunking_outside_limits_setup(
+    status: IndexStatusEnum,
+) -> tuple[Rag, FakeGraphRagRepo, dict]:
+    rag, repo = _full_run_setup(
+        status,
+        processed_at=EARLIER_INDEX,
+        slot=SlotEnum.A,
+        config=_make_config(chunk_size=10001, chunk_overlap=0),
     )
-    assert cleared_prefixes == ["graphrag/rag_1/b"]
+    return rag, repo, {}
 
 
-async def test_first_index_touches_no_slot_storage(monkeypatch):
-    rag = _new_rag()  # status=NEW, slot=None
-    document = _text_document(5, status="new")
-    config = _make_config()
-    repo = FakeGraphRagRepo(rag=rag, config=config, documents=[document])
-    uow = FakeUoW(repo)
+@pytest.mark.parametrize(
+    "status", [IndexStatusEnum.COMPLETED, IndexStatusEnum.OUTDATED], ids=lambda status: status.value
+)
+@pytest.mark.parametrize(
+    ("setup", "raised"),
+    [
+        (_missing_config_setup, GraphRagConfigNotFoundError),
+        (_undecryptable_secret_setup, SecretDecryptError),
+        (_chunking_outside_limits_setup, InvalidChunkingConfigError),
+        (_missing_file_setup, DocumentContentMissingError),
+    ],
+    ids=["missing-config", "undecryptable-secret", "chunking-outside-limits", "missing-file"],
+)
+async def test_run_that_fails_before_claiming_its_documents_keeps_the_live_index(
+    monkeypatch, status, setup, raised
+):
+    """The RAG keeps its slot and `processed_at`, and the live slot is never cleared.
 
-    cleared_prefixes = _make_slot_monkeypatches(monkeypatch)
+    Clearing the other slot, which holds no index the RAG shows, is allowed either way.
+    """
+    _rag, repo, command_fields = setup(status)
+    storage_log = _make_slot_monkeypatches(monkeypatch)
+    build_index, _captured = _build_index_logging_to(storage_log)
+    monkeypatch.setattr(graph_indexer, "build_index", build_index)
 
-    async def fake_build_index(**kwargs):
-        return [_result("extract_graph")]
+    with pytest.raises(raised):
+        await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+            _make_request(frozenset({10}), **command_fields)
+        )
 
-    monkeypatch.setattr(graph_indexer, "build_index", fake_build_index)
-    await GraphIndexOrchestrator(uow, CRYPTOGRAPHER, CONTENT_READER).execute(_make_request(frozenset({5})))
-    assert rag.slot is None
-    assert cleared_prefixes == []
+    assert "build" not in storage_log
+    assert "graphrag/rag_1/a" not in storage_log
+    assert repo.saved_rags[-1] == (IndexStatusEnum.FAILED, SlotEnum.A, EARLIER_INDEX)
 
 
 async def test_request_headers_connection_and_settings_reach_both_graphrag_models(monkeypatch):
@@ -886,13 +1337,11 @@ async def test_secret_that_cannot_be_decrypted_fails_the_rag_without_its_value(
 
 def _metered_config() -> types.SimpleNamespace:
     """A config whose models are real graphrag_llm models answering from litellm's mock."""
-    from graphrag_llm.config import ModelConfig
-
     return types.SimpleNamespace(
         input_storage=None,
         output_storage=None,
         update_output_storage=None,
-        vector_store=None,
+        vector_store=_graphrag_config().vector_store,
         chunking=types.SimpleNamespace(size=1200, overlap=100),
         embedding_models={
             "default_embedding_model": ModelConfig(
@@ -1002,7 +1451,7 @@ async def test_failed_run_records_usage_consumed_before_the_failure(monkeypatch)
 
     (run,) = repo.usage_runs
     assert run.llm_input_tokens > 0
-    assert repo.rag_status_log[-1] == IndexStatusEnum.FAILED
+    assert repo.rag_status_log == [IndexStatusEnum.PROCESSING, IndexStatusEnum.FAILED]
 
 
 async def test_concurrent_runs_keep_their_usage_apart(monkeypatch):

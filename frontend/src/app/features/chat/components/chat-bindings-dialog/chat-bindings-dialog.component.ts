@@ -12,13 +12,12 @@ import {
     ValidatorFn,
     Validators,
 } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
     CopyFieldComponent,
     CustomInputComponent,
+    DialogShellComponent,
     HintMessageComponent,
     InputNumberComponent,
     SelectComponent,
@@ -94,8 +93,11 @@ type BudgetField = 'token_budget_per_conversation' | 'daily_token_budget';
 const BUDGET_FIELDS: BudgetField[] = ['token_budget_per_conversation', 'daily_token_budget'];
 const BUDGET_DESCRIPTIONS: Record<BudgetField, string> = {
     token_budget_per_conversation:
-        'No run starts once a conversation has spent this many tokens in the current UTC day.',
-    daily_token_budget: 'Across every conversation of this desk, per UTC day.',
+        'Once one conversation uses this many tokens in a UTC day, the bot stops answering it until the next day. ' +
+        'See "When the budget is exhausted".',
+    daily_token_budget:
+        'Across every conversation of this desk, per UTC day. Shared by all visitors, so keep the ' +
+        'per-conversation budget much lower: otherwise a few conversations from one visitor use it up for everyone.',
 };
 
 // The inactivity durations are typed in whole minutes or hours; the server stores seconds.
@@ -189,7 +191,7 @@ export interface ChatBindingsDialogData {
 
 /**
  * Creates a chat binding or edits one's settings. Closes with the binding as it last saved it (without the identity
- * secret), or without a result when it saved nothing; Escape and a backdrop click always close without one. An
+ * secret), or without a result when it saved nothing; ✕, Escape and a backdrop click close the same way. An
  * identity secret the server issues on save is shown here once before the dialog closes.
  */
 @Component({
@@ -197,12 +199,11 @@ export interface ChatBindingsDialogData {
     imports: [
         NgTemplateOutlet,
         ReactiveFormsModule,
-        MatTooltip,
-        AppSvgIconComponent,
         ButtonComponent,
         ChatContractFixComponent,
         CopyFieldComponent,
         CustomInputComponent,
+        DialogShellComponent,
         HintMessageComponent,
         InputNumberComponent,
         SelectComponent,
@@ -230,6 +231,8 @@ export class ChatBindingsDialogComponent {
     readonly contractGaps = signal<CheckedContract['gaps']>(null);
     /** The identity secret the last save issued; shown once instead of the form, gone when the dialog closes. */
     readonly revealedSecret = signal<string | null>(null);
+    /** What this dialog last saved (without the identity secret), handed to the opener on close; null when none. */
+    protected readonly saved = signal<ChatBinding | null>(null);
     readonly flowItems = toSignal(
         inject(FlowsApiService)
             .getGraphsLight()
@@ -400,6 +403,21 @@ export class ChatBindingsDialogComponent {
     readonly isSwitchingToSupport = computed(
         () => this.binding()?.style === 'ongoing' && this.formValue().style === 'support'
     );
+    /**
+     * The fewest conversations of one visitor that use up the desk's daily budget, said under the two budgets; null
+     * (no hint) while either is empty or not a positive number. The per-conversation budget is only checked before a
+     * run and each run may spend all of it, so one conversation can spend almost twice the budget.
+     */
+    readonly budgetSharingHint = computed((): string | null => {
+        const { token_budget_per_conversation: perConversation, daily_token_budget: perDesk } = this.formValue();
+        if (!isPositiveNumber(perConversation) || !isPositiveNumber(perDesk)) return null;
+        const conversations = Math.ceil(perDesk / (2 * perConversation));
+        const noun = conversations === 1 ? 'conversation' : 'conversations';
+        return (
+            `One visitor can use up this desk's daily budget in as few as ` +
+            `${formatNumber(conversations, this.locale)} ${noun}.`
+        );
+    });
 
     private readonly chatApi = inject(ChatApiService);
     private readonly permissionsService = inject(PermissionsService);
@@ -409,8 +427,6 @@ export class ChatBindingsDialogComponent {
     private readonly destroyRef = inject(DestroyRef);
     private readonly locale = inject(LOCALE_ID);
     private readonly idPrefix = `bindings-dialog-${nextDialogId++}`;
-    // What this dialog last saved, handed to the opener on close.
-    private saved: ChatBinding | null = null;
     // The origins the desk had when opened, normalized; `originError` lets them pass unchecked. Empty on create.
     private savedOrigins: ReadonlySet<string> = new Set();
     /**
@@ -545,7 +561,7 @@ export class ChatBindingsDialogComponent {
     }
 
     close(): void {
-        this.dialogRef.close(this.saved ?? undefined);
+        this.dialogRef.close(this.saved() ?? undefined);
     }
 
     /** Checks the picked flow's contract again, through the live check (the same flow, emitted once more). */
@@ -583,7 +599,7 @@ export class ChatBindingsDialogComponent {
     private remember(binding: ChatBinding | ChatBindingWithSecret): void {
         const saved: Partial<ChatBindingWithSecret> = { ...binding };
         delete saved.identity_secret;
-        this.saved = saved as ChatBinding;
+        this.saved.set(saved as ChatBinding);
     }
 
     /**
@@ -792,6 +808,10 @@ export class ChatBindingsDialogComponent {
 // Whole units, at least one: a duration is never shown as zero.
 function toUnits(seconds: number, unitSeconds: number): number {
     return Math.max(1, Math.round(seconds / unitSeconds));
+}
+
+function isPositiveNumber(value: number | null): value is number {
+    return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
 /**

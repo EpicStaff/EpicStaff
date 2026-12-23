@@ -7,6 +7,7 @@
     aria-label="Open in table"
     aria-haspopup="dialog"
     [attr.aria-expanded]="isOpen()"
+    [attr.aria-controls]="isOpen() ? popoverId : null"
     (click)="toggle()"
 >
     <app-svg-icon
@@ -23,6 +24,7 @@
 
 <ng-template
     cdkConnectedOverlay
+    appLinkToModalDialog
     [cdkConnectedOverlayOrigin]="originOverlay"
     [cdkConnectedOverlayOpen]="isOpen()"
     [cdkConnectedOverlayPositions]="overlayPositions"
@@ -36,6 +38,7 @@
     <div
         class="open-in-popover"
         cdkTrapFocus
+        [attr.id]="popoverId"
         [cdkTrapFocusAutoCapture]="true"
     >
         @if (rows().length === 0) {

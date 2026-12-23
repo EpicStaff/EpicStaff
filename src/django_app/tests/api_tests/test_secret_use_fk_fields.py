@@ -6,8 +6,7 @@ write leaves the stored link as it was.
 
 import pytest
 
-from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMModel
-from tables.models import SystemOneConfig
+from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMModel, DecisionConfig
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     Graph,
@@ -15,23 +14,17 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.llm_models import (
-    RealtimeConfig,
-    RealtimeModel,
-    RealtimeTranscriptionConfig,
-    RealtimeTranscriptionModel,
-)
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
-from tables.models.realtime_models import (
+from tables.models.python_models import PythonCode
+from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
     OpenAIRealtimeConfig,
 )
-from tables.models.webhook_models import RealtimeChannel, TwilioChannel
+from realtime.models import RealtimeChannel, TwilioChannel
 from tables.serializers.model_serializers import PythonCodeSerializer
 from tables.services.secrets import secret_service
 from tests.error_envelope import details_by_attr, error_text
+from tools.models import McpTool, PythonCodeTool
 
 
 @pytest.fixture
@@ -43,28 +36,6 @@ def secret_b(default_org):
 def embedding_config_pointing_at_secret_a(embedding_model, default_org, secret_a) -> EmbeddingConfig:
     return EmbeddingConfig.objects.create(
         custom_name="fkuse-embedding-config", model=embedding_model, api_key_secret=secret_a, org=default_org
-    )
-
-
-@pytest.fixture
-def realtime_config_pointing_at_secret_a(openai_realtime_model, default_org, secret_a) -> RealtimeConfig:
-    return RealtimeConfig.objects.create(
-        custom_name="fkuse-realtime-config",
-        realtime_model=openai_realtime_model,
-        api_key_secret=secret_a,
-        org=default_org,
-    )
-
-
-@pytest.fixture
-def realtime_transcription_config_pointing_at_secret_a(
-    realtime_transcription_model, default_org, secret_a
-) -> RealtimeTranscriptionConfig:
-    return RealtimeTranscriptionConfig.objects.create(
-        custom_name="fkuse-realtime-transcription-config",
-        realtime_transcription_model=realtime_transcription_model,
-        api_key_secret=secret_a,
-        org=default_org,
     )
 
 
@@ -83,9 +54,9 @@ def gemini_config_pointing_at_secret_a(default_org, secret_a) -> GeminiRealtimeC
 
 
 @pytest.fixture
-def system_one_config_pointing_at_secret_a(default_org, secret_a) -> SystemOneConfig:
-    return SystemOneConfig.objects.create(
-        custom_name="fkuse-system-one-config",
+def decision_config_pointing_at_secret_a(default_org, secret_a) -> DecisionConfig:
+    return DecisionConfig.objects.create(
+        custom_name="fkuse-decision-model-config",
         provider="typesafe",
         model_name="jev-1.14.0",
         api_key_secret=secret_a,
@@ -135,15 +106,9 @@ def telegram_trigger_node_pointing_at_secret_a(default_org, secret_a, mock_teleg
 GATED = [
     ("/api/llm-configs/", "api_key_secret_id", "llm_config_pointing_at_secret_a"),
     ("/api/embedding-configs/", "api_key_secret_id", "embedding_config_pointing_at_secret_a"),
-    ("/api/realtime-model-configs/", "api_key_secret_id", "realtime_config_pointing_at_secret_a"),
-    (
-        "/api/realtime-transcription-model-configs/",
-        "api_key_secret_id",
-        "realtime_transcription_config_pointing_at_secret_a",
-    ),
     ("/api/elevenlabs-realtime-configs/", "api_key_secret_id", "elevenlabs_config_pointing_at_secret_a"),
     ("/api/gemini-realtime-configs/", "api_key_secret_id", "gemini_config_pointing_at_secret_a"),
-    ("/api/system-one-configs/", "api_key_secret_id", "system_one_config_pointing_at_secret_a"),
+    ("/api/decision-configs/", "api_key_secret_id", "decision_config_pointing_at_secret_a"),
     ("/api/mcp-tools/", "auth_secret_id", "mcp_tool_pointing_at_secret_a"),
     ("/api/openai-realtime-configs/", "api_key_secret_id", "openai_realtime_config_pointing_at_secret_a"),
     (
@@ -195,8 +160,6 @@ def quickstart_openai_seeded(openai_provider):
     """The provider/model rows QuickstartService.quickstart() looks up for provider='openai'."""
     LLMModel.objects.get_or_create(name="gpt-6-luna", llm_provider=openai_provider)
     EmbeddingModel.objects.get_or_create(name="text-embedding-3-small", embedding_provider=openai_provider)
-    RealtimeModel.objects.get_or_create(name="test-realtime-model", provider=openai_provider)
-    RealtimeTranscriptionModel.objects.get_or_create(name="whisper-1", provider=openai_provider)
     return openai_provider
 
 

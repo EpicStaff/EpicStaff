@@ -1,4 +1,5 @@
 import { Dialog } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     ChangeDetectionStrategy,
@@ -20,6 +21,7 @@ import {
     AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
+    largeDialogShellConfig,
     SearchComponent,
     SelectComponent,
     SelectItem,
@@ -31,6 +33,7 @@ import { EMPTY, Observable, of } from 'rxjs';
 import { catchError, defaultIfEmpty, switchMap } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
+import { CreateKnowledgeTourActions } from '../../../create-knowledge-tour/create-knowledge-tour-actions.service';
 import {
     BulkUpdateNaiveRagDocumentsResponse,
     EstimateDocumentConfig,
@@ -51,6 +54,7 @@ import { DocumentStatusFilter } from './configuration-table/configuration-table.
     templateUrl: './naive-rag-configuration.component.html',
     styleUrls: ['./naive-rag-configuration.component.scss'],
     imports: [
+        CdkScrollable,
         FormsModule,
         SearchComponent,
         ConfigurationTableComponent,
@@ -72,6 +76,9 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
     private deepLinkService = inject(ChunkDeepLinkService);
     private pollingService = inject(KnowledgeSourcesPollingService);
     private dialog = inject(Dialog);
+    private tourActions = inject(CreateKnowledgeTourActions);
+
+    protected readonly isTourMode = signal(false);
 
     @ViewChild(ConfigurationTableComponent) private table?: ConfigurationTableComponent;
 
@@ -99,6 +106,18 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
         effect(() => {
             this.canIndexChange()?.set(this.filteredAndCheckedDocIds().length > 0);
         });
+        effect(() => this.setTourMode(this.tourActions.isConfigureStepTourModeActive()));
+    }
+
+    private setTourMode(active: boolean): void {
+        if (this.isTourMode() === active) return;
+        this.isTourMode.set(active);
+        if (active) {
+            // `toggleAll(allChecked)` writes `checked: !allChecked` — the name describes the pre-click state,
+            // not the target state. Passing `false` therefore CHECKS every document, which is what tour mode
+            // needs: the user sees every file selected without having to click.
+            this.documentsStorageService.toggleAll(false);
+        }
     }
 
     ngOnInit() {
@@ -108,7 +127,12 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
             .fetchDocumentConfigs(id)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
-                next: () => this.handleDeepLink(),
+                next: () => {
+                    this.handleDeepLink();
+                    if (this.isTourMode()) {
+                        this.documentsStorageService.toggleAll(false);
+                    }
+                },
                 error: (e) => {
                     this.toastService.error('Failed to fetch documents');
                     console.error(e);
@@ -146,7 +170,7 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
     }
 
     /**
-     * Bulk-row apply to pending only. Save happens via Save & Run Indexing.
+     * Bulk-row apply to pending only. Save happens via Index selected.
      */
     applyPendingBulkEdit(patch: UpdateNaiveRagDocumentDtoRequest) {
         const config_ids = this.filteredAndCheckedDocIds();
@@ -180,18 +204,18 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
 
     openTuneChunkModal({ ragDocumentId, allDocumentIds }: { ragDocumentId: number; allDocumentIds: number[] }) {
         this.tuneChunkOpened.set(true);
-        const dialogRef = this.dialog.open<number>(EditFileParametersDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: {
-                ragId: this.naiveRagId(),
-                collectionId: this.collectionId(),
-                ragDocumentId,
-                allDocumentIds,
-            },
-            disableClose: true,
-            restoreFocus: false,
-        });
+        const dialogRef = this.dialog.open<number>(
+            EditFileParametersDialogComponent,
+            largeDialogShellConfig({
+                data: {
+                    ragId: this.naiveRagId(),
+                    collectionId: this.collectionId(),
+                    ragDocumentId,
+                    allDocumentIds,
+                },
+                restoreFocus: false,
+            })
+        );
 
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((lastEditedDocumentId) => {
             this.tuneChunkOpened.set(false);

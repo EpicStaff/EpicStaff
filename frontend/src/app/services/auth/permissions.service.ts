@@ -134,7 +134,7 @@ export class PermissionsService implements StorageService {
     canOpenConfigureModelsDialog(): boolean {
         return (
             this.can(ResourceCode.LlmConfigs, ActionCode.Read) ||
-            this.can(ResourceCode.Voice, ActionCode.Read) ||
+            this.canSeeVoiceSettings() ||
             this.can(ResourceCode.Webhooks, ActionCode.Read) ||
             this.canAny(ResourceCode.Secrets, [ActionCode.Read, ActionCode.Create]) ||
             this.canSeePluginActivity()
@@ -144,6 +144,11 @@ export class PermissionsService implements StorageService {
     /** Plugin activity is audit data: whoever may read the org's audit trail sees what plugins do in it. */
     canSeePluginActivity(): boolean {
         return this.configService.isPluginsEnabled && this.can(ResourceCode.Audit, ActionCode.Read);
+    }
+
+    /** The Voice / Twilio settings exist only while voice is on (`REALTIME_ENABLED`); then they need Read on Voice. */
+    canSeeVoiceSettings(): boolean {
+        return this.configService.isRealtimeEnabled && this.can(ResourceCode.Voice, ActionCode.Read);
     }
 
     /** Quickstart creates LLM configs and then updates the defaults, so it needs both. */
@@ -230,8 +235,9 @@ export class PermissionsService implements StorageService {
         if (this._isSuperadmin()) return '/workspace/main';
         if (active === null) return '/unassigned';
 
+        // The tools are on the Agents page, which shows only them without Agents:Read.
         if (this.can(ResourceCode.Agents, ActionCode.Read)) return '/agents';
-        if (this.can(ResourceCode.Tools, ActionCode.Read)) return '/tools';
+        if (this.can(ResourceCode.Tools, ActionCode.Read)) return '/agents';
         if (this.can(ResourceCode.Flows, ActionCode.Read)) return '/flows/my';
         const storageTab = this.resolveStorageTab();
         if (storageTab) return storageTab;

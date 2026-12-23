@@ -10,7 +10,7 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    padding: 20px 40px;
+    padding: 20px var(--space-4xl);
     gap: 12px;
 
     .engage-bar {
@@ -35,6 +35,12 @@
             gap: 1rem;
             font-size: 0.875rem;
             color: var(--color-text-secondary);
+        }
+
+        // one line: the search box gives up its width first, so the row still fits the dialog
+        .bulk-role-label {
+            white-space: nowrap;
+            flex-shrink: 0;
         }
 
         .label {
@@ -144,10 +150,10 @@ app-select.row-unselected {
         align-items: center;
         gap: 0.5rem;
         padding: 0.25rem 1rem;
-        height: 40px;
+        height: var(--control-height-md);
         font-size: 0.875rem;
         flex-shrink: 0;
-        border-radius: 4px;
+        border-radius: var(--radius-lg);
         border: 1px solid var(--color-divider-subtle);
         background-color: var(--color-ks-line);
         cursor: default;
@@ -190,12 +196,12 @@ app-select.row-unselected {
     width: 100%;
     display: flex;
     align-items: center;
-    border-radius: 0.5rem;
+    border-radius: var(--radius-lg);
     border: 1px solid var(--color-input-border);
     background-color: var(--color-input-background);
     color: var(--color-input-text-placeholder);
     min-width: 0;
-    height: 40px;
+    height: var(--control-height-md);
     padding: 0.5rem 2rem 0.5rem 1rem;
     font-size: 0.875rem;
     cursor: not-allowed;

@@ -14,6 +14,7 @@ from src.shared.models import (
     ExecutionRequest,
     PythonCodeData,
     StorageCredentials,
+    sandbox_scope,
 )
 from src.shared.sandbox_errors import SandboxError
 from utils.singleton_meta import SingletonMeta
@@ -47,22 +48,6 @@ class PythonCodeExecutorService(IPythonCodeExecutorService, metaclass=SingletonM
             merged_global_kwargs["org_id"] = python_code_data.org_id
 
         unique_task_id = str(uuid.uuid4())
-        has_no_files = not python_code_data.storage_org_prefix and not (
-            python_code_data.storage_allowed_paths
-        )
-        if python_code_data.use_storage and (storage_credentials is None or has_no_files):
-            # Either the chat was started without files (no storage account), or
-            # this tool's own scope has none. A scope with only one of prefix/paths
-            # is malformed, not empty, and falls through to the validation below.
-            logger.warning(
-                "Storage tool called with no files attached (execution_id={})",
-                unique_task_id,
-            )
-            return _failed_result(
-                unique_task_id,
-                code="no_files_attached",
-                detail="No files are attached to this agent, so this tool can't use storage.",
-            )
         try:
             code_task_data = CodeTaskData(
                 venv_id=python_code_data.venv_id,
@@ -161,4 +146,5 @@ def _execution_request(code_task_data: CodeTaskData) -> ExecutionRequest:
             storage_credentials.model_dump() if storage_credentials is not None else None
         ),
         timeout=code_task_data.execution_timeout,
+        scope=sandbox_scope(code_task_data.org_id),
     )

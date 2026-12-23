@@ -25,9 +25,10 @@ host; nothing from the suite is shipped in a service image.
 
 - **Real stack.** `src/docker-compose.yaml` plus the override `tests/e2e/docker-compose.e2e.yaml`,
   started under its own compose project (`-p epicstaff-e2e`).
-- **Isolated data.** The override turns the four volumes the main file declares as external
-  (`crew_pgdata`, `sandbox_venvs`, `media_data`, `opensearch_data`) into project-local
-  `e2e_*` volumes. `down -v` removes them, and an e2e run never touches the dev database.
+- **Isolated data.** The override turns the five volumes the main file declares as external
+  (`crew_pgdata`, `sandbox_venvs`, `media_data`, `opensearch_data`, `storage_data`) into
+  project-local `e2e_*` volumes. `down -v` removes them, and an e2e run never touches the dev
+  database or stored files.
 - **Mock LLM.** The override adds `mock-llm` (`tests/e2e/mock_llm/server.py`, stdlib only, run
   from the pinned `python:3.12.10-slim` image). It answers OpenAI-compatible chat completions
   and embeddings deterministically: an agent with a `search_*` tool calls it once, then answers
@@ -168,18 +169,18 @@ $DC down -v --remove-orphans           # fresh database for the next run
 | `test_ui_login.py` | Browser (marker `ui`): log in through the login page as a Viewer of two organizations, see the own org's flow only, switch the organization from the account menu, see the other org's flow only. |
 | `test_ui_flows.py` | Browser (marker `ui`): create, rename and delete a flow from the flow list; rename a node in the editor, save, reload and find it stored; run a flow from the editor until its last message and the session ends; a Viewer sees the flow without Save or Run. |
 | `test_ui_knowledge.py` | Browser (marker `ui`): build a collection through the whole create dialog (upload, naive RAG on the quickstart embedder, select the document, confirm the estimate), wait for indexing and find the uploaded text in its chunks; delete a collection (gone from the list and the API). |
-| `test_ui_agents.py` | Browser (marker `ui`): create an agent, pick its LLM, edit "About", reload and find the stored values (fields save on blur, no Save button); duplicate and delete an agent from the tree; copies are numbered `#2`, `#3` and keep the source's settings; group agents and ungroup them. |
+| `test_ui_agents.py` | Browser (marker `ui`): create an agent, pick its LLM, edit "About", reload and find the stored values (fields save on blur, no Save button); duplicate and delete an agent from the tree; copies are numbered `#2`, `#3` and keep the source's settings; create a label on one agent, tick it on another, filter the list by it, delete it (the agents stay). |
 | `test_realtime_configs.py` | Voice provider configs (OpenAI, ElevenLabs, Gemini): create, read, list, update, delete (`llm_configs:delete`); name and field validation, names unique per organization; secret binding needs `secrets:use` (also OpenAI's transcription key and a `base_url` change on a config with a key); unknown or other-organization secrets refused; other organization gets 404; a config used by a hidden agent cannot be deleted (403 `in_use_restricted`, 207 in bulk), one used by a visible agent is deleted and the agent keeps no link. |
 | `test_realtime_service.py` | The realtime service through nginx, no audio and no provider: the route is proxied; the voice WebSocket is refused (403 on the upgrade) without a token, with an invalid token or an API key, without or with an unknown connection key, and for a user outside the organization (the key survives); a valid ticket upgrades, the service connects to the config's `base_url` (mock-llm sees `GET /v1/realtime` with the config's key), ends the session and the chat is stamped `error`; the key is single-use; `init-realtime` refusals. A real voice round trip is not covered (needs a mock of OpenAI's realtime WebSocket protocol). |
 | `test_twilio_channels.py` | Voice channels and Twilio settings via the API (no call is placed): channel create, point at an agent, disable, delete, other-organization 404; Twilio settings create / read / update / overwrite / delete, required fields, secret scoping, phone number refusals that come before Twilio is asked; `POST /voice/<token>` refusals through nginx (unknown token, no agent, a call without Twilio's signature, disabled channel). The voice address is built from `WEBHOOK_PUBLIC_BASE_URL`. Real calls stay manual: they need Twilio to reach that address with the real auth token. |
-| `test_ui_tools.py` | Browser (marker `ui`): create a custom Python tool in the dialog (template code), find it by search, delete it; write the code in the editor, edit it and turn storage on, the server stores both. Waits for the tool list to load first: a tool created during the load drops out of the list. The code is set through Monaco's own API (`window.monaco`), since typing into its hidden textarea is unreliable. |
-| `test_ui_labels.py` | Browser (marker `ui`): on the tools page create a label, attach it to a tool, filter the list down to it, delete it; save a filter preset (applies the filter), delete it. |
+| `test_ui_tools.py` | Browser (marker `ui`): in the Tools section of the agents page create a custom Python tool (template code; the pane saves by itself, no Save button), find it by search, delete it; write the code in the editor, reopen the tool, find the stored code and edit it. The code is set through Monaco's own API (`window.monaco`), since typing into its hidden textarea is unreliable. |
+| `test_ui_labels.py` | Browser (marker `ui`): in the Tools section of the agents page create a label on an open tool, filter the list down to it, delete it. |
 | `test_ui_staff.py` | Browser (marker `ui`): `/staff` opens the Agents page (there is no separate Staff page), which lists the organization's agent; delete it from the tree. |
 | `test_python_tools.py` | An agent calls a custom Python tool through a surface connection (mock marker `CALL_TOOL`), the sandbox runs it and its result reaches the answer and the session's tool events; the next run uses edited code; connection settings, including a secret marker, reach the sandbox without the secret appearing in the session or the LLM requests. |
 | `test_python_tool_crud.py` | Custom Python tools: create, read, update, delete, bulk delete, validation (names, entrypoint, timeout, description, undeclared secrets), tool configs; surface connection rules; an update that would break connections needs confirmation (409, then 200); cross-org 404. |
 | `test_mcp_tools.py` | MCP tools against a stub MCP server in mock-llm (`POST /mcp`, streamable HTTP): create, update, delete, validation, cross-org 404; an agent calls the remote tool and its result reaches the answer; the server's description reaches the model marked as external, without control characters and cut to 1024 characters; an auth secret is sent as a bearer token. |
-| `test_labels.py` | Flow labels, tool labels and agent groups (three separate trees): unique names, nesting, no cycles, rename, delete detaches and cascades; flows filtered by a label include its sub-labels; tool and flow filter presets are private to their author; cross-org 404. |
-| `test_agent_copy.py` | Copying an agent: names `#2`, `#3`; the LLM config, group, shared surfaces and tools are re-linked; surfaces the agent owns are cloned with their connections; needs surfaces create when it owns surfaces; cross-org 404. |
+| `test_labels.py` | Flow, tool, agent and shared-surface labels (four separate trees): unique names, nesting, no cycles, rename, delete detaches and cascades; a label of another tree is refused; a surface an agent owns takes no labels; flows filtered by a label include its sub-labels; flow filter presets are private to their author; cross-org 404. |
+| `test_agent_copy.py` | Copying an agent: names `#2`, `#3`; the LLM config, labels, shared surfaces and tools are re-linked; surfaces the agent owns are cloned with their connections; needs surfaces create when it owns surfaces; cross-org 404. |
 | `test_ui_recycle_bin.py` | Browser (marker `ui`): restore a flow and an agent binned through the API; a non-superadmin sees no Delete permanently; a flow restored while its name is taken comes back as "<name> #2". Shared steps: `helpers/ui.py` `open_recycle_bin_row`, `restore_row`. |
 | `test_ui_settings.py` | Browser (marker `ui`): activate a quickstart and make it the default (the org's default LLM changes); add an LLM config (OpenAI, catalog model, Base URL to mock-llm), rename it, delete it; add a secret, check its value never reaches the page, delete it. |
 | `test_webhook_trigger.py` | A webhook through nginx and the webhook service starts a run that receives the payload; a wrong or missing key gets 401, an unknown path 404. Resources in `fixtures/webhooks.py` (secret of 32+ characters). |
@@ -348,16 +349,15 @@ Each pytest invocation runs the bootstrap again, so reset the stack between invo
 
 ## Known issues
 
-- **The sandbox has a parallel venv creation race.** It builds one venv per library set with
-  no lock per venv path (`src/sandbox/dynamic_venv_executor_chain.py`). When parallel runs need
-  a venv that does not exist yet, they all build it in the same directory at once and corrupt
-  each other's pip install; while that happens the API can also stop answering for more than
-  30 s. In a full run the concurrency batch runs last on an already-built venv, so it does not hit the race
-  and does **not** exercise it. To reproduce it, run the batch alone on a fresh stack
-  (`$DC down -v --remove-orphans`, `$DC up -d`, `wait_for_stack.py`), then
-  `uv run --project tests/e2e pytest tests/e2e/test_concurrency.py -v`:
-  `test_every_parallel_run_ends` fails and the sandbox log shows ten
-  `Creating virtual environment at <same path>` lines within a second.
+- **The old sandbox service had a parallel venv creation race; not yet re-checked on
+  `sandbox_new`.** The old service built one venv per library set with no lock per venv path.
+  When parallel runs needed a venv that did not exist yet, they all built it in the same
+  directory at once and corrupted each other's pip install; while that happened the API could
+  also stop answering for more than 30 s. `sandbox_new` builds each venv once, in a staging
+  directory, and holds the jobs that need it until the build finishes. In a full run the
+  concurrency batch runs last on an already-built venv, so it does **not** exercise this. To
+  check it, run the batch alone on a fresh stack (`$DC down -v --remove-orphans`, `$DC up -d`,
+  `wait_for_stack.py`), then `uv run --project tests/e2e pytest tests/e2e/test_concurrency.py -v`.
 - **The live SSE check may start up to three runs.** Subscribing needs the session id that
   the run-session POST returns, so the run's earliest asserted event (the knowledge node's
   `finish`) can precede the subscription: with the mock LLM the knowledge node can finish

@@ -13,12 +13,14 @@ class with its own singleton.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import litellm
 import pytest
 from dotdict import DotDict
+from fakeredis import FakeAsyncRedis
 from langgraph.graph import END, StateGraph
 from litellm.types.utils import ModelResponse, Usage
 from loguru import logger
@@ -38,15 +40,19 @@ from src.shared.models.graph_nodes import (
 from src.shared.models import PythonCodeData
 from src.shared.models.ai_providers import LLMConfigData, LLMData
 from src.shared.models.sessions import TokenUsage
-from src.shared.models.system_one import (
-    NoulAnswer,
-    SystemOneConfigData,
-    SystemOneResult,
+from src.shared.redis_keys import session_token_usage_key
+from src.shared.redis_keys.org_spend import (
+    org_spend_by_source_key,
+    org_spend_limits_key,
+    org_spend_period_key,
 )
-from src.shared.system_one.adapter import SYSTEM_ONE_ADAPTERS, SystemOneError
-from src.shared.system_one.llm_adapter import LlmSystemOneAdapter
-from src.shared.system_one.openai_adapter import OpenAIDecisionsAdapter
-from src.shared.system_one.typesafe_adapter import TypeSafeAdapter
+from src.shared.spend import SpendLimitReached, TokenBudgetReached
+from src.shared.models.decision_models import (
+    NoulAnswer,
+    DecisionConfigData,
+    DecisionResult,
+)
+from src.shared.decision_models.adapter import DECISION_MODEL_ADAPTERS, DecisionModelError
 from utils.map_variables import map_variables_to_input
 from tests.secrets_cryptographer import TEST_SECRETS_CRYPTOGRAPHER
 from utils.singleton_meta import SingletonMeta
@@ -1258,37 +1264,37 @@ async def test_llm_failure_states_the_fact_after_the_prompt_and_logs_the_provide
 
 
 # ---------------------------------------------------------------------------
-# System One entries
+# Decision model entries
 # ---------------------------------------------------------------------------
 
 
-class FakeSystemOneAdapter:
+class FakeDecisionModelAdapter:
     """Answers every question with a fixed noul and records the state it got."""
 
     def __init__(self, noul: float = 0.92, error: Exception | None = None, cost: float = 0.0):
         self.noul, self.error, self.cost, self.states = noul, error, cost, []
 
-    async def evaluate(self, *, config, state, questions):
+    async def evaluate(self, *, config, state, questions, **_spend_scope):
         self.states.append(state)
         if self.error:
             raise self.error
         answers = {name: NoulAnswer(type="noul", noul=self.noul) for name in questions}
-        result = SystemOneResult(answers=answers, provider=config.provider, model_version="fake-1")
+        result = DecisionResult(answers=answers, provider=config.provider, model_version="fake-1")
         return result, TokenUsage(prompt_tokens=7, total_tokens=7, total_cost_usd=self.cost)
 
 
-FAKE_CONFIG = SystemOneConfigData(id=1, provider="fake")
+FAKE_CONFIG = DecisionConfigData(id=1, provider="fake")
 
 
-def system_one_node(
-    config: SystemOneConfigData | None = FAKE_CONFIG,
+def decision_model_node(
+    config: DecisionConfigData | None = FAKE_CONFIG,
     questions: dict | None = None,
     input_map: dict | None = None,
 ):
     entry = PromptConfigData(
         prompt_text="",
-        kind="system_one",
-        system_one_config=config,
+        kind="decision",
+        decision_config=config,
         questions=(
             {"is_engineering": {"type": "noul", "instructions": "Engineering?"}}
             if questions is None
@@ -1319,11 +1325,11 @@ def sandbox(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_system_one_row_stores_answers_and_the_next_row_routes_on_them(
+async def test_a_decision_model_row_stores_answers_and_the_next_row_routes_on_them(
     monkeypatch, sandbox
 ):
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "fake", FakeSystemOneAdapter(noul=0.92))
-    subgraph, _ = build_subgraph_with_redis(system_one_node())
+    monkeypatch.setitem(DECISION_MODEL_ADAPTERS, "fake", FakeDecisionModelAdapter(noul=0.92))
+    subgraph, _ = build_subgraph_with_redis(decision_model_node())
 
     result = await subgraph.ainvoke(make_state({"company": "Acme"}))
 
@@ -1333,8 +1339,8 @@ async def test_a_system_one_row_stores_answers_and_the_next_row_routes_on_them(
 
 @pytest.mark.asyncio
 async def test_below_threshold_takes_the_default_path(monkeypatch, sandbox):
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "fake", FakeSystemOneAdapter(noul=0.5))
-    subgraph, _ = build_subgraph_with_redis(system_one_node())
+    monkeypatch.setitem(DECISION_MODEL_ADAPTERS, "fake", FakeDecisionModelAdapter(noul=0.5))
+    subgraph, _ = build_subgraph_with_redis(decision_model_node())
 
     result = await subgraph.ainvoke(make_state({"company": "Acme"}))
 
@@ -1359,14 +1365,14 @@ OPENAI_RECORDED = (
     '{"type":"score","name":"size","score":1.0,"probabilities":['
     '{"value":0,"label":"small","probability":0.0},{"value":1,"label":"medium",'
     '"probability":1.0},{"value":2,"label":"large","probability":0.0}],"confidence":1.0}],'
-    '"usage":{"input_tokens":420,"output_tokens":0}}'
+    '"usage":{"input_tokens":420,"output_tokens":0,"total_tokens":420}}'
 )
 LLM_MODEL = "gpt-4o-mini"
 
 
 # The api keys arrive sealed with the transport key, the way django_app sends them.
-def real_typesafe_config() -> SystemOneConfigData:
-    return SystemOneConfigData(
+def real_typesafe_config() -> DecisionConfigData:
+    return DecisionConfigData(
         id=1,
         provider="typesafe",
         model_name="jev-1.14.0",
@@ -1374,8 +1380,8 @@ def real_typesafe_config() -> SystemOneConfigData:
     )
 
 
-def real_openai_config() -> SystemOneConfigData:
-    return SystemOneConfigData(
+def real_openai_config() -> DecisionConfigData:
+    return DecisionConfigData(
         id=3,
         provider="openai",
         model_name="gpt-6-luna",
@@ -1383,8 +1389,8 @@ def real_openai_config() -> SystemOneConfigData:
     )
 
 
-def llm_system_one_reply() -> ModelResponse:
-    """An LLM reply that answers the System One question `is_engineering` with 0.92."""
+def llm_decision_model_reply() -> ModelResponse:
+    """An LLM reply that answers the decision model question `is_engineering` with 0.92."""
     return ModelResponse(
         model=LLM_MODEL,
         choices=[
@@ -1399,8 +1405,8 @@ def llm_system_one_reply() -> ModelResponse:
     )
 
 
-def real_llm_config() -> SystemOneConfigData:
-    return SystemOneConfigData(
+def real_llm_config() -> DecisionConfigData:
+    return DecisionConfigData(
         id=2,
         provider="llm",
         llm_data=LLMData(provider="openai", config=LLMConfigData(model=LLM_MODEL)),
@@ -1409,30 +1415,22 @@ def real_llm_config() -> SystemOneConfigData:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("config", "expected_provider", "expected_model_version"),
+    ("config", "reply_body", "expected_provider", "expected_model_version"),
     [
-        pytest.param(real_typesafe_config(), "typesafe", "jev-1.14.0", id="typesafe"),
-        pytest.param(real_llm_config(), "llm", LLM_MODEL, id="llm"),
-        pytest.param(real_openai_config(), "openai", "gpt-6-luna", id="openai"),
+        pytest.param(
+            real_typesafe_config(), TYPESAFE_RECORDED, "typesafe", "jev-1.14.0", id="typesafe"
+        ),
+        pytest.param(real_llm_config(), None, "llm", LLM_MODEL, id="llm"),
+        pytest.param(real_openai_config(), OPENAI_RECORDED, "openai", "gpt-6-luna", id="openai"),
     ],
 )
 async def test_switching_the_provider_needs_no_table_change(
-    monkeypatch, sandbox, config, expected_provider, expected_model_version
+    provider_http, sandbox, config, reply_body, expected_provider, expected_model_version
 ):
-    typesafe = TypeSafeAdapter(
-        transport=httpx.MockTransport(
-            lambda request: httpx.Response(200, content=TYPESAFE_RECORDED)
-        )
-    )
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "typesafe", typesafe)
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "llm", LlmSystemOneAdapter())
-    openai = OpenAIDecisionsAdapter(
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=OPENAI_RECORDED))
-    )
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "openai", openai)
-    subgraph, redis_service = build_subgraph_with_redis(system_one_node(config))
+    provider_http.reply = httpx.Response(200, content=reply_body)
+    subgraph, redis_service = build_subgraph_with_redis(decision_model_node(config))
 
-    with patch("litellm.acompletion", new_callable=AsyncMock, return_value=llm_system_one_reply()):
+    with patch("litellm.acompletion", new_callable=AsyncMock, return_value=llm_decision_model_reply()):
         result = await subgraph.ainvoke(make_state({"company": "Acme"}))
 
     assert result_node(result) == "eng_branch"
@@ -1445,8 +1443,8 @@ async def test_switching_the_provider_needs_no_table_change(
 
 @pytest.mark.asyncio
 async def test_a_new_provider_runs_through_the_cdt_with_one_registry_entry(monkeypatch, sandbox):
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "fake", FakeSystemOneAdapter(noul=0.99))
-    subgraph, _ = build_subgraph_with_redis(system_one_node())
+    monkeypatch.setitem(DECISION_MODEL_ADAPTERS, "fake", FakeDecisionModelAdapter(noul=0.99))
+    subgraph, _ = build_subgraph_with_redis(decision_model_node())
 
     result = await subgraph.ainvoke(make_state({"company": "Acme"}))
 
@@ -1457,8 +1455,8 @@ async def test_a_new_provider_runs_through_the_cdt_with_one_registry_entry(monke
 async def test_the_message_carries_provider_model_version_state_and_raw_result(
     monkeypatch, sandbox
 ):
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "fake", FakeSystemOneAdapter(cost=0.0000158))
-    subgraph, redis_service = build_subgraph_with_redis(system_one_node())
+    monkeypatch.setitem(DECISION_MODEL_ADAPTERS, "fake", FakeDecisionModelAdapter(cost=0.0000158))
+    subgraph, redis_service = build_subgraph_with_redis(decision_model_node())
 
     await subgraph.ainvoke(make_state({"company": "Acme"}))
 
@@ -1486,19 +1484,19 @@ async def test_the_message_carries_provider_model_version_state_and_raw_result(
         pytest.param(
             {"config": None},
             None,
-            'Prompt "company_check" has no System One config.',
+            'Prompt "company_check" has no decision model config.',
             id="no-config",
         ),
         pytest.param(
             {"questions": {}},
             None,
-            'Prompt "company_check" has no valid System One questions.',
+            'Prompt "company_check" has no valid decision model questions.',
             id="no-questions",
         ),
         pytest.param(
             {"questions": {"1bad": {"type": "noul", "instructions": "x"}}},
             None,
-            'Prompt "company_check" has no valid System One questions.',
+            'Prompt "company_check" has no valid decision model questions.',
             id="invalid-question-name",
         ),
         pytest.param(
@@ -1523,24 +1521,24 @@ async def test_the_message_carries_provider_model_version_state_and_raw_result(
         ),
         pytest.param(
             {},
-            SystemOneError("TypeSafe rate limit reached."),
+            DecisionModelError("TypeSafe rate limit reached."),
             'Prompt "company_check": TypeSafe rate limit reached.',
-            id="adapter-reports-a-system-one-error",
+            id="adapter-reports-a-decision-model-error",
         ),
         pytest.param(
             {},
             RuntimeError("401 key=ts-secret"),
-            "Prompt \"company_check\": System One provider 'fake' failed.",
+            "Prompt \"company_check\": Decision model provider 'fake' failed.",
             id="adapter-crashes-with-provider-text",
         ),
     ],
 )
-async def test_a_failing_system_one_entry_takes_the_error_path_with_our_own_message(
+async def test_a_failing_decision_model_entry_takes_the_error_path_with_our_own_message(
     monkeypatch, sandbox, node_kwargs, adapter_error, expected
 ):
-    adapter = FakeSystemOneAdapter(error=adapter_error)
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "fake", adapter)
-    subgraph, redis_service = build_subgraph_with_redis(system_one_node(**node_kwargs))
+    adapter = FakeDecisionModelAdapter(error=adapter_error)
+    monkeypatch.setitem(DECISION_MODEL_ADAPTERS, "fake", adapter)
+    subgraph, redis_service = build_subgraph_with_redis(decision_model_node(**node_kwargs))
 
     result = await subgraph.ainvoke(make_state({"company": "Acme"}))
 
@@ -1553,10 +1551,10 @@ async def test_a_failing_system_one_entry_takes_the_error_path_with_our_own_mess
 
 
 @pytest.mark.asyncio
-async def test_system_one_input_map_sends_the_default_of_a_missing_path(monkeypatch, sandbox):
-    adapter = FakeSystemOneAdapter()
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "fake", adapter)
-    node_data = system_one_node(
+async def test_decision_model_input_map_sends_the_default_of_a_missing_path(monkeypatch, sandbox):
+    adapter = FakeDecisionModelAdapter()
+    monkeypatch.setitem(DECISION_MODEL_ADAPTERS, "fake", adapter)
+    node_data = decision_model_node(
         input_map={"region": "variables.region|null", "company": "variables.company"}
     )
     subgraph, _ = build_subgraph_with_redis(node_data)
@@ -1918,14 +1916,6 @@ def sealed(value: str) -> str:
     return TEST_SECRETS_CRYPTOGRAPHER.encrypt(value)
 
 
-def recording_transport(reply_body: str, requests: list[httpx.Request]) -> httpx.MockTransport:
-    def handle(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        return httpx.Response(200, content=reply_body)
-
-    return httpx.MockTransport(handle)
-
-
 @pytest.mark.asyncio
 async def test_prompt_llm_call_gets_the_decrypted_api_key_and_header_markers(monkeypatch):
     kwargs = await run_prompt_row_and_capture_acompletion_kwargs(
@@ -1946,43 +1936,42 @@ async def test_prompt_llm_call_gets_the_decrypted_api_key_and_header_markers(mon
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("provider", "adapter_class", "model_name", "reply_body"),
+    ("provider", "model_name", "reply_body"),
     [
-        pytest.param("typesafe", TypeSafeAdapter, "jev-1.14.0", TYPESAFE_RECORDED, id="typesafe"),
-        pytest.param("openai", OpenAIDecisionsAdapter, "gpt-6-luna", OPENAI_RECORDED, id="openai"),
+        pytest.param("typesafe", "jev-1.14.0", TYPESAFE_RECORDED, id="typesafe"),
+        pytest.param("openai", "gpt-6-luna", OPENAI_RECORDED, id="openai"),
     ],
 )
-async def test_system_one_provider_request_carries_the_decrypted_api_key(
-    monkeypatch, sandbox, provider, adapter_class, model_name, reply_body
+async def test_decision_model_provider_request_carries_the_decrypted_api_key(
+    provider_http, sandbox, provider, model_name, reply_body
 ):
-    requests: list[httpx.Request] = []
-    adapter = adapter_class(transport=recording_transport(reply_body, requests))
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, provider, adapter)
-    config = SystemOneConfigData(
+    provider_http.reply = httpx.Response(200, content=reply_body)
+    config = DecisionConfigData(
         id=1, provider=provider, model_name=model_name, api_key=sealed("provider-key")
     )
-    subgraph, _ = build_subgraph_with_redis(system_one_node(config))
+    subgraph, _ = build_subgraph_with_redis(decision_model_node(config))
 
     result = await subgraph.ainvoke(make_state({"company": "Acme"}))
 
     assert result_node(result) == "eng_branch"
-    assert [request.headers["Authorization"] for request in requests] == ["Bearer provider-key"]
+    assert [request.headers["Authorization"] for request in provider_http.requests] == [
+        "Bearer provider-key"
+    ]
 
 
 @pytest.mark.asyncio
-async def test_system_one_llm_call_gets_the_decrypted_api_key(monkeypatch, sandbox):
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "llm", LlmSystemOneAdapter())
-    config = SystemOneConfigData(
+async def test_decision_model_llm_call_gets_the_decrypted_api_key(sandbox):
+    config = DecisionConfigData(
         id=2,
         provider="llm",
         llm_data=LLMData(
             provider="openai", config=LLMConfigData(model=LLM_MODEL, api_key=sealed("llm-key"))
         ),
     )
-    subgraph, _ = build_subgraph_with_redis(system_one_node(config))
+    subgraph, _ = build_subgraph_with_redis(decision_model_node(config))
 
     with patch(
-        "litellm.acompletion", new_callable=AsyncMock, return_value=llm_system_one_reply()
+        "litellm.acompletion", new_callable=AsyncMock, return_value=llm_decision_model_reply()
     ) as mock_completion:
         result = await subgraph.ainvoke(make_state({"company": "Acme"}))
 
@@ -2023,13 +2012,13 @@ async def test_undecryptable_prompt_key_routes_to_the_error_node_without_an_llm_
 
 
 @pytest.mark.asyncio
-async def test_undecryptable_system_one_key_routes_to_the_error_node_without_a_provider_call(
+async def test_undecryptable_decision_model_key_routes_to_the_error_node_without_a_provider_call(
     monkeypatch, sandbox
 ):
-    adapter = FakeSystemOneAdapter()
-    monkeypatch.setitem(SYSTEM_ONE_ADAPTERS, "fake", adapter)
-    config = SystemOneConfigData(id=1, provider="fake", api_key=BROKEN_TOKEN)
-    subgraph, redis_service = build_subgraph_with_redis(system_one_node(config))
+    adapter = FakeDecisionModelAdapter()
+    monkeypatch.setitem(DECISION_MODEL_ADAPTERS, "fake", adapter)
+    config = DecisionConfigData(id=1, provider="fake", api_key=BROKEN_TOKEN)
+    subgraph, redis_service = build_subgraph_with_redis(decision_model_node(config))
 
     result = await subgraph.ainvoke(make_state({"company": "Acme"}))
 
@@ -2399,3 +2388,186 @@ async def test_both_configs_failing_states_the_fallback_failure_without_provider
     published = json.dumps(published_messages(redis_service))
     assert _SENSITIVE_EXCEPTION_TEXT not in published
     assert BROKEN_TOKEN not in published
+
+
+@pytest.mark.asyncio
+async def test_prompt_without_an_organisation_is_refused_once_the_session_used_its_token_budget(
+    monkeypatch,
+):
+    monkeypatch.setattr(RunPythonCodeService, "run_code", fake_run_code, raising=True)
+    redis = FakeAsyncRedis(decode_responses=True)
+    await redis.hset(session_token_usage_key(1), mapping={"total_tokens": 1000})
+    redis_service = recording_redis_service()
+    redis_service.aioredis_client = redis
+    prompt_config = PromptConfigData(
+        prompt_text="Classify the following: {text}",
+        llm_data=make_llm_data(),
+        output_schema={"type": "object", "properties": {"label": {"type": "string"}}},
+        result_variable="classification_result",
+    )
+    groups = [
+        ClassificationConditionGroupData(
+            group_name="prompt_row",
+            expression="True",
+            prompt_id="classify",
+            next_node="after_prompt",
+            continue_flag=False,
+            order=0,
+        ),
+    ]
+    subgraph = ClassificationDecisionTableNodeSubgraph(
+        session_id=1,
+        node_data=make_node_data(condition_groups=groups, prompts={"classify": prompt_config}),
+        graph_builder=StateGraph(State),
+        stop_event=StopEvent(),
+        secrets_cryptographer=TEST_SECRETS_CRYPTOGRAPHER,
+        redis_service=redis_service,
+        org_id=None,
+        token_budget=1000,
+    ).build()
+
+    with patch("litellm.acompletion", new_callable=AsyncMock) as completion:
+        with pytest.raises(TokenBudgetReached):
+            await subgraph.ainvoke(make_state({"text": "hello world"}))
+
+    completion.assert_not_awaited()
+    # A refusal stops the session; it is not this node's error.
+    assert "error" not in [message["message_type"] for message in published_messages(redis_service)]
+
+
+# ---------------------------------------------------------------------------
+# Decision model spend: every provider is checked before its call and recorded after it
+# ---------------------------------------------------------------------------
+
+SPEND_ORG_ID = 7
+
+# Cost of one call per provider: the LLM at its config prices (50 * 0.001 + 20 * 0.002),
+# TypeSafe and OpenAI at their input price per token (377 * 0.042e-6, 420 * 0.10e-6).
+DECISION_MODEL_CALL_COSTS = {"llm": 0.09, "typesafe": 0.000015834, "openai": 0.000042}
+
+
+def decision_model_provider(
+    monkeypatch, provider_http, provider: str
+) -> tuple[DecisionConfigData, list]:
+    """Put a fake provider behind `provider`; return its config and the list every provider
+    call lands in."""
+    if provider == "llm":
+        provider_calls: list = []
+
+        async def fake_acompletion(**kwargs):
+            provider_calls.append(kwargs)
+            return llm_decision_model_reply()
+
+        monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
+        llm_config = LLMConfigData(
+            model=LLM_MODEL, input_cost_per_token=0.001, output_cost_per_token=0.002
+        )
+        config = DecisionConfigData(
+            id=2, provider="llm", llm_data=LLMData(provider="openai", config=llm_config)
+        )
+        return config, provider_calls
+
+    model_name, reply_body = {
+        "typesafe": ("jev-1.14.0", TYPESAFE_RECORDED),
+        "openai": ("gpt-6-luna", OPENAI_RECORDED),
+    }[provider]
+    provider_http.reply = httpx.Response(200, content=reply_body)
+    config = DecisionConfigData(
+        id=1, provider=provider, model_name=model_name, api_key=sealed("provider-key")
+    )
+    return config, provider_http.requests
+
+
+def build_spend_scoped_subgraph(node_data, redis, token_budget: int | None = None):
+    redis_service = recording_redis_service()
+    redis_service.aioredis_client = redis
+    subgraph = ClassificationDecisionTableNodeSubgraph(
+        session_id=1,
+        node_data=node_data,
+        graph_builder=StateGraph(State),
+        stop_event=StopEvent(),
+        secrets_cryptographer=TEST_SECRETS_CRYPTOGRAPHER,
+        redis_service=redis_service,
+        org_id=SPEND_ORG_ID,
+        token_budget=token_budget,
+    ).build()
+    return subgraph, redis_service
+
+
+async def org_at_its_day_limit(redis) -> None:
+    await redis.hset(org_spend_limits_key(SPEND_ORG_ID), mapping={"day": "0.50"})
+    await redis.set(org_spend_period_key(SPEND_ORG_ID, "day", datetime.now(UTC)), "0.50")
+
+
+async def session_at_its_token_budget(redis) -> None:
+    await redis.hset(session_token_usage_key(1), mapping={"total_tokens": 1000})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["llm", "typesafe", "openai"])
+@pytest.mark.parametrize(
+    ("exhaust", "refusal"),
+    [
+        pytest.param(org_at_its_day_limit, SpendLimitReached, id="org-spend-limit"),
+        pytest.param(session_at_its_token_budget, TokenBudgetReached, id="token-budget"),
+    ],
+)
+async def test_decision_model_prompt_is_refused_before_the_provider_call_once_spend_is_used(
+    monkeypatch, sandbox, provider_http, provider, exhaust, refusal
+):
+    config, provider_calls = decision_model_provider(monkeypatch, provider_http, provider)
+    redis = FakeAsyncRedis(decode_responses=True)
+    await exhaust(redis)
+    subgraph, redis_service = build_spend_scoped_subgraph(
+        decision_model_node(config), redis, token_budget=1000
+    )
+
+    with pytest.raises(refusal):
+        await subgraph.ainvoke(make_state({"company": "Acme"}))
+
+    assert provider_calls == []
+    # A refusal stops the session; it is not this node's error.
+    assert "error" not in [message["message_type"] for message in published_messages(redis_service)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["llm", "typesafe", "openai"])
+async def test_decision_model_prompt_cost_is_added_to_the_org_spend_as_classification(
+    monkeypatch, sandbox, provider_http, provider
+):
+    config, _ = decision_model_provider(monkeypatch, provider_http, provider)
+    redis = FakeAsyncRedis(decode_responses=True)
+    subgraph, _ = build_spend_scoped_subgraph(decision_model_node(config), redis)
+
+    result = await subgraph.ainvoke(make_state({"company": "Acme"}))
+
+    assert result_node(result) == "eng_branch"
+    now = datetime.now(UTC)
+    expected_cost = DECISION_MODEL_CALL_COSTS[provider]
+    day_spend = await redis.get(org_spend_period_key(SPEND_ORG_ID, "day", now))
+    by_source = await redis.hgetall(org_spend_by_source_key(SPEND_ORG_ID, now))
+    assert float(day_spend or 0) == pytest.approx(expected_cost)
+    assert float(by_source.get("classification", 0)) == pytest.approx(expected_cost)
+
+
+@pytest.mark.asyncio
+async def test_a_decision_model_call_openai_declines_is_still_added_to_the_org_spend(
+    provider_http, sandbox
+):
+    declined_reply = (
+        '{"model":"gpt-6-luna","answers":[{"type":"refusal","name":"is_engineering"}],'
+        '"usage":{"input_tokens":420,"output_tokens":0,"total_tokens":420}}'
+    )
+    provider_http.reply = httpx.Response(200, content=declined_reply)
+    config = DecisionConfigData(
+        id=1, provider="openai", model_name="gpt-6-luna", api_key=sealed("provider-key")
+    )
+    redis = FakeAsyncRedis(decode_responses=True)
+    subgraph, _ = build_spend_scoped_subgraph(decision_model_node(config), redis)
+
+    result = await subgraph.ainvoke(make_state({"company": "Acme"}))
+
+    assert result_node(result) == "error_node"
+    now = datetime.now(UTC)
+    by_source = await redis.hgetall(org_spend_by_source_key(SPEND_ORG_ID, now))
+    assert float(by_source.get("classification", 0)) == pytest.approx(0.000042)

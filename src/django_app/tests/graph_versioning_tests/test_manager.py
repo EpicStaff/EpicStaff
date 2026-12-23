@@ -356,11 +356,6 @@ def test_graph_relation_names_covers_all_node_edge_note_relations(graph):
     relations instead of hardcoding them, so a newly added node type
     that is forgotten in GRAPH_CHILD_RELATIONS fails this test.
     """
-    # crew_node_list is deliberately excluded from GRAPH_CHILD_RELATIONS: the
-    # CrewNode model is kept only so pre-CrewAI-removal rows still load, and it
-    # is neither snapshotted nor recreated on restore.
-    DEPRECATED_RELATION_NAMES = {"crew_node_list"}
-
     reverse_accessor_names = {
         field.get_accessor_name()
         for field in Graph._meta.get_fields()
@@ -375,7 +370,7 @@ def test_graph_relation_names_covers_all_node_edge_note_relations(graph):
     }
 
     missing_from_wipe_list = (
-        expected_relation_names - set(GRAPH_CHILD_RELATIONS) - DEPRECATED_RELATION_NAMES
+        expected_relation_names - set(GRAPH_CHILD_RELATIONS)
     )
 
     assert missing_from_wipe_list == set()
@@ -400,8 +395,24 @@ def surface(default_org):
 
 
 @pytest.fixture
+def python_code_tool(python_code, default_org):
+    """A custom tool of the flow's organization: restore links only tools the flow's org
+    can see, so the shared org-less fixture would read as missing."""
+    from tools.models import PythonCodeTool
+
+    return PythonCodeTool.objects.create(
+        org=default_org,
+        name="MyTool",
+        description="Test PythonCodeTool",
+        variables=[],
+        python_code=python_code,
+        built_in=False,
+    )
+
+
+@pytest.fixture
 def mcp_tool(default_org):
-    from tables.models import McpTool
+    from tools.models import McpTool
 
     return McpTool.objects.create(
         org=default_org,
@@ -502,9 +513,11 @@ def test_restore_warns_and_drops_agent_node_inline_python_tool_when_deleted(
     manager, graph, python_code, python_code_tool
 ):
     from agents.models import AgentInlineSurface, AgentInlineSurfacePythonTool
-    from tables.models import AgentNode, PythonCodeTool
+    from tables.models import AgentNode
+    from tools.models import PythonCodeTool
 
     surviving_tool = PythonCodeTool.objects.create(
+        org=graph.org,
         name="SurvivingTool",
         description="Surviving PythonCodeTool",
         variables=[],

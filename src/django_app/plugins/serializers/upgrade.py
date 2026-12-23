@@ -66,6 +66,10 @@ class PluginUpgradeSerializer(serializers.ModelSerializer):
     `plugin_database` in the context, for `database_changed`."""
 
     failed = serializers.BooleanField()
+    automatic = serializers.BooleanField(
+        help_text="The market sync started it by itself (`started_by` null) and no person has "
+        "taken it over since: a Superadmin's newer target, Retry or restore makes it theirs."
+    )
     database_changed = serializers.SerializerMethodField()
     restore = serializers.SerializerMethodField()
     started_by = UserRefSerializer(allow_null=True)
@@ -82,6 +86,7 @@ class PluginUpgradeSerializer(serializers.ModelSerializer):
             "failed_at",
             "last_error",
             "adds_backend",
+            "automatic",
             "database_changed",
             "backup_id",
             "restore",
@@ -232,6 +237,16 @@ class UpgradeReviewSerializer(serializers.Serializer):
     trust_change = serializers.ChoiceField(
         choices=["none", "became_untrusted", "became_trusted", "signer_changed"]
     )
+    build_change = serializers.ChoiceField(
+        choices=["none", "market_to_developer", "unknown_to_developer", "developer_to_market"],
+        help_text="Who built the new version compared with the baseline, as the market's "
+        "listings said: `market_to_developer` when the market built the baseline from source "
+        "and the developer built and uploaded the new version, `developer_to_market` the "
+        "reverse. `unknown_to_developer`: the developer built the new version, and the "
+        "baseline came from a market whose build EpicStaff did not record (installed before "
+        "it kept it, or its listing did not say). `none` when both were built by the same "
+        "party, the new listing does not say, or the baseline was uploaded by hand.",
+    )
     maintenance = serializers.BooleanField()
     backend = serializers.ChoiceField(choices=["unchanged", "added"])
     database = serializers.ChoiceField(choices=["unchanged", "added", "none"])
@@ -247,6 +262,22 @@ class UpgradeReviewSerializer(serializers.Serializer):
             "The app menu's items differ from the baseline's: label, path, icon file, "
             "permission or order."
         )
+    )
+    name_changed = serializers.BooleanField(help_text="The plugin's name differs.")
+    description_changed = serializers.BooleanField(help_text="The plugin's description differs.")
+    publisher_changed = serializers.BooleanField(
+        help_text="The publisher's name or address differs."
+    )
+    icons_changed = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Images redrawn or new, compared by content: `icon` for the plugin's icon, "
+        "an `icons/...` path for a menu icon.",
+    )
+    texts_changed = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="Texts EpicStaff shows that are worded differently, by place, e.g. "
+        "`user_permissions.read.description`, `settings.units.label`, `access.flows.reason`, "
+        "`outbound_hosts.<host>.reason`.",
     )
     backup = UpgradeBackupSerializer(source="*")
     organizations_going_offline = serializers.IntegerField()

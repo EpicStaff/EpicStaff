@@ -122,9 +122,11 @@ def emit_session_audit_event(encoded_message: str) -> None:
     node that has to write directly - see classification_decision_table_node.py's
     _publish_message and decision_table_node.py's, both of which bypass the
     parent graph's astream because subgraph StreamWriter chunks don't
-    propagate to it).
+    propagate to it). One caller writes to the audit alone:
+    AgentStreamEventForwarder, for the agent's prompts and model replies,
+    which never reach the stream.
 
-    `encoded_message` is the exact JSON appended to the stream. The writer keeps
+    `encoded_message` is the exact JSON appended to the stream, if any. The writer keeps
     what it is given until a later batch flush, and the message dict shares
     values with live flow state, so the audit decodes its own copy here rather
     than holding references a running node may still change. It must already

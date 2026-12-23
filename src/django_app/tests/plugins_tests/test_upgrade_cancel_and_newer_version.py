@@ -220,6 +220,32 @@ def test_the_growth_of_a_replacement_is_computed_against_the_failed_target(weath
     assert response.status_code == 202, response.content
 
 
+@pytest.mark.parametrize(
+    ("new_version_files", "cancellable"),
+    [
+        pytest.param((("002_conditions.sql", SECOND_MIGRATION_SQL),), False, id="a-new-version-file-applied"),
+        pytest.param((), True, id="no-new-version-file-applied"),
+    ],
+)
+def test_a_newer_version_after_a_failed_migration_is_cancellable_only_while_the_database_is_unchanged(
+    weather, newer, upgrade_of, node_client, superadmin_client, django_capture_on_commit_callbacks, new_version_files, cancellable
+):
+    upgrade = _to(node_client, upgrade_of(newer("0.7.0")), "migrating", django_capture_on_commit_callbacks)
+    _ledger(weather, *new_version_files)
+    _fail(upgrade)
+    assert upgrade_of(newer("0.7.1")).stage == UpgradeStage.MAINTENANCE
+
+    allowed = superadmin_client.get(PLUGIN_URL).json()["allowed_actions"]
+    response = _cancel(superadmin_client)
+
+    assert ("cancel_upgrade" in allowed) is cancellable
+    if cancellable:
+        assert response.status_code == 200, response.content
+    else:
+        assert (response.status_code, response.json()["errors"][0]["code"]) == (409, "upgrade_not_cancellable")
+        assert PluginUpgrade.objects.get(pk=upgrade.pk).stage == UpgradeStage.MAINTENANCE
+
+
 def test_a_working_upgrade_is_not_replaced(weather, newer, upgrade_of, superadmin_client):
     upgrade = upgrade_of(newer("0.7.0"))
     package = newer("0.7.1")

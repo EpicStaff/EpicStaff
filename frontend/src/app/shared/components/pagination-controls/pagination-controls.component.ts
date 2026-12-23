@@ -1,5 +1,5 @@
 // pagination-controls.component.ts
-import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, EventEmitter, Input, input, Output } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 
 @Component({
@@ -13,6 +13,8 @@ export class PaginationControlsComponent {
     @Input() pageSize = 10;
     @Input() totalCount = 0;
     @Input() maxPagesToShow = 5;
+    /** `sm`: 28px buttons with 12px labels, for a 40px pagination bar. */
+    readonly size = input<'md' | 'sm'>('md');
 
     /** ← THIS is your “controlled” page index */
     @Input() currentPage = 1;

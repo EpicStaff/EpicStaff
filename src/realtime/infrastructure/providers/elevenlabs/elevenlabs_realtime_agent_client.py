@@ -55,6 +55,7 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
         agent_id: str = "",
         agent_provisioner: ElevenLabsAgentProvisioner | None = None,
         llm_model: str = "",
+        tts_model: str | None = None,
         language: str | None = None,
         org_id: int | None = None,
         user_id: int | None = None,
@@ -77,6 +78,8 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
         self.agent_provisioner = agent_provisioner
         self.language = language
         self.llm_model = llm_model
+        # The voice configuration's TTS model; None leaves the choice to the provisioner.
+        self.tts_model = tts_model
         self.rt_agent_definition_id = rt_agent_definition_id
 
         self.base_url = "wss://api.elevenlabs.io/v1/convai/conversation"
@@ -124,6 +127,7 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
                 voice=self.voice,
                 rt_tools=self.rt_tools,
                 llm_model=self.llm_model,
+                tts_model=self.tts_model,
                 language=self.language,
                 temperature=self.temperature,
             )
@@ -161,6 +165,7 @@ class ElevenLabsRealtimeAgentClient(BaseRealtimeAgentClient):
                     voice=self.voice,
                     rt_tools=self.rt_tools,
                     llm_model=self.llm_model,
+                    tts_model=self.tts_model,
                     language=self.language,
                     temperature=self.temperature,
                 )

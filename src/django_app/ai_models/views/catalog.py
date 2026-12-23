@@ -24,6 +24,7 @@ from ai_models.serializers.catalog_serializers import (
 )
 from ai_models.services.catalog_model_resolver import CatalogModelResolver
 from ai_models.services.config_validation import ConfigValidationService, schema_factory
+from ai_models.services.model_access import DECISION_LLM_OPTION, ModelAccessService
 from ai_models.services.model_favorites import (
     ModelFavoritesService,
     UnknownFavoriteModelError,
@@ -62,11 +63,13 @@ _FAVORITE_REFUSED_403 = OpenApiResponse(
 class ModelCatalogViewSet(GenericViewSet):
     """Read-only model catalog for the config form: providers, models, per-model schemas.
 
-    The catalog is one file for every organization and holds no tenant data. Only the
-    model list is org-scoped: it adds the active organization's own custom models, never
-    another organization's. Reading needs `llm_configs` read in the active organization,
-    the gate of the config form, its only reader. The form also stars LLM models for the
-    person using it (`favorite/`), a personal mark the model list carries back.
+    The catalog is one file for every organization and holds no tenant data. The
+    provider and model lists are org-scoped: they offer only what the active
+    organization's model policy allows, and the model list adds that organization's own
+    custom models, never another organization's. Reading needs `llm_configs` read in the
+    active organization, the gate of the config form, its only reader. The form also stars
+    LLM models for the person using it (`favorite/`), a personal mark the model list
+    carries back.
     """
 
     permission_classes = [IsAuthenticated, HasOrgPermission]
@@ -89,13 +92,32 @@ class ModelCatalogViewSet(GenericViewSet):
     @extend_schema(
         parameters=[CatalogKindQuerySerializer],
         responses=CatalogProviderSerializer(many=True),
-        description="Providers a config of `kind` can use, recommended first.",
+        description=(
+            "Providers a config of `kind` can use in the active organization, recommended "
+            "first: those with a catalog model the organization's model policy allows, or "
+            "that take custom models while the organization allows them. "
+            "`custom_models_allowed`: the provider takes custom models and the organization "
+            "allows them. For `decision` no provider takes custom models, and "
+            "the last item is the LLM option (`links_llm_config: true`), whose config links "
+            "an LLM config instead of naming a model; it is left out when the organization "
+            "forbids it."
+        ),
     )
     @action(detail=False, methods=["get"], pagination_class=None)
     def providers(self, request):
         query = _query(CatalogKindQuerySerializer, request)
-        providers = CatalogRepository.default().providers(ModelKind(query["kind"]))
-        return Response(CatalogProviderSerializer(providers, many=True).data)
+        kind = ModelKind(query["kind"])
+        org_id = resolve_active_org_id(request)
+        access = ModelAccessService()
+        providers = access.offered_providers(kind, org_id)
+        if kind is ModelKind.DECISION and access.decision_llm_allowed(org_id):
+            providers.append(DECISION_LLM_OPTION)
+        serializer = CatalogProviderSerializer(
+            providers,
+            many=True,
+            context={"kind": kind, "custom_models_allowed": access.custom_models_allowed(org_id)},
+        )
+        return Response(serializer.data)
 
     @extend_schema(
         parameters=[CatalogModelsQuerySerializer],
@@ -103,9 +125,11 @@ class ModelCatalogViewSet(GenericViewSet):
         description=(
             "The active organization's custom models of `provider` and `kind` "
             "(`custom: true`, by name), then every catalog model, recommended first; "
-            "models past their deprecation date are left out. `search` matches part of "
+            "models past their deprecation date are left out. Only what the organization's "
+            "model policy allows is listed: its allowed catalog models, and its custom "
+            "models only while custom models are allowed. `search` matches part of "
             "the name. `is_favorite`: the caller starred the model (`favorite/`); always "
-            "false for an embedding model and for a caller that is not a person."
+            "false for a model that is not an LLM and for a caller that is not a person."
         ),
     )
     # Not paginated: the picker lists a provider's whole catalog, at most a few hundred models.
@@ -114,6 +138,19 @@ class ModelCatalogViewSet(GenericViewSet):
         query = _query(CatalogModelsQuerySerializer, request)
         kind, provider, search = ModelKind(query["kind"]), query["provider"], query["search"]
         org_id = resolve_active_org_id(request)
+        access = ModelAccessService()
+        custom_names = (
+            [
+                name
+                for name in CatalogModelResolver().custom_model_names(
+                    kind, provider, org_id=org_id, search=search
+                )
+                # Leave out a name litellm routes to a catalog model the policy withholds.
+                if access.name_block_reason(kind, provider, name, org_id) is None
+            ]
+            if access.custom_models_allowed(org_id)
+            else []
+        )
         custom_models = [
             {
                 "name": name,
@@ -122,11 +159,9 @@ class ModelCatalogViewSet(GenericViewSet):
                 "limits": {},
                 "custom": True,
             }
-            for name in CatalogModelResolver().custom_model_names(
-                kind, provider, org_id=org_id, search=search
-            )
+            for name in custom_names
         ]
-        catalog_models = CatalogRepository.default().models(kind, provider, search=search)
+        catalog_models = access.offered_catalog_models(kind, provider, org_id, search=search)
         favorite_names = (
             ModelFavoritesService().favorite_names(
                 provider, org_id=org_id, user=resolve_author(request.user)
@@ -160,7 +195,7 @@ class ModelCatalogViewSet(GenericViewSet):
         return Response(
             {
                 "parameters": schemas.parameters_schema(kind, provider, model),
-                "connection": schemas.connection_schema(provider),
+                "connection": schemas.connection_schema(kind, provider),
                 "defaults": ConfigValidationService().defaults(kind, provider, model),
             }
         )

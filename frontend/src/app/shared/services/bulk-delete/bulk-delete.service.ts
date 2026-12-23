@@ -17,10 +17,8 @@ import { ToastService } from '../../../services/notifications';
 // Relative import, not the `@shared/components` barrel: `shared/services` importing the
 // `@shared/components` barrel would create a `@shared/services` <-> `@shared/components` barrel
 // cycle (19 shared components already import `@shared/services`).
-import {
-    BULK_DELETE_DIALOG_TITLE_ID,
-    BulkDeleteDialogComponent,
-} from '../../components/bulk-delete-dialog/bulk-delete-dialog.component';
+import { BulkDeleteDialogComponent } from '../../components/bulk-delete-dialog/bulk-delete-dialog.component';
+import { dialogShellConfig } from '../../components/dialog-shell/dialog-shell.config';
 
 /** A group paired with the dry-run response for its ids. */
 interface GroupPreview {
@@ -71,11 +69,10 @@ export class BulkDeleteService {
         );
         const totalDeletable = previewGroups.reduce((sum, previewGroup) => sum + previewGroup.deletable.length, 0);
 
-        const dialogRef = this.dialog.open<boolean>(BulkDeleteDialogComponent, {
-            width: '485px',
-            data: { groups: previewGroups },
-            ariaLabelledBy: BULK_DELETE_DIALOG_TITLE_ID,
-        });
+        const dialogRef = this.dialog.open<boolean>(
+            BulkDeleteDialogComponent,
+            dialogShellConfig({ data: { groups: previewGroups } })
+        );
 
         return dialogRef.closed.pipe(
             switchMap((result) => {
@@ -98,18 +95,32 @@ export class BulkDeleteService {
             toDelete.length > 0 && toDelete.every((preview) => preview.group.recycleBin !== undefined);
 
         return forkJoin(
-            toDelete.map((preview) =>
-                preview.group.target.bulkDelete(preview.response.deletable_ids).pipe(
+            toDelete.map((preview) => {
+                const ids = preview.response.deletable_ids;
+                const waiting = this.waitingSessionsById(preview.response);
+                const request = waiting
+                    ? preview.group.target.bulkDelete(ids, waiting)
+                    : preview.group.target.bulkDelete(ids);
+                return request.pipe(
                     map((response): BulkDeleteOutcome => ({ group: preview.group, response })),
                     catchError((error: unknown) => of<BulkDeleteOutcome>({ group: preview.group, error }))
-                )
-            )
+                );
+            })
         ).pipe(
             map((outcomes) => {
                 this.showResultToast(outcomes, requestedByGroup, requested, label, movesToRecycleBin);
                 return outcomes;
             })
         );
+    }
+
+    /** The dry run's `waiting_sessions` per id, for the ids that have some; `undefined` when none do. */
+    private waitingSessionsById(response: BulkDeleteResponse): Record<number, number> | undefined {
+        const waiting: Record<number, number> = {};
+        for (const [id, report] of Object.entries(response.usage)) {
+            if (report.waiting_sessions) waiting[Number(id)] = report.waiting_sessions;
+        }
+        return Object.keys(waiting).length > 0 ? waiting : undefined;
     }
 
     private reportPreviewError(error: unknown): void {

@@ -251,13 +251,18 @@
                 @if (displayChips().length > 0) {
                     <div class="prompt-chips">
                         @for (chip of displayChips(); track $index) {
-                            <button
-                                type="button"
-                                class="prompt-chip"
+                            <app-button
+                                type="outline-secondary"
+                                mod="small"
                                 (click)="assistantService.executeAction(chip)"
                             >
-                                {{ chip.text }}
-                            </button>
+                                <span
+                                    class="prompt-chip-text"
+                                    appTooltipOnOverflow
+                                    [matTooltip]="chip.text"
+                                    >{{ chip.text }}</span
+                                >
+                            </app-button>
                         }
                     </div>
                 }
@@ -291,7 +296,7 @@
                                 type="button"
                                 class="input-area__send-btn"
                                 aria-label="Send"
-                                matTooltip="Send (Enter)"
+                                [matTooltip]="sendTooltip()"
                                 [disabled]="sendDisabled()"
                                 (click)="sendMessage()"
                             >
