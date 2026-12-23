@@ -1,5 +1,5 @@
 <div class="page">
-    @if (state() === 'form') {
+    @if (state() !== 'success') {
         <div class="card">
             <app-svg-icon
                 icon="logo"
@@ -68,9 +68,14 @@
             <app-button
                 class="btn"
                 [disabled]="form.invalid || !termsControl.value"
+                [ariaDisabled]="state() === 'loading'"
                 (click)="onSubmit()"
             >
-                Sign Up
+                @if (state() === 'loading') {
+                    <app-spinner2 [size]="20" />
+                } @else {
+                    Sign Up
+                }
             </app-button>
         </div>
 
@@ -84,10 +89,9 @@
                 icon="logo"
                 size="120px"
             />
-            <p class="status-text">{{ state() === 'loading' ? 'Processing...' : 'Successfully' }}</p>
+            <p class="status-text">Successfully</p>
             <div
-                class="status-indicator"
-                [class.status-indicator--success]="state() === 'success'"
+                class="status-indicator status-indicator--success"
                 aria-hidden="true"
             >
                 <div class="spinner-ring"></div>

@@ -8,6 +8,7 @@ import {
     CheckboxComponent,
     CustomInputComponent,
     PasswordStrengthComponent,
+    Spinner2Component,
     ValidationErrorsComponent,
 } from '@shared/components';
 import { ServerErrorsDirective, ServerErrorsRef } from '@shared/directives';
@@ -33,6 +34,7 @@ type PageState = 'form' | 'loading' | 'success';
         CheckboxComponent,
         AppSvgIconComponent,
         ServerErrorsDirective,
+        Spinner2Component,
     ],
     templateUrl: './sign-up-page.component.html',
     styleUrls: ['./sign-up-page.component.scss'],
@@ -72,7 +74,7 @@ export class SignUpPageComponent {
     onSubmit(): void {
         this.serverErrorsRef.clear();
         this.form.markAllAsTouched();
-        if (this.form.invalid || !this.termsControl.value) return;
+        if (this.form.invalid || !this.termsControl.value || this.state() !== 'form') return;
 
         this.state.set('loading');
 
