@@ -31,6 +31,7 @@ from tables.serializers.model_serializers.python_serializers import PythonCodeSe
 from tables.serializers.utils.list_fields import StrippedStringListField
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
+from tables.serializers.utils.uuid_fields import StrictUUIDField
 from tables.services.approvals.approver_directory import (
     OrgApproverDirectory,
     member_display_name,
@@ -350,6 +351,10 @@ class ClassificationConditionGroupSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("group_name may not be blank.")
         return value
 
+    def validate_route_code(self, value):
+        # The unique constraint on (node, route_code) skips only NULL.
+        return value or None
+
     class Meta:
         model = ClassificationConditionGroup
         fields = [
@@ -375,6 +380,11 @@ class ClassificationConditionGroupSerializer(serializers.ModelSerializer):
 
 
 class ClassificationConditionGroupSectionSerializer(serializers.ModelSerializer):
+    # Declared to drop the UniqueValidator the model serializer adds for the primary key:
+    # sections are upserted by id, and it would reject re-saving every stored section. An
+    # id that belongs to another node is refused at write time by SectionIdConflictError.
+    id = StrictUUIDField()
+
     class Meta:
         model = ClassificationConditionGroupSection
         fields = ["id", "name", "metadata"]
