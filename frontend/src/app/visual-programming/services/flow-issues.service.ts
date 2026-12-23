@@ -17,6 +17,7 @@ import { hasValidKeyValueEntries } from '../core/helpers/key-value-node.helpers'
 import { NodeWarningBadge } from '../core/helpers/node-warning-badge.util';
 import { loadedOrgDefaultConfigId } from '../core/helpers/org-default-models.util';
 import { ClassificationDecisionTableNodeModel, NodeModel } from '../core/models/node.model';
+import { describeSaveError } from '../utils/save/bulk-save-errors';
 import { invalidExecutionTimeoutMessages } from '../utils/validation/execution-timeout.validator';
 import { missingNodeFields, presentMessages } from '../utils/validation/missing-node-fields';
 import { FlowService } from './flow.service';
@@ -224,7 +225,7 @@ export class FlowIssuesService {
                 title: `Code timeout must be ${executionTimeoutMinimumRule(minTimeoutSeconds)}`,
             },
             ...(this.nodeSaveErrors.errors().get(node.id) ?? [])
-                .flatMap((error) => error.messages)
+                .flatMap(describeSaveError)
                 .map((title) => ({ type: 'error' as const, title })),
         ];
         return issues
