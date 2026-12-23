@@ -541,6 +541,10 @@
     right: calc(var(--node-panel-width) + 2rem);
 }
 
+.editor-wrapper.panel-expanded .issues-panel-slot {
+    right: 1rem;
+}
+
 .unused-nodes-bar-slot {
     position: absolute;
     bottom: 1rem;
