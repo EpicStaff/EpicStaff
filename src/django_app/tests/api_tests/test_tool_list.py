@@ -23,7 +23,7 @@ from agents.models import (
     SurfacePythonTool,
     ToolMode,
 )
-from rbac.models import OrganizationUser
+from rbac.models import OrganizationUser, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models.graph_models import AgentNode, Graph
 from tables.models.label_models import Label
@@ -564,7 +564,7 @@ def test_needs_tools_read(client_as, custom_role_user, acme, permissions, status
 
 # ---- per-item rules ----
 # The custom role "Support" may View (and create) tools, agents and flows and View secrets
-# by default; own rules widen or hide single items.
+# and surfaces by default; own rules widen or hide single items.
 
 READ, CREATE, UPDATE, DELETE, USE = (
     Permission.READ,
@@ -585,6 +585,7 @@ def support_role(acme):
             ResourceType.SECRETS.value: int(READ),
             ResourceType.AGENTS.value: int(READ),
             ResourceType.FLOWS.value: int(READ),
+            ResourceType.SURFACES.value: int(READ),
         },
     )
 
@@ -627,6 +628,20 @@ def test_tool_list_hides_a_tool_hidden_by_a_rule(support_client, support_role, a
         "shared_surface": 0,
         "inline_surface": 1,
     }
+
+
+@pytest.mark.django_db
+def test_a_reader_who_may_not_view_surfaces_sees_every_tool_unused(support_client, support_role, acme):
+    # Counted or filtered by usage, the list would tell what surfaces hidden from the reader hold.
+    RolePermission.objects.filter(role=support_role, resource_type=ResourceType.SURFACES.value).delete()
+    used = _python("Order lookup", org=acme)
+    _agent_surface(used, acme, agent=AgentDefinition.objects.create(name="Order desk", org=acme))
+    _shared_surface(used, acme)
+    _inline_surface(used, acme, graph=Graph.objects.create(name="Refunds flow", org=acme))
+
+    assert _rows(_get(support_client))[_key(used)]["usage"] == ZERO_USAGE
+    assert _keys(_get(support_client, usage="unused")) == [_key(used)]
+    assert _keys(_get(support_client, usage="agent_surface,shared_surface,inline_surface")) == []
 
 
 @pytest.mark.django_db

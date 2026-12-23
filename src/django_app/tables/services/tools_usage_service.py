@@ -47,6 +47,7 @@ from agents.models import (
 from django.db.models import Count, Exists, OuterRef, Q, QuerySet
 from rbac.access.entity_permissions.registry import kind_for, kind_for_model
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver, _shown_reference
+from rbac.models.enums import Permission, ResourceType
 from tools.models import McpTool, PythonCodeTool
 
 _AGENT = kind_for("agent")
@@ -199,7 +200,11 @@ def _surfaces_by_tool(
     once and split into `agent_surface`/`shared_surface` in Python based on
     `owner_agent_id`; the two inline families both feed the single `inline_surface`
     bucket. One more query per kind, agents and flows, tells which of them the caller
-    may view; an entry of one it cannot view becomes its name alone (`_EntriesShown`)."""
+    may view; an entry of one it cannot view becomes its name alone (`_EntriesShown`).
+    Without surfaces READ (`_sees_surfaces`) the caller is shown no surface: no entry,
+    no query."""
+    if not _sees_surfaces(entity_permissions):
+        return {}
     catalog = list(_catalog_surface_entries(org_id, tool_ids, tool_class))
     inline = [
         *_task_inline_surface_entries(org_id, tool_ids, tool_class),
@@ -228,6 +233,11 @@ def _surfaces_by_tool(
     }
 
 
+def _sees_surfaces(entity_permissions: EntityPermissionResolver) -> bool:
+    """Whether the caller may see surfaces at all (surfaces READ): usage is told only through them. No query."""
+    return entity_permissions.passes_resource_type_gate(ResourceType.SURFACES, Permission.READ)
+
+
 def _catalog_surface_links(org_id: int, tool_class: type) -> QuerySet:
     """The catalog-surface rows of `org_id` that count as using a tool of `tool_class`."""
     return _TOOL_KIND_REGISTRY[tool_class].catalog_model.objects.filter(
@@ -254,11 +264,21 @@ def _viewable_links(
 ) -> tuple[QuerySet, QuerySet, QuerySet]:
     """The catalog, task-inline and agent-inline links of `org_id` the caller may see.
 
-    A link of an agent or a flow the caller cannot view is left out whole, so a count
-    built on these says nothing about what the caller cannot see. A shared surface
-    belongs to neither and always counts. Each holder is asked by id in a subquery:
-    no query of its own.
+    Without surfaces READ (`_sees_surfaces`) the caller sees no surface, so no link:
+    every tool reads as unused. A link of an agent or a flow the caller cannot view is
+    left out whole, so a count built on these says nothing about what the caller cannot
+    see. A shared surface belongs to neither and counts. Each holder is asked by id in a
+    subquery: no query of its own.
     """
+    if not _sees_surfaces(entity_permissions):
+        return tuple(
+            links(org_id, tool_class).none()
+            for links in (
+                _catalog_surface_links,
+                _task_inline_surface_links,
+                _agent_inline_surface_links,
+            )
+        )
     viewable_agents = entity_permissions.accessible(_AGENT)
     viewable_flows = entity_permissions.accessible(_FLOW)
 

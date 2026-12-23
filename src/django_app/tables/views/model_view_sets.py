@@ -418,7 +418,7 @@ class GraphViewSet(
         "bulk_delete": Permission.DELETE,
         "subflow_usage": Permission.READ,
         "storage_access_summary": Permission.READ,
-        "storage_access_preview": Permission.READ,
+        "storage_access_preview": Permission.UPDATE,
         "run_check": Permission.READ,
     }
     recycle_bin_resource_key = RecycleBinSource.FLOW

@@ -24,7 +24,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 
-from rbac.models import RolePermission
+from rbac.models import OrganizationUser, RolePermission
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import AgentNode, PythonNode
@@ -43,7 +43,7 @@ from tests.api_tests.test_machine_file_access_ceiling import (  # noqa: F401  --
     viewer_role,
 )
 from tests.api_tests.test_node_file_access_lock import _locked_python_node
-from tests.entity_permission_fixtures import give_rule, store
+from tests.entity_permission_fixtures import client_of, give_rule, make_role, store
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 LIST, READ, CREATE, UPDATE, DELETE = (
@@ -419,21 +419,25 @@ def test_a_caller_without_surfaces_view_sees_no_surface_requests_and_no_agent_us
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("subfolder_hidden", "agent_viewable"),
+    ("subfolder_hidden", "agent_viewable", "surfaces_viewable"),
     [
-        pytest.param(False, True, id="viewable"),
-        pytest.param(True, True, id="hidden"),
-        pytest.param(False, False, id="viewable-path-of-an-agent-the-caller-cannot-view"),
+        pytest.param(False, True, True, id="viewable"),
+        pytest.param(True, True, True, id="hidden"),
+        pytest.param(False, False, True, id="viewable-path-of-an-agent-the-caller-cannot-view"),
+        pytest.param(False, True, False, id="caller-without-surfaces-view"),
     ],
 )
 def test_access_notes_tell_storage_limits_only_on_paths_the_caller_can_view(
-    viewer_client, viewer_role, acme, flow, subfolder_hidden, agent_viewable
+    viewer_client, viewer_role, acme, flow, subfolder_hidden, agent_viewable, surfaces_viewable
 ):
     # The surface Docs gives List + View on "docs/"; the flow gives List + View on "docs/",
     # closes "docs/private/" and gives View on "docs/private/keep.txt". The agent's full
     # listing of "docs/" still shows the names inside "docs/private/", and keep.txt, open
     # inside a closed folder inside an open one, stays closed in storage. The agent's page
-    # is linked only for a caller who may view the agent.
+    # is linked only for a caller who may view the agent. Only Docs creates both notes, so
+    # a caller who may not view surfaces gets neither: a note would tell what Docs allows.
+    if not surfaces_viewable:
+        RolePermission.objects.filter(role=viewer_role, resource_type=ResourceType.SURFACES.value).delete()
     if agent_viewable:
         RolePermission.objects.create(
             role=viewer_role,
@@ -474,7 +478,9 @@ def test_access_notes_tell_storage_limits_only_on_paths_the_caller_can_view(
             "agent_definition_id": agent.pk if agent_viewable else None,
         },
     ]
-    assert sorted(notes, key=lambda note: note["kind"]) == ([] if subfolder_hidden else expected)
+    assert sorted(notes, key=lambda note: note["kind"]) == (
+        expected if surfaces_viewable and not subfolder_hidden else []
+    )
 
 
 # ---- preview: what unsaved Flow files rows would change, per node --------------------
@@ -610,6 +616,53 @@ def test_a_gain_a_hidden_surface_moves_off_the_shown_folder_is_a_hidden_change(
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["has_hidden_changes"] is True
     assert "Clerk" not in response.content.decode()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("flow_actions", "expected_status"),
+    [
+        pytest.param(LIST | READ, status.HTTP_403_FORBIDDEN, id="flow-reader"),
+        pytest.param(LIST | READ | UPDATE, status.HTTP_200_OK, id="flow-editor"),
+    ],
+)
+def test_only_a_caller_who_may_edit_the_flow_may_preview_unsaved_flow_files(
+    django_user_model, acme, flow, finance, flow_actions, expected_status
+):
+    # A reader cannot save Flow files, and the preview's answer per sent row would let them
+    # probe what surfaces hidden from them give. Dropping the closing row on
+    # "finance/salaries.csv" opens it to the agent through Finance.
+    role = make_role(
+        acme,
+        "Flow previewer",
+        **{
+            ResourceType.FLOWS.value: int(flow_actions),
+            ResourceType.SURFACES.value: int(READ),
+            ResourceType.FILES.value: int(READ),
+        },
+    )
+    user = django_user_model.objects.create_user(email="previewer@example.com", password="StrongPass123!")
+    OrganizationUser.objects.create(user=user, org=acme, role=role)
+    _flow_files_row(flow, finance.folder, READ)
+    _flow_files_row(flow, finance.salaries, 0)
+    _agent_node_listing(flow, finance.surface)
+
+    response = _preview(client_of(user, acme), flow, (finance.folder, ["read"]))
+
+    assert response.status_code == expected_status, response.content
+    if expected_status == status.HTTP_403_FORBIDDEN:
+        assert "has_hidden_changes" not in response.json()
+        assert "salaries" not in response.content.decode()
+    else:
+        assert [entry["gained"] for entry in response.json()["nodes"]] == [
+            [
+                {
+                    "storage_file": finance.salaries.pk,
+                    "reference_names": {"storage_file": "finance/salaries.csv"},
+                    "actions": ["read"],
+                }
+            ]
+        ]
 
 
 @pytest.mark.django_db

@@ -13,6 +13,7 @@ from tables.services.machine_file_access.ceiling import MachineFileAccessCeiling
 from tables.services.machine_file_access.file_access_entries import entry_path
 from tables.services.machine_file_access.file_access_resolution import (
     ResolvedAccess,
+    StorageLimit,
     allowed_actions,
     allowed_at_or_inside,
     covers,
@@ -61,6 +62,8 @@ class FlowFileAccessSummary:
       file they cannot view.
     - Where rows or surfaces the reader cannot see change what a request is given, on the
       requested path or inside it, the request is `affected_by_hidden`.
+    - An access note is told only when the node read as the reader is shown it hits the
+      same limit on the same path, so no note comes from hidden rows or surfaces alone.
     - An access note links the node's agent only when the reader may view that agent.
 
     A constant number of queries, whatever the number of nodes and rows: the rows once,
@@ -182,23 +185,33 @@ class FlowFileAccessSummary:
         return {
             "storage_file_permissions": storage_file_permissions,
             "nodes": ordered_node_references(summary_nodes),
-            "access_notes": self._access_notes(access, machines),
+            "access_notes": self._access_notes(access, machines, shown_flow),
         }
 
     def _access_notes(
-        self, access: FlowNodeFileAccess, machines: Mapping[NodeKey, list[ResolvedAccess]]
+        self,
+        access: FlowNodeFileAccess,
+        machines: Mapping[NodeKey, list[ResolvedAccess]],
+        shown_flow: ResolvedAccess,
     ) -> list[dict]:
-        """Per node, what storage cannot give of what it gets, on paths the reader can view.
+        """Per node, what storage cannot give of what it gets, as the reader may be told of it.
 
-        The agent's id is told only when the reader may view the agent: one query for
-        every noted node; no note, no query.
+        A limit is told only when the same machine read as the reader is shown it (the
+        surfaces they are shown, the rows they can view) hits the same limit on the same
+        path: a limit only hidden rows or surfaces make is not told, so a note never
+        locates them. The agent's id is told only when the reader may view the agent: one
+        query for every noted node; no note, no query.
         """
         limits_by_node = {
             node_key(node): list(
                 dict.fromkeys(
                     limit
-                    for machine in machines[node_key(node)]
-                    for limit in storage_limits(machine)
+                    for machine, shown_machine in zip(
+                        machines[node_key(node)],
+                        access.machines(node, shown_flow, shown=True),
+                        strict=True,
+                    )
+                    for limit in _told_limits(machine, shown_machine)
                     if access.viewable(limit.path)
                 )
             )
@@ -279,6 +292,12 @@ def _asked(surfaces: ResolvedAccess) -> list[tuple[str, frozenset[StorageAction]
             for broader, broader_requested in requested_by_path.items()
         )
     ]
+
+
+def _told_limits(machine: ResolvedAccess, shown_machine: ResolvedAccess) -> list[StorageLimit]:
+    """The limits of `machine` that the reader's view of it (`shown_machine`) hits too, in order."""
+    shown_limits = set(storage_limits(shown_machine))
+    return [limit for limit in storage_limits(machine) if limit in shown_limits]
 
 
 def _overlap(path: str, other: str) -> bool:

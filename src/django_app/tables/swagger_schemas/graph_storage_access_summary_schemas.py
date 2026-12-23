@@ -276,7 +276,8 @@ GRAPH_STORAGE_ACCESS_PREVIEW_SWAGGER = {
         "a file or folder the caller does not have access to. A hidden row that only "
         "repeats a change told on a folder above it sets nothing. Nothing tells which or "
         "how many.\n\n"
-        "Needs View on the flow; a flow the caller cannot view answers like a missing one."
+        "Needs Edit on the flow, as its save does; a flow the caller cannot view answers "
+        "like a missing one."
     ),
     "request": inline_serializer(
         name="FlowStorageAccessPreviewRequest",
@@ -344,6 +345,7 @@ GRAPH_STORAGE_ACCESS_PREVIEW_SWAGGER = {
                 "caller does not have access to reads as one that does not exist."
             )
         ),
+        403: OpenApiResponse(description="The caller can view the flow and lacks Edit on it."),
         404: OpenApiResponse(
             description="No such flow, or one the caller cannot view, in the active organization."
         ),

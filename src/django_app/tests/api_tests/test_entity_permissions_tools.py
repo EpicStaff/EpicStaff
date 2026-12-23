@@ -1,6 +1,6 @@
 """Per-item permissions on python tools, MCP tools and the configurations of a python tool.
 
-The custom role "Support" may View tools by default. Of each kind, the tool "Order lookup"
+The custom role "Support" may View tools, and the agents, flows and surfaces that use them, by default. Of each kind, the tool "Order lookup"
 has no own rule, so it is view-only; an own rule gives the role View, Edit and Delete on
 the tool "Refund helper"; an own rule with no actions hides the tool "Payroll export".
 A built-in python tool belongs to no organization: no role holds a rule on it, it is
@@ -74,6 +74,7 @@ def support_role(acme):
             TOOLS: int(READ | CREATE),
             ResourceType.AGENTS.value: int(READ),
             ResourceType.FLOWS.value: int(READ),
+            ResourceType.SURFACES.value: int(READ),
         },
     )
 
@@ -269,6 +270,48 @@ def test_usage_names_hidden_flows_and_agents_and_nothing_else(
             "agent_surface_count": 2,
             "shared_surface_count": 0,
             "inline_surface_count": 2,
+            "is_built_in": False,
+        }
+    ]
+
+
+@pytest.mark.django_db
+def test_usage_tells_nothing_to_a_caller_who_may_not_view_surfaces(django_user_model, acme):
+    # Usage is told only through the surfaces holding the tool; a caller who may not see
+    # surfaces would learn from it what they hold.
+    role = make_role(
+        acme,
+        "Tools only",
+        **{TOOLS: int(READ), ResourceType.AGENTS.value: int(READ), ResourceType.FLOWS.value: int(READ)},
+    )
+    client = member_client(django_user_model, role, acme)
+    tool = make_python_tool("Order lookup", org=acme)
+    agent = AgentDefinition.objects.create(name="Order desk", org=acme)
+    for surface in (
+        Surface.objects.create(name="Desk notes", org=acme, owner_agent=agent),
+        Surface.objects.create(name="Shared notes", org=acme),
+    ):
+        SurfacePythonTool.objects.create(surface=surface, python_tool=tool, mode=ToolMode.ALLOW)
+    flow = Graph.objects.create(name="Refunds flow", org=acme)
+    InlineSurfacePythonTool.objects.create(
+        inline_surface=InlineSurface.objects.create(
+            task_node=TaskNode.objects.create(graph=flow, node_name="Pay out")
+        ),
+        python_tool=tool,
+        mode=ToolMode.ALLOW,
+    )
+
+    detail = client.get(f"{URLS['python_tool']}{tool.id}/usage-detail/")
+    counts = client.post(f"{URLS['python_tool']}usage/", {"ids": [tool.id]}, format="json")
+
+    assert detail.status_code == 200, detail.content
+    assert detail.json() == {"agent_surface": [], "shared_surface": [], "inline_surface": []}
+    assert counts.json() == [
+        {
+            "id": tool.id,
+            "agent_surface_count": 0,
+            "shared_surface_count": 0,
+            "inline_surface_count": 0,
             "is_built_in": False,
         }
     ]
