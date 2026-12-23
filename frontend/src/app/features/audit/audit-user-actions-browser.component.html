@@ -33,6 +33,7 @@
                     class="audit-browser__tool-btn"
                     type="button"
                     [class.is-active]="areColumnsExpanded()"
+                    [disabled]="rows().length === 0"
                     (click)="areColumnsExpanded.set(!areColumnsExpanded())"
                 >
                     {{ areColumnsExpanded() ? 'Collapse All Rows' : 'Expand All Rows' }}

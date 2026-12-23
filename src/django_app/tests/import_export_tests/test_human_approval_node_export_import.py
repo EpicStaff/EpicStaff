@@ -48,6 +48,7 @@ from tests.human_approval_helpers import (
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
+from tests.transfer_job_helpers import export_via_job
 
 
 @pytest.mark.django_db
@@ -142,6 +143,30 @@ def test_import_keeps_the_choices_form_and_points_answered_at_the_imported_node(
         "answered_next_node_id": imported_pay_out,
     }
     assert imported_pay_out != pay_out.id
+
+
+# --- Copying nodes in the editor (partial export) ------------------------------------------
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("with_python_node", [False, True], ids=["alone", "with-python-node"])
+def test_copying_a_human_approval_node_exports_it(acme, admin_acme, member_only, with_python_node):
+    source, _ = flow_with_start(acme, "Refunds")
+    pay_out = python_node(source, "Pay out", 1)
+    editor = org_client(admin_acme, acme)
+    node = add_human_node(editor, source, approver_user_ids=[member_only.id])
+    body = {"human_approval_node_list": [node["id"]]}
+    if with_python_node:
+        body["python_node_list"] = [pay_out.id]
+
+    exported = export_via_job(editor, f"/api/graphs/{source.id}/partial-export-jobs/", body)
+
+    assert exported.job.status == TransferJob.Status.COMPLETED, exported.job.error
+    envelope = exported.envelope
+    assert [entry["id"] for entry in envelope[EntityType.HUMAN_APPROVAL_NODE]] == [node["id"]]
+    assert [entry["id"] for entry in envelope.get(EntityType.PYTHON_NODE, [])] == (
+        [pay_out.id] if with_python_node else []
+    )
 
 
 # --- Bringing approvers in needs FLOWS:USE and MEMBERSHIPS:READ ---------------------------

@@ -1254,7 +1254,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                         this.saveRefusedMessage("Couldn't save the flow", refused, err),
                         undefined,
                         undefined,
-                        { action: this.showIssuesAction }
+                        refused.byNodeId.size > 0 ? { action: this.showIssuesAction } : undefined
                     );
                 } else {
                     this.toastService.error(`Couldn't save the flow. ${httpFailureReason(err)}`);
@@ -1495,7 +1495,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                         this.saveRefusedMessage("Couldn't save the node", refused, err),
                         undefined,
                         undefined,
-                        { action: this.showIssuesAction }
+                        refused.byNodeId.has(nodeId) ? { action: this.showIssuesAction } : undefined
                     );
                 } else {
                     this.toastService.error(`Couldn't save the node. ${httpFailureReason(err)}`);
@@ -1612,7 +1612,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 this.flowIssues.runRefusal.set(httpFailureReason(error));
                 this.toastService.error(`Couldn't run the flow. ${httpFailureReason(error)}`, undefined, undefined, {
                     fullText: isSpendLimitRefusal(error),
-                    action: this.showIssuesAction,
+                    action: this.flowIssues.issues().length > 0 ? this.showIssuesAction : undefined,
                 });
             }
         );

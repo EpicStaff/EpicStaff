@@ -119,7 +119,8 @@ def _cache_write_tokens(usage: litellm.Usage) -> int:
     # Anthropic's top-level count, else the OpenAI-style detail; both are in prompt_tokens.
     cache_write = getattr(usage, "cache_creation_input_tokens", None)
     if cache_write is None and usage.prompt_tokens_details is not None:
-        cache_write = usage.prompt_tokens_details.cache_creation_tokens
+        # litellm deletes the attribute when the provider reports no cache writes.
+        cache_write = getattr(usage.prompt_tokens_details, "cache_creation_tokens", None)
     return int(cache_write or 0)
 
 

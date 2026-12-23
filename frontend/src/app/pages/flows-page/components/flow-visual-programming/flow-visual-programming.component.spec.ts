@@ -1333,14 +1333,12 @@ describe('FlowVisualProgrammingComponent', () => {
             return flowService.nodes().find((node): node is TaskNodeModel => node.backendId === liveTask.id)!;
         }
 
-        function refusal(): HttpErrorResponse {
+        function refusal(attr: string | null = 'task_node_list.0.instructions'): HttpErrorResponse {
             return new HttpErrorResponse({
                 status: 400,
                 error: {
                     type: 'validation_error',
-                    errors: [
-                        { code: 'invalid', detail: REFUSED, attr: 'task_node_list.0.instructions', context: null },
-                    ],
+                    errors: [{ code: 'invalid', detail: REFUSED, attr, context: null }],
                 },
             });
         }
@@ -1356,7 +1354,7 @@ describe('FlowVisualProgrammingComponent', () => {
 
         it('holds the errors of a refused one-node save too, until that node saves', () => {
             const sidePanel = TestBed.inject(SidePanelService);
-            flowsApi['bulkSaveGraph'].mockReturnValueOnce(throwError(refusal));
+            flowsApi['bulkSaveGraph'].mockReturnValueOnce(throwError(() => refusal()));
 
             sidePanel.requestSaveNode(canvasTask());
 
@@ -1420,6 +1418,35 @@ describe('FlowVisualProgrammingComponent', () => {
             expect(toast['error']).toHaveBeenCalledOnce();
             expect(toast['error'].mock.calls[0][0]).toEqual(expected);
             expect(component.hasUnsavedChanges()).toBe(true);
+        });
+
+        it.each([
+            ['no action when a full save is refused for a connection', 'full', 'edge_list.0.start_node_id', undefined],
+            [
+                'its details when a full save is refused for a node',
+                'full',
+                'task_node_list.0.instructions',
+                'View details',
+            ],
+            ['no action when a one-node save is refused for the flow as a whole', 'one-node', null, undefined],
+            [
+                'its details when a one-node save is refused for the node',
+                'one-node',
+                'task_node_list.0.instructions',
+                'View details',
+            ],
+        ])('offers %s', (_case, save, attr, action) => {
+            flowsApi['bulkSaveGraph'].mockReturnValue(throwError(() => refusal(attr)));
+
+            if (save === 'full') {
+                component.onGraphSave(flowService.getFlowState());
+            } else {
+                TestBed.inject(SidePanelService).requestSaveNode(canvasTask());
+            }
+
+            // Without an error on a node, the issues panel the action opens has nothing to list.
+            expect(toast['error']).toHaveBeenCalledOnce();
+            expect(toast['error'].mock.calls[0][3]?.action?.label).toBe(action);
         });
 
         it.each([
