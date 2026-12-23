@@ -35,6 +35,7 @@ const binding: ChatBinding = {
     bot_allowed_source_cidrs: [],
     delivery_failing_since: null,
     delivery_last_error: '',
+    telegram: null,
 };
 
 // The dialog's buttons collapse their labels on overflow, which jsdom cannot measure.

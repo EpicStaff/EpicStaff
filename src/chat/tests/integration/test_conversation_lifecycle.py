@@ -38,6 +38,9 @@ from tests.infrastructure.test_django_client import CHAT_FLOW
 
 ORIGIN = "https://example.com"
 CALLBACK_URL = "http://chat:8200/chat/internal/v1/session-callbacks"
+# The notices a failed run leaves: everyone reads the same one, and no technical cause shows.
+HANDED_OFF_NOTICE = "Something went wrong. A person will reply to you soon."
+TRY_AGAIN_NOTICE = "Something went wrong. Please try again later."
 
 
 @pytest.fixture
@@ -532,20 +535,26 @@ async def test_reply_after_the_release_unconfirmed_start_raced_a_slow_start_is_n
     assert outcome == ApplyOutcome.IGNORED
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.tokens_used, stored.turns) == (4, 0)
-    assert [m.content for m in await _messages(uow_factory, conversation.id)] == ["hi", "The flow could not be started."]
+    assert [m.content for m in await _messages(uow_factory, conversation.id)] == ["hi", TRY_AGAIN_NOTICE]
 
 
+@pytest.mark.parametrize(("status", "result"), [
+    ("end", {"reply": "bot after claim"}),
+    # A failed run would otherwise leave a notice and hand off: neither may follow a take over.
+    ("error", None),
+], ids=["a reply", "a failed run"])
 @pytest.mark.parametrize("released_back_to_bot", [False, True])
-async def test_reply_of_a_run_stopped_by_a_claim_is_never_posted(orchestrator, uow_factory, released_back_to_bot):
+async def test_reply_of_a_run_stopped_by_a_claim_is_never_posted(orchestrator, uow_factory, released_back_to_bot, status, result):
     _, conversation, _, run_id = await _running(orchestrator, uow_factory)
     operators = OperatorOrchestrator(uow_factory, flows=orchestrator._flows, fanout=orchestrator._fanout)
     await operators.claim(conversation.id, 1, operator_id=1, force=False, display_name=None)
     if released_back_to_bot:
         await operators.release(conversation.id, 1, operator_id=1)
-    outcome = (await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "bot after claim"}, {"total_tokens": 6})).outcome
+    outcome = (await orchestrator.apply_run_result(run_id, 100, status, result, {"total_tokens": 6})).outcome
     assert outcome == ApplyOutcome.IGNORED
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.tokens_used, stored.turns) == (6, 0)
+    assert (stored.mode, stored.assigned_operator_id) == ((Mode.BOT, None) if released_back_to_bot else (Mode.HUMAN, 1))
     assert [m.content for m in await _messages(uow_factory, conversation.id)] == ["hi"]
 
 
@@ -564,7 +573,7 @@ async def test_second_submit_during_a_run_is_409_and_stores_nothing(orchestrator
         await orchestrator.submit(conversation.id, token, "c", ORIGIN, "1.1.1.1")
 
 
-async def test_submit_validates_length_and_rate(orchestrator, uow_factory):
+async def test_submit_validates_length_and_rate(orchestrator, uow_factory, frozen_rate_window):
     binding = await _binding(uow_factory, max_message_length=5, messages_per_minute=1)
     conversation, token, _ = await orchestrator.create(binding.public_key, None, ORIGIN, "1.1.1.1")
     for content in ("", "   ", "toolong"):
@@ -632,10 +641,12 @@ async def test_django_404_marks_binding_broken(orchestrator, uow_factory, django
     with pytest.raises(BindingBrokenError):
         await orchestrator.submit(conversation.id, token, "hi", ORIGIN, "1.1.1.1")
     async with uow_factory() as uow:
-        assert (await uow.bindings.get(binding.id)).broken_reason
+        assert (await uow.bindings.get(binding.id)).broken_reason == "Django answered 404 for the flow."
     stored = await _conversation(uow_factory, conversation.id)
-    assert stored.run_state == RunState.IDLE and stored.active_run_id is None
-    assert [m.role for m in await _messages(uow_factory, conversation.id)] == [Role.USER, Role.SYSTEM]
+    # A refused start never hands off, even with hand-off enabled: the visitor is told to retry.
+    assert (stored.run_state, stored.active_run_id, stored.mode) == (RunState.IDLE, None, Mode.BOT)
+    messages = await _messages(uow_factory, conversation.id)
+    assert [(m.role, m.content) for m in messages] == [(Role.USER, "hi"), (Role.SYSTEM, TRY_AGAIN_NOTICE)]
     assert "run.finished" in await _events(uow_factory, conversation.id)
     run_id = json.loads(next(r for r in django.requests if r.url.path == "/api/run-session/").content)["callback_url"].rsplit("/", 1)[1]
     receipt = await orchestrator.receipt(UUID(run_id))
@@ -670,9 +681,10 @@ async def test_django_failure_releases_slot(orchestrator, uow_factory, django):
     django.run_session_response = (500, {"error": "boom"})
     with pytest.raises(FlowUnavailableError):
         await orchestrator.submit(conversation.id, token, "hi", ORIGIN, "1.1.1.1")
-    assert (await _conversation(uow_factory, conversation.id)).run_state == RunState.IDLE
+    stored = await _conversation(uow_factory, conversation.id)
+    assert (stored.run_state, stored.mode) == (RunState.IDLE, Mode.BOT)
     messages = await _messages(uow_factory, conversation.id)
-    assert [(m.role, m.content) for m in messages] == [(Role.USER, "hi"), (Role.SYSTEM, "The flow could not be started.")]
+    assert [(m.role, m.content) for m in messages] == [(Role.USER, "hi"), (Role.SYSTEM, TRY_AGAIN_NOTICE)]
     assert {"type": "run.finished", "status": "error"} in await _run_events(uow_factory, conversation.id)
     run_id = json.loads(next(r for r in django.requests if r.url.path == "/api/run-session/").content)["callback_url"].rsplit("/", 1)[1]
     receipt = await orchestrator.receipt(UUID(run_id))
@@ -721,7 +733,9 @@ async def test_apply_request_human_without_reply_still_hands_off(orchestrator, u
     await orchestrator.apply_run_result(run_id, 100, "end", {"request_human": True}, {})
     stored = await _conversation(uow_factory, conversation.id)
     messages = await _messages(uow_factory, conversation.id)
-    assert stored.mode == Mode.AWAITING_HUMAN and messages[-1].role == Role.SYSTEM
+    # The notice follows the outcome: the conversation went to a person, so it promises one.
+    assert stored.mode == Mode.AWAITING_HUMAN
+    assert (messages[-1].role, messages[-1].content) == (Role.SYSTEM, HANDED_OFF_NOTICE)
     assert "mode.changed" in await _events(uow_factory, conversation.id)
 
 
@@ -731,17 +745,31 @@ async def test_apply_end_without_reply_leaves_system_message(orchestrator, uow_f
         await orchestrator.apply_run_result(run_id, session_id, "end", result, {})
         stored = await _conversation(uow_factory, conversation.id)
         messages = await _messages(uow_factory, conversation.id)
-        assert stored.run_state == RunState.IDLE and messages[-1].role == Role.SYSTEM
+        # No hand-off follows an empty end, even with hand-off enabled: the visitor is told to retry.
+        assert (stored.run_state, stored.mode) == (RunState.IDLE, Mode.BOT)
+        assert (messages[-1].role, messages[-1].content) == (Role.SYSTEM, TRY_AGAIN_NOTICE)
         assert (await _events(uow_factory, conversation.id))[-1] == "run.finished"
 
 
-async def test_apply_error_status_hands_off_when_enabled(orchestrator, uow_factory):
+@pytest.mark.parametrize("status", ["error", "stop"])
+async def test_apply_failed_status_hands_off_when_enabled_and_promises_a_person(orchestrator, uow_factory, status):
     _, conversation, _, run_id = await _running(orchestrator, uow_factory)
-    await orchestrator.apply_run_result(run_id, 100, "error", None, {"total_tokens": 5})
+    await orchestrator.apply_run_result(run_id, 100, status, None, {"total_tokens": 5})
     stored = await _conversation(uow_factory, conversation.id)
     messages = await _messages(uow_factory, conversation.id)
-    assert stored.mode == Mode.AWAITING_HUMAN and stored.tokens_used == 5 and messages[-1].role == Role.SYSTEM and "error" in messages[-1].content
+    assert (stored.mode, stored.tokens_used) == (Mode.AWAITING_HUMAN, 5)
+    assert (messages[-1].role, messages[-1].content) == (Role.SYSTEM, HANDED_OFF_NOTICE)
     assert stored.handoff_at is not None and stored.visitor_waiting_since == stored.handoff_at
+
+
+@pytest.mark.parametrize("status", ["error", "stop"])
+async def test_apply_failed_status_without_handoff_stays_with_the_bot_and_asks_to_try_again(orchestrator, uow_factory, status):
+    _, conversation, _, run_id = await _running(orchestrator, uow_factory, handoff_enabled=False)
+    await orchestrator.apply_run_result(run_id, 100, status, None, {"total_tokens": 5})
+    stored = await _conversation(uow_factory, conversation.id)
+    messages = await _messages(uow_factory, conversation.id)
+    assert (stored.mode, stored.run_state, stored.handoff_at) == (Mode.BOT, RunState.IDLE, None)
+    assert (messages[-1].role, messages[-1].content) == (Role.SYSTEM, TRY_AGAIN_NOTICE)
 
 
 async def test_apply_ignores_an_unknown_run(orchestrator, uow_factory):
@@ -1103,7 +1131,12 @@ async def test_a_message_to_a_closed_conversation_stores_and_counts_nothing(orch
         await orchestrator.submit(conversation.id, token, "hi", "https://evil.example", "1.1.1.1")
 
 
-async def test_ending_during_a_run_stops_it_and_its_late_reply_only_counts_tokens(orchestrator, uow_factory, django):
+@pytest.mark.parametrize(("status", "result"), [
+    ("end", {"reply": "too late", "request_human": True}),
+    # A failed run would otherwise leave a notice and hand off: neither may follow a close.
+    ("error", None),
+], ids=["a reply asking for a human", "a failed run"])
+async def test_ending_during_a_run_stops_it_and_its_late_reply_only_counts_tokens(orchestrator, uow_factory, django, status, result):
     _, conversation, token, run_id = await _running(orchestrator, uow_factory)
     ended, _ = await orchestrator.end(conversation.id, token, ORIGIN)
     assert (ended.is_open, ended.close_reason, ended.run_state, ended.active_run_id) == (False, CloseReason.ENDED, RunState.IDLE, None)
@@ -1111,7 +1144,7 @@ async def test_ending_during_a_run_stops_it_and_its_late_reply_only_counts_token
     async with uow_factory() as uow:
         events = await uow.events.replay(Stream.CONVERSATION, conversation_id=conversation.id, after_seq=None)
     assert [(e.type, e.payload) for e in events][-2:] == [("run.finished", {"status": "stop"}), ("conversation.closed", {"close_reason": "ended", "closed_at": ended.closed_at.isoformat()})]
-    outcome = (await orchestrator.apply_run_result(run_id, 100, "end", {"reply": "too late", "request_human": True}, {"total_tokens": 9})).outcome
+    outcome = (await orchestrator.apply_run_result(run_id, 100, status, result, {"total_tokens": 9})).outcome
     assert outcome == ApplyOutcome.IGNORED
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.tokens_used, stored.turns, stored.mode, stored.is_open) == (9, 0, Mode.BOT, False)
@@ -1190,9 +1223,32 @@ async def test_a_late_reply_handing_off_between_the_phases_forwards_the_message_
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.mode, stored.run_state, stored.active_run_id, stored.active_since) == (Mode.AWAITING_HUMAN, RunState.IDLE, None, None)
     assert [(m.role, m.content) for m in await _messages(uow_factory, conversation.id)] == [
-        (Role.USER, "hi"), (Role.SYSTEM, "The flow could not be started."), (Role.ASSISTANT, "late"), (Role.USER, "again"),
+        (Role.USER, "hi"), (Role.SYSTEM, TRY_AGAIN_NOTICE), (Role.ASSISTANT, "late"), (Role.USER, "again"),
     ]
     assert len([r for r in django.requests if r.url.path == "/api/run-session/"]) == 1 and django.stopped == []
+
+
+@pytest.mark.parametrize(("result", "handoff_enabled", "expected_mode", "expected_messages"), [
+    # The release already asked the visitor to try again: a late empty end says nothing more.
+    (None, True, Mode.BOT, [(Role.USER, "hi"), (Role.SYSTEM, TRY_AGAIN_NOTICE)]),
+    ({"actions": []}, True, Mode.BOT, [(Role.USER, "hi"), (Role.SYSTEM, TRY_AGAIN_NOTICE)]),
+    # A late empty end asking for a person still hands off, and promises one.
+    ({"request_human": True}, True, Mode.AWAITING_HUMAN, [(Role.USER, "hi"), (Role.SYSTEM, TRY_AGAIN_NOTICE), (Role.SYSTEM, HANDED_OFF_NOTICE)]),
+    # With handoff off the request cannot be honoured: the bot keeps it, and nothing repeats the notice.
+    ({"request_human": True}, False, Mode.BOT, [(Role.USER, "hi"), (Role.SYSTEM, TRY_AGAIN_NOTICE)]),
+], ids=["no result", "no reply", "asks for a human", "asks for a human without handoff"])
+async def test_a_late_end_without_a_reply_after_a_released_start_adds_no_second_try_again(orchestrator, uow_factory, django, result, handoff_enabled, expected_mode, expected_messages):
+    binding = await _binding(uow_factory, handoff_enabled=handoff_enabled)
+    conversation, token, _ = await orchestrator.create(binding.public_key, None, ORIGIN, "1.1.1.1")
+    django.lose_run_session_response = True  # Django starts session 100; the chat never hears so
+    await orchestrator.submit(conversation.id, token, "hi", ORIGIN, "1.1.1.1")
+    django.lose_run_session_response = False
+    run_id = await _active_run(uow_factory, conversation.id)
+    assert await orchestrator.release_unconfirmed_start(conversation.id, run_id)  # what the reconciler does
+    await orchestrator.apply_run_result(run_id, 100, "end", result, {"total_tokens": 3})
+    stored = await _conversation(uow_factory, conversation.id)
+    assert (stored.mode, stored.run_state, stored.tokens_used) == (expected_mode, RunState.IDLE, 3)
+    assert [(m.role, m.content) for m in await _messages(uow_factory, conversation.id)] == expected_messages
 
 
 async def test_a_slot_the_reconciler_released_between_the_phases_is_503_and_starts_no_run(orchestrator, uow_factory, django, monkeypatch):
@@ -1204,7 +1260,7 @@ async def test_a_slot_the_reconciler_released_between_the_phases_is_503_and_star
         await orchestrator.submit(conversation.id, token, "hi", ORIGIN, "1.1.1.1")
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.mode, stored.run_state, stored.active_run_id) == (Mode.BOT, RunState.IDLE, None)
-    assert [(m.role, m.content) for m in await _messages(uow_factory, conversation.id)] == [(Role.SYSTEM, "The flow could not be started.")]
+    assert [(m.role, m.content) for m in await _messages(uow_factory, conversation.id)] == [(Role.SYSTEM, TRY_AGAIN_NOTICE)]
     assert not [r for r in django.requests if r.url.path == "/api/run-session/"]
 
 

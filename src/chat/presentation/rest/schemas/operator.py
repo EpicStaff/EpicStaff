@@ -248,6 +248,14 @@ class BindingPatch(BaseSchema):
     )
 
 
+class TelegramConnectionOutput(BaseSchema):
+    """A desk's Telegram bot. Its token and the webhook's secret are never shown."""
+
+    bot_username: str = Field(description="The bot's @username, without the @.")
+    webhook_url: str = Field(description="Where Telegram posts the bot's updates.")
+    connected_at: datetime
+
+
 class BindingOutput(BaseSchema):
     id: UUID
     org_id: int
@@ -295,17 +303,48 @@ class BindingOutput(BaseSchema):
         f"{MAX_AGE_SECONDS // 3600} hours of retries; "
         "empty when none did."
     )
+    telegram: TelegramConnectionOutput | None = Field(
+        description="The desk's Telegram bot; null when none is connected. A desk has a bot "
+        "key or a Telegram bot, never both."
+    )
 
     @classmethod
-    def from_binding(cls, binding: Binding, messages_endpoint: str) -> Self:
-        fields = {
-            name: getattr(binding, name) for name in cls.model_fields if name != "messages_endpoint"
+    def from_binding(
+        cls, binding: Binding, messages_endpoint: str, telegram_webhook_url: str
+    ) -> Self:
+        computed = {
+            "messages_endpoint": messages_endpoint,
+            "telegram": (
+                TelegramConnectionOutput(
+                    bot_username=binding.telegram_bot_username,
+                    webhook_url=telegram_webhook_url,
+                    connected_at=binding.telegram_connected_at,
+                )
+                if binding.telegram_connected
+                else None
+            ),
         }
-        return cls.model_validate({**fields, "messages_endpoint": messages_endpoint})
+        fields = {name: getattr(binding, name) for name in cls.model_fields if name not in computed}
+        return cls.model_validate({**fields, **computed})
 
 
 class BindingWithSecretOutput(BindingOutput):
     identity_secret: str | None
+
+
+class TelegramConnectInput(BaseSchema):
+    # The format is checked after the desk is found (TelegramConnector.connect), so an unknown
+    # desk answers 404 whatever the token; the length cap only bounds what is read.
+    bot_token: NulFreeStr = Field(
+        max_length=256,
+        description="The bot's token from @BotFather. Stored encrypted and never shown again.",
+    )
+    replace_webhook: bool = Field(
+        default=False,
+        description="Take the bot's webhook over when it posts its updates to another address. "
+        "Without it that case is refused (409 `telegram_webhook_conflict`, the address in "
+        "`context.current_url`) and nothing changes.",
+    )
 
 
 class BotKeyOutput(BaseSchema):

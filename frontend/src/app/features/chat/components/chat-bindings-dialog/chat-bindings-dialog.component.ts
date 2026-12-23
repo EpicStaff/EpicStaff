@@ -29,12 +29,14 @@ import {
     AllowedSendersFieldComponent,
     AllowedSendersHints,
     ButtonComponent,
+    ConfirmationDialogData,
     ConfirmationDialogService,
     CopyFieldComponent,
     CustomInputComponent,
     DialogShellComponent,
     HintMessageComponent,
     InputNumberComponent,
+    RadioButtonComponent,
     SelectComponent,
     SelectItem,
     StringListComponent,
@@ -84,6 +86,7 @@ import { bindingPatch } from '../../utils/binding-patch.util';
 import { hasContractGaps } from '../../utils/contract-fix.util';
 import { normalizePublicName, publicNameError, validationReason } from '../../utils/public-name.util';
 import { ChatContractFixComponent } from '../chat-contract-fix/chat-contract-fix.component';
+import { ChatTelegramConnectionComponent } from '../chat-telegram-connection/chat-telegram-connection.component';
 
 const IDENTITY_ITEMS: SelectItem<ChatIdentityMode>[] = [
     { name: 'Anonymous visitors', value: 'anonymous' },
@@ -190,8 +193,39 @@ const NO_CONTRACT_CHECK: CheckedContract = { errors: [], gaps: null };
 
 let nextDialogId = 0;
 
-type BindingTab = 'general' | 'limits' | 'handoff' | 'inactivity' | 'bot_api';
+/**
+ * How the desk talks to a messenger, picked on the Integration tab: its built-in Telegram bot, or the bridge (the bot
+ * API: your bot calls the messages endpoint with the bot key and gets pushes at the delivery URL). A desk uses one.
+ */
+type IntegrationMode = 'telegram' | 'bridge';
+const INTEGRATION_MODE_OPTIONS: { value: IntegrationMode; label: string }[] = [
+    { value: 'telegram', label: 'Telegram' },
+    { value: 'bridge', label: 'Bridge' },
+];
+const TURN_OFF_BOT_API_CONFIRMATION: ConfirmationDialogData = {
+    title: 'Turn off bot API?',
+    message: "Your bot's calls will be refused.",
+    confirmText: 'Turn off',
+    cancelText: 'Cancel',
+    type: 'danger',
+};
+const SWITCH_TO_TELEGRAM_CONFIRMATION: ConfirmationDialogData = {
+    title: 'Switch to Telegram?',
+    message: "Remove the bot key? The bridge stops receiving messages, and your bot's calls are refused.",
+    confirmText: 'Remove key',
+    cancelText: 'Cancel',
+    type: 'danger',
+};
+
+/** The mode a desk's settings open in: the one in use, else the bridge once anything of it is set, else Telegram. */
+function initialIntegrationMode(binding: ChatBinding | null): IntegrationMode {
+    if (!binding || binding.telegram) return 'telegram';
+    return binding.bot_api_enabled || binding.delivery_url ? 'bridge' : 'telegram';
+}
+
+type BindingTab = 'general' | 'limits' | 'handoff' | 'inactivity' | 'integration';
 type BindingControl = keyof ChatBindingsDialogComponent['form']['controls'];
+const BRIDGE_CONTROLS: BindingControl[] = ['delivery_url', 'bot_source_mode', 'bot_allowed_source_cidrs'];
 const BINDING_TABS: { id: BindingTab; label: string; controls: BindingControl[] }[] = [
     {
         id: 'general',
@@ -218,7 +252,8 @@ const BINDING_TABS: { id: BindingTab; label: string; controls: BindingControl[] 
         label: 'Inactivity',
         controls: ['response_time_minutes', 'on_response_timeout', 'handback_message', 'close_after_hours'],
     },
-    { id: 'bot_api', label: 'Bot API', controls: ['delivery_url', 'bot_source_mode', 'bot_allowed_source_cidrs'] },
+    // The bridge's settings; Telegram is saved by its own buttons, not by Save, so it has no form control.
+    { id: 'integration', label: 'Integration', controls: BRIDGE_CONTROLS },
 ];
 
 /** No binding = create mode; a binding = its settings. */
@@ -239,11 +274,13 @@ export interface ChatBindingsDialogData {
         AllowedSendersFieldComponent,
         ButtonComponent,
         ChatContractFixComponent,
+        ChatTelegramConnectionComponent,
         CopyFieldComponent,
         CustomInputComponent,
         DialogShellComponent,
         HintMessageComponent,
         InputNumberComponent,
+        RadioButtonComponent,
         SelectComponent,
         StringListComponent,
         TabButtonComponent,
@@ -257,10 +294,15 @@ export interface ChatBindingsDialogData {
     styleUrls: ['./chat-bindings-dialog.component.scss'],
 })
 export class ChatBindingsDialogComponent {
-    // The bot key's part of the Bot API tab, and where the focus goes after a key action there.
+    // The bot key's part of the bridge, and where the focus goes after a key action there.
     private readonly botKeySection = viewChild<ElementRef<HTMLElement>>('botKeySection');
     private readonly botKeyCopyField = viewChild<CopyFieldComponent>('botKeyCopyField');
     private readonly createBotKeyButton = viewChild<ButtonComponent>('createBotKeyButton');
+    // The Integration tab, and the first control of each of its modes: the focus goes there after a confirmed switch.
+    private readonly integrationTab = viewChild<ElementRef<HTMLElement>>('integrationTab');
+    private readonly messagesEndpointField = viewChild<CopyFieldComponent>('messagesEndpointField');
+    private readonly telegramConnection = viewChild(ChatTelegramConnectionComponent);
+    private readonly integrationModeSwitch = viewChild<RadioButtonComponent>('integrationModeSwitch');
 
     // The binding as last saved: rotating the key replaces it, so a later save diffs against the server's copy.
     readonly binding = signal<ChatBinding | null>(
@@ -276,10 +318,12 @@ export class ChatBindingsDialogComponent {
     readonly contractGaps = signal<CheckedContract['gaps']>(null);
     /** The identity secret the last save issued; shown once instead of the form, gone when the dialog closes. */
     readonly revealedSecret = signal<string | null>(null);
-    /** The bot key the last create or rotate issued; shown once on the Bot API tab, gone when the dialog closes. */
+    /** The bot key the last create or rotate issued; shown once in the bridge, gone when the dialog closes. */
     readonly revealedBotKey = signal<string | null>(null);
     /** While a bot key is being created, rotated or removed: its buttons wait. */
     readonly isChangingBotKey = signal(false);
+    /** The Integration tab's mode shown; it changes once the other mode, if in use, is turned off. */
+    readonly integrationMode = signal<IntegrationMode>(initialIntegrationMode(this.binding()));
     /**
      * Set by a save that leaves a key to show once (the identity secret it issued, a bot key created here): the form
      * gives way to the keys and Done, so the dialog never closes over a key the user may not have stored yet.
@@ -366,6 +410,14 @@ export class ChatBindingsDialogComponent {
     protected readonly senderRules = BOT_SENDER_RULES;
     protected readonly senderHints = BOT_SENDER_HINTS;
     protected readonly senderLimitText = `Up to ${ALLOWED_SOURCE_ENTRIES_MAX} entries`;
+    protected readonly integrationModeOptions = INTEGRATION_MODE_OPTIONS;
+    /**
+     * The mode switch's pick, apart from the form (Save never sends it): it leads `integrationMode`, and goes back to it
+     * when a switch is cancelled or fails.
+     */
+    protected readonly integrationModeControl = new FormControl<IntegrationMode>(this.integrationMode(), {
+        nonNullable: true,
+    });
     // Public because the spec drives it; the template binds it too.
     readonly form = new FormGroup({
         name: new FormControl('', { nonNullable: true, validators: [Validators.required, notWhitespaceValidator()] }),
@@ -413,7 +465,7 @@ export class ChatBindingsDialogComponent {
         close_after_hours: new FormControl<number | null>(null, {
             validators: [Validators.required, Validators.min(1), this.withinDurationCap('close_after_seconds')],
         }),
-        // The Bot API tab, on a desk's settings only; the server checks the URL (https, a public host).
+        // The bridge, on a desk's settings only; the server checks the URL (https, a public host).
         delivery_url: new FormControl('', { nonNullable: true }),
         bot_source_mode: new FormControl<ChatBotSourceMode>('any', { nonNullable: true }),
         // One network per row, as typed; in use (enabled) only while the mode is `list`, which needs one at least.
@@ -517,6 +569,8 @@ export class ChatBindingsDialogComponent {
      * control sends them as they are, so a value that is no whole number of units is never rounded into the PATCH.
      */
     private readonly filledSeconds: Partial<Record<DurationField, number>> = {};
+    /** While a switch asks to turn the other mode off, and while it does: another pick is ignored meanwhile. */
+    private isSwitchingMode = false;
     /**
      * The server's create defaults and caps (budgets, inactivity rules); null until loaded (or on failure), leaving
      * those fields to fill in.
@@ -531,6 +585,12 @@ export class ChatBindingsDialogComponent {
         ),
         { initialValue: null }
     );
+    // Read-only without chats:update (only the mode in use shows), and still while a request of either mode is under
+    // way: a bot key created meanwhile would land in a hidden mode (shown once), a Telegram change leave both in use.
+    private readonly syncModeSwitch = effect(() => {
+        const telegramBusy = this.telegramConnection()?.isBusy() ?? false;
+        setEnabled(this.integrationModeControl, this.canUpdate() && !this.isChangingBotKey() && !telegramBusy);
+    });
     // A form opened before the limits arrived is checked against the caps once they do; on create, every field they
     // have a default for that the user has not filled in yet takes it.
     private readonly applyLimits = effect(() => {
@@ -577,6 +637,9 @@ export class ChatBindingsDialogComponent {
                 this.contractErrors.set(errors);
                 this.contractGaps.set(gaps);
             });
+        this.integrationModeControl.valueChanges
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe((mode) => this.switchIntegrationMode(mode));
         const binding = this.binding();
         if (binding) this.fillFrom(binding);
         else this.fillDefaults();
@@ -653,10 +716,10 @@ export class ChatBindingsDialogComponent {
             });
     }
 
-    /** Creates the desk's first bot key, shown once on the tab. */
+    /** Creates the desk's first bot key, shown once on the tab. Never while Telegram is connected: one of them. */
     createBotKey(): void {
         const binding = this.binding();
-        if (!binding || this.isChangingBotKey()) return;
+        if (!binding || binding.telegram || this.isChangingBotKey()) return;
         this.isChangingBotKey.set(true);
         this.chatApi
             .createBotKey(binding.id)
@@ -691,32 +754,15 @@ export class ChatBindingsDialogComponent {
 
     /** Removes the bot key after a confirm: the bot's calls are refused until a new key is created. */
     turnOffBotApi(): void {
-        const binding = this.binding();
-        if (!binding) return;
-        this.confirmationDialogService
-            .confirm({
-                title: 'Turn off bot API?',
-                message: "Your bot's calls will be refused.",
-                confirmText: 'Turn off',
-                cancelText: 'Cancel',
-                type: 'danger',
-            })
-            .pipe(
-                filter((confirmed) => confirmed === true && !this.isChangingBotKey()),
-                tap(() => this.isChangingBotKey.set(true)),
-                switchMap(() => this.chatApi.deleteBotKey(binding.id)),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe({
-                next: () => {
-                    this.isChangingBotKey.set(false);
-                    this.revealedBotKey.set(null);
-                    this.setBotApiEnabled(false);
-                    this.toastService.success('Bot API turned off');
-                    this.moveFocusAfterBotKeyChange(() => this.createBotKeyButton()?.focus());
-                },
-                error: (error: HttpErrorResponse) => this.showBotKeyFailure(error),
-            });
+        this.confirmAndRemoveBotKey(TURN_OFF_BOT_API_CONFIRMATION).subscribe((removed) => {
+            if (removed) this.moveFocusAfterBotKeyChange(() => this.createBotKeyButton()?.focus());
+        });
+    }
+
+    /** Telegram connected or disconnected the desk: shown here, and handed to the opener on close, like a save. */
+    onTelegramChange(updated: ChatBinding): void {
+        this.binding.set(updated);
+        this.remember(updated);
     }
 
     close(): void {
@@ -772,6 +818,111 @@ export class ChatBindingsDialogComponent {
     }
 
     /**
+     * The switch picked `picked`. With the other mode in use (Telegram connected, or a bot key set), it asks to turn
+     * that off first, and shows `picked` only once it is off; a cancel or a failure keeps the mode, and the focus stays
+     * on (or goes back to) the picked option. The binding updates as each turn-off does, so the other tabs' unsaved
+     * edits stay.
+     */
+    private switchIntegrationMode(picked: IntegrationMode): void {
+        const binding = this.binding();
+        if (!binding || this.isSwitchingMode || picked === this.integrationMode()) return;
+        const turnOff$ = this.turnOffOtherMode(binding, picked);
+        if (!turnOff$) {
+            this.integrationMode.set(picked);
+            return;
+        }
+        // The switch is disabled only while the turn-off's request is under way (`syncModeSwitch`), not during the
+        // confirm, so the confirm can hand the focus back to the option the user picked.
+        this.isSwitchingMode = true;
+        turnOff$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((turnedOff) => {
+            this.isSwitchingMode = false;
+            if (!turnedOff) {
+                this.integrationModeControl.setValue(this.integrationMode(), { emitEvent: false });
+                this.refocusPickedMode(picked);
+                return;
+            }
+            this.integrationMode.set(picked);
+            this.moveFocusAfterModeSwitch(picked);
+        });
+    }
+
+    /** Turns off the mode in use before `picked` shows, after a confirm; null when none is in use. */
+    private turnOffOtherMode(binding: ChatBinding, picked: IntegrationMode): Observable<boolean> | null {
+        if (picked === 'bridge' && binding.telegram) {
+            const connection = this.telegramConnection();
+            if (!connection) return of(false);
+            return connection.confirmAndDisconnect({
+                title: 'Switch to Bridge?',
+                message:
+                    `Disconnect Telegram bot <strong>@${escapeHtml(binding.telegram.bot_username)}</strong> to use ` +
+                    'the bridge? It stops answering on this desk.',
+                confirmText: 'Disconnect',
+                cancelText: 'Cancel',
+                type: 'danger',
+            });
+        }
+        if (picked === 'telegram' && binding.bot_api_enabled) {
+            return this.confirmAndRemoveBotKey(SWITCH_TO_TELEGRAM_CONFIRMATION);
+        }
+        return null;
+    }
+
+    /**
+     * A failed turn-off disabled the switch while it ran, so the focus fell to the page (or to the failed mode's own
+     * control): it goes back to the option the user picked. Left alone when the user moved it out of the tab.
+     */
+    private refocusPickedMode(picked: IntegrationMode): void {
+        afterNextRender(
+            () => {
+                if (!isFocusWithinOrLost(this.document, this.integrationTab()?.nativeElement)) return;
+                this.integrationModeSwitch()?.focusOption(picked);
+            },
+            { injector: this.injector }
+        );
+    }
+
+    /** Once the picked mode shows, the focus goes to its first control: the token field, or the messages endpoint. */
+    private moveFocusAfterModeSwitch(mode: IntegrationMode): void {
+        afterNextRender(
+            () => {
+                if (!isFocusWithinOrLost(this.document, this.integrationTab()?.nativeElement)) return;
+                if (mode === 'telegram') this.telegramConnection()?.focusTokenField();
+                else this.messagesEndpointField()?.focusCopyButton();
+            },
+            { injector: this.injector }
+        );
+    }
+
+    /**
+     * Removes the bot key once the user confirms `confirmation`. Emits true once removed, false when cancelled or
+     * refused (a toast says why).
+     */
+    private confirmAndRemoveBotKey(confirmation: ConfirmationDialogData): Observable<boolean> {
+        const binding = this.binding();
+        if (!binding) return of(false);
+        return this.confirmationDialogService.confirm(confirmation).pipe(
+            switchMap((confirmed) => {
+                if (confirmed !== true || this.isChangingBotKey()) return of(false);
+                this.isChangingBotKey.set(true);
+                return this.chatApi.deleteBotKey(binding.id).pipe(
+                    tap(() => {
+                        this.isChangingBotKey.set(false);
+                        this.revealedBotKey.set(null);
+                        this.setBotApiEnabled(false);
+                        this.toastService.success('Bot API turned off');
+                    }),
+                    map(() => true),
+                    catchError((error: HttpErrorResponse) => {
+                        this.showBotKeyFailure(error);
+                        return of(false);
+                    })
+                );
+            }),
+            takeUntilDestroyed(this.destroyRef)
+        );
+    }
+
+    /**
      * Once the tab is redrawn after a key action, moves the focus to the control that follows it: the button pressed is
      * gone or was disabled meanwhile, so the focus would fall to the page. Left alone when the user moved it elsewhere.
      */
@@ -790,7 +941,7 @@ export class ChatBindingsDialogComponent {
     }
 
     /**
-     * Without chats:update the Bot API tab is read-only. The sender list is in use, and checked, only while the mode is
+     * Without chats:update the bridge is read-only. The sender list is in use, and checked, only while the mode is
      * Only these addresses; with Any address the server stores none.
      */
     private syncBotApiControls(): void {
@@ -868,8 +1019,19 @@ export class ChatBindingsDialogComponent {
     // field elsewhere is a default that never arrived (the limits failed to load) or was refused: said above the form.
     private showFirstInvalidTab(): void {
         const tab = this.tabs().find(({ controls }) => controls.some((name) => this.form.controls[name].invalid));
-        if (tab) this.activeTab.set(tab.id);
-        else if (this.form.invalid && this.isCreating()) this.errorMessage.set(DEFAULTS_MISSING_MESSAGE);
+        if (tab) {
+            this.activeTab.set(tab.id);
+            // The Integration tab's fields are the bridge's: shown, or the field blocking Save stays out of sight.
+            if (tab.id === 'integration') this.showBridgeFields();
+        } else if (this.form.invalid && this.isCreating()) {
+            this.errorMessage.set(DEFAULTS_MISSING_MESSAGE);
+        }
+    }
+
+    // Shows the bridge without turning Telegram off: the user still has to fix the field before anything is saved.
+    private showBridgeFields(): void {
+        this.integrationMode.set('bridge');
+        this.integrationModeControl.setValue('bridge', { emitEvent: false });
     }
 
     private fillDefaults(): void {
@@ -976,7 +1138,7 @@ export class ChatBindingsDialogComponent {
             // Never filled (a create while the limits failed to load): left out, as an empty one would post nothing.
             ...(raw.handback_message === null ? {} : { handback_message: raw.handback_message }),
             ...(closeAfter === null ? {} : { close_after_seconds: closeAfter }),
-            // Creating shows no Bot API tab: the server's defaults stand. `any` sends no senders, whatever was typed.
+            // Creating shows no Integration tab: the server's defaults stand. `any` sends no senders, whatever was typed.
             ...(this.isCreating()
                 ? {}
                 : {

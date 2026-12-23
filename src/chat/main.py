@@ -12,6 +12,7 @@ from presentation.rest.controllers.internal import InternalController
 from presentation.rest.controllers.operator import InboxStreamController, OperatorController
 from presentation.rest.controllers.public import PublicController
 from presentation.rest.controllers.server import ServerController
+from presentation.rest.controllers.telegram import TelegramController
 from presentation.rest.error_handlers import get_error_handlers
 from settings import Settings, load_settings
 
@@ -23,9 +24,10 @@ def create_app(
     redis_client=None,
     delivery_transport: httpx.AsyncBaseTransport | None = None,
     host_resolver: AbstractHostResolver | None = None,
+    telegram_transport: httpx.AsyncBaseTransport | None = None,
     run_delivery_loop: bool = True,
 ) -> Litestar:
-    """Build the app; tests pass fakes for Django, Redis, the desks' bots and DNS.
+    """Build the app; tests pass fakes for Django, Redis, the desks' bots, DNS and Telegram.
 
     Args:
         run_delivery_loop: Push to the desks' bots on a loop of its own. Tests turn it off and
@@ -42,6 +44,7 @@ def create_app(
             OperatorController,
             PublicController,
             ServerController,
+            TelegramController,
         ],
         on_startup=get_lifespans("on_startup"),
         on_shutdown=get_lifespans("on_shutdown"),
@@ -61,6 +64,7 @@ def create_app(
                 "redis": redis_client,
                 "delivery_transport": delivery_transport,
                 "host_resolver": host_resolver,
+                "telegram_transport": telegram_transport,
                 "run_delivery_loop": run_delivery_loop,
             }
         ),

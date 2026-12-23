@@ -5,6 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { SKIP_AUTH_HEADER_OVERRIDE } from '../../../core/interceptors/skip-auth-header-override.context';
 import { SKIP_FORBIDDEN_RELOAD } from '../../../core/interceptors/skip-forbidden-reload.context';
 import { ConfigService } from '../../../services/config';
+import { ChatBinding } from '../models/chat.model';
 import { ChatApiService, ConversationListParams } from './chat-api.service';
 
 describe('ChatApiService', () => {
@@ -103,5 +104,27 @@ describe('ChatApiService', () => {
         service.deleteBotKey('b-1').subscribe(() => (removed = true));
         httpMock.expectOne({ method: 'DELETE', url }).flush(null, { status: 204, statusText: 'No Content' });
         expect(removed).toBe(true);
+    });
+
+    it('connects a desk to Telegram with the token and the replace flag, answering the desk, and disconnects it', () => {
+        const url = '/chat/operator/v1/bindings/b-1/telegram';
+        const telegram = {
+            bot_username: 'desk_bot',
+            webhook_url: 'https://chat.example.com/chat/telegram/v1/bindings/b-1/updates',
+            connected_at: '2026-12-22T10:00:00+00:00',
+        };
+        let connected: ChatBinding | undefined;
+        service
+            .connectTelegram('b-1', { bot_token: '111:token', replace_webhook: true })
+            .subscribe((answer) => (connected = answer));
+        const request = httpMock.expectOne({ method: 'POST', url });
+        expect(request.request.body).toEqual({ bot_token: '111:token', replace_webhook: true });
+        request.flush({ id: 'b-1', telegram });
+        expect(connected?.telegram).toEqual(telegram);
+
+        let disconnected = false;
+        service.disconnectTelegram('b-1').subscribe(() => (disconnected = true));
+        httpMock.expectOne({ method: 'DELETE', url }).flush(null, { status: 204, statusText: 'No Content' });
+        expect(disconnected).toBe(true);
     });
 });

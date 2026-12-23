@@ -120,6 +120,22 @@ def django():
 
 
 @pytest.fixture
+def frozen_rate_window(monkeypatch):
+    """Stop the clock the message rate limits read, so a test's hits all land in one window.
+
+    The limits count in fixed windows keyed on the clock; a test whose hits straddle a window
+    boundary would otherwise see its counter restart and the limit not trip.
+    """
+    import time
+    from types import SimpleNamespace
+
+    from application.orchestrators import conversation
+
+    now = time.time()
+    monkeypatch.setattr(conversation, "time", SimpleNamespace(time=lambda: now))
+
+
+@pytest.fixture
 async def redis_client():
     client = fakeredis.aioredis.FakeRedis()
     yield client

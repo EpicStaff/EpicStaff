@@ -74,15 +74,103 @@ class Binding:
     # dropped unsent) or `HTTP <status>`.
     delivery_failing_since: datetime | None
     delivery_last_error: str
+    # The built-in Telegram connector, exclusive with the bot API (a desk has a bot key or a
+    # Telegram bot, never both). The bot's token, encrypted (AbstractCipher); the SHA-256 hex of
+    # the secret Telegram presents on every update, never the secret; the bot's id and username,
+    # from Telegram's getMe. Token, hash, id and `telegram_connected_at` are all set or all None.
+    telegram_token_encrypted: str | None
+    telegram_secret_hash: str | None
+    telegram_bot_id: int | None
+    telegram_bot_username: str
+    telegram_connected_at: datetime | None
 
     @property
     def bot_api_enabled(self) -> bool:
         return self.bot_key_encrypted is not None
 
     @property
+    def telegram_connected(self) -> bool:
+        return self.telegram_token_encrypted is not None
+
+    @property
     def pushes_enabled(self) -> bool:
-        """Whether the desk's bot conversations get pushes: it takes a key to sign them and a URL."""
-        return self.bot_api_enabled and bool(self.delivery_url)
+        """Whether the desk's bot conversations get pushes: to its Telegram bot, or signed with
+        its bot key to its delivery URL."""
+        return self.telegram_connected or (self.bot_api_enabled and bool(self.delivery_url))
+
+    def pushes_type(self, delivery_type: DeliveryType) -> bool:
+        """Whether the desk is pushed events of `delivery_type`.
+
+        A Telegram chat shows messages only: a hand-off or a close has nothing to show its user.
+        A desk's own bot gets every type.
+        """
+        if self.telegram_connected:
+            return delivery_type == DeliveryType.MESSAGE_CREATED
+        return self.pushes_enabled
+
+    def still_pushes(self, delivery_type: DeliveryType, sent_through: "Binding") -> bool:
+        """Whether the desk still pushes `delivery_type` the way `sent_through`, an earlier read
+        of it, did: through the same transport, for Telegram through the same connection, and
+        for the bot API to the same delivery URL with the same bot key.
+
+        A push answered after its desk was disconnected, its bot key removed or created anew,
+        its delivery URL changed or its Telegram bot connected anew says nothing about the desk
+        as it is now. A bot key is compared by its encryption, which every new key changes.
+        """
+        if not self.pushes_type(delivery_type):
+            return False
+        if self.telegram_connected or sent_through.telegram_connected:
+            return self.telegram_connected_at == sent_through.telegram_connected_at
+        return (
+            self.delivery_url == sent_through.delivery_url
+            and self.bot_key_encrypted == sent_through.bot_key_encrypted
+        )
+
+    def connect_telegram(
+        self,
+        *,
+        token_encrypted: str,
+        secret_hash: str,
+        bot_id: int,
+        bot_username: str,
+        now: datetime,
+    ) -> None:
+        """Take the Telegram bot as the desk's connection, replacing any it had.
+
+        The caller checked the bot with Telegram and registered the desk's webhook under the
+        secret whose hash this stores. The push status of the connection replaced goes with it
+        (`clear_delivery_status`); the caller lifts the desk's hold.
+        """
+        self.telegram_token_encrypted = token_encrypted
+        self.telegram_secret_hash = secret_hash
+        self.telegram_bot_id = bot_id
+        self.telegram_bot_username = bot_username
+        self.telegram_connected_at = now
+        self.clear_delivery_status()
+
+    def disconnect_telegram(self) -> None:
+        """Erase the Telegram bot: its token, the webhook secret's hash and who it was.
+
+        The push status goes with it (`clear_delivery_status`). The caller drops the desk's
+        pending pushes.
+        """
+        self.telegram_token_encrypted = None
+        self.telegram_secret_hash = None
+        self.telegram_bot_id = None
+        self.telegram_bot_username = ""
+        self.telegram_connected_at = None
+        self.clear_delivery_status()
+
+    def clear_delivery_status(self) -> None:
+        """Forget the latest push failure, once the setup it was about is gone.
+
+        For a desk that stops pushing where it did (its bot key, delivery URL or Telegram bot
+        removed, or another Telegram bot connected): the owner would read an old failure as the
+        new setup's. The caller also lifts the desk's hold (`deliveries.delete_for_binding` or
+        `deliveries.clear_desk_backoff`).
+        """
+        self.delivery_failing_since = None
+        self.delivery_last_error = ""
 
     def response_due_at(self, conversation: "Conversation") -> datetime | None:
         """When the visitor's wait for a person runs past the response time.
@@ -437,6 +525,9 @@ class Delivery:
     created_at: datetime
     # Assigned by the database on insert: the push order.
     seq: int | None = field(default=None)
+    # The parts of a multi-part push already delivered (a long Telegram message goes as several);
+    # a retry starts at the next one.
+    parts_sent: int = 0
 
 
 @dataclass

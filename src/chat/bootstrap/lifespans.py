@@ -10,6 +10,7 @@ from application.orchestrators.delivery import PUSH_TIMEOUT_SECONDS, Deliverer
 from application.orchestrators.identity import OperatorIdentity
 from application.orchestrators.lifecycle import LifecycleTimers
 from application.orchestrators.reconcile import Reconciler
+from application.orchestrators.telegram_inbound import TelegramGate
 from common.logging import error_summary
 from common.utils import utcnow
 from infrastructure.crypto.cipher import FernetCipher
@@ -21,6 +22,7 @@ from infrastructure.network.host_resolver import AsyncioHostResolver
 from infrastructure.redis.counters import RedisRateLimiter
 from infrastructure.redis.fanout import RedisFanout
 from infrastructure.redis.tickets import RedisTickets
+from infrastructure.telegram.client import HttpTelegramApi
 from litestar import Litestar
 from loguru import logger
 
@@ -64,9 +66,14 @@ async def init_clients(app: Litestar) -> None:
     app.state.cipher = FernetCipher(settings.CHAT_ENCRYPTION_KEY)
     if app.state.get("host_resolver") is None:
         app.state.host_resolver = AsyncioHostResolver()
+    # One call's limit is a push's: a push of one part fits its lease.
+    app.state.telegram = HttpTelegramApi(
+        timeout_seconds=PUSH_TIMEOUT_SECONDS, transport=app.state.get("telegram_transport")
+    )
     app.state.bot_gate = BotGate(
         lambda: SQLAlchemyUnitOfWork(app.state.session_factory), cipher=app.state.cipher
     )
+    app.state.telegram_gate = TelegramGate(lambda: SQLAlchemyUnitOfWork(app.state.session_factory))
 
 
 async def _reconcile_forever(app: Litestar) -> None:
@@ -125,6 +132,7 @@ async def start_delivery(app: Litestar) -> None:
         lambda: SQLAlchemyUnitOfWork(app.state.session_factory),
         sender=app.state.delivery_sender,
         cipher=app.state.cipher,
+        telegram=app.state.telegram,
     )
     app.state.delivery_task = None
     if app.state.run_delivery_loop:
@@ -153,4 +161,5 @@ async def dispose_database(app: Litestar) -> None:
 @on_shutdown
 async def close_clients(app: Litestar) -> None:
     await app.state.django.aclose()
+    await app.state.telegram.aclose()
     await app.state.redis.aclose()

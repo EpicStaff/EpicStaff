@@ -31,6 +31,22 @@ async def bot_key_guard(connection: ASGIConnection, route_handler: BaseRouteHand
     )
 
 
+TELEGRAM_SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token"
+
+
+async def telegram_guard(connection: ASGIConnection, route_handler: BaseRouteHandler) -> None:
+    """Admit Telegram to a desk's webhook (`TelegramGate.admit`): its secret, then its address.
+
+    A guard runs before the body is read, so a caller without the secret gets the same 401
+    whatever it sent.
+    """
+    await connection.app.state.telegram_gate.admit(
+        connection.path_params["binding_id"],
+        connection.headers.get(TELEGRAM_SECRET_HEADER),
+        client_ip(connection),
+    )
+
+
 INTERNAL_API_KEY_HEADER = "X-Internal-Api-Key"
 
 

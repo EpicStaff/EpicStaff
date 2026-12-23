@@ -42,7 +42,7 @@ from sqlalchemy.exc import IntegrityError
 
 from application.orchestrators import budgets
 from application.orchestrators.events import Emitter, store_message
-from application.orchestrators.handoff import hand_off
+from application.orchestrators.handoff import can_hand_off, hand_off
 from application.orchestrators.lifecycle import close_conversation, free_run_slot, stop_session
 from application.ports import (
     AbstractFanout,
@@ -69,6 +69,13 @@ __all__ = [
 ]
 
 IDENTITY_MAX_LIFETIME_SECONDS = 3600
+
+# The system notice a failed run leaves (the flow is gone, could not start, ended without a reply
+# or stopped). Visitors, operators, bridges and Telegram all read this one stored row, so it names
+# no technical cause: that is in the logs, `run.finished` and the binding's broken reason. It
+# promises a person only when the run's outcome hands the conversation to one.
+HANDED_OFF_NOTICE = "Something went wrong. A person will reply to you soon."
+TRY_AGAIN_NOTICE = "Something went wrong. Please try again later."
 
 
 @dataclass(frozen=True)
@@ -550,7 +557,7 @@ class ConversationOrchestrator:
 
         The slot is freed here, as a take over frees it, and Django is asked to stop the run
         after commit. Waiting for the run's own `stop` result instead would make
-        `apply_run_result` post "The flow stopped with status stop." and hand off to a person,
+        `apply_run_result` post a failure notice and hand off to a person,
         which is right for a run that fails, not for the visitor's own stop: so nothing is
         posted and nobody is asked for. The run's late callback finds the slot gone and only
         counts its tokens. A run still starting is stopped by its `submit` once Django answers.
@@ -926,11 +933,7 @@ class ConversationOrchestrator:
             )
         except FlowNotFoundError as error:
             await self._fail_start(
-                conversation_id,
-                run_id,
-                binding,
-                "The flow behind this chat is gone.",
-                broken="Django answered 404 for the flow.",
+                conversation_id, run_id, binding, broken="Django answered 404 for the flow."
             )
             raise BindingBrokenError() from error
         except FlowStartError as error:
@@ -940,9 +943,7 @@ class ConversationOrchestrator:
                 error_summary(error),
                 error.status_code,
             )
-            await self._fail_start(
-                conversation_id, run_id, binding, "The flow could not be started.", broken=None
-            )
+            await self._fail_start(conversation_id, run_id, binding, broken=None)
             raise FlowUnavailableError() from error
         except UpstreamUnavailableError as error:
             # Django may have started the run before the answer was lost. The conversation stays
@@ -1075,12 +1076,12 @@ class ConversationOrchestrator:
         conversation_id: UUID,
         run_id: UUID,
         binding: Binding,
-        notice: str,
         *,
         broken: str | None,
     ) -> None:
-        """Settle a run Django refused: post `notice` and free the slot, or, on a conversation
-        closed meanwhile, which a close already settled, only retire the receipt.
+        """Settle a run Django refused: post the try-again notice and free the slot, or, on a
+        conversation closed meanwhile, which a close already settled, only retire the receipt.
+        Nothing hands off here, so the notice promises no person.
 
         Raises:
             ConversationClosedError: Closed while the run was starting; the binding's broken
@@ -1096,7 +1097,7 @@ class ConversationOrchestrator:
                 await uow.commit()
                 raise ConversationClosedError(conversation.close_reason.value)
             emitter = Emitter(uow, self._fanout)
-            await store_message(uow, emitter, conversation, Role.SYSTEM, notice)
+            await store_message(uow, emitter, conversation, Role.SYSTEM, TRY_AGAIN_NOTICE)
             self._release(conversation)
             await emitter.conversation(conversation, "run.finished", {"status": "error"})
             await emitter.conversation_updated(conversation)
@@ -1127,9 +1128,7 @@ class ConversationOrchestrator:
             if conversation.run_state != RunState.STARTING or conversation.active_run_id != run_id:
                 return False
             emitter = Emitter(uow, self._fanout)
-            await store_message(
-                uow, emitter, conversation, Role.SYSTEM, "The flow could not be started."
-            )
+            await store_message(uow, emitter, conversation, Role.SYSTEM, TRY_AGAIN_NOTICE)
             self._release(conversation)
             conversation.late_reply_run_id = run_id
             await emitter.conversation(conversation, "run.finished", {"status": "error"})
@@ -1156,6 +1155,10 @@ class ConversationOrchestrator:
         `late_reply_run_id` (released as an unconfirmed start, and the conversation has not
         moved on since): the reply then arrives late. Any other result is dropped, and so is
         every result on a closed conversation (closing frees the slot).
+
+        A result without a reply posts a system notice: the hand-off notice when it hands the
+        conversation off, otherwise the try-again notice, except on a late reply, whose
+        release already posted that one.
 
         An applied result can leave a bot conversation with messages queued during the run
         (a hand-off clears the queue). Their run is not started here: it would keep Django's
@@ -1229,48 +1232,49 @@ class ConversationOrchestrator:
                 await uow.commit()
                 await emitter.flush()
                 return ApplyResult(ApplyOutcome.IGNORED)
-            handoff_reason = None
-            if status == "end":
-                parsed = parse_end_node_result(end_node_result)
-                if parsed.reply is None:
-                    await store_message(
-                        uow,
-                        emitter,
-                        conversation,
-                        Role.SYSTEM,
-                        "The flow finished without a reply.",
-                        session_id=session_id,
-                    )
-                else:
-                    await store_message(
-                        uow,
-                        emitter,
-                        conversation,
-                        Role.ASSISTANT,
-                        parsed.reply,
-                        actions=parsed.actions,
-                        session_id=session_id,
-                    )
-                if parsed.request_human:
-                    handoff_reason = "the flow asked for a human"
+            parsed = parse_end_node_result(end_node_result) if status == "end" else None
+            if parsed is None:
+                handoff_reason = f"run {status}"
+            else:
+                handoff_reason = "the flow asked for a human" if parsed.request_human else None
                 if binding.broken_reason:
                     await uow.bindings.set_broken_reason(binding.id, None)
-            else:
+            # Decided once, up front: the notice below follows it and is stored ahead of
+            # `run.finished` and `mode.changed`, as a reply is.
+            hands_off = handoff_reason is not None and can_hand_off(conversation, binding)
+            notice = None
+            if parsed is not None and parsed.reply is not None:
                 await store_message(
                     uow,
                     emitter,
                     conversation,
-                    Role.SYSTEM,
-                    f"The flow stopped with status {status}.",
+                    Role.ASSISTANT,
+                    parsed.reply,
+                    actions=parsed.actions,
                     session_id=session_id,
                 )
-                handoff_reason = f"run {status}"
+            elif hands_off:
+                notice = HANDED_OFF_NOTICE
+            elif not arrives_late:
+                # A late reply's run was released as an unconfirmed start, which already
+                # posted TRY_AGAIN_NOTICE; a second one would only repeat it.
+                notice = TRY_AGAIN_NOTICE
+            if notice is not None:
+                await store_message(
+                    uow, emitter, conversation, Role.SYSTEM, notice, session_id=session_id
+                )
             conversation.count_turn(today)
             if holds_slot:
                 self._release(conversation)
                 await emitter.conversation(conversation, "run.finished", {"status": status})
-            if handoff_reason:
-                await hand_off(emitter, conversation, binding, handoff_reason)
+            if hands_off:
+                handed_off = await hand_off(emitter, conversation, binding, handoff_reason)
+                # Releasing the slot and counting the turn leave what `can_hand_off` checks as it was.
+                if not handed_off:
+                    # Raising here would roll back a result the reconcile loop then retries forever.
+                    logger.error(
+                        f"Conversation {conversation.id}: hand-off refused after can_hand_off allowed it"
+                    )
             await emitter.conversation_updated(conversation)
             await uow.conversations.update(conversation)
             await uow.commit()

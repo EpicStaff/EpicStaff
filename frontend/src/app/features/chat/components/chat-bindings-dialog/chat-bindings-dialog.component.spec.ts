@@ -52,6 +52,7 @@ const binding = (overrides: Partial<ChatBinding>): ChatBinding => ({
     bot_allowed_source_cidrs: [],
     delivery_failing_since: null,
     delivery_last_error: '',
+    telegram: null,
     ...overrides,
 });
 
@@ -102,6 +103,8 @@ describe('ChatBindingsDialogComponent', () => {
         resumeBinding: vi.fn(),
         createBotKey: vi.fn(),
         deleteBotKey: vi.fn(),
+        connectTelegram: vi.fn(),
+        disconnectTelegram: vi.fn(),
     };
     const clipboard = { copy: vi.fn<(text: string) => boolean>(() => true) };
     const permissions: { can: (resource: ResourceCode, action?: ActionCode) => boolean } = {
@@ -674,6 +677,20 @@ describe('ChatBindingsDialogComponent', () => {
         expect(chatApi.createBinding).not.toHaveBeenCalled();
     });
 
+    it("says an empty name of a new desk under the field, not as the desk's defaults missing", async () => {
+        const component = open(null);
+        await fixture.whenStable();
+        component.form.controls.graph_id.setValue(5);
+
+        clickSave();
+
+        const host: HTMLElement = fixture.nativeElement;
+        expect(chatApi.createBinding).not.toHaveBeenCalled();
+        const nameField = inputOf('name').closest('.bindings-dialog__field');
+        expect(nameField?.querySelector('app-validation-errors .validation-errors__item')).not.toBeNull();
+        expect(host.querySelector('.bindings-dialog__error-message')).toBeNull();
+    });
+
     it('posts the server default budgets when the limits arrive after a create dialog opened', () => {
         const limits$ = new Subject<ChatBindingLimits>();
         chatApi.getBindingLimits.mockReturnValue(limits$);
@@ -690,24 +707,60 @@ describe('ChatBindingsDialogComponent', () => {
         );
     });
 
-    describe('the Bot API tab', () => {
-        const KEY = 'cbk_once-only-secret';
+    it("offers one Integration tab on a desk's settings, and no tab but General on create", () => {
+        // A new desk shows its General fields alone, without a tab bar or a way to connect it anywhere.
+        open(null);
+        expect(text('.bindings-dialog__tabs .tab-btn__label')).toEqual([]);
+        expect((fixture.nativeElement as HTMLElement).querySelector('[aria-label="Connect through"]')).toBeNull();
 
-        /** The open tab: its text (a copy field's value is text in it, masked or not) and the values its inputs hold. */
-        function shownInTab(): string {
-            const tab = (fixture.nativeElement as HTMLElement).querySelector('.bindings-dialog__tab:not([hidden])');
+        open(binding({}));
+        const tabs = text('.bindings-dialog__tabs .tab-btn__label');
+        expect(tabs).toContain('Integration');
+        expect(tabs).not.toContain('Bot API');
+        expect(tabs).not.toContain('Telegram');
+    });
+
+    describe('the Integration tab', () => {
+        const KEY = 'cbk_once-only-secret';
+        const CONNECTION = {
+            bot_username: 'desk_bot',
+            webhook_url: 'https://chat.example.com/chat/telegram/v1/bindings/b-1/updates',
+            connected_at: '2026-12-22T10:00:00+00:00',
+        };
+
+        /** The chat service's error answer: one item with its code. */
+        const refusal = (status: number, code: string) =>
+            throwError(
+                () =>
+                    new HttpErrorResponse({
+                        status,
+                        error: {
+                            type: status < 500 ? 'client_error' : 'server_error',
+                            errors: [{ code, detail: code, attr: null, context: null }],
+                        },
+                    })
+            );
+
+        /** What the user sees of the open tab: on the Integration tab, the mode pane shown, not the hidden one. */
+        function openArea(): HTMLElement {
+            const tab = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
+                '.bindings-dialog__tab:not([hidden])'
+            );
             if (!tab) throw new Error('No open tab');
-            const values = Array.from(tab.querySelectorAll<HTMLInputElement>('input')).map((input) => input.value);
-            return [tab.textContent?.replace(/\s+/g, ' ') ?? '', ...values].join(' ');
+            return tab.querySelector<HTMLElement>('.bindings-dialog__mode:not([hidden])') ?? tab;
+        }
+
+        /** The open area: its text (a copy field's value is text in it, masked or not) and the values its inputs hold. */
+        function shownInTab(): string {
+            const area = openArea();
+            const values = Array.from(area.querySelectorAll<HTMLInputElement>('input')).map((input) => input.value);
+            return [area.textContent?.replace(/\s+/g, ' ') ?? '', ...values].join(' ');
         }
 
         function tabButton(label: string): HTMLButtonElement | undefined {
-            const host: HTMLElement = fixture.nativeElement;
-            return Array.from(
-                host.querySelectorAll<HTMLButtonElement>(
-                    '.bindings-dialog__tab:not([hidden]) button, .bindings-dialog__tab:not([hidden]) .segmented__option'
-                )
-            ).find((candidate) => candidate.textContent?.trim() === label);
+            return Array.from(openArea().querySelectorAll<HTMLButtonElement>('button')).find(
+                (candidate) => candidate.textContent?.trim() === label
+            );
         }
 
         function clickInTab(label: string): void {
@@ -718,17 +771,243 @@ describe('ChatBindingsDialogComponent', () => {
         }
 
         function senderRows(): HTMLInputElement[] {
-            const host: HTMLElement = fixture.nativeElement;
+            return Array.from(openArea().querySelectorAll<HTMLInputElement>('app-string-list input'));
+        }
+
+        /** The "Connect through" switch's options. */
+        function modeOptions(): HTMLButtonElement[] {
             return Array.from(
-                host.querySelectorAll<HTMLInputElement>('.bindings-dialog__tab:not([hidden]) app-string-list input')
+                (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>(
+                    '[role="group"][aria-label="Connect through"] button[aria-pressed]'
+                )
             );
         }
 
-        function openBotApi(edited: ChatBinding): ChatBindingsDialogComponent {
+        /** The option the switch shows as picked. */
+        function pickedMode(): string | undefined {
+            return modeOptions()
+                .find((option) => option.getAttribute('aria-pressed') === 'true')
+                ?.textContent?.trim();
+        }
+
+        function pickMode(label: 'Telegram' | 'Bridge'): void {
+            const option = modeOptions().find((candidate) => candidate.textContent?.trim() === label);
+            if (!option) throw new Error(`No ${label} option`);
+            option.click();
+            fixture.detectChanges();
+        }
+
+        /** Which mode's pane the Integration tab shows: Telegram's connection, or the bridge's endpoint and key. */
+        function shownMode(): 'Telegram' | 'Bridge' | 'none' {
+            const area = openArea();
+            if (area.querySelector('app-chat-telegram-connection')) return 'Telegram';
+            return area.textContent?.includes('Messages endpoint') ? 'Bridge' : 'none';
+        }
+
+        function openIntegration(edited: ChatBinding): ChatBindingsDialogComponent {
             const component = open(edited);
-            showTab('Bot API');
+            showTab('Integration');
             return component;
         }
+
+        /** The Integration tab in Bridge mode; a desk with nothing of either mode in use switches without a confirm. */
+        function openBotApi(edited: ChatBinding): ChatBindingsDialogComponent {
+            const component = openIntegration(edited);
+            pickMode('Bridge');
+            return component;
+        }
+
+        function confirmMock() {
+            return vi.mocked(TestBed.inject(ConfirmationDialogService).confirm);
+        }
+
+        function closedWith(): ChatBinding | undefined {
+            clickButton('Cancel');
+            return vi.mocked(TestBed.inject(DialogRef).close).mock.lastCall?.[0] as ChatBinding | undefined;
+        }
+
+        it.each([
+            { desk: 'connected to Telegram', overrides: { telegram: CONNECTION }, mode: 'Telegram' },
+            { desk: 'with a bot key', overrides: { bot_api_enabled: true }, mode: 'Bridge' },
+            {
+                desk: 'with a delivery URL only',
+                overrides: { delivery_url: 'https://bot.example.com/hook' },
+                mode: 'Bridge',
+            },
+            { desk: 'with neither in use', overrides: {}, mode: 'Telegram' },
+        ] as const)('opens a desk $desk in $mode mode', ({ overrides, mode }) => {
+            openIntegration(binding(overrides));
+            expect(pickedMode()).toBe(mode);
+            expect(shownMode()).toBe(mode);
+        });
+
+        it('switches between the modes without a confirm while neither is in use', () => {
+            openIntegration(binding({}));
+
+            pickMode('Bridge');
+            expect(shownMode()).toBe('Bridge');
+            pickMode('Telegram');
+            expect(shownMode()).toBe('Telegram');
+
+            open(binding({ delivery_url: 'https://bot.example.com/hook' }));
+            showTab('Integration');
+            pickMode('Telegram');
+            expect(shownMode()).toBe('Telegram');
+
+            expect(confirmMock()).not.toHaveBeenCalled();
+            expect(chatApi.disconnectTelegram).not.toHaveBeenCalled();
+            expect(chatApi.deleteBotKey).not.toHaveBeenCalled();
+        });
+
+        describe('picking Bridge while Telegram is connected', () => {
+            it('disconnects the named bot after a confirm, shows the bridge and hands the desk to the opener', () => {
+                confirmMock().mockReturnValue(of(true));
+                chatApi.disconnectTelegram.mockReturnValue(of(undefined));
+                openIntegration(binding({ telegram: CONNECTION }));
+
+                pickMode('Bridge');
+
+                expect(confirmMock()).toHaveBeenCalledTimes(1);
+                expect(confirmMock().mock.lastCall?.[0].message).toContain('@desk_bot');
+                expect(chatApi.disconnectTelegram).toHaveBeenCalledExactlyOnceWith('b-1');
+                expect(pickedMode()).toBe('Bridge');
+                expect(shownMode()).toBe('Bridge');
+                expect(closedWith()).toEqual(expect.objectContaining({ id: 'b-1', telegram: null }));
+            });
+
+            it('keeps Telegram, sending nothing, when the user cancels', () => {
+                confirmMock().mockReturnValue(of(false));
+                openIntegration(binding({ telegram: CONNECTION }));
+
+                pickMode('Bridge');
+
+                expect(chatApi.disconnectTelegram).not.toHaveBeenCalled();
+                expect(pickedMode()).toBe('Telegram');
+                expect(shownMode()).toBe('Telegram');
+                expect(closedWith()).toBeUndefined();
+            });
+
+            it.each([
+                {
+                    failure: 'another change in progress',
+                    reply: () => refusal(409, 'telegram_change_in_progress'),
+                    callout: true,
+                    toast: false,
+                },
+                {
+                    failure: 'any other error',
+                    reply: () => refusal(503, 'telegram_unavailable'),
+                    callout: false,
+                    toast: true,
+                },
+            ])('keeps Telegram when the disconnect fails with $failure', ({ reply, callout, toast }) => {
+                const toastService = TestBed.inject(ToastService);
+                confirmMock().mockReturnValue(of(true));
+                chatApi.disconnectTelegram.mockReturnValue(reply());
+                openIntegration(binding({ telegram: CONNECTION }));
+
+                pickMode('Bridge');
+
+                expect(pickedMode()).toBe('Telegram');
+                expect(shownMode()).toBe('Telegram');
+                expect(shownInTab()).toContain('@desk_bot');
+                const callouts = Array.from(openArea().querySelectorAll('app-hint-message')).map(
+                    (hint) => hint.textContent ?? ''
+                );
+                expect(callouts.some((hint) => /in progress/i.test(hint))).toBe(callout);
+                expect(vi.mocked(toastService.error).mock.calls.length > 0).toBe(toast);
+                expect(closedWith()).toBeUndefined();
+            });
+        });
+
+        describe('picking Telegram while the desk has a bot key', () => {
+            it('removes the key after a confirm and shows Telegram, ready to connect', () => {
+                confirmMock().mockReturnValue(of(true));
+                chatApi.deleteBotKey.mockReturnValue(of(undefined));
+                openIntegration(binding({ bot_api_enabled: true }));
+
+                pickMode('Telegram');
+
+                expect(confirmMock()).toHaveBeenCalledTimes(1);
+                expect(chatApi.deleteBotKey).toHaveBeenCalledExactlyOnceWith('b-1');
+                expect(pickedMode()).toBe('Telegram');
+                expect(shownMode()).toBe('Telegram');
+                // A desk with a bot key cannot connect Telegram: with the key gone, Connect takes a typed token.
+                const token = openArea().querySelector<HTMLInputElement>('app-custom-input input');
+                if (!token) throw new Error('No bot token field');
+                token.value = '111:AAH9f8Kq2c7XvYbN4pLmR1sT6uW0zEjDdQo';
+                token.dispatchEvent(new Event('input'));
+                fixture.detectChanges();
+                expect(tabButton('Connect')?.disabled).toBe(false);
+                expect(closedWith()).toEqual(expect.objectContaining({ id: 'b-1', bot_api_enabled: false }));
+            });
+
+            it.each([
+                { outcome: 'the user cancels', confirmed: false, reply: () => of(undefined), toast: false },
+                {
+                    outcome: 'the removal fails',
+                    confirmed: true,
+                    reply: () => throwError(() => new HttpErrorResponse({ status: 500 })),
+                    toast: true,
+                },
+            ])('keeps the bridge and its key when $outcome', ({ confirmed, reply, toast }) => {
+                const toastService = TestBed.inject(ToastService);
+                confirmMock().mockReturnValue(of(confirmed));
+                chatApi.deleteBotKey.mockReturnValue(reply());
+                openIntegration(binding({ bot_api_enabled: true }));
+
+                pickMode('Telegram');
+
+                expect(pickedMode()).toBe('Bridge');
+                expect(shownMode()).toBe('Bridge');
+                expect(tabButton('Turn off bot API')).toBeDefined();
+                expect(vi.mocked(toastService.error).mock.calls.length > 0).toBe(toast);
+                expect(closedWith()).toBeUndefined();
+            });
+        });
+
+        it.each([
+            {
+                switchTo: 'Bridge',
+                desk: () => binding({ telegram: CONNECTION }),
+                turnOff: () => chatApi.disconnectTelegram.mockReturnValue(of(undefined)),
+            },
+            {
+                switchTo: 'Telegram',
+                desk: () => binding({ bot_api_enabled: true }),
+                turnOff: () => chatApi.deleteBotKey.mockReturnValue(of(undefined)),
+            },
+        ] as const)(
+            'keeps unsaved edits of other tabs through a switch to $switchTo, and Save sends them',
+            ({ switchTo, desk, turnOff }) => {
+                confirmMock().mockReturnValue(of(true));
+                turnOff();
+                chatApi.updateBinding.mockReturnValue(of(binding({ max_turns: 100 })));
+                open(desk());
+                typeNumber('max_turns', 100);
+                showTab('Integration');
+
+                pickMode(switchTo);
+                expect(shownMode()).toBe(switchTo);
+                clickSave();
+
+                expect(chatApi.updateBinding).toHaveBeenCalledExactlyOnceWith('b-1', { max_turns: 100 });
+            }
+        );
+
+        it('shows the bridge when Save is blocked by one of its fields while Telegram mode is shown', () => {
+            openBotApi(binding({}));
+            clickInTab('Only these addresses');
+            pickMode('Telegram');
+            showTab('General');
+
+            clickSave();
+
+            expect(chatApi.updateBinding).not.toHaveBeenCalled();
+            expect(pickedMode()).toBe('Bridge');
+            expect(shownMode()).toBe('Bridge');
+            expect(shownInTab()).toMatch(/at least one address/i);
+        });
 
         /** The copy field of the new bot key, on the tab or on the view that replaces the form after a save. */
         function botKeyField(): HTMLElement {
@@ -805,6 +1084,17 @@ describe('ChatBindingsDialogComponent', () => {
             expect(tabButton('Create bot key')).toBeDefined();
         });
 
+        it('offers no bot key while the desk is connected to Telegram: a desk uses one of them', () => {
+            confirmMock().mockReturnValue(of(false));
+            openIntegration(binding({ telegram: CONNECTION }));
+            expect(tabButton('Create bot key')).toBeUndefined();
+
+            // The bridge, with its key buttons, shows only once Telegram is disconnected.
+            pickMode('Bridge');
+            expect(tabButton('Create bot key')).toBeUndefined();
+            expect(chatApi.createBotKey).not.toHaveBeenCalled();
+        });
+
         it('sends a typed delivery URL and a sender list with Save, the list only with an entry in it', () => {
             chatApi.updateBinding.mockReturnValue(of(binding({})));
             openBotApi(binding({}));
@@ -861,9 +1151,11 @@ describe('ChatBindingsDialogComponent', () => {
             expect(shownInTab()).toContain('HTTP 500');
         });
 
-        it('is read-only without chats:update: no key buttons, nothing to edit', () => {
+        it('is read-only without chats:update: no mode switch, no key buttons, nothing to edit', () => {
             permissions.can = (resource, action) => resource === ResourceCode.Chats && action !== ActionCode.Update;
-            openBotApi(binding({ bot_api_enabled: true }));
+            openIntegration(binding({ bot_api_enabled: true }));
+            expect(modeOptions()).toHaveLength(2);
+            for (const option of modeOptions()) expect(option.disabled).toBe(true);
             for (const label of ['Create bot key', 'Rotate bot key', 'Turn off bot API']) {
                 expect(tabButton(label)).toBeUndefined();
             }
@@ -871,7 +1163,13 @@ describe('ChatBindingsDialogComponent', () => {
             for (const label of ['Any address', 'Only these addresses']) {
                 expect(tabButton(label)?.disabled).toBe(true);
             }
-            openBotApi(binding({}));
+
+            // A disabled switch takes no click: the mode in use stays, and nothing is turned off.
+            pickMode('Telegram');
+            expect(shownMode()).toBe('Bridge');
+            expect(confirmMock()).not.toHaveBeenCalled();
+
+            openIntegration(binding({ delivery_url: 'https://bot.example.com/hook' }));
             expect(tabButton('Create bot key')).toBeUndefined();
         });
 
@@ -940,7 +1238,7 @@ describe('ChatBindingsDialogComponent', () => {
         });
 
         it.each(['bot_allowed_source_cidrs', 'bot_source_mode'])(
-            "shows the server's refusal on %s under Allowed senders, on the Bot API tab, until the senders are edited",
+            "shows the server's refusal on %s under Allowed senders, in the Bridge mode, until the senders are edited",
             (attr) => {
                 const detail = 'Not an IP address or network: 10.0.0.300.';
                 chatApi.updateBinding.mockReturnValueOnce(
@@ -983,6 +1281,196 @@ describe('ChatBindingsDialogComponent', () => {
                     bot_source_mode: 'list',
                     bot_allowed_source_cidrs: ['203.0.113.8'],
                 });
+            }
+        );
+
+        describe('the "Connect through" switch while a request of either mode runs', () => {
+            /** Whether each option of the switch is disabled, Telegram's first. */
+            const switchDisabled = (): boolean[] => modeOptions().map((option) => option.disabled);
+
+            function typeToken(token: string): void {
+                const field = openArea().querySelector<HTMLInputElement>('app-custom-input input');
+                if (!field) throw new Error('No bot token field');
+                field.value = token;
+                field.dispatchEvent(new Event('input'));
+                fixture.detectChanges();
+            }
+
+            const TOKEN = '111:AAH9f8Kq2c7XvYbN4pLmR1sT6uW0zEjDdQo';
+
+            it.each([
+                { action: 'Create bot key', desk: {}, request: 'createBotKey', answer: { bot_key: KEY } },
+                {
+                    action: 'Rotate bot key',
+                    desk: { bot_api_enabled: true },
+                    request: 'createBotKey',
+                    answer: { bot_key: KEY },
+                },
+                {
+                    action: 'Turn off bot API',
+                    desk: { bot_api_enabled: true },
+                    request: 'deleteBotKey',
+                    answer: undefined,
+                },
+            ] as const)(
+                'is disabled while $action runs, and enabled once it ends',
+                ({ action, desk, request, answer }) => {
+                    const reply$ = new Subject<unknown>();
+                    confirmMock().mockReturnValue(of(true));
+                    chatApi[request].mockReturnValue(reply$);
+                    openBotApi(binding(desk));
+                    expect(switchDisabled()).toEqual([false, false]);
+
+                    clickInTab(action);
+                    expect(switchDisabled()).toEqual([true, true]);
+
+                    reply$.next(answer);
+                    reply$.complete();
+                    fixture.detectChanges();
+                    expect(switchDisabled()).toEqual([false, false]);
+                }
+            );
+
+            it.each([
+                {
+                    action: 'Connect',
+                    desk: () => binding({}),
+                    start: (reply$: Subject<unknown>) => {
+                        chatApi.connectTelegram.mockReturnValue(reply$);
+                        typeToken(TOKEN);
+                        clickInTab('Connect');
+                    },
+                    answer: binding({ telegram: CONNECTION }),
+                },
+                {
+                    action: 'Replace',
+                    desk: () => binding({}),
+                    start: (reply$: Subject<unknown>) => {
+                        chatApi.connectTelegram.mockReturnValueOnce(
+                            throwError(
+                                () =>
+                                    new HttpErrorResponse({
+                                        status: 409,
+                                        error: {
+                                            type: 'client_error',
+                                            errors: [
+                                                {
+                                                    code: 'telegram_webhook_conflict',
+                                                    detail: 'telegram_webhook_conflict',
+                                                    attr: null,
+                                                    context: { current_url: 'https://other.example.com/hook' },
+                                                },
+                                            ],
+                                        },
+                                    })
+                            )
+                        );
+                        chatApi.connectTelegram.mockReturnValue(reply$);
+                        typeToken(TOKEN);
+                        clickInTab('Connect');
+                        expect(switchDisabled()).toEqual([false, false]);
+                        clickInTab('Replace');
+                    },
+                    answer: binding({ telegram: CONNECTION }),
+                },
+                {
+                    action: 'Disconnect',
+                    desk: () => binding({ telegram: CONNECTION }),
+                    start: (reply$: Subject<unknown>) => {
+                        confirmMock().mockReturnValue(of(true));
+                        chatApi.disconnectTelegram.mockReturnValue(reply$);
+                        clickInTab('Disconnect');
+                    },
+                    answer: undefined,
+                },
+            ])("is disabled while Telegram's $action runs, and enabled once it ends", ({ desk, start, answer }) => {
+                const reply$ = new Subject<unknown>();
+                openIntegration(desk());
+                expect(switchDisabled()).toEqual([false, false]);
+
+                start(reply$);
+                expect(switchDisabled()).toEqual([true, true]);
+
+                reply$.next(answer);
+                reply$.complete();
+                fixture.detectChanges();
+                expect(switchDisabled()).toEqual([false, false]);
+            });
+
+            it('stays enabled while the switch asks to confirm, and ignores another pick until answered', () => {
+                const answer$ = new Subject<boolean>();
+                confirmMock().mockReturnValue(answer$);
+                chatApi.disconnectTelegram.mockReturnValue(of(undefined));
+                openIntegration(binding({ telegram: CONNECTION }));
+
+                pickMode('Bridge');
+                expect(switchDisabled()).toEqual([false, false]);
+                pickMode('Bridge');
+                expect(confirmMock()).toHaveBeenCalledTimes(1);
+
+                answer$.next(true);
+                answer$.complete();
+                fixture.detectChanges();
+                expect(chatApi.disconnectTelegram).toHaveBeenCalledExactlyOnceWith('b-1');
+                expect(shownMode()).toBe('Bridge');
+            });
+        });
+
+        // The switch is disabled while the turn-off runs, so a browser drops the focus from it to the page.
+        it.each([
+            {
+                outcome: 'the user cancels the switch to Bridge',
+                desk: () => binding({ telegram: CONNECTION }),
+                picked: 'Bridge',
+                kept: 'Telegram',
+                arrange: () => confirmMock().mockReturnValue(of(false)),
+                fail: undefined,
+            },
+            {
+                outcome: 'the bot key removal fails',
+                desk: () => binding({ bot_api_enabled: true }),
+                picked: 'Telegram',
+                kept: 'Bridge',
+                arrange: (reply$: Subject<unknown>) => {
+                    confirmMock().mockReturnValue(of(true));
+                    chatApi.deleteBotKey.mockReturnValue(reply$);
+                },
+                fail: (reply$: Subject<unknown>) => reply$.error(new HttpErrorResponse({ status: 500 })),
+            },
+            {
+                outcome: 'the Telegram disconnect fails',
+                desk: () => binding({ telegram: CONNECTION }),
+                picked: 'Bridge',
+                kept: 'Telegram',
+                arrange: (reply$: Subject<unknown>) => {
+                    confirmMock().mockReturnValue(of(true));
+                    chatApi.disconnectTelegram.mockReturnValue(reply$);
+                },
+                fail: (reply$: Subject<unknown>) => reply$.error(new HttpErrorResponse({ status: 503 })),
+            },
+        ] as const)(
+            'keeps the mode and puts the focus on the picked option when $outcome',
+            async ({ desk, picked, kept, arrange, fail }) => {
+                const reply$ = new Subject<unknown>();
+                arrange(reply$);
+                openIntegration(desk());
+                const option = modeOptions().find((candidate) => candidate.textContent?.trim() === picked);
+                if (!option) throw new Error(`No ${picked} option`);
+
+                option.focus();
+                option.click();
+                // Before the redraw disables it: jsdom keeps the focus on a disabled button, a browser does not.
+                if (fail) option.blur();
+                fixture.detectChanges();
+                if (fail) {
+                    fail(reply$);
+                    fixture.detectChanges();
+                }
+                await fixture.whenStable();
+
+                expect(pickedMode()).toBe(kept);
+                expect(shownMode()).toBe(kept);
+                expect(document.activeElement).toBe(option);
             }
         );
     });

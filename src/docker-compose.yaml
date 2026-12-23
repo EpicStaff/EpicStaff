@@ -881,6 +881,10 @@ services:
     # it fails with a 502.
     sysctls:
       net.ipv4.tcp_tw_reuse: "1"
+    # TODO: pin the gateway published-port traffic arrives through (gw_priority on one network,
+    # which needs Compose 2.33+ and Engine 28+), so NGINX_TRUSTED_PROXIES needs one address.
+    # Which network Docker picks is not fixed: it can change on a recreate, and that changes the
+    # sender address that Telegram desks and webhook triggers check.
     networks:
       backend-network:
       frontend-network:

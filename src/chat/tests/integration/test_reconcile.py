@@ -109,7 +109,9 @@ async def test_run_past_timeout_is_stopped(uow_factory, parts, django):
     async with uow_factory() as uow:
         stored = await uow.conversations.get(conversation.id)
         messages = await uow.messages.page(conversation.id, None, 10)
-    assert stored.run_state == RunState.IDLE and messages[-1].role == Role.SYSTEM and "stop" in messages[-1].content
+    # The binding hands off, so the notice promises a person rather than naming the stop.
+    assert (stored.run_state, stored.mode) == (RunState.IDLE, Mode.AWAITING_HUMAN)
+    assert (messages[-1].role, messages[-1].content) == (Role.SYSTEM, "Something went wrong. A person will reply to you soon.")
 
 
 async def test_run_and_reconcile_calls_use_the_system_key(uow_factory, parts, django, settings):
@@ -224,7 +226,7 @@ async def test_slot_claimed_without_a_receipt_is_released(uow_factory, parts, se
         messages = await uow.messages.page(conversation.id, None, 10)
     if released:
         assert stored.run_state == RunState.IDLE and stored.active_since is None
-        assert [(m.role, m.content) for m in messages] == [(Role.SYSTEM, "The flow could not be started.")]
+        assert [(m.role, m.content) for m in messages] == [(Role.SYSTEM, "Something went wrong. Please try again later.")]
     else:
         assert stored.run_state == RunState.STARTING and messages == []
 
@@ -272,7 +274,9 @@ async def test_unconfirmed_start_is_released_after_the_setting_and_not_before(uo
         messages = await uow.messages.page(conversation.id, None, 10)
         receipt = await uow.receipts.get(run_id)
     assert (stored.run_state, stored.active_run_id) == (RunState.IDLE, None)
-    assert [(m.role, m.content) for m in messages] == [(Role.USER, "hi"), (Role.SYSTEM, "The flow could not be started.")]
+    # Released without a hand-off: the visitor is told to retry.
+    assert [(m.role, m.content) for m in messages] == [(Role.USER, "hi"), (Role.SYSTEM, "Something went wrong. Please try again later.")]
+    assert stored.mode == Mode.BOT
     assert await _run_events(uow_factory, conversation.id) == [{"type": "run.finished", "status": "error"}]
     assert receipt.received_at is None and receipt.secret  # a late callback can still be verified
     assert not [r for r in django.requests if r.url.path.startswith("/api/sessions/")]  # no session to ask about

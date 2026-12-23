@@ -79,6 +79,23 @@ export interface ChatBinding {
     // through.
     delivery_failing_since: string | null;
     delivery_last_error: string;
+    // The desk's built-in Telegram bot; null while none is connected. A desk uses the bot API or Telegram, never both.
+    telegram: ChatTelegramConnection | null;
+}
+
+// A desk's Telegram connection, as the server shows it: never the bot token or the webhook secret.
+export interface ChatTelegramConnection {
+    bot_username: string;
+    // Where Telegram sends the bot's updates: this desk's address on the chat service.
+    webhook_url: string;
+    connected_at: string;
+}
+
+// `POST /bindings/{id}/telegram`: `replace_webhook` takes the bot over from a webhook set elsewhere; without it the
+// server refuses with 409 `telegram_webhook_conflict` and names that address.
+export interface ChatTelegramConnectInput {
+    bot_token: string;
+    replace_webhook: boolean;
 }
 
 export interface ChatBindingWithSecret extends ChatBinding {

@@ -139,6 +139,7 @@ const binding: ChatBinding = {
     bot_allowed_source_cidrs: [],
     delivery_failing_since: null,
     delivery_last_error: '',
+    telegram: null,
 };
 
 type Can = (resource: ResourceCode, action: ActionCode) => boolean;

@@ -20,6 +20,7 @@ const original: ChatBinding = {
     bot_allowed_source_cidrs: [],
     delivery_failing_since: null,
     delivery_last_error: '',
+    telegram: null,
     ...CHAT_BINDING_DEFAULTS,
     response_time_seconds: 600,
     on_response_timeout: 'handback',

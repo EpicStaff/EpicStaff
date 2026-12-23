@@ -34,6 +34,6 @@ Read from the end node's result. The `output_map` must contain `reply`.
 
 | Output | Meaning |
 |---|---|
-| `reply` | The bot's answer, a non-empty string. Missing or blank: the visitor sees "The flow finished without a reply." |
+| `reply` | The bot's answer, a non-empty string. Missing or blank: the visitor sees "Something went wrong. A person will reply to you soon." when `request_human` hands the conversation to a person, otherwise "Something went wrong. Please try again later." |
 | `actions` | Optional list of actions the widget offers with the reply; a desk's bot gets them in its push and renders them its own way. |
 | `request_human` | Optional; `true` hands the conversation to a person, if the desk allows hand-offs. |

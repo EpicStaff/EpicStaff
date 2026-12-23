@@ -1,0 +1,111 @@
+<!-- Always present, so a refusal or a conflict is read out when it appears. -->
+<p
+    class="visually-hidden"
+    role="alert"
+>
+    {{ announcement() }}
+</p>
+@if (connection(); as connected) {
+    @if (binding().delivery_failing_since; as failingSince) {
+        <app-hint-message tone="warning">
+            @if (isTokenRejected()) {
+                Telegram rejected the bot token since {{ failingSince | userDate: 'medium' }}.
+                @if (canUpdate()) {
+                    Disconnect and connect the bot again with a new token.
+                }
+            } @else {
+                Delivery failing since {{ failingSince | userDate: 'medium' }}: {{ binding().delivery_last_error }}
+            }
+        </app-hint-message>
+    }
+    <p class="telegram-connection__status text-body">
+        Connected to
+        <a
+            class="telegram-connection__bot-link"
+            [href]="botLink()"
+            target="_blank"
+            rel="noopener noreferrer"
+            >&#64;{{ connected.bot_username }}</a
+        >
+    </p>
+    @if (canUpdate()) {
+        @if (disconnectError(); as message) {
+            <app-hint-message tone="warning">{{ message }}</app-hint-message>
+        }
+        <div class="telegram-connection__actions">
+            <app-button
+                #disconnectButton
+                type="outline-danger"
+                [disabled]="isBusy()"
+                (click)="disconnect()"
+                >Disconnect</app-button
+            >
+        </div>
+    }
+} @else if (!canUpdate()) {
+    <p class="telegram-connection__status text-body">Not connected to Telegram.</p>
+} @else {
+    @if (connectError(); as message) {
+        <app-hint-message tone="warning">{{ message }}</app-hint-message>
+    }
+    <div class="telegram-connection__field">
+        <!-- Not a password field: the browser would fill in the user's login or offer to save the token. -->
+        <app-custom-input
+            #tokenInput
+            label="Bot token"
+            type="secret"
+            autocomplete="off"
+            [formControl]="tokenControl"
+            [invalid]="tokenError() !== null"
+            [ariaDescribedby]="tokenDescribedBy()"
+        />
+        @if (tokenError(); as message) {
+            <p
+                class="telegram-connection__token-error"
+                [id]="tokenIds.error"
+            >
+                {{ message }}
+            </p>
+        }
+        <p
+            class="telegram-connection__hint text-body-small"
+            [id]="tokenIds.hint"
+        >
+            From &#64;BotFather. Stored encrypted and never shown again.
+        </p>
+    </div>
+    @if (conflictUrl(); as currentUrl) {
+        <app-hint-message tone="warning">
+            <p class="telegram-connection__conflict-line">This bot already sends its updates to another address:</p>
+            <p class="telegram-connection__conflict-url">{{ currentUrl }}</p>
+            <p class="telegram-connection__conflict-line">
+                Replacing it stops that address from receiving this bot's messages.
+            </p>
+        </app-hint-message>
+        <div class="telegram-connection__actions">
+            <app-button
+                #replaceButton
+                type="danger"
+                [disabled]="isBusy()"
+                (click)="replaceWebhook()"
+                >Replace</app-button
+            >
+            <app-button
+                type="outline-primary"
+                [disabled]="isBusy()"
+                (click)="cancelReplace()"
+                >Cancel</app-button
+            >
+        </div>
+    } @else {
+        <div class="telegram-connection__actions">
+            <app-button
+                #connectButton
+                type="outline-primary"
+                [disabled]="!canConnect()"
+                (click)="connect()"
+                >{{ isBusy() ? 'Connecting...' : 'Connect' }}</app-button
+            >
+        </div>
+    }
+}

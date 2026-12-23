@@ -94,8 +94,16 @@ HISTORY_ROLES = (Role.USER.value, Role.ASSISTANT.value, Role.OPERATOR.value)
 # so its `params`, `tables` and anything else stay only in the run it started.
 HISTORY_ACTION_KEYS = ("type", "action", "text")
 # The transaction-level advisory lock that runs the delivery claims one at a time ("chatdlvr").
-# The chat database is the chat service's own; nothing else takes advisory locks in it.
+# The chat database is the chat service's own; besides this one, only the Telegram locks below
+# are taken in it.
 CLAIM_LOCK_KEY = 0x63686174646C7672
+# The key spaces of the Telegram connector's transaction-level advisory locks, one per desk
+# ("tgds") and one per Telegram bot ("tgbt"), each with a hash of the id as its second key. They
+# use the two-key form, whose keys never meet the one-key CLAIM_LOCK_KEY. The locks are only
+# tried, never waited for, so two ids of one hash (a chance of 1 in 2^32) refuse each other with
+# a spurious 409 `telegram_change_in_progress` while both run.
+TELEGRAM_DESK_LOCK_SPACE = 0x74676473
+TELEGRAM_BOT_LOCK_SPACE = 0x74676274
 # How long a delivery claim may wait for that lock, and then claim, before Postgres cancels it.
 # The claim walks every desk with pending rows, held ones included: about 20 ms at 3,000 such
 # desks and 0.3 s at 30,000 (measured), so this leaves room for several times that. It keeps a
@@ -260,6 +268,7 @@ class BindingRepository(_Repository, AbstractBindingRepository):
         *,
         for_update: bool = False,
         for_share: bool = False,
+        for_key_share: bool = False,
     ) -> Binding | None:
         query = select(BindingRow).where(BindingRow.id == binding_id)
         if org_id is not None:
@@ -268,6 +277,8 @@ class BindingRepository(_Repository, AbstractBindingRepository):
             query = query.with_for_update()
         elif for_share:
             query = query.with_for_update(read=True)
+        elif for_key_share:
+            query = query.with_for_update(read=True, key_share=True)
         row = (await self._session.execute(query)).scalar_one_or_none()
         return to_domain(row, Binding) if row else None
 
@@ -300,6 +311,28 @@ class BindingRepository(_Repository, AbstractBindingRepository):
             query = query.with_for_update(read=True)
         row = (await self._session.execute(query)).scalar_one_or_none()
         return to_domain(row, Binding) if row else None
+
+    async def get_by_telegram_bot_id(
+        self, bot_id: int, *, for_update: bool = False
+    ) -> Binding | None:
+        query = select(BindingRow).where(BindingRow.telegram_bot_id == bot_id)
+        if for_update:
+            query = query.with_for_update()
+        row = (await self._session.execute(query)).scalar_one_or_none()
+        return to_domain(row, Binding) if row else None
+
+    async def try_lock_telegram_desk(self, binding_id: UUID) -> bool:
+        return await self._try_advisory_xact_lock(TELEGRAM_DESK_LOCK_SPACE, str(binding_id))
+
+    async def try_lock_telegram_bot(self, bot_id: int) -> bool:
+        return await self._try_advisory_xact_lock(TELEGRAM_BOT_LOCK_SPACE, str(bot_id))
+
+    async def _try_advisory_xact_lock(self, space: int, key: str) -> bool:
+        return (
+            await self._session.execute(
+                select(func.pg_try_advisory_xact_lock(space, func.hashtext(key)))
+            )
+        ).scalar_one()
 
     async def list(self, org_id: int) -> list[Binding]:
         rows = (
@@ -881,6 +914,15 @@ class MessageRepository(_Repository, AbstractMessageRepository):
         )
         return to_domain(row, Message) if row else None
 
+    async def latest(self, conversation_id: UUID) -> Message | None:
+        row = await self._session.scalar(
+            select(MessageRow)
+            .where(MessageRow.conversation_id == conversation_id)
+            .order_by(MessageRow.id.desc())
+            .limit(1)
+        )
+        return to_domain(row, Message) if row else None
+
 
 def _scope(stream: Stream, conversation_id: UUID | None, org_id: int | None) -> list:
     conditions = [ConversationEventRow.stream == stream.value]
@@ -1360,12 +1402,12 @@ class DeliveryRepository(_Repository, AbstractDeliveryRepository):
         if conversation_id is not None:
             await self._promote_first(conversation_id)
 
-    async def reschedule(self, seq: int, next_attempt_at: datetime) -> None:
+    async def reschedule(self, seq: int, next_attempt_at: datetime, *, parts_sent: int) -> None:
         # No longer in flight: a backing-off row takes no slot of its desk's share.
         await self._session.execute(
             update(DeliveryRow)
             .where(DeliveryRow.seq == seq)
-            .values(next_attempt_at=next_attempt_at, leased_until=None)
+            .values(next_attempt_at=next_attempt_at, leased_until=None, parts_sent=parts_sent)
         )
 
     async def delete_for_binding(self, binding_id: UUID) -> int:

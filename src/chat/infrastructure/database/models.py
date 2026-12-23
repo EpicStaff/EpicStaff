@@ -26,6 +26,18 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from infrastructure.database.config import Base
 
+# A desk is connected to Telegram with every one of these, or none.
+TELEGRAM_CONNECTION_COLUMNS = (
+    "telegram_token_encrypted",
+    "telegram_secret_hash",
+    "telegram_bot_id",
+    "telegram_connected_at",
+)
+TELEGRAM_ALL_OR_NONE = "({}) OR ({})".format(
+    " AND ".join(f"{column} IS NULL" for column in TELEGRAM_CONNECTION_COLUMNS),
+    " AND ".join(f"{column} IS NOT NULL" for column in TELEGRAM_CONNECTION_COLUMNS),
+)
+
 
 class BindingRow(Base):
     __tablename__ = "binding"
@@ -34,6 +46,20 @@ class BindingRow(Base):
         CheckConstraint(
             "NOT is_active OR contract_errors = '[]'::jsonb",
             name="ck_binding_active_contract_clean",
+        ),
+        CheckConstraint(TELEGRAM_ALL_OR_NONE, name="ck_binding_telegram_all_or_none"),
+        # A desk's bot conversations have one sender and one destination: its own bot through the
+        # bot API, or Telegram.
+        CheckConstraint(
+            "bot_key_encrypted IS NULL OR telegram_token_encrypted IS NULL",
+            name="ck_binding_one_bot_connection",
+        ),
+        # One desk per Telegram bot: a bot has one webhook, so its updates reach one desk.
+        Index(
+            "uq_binding_telegram_bot_id",
+            "telegram_bot_id",
+            unique=True,
+            postgresql_where=text("telegram_bot_id IS NOT NULL"),
         ),
     )
 
@@ -73,6 +99,13 @@ class BindingRow(Base):
     bot_allowed_source_cidrs: Mapped[list] = mapped_column(JSONB, nullable=False)
     delivery_failing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivery_last_error: Mapped[str] = mapped_column(String(64), nullable=False)
+    # A Fernet token, never the bot token itself.
+    telegram_token_encrypted: Mapped[str | None] = mapped_column(Text)
+    # SHA-256 hex of the webhook secret; the secret itself is never stored.
+    telegram_secret_hash: Mapped[str | None] = mapped_column(String(64))
+    telegram_bot_id: Mapped[int | None] = mapped_column(BigInteger)
+    telegram_bot_username: Mapped[str] = mapped_column(String(64), nullable=False)
+    telegram_connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 # Every section filter, and so every partial index predicate, tests `closed_at`, never
@@ -493,6 +526,9 @@ class DeliveryRow(Base):
     # its first claim. A lease that ran out (a dead worker) no longer counts as in flight.
     leased_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # A database default unlike the service's other columns: what every row written before it
+    # had, and what a container still running the previous release writes during an upgrade.
+    parts_sent: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 
 
 class DeliveryBackoffRow(Base):

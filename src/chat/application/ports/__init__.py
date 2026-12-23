@@ -9,7 +9,9 @@ from .identity import (
     AbstractIdentityProvider,
     IntrospectedUser,
 )
+from .push_transport import AbstractPushTransport, PushOutcome
 from .rate_limiter import AbstractRateLimiter
+from .telegram_api import AbstractTelegramApi, TelegramApiResult
 from .tickets import AbstractTickets
 from .unit_of_work import AbstractUnitOfWork
 from .user_actions import AbstractUserActionRecorder, DeskAction
@@ -23,7 +25,9 @@ __all__ = [
     "AbstractFlowRunner",
     "AbstractHostResolver",
     "AbstractIdentityProvider",
+    "AbstractPushTransport",
     "AbstractRateLimiter",
+    "AbstractTelegramApi",
     "AbstractTickets",
     "AbstractUnitOfWork",
     "AbstractUserActionRecorder",
@@ -32,6 +36,8 @@ __all__ = [
     "GraphContract",
     "IntrospectedUser",
     "PushFailure",
+    "PushOutcome",
     "PushResponse",
     "RunStatus",
+    "TelegramApiResult",
 ]

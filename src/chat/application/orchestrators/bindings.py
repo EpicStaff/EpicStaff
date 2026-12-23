@@ -22,6 +22,7 @@ from domain.errors import (
     FlowNotFoundError,
     NotFoundError,
     NullFieldsError,
+    TelegramConnectedError,
     UnknownFlowError,
     UpstreamUnavailableError,
 )
@@ -37,6 +38,7 @@ from src.shared.models import UserAction
 
 from application.delivery_url import check_delivery_url
 from application.orchestrators.budgets import BindingLimits
+from application.orchestrators.telegram import TelegramConnector
 from application.ports import (
     AbstractCipher,
     AbstractFlowRunner,
@@ -146,8 +148,10 @@ class BindingOrchestrator:
         cipher: AbstractCipher,
         host_resolver: AbstractHostResolver,
         allow_private_delivery_urls: bool,
+        telegram: TelegramConnector,
     ):
         self._uow = uow_factory
+        self._telegram = telegram
         self._flows = flows
         self._user_actions = user_actions
         self._limits = limits
@@ -167,6 +171,10 @@ class BindingOrchestrator:
     def messages_endpoint(self, binding_id: UUID) -> str:
         """Where the desk's bot posts its users' messages."""
         return MESSAGES_ENDPOINT.format(base=self._base_url, binding_id=binding_id)
+
+    def telegram_webhook_url(self, binding_id: UUID) -> str:
+        """Where Telegram posts the updates of the desk's bot, once one is connected."""
+        return self._telegram.webhook_url(binding_id)
 
     async def _check_delivery_url(self, url: str) -> None:
         """Refuse a delivery URL the service must not push to; empty (no pushes) passes."""
@@ -322,6 +330,12 @@ class BindingOrchestrator:
             bot_allowed_source_cidrs=allowed_sources,
             delivery_failing_since=None,
             delivery_last_error="",
+            # A desk starts without Telegram; its owner connects a bot later.
+            telegram_token_encrypted=None,
+            telegram_secret_hash=None,
+            telegram_bot_id=None,
+            telegram_bot_username="",
+            telegram_connected_at=None,
         )
         binding.record_contract(errors, None)
         async with self._uow() as uow:
@@ -340,7 +354,8 @@ class BindingOrchestrator:
         stored errors but never resumes. A stored flow that was deleted is marked broken and
         paused. Changing `identity_mode` revokes every visitor token of the binding. A changed
         delivery URL is checked (`check_delivery_url`); clearing it drops the desk's pending
-        pushes. The allowed senders are stored normalized (`allowed_senders_to_store`). Recorded
+        pushes and clears its push status, unless the desk pushes to Telegram, which does not
+        use the URL. The allowed senders are stored normalized (`allowed_senders_to_store`). Recorded
         as `renamed` when the name changed, as `updated` when another field did, and not at all
         when no value differs.
 
@@ -402,9 +417,15 @@ class BindingOrchestrator:
                     changes.get("bot_allowed_source_cidrs"),
                     binding.bot_allowed_source_cidrs,
                 )
-            if binding.delivery_url and values.get("delivery_url") == "":
-                # No URL, no pushes: what was owed to the old one is dropped.
+            if (
+                binding.delivery_url
+                and values.get("delivery_url") == ""
+                and not binding.telegram_connected
+            ):
+                # No URL, no pushes: what was owed to the old one is dropped, and its failure
+                # would read as the next URL's.
                 await uow.deliveries.delete_for_binding(binding.id)
+                binding.clear_delivery_status()
             changed = any(getattr(binding, name) != value for name, value in values.items())
             for name, value in values.items():
                 setattr(binding, name, value)
@@ -484,12 +505,31 @@ class BindingOrchestrator:
         return binding
 
     async def delete(self, binding_id: UUID, org_id: int, user_id: int) -> None:
+        """Delete the desk with its conversations.
+
+        A desk connected to Telegram has its bot's webhook removed before the delete commits,
+        when it still points at the desk (best effort, `TelegramConnector.release_webhook`).
+        Runs under the desk's Telegram lock, so the token read is the one whose webhook is set.
+        The bot's lock is not taken: until the delete commits the desk still holds the bot in
+        the database, so no other desk's connect gets past its bot check and sets a webhook
+        the removal would take away.
+
+        Raises:
+            NotFoundError: No such desk in `org_id`.
+            TelegramChangeInProgressError: A Telegram connect or disconnect of the desk, or
+                another delete of it, is running; nothing is deleted.
+        """
         async with self._uow() as uow:
-            deleted_name = await uow.bindings.delete(binding_id, org_id)
+            binding = await self._telegram.lock_desk(uow, binding_id, org_id)
+            if binding.telegram_connected:
+                await self._telegram.release_webhook(binding.telegram_token_encrypted, binding.id)
+            # Read again under the row lock: a rename since is what the record names.
+            binding = await uow.bindings.get(binding_id, org_id=org_id, for_update=True)
+            if binding is None:
+                raise NotFoundError()
+            await uow.bindings.delete(binding_id, org_id)
             await uow.commit()
-        if deleted_name is None:
-            raise NotFoundError()
-        await self._record(UserAction.DELETED, org_id, user_id, binding_id, deleted_name)
+        await self._record(UserAction.DELETED, org_id, user_id, binding_id, binding.name)
 
     async def rotate_key(self, binding_id: UUID, org_id: int, user_id: int) -> Binding:
         """New public key; every visitor token of the binding is revoked with the old key.
@@ -519,12 +559,16 @@ class BindingOrchestrator:
 
         Raises:
             NotFoundError: No such desk in `org_id`.
+            TelegramConnectedError: The desk is connected to Telegram: a desk uses the bot API
+                or Telegram, not both.
         """
         bot_key = new_bot_key()
         async with self._uow() as uow:
             binding = await uow.bindings.get(binding_id, org_id=org_id, for_update=True)
             if binding is None:
                 raise NotFoundError()
+            if binding.telegram_connected:
+                raise TelegramConnectedError()
             binding.bot_key_encrypted = self._cipher.encrypt(bot_key)
             binding.updated_at = utcnow()
             await uow.bindings.update(binding)
@@ -533,7 +577,8 @@ class BindingOrchestrator:
         return bot_key
 
     async def remove_bot_key(self, binding_id: UUID, org_id: int, user_id: int) -> None:
-        """Turn the desk's bot API off: its bot's calls are refused and its pending pushes dropped.
+        """Turn the desk's bot API off: its bot's calls are refused, its pending pushes dropped
+        and its push status cleared.
 
         Removing a key the desk does not have changes nothing and records nothing; otherwise
         recorded as `updated`.
@@ -549,6 +594,7 @@ class BindingOrchestrator:
                 return
             binding.bot_key_encrypted = None
             await uow.deliveries.delete_for_binding(binding.id)
+            binding.clear_delivery_status()
             binding.updated_at = utcnow()
             await uow.bindings.update(binding)
             await uow.commit()

@@ -23,6 +23,7 @@ import {
     ChatOperatorMessage,
     ChatSendResult,
     ChatSnippet,
+    ChatTelegramConnectInput,
     ChatTestConversation,
     ChatTicket,
     ChatVisitorMessageExtras,
@@ -109,6 +110,21 @@ export class ChatApiService {
     /** Turns the bot API off: the bot's calls are refused, and pushes not yet delivered are dropped. */
     deleteBotKey(id: string): Observable<void> {
         return this.http.delete<void>(`${this.operatorUrl}bindings/${id}/bot-key`);
+    }
+
+    /**
+     * Connects the desk to a Telegram bot and answers the desk. 409 `telegram_webhook_conflict` (with
+     * `context.current_url`) while the bot sends its updates elsewhere and `replace_webhook` is false; 409
+     * `bot_api_enabled`, `telegram_bot_in_use`, `telegram_needs_https`; 400 `telegram_token_rejected`; 502
+     * `telegram_unavailable`.
+     */
+    connectTelegram(id: string, body: ChatTelegramConnectInput): Observable<ChatBinding> {
+        return this.http.post<ChatBinding>(`${this.operatorUrl}bindings/${id}/telegram`, body);
+    }
+
+    /** Disconnects the desk's Telegram bot: pushes not yet delivered are dropped. 204 also when none is connected. */
+    disconnectTelegram(id: string): Observable<void> {
+        return this.http.delete<void>(`${this.operatorUrl}bindings/${id}/telegram`);
     }
 
     getSnippet(id: string): Observable<ChatSnippet> {

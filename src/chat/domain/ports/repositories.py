@@ -39,11 +39,15 @@ class AbstractBindingRepository(abc.ABC):
         *,
         for_update: bool = False,
         for_share: bool = False,
+        for_key_share: bool = False,
     ) -> Binding | None:
         """By id; with `org_id` the binding must belong to that org (None otherwise).
 
         `for_update` locks the row. `for_share` holds a shared row lock instead, so a delete,
-        rotation or identity switch waits for this transaction.
+        rotation or identity switch waits for this transaction. `for_key_share` holds the
+        weakest row lock (FOR KEY SHARE): only a change made under `for_update`, or a delete,
+        waits for this transaction, and this transaction may still update the row itself
+        without waiting in a circle with another that holds the same lock.
         """
 
     @abc.abstractmethod
@@ -51,6 +55,33 @@ class AbstractBindingRepository(abc.ABC):
         self, public_key: str, *, for_share: bool = False
     ) -> Binding | None:
         """`for_share` holds a shared row lock, so a rotation or an identity switch waits for this transaction."""
+
+    @abc.abstractmethod
+    async def get_by_telegram_bot_id(
+        self, bot_id: int, *, for_update: bool = False
+    ) -> Binding | None:
+        """The desk connected to this Telegram bot, in any org; `for_update` locks its row."""
+
+    @abc.abstractmethod
+    async def try_lock_telegram_desk(self, binding_id: UUID) -> bool:
+        """Take the desk's Telegram lock, held until this transaction ends, without waiting;
+        False when another transaction holds it.
+
+        Runs a desk's Telegram connects, disconnects and its delete one at a time, across
+        every worker, from their first read to their commit, Telegram's calls included. An
+        advisory lock, not the row's: the desk's other writes and reads never wait for it.
+        Never waited for: a holder may be talking to Telegram for tens of seconds, and a
+        waiter would hold a pooled connection all that time.
+        """
+
+    @abc.abstractmethod
+    async def try_lock_telegram_bot(self, bot_id: int) -> bool:
+        """Take the Telegram bot's lock, held until this transaction ends, without waiting;
+        False when another transaction holds it.
+
+        Runs the connects of one bot to different desks one at a time. Taken after the desk's
+        own lock (`try_lock_telegram_desk`).
+        """
 
     @abc.abstractmethod
     async def list(self, org_id: int) -> list[Binding]: ...
@@ -356,6 +387,10 @@ class AbstractMessageRepository(abc.ABC):
     async def latest_user_message(self, conversation_id: UUID) -> Message | None:
         """The end user's newest message: what a run started for queued messages answers."""
 
+    @abc.abstractmethod
+    async def latest(self, conversation_id: UUID) -> Message | None:
+        """The conversation's newest message, of any role; None when it has none."""
+
 
 class AbstractEventRepository(abc.ABC):
     @abc.abstractmethod
@@ -509,9 +544,13 @@ class AbstractDeliveryRepository(abc.ABC):
         (its `next_attempt_at` is set to its `created_at`), in the caller's transaction."""
 
     @abc.abstractmethod
-    async def reschedule(self, seq: int, next_attempt_at: datetime) -> None:
+    async def reschedule(self, seq: int, next_attempt_at: datetime, *, parts_sent: int) -> None:
         """Set when a failed row is tried again (its backoff), ending its lease: the row no longer
-        counts as in flight for its desk's and org's shares."""
+        counts as in flight for its desk's and org's shares.
+
+        Args:
+            parts_sent: The parts of the push delivered so far; the retry starts after them.
+        """
 
     @abc.abstractmethod
     async def delete_for_binding(self, binding_id: UUID) -> int:

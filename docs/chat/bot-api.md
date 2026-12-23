@@ -8,18 +8,25 @@ every reply, operator message, hand-off and close is pushed, signed, to your bot
 The flow sees a bot conversation exactly as a widget one: same start variables, same outputs
 (see [flow-contract.md](flow-contract.md)).
 
+**For Telegram, use the built-in connector** ([telegram.md](telegram.md)): paste the bot's token
+and the desk talks to Telegram itself, with no bot of your own to run. A desk uses either the bot
+API or Telegram, never both: a desk connected to Telegram cannot create a bot key (409
+`telegram_connected`), and a desk with a bot key cannot connect Telegram.
+
 ## Setup
 
-In the desk's settings, tab **Bot API**:
+In the desk's settings, tab **Integration**, **Connect through** **Bridge**. Picking **Bridge** on
+a desk connected to Telegram asks first, then disconnects Telegram.
 
 1. **Create bot key.** The key (`cbk_...`) is shown once; store it in your bot's secrets. Only
    its encryption is kept (see `CHAT_ENCRYPTION_KEY` in [configuration.md](configuration.md)).
    **Rotate bot key** replaces it: the old key stops working at once. **Turn off bot API**
-   removes it: your bot's calls get 401 and the pushes still pending are dropped.
+   removes it: your bot's calls get 401, the pushes still pending are dropped and the desk's
+   delivery failure, if any, is cleared.
 2. **Delivery URL**: your bot's HTTPS endpoint for the pushes. It must name a host (not an IP
    address) that resolves only to public addresses. Leave it empty to only send messages: the
    flow still runs and its replies are kept, but nothing is pushed. Clearing it drops the
-   pushes still pending.
+   pushes still pending and clears the desk's delivery failure, if any.
 3. **Allowed senders** (optional): "Only these addresses" lists the IPv4/IPv6 networks your
    bot calls from (1-50; a bare address is its own /32 or /128). Calls from elsewhere get 403.
 4. Copy the **Messages endpoint**: `<CHAT_PUBLIC_BASE_URL>/chat/server/v1/bindings/<desk id>/messages`.
@@ -105,7 +112,7 @@ The desk pushes to its delivery URL, for each of your bot's conversations:
 
 | `type` | `data` | When |
 |---|---|---|
-| `message.created` | `{message: {id, role, content, actions, created_at}}`; an operator's message also has `visible_name`, the name to show on it | Every bot reply (`assistant`), operator reply (`operator`) and notice (`system`, e.g. "The flow could not be started."). Your users' own messages are never pushed. |
+| `message.created` | `{message: {id, role, content, actions, created_at}}`; an operator's message also has `visible_name`, the name to show on it | Every bot reply (`assistant`), operator reply (`operator`) and notice (`system`, e.g. "Something went wrong. Please try again later."). Your users' own messages are never pushed. |
 | `conversation.mode_changed` | `{mode}`: `bot`, `awaiting_human` or `human` | Every mode change: a hand-off, an operator taking over, a hand-back to the bot. |
 | `conversation.closed` | `{reason}`: `resolved`, `ended` or `inactive` | Every close. |
 
@@ -174,6 +181,12 @@ def is_signed_by_desk(bot_key: str, raw_body: bytes, signature_header: str) -> b
 - A paused desk still sends its pending pushes.
 
 ## Example: a self-hosted Telegram bot
+
+The built-in [Telegram connector](telegram.md) does all of this for you. A relay of your own is
+for what the connector does not do (formatting, files, groups). If you run one with
+`chat_user_id` = the Telegram chat id, as below, you can switch to the connector later and keep
+the open conversations: pick **Telegram** on the desk's **Integration** tab (it asks, then
+removes the bot key) and connect the bot.
 
 A bot of your own that relays between Telegram and a desk. It needs the bot key, its own
 Telegram token and an HTTPS endpoint for the pushes.

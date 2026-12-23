@@ -109,8 +109,9 @@ class Emitter:
     """Writes event rows in the open transaction; `flush()` after commit wakes the streams.
 
     It also keeps the outbox of the desks' bots: every conversation-stream event a bot is
-    pushed (`PUSHED_EVENTS`) on a bot conversation of a desk with pushes enabled writes a
-    `delivery` row in the same transaction, in event order. The delivery loop sends it.
+    pushed (`PUSHED_EVENTS`) on a bot conversation of a desk pushed that type
+    (`Binding.pushes_type`: a Telegram desk only messages) writes a `delivery` row in the same
+    transaction, in event order. The delivery loop sends it.
     """
 
     def __init__(self, uow: AbstractUnitOfWork, fanout: AbstractFanout):
@@ -140,7 +141,9 @@ class Emitter:
                 conversation.binding_id
             )
         desk = self._desks[conversation.binding_id]
-        if desk is None or not desk.pushes_enabled:
+        # A type the desk is not pushed gets no row: an unsendable row would hold up the
+        # conversation's later ones until the deliverer dropped it.
+        if desk is None or not desk.pushes_type(delivery_type):
             return
         delivery_id, now = new_id(), utcnow()
         await self._uow.deliveries.add(

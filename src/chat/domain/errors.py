@@ -3,6 +3,7 @@ __all__ = [
     "AliasTakenError",
     "BindingBrokenError",
     "BindingInactiveError",
+    "BotApiEnabledError",
     "BotNameTakenError",
     "BudgetAboveCapError",
     "CallbackRejectedError",
@@ -24,6 +25,7 @@ __all__ = [
     "InvalidIdentityError",
     "InvalidInternalKeyError",
     "InvalidSearchError",
+    "InvalidTelegramSecretError",
     "InvalidTokenError",
     "MessageTooLongError",
     "NotAssignedError",
@@ -36,6 +38,13 @@ __all__ = [
     "RunNotFoundError",
     "SenderNotAllowedError",
     "SessionMismatchError",
+    "TelegramBotInUseError",
+    "TelegramChangeInProgressError",
+    "TelegramConnectedError",
+    "TelegramNeedsHttpsError",
+    "TelegramTokenRejectedError",
+    "TelegramUnavailableError",
+    "TelegramWebhookConflictError",
     "UndecryptableError",
     "UnknownFlowError",
     "UnknownRunError",
@@ -116,6 +125,18 @@ class SenderNotAllowedError(ChatError):
     )
 
 
+class InvalidTelegramSecretError(ChatError):
+    """Every refusal of an update posted to a desk's Telegram webhook before its sender is
+    checked: no secret header, a wrong one, an unknown desk or a desk without Telegram. Always
+    raised without a message, so every case answers the same bytes."""
+
+    code, status_code, default_message = (
+        "invalid_telegram_secret",
+        401,
+        "Missing or wrong Telegram secret for this desk.",
+    )
+
+
 class FlowForbiddenError(ChatError):
     code, status_code, default_message = (
         "flow_forbidden",
@@ -192,6 +213,67 @@ class RateLimitedError(ChatError):
 
     def __init__(self, retry_after: int):
         super().__init__(retry_after=retry_after)
+        self.retry_after = retry_after
+
+
+class TelegramNeedsHttpsError(ChatError):
+    code, status_code, default_message = (
+        "telegram_needs_https",
+        409,
+        "Telegram needs the chat service on a public HTTPS address (CHAT_PUBLIC_BASE_URL).",
+    )
+
+
+class BotApiEnabledError(ChatError):
+    code, status_code, default_message = (
+        "bot_api_enabled",
+        409,
+        "Turn off the bot API first: a desk uses the bot API or Telegram, not both.",
+    )
+
+
+class TelegramConnectedError(ChatError):
+    code, status_code, default_message = (
+        "telegram_connected",
+        409,
+        "Disconnect Telegram first.",
+    )
+
+
+class TelegramBotInUseError(ChatError):
+    code, status_code, default_message = (
+        "telegram_bot_in_use",
+        409,
+        "This bot is already connected to another desk.",
+    )
+
+    def __init__(self, desk_name: str | None):
+        """`desk_name`: the desk it is connected to, only when that desk is in the caller's org."""
+        super().__init__(**({"desk_name": desk_name} if desk_name is not None else {}))
+
+
+class TelegramChangeInProgressError(ChatError):
+    """Another Telegram connect or disconnect of the desk, or its delete, is running; refused
+    at once rather than waited for, since that one may be talking to Telegram for a while."""
+
+    code, status_code, default_message = (
+        "telegram_change_in_progress",
+        409,
+        "A Telegram change of this desk is in progress. Try again in a moment.",
+    )
+
+
+class TelegramWebhookConflictError(ChatError):
+    """The bot already sends its updates to another address; replacing it is the owner's call."""
+
+    code, status_code, default_message = (
+        "telegram_webhook_conflict",
+        409,
+        "This bot already sends its updates to another address.",
+    )
+
+    def __init__(self, current_url: str):
+        super().__init__(current_url=current_url)
 
 
 class AliasTakenError(ChatError):
@@ -238,6 +320,17 @@ class NotATestConversationError(ChatError):
         400,
         "Visitor tokens are issued to operators only for test conversations.",
     )
+
+
+class TelegramTokenRejectedError(ChatError):
+    code, status_code, default_message = (
+        "telegram_token_rejected",
+        400,
+        "Telegram did not accept this bot token.",
+    )
+
+    def __init__(self):
+        super().__init__(field="bot_token")
 
 
 class UnknownFlowError(ChatError):
@@ -320,6 +413,17 @@ class UpstreamUnavailableError(ChatError):
         "upstream_unavailable",
         503,
         "EpicStaff could not be reached.",
+    )
+
+
+class TelegramUnavailableError(ChatError):
+    """Telegram gave no usable answer: a timeout, a connection error, a 3xx, 5xx or 429, or
+    `ok: false`. Carries no Telegram text: its descriptions are not the chat's to show."""
+
+    code, status_code, default_message = (
+        "telegram_unavailable",
+        502,
+        "Telegram could not be reached.",
     )
 
 

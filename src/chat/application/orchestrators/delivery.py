@@ -1,11 +1,6 @@
 import asyncio
-import hashlib
-import hmac
-import json
-import time
 from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta
-from uuid import UUID
 
 from common.logging import error_summary
 from common.utils import utcnow
@@ -16,9 +11,12 @@ from loguru import logger
 from application.ports import (
     AbstractCipher,
     AbstractDeliverySender,
+    AbstractPushTransport,
+    AbstractTelegramApi,
     AbstractUnitOfWork,
-    PushResponse,
+    PushOutcome,
 )
+from application.push_transports import SignedHttpTransport, TelegramTransport
 
 # The pushes one worker has in flight at once, across every desk.
 POOL_SIZE = 50
@@ -32,8 +30,9 @@ DESK_SHARE = 5
 # that answers within a second still gets 10 pushes a second for the org, far above what a
 # chat's people write; a slower one slows only its own org.
 ORG_SHARE = 10
-# One push's time limit, fractional allowed: a slower push fails and is retried. The sender
-# enforces it (`bootstrap.lifespans` passes it on); the lease of a claimed row outlasts it.
+# One push's time limit, fractional allowed: a slower push fails and is retried. The transports
+# enforce it (the sender through `bootstrap.lifespans`, Telegram's over all of a push's parts);
+# the lease of a claimed row outlasts it.
 PUSH_TIMEOUT_SECONDS = 10.0
 # How long a failing push is retried: an older row is dropped unsent and its desk shows `expired`.
 MAX_AGE_SECONDS = 24 * 60 * 60
@@ -45,21 +44,8 @@ IDLE_SECONDS = 1.0
 LEASE_MARGIN = timedelta(seconds=30)
 FIRST_BACKOFF_SECONDS = 1
 MAX_BACKOFF_SECONDS = 600
-DELIVERY_ID_HEADER = "X-Chat-Delivery-Id"
-SIGNATURE_HEADER = "X-Chat-Signature"
-# A bot may be slow or briefly gone: these answers are tried again; any other 4xx is final.
-RETRIED_CLIENT_ERRORS = frozenset({408, 429})
 # The desk's `delivery_last_error` when a push was dropped unsent past its max age.
 EXPIRED_ERROR = "expired"
-
-
-def signature(bot_key: str, timestamp: int, body: bytes) -> str:
-    """The `X-Chat-Signature` value: `t=<timestamp>,v1=<hex HMAC-SHA256 of "<t>." + body>`.
-
-    Keyed with the desk's bot key; the bot recomputes it over the raw body it received.
-    """
-    digest = hmac.new(bot_key.encode(), f"{timestamp}.".encode() + body, hashlib.sha256)
-    return f"t={timestamp},v1={digest.hexdigest()}"
 
 
 def backoff(attempts: int) -> timedelta:
@@ -70,18 +56,16 @@ def backoff(attempts: int) -> timedelta:
     )
 
 
-def _settle(response: PushResponse) -> tuple[bool, str | None]:
-    """Whether the row is done (sent, or refused for good), and the error the desk shows."""
-    status = response.status_code
-    if status is None:
-        return False, response.failure.value
-    if 200 <= status < 300:
-        return True, None
-    return 400 <= status < 500 and status not in RETRIED_CLIENT_ERRORS, f"HTTP {status}"
+def _backoff_at_least(retry_after: int | None) -> Callable[[int], timedelta]:
+    """`backoff`, never shorter than the `retry_after` seconds a destination asked for."""
+    if retry_after is None:
+        return backoff
+    return lambda attempts: max(backoff(attempts), timedelta(seconds=retry_after))
 
 
 class Deliverer:
-    """Sends the outbox rows (`Emitter`) to the desks' bots, signed, in order per conversation.
+    """Sends the outbox rows (`Emitter`) to the desks, in order per conversation: signed to a
+    desk's own bot, or to its Telegram chats (`push_transports`), whichever the desk has.
 
     Every worker runs its own pool of at most POOL_SIZE pushes; the lease keeps two from sending
     one row at once. Tenants share the pushes by load, counted in the database over every
@@ -92,7 +76,8 @@ class Deliverer:
     push of its desk for a backoff that doubles per failed window (`back_off_desk`, in the
     database, so every worker honours it), so a bot that never answers costs one push per
     window, not one per conversation. Delivery is at least once: a worker that dies after the
-    bot answered sends the row again after the lease, and the bot dedupes by the push's id.
+    bot answered sends the row again after the lease, and the bot dedupes by the push's id; a
+    Telegram chat, which cannot, may then see a part twice.
     """
 
     def __init__(
@@ -101,16 +86,18 @@ class Deliverer:
         *,
         sender: AbstractDeliverySender,
         cipher: AbstractCipher,
+        telegram: AbstractTelegramApi,
     ):
         """Set up one worker's deliverer, its pool all free.
 
         Args:
             sender: Must time a push out after `PUSH_TIMEOUT_SECONDS`: a claimed row's lease is
                 that plus `LEASE_MARGIN`, so a slower sender lets another worker send it again.
+            telegram: The Bot API that Telegram desks' pushes go through.
         """
         self._uow = uow_factory
-        self._sender = sender
-        self._cipher = cipher
+        self._signed_http = SignedHttpTransport(sender, cipher)
+        self._telegram = TelegramTransport(telegram, cipher, timeout_seconds=PUSH_TIMEOUT_SECONDS)
         self._lease = timedelta(seconds=PUSH_TIMEOUT_SECONDS) + LEASE_MARGIN
         self._max_age = timedelta(seconds=MAX_AGE_SECONDS)
         # This worker's pushes in flight: what POOL_SIZE counts against. The shares are counted
@@ -225,16 +212,19 @@ class Deliverer:
             logger.error("Push {} failed: {}", delivery.id, error_summary(error))
 
     async def _deliver(self, delivery: Delivery, desk: Binding | None, now: datetime) -> None:
-        """Push one claimed row and settle it.
+        """Push one claimed row through its desk's transport and settle it.
 
-        The row is deleted when sent, refused with a 4xx other than 408 and 429, older than
-        the max age (dropped unsent; the desk's status says `expired`), or its desk no
-        longer pushes; else rescheduled after its backoff, and the desk held (`back_off_desk`).
-        The desk's status follows each push's outcome, written only when it changes.
+        The row is deleted when the transport is done with it (sent, or refused for good), when
+        it is older than the max age (dropped unsent; the desk's status says `expired`), or when
+        its desk no longer pushes its type; else rescheduled after its backoff (never sooner
+        than a `retry_after` the destination asked for), and the desk held (`back_off_desk`).
+        The desk's status follows each push's outcome, written only when it changes, and only
+        while the desk still pushes the row's type the way it was pushed (`_still_pushing`).
         """
-        if desk is None or not desk.pushes_enabled:
-            # The desk's key or URL went after the row was written: nothing may be sent for it.
-            await self._finish(delivery, done=True)
+        if desk is None or not desk.pushes_type(delivery.type):
+            # The desk's key, URL or Telegram bot went after the row was written: nothing may be
+            # sent for it.
+            await self._finish(delivery, PushOutcome(done=True, error=None))
             return
         if delivery.created_at < now - self._max_age:
             logger.warning(
@@ -244,68 +234,96 @@ class Deliverer:
                 delivery.conversation_id,
                 self._max_age,
             )
-            await self._finish(delivery, done=True)
+            await self._finish(delivery, PushOutcome(done=True, error=None))
             # The owner must see that a push was lost, though no push failed just now.
-            await self._record_status(desk.id, EXPIRED_ERROR)
+            await self._record_status(delivery, desk, EXPIRED_ERROR)
             return
         try:
-            bot_key = self._cipher.decrypt(desk.bot_key_encrypted)
+            outcome = await self._transport(desk).push(delivery, desk)
         except UndecryptableError:
             logger.error(
-                "Desk {} has a bot key CHAT_ENCRYPTION_KEY does not decrypt; push {} waits",
+                "Desk {} has a bot secret CHAT_ENCRYPTION_KEY does not decrypt; push {} waits",
                 desk.id,
                 delivery.id,
             )
-            await self._finish(delivery, done=False)
-            return
-        body = json.dumps(delivery.payload, separators=(",", ":"), ensure_ascii=False).encode()
-        headers = {
-            "Content-Type": "application/json",
-            DELIVERY_ID_HEADER: str(delivery.id),
-            # The time of this attempt: a retry is signed anew.
-            SIGNATURE_HEADER: signature(bot_key, int(time.time()), body),
-        }
-        done, error = _settle(await self._sender.send(desk.delivery_url, body, headers))
-        await self._finish(delivery, done=done)
-        if done and error:
-            logger.warning(
-                "Push {} to desk {} was refused with {}; dropped", delivery.id, desk.id, error
+            await self._finish(
+                delivery, PushOutcome(done=False, error=None, parts_sent=delivery.parts_sent)
             )
-        await self._record_push(desk.id, done=done, error=error)
+            return
+        await self._finish(delivery, outcome)
+        if outcome.done and outcome.error:
+            logger.warning(
+                "Push {} to desk {} was refused with {}; dropped",
+                delivery.id,
+                desk.id,
+                outcome.error,
+            )
+        await self._record_push(delivery, desk, outcome)
 
-    async def _finish(self, delivery: Delivery, *, done: bool) -> None:
+    def _transport(self, desk: Binding) -> AbstractPushTransport:
+        return self._telegram if desk.telegram_connected else self._signed_http
+
+    async def _finish(self, delivery: Delivery, outcome: PushOutcome) -> None:
         """Delete the row, or reschedule it a backoff after now: after the push, which may have
         taken up to the push's time limit since the claim."""
         async with self._uow() as uow:
-            if done:
+            if outcome.done:
                 await uow.deliveries.delete(delivery.seq)
             else:
-                await uow.deliveries.reschedule(delivery.seq, utcnow() + backoff(delivery.attempts))
+                wait = _backoff_at_least(outcome.retry_after)(delivery.attempts)
+                await uow.deliveries.reschedule(
+                    delivery.seq, utcnow() + wait, parts_sent=outcome.parts_sent
+                )
             await uow.commit()
 
-    async def _record_status(self, desk_id: UUID, error: str | None) -> None:
-        """Set the desk's status, in a transaction of its own.
+    async def _record_status(self, delivery: Delivery, desk: Binding, error: str | None) -> None:
+        """Set the desk's status, in a transaction of its own, while it still pushes as `desk`.
 
         Always asked, never skipped on a snapshot: another worker's push may have changed the
         status since the claim read the desk. The repository's conditional update writes
         nothing when the status already says this.
         """
         async with self._uow() as uow:
-            await uow.bindings.record_delivery_outcome(desk_id, error, utcnow())
+            if not await self._still_pushing(uow, delivery, desk):
+                return
+            await uow.bindings.record_delivery_outcome(desk.id, error, utcnow())
             await uow.commit()
 
-    async def _record_push(self, desk_id: UUID, *, done: bool, error: str | None) -> None:
+    async def _record_push(self, delivery: Delivery, desk: Binding, outcome: PushOutcome) -> None:
         """Set the desk's status and its hold from one answered or failed push, in one transaction.
 
-        A push the bot answered for good (2xx, or a 4xx other than 408 and 429) lifts the hold;
-        one that is retried holds the desk. No step locks the desk row after the hold's row, so
-        this never waits in a circle with a desk's delete, which locks the desk and then its hold.
+        A push answered for good (`outcome.done`) lifts the hold; one that is retried holds the
+        desk, for at least the `retry_after` the destination asked for. Nothing is written when
+        the desk no longer pushes as it did when the row was claimed (`_still_pushing`). Every
+        step locks the desk row before the hold's row, so this never waits in a circle with a
+        desk's delete, which locks the desk and then its hold.
         """
         async with self._uow() as uow:
+            if not await self._still_pushing(uow, delivery, desk):
+                return
             now = utcnow()
-            await uow.bindings.record_delivery_outcome(desk_id, error, now)
-            if done:
-                await uow.deliveries.clear_desk_backoff(desk_id)
+            await uow.bindings.record_delivery_outcome(desk.id, outcome.error, now)
+            if outcome.done:
+                await uow.deliveries.clear_desk_backoff(desk.id)
             else:
-                await uow.deliveries.back_off_desk(desk_id, now, backoff)
+                await uow.deliveries.back_off_desk(
+                    desk.id, now, _backoff_at_least(outcome.retry_after)
+                )
             await uow.commit()
+
+    @staticmethod
+    async def _still_pushing(
+        uow: AbstractUnitOfWork, delivery: Delivery, sent_through: Binding
+    ) -> bool:
+        """Whether the desk still pushes the row's type as `sent_through`, the claim's read of
+        it, did (`Binding.still_pushes`), holding the desk row (FOR KEY SHARE) until the
+        caller's transaction ends.
+
+        A push claimed before a disconnect, a bot key's removal or a new Telegram connection and
+        answered after it is about a setup that is gone: its outcome would show the owner an
+        old failure and hold the new setup's pushes. The lock makes such a change, which takes
+        the desk row FOR UPDATE and clears the status and the hold, wait for this transaction
+        or be seen by it.
+        """
+        current = await uow.bindings.get(sent_through.id, for_key_share=True)
+        return current is not None and current.still_pushes(delivery.type, sent_through)

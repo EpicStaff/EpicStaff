@@ -1,0 +1,49 @@
+@use '../../../../../styles/validation-message';
+
+:host {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+// The hint callouts space themselves from what is above; here the host's gap does.
+app-hint-message {
+    margin-top: 0;
+}
+
+.telegram-connection__status {
+    margin: 0;
+    color: var(--color-text-primary);
+}
+
+.telegram-connection__bot-link {
+    color: var(--accent-color);
+}
+
+.telegram-connection__token-error {
+    @include validation-message.item;
+    margin: 8px 0 0;
+}
+
+.telegram-connection__hint {
+    margin: 8px 0 0;
+    color: var(--color-text-secondary);
+}
+
+.telegram-connection__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.telegram-connection__conflict-line {
+    margin: 0;
+}
+
+// Selectable, and broken anywhere: a long address must not widen the dialog.
+.telegram-connection__conflict-url {
+    margin: 4px 0;
+    color: var(--color-text-primary);
+    overflow-wrap: anywhere;
+    user-select: text;
+}

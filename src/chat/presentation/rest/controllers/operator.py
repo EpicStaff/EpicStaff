@@ -5,6 +5,7 @@ from application.orchestrators.conversation import ConversationOrchestrator
 from application.orchestrators.identity import Operator
 from application.orchestrators.operators import OperatorOrchestrator
 from application.orchestrators.streams import StreamOrchestrator
+from application.orchestrators.telegram import TelegramConnector
 from application.ports import AbstractTickets, CallerCredentials
 from domain.enums import InboxOrder, InboxSection, Mode
 from domain.errors import ForbiddenError, InvalidTokenError
@@ -37,7 +38,11 @@ def _caller(request: Request, operator: Operator) -> CallerCredentials:
 def _desk_output[T: schemas.BindingOutput](
     bindings: BindingOrchestrator, binding: Binding, schema: type[T] = schemas.BindingOutput
 ) -> T:
-    return schema.from_binding(binding, bindings.messages_endpoint(binding.id))
+    return schema.from_binding(
+        binding,
+        bindings.messages_endpoint(binding.id),
+        bindings.telegram_webhook_url(binding.id),
+    )
 
 
 class OperatorController(Controller):
@@ -178,6 +183,40 @@ class OperatorController(Controller):
         self, binding_id: UUID, operator: Operator, bindings: BindingOrchestrator
     ) -> None:
         await bindings.remove_bot_key(binding_id, operator.org_id, operator.user_id)
+
+    @post(
+        path="/bindings/{binding_id:uuid}/telegram",
+        status_code=status_codes.HTTP_200_OK,
+        opt={"chats_action": "update"},
+        summary="Connect the desk to a Telegram bot",
+    )
+    async def connect_telegram(
+        self,
+        binding_id: UUID,
+        data: schemas.TelegramConnectInput,
+        operator: Operator,
+        bindings: BindingOrchestrator,
+        telegram_connector: TelegramConnector,
+    ) -> schemas.BindingOutput:
+        binding = await telegram_connector.connect(
+            binding_id,
+            operator.org_id,
+            operator.user_id,
+            data.bot_token,
+            replace_webhook=data.replace_webhook,
+        )
+        return _desk_output(bindings, binding)
+
+    @delete(
+        path="/bindings/{binding_id:uuid}/telegram",
+        status_code=status_codes.HTTP_204_NO_CONTENT,
+        opt={"chats_action": "update"},
+        summary="Disconnect the desk from its Telegram bot; pending pushes are dropped",
+    )
+    async def disconnect_telegram(
+        self, binding_id: UUID, operator: Operator, telegram_connector: TelegramConnector
+    ) -> None:
+        await telegram_connector.disconnect(binding_id, operator.org_id, operator.user_id)
 
     @post(
         path="/bindings/{binding_id:uuid}/pause",

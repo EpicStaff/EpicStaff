@@ -6,11 +6,13 @@ from common.utils import new_id, utc_today, utcnow
 from domain.enums import BindingStyle, CloseReason, ConversationStatus, IdentityMode, Mode, OnBudgetExhausted, OnResponseTimeout, RunState
 from domain.models import Binding, Conversation
 
-# A desk with no bot API and no pushes, and a widget conversation: what every row was before the
+# A desk with no bot API, no Telegram and no pushes, and a widget conversation: what every row was before the
 # bot API. Filled only for the fields the models declare, so the factories build either schema.
 _BOT_API_DESK_DEFAULTS = dict(
     bot_key_encrypted=None, delivery_url="", bot_source_mode="any", bot_allowed_source_cidrs=[],
     delivery_failing_since=None, delivery_last_error="",
+    telegram_token_encrypted=None, telegram_secret_hash=None, telegram_bot_id=None,
+    telegram_bot_username="", telegram_connected_at=None,
 )
 _BOT_API_CONVERSATION_DEFAULTS = dict(channel="widget", queued_since=None)
 

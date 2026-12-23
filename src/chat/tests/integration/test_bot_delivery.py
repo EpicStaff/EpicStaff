@@ -664,7 +664,10 @@ async def test_a_desk_takes_at_most_five_pushes_in_flight_counted_over_every_wor
     # Another worker, its pool all free, while the busy desk's five are in flight on the first: it
     # takes none of the desk's seven others, and the quiet desk's new row.
     other_worker = Deliverer(
-        uow_factory, sender=bot_client.app.state.delivery_sender, cipher=bot_client.app.state.cipher
+        uow_factory,
+        sender=bot_client.app.state.delivery_sender,
+        cipher=bot_client.app.state.cipher,
+        telegram=bot_client.app.state.telegram,
     )
     await _users(bot_client, uow_factory, quiet, quiet_key, 1, "tg-quiet-again")
     assert await other_worker.run_once(utcnow()) == 1
@@ -960,6 +963,15 @@ async def _remove_the_key(client, url, django, binding):
     assert (await client.delete(f"{url}/bot-key", headers=desk_admin(django))).status_code == 204
 
 
+async def _move_the_url(client, url, django, binding):
+    moved = await client.patch(url, json={"delivery_url": f"https://{DELIVERY_HOST}/hooks/moved"}, headers=desk_admin(django))
+    assert moved.status_code == 200, moved.text
+
+
+async def _recreate_the_key(client, url, django, binding):
+    await create_bot_key(client, django, binding)
+
+
 async def _delete_the_desk(client, url, django, binding):
     assert (await client.delete(url, headers=desk_admin(django))).status_code == 204
 
@@ -974,6 +986,32 @@ async def test_a_desk_that_stops_pushing_loses_its_hold(bot_client, desk, uow_fa
     await change(bot_client, f"{OPERATOR}/bindings/{binding.id}", django, binding)
     # The hold was earned by a URL or key that is gone: pushes set up again start without it.
     assert await _hold(session_factory, binding.id) is None
+
+
+async def _save_the_same_url(client, url, django, binding):
+    assert (await client.patch(url, json={"delivery_url": DELIVERY_URL}, headers=desk_admin(django))).status_code == 200
+
+
+@pytest.mark.parametrize(("change", "cleared"), [
+    (_clear_the_url, True),
+    (_remove_the_key, True),
+    (_save_the_same_url, False),
+], ids=["clearing the URL", "removing the key", "saving the URL unchanged"])
+async def test_a_desk_that_stops_pushing_shows_no_stale_failure(bot_client, desk, uow_factory, session_factory, django, receiver, change, cleared):
+    binding, key = desk
+    await bot_turn(bot_client, uow_factory, binding, key, "tg-42", REPLY)
+    receiver.respond = _respond_with(500)
+    await _pass(bot_client)
+    failing = await _desk_status(uow_factory, binding.id)
+    assert failing[0] is not None and failing[1] == "HTTP 500"
+    await change(bot_client, f"{OPERATOR}/bindings/{binding.id}", django, binding)
+    if cleared:
+        # The failure was the old setup's: the owner would read it as the new one's.
+        assert await _desk_status(uow_factory, binding.id) == (None, "")
+        assert await _hold(session_factory, binding.id) is None
+    else:
+        assert await _desk_status(uow_factory, binding.id) == failing
+        assert await _hold(session_factory, binding.id) is not None
 
 
 @pytest.mark.parametrize(("run_delivery_loop", "pushed"), [(False, False), (True, True)], ids=["off pushes nothing on its own", "on pushes on its own"])
@@ -1023,3 +1061,31 @@ async def test_the_loop_keeps_serving_other_desks_while_a_bot_hangs_and_shutdown
     # LEASE after a claim made while the loop ran.
     assert len(pushed) == DESK_SHARE
     assert all(starting + LEASE <= row["next_attempt_at"] <= stopping + LEASE for row in pushed)
+
+
+class _HeldFailure:
+    """The bot holds the push until `release` is set, then answers 500."""
+
+    def __init__(self):
+        self.entered, self.release = asyncio.Event(), asyncio.Event()
+
+    async def __call__(self, request):
+        self.entered.set()
+        await self.release.wait()
+        return httpx.Response(500)
+
+
+@pytest.mark.parametrize("change", [_clear_the_url, _remove_the_key, _move_the_url, _recreate_the_key], ids=["clearing the URL", "removing the key", "moving the URL", "recreating the key"])
+async def test_a_push_answered_after_the_desk_stopped_pushing_marks_nothing(bot_client, desk, uow_factory, session_factory, django, receiver, change):
+    binding, key = desk
+    await bot_turn(bot_client, uow_factory, binding, key, "tg-42", REPLY)
+    held = _HeldFailure()
+    receiver.respond = held
+    pushing = asyncio.create_task(_pass(bot_client))
+    await asyncio.wait_for(held.entered.wait(), 5)
+    await change(bot_client, f"{OPERATOR}/bindings/{binding.id}", django, binding)
+    held.release.set()
+    await asyncio.wait_for(pushing, 5)
+    # The failure was the setup's that is gone: the desk shows none and is not held.
+    assert await _desk_status(uow_factory, binding.id) == (None, "")
+    assert await _hold(session_factory, binding.id) is None

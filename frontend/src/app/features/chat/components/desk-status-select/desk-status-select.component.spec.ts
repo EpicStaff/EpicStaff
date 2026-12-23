@@ -29,6 +29,7 @@ const binding = (overrides: Partial<ChatBinding>): ChatBinding => ({
     bot_allowed_source_cidrs: [],
     delivery_failing_since: null,
     delivery_last_error: '',
+    telegram: null,
     ...overrides,
 });
 
