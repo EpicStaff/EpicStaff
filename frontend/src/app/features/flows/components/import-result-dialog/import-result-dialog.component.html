@@ -40,6 +40,15 @@
             class="dialog-content"
             cdkScrollable
         >
+            <!-- What the import changed or dropped on the way, as the server words it -->
+            @if (importResult.warnings?.length) {
+                <div class="import-warnings">
+                    @for (warning of importResult.warnings; track $index) {
+                        <app-warning-note>{{ warning }}</app-warning-note>
+                    }
+                </div>
+            }
+
             <!-- Import Summary Section -->
             <div class="summary-section">
                 <div class="summary-block">

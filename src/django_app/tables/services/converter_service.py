@@ -34,6 +34,7 @@ from src.shared.models import (
     EndNodeData,
     FileExtractorNodeData,
     GraphRagSearchConfig,
+    HumanApprovalNodeData,
     KeyValueNodeData,
     KnowledgeNodeData,
     LLMConfigData,
@@ -74,6 +75,7 @@ from tables.models.graph_models import (
     FileExtractorNode,
     Graph,
     GraphStorageFile,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -970,6 +972,42 @@ class ConverterService(metaclass=SingletonMeta):
             conditional_group_list=condition_group_list,
             default_next_node=resolver(decision_table_node.default_next_node_id),
             next_error_node=resolver(decision_table_node.next_error_node_id),
+        )
+
+    def convert_human_approval_node_to_pydantic(
+        self,
+        human_approval_node: HumanApprovalNode,
+        *,
+        resolver: NodeNameResolver,
+        has_approvers: bool,
+    ) -> HumanApprovalNodeData:
+        """Build the node crew runs: its routes by runtime name, without its approvers.
+
+        Args:
+            has_approvers: Whether an approver of the node is still an active member of the
+                flow's organization; without one crew runs past the node without pausing.
+        """
+        return HumanApprovalNodeData(
+            id=human_approval_node.id,
+            node_name=resolver(human_approval_node.id),
+            input_map=human_approval_node.input_map,
+            output_variable_path=human_approval_node.output_variable_path,
+            message=human_approval_node.message,
+            has_approvers=has_approvers,
+            response_type=human_approval_node.response_type,
+            choices=human_approval_node.choices,
+            allow_multiple_choices=human_approval_node.allow_multiple_choices,
+            allow_other_answer=human_approval_node.allow_other_answer,
+            timeout_enabled=human_approval_node.timeout_enabled,
+            approved_next_node=resolver(human_approval_node.approved_next_node_id),
+            rejected_next_node=resolver(human_approval_node.rejected_next_node_id),
+            answered_next_node=resolver(human_approval_node.answered_next_node_id),
+            # A route left from before the timeout was turned off never runs.
+            timeout_next_node=(
+                resolver(human_approval_node.timeout_next_node_id)
+                if human_approval_node.timeout_enabled
+                else None
+            ),
         )
 
     def convert_end_node_to_pydantic(

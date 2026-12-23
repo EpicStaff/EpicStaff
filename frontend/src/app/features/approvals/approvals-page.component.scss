@@ -1,0 +1,201 @@
+@use '../../../styles/breadcrumb-page';
+
+// The page's side padding (breadcrumb-page.page()): the tab bar and the pagination bar run edge to edge through it,
+// as the header's border does.
+$page-inset: 32px;
+
+.approvals-wrapper {
+    @include breadcrumb-page.page();
+}
+
+.approvals-header {
+    @include breadcrumb-page.header();
+}
+
+.flows-prefix {
+    @include breadcrumb-page.breadcrumb();
+}
+
+// Tabs on the left, the toolbar on the right; the toolbar goes under the tabs when both do not fit.
+.tab-bar {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 var(--space-lg);
+    min-height: 40px;
+    margin: 0 (-$page-inset);
+    padding: 0 $page-inset;
+    border-bottom: 1px solid var(--color-table-border);
+}
+
+// The tabs touch the bar's bottom border, so the active tab's underline sits on it.
+.tabs {
+    display: flex;
+    align-items: center;
+}
+
+.tab__label,
+.tab__count {
+    font-weight: var(--text-body-medium-weight);
+}
+
+.tab__count {
+    margin-left: var(--space-sm);
+}
+
+// No semantic token holds the 16% white of the design's separator; the primitive is the exact value.
+.tab-separator {
+    padding: 0 var(--space-md);
+    color: var(--fog-alpha-16);
+    user-select: none;
+}
+
+// Every control is 28px high, 6px from the bar's edges. One row: it takes the space the tabs leave, and the
+// tab bar moves it under the tabs when even the shrunk search does not fit.
+.toolbar {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--space-sm);
+    margin-left: auto;
+    padding: 6px 0;
+
+    app-search {
+        flex: 0 1 282px;
+        min-width: 160px;
+    }
+
+    // Hug the label, as the design's filters do.
+    app-select {
+        flex: 0 0 auto;
+    }
+}
+
+// Scrolls inside the page; the flow groups stack in it.
+.list-container {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--space-lg);
+    min-height: 0;
+    padding: 20px 0;
+    overflow-y: auto;
+}
+
+.list-state {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 240px;
+    padding: 40px;
+    text-align: center;
+}
+
+.empty-state {
+    gap: var(--space-sm);
+    color: var(--color-text-secondary);
+
+    &__icon {
+        margin-bottom: var(--space-sm);
+        color: var(--color-text-tertiary);
+    }
+
+    &__title {
+        margin: 0;
+        color: var(--color-text-primary);
+    }
+
+    &__text {
+        margin: 0;
+    }
+}
+
+.flow-group {
+    display: flex;
+    flex-shrink: 0;
+    flex-direction: column;
+    padding-bottom: var(--space-lg);
+    border: 1px solid var(--color-table-border);
+    border-radius: var(--radius-xl);
+    background: var(--color-background-body);
+
+    &__header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-sm);
+        min-height: 48px;
+        padding: 0 var(--space-lg);
+    }
+
+    &__title {
+        display: flex;
+        align-items: center;
+        gap: var(--space-sm);
+        min-width: 0;
+    }
+
+    &__icon {
+        flex-shrink: 0;
+        color: var(--color-text-secondary);
+    }
+
+    &__name {
+        min-width: 0;
+        margin: 0;
+        overflow: hidden;
+        color: var(--color-text-primary);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__count {
+        display: inline-flex;
+        flex-shrink: 0;
+        align-items: center;
+        height: 28px;
+        padding: var(--space-2xs) var(--space-sm);
+        box-sizing: border-box;
+        border-radius: var(--radius-sm);
+        background: var(--transparent-white-8);
+        color: var(--color-text-primary);
+        white-space: nowrap;
+    }
+
+    &__requests {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-sm);
+        margin: 0;
+        padding: 0 var(--space-lg);
+        list-style: none;
+    }
+}
+
+// Pinned under the list, edge to edge, 40px high.
+.pagination-bar {
+    @include breadcrumb-page.pagination-container();
+    min-height: 48px;
+    margin: 0 (-$page-inset);
+    padding: var(--space-sm) $page-inset;
+    border-top: 1px solid var(--color-table-border);
+}
+
+.rows-per-page {
+    display: flex;
+    align-items: center;
+    gap: var(--space-lg);
+    color: var(--color-text-secondary);
+    white-space: nowrap;
+
+    &__stepper {
+        display: block;
+        width: 120px;
+    }
+}

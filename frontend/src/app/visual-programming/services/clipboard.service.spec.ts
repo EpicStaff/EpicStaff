@@ -237,6 +237,52 @@ describe('ClipboardService paste', () => {
     });
 });
 
+describe('ClipboardService paste of a Human approval node', () => {
+    function route(source: string, role: string, target: string): ConnectionModel {
+        return {
+            id: `${source}_${role}+${target}_python-in`,
+            category: 'default',
+            behavior: 'fixed',
+            type: 'bezier',
+            data: null,
+            sourceNodeId: source,
+            targetNodeId: target,
+            sourcePortId: `${source}_${role}`,
+            targetPortId: `${target}_python-in`,
+        } as ConnectionModel;
+    }
+
+    it('pastes the route to a copied target and drops the route to a target left behind', () => {
+        const flowService = TestBed.inject(FlowService);
+        const clipboard = TestBed.inject(ClipboardService);
+        const human = canvasNode('human-1', NodeType.HUMAN_APPROVAL, {
+            node_name: 'Refund approval',
+            data: { message: 'Approve the refund?', timeout_enabled: false },
+        } as Partial<NodeModel>);
+        const payOut = canvasNode('python-1', NodeType.PYTHON, { node_name: 'Pay out' });
+        const tellCustomer = canvasNode('python-2', NodeType.PYTHON, { node_name: 'Tell the customer' });
+        flowService.setFlow({
+            nodes: [human, payOut, tellCustomer],
+            connections: [
+                route('human-1', 'human-approval-approved', 'python-1'),
+                route('human-1', 'human-approval-rejected', 'python-2'),
+            ],
+        });
+        clipboard.copy({ fNodeIds: ['human-1', 'python-1'], fConnectionIds: [], fGroupIds: [] });
+
+        const { newNodes, newConnections } = clipboard.paste({ x: 400, y: 400 });
+
+        const [humanCopy, payOutCopy] = newNodes;
+        expect(humanCopy.id).not.toBe('human-1');
+        expect(newConnections).toEqual([
+            expect.objectContaining({
+                sourcePortId: `${humanCopy.id}_human-approval-approved`,
+                targetPortId: `${payOutCopy.id}_python-in`,
+            }),
+        ]);
+    });
+});
+
 describe('ClipboardService paste storage grants', () => {
     function pasteAs(files: ActionCode[], ...nodes: NodeModel[]): NodeModel[] {
         TestBed.configureTestingModule({

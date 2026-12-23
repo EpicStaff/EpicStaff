@@ -52,6 +52,7 @@ class TablesConfig(AppConfig):
             decision_table_node,
             end_node,
             file_extractor_node,
+            human_approval_node,
             key_value_node,
             knowledge_node,
             note_node,
@@ -160,4 +161,5 @@ class TablesConfig(AppConfig):
         entity_registry.register(agent_node.AgentNodeStrategy())
         entity_registry.register(task_node.TaskNodeStrategy())
         entity_registry.register(knowledge_node.KnowledgeNodeStrategy())
+        entity_registry.register(human_approval_node.HumanApprovalNodeStrategy())
         entity_registry.register(source_collection.SourceCollectionStrategy())

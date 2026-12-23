@@ -62,6 +62,7 @@ const NUMBERED_LISTS: [string, number, number][] = [
     ['classification_decision_table_node_list', LIVE_NODE_ID.classificationTable, 11],
     ['knowledge_node_list', LIVE_NODE_ID.knowledge, 12],
     ['key_value_node_list', LIVE_NODE_ID.keyValue, 13],
+    ['human_approval_node_list', LIVE_NODE_ID.humanApproval, 14],
 ];
 
 describe('node numbers on the save path', () => {
@@ -84,7 +85,8 @@ describe('node numbers on the save path', () => {
         const nodeItems = Object.entries(payload)
             .filter(([key]) => key.endsWith('_list') && key !== 'edge_list')
             .flatMap(([, items]) => items as Record<string, unknown>[]);
-        expect(nodeItems.length).toBe(16);
+        // One row per node of the fixture.
+        expect(nodeItems.length).toBe(Object.keys(LIVE_NODE_ID).length);
         for (const item of nodeItems) {
             expect(item['metadata']).not.toHaveProperty('nodeNumber');
         }

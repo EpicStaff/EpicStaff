@@ -18,7 +18,7 @@ import {
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { Router } from '@angular/router';
-import { AppIconComponent, DialogShellComponent } from '@shared/components';
+import { AppIconComponent, DialogShellComponent, WarningNoteComponent } from '@shared/components';
 import { DEFAULT_ENTITY_ICON, ENTITY_ICONS, ENTITY_TYPE_LABELS } from '@shared/constants';
 
 import {
@@ -33,7 +33,14 @@ import {
 
 @Component({
     selector: 'app-import-result-dialog',
-    imports: [CommonModule, AppIconComponent, CdkScrollable, DialogShellComponent, MatTooltipModule],
+    imports: [
+        CommonModule,
+        AppIconComponent,
+        CdkScrollable,
+        DialogShellComponent,
+        MatTooltipModule,
+        WarningNoteComponent,
+    ],
     templateUrl: './import-result-dialog.component.html',
     styleUrls: ['./import-result-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.Eager,

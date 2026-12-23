@@ -5,7 +5,14 @@ import { ConnectionModel } from '../models/connection.model';
 import { ConditionGroup } from '../models/decision-table.model';
 import { ClassificationDecisionTableNodeModel, DecisionTableNodeModel, NodeModel } from '../models/node.model';
 import { slugifyPortName } from './helpers';
-import { CDT_HEADER_HEIGHT, CDT_ROW_HEIGHT, DT_HEADER_HEIGHT, DT_ROW_HEIGHT } from './node-size.util';
+import {
+    CDT_HEADER_HEIGHT,
+    CDT_ROW_HEIGHT,
+    DT_HEADER_HEIGHT,
+    DT_ROW_HEIGHT,
+    HUMAN_APPROVAL_HEADER_HEIGHT,
+    HUMAN_APPROVAL_ROW_HEIGHT,
+} from './node-size.util';
 
 /** Vertical distance (px) within which a dropped node's input port magnetically snaps to a
  *  connected Decision Table (plain or Classification) row's output port. */
@@ -89,7 +96,7 @@ export function getRowPortCenterY(tableNode: RowBasedTableNodeModel, rowIndex: n
 
 /**
  * Snap targets for `draggedNode`'s top edge: one per incoming connection from a Decision Table
- * (plain or Classification) row — the top that centres the node's input port on that row — plus,
+ * (plain or Classification) or Human approval row — the top that centres the node's input port on that row — plus,
  * when there are two or more, their mean (so a node fed by e.g. Default + Error can sit between
  * them; the row pitch puts that midpoint off the 20px grid, so drag alone can't reach it).
  * Returns the candidate nearest `proposedPosition.y` within `ROW_SNAP_THRESHOLD_PX`, else null.
@@ -105,6 +112,18 @@ export function computeRowSnapY(
     for (const connection of connections) {
         if (connection.targetNodeId !== draggedNode.id) continue;
         const tableNode = allNodes.find((n) => n.id === connection.sourceNodeId);
+        if (tableNode?.type === NodeType.HUMAN_APPROVAL) {
+            const outputPorts = (tableNode.ports ?? []).filter((port) => port.port_type === 'output');
+            const rowIndex = outputPorts.findIndex((port) => port.id === connection.sourcePortId);
+            if (rowIndex < 0) continue;
+            const rowCenterY =
+                tableNode.position.y +
+                HUMAN_APPROVAL_HEADER_HEIGHT +
+                HUMAN_APPROVAL_ROW_HEIGHT * rowIndex +
+                HUMAN_APPROVAL_ROW_HEIGHT / 2;
+            candidates.push(rowCenterY - draggedNode.size.height / 2);
+            continue;
+        }
         if (!tableNode || (tableNode.type !== NodeType.CLASSIFICATION_TABLE && tableNode.type !== NodeType.TABLE)) {
             continue;
         }

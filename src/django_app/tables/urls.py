@@ -10,6 +10,12 @@ from ai_models.views.model_view_sets import (
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from tables.views.approval_pause_views import SessionPauseAPIView
+from tables.views.approval_views import (
+    ApprovalRequestDecideView,
+    ApprovalRequestListView,
+    ApproverCandidatesView,
+)
 from tables.views.execution_timeout_limits_views import ExecutionTimeoutLimitsAPIView
 from tables.views.flow_assistant_views import (
     FlowAssistantAuditView,
@@ -86,7 +92,7 @@ from tables.views.model_view_sets import (
 )
 from tables.views.organization_spend_views import OrganizationSpendViewSet
 from tables.views.recycle_bin_views import RecycleBinEmptyView, RecycleBinSettingsView
-from tables.views.sse_views import RunSessionSSEView
+from tables.views.sse_views import ApprovalRequestsSSEView, RunSessionSSEView
 from tables.views.storage_views import StorageAPIView
 from tables.views.subflow_dispatch_views import SubflowDispatchAPIView
 from tables.views.transfer_job_views import TransferJobViewSet
@@ -209,6 +215,27 @@ urlpatterns = [
         "internal/sessions/<int:session_id>/subflow-dispatch/",
         SubflowDispatchAPIView.as_view(),
         name="subflow-dispatch",
+    ),
+    path(
+        "internal/sessions/<int:session_id>/pause/",
+        SessionPauseAPIView.as_view(),
+        name="session-pause",
+    ),
+    path(
+        "graphs/<int:graph_id>/approver-candidates/",
+        ApproverCandidatesView.as_view(),
+        name="approver-candidates",
+    ),
+    path("approval-requests/", ApprovalRequestListView.as_view(), name="approval-requests"),
+    path(
+        "approval-requests/<int:request_id>/decide/",
+        ApprovalRequestDecideView.as_view(),
+        name="approval-request-decide",
+    ),
+    path(
+        "approval-requests/subscribe/<int:org_id>/",
+        ApprovalRequestsSSEView.as_view(),
+        name="approval-requests-subscribe",
     ),
     path("default-models/", DefaultModelsAPIView.as_view(), name="default_models"),
     path(

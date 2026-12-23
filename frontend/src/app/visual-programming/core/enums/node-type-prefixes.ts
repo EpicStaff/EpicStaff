@@ -17,4 +17,5 @@ export const NODE_TYPE_PREFIXES: Record<NodeType, string> = {
     [NodeType.SCHEDULE_TRIGGER]: 'Schedule Trigger',
     [NodeType.KNOWLEDGE_RETRIEVER]: 'Knowledge Retriever',
     [NodeType.KEY_VALUE]: 'Key-Value',
+    [NodeType.HUMAN_APPROVAL]: 'Human approval',
 };

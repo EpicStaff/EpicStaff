@@ -120,9 +120,20 @@ class CreateConversationOutput(DeskFeatures):
     operator_display_name: str
 
 
+class RunPauseOutput(BaseSchema):
+    """The run waits for a person in EpicStaff (a Human approval node); the reply comes after."""
+
+    paused_at: datetime
+    expires_at: datetime | None = Field(
+        description="When the wait times out in EpicStaff; null when it never does."
+    )
+
+
 class ConversationStateOutput(DeskFeatures):
     mode: str
     state: str
+    # While `state` is processing: set when the run waits for a person, as `run.paused` reported.
+    run_pause: RunPauseOutput | None
     # Read on every load, so a rename reaches an open widget the next time it loads.
     bot_display_name: str
     operator_display_name: str
@@ -139,6 +150,12 @@ class ConversationStateOutput(DeskFeatures):
         return cls(
             mode=conversation.mode.value,
             state=conversation.state,
+            run_pause=RunPauseOutput(
+                paused_at=conversation.run_paused_at,
+                expires_at=conversation.run_pause_expires_at,
+            )
+            if conversation.run_paused_at
+            else None,
             bot_display_name=binding.bot_display_name,
             operator_display_name=binding.operator_display_name,
             status=conversation.status.value,

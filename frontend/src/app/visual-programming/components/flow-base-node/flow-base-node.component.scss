@@ -476,7 +476,8 @@
     }
 }
 
-:host(.type-table) {
+:host(.type-table),
+:host(.type-human-approval) {
     height: auto !important;
     min-height: fit-content;
 }

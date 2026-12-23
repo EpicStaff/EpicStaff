@@ -15,6 +15,7 @@ export * from './bulk-delete-dialog/bulk-delete-dialog.component';
 export * from './bulk-select-dropdown/bulk-select-dropdown.component';
 export * from './buttons';
 export * from './checkbox/checkbox.component';
+export * from './checklist-dropdown/checklist-dropdown.component';
 export * from './chips-input/chips-input.component';
 export * from './chips-select/chips-select.component';
 export * from './cofirm-dialog';

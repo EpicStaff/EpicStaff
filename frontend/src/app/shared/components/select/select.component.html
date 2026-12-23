@@ -24,6 +24,64 @@
             }
             {{ readonlyDisplayText() }}
         </span>
+    } @else if (searchesInTrigger()) {
+        <div class="selector">
+            <div
+                #triggerBtn
+                class="selector__btn selector__btn--search"
+                data-test="select-trigger"
+                [ngClass]="'selector__btn--' + mod()"
+                [class.selector__btn--invalid]="invalid()"
+                [class.selector__btn--open]="open()"
+                [class.selector__btn--transparent]="transparent()"
+                [class.selector__btn--disabled]="isDisabled()"
+                (click)="onTriggerSearchClick()"
+            >
+                <input
+                    #triggerSearchInput
+                    class="selector__trigger-search"
+                    data-test="select-search-input"
+                    type="text"
+                    role="combobox"
+                    aria-autocomplete="list"
+                    [value]="search()"
+                    [placeholder]="placeholder()"
+                    [disabled]="isDisabled()"
+                    [attr.aria-label]="ariaLabelledby() ? null : placeholder()"
+                    [attr.aria-labelledby]="ariaLabelledby()"
+                    [attr.aria-describedby]="ariaDescribedby()"
+                    [attr.aria-invalid]="invalid() || null"
+                    [attr.aria-expanded]="open()"
+                    [attr.aria-controls]="open() ? dropdownId : null"
+                    (focus)="openFromTriggerSearch()"
+                    (input)="onTriggerSearchInput(triggerSearchInput.value)"
+                    (keydown)="onTriggerSearchKeydown($event)"
+                />
+                @if (loading()) {
+                    <div
+                        class="selector__spinner"
+                        [ngClass]="'selector__spinner--' + mod()"
+                    ></div>
+                } @else {
+                    <svg
+                        class="selector__chevron"
+                        [class.selector__chevron--open]="open()"
+                        [ngClass]="'selector__chevron--' + mod()"
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                    >
+                        <path
+                            d="M6 9l6 6 6-6"
+                            stroke="currentColor"
+                            stroke-width="2"
+                            fill="none"
+                            stroke-linecap="round"
+                        />
+                    </svg>
+                }
+            </div>
+        </div>
     } @else {
         <div class="selector">
             <button
@@ -119,12 +177,12 @@
         class="selector__dropdown"
         cdkTrapFocus
         [attr.id]="dropdownId"
-        [cdkTrapFocusAutoCapture]="true"
+        [cdkTrapFocusAutoCapture]="!searchesInTrigger()"
         [attr.data-tour]="dropdownDataAnchor()"
         [class.selector__dropdown--boxed]="variant() === 'boxed'"
         [class.selector__dropdown--toolbar]="appearance() === 'toolbar'"
     >
-        @if (showSearch()) {
+        @if (showSearch() && !searchesInTrigger()) {
             <div class="selector__search-wrapper">
                 <input
                     class="selector__search"

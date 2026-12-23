@@ -1,0 +1,22 @@
+// The node reuses the Decision Table's styles; only the header warning badge is added, as the CDT draws it.
+.decision-table__header {
+    .node-badge {
+        flex-shrink: 0;
+        min-width: 0;
+        max-width: 60%;
+        margin-left: auto;
+        box-sizing: border-box;
+        padding: 2px 6px;
+        border-radius: 10px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .blocked-badge {
+        font-size: 0.6875rem;
+        background: var(--red-400-alpha-15);
+        color: var(--red-405);
+        border: 1px solid var(--red-400-alpha-60);
+    }
+}

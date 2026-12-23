@@ -3,7 +3,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { copyWithFeedback } from '@shared/utils';
+import { copyWithFeedback, tickingNow } from '@shared/utils';
 
 import { PhoneLayoutService } from '../../../../core/services/phone-layout.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -24,7 +24,6 @@ import { holderName } from '../../utils/conversation-holder.util';
 import { deskRulesOf, visitorName, waitDuration } from '../../utils/conversation-row.util';
 import { sectionOfConversation } from '../../utils/conversation-section.util';
 import { isWaitingForPerson, isWaitOverdue, WAIT_OVERDUE_NOTE, WAIT_TICK_MS } from '../../utils/conversation-wait.util';
-import { tickingNow } from '../../utils/ticking-now.util';
 import { ChatActionMenuComponent, ChatActionMenuItem } from '../chat-action-menu/chat-action-menu.component';
 import { ChatUsageRingComponent } from '../chat-usage-ring/chat-usage-ring.component';
 import { ConversationAvatarComponent } from '../conversation-avatar/conversation-avatar.component';

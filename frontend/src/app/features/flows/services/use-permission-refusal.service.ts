@@ -13,10 +13,19 @@ export const FLOW_WITH_TRIGGER_NODES_REQUIRES_USE_PERMISSION = 'flow_with_trigge
  *  that reads secrets for a user without Secrets:Use; nothing is created. The trigger node refusal wins when both apply. */
 export const CODE_WITH_SECRETS_REQUIRES_SECRETS_USE_PERMISSION = 'code_with_secrets_requires_secrets_use_permission';
 
+/** The 403 the backend sends when a save, import, paste, version restore, copy, new flow from a version or Recycle
+ *  Bin restore would add or change Human approval node approvers for a user without Flows:Use; nothing is changed. */
+export const APPROVERS_NEED_RUN_PERMISSION = 'approvers_need_run_permission';
+
+/** The same refusal, for a user with Flows:Use but without Members:Read. */
+export const APPROVERS_NEED_MEMBER_VIEW_PERMISSION = 'approvers_need_member_view_permission';
+
 export const USE_PERMISSION_REQUIRED_TITLE = 'Use permission required';
 
-/** An operation refused when what it brings in contains trigger nodes (without Flows:Use) or code that reads
- *  secrets (without Secrets:Use). */
+export const MEMBER_VIEW_PERMISSION_REQUIRED_TITLE = 'Members permission required';
+
+/** An operation refused when what it brings in contains trigger nodes or Human approval node approvers (without
+ *  Flows:Use), or code that reads secrets (without Secrets:Use). */
 export type UsePermissionRefusalOperation =
     | 'copy'
     | 'import'
@@ -50,17 +59,19 @@ function refusalCode(error: unknown): string | null {
     if (!(error instanceof HttpErrorResponse) || error.status !== 403) return null;
     const code = extractErrorCode(error);
     return code === FLOW_WITH_TRIGGER_NODES_REQUIRES_USE_PERMISSION ||
-        code === CODE_WITH_SECRETS_REQUIRES_SECRETS_USE_PERMISSION
+        code === CODE_WITH_SECRETS_REQUIRES_SECRETS_USE_PERMISSION ||
+        code === APPROVERS_NEED_RUN_PERMISSION ||
+        code === APPROVERS_NEED_MEMBER_VIEW_PERMISSION
         ? code
         : null;
 }
 
 /**
- * Handles the refusal of an operation that would bring trigger nodes into a flow for a user without
- * Flows:Use, or code that reads secrets for a user without Secrets:Use, and of an action that needs Flows:Use
- * itself (`showActionRefusal`): says why in an OK-only warning dialog. `catchRefusal` does so for the backend's
- * refusal and completes without emitting, so the caller's success and error handling both stay silent; any other
- * error passes through unchanged. The text is the frontend's own, per operation.
+ * Handles the refusal of an operation that would bring trigger nodes or Human approval node approvers into a flow
+ * for a user without Flows:Use, or code that reads secrets for a user without Secrets:Use, and of an action that
+ * needs Flows:Use itself (`showActionRefusal`): says why in an OK-only warning dialog. `catchRefusal` does so for
+ * the backend's refusal and completes without emitting, so the caller's success and error handling both stay
+ * silent; any other error passes through unchanged. The text is the frontend's own, per operation.
  */
 @Injectable({
     providedIn: 'root',
@@ -76,6 +87,10 @@ export class UsePermissionRefusalService {
             }
             if (code === CODE_WITH_SECRETS_REQUIRES_SECRETS_USE_PERMISSION) {
                 this.showSecretsRefusal(operation);
+            } else if (code === APPROVERS_NEED_RUN_PERMISSION) {
+                this.showApproversRefusal(operation);
+            } else if (code === APPROVERS_NEED_MEMBER_VIEW_PERMISSION) {
+                this.showApproversMemberViewRefusal(operation);
             } else {
                 this.showRefusal(operation);
             }
@@ -92,6 +107,35 @@ export class UsePermissionRefusalService {
             title: USE_PERMISSION_REQUIRED_TITLE,
             message: `${source} contains trigger nodes (Webhook, Telegram, Schedule).`,
             caution: `${action} requires the <strong>Use</strong> permission on flows.`,
+            type: 'warning',
+            hideConfirm: true,
+            cancelText: 'OK',
+        });
+    }
+
+    /** Says, OK-only, why bringing in Human approval node approvers needs Flows:Use; also for refusals the frontend
+     *  decides itself. */
+    showApproversRefusal(operation: UsePermissionRefusalOperation): void {
+        const { source, action } = REFUSAL_COPY[operation];
+        // Static text only, as in `showRefusal`.
+        this.confirmationDialog.confirm({
+            title: USE_PERMISSION_REQUIRED_TITLE,
+            message: `${source} contains Human approval nodes and their approvers.`,
+            caution: `${action} requires the <strong>Use</strong> permission on flows.`,
+            type: 'warning',
+            hideConfirm: true,
+            cancelText: 'OK',
+        });
+    }
+
+    /** Says, OK-only, why bringing in Human approval node approvers needs Members:Read. */
+    showApproversMemberViewRefusal(operation: UsePermissionRefusalOperation): void {
+        const { source, action } = REFUSAL_COPY[operation];
+        // Static text only, as in `showRefusal`.
+        this.confirmationDialog.confirm({
+            title: MEMBER_VIEW_PERMISSION_REQUIRED_TITLE,
+            message: `${source} contains Human approval nodes and their approvers.`,
+            caution: `${action} requires the <strong>Read</strong> permission on members.`,
             type: 'warning',
             hideConfirm: true,
             cancelText: 'OK',

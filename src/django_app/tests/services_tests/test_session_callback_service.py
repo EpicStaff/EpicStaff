@@ -169,7 +169,7 @@ def test_reap_enqueues_stale_row_of_finished_session(session, status):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("status", ["pending", "run", "wait_for_user"])
+@pytest.mark.parametrize("status", ["pending", "run"])
 def test_reap_fails_stale_row_of_stuck_session_and_clears_secret(session, status):
     _register(session)
     _age(session, status=status, time_to_live=60, idle_for=timedelta(hours=1))
@@ -182,18 +182,50 @@ def test_reap_fails_stale_row_of_stuck_session_and_clears_secret(session, status
 
 
 @pytest.mark.django_db
+def test_reap_leaves_a_session_waiting_for_approval_alone(session):
+    # A wait for a person can outlast the time to live; the session is not lost.
+    _register(session)
+    _age(session, status="wait_for_user", time_to_live=60, idle_for=timedelta(hours=1))
+
+    SessionCallbackService().reap_stale(timezone.now())
+
+    callback = SessionCallback.objects.get(session=session)
+    assert callback.status == SessionCallback.Status.REGISTERED
+    assert callback.encrypted_secret != ""
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
-    "time_to_live, idle_for, expected",
+    "time_to_live, time_to_live_used, idle_for, expected",
     [
-        (60, timedelta(seconds=60) + STALE_MARGIN - timedelta(seconds=30), "registered"),
-        (60, timedelta(seconds=60) + STALE_MARGIN + timedelta(seconds=30), "failed"),
-        (0, timedelta(days=365), "registered"),
-        (-1, timedelta(days=365), "registered"),
+        (60, 0, timedelta(seconds=60) + STALE_MARGIN - timedelta(seconds=30), "registered"),
+        (60, 0, timedelta(seconds=60) + STALE_MARGIN + timedelta(seconds=30), "failed"),
+        (0, 0, timedelta(days=365), "registered"),
+        (-1, 0, timedelta(days=365), "registered"),
+        # A resumed session that ran 40 of its 60 minutes before the pause has 20 left.
+        pytest.param(
+            3600,
+            2400,
+            timedelta(minutes=20) + STALE_MARGIN - timedelta(seconds=30),
+            "registered",
+            id="resumed-within-the-rest",
+        ),
+        pytest.param(
+            3600,
+            2400,
+            timedelta(minutes=20) + STALE_MARGIN + timedelta(seconds=30),
+            "failed",
+            id="resumed-past-the-rest",
+        ),
     ],
 )
-def test_reap_waits_for_the_session_deadline(session, time_to_live, idle_for, expected):
+def test_reap_waits_for_the_session_deadline(
+    session, time_to_live, time_to_live_used, idle_for, expected
+):
     _register(session)
     _age(session, status="run", time_to_live=time_to_live, idle_for=idle_for)
+    if time_to_live_used:
+        Session.objects.filter(pk=session.pk).update(time_to_live_used=time_to_live_used)
 
     SessionCallbackService().reap_stale(timezone.now())
 

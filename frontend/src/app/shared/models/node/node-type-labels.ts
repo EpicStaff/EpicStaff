@@ -18,4 +18,5 @@ export const FLOW_NODE_TYPE_LABELS: Partial<Record<NodeType, string>> = {
     [NodeType.NOTE]: 'Note',
     [NodeType.KEY_VALUE]: 'Key-Value Node',
     [NodeType.KNOWLEDGE_RETRIEVER]: 'Knowledge Retriever Node',
+    [NodeType.HUMAN_APPROVAL]: 'Human Approval Node',
 };

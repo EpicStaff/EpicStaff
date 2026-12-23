@@ -21,6 +21,13 @@
                     >
                         All sessions
                     </app-button>
+                    <app-button
+                        type="ghost"
+                        [leftIcon]="'list-check'"
+                        (click)="navigateToApprovals()"
+                    >
+                        Approvals
+                    </app-button>
                 }
 
                 <!-- Outside the select-mode branches: entering select mode must not recreate it (and close its menu). -->

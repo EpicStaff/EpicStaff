@@ -543,6 +543,7 @@ FRONTEND_NODE_TYPES = {
     "schedule-trigger",
     "knowledge-retriever",
     "key-value",
+    "human-approval",
 }
 
 
