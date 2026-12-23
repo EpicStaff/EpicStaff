@@ -20,9 +20,7 @@ from tables.serializers.model_serializers import (
     TelegramTriggerNodeSerializer,
     WebhookTriggerNodeSerializer,
 )
-from tables.serializers.model_serializers.node_serializers.flow_control_serializers import (
-    ClassificationConditionGroupSectionSerializer,
-)
+from tables.serializers.utils.uuid_fields import StrictUUIDField
 
 
 class BulkSaveEntityMixin:
@@ -44,15 +42,6 @@ class BulkSaveEntityMixin:
             required=False, min_value=1, write_only=True
         )
         return fields
-
-
-class StrictUUIDField(serializers.UUIDField):
-    """UUIDField that accepts strings only; DRF would also take an integer as a uuid."""
-
-    def to_internal_value(self, data):
-        if not isinstance(data, str):
-            self.fail("invalid")
-        return super().to_internal_value(data)
 
 
 class BulkSaveNodeMixin(BulkSaveEntityMixin):
@@ -114,21 +103,6 @@ class ClassificationDecisionTableNodeBulkSerializer(
     BulkSaveNodeMixin, ClassificationDecisionTableNodeSerializer
 ):
     pass
-
-
-class ClassificationConditionGroupSectionBulkSerializer(
-    ClassificationConditionGroupSectionSerializer
-):
-    """
-    Validates one section of a classification decision table in a bulk save.
-
-    The client always sends the section id: bulk save upserts sections by it. Declaring
-    `id` here also drops the UniqueValidator the model serializer adds for it, which
-    would reject re-saving every stored section. An id that belongs to another node is
-    refused at write time by SectionIdConflictError.
-    """
-
-    id = StrictUUIDField()
 
 
 class DecisionTableNodeBulkSerializer(BulkSaveNodeMixin, DecisionTableNodeSerializer):

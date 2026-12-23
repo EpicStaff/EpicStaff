@@ -9,6 +9,7 @@ import {
     ButtonComponent,
     CheckboxComponent,
     CustomInputComponent,
+    Spinner2Component,
     ValidationErrorsComponent,
 } from '@shared/components';
 import { ServerErrorsDirective, ServerErrorsRef } from '@shared/directives';
@@ -38,6 +39,7 @@ const LOGIN_THROTTLED_FALLBACK_MESSAGE = 'Too many login attempts. Please try ag
         CheckboxComponent,
         AppSvgIconComponent,
         ServerErrorsDirective,
+        Spinner2Component,
     ],
     templateUrl: './login-page.component.html',
     styleUrls: ['./login-page.component.scss'],
