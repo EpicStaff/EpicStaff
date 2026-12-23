@@ -296,51 +296,15 @@ class BulkDeleteResultSerializer(serializers.Serializer):
 
 
 class GraphNodesPartialExportSerializer(serializers.Serializer):
-    python_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    audio_transcription_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    file_extractor_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    key_value_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    subgraph_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    webhook_trigger_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    telegram_trigger_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    decision_table_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    classification_decision_table_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    graph_note_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    schedule_trigger_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    knowledge_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    agent_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    task_node_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
-    edge_list = serializers.ListField(
-        child=serializers.IntegerField(min_value=1), required=False, default=list
-    )
+    """Ids of the nodes and edges to export, one list per node list key."""
+
+    def get_fields(self):
+        return {
+            list_key: serializers.ListField(
+                child=serializers.IntegerField(min_value=1), required=False, default=list
+            )
+            for list_key in (*LIST_KEY_TO_ENTITY_TYPE, "edge_list")
+        }
 
     def validate(self, attrs):
         if not any(attrs.get(key) for key in LIST_KEY_TO_ENTITY_TYPE):
