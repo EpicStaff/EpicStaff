@@ -32,21 +32,23 @@
             />
             <span class="section-label">Labels</span>
         </div>
-        <button
-            *appHasPermission="[resourceCode(), ActionCode.Create]"
-            type="button"
-            class="add-btn"
-            data-test="label-sidebar-add-button"
-            aria-label="Add label"
-            (click)="startAddRootLabel()"
-            matTooltip="Add label"
-            matTooltipPosition="above"
-        >
-            <app-svg-icon
-                icon="plus"
-                size="1rem"
-            />
-        </button>
+        @if (!readonly()) {
+            <button
+                *appHasPermission="[resourceCode(), ActionCode.Create]"
+                type="button"
+                class="add-btn"
+                data-test="label-sidebar-add-button"
+                aria-label="Add label"
+                (click)="startAddRootLabel()"
+                matTooltip="Add label"
+                matTooltipPosition="above"
+            >
+                <app-svg-icon
+                    icon="plus"
+                    size="1rem"
+                />
+            </button>
+        }
     </div>
 
     <!-- Root label add input -->
@@ -207,7 +209,7 @@
                         matTooltip="Built-in label"
                         matTooltipPosition="above"
                     />
-                } @else {
+                } @else if (!readonly()) {
                     <div class="item-actions">
                         <button
                             *appHasPermission="[resourceCode(), ActionCode.Create]"

@@ -1,0 +1,10 @@
+{
+  "labels": [
+    {"id": 1, "name": "Getting started", "color": "purple"},
+    {"id": 2, "name": "Customer support", "color": "blue"}
+  ],
+  "examples": [
+    {"slug": "summarize-a-text", "file": "summarize-a-text.json", "label_ids": [1], "order": 1},
+    {"slug": "online-store-support", "file": "online-store-support.json", "label_ids": [2], "order": 2}
+  ]
+}

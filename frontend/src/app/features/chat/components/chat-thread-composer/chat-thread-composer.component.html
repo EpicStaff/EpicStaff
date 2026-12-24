@@ -85,6 +85,8 @@
                 rows="1"
                 placeholder="Type a message…"
                 [attr.aria-label]="isVisitor() ? 'Message as the visitor' : 'Reply as operator'"
+                [attr.aria-describedby]="isMessageTooLong() ? messageTooLongId : null"
+                [attr.aria-invalid]="isMessageTooLong()"
                 [formControl]="message"
                 (keydown)="onKeydown($event)"
             ></textarea>
@@ -132,7 +134,24 @@
                 }
                 — {{ shortcutHint().action }}
             </p>
+            @if (messageCounter(); as counter) {
+                <p
+                    class="composer__counter"
+                    [class.composer__counter--over]="isMessageTooLong()"
+                >
+                    {{ counter.count | number }} / {{ counter.max | number }}
+                </p>
+            }
         </div>
+        @if (isMessageTooLong()) {
+            <p
+                class="composer__error text-body-small"
+                role="alert"
+                [id]="messageTooLongId"
+            >
+                Too long for this desk: at most {{ messageCounter()?.max | number }} characters.
+            </p>
+        }
         @if (isVisitor()) {
             <!-- Opens under its toggle. -->
             <div
@@ -160,7 +179,7 @@
             </div>
             @if (extraDataError(); as error) {
                 <p
-                    class="composer__extra-error text-body-small"
+                    class="composer__error text-body-small"
                     role="alert"
                 >
                     {{ error }}

@@ -91,6 +91,9 @@ DEFAULT_ORGANIZATION_NAME = "Organization"
 
 TELEGRAM_TRIGGER_FIELDS_PATH = BASE_DIR / "tables/utils/data/telegram_fields.json"
 
+# The read-only example flows Flows → Templates lists: export files plus their catalog.json.
+EXAMPLE_FLOWS_DIR = BASE_DIR / "tables/example_flows"
+
 GRAPH_WS_TICKET_TTL = 30
 
 

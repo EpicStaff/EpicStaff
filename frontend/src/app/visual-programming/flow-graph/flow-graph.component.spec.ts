@@ -31,6 +31,7 @@ import { PermissionRequirement, PermissionsService } from '../../services/auth/p
 import { ProfileService } from '../../services/auth/profile.service';
 import { ToastService } from '../../services/notifications';
 import { provideLoadedExecutionTimeoutLimits } from '../../shared/services/execution-timeout-limits/execution-timeout-limits.testing';
+import { AgentNodePanelComponent } from '../components/node-panels/agent-node-panel/agent-node-panel.component';
 import { NodePanelShellComponent } from '../components/node-panels/node-panel-shell/node-panel-shell.component';
 import { ScheduleTriggerNodePanelComponent } from '../components/node-panels/schedule-trigger-node-panel/schedule-trigger-node-panel.component';
 import { MouseTrackerDirective } from '../core/directives/mouse-tracker.directive';
@@ -47,9 +48,11 @@ import {
     ScheduleTriggerNodeModel,
     SubGraphNodeModel,
 } from '../core/models/node.model';
+import { FLOW_EDITOR_EXAMPLE, FlowEditorExample } from '../core/providers/flow-editor-example.token';
 import { FLOW_EDITOR_PREVIEW } from '../core/providers/flow-editor-preview.token';
 import { ClipboardService } from '../services/clipboard.service';
 import { FlowService } from '../services/flow.service';
+import { FlowIssuesService } from '../services/flow-issues.service';
 import { HUMAN_APPROVAL_NODES_NEED_USE_MESSAGE } from '../services/flow-readonly.service';
 import { NodeAuthorshipStore } from '../services/node-authorship.store';
 import { SavedFlowStateService } from '../services/saved-flow-state.service';
@@ -70,7 +73,14 @@ import {
     getNodeDiff,
     hasTriggerNodeWrites,
 } from '../utils/save';
-import { liveAgent, liveDecisionTable, liveGraph, livePython, liveTask } from '../utils/testing/live-graph.fixture';
+import {
+    LIVE_NODE_UUID,
+    liveAgent,
+    liveDecisionTable,
+    liveGraph,
+    livePython,
+    liveTask,
+} from '../utils/testing/live-graph.fixture';
 import {
     FLOW_ACTIONS_WITH_USE,
     FLOW_ACTIONS_WITHOUT_USE,
@@ -695,11 +705,13 @@ describe('FlowGraphComponent', () => {
 
         /**
          * The real canvas template with the real Foblex canvas and the real panel shell; the user's gestures
-         * arrive as the events Foblex and the child components emit into the template's bindings.
+         * arrive as the events Foblex and the child components emit into the template's bindings. An `example` is
+         * shown in preview mode, as the example page shows it.
          */
         function mountCanvas(
             flowActions: ActionCode[],
-            nodes: NodeModel[] = [noteNode(), scheduleTriggerNode()]
+            nodes: NodeModel[] = [noteNode(), scheduleTriggerNode()],
+            example: FlowEditorExample | null = null
         ): FlowGraphComponent {
             // jsdom has neither layout nor ResizeObserver; Foblex only needs the observer to exist.
             vi.stubGlobal(
@@ -719,6 +731,8 @@ describe('FlowGraphComponent', () => {
                     provideHttpClientTesting(),
                     provideLoadedExecutionTimeoutLimits(),
                     { provide: Dialog, useValue: { open: vi.fn(), openDialogs: [] } },
+                    { provide: FLOW_EDITOR_PREVIEW, useValue: example !== null },
+                    { provide: FLOW_EDITOR_EXAMPLE, useValue: example },
                     NodeAuthorshipStore,
                 ],
             });
@@ -1101,6 +1115,87 @@ describe('FlowGraphComponent', () => {
             component.emitSave();
 
             expect(saved).toEqual([flowService.getFlowState()]);
+        });
+
+        describe('focusing a node by its uuid, as the example page does', () => {
+            const agent = mapGraphDtoToFlowModel(liveGraph).nodes.find((node) => node.type === NodeType.AGENT)!;
+
+            /** The trigger node's panel open, then multi-select on with the note and the trigger node picked. */
+            function mountWithMultiSelection(): FlowGraphComponent {
+                TestBed.overrideComponent(AgentNodePanelComponent, { set: { template: '', imports: [] } });
+                const component = mountCanvas(FLOW_ACTIONS_WITH_USE, [noteNode(), scheduleTriggerNode(), agent]);
+                // Foblex keeps a selection only on a laid-out canvas, which jsdom lacks: this one keeps what it is told.
+                const canvas = flowElement().injector.get(FFlowComponent);
+                let selection = { fNodeIds: [] as string[], fGroupIds: [] as string[], fConnectionIds: [] as string[] };
+                vi.spyOn(canvas, 'select').mockImplementation((nodeIds: string[], connectionIds: string[]) => {
+                    selection = { fNodeIds: [...nodeIds], fGroupIds: [], fConnectionIds: [...connectionIds] };
+                });
+                vi.spyOn(canvas, 'getSelection').mockImplementation(() => selection);
+                const nodeOnCanvas = (id: string): DebugElement =>
+                    fixture.debugElement
+                        .queryAll(By.directive(FNodeDirective))
+                        .find((element) => element.injector.get(FNodeDirective).fId() === id)!;
+                nodeOnCanvas('schedule-1').triggerEventHandler('editClicked', flowNode('schedule-1'));
+                child('[data-test="flow-editor-multi-select-toggle"]').triggerEventHandler('clicked');
+                nodeOnCanvas('note-1').triggerEventHandler('editClicked', flowNode('note-1'));
+                nodeOnCanvas('schedule-1').triggerEventHandler('editClicked', flowNode('schedule-1'));
+                fixture.detectChanges();
+                return component;
+            }
+
+            function canvasState(component: FlowGraphComponent): object {
+                return {
+                    multiSelect: component.selectionManager.multiSelectActive(),
+                    selected: [...flowElement().injector.get(FFlowComponent).getSelection().fNodeIds].sort(),
+                    panelNodeId: TestBed.inject(SidePanelService).selectedNodeId(),
+                };
+            }
+
+            it('leaves multi-select, selects only that node and opens its panel', () => {
+                const component = mountWithMultiSelection();
+
+                component.focusNodeByUuid(LIVE_NODE_UUID.agent);
+                fixture.detectChanges();
+
+                expect(canvasState(component)).toEqual({
+                    multiSelect: false,
+                    selected: [agent.id],
+                    panelNodeId: agent.id,
+                });
+            });
+
+            it('changes nothing for a uuid no node has', () => {
+                const component = mountWithMultiSelection();
+                const before = { multiSelect: true, selected: ['note-1', 'schedule-1'], panelNodeId: 'schedule-1' };
+                expect(canvasState(component)).toEqual(before);
+
+                component.focusNodeByUuid('00000000-0000-4000-8000-0000000000ff');
+                fixture.detectChanges();
+
+                expect(canvasState(component)).toEqual(before);
+            });
+        });
+
+        it.each<{ canvas: string; example: FlowEditorExample | null; shown: boolean }>([
+            { canvas: 'the live editor', example: null, shown: true },
+            {
+                canvas: 'an example',
+                example: {
+                    readOnlyMessage: '',
+                    agentNamesByNodeUuid: signal(new Map<string, string>()),
+                    highlightedNodeUuids: signal(new Set<string>()),
+                },
+                shown: false,
+            },
+        ])('with the issues panel left open by another flow, $canvas shows issues: $shown', ({ example, shown }) => {
+            mountCanvas(FLOW_ACTIONS_WITH_USE, undefined, example);
+            TestBed.inject(FlowIssuesService).isPanelOpen.set(true);
+            fixture.detectChanges();
+
+            expect({ button: !!child('.issues-btn'), panel: !!child('app-issues-panel') }).toEqual({
+                button: shown,
+                panel: shown,
+            });
         });
 
         describe('partial import', () => {

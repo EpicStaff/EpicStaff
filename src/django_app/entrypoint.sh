@@ -61,6 +61,10 @@ python manage.py fix_sequences
 echo "Uploading models..."
 python manage.py upload_models
 
+# Validate the example flows in tables/example_flows/; an invalid file stops startup.
+echo "Checking example flows..."
+python manage.py check_example_flows
+
 # Seed/rotate the singleton system API key from DJANGO_API_KEY.
 echo "Seeding system API key..."
 python manage.py seed_system_api_key

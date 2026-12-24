@@ -142,6 +142,7 @@ HOOK_RECORDED_ROUTES = frozenset(
         # ImportService records each main entity the file creates.
         "POST api/agent-definitions/import/",
         "POST api/audit-filter-presets/import/",
+        "POST api/example-flows/<slug>/save-as-flow/",
         "POST api/graphs/import/",
         "POST api/mcp-tools/import/",
         "POST api/python-code-tool/import/",

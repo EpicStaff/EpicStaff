@@ -49,6 +49,7 @@ import {
     ToolNodeModel,
 } from '../../core/models/node.model';
 import { CustomPortId } from '../../core/models/port.model';
+import { FLOW_EDITOR_EXAMPLE } from '../../core/providers/flow-editor-example.token';
 import { NOTE_COLORS } from '../../core/utils/note-colors.util';
 import { FlowService } from '../../services/flow.service';
 import { FlowDiffStateService } from '../../services/flow-diff-state.service';
@@ -97,6 +98,8 @@ export class FlowBaseNodeComponent implements OnInit {
     private readonly flowDiffState = inject(FlowDiffStateService);
     private readonly webhookTriggerStates = inject(WebhookTriggerStatesStorageService);
     private readonly tourActions = inject(CreateFlowTourActions);
+    /** An example nulls its references on purpose: the warnings those empty fields would raise are noise there. */
+    protected readonly hidesWarnings = inject(FLOW_EDITOR_EXAMPLE) !== null;
 
     @Input({ required: true }) node!: NodeModel;
     @Output() fNodeSizeChange = new EventEmitter<{
@@ -369,6 +372,7 @@ export class FlowBaseNodeComponent implements OnInit {
 
     /** The one badge the header shows: the single warning as it is, or a chip when there are several. */
     protected get headerWarning(): (NodeWarningBadge & { tooltipClass: string }) | null {
+        if (this.hidesWarnings) return null;
         const badges = this.flowIssues.nodeWarnings(this.node);
         if (badges.length === 0) return null;
         if (badges.length === 1) return { ...badges[0], tooltipClass: '' };
