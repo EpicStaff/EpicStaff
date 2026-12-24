@@ -1,13 +1,14 @@
 from uuid import UUID
 
-from tables.serializers.graph_bulk_save_serializers import (
-    ClassificationConditionGroupSectionBulkSerializer,
-)
+from rest_framework.exceptions import ValidationError
 from tables.serializers.model_serializers.node_serializers.flow_control_serializers import (
+    ClassificationConditionGroupSectionSerializer,
     ClassificationConditionGroupSerializer,
 )
 from tables.services.classification_decision_table_node_children import (
     CLASSIFICATION_CONDITION_GROUP_INPUT_FIELDS,
+    assert_distinct_section_ids,
+    assert_unique_route_codes,
 )
 from tables.services.graph_bulk_save_service.data_types import NodeRef
 from tables.services.graph_bulk_save_service.factories.base import NodeSaveableFactory
@@ -49,11 +50,15 @@ class ClassificationDecisionTableNodeSaveableFactory(NodeSaveableFactory):
         # The validated ids are UUID objects, so a group's `section` reference is
         # normalised to the same canonical form below. None keeps the stored sections.
         if sections_data is not None:
-            sections_serializer = ClassificationConditionGroupSectionBulkSerializer(
+            sections_serializer = ClassificationConditionGroupSectionSerializer(
                 data=sections_data, many=True
             )
             if sections_serializer.is_valid():
                 sections_data = sections_serializer.validated_data
+                try:
+                    assert_distinct_section_ids(sections_data)
+                except ValidationError as error:
+                    preprocess_errors.append(error.detail)
             else:
                 preprocess_errors.append({"sections": sections_serializer.errors})
 
@@ -80,6 +85,10 @@ class ClassificationDecisionTableNodeSaveableFactory(NodeSaveableFactory):
                         group_data["section"] = self._canonical_section_reference(
                             group_data["section"]
                         )
+                try:
+                    assert_unique_route_codes(condition_groups_data)
+                except ValidationError as error:
+                    preprocess_errors.append(error.detail)
             else:
                 preprocess_errors.append({"condition_groups": groups_serializer.errors})
 

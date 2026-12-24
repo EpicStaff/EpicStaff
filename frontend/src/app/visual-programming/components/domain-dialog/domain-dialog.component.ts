@@ -773,7 +773,7 @@ export class DomainDialogComponent implements OnDestroy {
         const insertValue = `context.${item.path}`;
 
         const root = parseTree(text, [], this.parseOptions);
-        const nodeAtCursor = root ? findNodeAtOffset(root, offset, true) : undefined;
+        const nodeAtCursor = root ? findNodeAtOffset(root, offset) : undefined;
         const stringNode = this.findEnclosingStringNode(nodeAtCursor);
 
         if (stringNode) {

@@ -2044,6 +2044,7 @@ export class FlowGraphComponent implements OnInit, OnChanges, OnDestroy {
     protected onIssueClick({ path }: Issue): void {
         const node = this.flowService.nodes().find((candidate) => candidate.id === path);
         if (!node) return;
+        this.flowIssues.isPanelOpen.set(false);
         this.onZoomInNode(node);
         if (node.type !== NodeType.START) void this.sidePanelService.trySelectNode(node);
     }
