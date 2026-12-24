@@ -128,6 +128,7 @@
                     class="title-column"
                     [class.has-node-number]="isNumberedNode"
                     [class.is-number-pinned]="isNodeNumberPinned"
+                    [class.has-key-value-caption]="keyValueSummaryValue"
                 >
                     <div class="title">
                         @if (isTriggerActive) {
@@ -143,23 +144,27 @@
                             >{{ getNodeTitle() }}</span
                         >
                     </div>
-                    @if (isNumberedNode) {
-                        <div class="node-number-line">#{{ node.nodeNumber }}</div>
-                    }
                     @if (keyValueSummaryValue) {
-                        <div
-                            class="key-value-caption"
-                            aria-hidden="true"
-                            [matTooltip]="keyValueSummaryValue.full"
-                            matTooltipPosition="above"
-                        >
-                            @for (part of keyValueSummaryValue.captionParts; track $index) {
-                                @if (!$first) {
-                                    <span class="summary-separator">/</span>
-                                }
-                                <span>{{ part }}</span>
+                        <div class="node-meta-line">
+                            @if (isNumberedNode) {
+                                <span class="node-number-line">#{{ node.nodeNumber }}</span>
                             }
+                            <div
+                                class="key-value-caption"
+                                aria-hidden="true"
+                                [matTooltip]="keyValueSummaryValue.full"
+                                matTooltipPosition="above"
+                            >
+                                @for (part of keyValueSummaryValue.captionParts; track $index) {
+                                    @if (!$first) {
+                                        <span class="summary-separator">/</span>
+                                    }
+                                    <span>{{ part }}</span>
+                                }
+                            </div>
                         </div>
+                    } @else if (isNumberedNode) {
+                        <div class="node-number-line">#{{ node.nodeNumber }}</div>
                     }
                 </div>
                 @if (node.type === NodeType.SUBGRAPH && !isBlockedSubgraph && getSelectedFlowUrl()) {

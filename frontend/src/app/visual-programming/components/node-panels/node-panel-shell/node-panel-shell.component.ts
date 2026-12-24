@@ -78,6 +78,7 @@ interface PanelInstanceView {
                 #panel
                 class="node-panel"
                 data-test="node-panel"
+                tabindex="-1"
                 [attr.aria-label]="nodeNameToDisplay() || 'Node panel'"
                 [attr.data-tour]="createFlowTourAnchors.nodeSettingsPanel"
                 [class.shake-attention]="isShaking()"
@@ -397,6 +398,12 @@ export class NodePanelShellComponent {
             if (node) {
                 if (this.previousNodeId !== node.id) {
                     this.isExpanded.set(false);
+                    // The tour keeps the focus on its own popover while it locks the panel.
+                    if (!untracked(() => this.readOnly())) {
+                        afterNextRender(() => this.panel()?.nativeElement.focus({ preventScroll: true }), {
+                            injector: this.injector,
+                        });
+                    }
                 }
 
                 // Auto-expand for decision table nodes

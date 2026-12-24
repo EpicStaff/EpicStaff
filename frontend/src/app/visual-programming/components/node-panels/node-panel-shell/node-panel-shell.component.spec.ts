@@ -139,6 +139,25 @@ describe('NodePanelShellComponent', () => {
         }
     });
 
+    it.each([
+        { mode: 'normal use', readOnly: false, focused: true },
+        { mode: 'the tour locks it', readOnly: true, focused: false },
+    ])('takes the focus when it opens a node in $mode', async ({ readOnly, focused }) => {
+        const fixture = await mount(false);
+        try {
+            document.body.appendChild(fixture.nativeElement);
+            (document.activeElement as HTMLElement | null)?.blur();
+            fixture.componentRef.setInput('readOnly', readOnly);
+            fixture.componentRef.setInput('node', { ...endNode, id: 'end-2' });
+            fixture.detectChanges();
+
+            const panel = fixture.nativeElement.querySelector('[data-test="node-panel"]');
+            expect(document.activeElement === panel).toBe(focused);
+        } finally {
+            (fixture.nativeElement as HTMLElement).remove();
+        }
+    });
+
     it('saves the edited node and keeps the panel open on Ctrl+S', async () => {
         const fixture = await mount(false);
         const emitted = emittedBy(fixture);
