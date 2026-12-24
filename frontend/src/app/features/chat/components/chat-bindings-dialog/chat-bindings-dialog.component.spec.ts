@@ -770,6 +770,12 @@ describe('ChatBindingsDialogComponent', () => {
             fixture.detectChanges();
         }
 
+        function footerButton(label: string): HTMLButtonElement | undefined {
+            return Array.from(
+                (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('footer button')
+            ).find((candidate) => candidate.textContent?.trim() === label);
+        }
+
         function senderRows(): HTMLInputElement[] {
             return Array.from(openArea().querySelectorAll<HTMLInputElement>('app-string-list input'));
         }
@@ -819,6 +825,17 @@ describe('ChatBindingsDialogComponent', () => {
 
         function confirmMock() {
             return vi.mocked(TestBed.inject(ConfirmationDialogService).confirm);
+        }
+
+        const TOKEN = '111:AAH9f8Kq2c7XvYbN4pLmR1sT6uW0zEjDdQo';
+
+        /** Types a bot token into the Telegram tab's token field. */
+        function typeToken(token = TOKEN): void {
+            const field = openArea().querySelector<HTMLInputElement>('app-custom-input input');
+            if (!field) throw new Error('No bot token field');
+            field.value = token;
+            field.dispatchEvent(new Event('input'));
+            fixture.detectChanges();
         }
 
         function closedWith(): ChatBinding | undefined {
@@ -1144,11 +1161,36 @@ describe('ChatBindingsDialogComponent', () => {
             expect(TestBed.inject(DialogRef).close).not.toHaveBeenCalled();
         });
 
-        it('warns while deliveries fail, with the last error', () => {
+        // The server clears the delivery status with the key; the answer carries no desk to show that.
+        it.each([
+            { way: 'Turn off bot API', turnOff: () => clickInTab('Turn off bot API') },
+            {
+                way: 'a switch to Telegram',
+                turnOff: () => {
+                    pickMode('Telegram');
+                    pickMode('Bridge');
+                },
+            },
+        ])('warns while deliveries fail, with the last error, until $way removes the key', ({ turnOff }) => {
+            confirmMock().mockReturnValue(of(true));
+            chatApi.deleteBotKey.mockReturnValue(of(undefined));
             openBotApi(
-                binding({ delivery_failing_since: '2026-12-20T10:00:00+00:00', delivery_last_error: 'HTTP 500' })
+                binding({
+                    bot_api_enabled: true,
+                    delivery_failing_since: '2026-12-20T10:00:00+00:00',
+                    delivery_last_error: 'HTTP 500',
+                })
             );
             expect(shownInTab()).toContain('HTTP 500');
+
+            turnOff();
+
+            expect(shownMode()).toBe('Bridge');
+            expect(shownInTab()).not.toContain('HTTP 500');
+            expect(shownInTab()).not.toMatch(/failing since/i);
+            expect(closedWith()).toEqual(
+                expect.objectContaining({ bot_api_enabled: false, delivery_failing_since: null })
+            );
         });
 
         it('is read-only without chats:update: no mode switch, no key buttons, nothing to edit', () => {
@@ -1284,19 +1326,359 @@ describe('ChatBindingsDialogComponent', () => {
             }
         );
 
+        describe('while the public key, a bot key or Telegram changes', () => {
+            const closeButton = (): HTMLButtonElement =>
+                (fixture.nativeElement as HTMLElement).querySelector('[data-test="dialog-shell-close-button"] button')!;
+            /** Escape and the backdrop close the dialog only while this is off. */
+            const escapeBlocked = (): boolean | undefined =>
+                (TestBed.inject(DialogRef) as { disableClose?: boolean }).disableClose;
+
+            it.each([
+                {
+                    action: 'Rotate key',
+                    open: () => openIntegration(binding({})),
+                    start: (reply$: Subject<unknown>) => {
+                        chatApi.rotateKey.mockReturnValue(reply$);
+                        clickButton('Rotate key');
+                    },
+                    answer: binding({ public_key: 'pk-2' }),
+                    issues: false,
+                    carries: { public_key: 'pk-2' },
+                },
+                {
+                    action: 'Create bot key',
+                    open: () => openBotApi(binding({})),
+                    start: (reply$: Subject<unknown>) => {
+                        chatApi.createBotKey.mockReturnValue(reply$);
+                        clickInTab('Create bot key');
+                    },
+                    answer: { bot_key: KEY },
+                    issues: true,
+                },
+                {
+                    action: 'Rotate bot key',
+                    open: () => openBotApi(binding({ bot_api_enabled: true })),
+                    start: (reply$: Subject<unknown>) => {
+                        chatApi.createBotKey.mockReturnValue(reply$);
+                        clickInTab('Rotate bot key');
+                    },
+                    answer: { bot_key: KEY },
+                    issues: true,
+                },
+                {
+                    action: 'Turn off bot API',
+                    open: () => openBotApi(binding({ bot_api_enabled: true })),
+                    start: (reply$: Subject<unknown>) => {
+                        chatApi.deleteBotKey.mockReturnValue(reply$);
+                        clickInTab('Turn off bot API');
+                    },
+                    answer: undefined,
+                    issues: false,
+                },
+                {
+                    action: "Telegram's Connect",
+                    open: () => openIntegration(binding({})),
+                    start: (reply$: Subject<unknown>) => {
+                        chatApi.connectTelegram.mockReturnValue(reply$);
+                        typeToken();
+                        clickInTab('Connect');
+                    },
+                    answer: binding({ telegram: CONNECTION }),
+                    issues: false,
+                },
+                {
+                    action: "Telegram's Disconnect",
+                    open: () => openIntegration(binding({ telegram: CONNECTION })),
+                    start: (reply$: Subject<unknown>) => {
+                        chatApi.disconnectTelegram.mockReturnValue(reply$);
+                        clickInTab('Disconnect');
+                    },
+                    answer: undefined,
+                    issues: false,
+                },
+            ])(
+                'neither saves nor closes while $action runs, and does once it ends',
+                ({ open: openDesk, start, answer, issues, carries }) => {
+                    const close = vi.mocked(TestBed.inject(DialogRef).close);
+                    const reply$ = new Subject<unknown>();
+                    confirmMock().mockReturnValue(of(true));
+                    chatApi.updateBinding.mockReturnValue(of(binding({ max_turns: 100 })));
+                    const component = openDesk();
+                    typeNumber('max_turns', 100);
+
+                    start(reply$);
+
+                    expect(footerButton('Save')?.disabled).toBe(true);
+                    expect(footerButton('Cancel')?.disabled).toBe(true);
+                    expect(footerButton('Rotate key')?.disabled).toBe(true);
+                    expect(closeButton().disabled).toBe(true);
+                    expect(escapeBlocked()).toBe(true);
+                    // Enter in a field submits the form; the opener's code may call close().
+                    (fixture.nativeElement as HTMLElement).querySelector('form')!.dispatchEvent(new Event('submit'));
+                    component.close();
+                    closeButton().click();
+                    fixture.detectChanges();
+                    expect(chatApi.updateBinding).not.toHaveBeenCalled();
+                    expect(close).not.toHaveBeenCalled();
+
+                    reply$.next(answer);
+                    reply$.complete();
+                    fixture.detectChanges();
+
+                    if (issues) expect(copyBotKey()).toBe(KEY);
+                    expect(footerButton('Save')?.disabled).toBe(false);
+                    expect(escapeBlocked()).toBeFalsy();
+                    clickButton('Cancel');
+                    expect(close).toHaveBeenCalledTimes(1);
+                    if (carries) expect(close.mock.lastCall?.[0]).toEqual(expect.objectContaining(carries));
+                }
+            );
+
+            it('saves and closes again once the server refuses Rotate key, handing the opener no new key', () => {
+                const close = vi.mocked(TestBed.inject(DialogRef).close);
+                const reply$ = new Subject<ChatBinding>();
+                confirmMock().mockReturnValue(of(true));
+                chatApi.rotateKey.mockReturnValue(reply$);
+                openIntegration(binding({}));
+                clickButton('Rotate key');
+                expect(footerButton('Save')?.disabled).toBe(true);
+
+                reply$.error(new HttpErrorResponse({ status: 500 }));
+                fixture.detectChanges();
+
+                expect(footerButton('Save')?.disabled).toBe(false);
+                expect(footerButton('Rotate key')?.disabled).toBe(false);
+                expect(escapeBlocked()).toBeFalsy();
+                clickButton('Cancel');
+                expect(close).toHaveBeenCalledExactlyOnceWith(undefined);
+            });
+
+            // Enter in a field submits the form: while busy, an invalid form is left as it is.
+            it('leaves an invalid form untouched on Enter while Rotate key runs, and checks it once the key changed', () => {
+                const reply$ = new Subject<ChatBinding>();
+                confirmMock().mockReturnValue(of(true));
+                chatApi.rotateKey.mockReturnValue(reply$);
+                openIntegration(binding({}));
+                typeText('name', '');
+                const submitForm = (): void => {
+                    (fixture.nativeElement as HTMLElement).querySelector('form')!.dispatchEvent(new Event('submit'));
+                    fixture.detectChanges();
+                };
+                const nameError = (): Element | null | undefined =>
+                    inputOf('name')
+                        .closest('.bindings-dialog__field')
+                        ?.querySelector('app-validation-errors .validation-errors__item');
+                clickButton('Rotate key');
+
+                submitForm();
+
+                expect(shownMode()).toBe('Telegram');
+                expect(nameError()).toBeNull();
+                expect(chatApi.updateBinding).not.toHaveBeenCalled();
+
+                reply$.next(binding({ public_key: 'pk-2' }));
+                reply$.complete();
+                fixture.detectChanges();
+                submitForm();
+
+                expect(shownMode()).toBe('none');
+                expect(nameError()).not.toBeNull();
+                expect(chatApi.updateBinding).not.toHaveBeenCalled();
+            });
+        });
+
+        // A key or Telegram change answered meanwhile would race the save: the desk saved and the one shown would differ.
+        describe('while a save runs', () => {
+            it.each([
+                {
+                    keys: 'no key yet',
+                    desk: {},
+                    buttons: ['Create bot key'],
+                    request: 'createBotKey',
+                    tryAnyway: (dialog: ChatBindingsDialogComponent) => dialog.createBotKey(),
+                },
+                {
+                    keys: 'a key',
+                    desk: { bot_api_enabled: true },
+                    buttons: ['Rotate bot key', 'Turn off bot API'],
+                    request: 'deleteBotKey',
+                    tryAnyway: (dialog: ChatBindingsDialogComponent) => dialog.turnOffBotApi(),
+                },
+            ] as const)('offers no key change, on a desk with $keys', ({ desk, buttons, request, tryAnyway }) => {
+                confirmMock().mockReturnValue(of(true));
+                chatApi.deleteBotKey.mockReturnValue(of(undefined));
+                chatApi.updateBinding.mockReturnValue(new Subject<ChatBinding>());
+                const component = openBotApi(binding(desk));
+                for (const label of buttons) expect(tabButton(label)?.disabled).toBe(false);
+                typeNumber('max_turns', 100);
+
+                clickSave();
+
+                for (const label of buttons) expect(tabButton(label)?.disabled).toBe(true);
+                tryAnyway(component);
+                fixture.detectChanges();
+                expect(chatApi[request]).not.toHaveBeenCalled();
+            });
+
+            it.each([
+                { way: 'Turn off bot API', ask: () => clickInTab('Turn off bot API') },
+                { way: 'a switch to Telegram', ask: () => pickMode('Telegram') },
+            ])('keeps the bot key when the save starts while $way asks to confirm', ({ ask }) => {
+                const answer$ = new Subject<boolean>();
+                confirmMock().mockReturnValue(answer$);
+                chatApi.deleteBotKey.mockReturnValue(of(undefined));
+                chatApi.updateBinding.mockReturnValue(new Subject<ChatBinding>());
+                openBotApi(binding({ bot_api_enabled: true }));
+                typeNumber('max_turns', 100);
+                ask();
+
+                clickSave();
+                expect(chatApi.updateBinding).toHaveBeenCalledTimes(1);
+                answer$.next(true);
+                answer$.complete();
+                fixture.detectChanges();
+
+                expect(chatApi.deleteBotKey).not.toHaveBeenCalled();
+                expect(shownMode()).toBe('Bridge');
+                expect(tabButton('Turn off bot API')).toBeDefined();
+            });
+
+            it('offers no public key rotation until the save ends', () => {
+                const save$ = new Subject<ChatBinding>();
+                confirmMock().mockReturnValue(of(true));
+                chatApi.rotateKey.mockReturnValue(of(binding({ public_key: 'pk-2' })));
+                chatApi.updateBinding.mockReturnValue(save$);
+                const component = openIntegration(binding({}));
+                typeNumber('max_turns', 100);
+
+                clickSave();
+
+                expect(footerButton('Rotate key')?.disabled).toBe(true);
+                component.rotateKey();
+                fixture.detectChanges();
+                expect(confirmMock()).not.toHaveBeenCalled();
+                expect(chatApi.rotateKey).not.toHaveBeenCalled();
+
+                save$.error(new HttpErrorResponse({ status: 500 }));
+                fixture.detectChanges();
+                expect(footerButton('Rotate key')?.disabled).toBe(false);
+            });
+
+            it('keeps the public key when the save starts while Rotate key asks to confirm', () => {
+                const answer$ = new Subject<boolean>();
+                confirmMock().mockReturnValue(answer$);
+                chatApi.rotateKey.mockReturnValue(of(binding({ public_key: 'pk-2' })));
+                chatApi.updateBinding.mockReturnValue(new Subject<ChatBinding>());
+                openIntegration(binding({}));
+                typeNumber('max_turns', 100);
+                clickButton('Rotate key');
+
+                clickSave();
+                expect(chatApi.updateBinding).toHaveBeenCalledTimes(1);
+                answer$.next(true);
+                answer$.complete();
+                fixture.detectChanges();
+
+                expect(chatApi.rotateKey).not.toHaveBeenCalled();
+            });
+
+            it('offers no Telegram change until the save ends', () => {
+                const save$ = new Subject<ChatBinding>();
+                chatApi.updateBinding.mockReturnValue(save$);
+                openIntegration(binding({ telegram: CONNECTION }));
+                typeNumber('max_turns', 100);
+
+                clickSave();
+
+                expect(tabButton('Change token')?.disabled).toBe(true);
+                expect(tabButton('Disconnect')?.disabled).toBe(true);
+
+                save$.error(new HttpErrorResponse({ status: 500 }));
+                fixture.detectChanges();
+
+                expect(tabButton('Change token')?.disabled).toBe(false);
+                expect(tabButton('Disconnect')?.disabled).toBe(false);
+            });
+        });
+
+        describe('an action outside Save answered with fields another admin changed since the dialog opened', () => {
+            const CHANGED_ELSEWHERE = { name: 'Renamed elsewhere', handback_message: 'Changed elsewhere.' };
+            const NEW_CONNECTION = { ...CONNECTION, bot_username: 'new_desk_bot' };
+
+            const actions = [
+                {
+                    action: 'Rotate key',
+                    desk: {},
+                    act: () => {
+                        confirmMock().mockReturnValue(of(true));
+                        chatApi.rotateKey.mockReturnValue(of(binding({ ...CHANGED_ELSEWHERE, public_key: 'pk-2' })));
+                        clickButton('Rotate key');
+                    },
+                    shows: null,
+                    hides: null,
+                    carries: { public_key: 'pk-2' },
+                },
+                {
+                    action: 'Connect to Telegram',
+                    desk: {},
+                    act: () => {
+                        chatApi.connectTelegram.mockReturnValue(
+                            of(binding({ ...CHANGED_ELSEWHERE, telegram: NEW_CONNECTION }))
+                        );
+                        typeToken();
+                        clickInTab('Connect');
+                    },
+                    shows: '@new_desk_bot',
+                    hides: null,
+                    carries: { telegram: NEW_CONNECTION },
+                },
+                {
+                    action: 'Change token of a refused bot',
+                    desk: {
+                        telegram: CONNECTION,
+                        delivery_failing_since: '2026-12-22T10:00:00+00:00',
+                        delivery_last_error: 'telegram_token_rejected',
+                    },
+                    act: () => {
+                        chatApi.connectTelegram.mockReturnValue(
+                            of(binding({ ...CHANGED_ELSEWHERE, telegram: NEW_CONNECTION }))
+                        );
+                        clickInTab('Change token');
+                        typeToken();
+                        clickInTab('Save token');
+                    },
+                    shows: '@new_desk_bot',
+                    hides: /rejected the bot token/i,
+                    carries: { telegram: NEW_CONNECTION, delivery_failing_since: null },
+                },
+            ];
+
+            it.each(
+                actions.flatMap((row) => [
+                    { ...row, edits: 'max_turns', patch: { max_turns: 100 } },
+                    { ...row, edits: 'nothing', patch: {} },
+                ])
+            )(
+                '$action: shows its result, and Save then sends only what was edited ($edits)',
+                ({ desk, act, shows, hides, carries, edits, patch }) => {
+                    chatApi.updateBinding.mockReturnValue(of(binding({})));
+                    openIntegration(binding(desk));
+
+                    act();
+
+                    if (shows) expect(shownInTab()).toContain(shows);
+                    if (hides) expect(shownInTab()).not.toMatch(hides);
+                    expect(closedWith()).toEqual(expect.objectContaining(carries));
+                    if (edits === 'max_turns') typeNumber('max_turns', 100);
+                    clickSave();
+                    expect(chatApi.updateBinding).toHaveBeenCalledExactlyOnceWith('b-1', patch);
+                }
+            );
+        });
+
         describe('the "Connect through" switch while a request of either mode runs', () => {
             /** Whether each option of the switch is disabled, Telegram's first. */
             const switchDisabled = (): boolean[] => modeOptions().map((option) => option.disabled);
-
-            function typeToken(token: string): void {
-                const field = openArea().querySelector<HTMLInputElement>('app-custom-input input');
-                if (!field) throw new Error('No bot token field');
-                field.value = token;
-                field.dispatchEvent(new Event('input'));
-                fixture.detectChanges();
-            }
-
-            const TOKEN = '111:AAH9f8Kq2c7XvYbN4pLmR1sT6uW0zEjDdQo';
 
             it.each([
                 { action: 'Create bot key', desk: {}, request: 'createBotKey', answer: { bot_key: KEY } },
@@ -1333,7 +1715,17 @@ describe('ChatBindingsDialogComponent', () => {
 
             it.each([
                 {
-                    action: 'Connect',
+                    action: 'Rotate key',
+                    desk: () => binding({}),
+                    start: (reply$: Subject<unknown>) => {
+                        confirmMock().mockReturnValue(of(true));
+                        chatApi.rotateKey.mockReturnValue(reply$);
+                        clickButton('Rotate key');
+                    },
+                    answer: binding({ public_key: 'pk-2' }),
+                },
+                {
+                    action: "Telegram's Connect",
                     desk: () => binding({}),
                     start: (reply$: Subject<unknown>) => {
                         chatApi.connectTelegram.mockReturnValue(reply$);
@@ -1343,7 +1735,7 @@ describe('ChatBindingsDialogComponent', () => {
                     answer: binding({ telegram: CONNECTION }),
                 },
                 {
-                    action: 'Replace',
+                    action: "Telegram's Replace",
                     desk: () => binding({}),
                     start: (reply$: Subject<unknown>) => {
                         chatApi.connectTelegram.mockReturnValueOnce(
@@ -1374,7 +1766,7 @@ describe('ChatBindingsDialogComponent', () => {
                     answer: binding({ telegram: CONNECTION }),
                 },
                 {
-                    action: 'Disconnect',
+                    action: "Telegram's Disconnect",
                     desk: () => binding({ telegram: CONNECTION }),
                     start: (reply$: Subject<unknown>) => {
                         confirmMock().mockReturnValue(of(true));
@@ -1383,7 +1775,7 @@ describe('ChatBindingsDialogComponent', () => {
                     },
                     answer: undefined,
                 },
-            ])("is disabled while Telegram's $action runs, and enabled once it ends", ({ desk, start, answer }) => {
+            ])('is disabled while $action runs, and enabled once it ends', ({ desk, start, answer }) => {
                 const reply$ = new Subject<unknown>();
                 openIntegration(desk());
                 expect(switchDisabled()).toEqual([false, false]);
@@ -1393,6 +1785,26 @@ describe('ChatBindingsDialogComponent', () => {
 
                 reply$.next(answer);
                 reply$.complete();
+                fixture.detectChanges();
+                expect(switchDisabled()).toEqual([false, false]);
+            });
+
+            it.each([
+                { outcome: 'succeeds', end: (save$: Subject<ChatBinding>) => save$.next(binding({ max_turns: 100 })) },
+                {
+                    outcome: 'fails',
+                    end: (save$: Subject<ChatBinding>) => save$.error(new HttpErrorResponse({ status: 500 })),
+                },
+            ])('is disabled while a save runs, and enabled once it $outcome', ({ end }) => {
+                const save$ = new Subject<ChatBinding>();
+                chatApi.updateBinding.mockReturnValue(save$);
+                openIntegration(binding({}));
+                typeNumber('max_turns', 100);
+
+                clickSave();
+                expect(switchDisabled()).toEqual([true, true]);
+
+                end(save$);
                 fixture.detectChanges();
                 expect(switchDisabled()).toEqual([false, false]);
             });

@@ -336,6 +336,8 @@ class BindingOrchestrator:
             telegram_bot_id=None,
             telegram_bot_username="",
             telegram_connected_at=None,
+            telegram_pending_secret_hash=None,
+            telegram_pending_secret_encrypted=None,
         )
         binding.record_contract(errors, None)
         async with self._uow() as uow:

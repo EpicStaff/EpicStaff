@@ -334,6 +334,33 @@ class BindingRepository(_Repository, AbstractBindingRepository):
             )
         ).scalar_one()
 
+    async def set_telegram_pending_secret(
+        self, binding_id: UUID, pending_hash: str, pending_encrypted: str
+    ) -> None:
+        await self._session.execute(
+            update(BindingRow)
+            .where(BindingRow.id == binding_id)
+            .values(
+                telegram_pending_secret_hash=pending_hash,
+                telegram_pending_secret_encrypted=pending_encrypted,
+            )
+        )
+
+    async def promote_telegram_pending_secret(self, binding_id: UUID, pending_hash: str) -> None:
+        # Postgres reads every right-hand side from the row as it was: the old pending value.
+        await self._session.execute(
+            update(BindingRow)
+            .where(
+                BindingRow.id == binding_id,
+                BindingRow.telegram_pending_secret_hash == pending_hash,
+            )
+            .values(
+                telegram_secret_hash=BindingRow.telegram_pending_secret_hash,
+                telegram_pending_secret_hash=None,
+                telegram_pending_secret_encrypted=None,
+            )
+        )
+
     async def list(self, org_id: int) -> list[Binding]:
         rows = (
             await self._session.execute(

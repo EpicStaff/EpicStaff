@@ -11,7 +11,7 @@
             @if (isTokenRejected()) {
                 Telegram rejected the bot token since {{ failingSince | userDate: 'medium' }}.
                 @if (canUpdate()) {
-                    Disconnect and connect the bot again with a new token.
+                    Change the token to a new one from &#64;BotFather.
                 }
             } @else {
                 Delivery failing since {{ failingSince | userDate: 'medium' }}: {{ binding().delivery_last_error }}
@@ -28,15 +28,22 @@
             >&#64;{{ connected.bot_username }}</a
         >
     </p>
-    @if (canUpdate()) {
+    @if (canUpdate() && !isChangingToken()) {
         @if (disconnectError(); as message) {
             <app-hint-message tone="warning">{{ message }}</app-hint-message>
         }
         <div class="telegram-connection__actions">
             <app-button
+                #changeTokenButton
+                type="outline-primary"
+                [disabled]="isLocked()"
+                (click)="startTokenChange()"
+                >Change token</app-button
+            >
+            <app-button
                 #disconnectButton
                 type="outline-danger"
-                [disabled]="isBusy()"
+                [disabled]="isLocked()"
                 (click)="disconnect()"
                 >Disconnect</app-button
             >
@@ -44,7 +51,8 @@
     }
 } @else if (!canUpdate()) {
     <p class="telegram-connection__status text-body">Not connected to Telegram.</p>
-} @else {
+}
+@if (showsTokenForm()) {
     @if (connectError(); as message) {
         <app-hint-message tone="warning">{{ message }}</app-hint-message>
     }
@@ -52,7 +60,7 @@
         <!-- Not a password field: the browser would fill in the user's login or offer to save the token. -->
         <app-custom-input
             #tokenInput
-            label="Bot token"
+            [label]="isChangingToken() ? 'New bot token' : 'Bot token'"
             type="secret"
             autocomplete="off"
             [formControl]="tokenControl"
@@ -72,6 +80,9 @@
             [id]="tokenIds.hint"
         >
             From &#64;BotFather. Stored encrypted and never shown again.
+            @if (isChangingToken()) {
+                Replies waiting to be sent are kept for the same bot; another bot drops them.
+            }
         </p>
     </div>
     @if (conflictUrl(); as currentUrl) {
@@ -86,7 +97,7 @@
             <app-button
                 #replaceButton
                 type="danger"
-                [disabled]="isBusy()"
+                [disabled]="isLocked()"
                 (click)="replaceWebhook()"
                 >Replace</app-button
             >
@@ -104,8 +115,16 @@
                 type="outline-primary"
                 [disabled]="!canConnect()"
                 (click)="connect()"
-                >{{ isBusy() ? 'Connecting...' : 'Connect' }}</app-button
+                >{{ connectLabel() }}</app-button
             >
+            @if (isChangingToken()) {
+                <app-button
+                    type="outline-primary"
+                    [disabled]="isBusy()"
+                    (click)="cancelTokenChange()"
+                    >Cancel</app-button
+                >
+            }
         </div>
     }
 }

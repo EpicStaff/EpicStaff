@@ -8,6 +8,7 @@ import pytest
 from common.utils import new_id, utcnow
 from domain.enums import Role
 from domain.models import Message
+from infrastructure.crypto.cipher import FernetCipher
 from loguru import logger
 from sqlalchemy import text
 from tests.bot_api import add_bot_desk, finish_run
@@ -17,10 +18,16 @@ from tests.telegram_api import (
     FakeTelegram,
     add_telegram_desk,
     callback_update,
+    connect,
     message_update,
     open_conversation_id,
+    pending_secret_encrypted,
     post_update,
+    reconnect_answer_lost,
+    secret_hashes,
+    stored_form,
     telegram_app,
+    telegram_error,
     telegram_turn,
 )
 
@@ -123,6 +130,37 @@ async def test_the_right_secret_from_telegram_is_taken(tg_client, session_factor
     response = await post_update(tg_client, binding.id, secret, message_update(42, "hi"), sender=sender)
     assert (response.status_code, response.json()) == (200, {})
     assert await _count(session_factory, "conversation") == 1
+
+
+async def test_a_pending_secret_from_outside_telegrams_networks_is_403_and_stays_pending(tg_client, session_factory, django, telegram, desk):
+    binding, old_secret = desk
+    new_secret = await reconnect_answer_lost(tg_client, django, binding, telegram)
+    refused = await post_update(tg_client, binding.id, new_secret, message_update(42, "hi"), sender=OUTSIDE_TELEGRAM)
+    assert (refused.status_code, first_error(refused)["code"]) == (403, "sender_not_allowed")
+    # Not Telegram: the desk's secret stays the old one.
+    assert await secret_hashes(session_factory, binding.id) == (stored_form(old_secret), stored_form(new_secret))
+    assert (await post_update(tg_client, binding.id, old_secret, message_update(42, "hi"))).status_code == 200
+
+
+async def test_a_late_promotion_of_a_replaced_pending_secret_leaves_the_newer_pending_one(tg_client, uow_factory, session_factory, django, telegram, desk):
+    # The gate read pending secret P1, then a reconnect replaced it with P2 (P1 no longer decrypts,
+    # so it cannot be reused) and Telegram's answer was an error, so P2 stays pending. The gate's
+    # late promotion of P1 must change nothing: neither bring P1 in nor drop P2.
+    binding, current_secret = desk
+    replaced_secret = await reconnect_answer_lost(tg_client, django, binding, telegram)
+    # Encrypted under a key the chat no longer has, as after CHAT_ENCRYPTION_KEY was replaced.
+    foreign = FernetCipher("another-chat-encryption-key-456789").encrypt(replaced_secret)
+    await _set_desk(session_factory, binding.id, f"telegram_pending_secret_encrypted = '{foreign}'")
+    telegram.respond["setWebhook"] = lambda request: telegram_error(500, "Internal Server Error")
+    assert (await connect(tg_client, django, binding)).status_code == 502
+    newer_secret = telegram.secret
+    assert newer_secret not in (replaced_secret, current_secret)
+    newer_encrypted = await pending_secret_encrypted(session_factory, binding.id)
+    async with uow_factory() as uow:
+        await uow.bindings.promote_telegram_pending_secret(binding.id, stored_form(replaced_secret))
+        await uow.commit()
+    assert await secret_hashes(session_factory, binding.id) == (stored_form(current_secret), stored_form(newer_secret))
+    assert await pending_secret_encrypted(session_factory, binding.id) == newer_encrypted
 
 
 async def test_a_body_that_is_not_json_is_answered_200_and_stores_nothing(tg_client, session_factory, django, desk):

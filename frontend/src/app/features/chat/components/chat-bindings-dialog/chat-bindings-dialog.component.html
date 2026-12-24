@@ -3,6 +3,7 @@
     [class.bindings-dialog--fixed-height]="!showsIssuedKeys()"
     [dialogTitle]="formTitle()"
     [closeResult]="saved() ?? undefined"
+    [closeDisabled]="isChangingOutsideSave()"
 >
     @if (!showsIssuedKeys() && tabs().length > 1) {
         <div
@@ -408,6 +409,7 @@
                         <app-chat-telegram-connection
                             [binding]="edited"
                             [canUpdate]="canUpdate()"
+                            [disabled]="isSubmitting()"
                             (bindingChange)="onTelegramChange($event)"
                         />
                     </div>
@@ -450,13 +452,13 @@
                                         <app-button
                                             type="outline-primary"
                                             leftIcon="refresh"
-                                            [disabled]="isChangingBotKey()"
+                                            [disabled]="isChangingBotKey() || isSubmitting()"
                                             (click)="rotateBotKey()"
                                             >Rotate bot key</app-button
                                         >
                                         <app-button
                                             type="outline-danger"
-                                            [disabled]="isChangingBotKey()"
+                                            [disabled]="isChangingBotKey() || isSubmitting()"
                                             (click)="turnOffBotApi()"
                                             >Turn off bot API</app-button
                                         >
@@ -464,7 +466,7 @@
                                         <app-button
                                             #createBotKeyButton
                                             type="outline-primary"
-                                            [disabled]="isChangingBotKey() || !!edited.telegram"
+                                            [disabled]="isChangingBotKey() || isSubmitting() || !!edited.telegram"
                                             (click)="createBotKey()"
                                             >Create bot key</app-button
                                         >
@@ -538,6 +540,7 @@
             dialogFooterStart
             type="ghost"
             leftIcon="refresh"
+            [disabled]="isSubmitting() || isChangingOutsideSave()"
             (click)="rotateKey()"
             >Rotate key</app-button
         >
@@ -550,9 +553,11 @@
             >Done</app-button
         >
     } @else {
+        <!-- Waits while the public key, a bot key or Telegram changes, as the shell's close does: their answer must show first. -->
         <app-button
             dialogFooter="cancel"
             type="outline-primary"
+            [disabled]="isChangingOutsideSave()"
             (click)="close()"
             >Cancel</app-button
         >
@@ -562,7 +567,7 @@
         <app-button
             dialogFooter
             type="primary"
-            [disabled]="isSubmitting()"
+            [disabled]="isSubmitting() || isChangingOutsideSave()"
             [ariaDescribedby]="backlogEffects().length ? backlogWarningId() : null"
             (click)="submit()"
         >

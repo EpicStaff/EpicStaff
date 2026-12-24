@@ -83,6 +83,16 @@ class Binding:
     telegram_bot_id: int | None
     telegram_bot_username: str
     telegram_connected_at: datetime | None
+    # The secret a reconnect of the same bot is registering with Telegram, stored before
+    # Telegram is asked: its SHA-256 hex, which `TelegramGate` compares on every update (one
+    # presenting it is admitted and makes it the desk's secret), and the secret itself,
+    # encrypted (AbstractCipher), which a retried reconnect sends again rather than a new one.
+    # A reconnect whose answer from Telegram was lost then leaves no desk refusing its own bot,
+    # however many retries fail after it. Both set or both None, only on a connected desk; None
+    # once the connect is stored, which is what every desk but one in the middle of a reconnect
+    # has, hence the defaults.
+    telegram_pending_secret_hash: str | None = None
+    telegram_pending_secret_encrypted: str | None = None
 
     @property
     def bot_api_enabled(self) -> bool:
@@ -138,18 +148,21 @@ class Binding:
         """Take the Telegram bot as the desk's connection, replacing any it had.
 
         The caller checked the bot with Telegram and registered the desk's webhook under the
-        secret whose hash this stores. The push status of the connection replaced goes with it
-        (`clear_delivery_status`); the caller lifts the desk's hold.
+        secret whose hash this stores; a pending secret is dropped. The push status of
+        the connection replaced goes with it (`clear_delivery_status`); the caller lifts the
+        desk's hold.
         """
         self.telegram_token_encrypted = token_encrypted
         self.telegram_secret_hash = secret_hash
         self.telegram_bot_id = bot_id
         self.telegram_bot_username = bot_username
         self.telegram_connected_at = now
+        self.telegram_pending_secret_hash = None
+        self.telegram_pending_secret_encrypted = None
         self.clear_delivery_status()
 
     def disconnect_telegram(self) -> None:
-        """Erase the Telegram bot: its token, the webhook secret's hash and who it was.
+        """Erase the Telegram bot: its token, the webhook secrets and who it was.
 
         The push status goes with it (`clear_delivery_status`). The caller drops the desk's
         pending pushes.
@@ -159,6 +172,8 @@ class Binding:
         self.telegram_bot_id = None
         self.telegram_bot_username = ""
         self.telegram_connected_at = None
+        self.telegram_pending_secret_hash = None
+        self.telegram_pending_secret_encrypted = None
         self.clear_delivery_status()
 
     def clear_delivery_status(self) -> None:

@@ -91,11 +91,16 @@ describe('ChatTelegramConnectionComponent', () => {
         return host().textContent?.replace(/\s+/g, ' ') ?? '';
     }
 
-    /** The field labelled "Bot token", found as a screen reader finds it. */
-    function tokenField(): HTMLInputElement | null {
-        const label = Array.from(host().querySelectorAll('label')).find(
-            (candidate) => candidate.textContent?.trim() === 'Bot token'
+    /** The label of the token field: "Bot token" to connect a bot, "New bot token" to change the connected one's. */
+    function tokenLabel(): HTMLLabelElement | undefined {
+        return Array.from(host().querySelectorAll('label')).find((candidate) =>
+            ['Bot token', 'New bot token'].includes(candidate.textContent?.trim() ?? '')
         );
+    }
+
+    /** The token field, found by its label as a screen reader finds it. */
+    function tokenField(): HTMLInputElement | null {
+        const label = tokenLabel();
         return label ? (host().ownerDocument.getElementById(label.htmlFor) as HTMLInputElement | null) : null;
     }
 
@@ -166,20 +171,37 @@ describe('ChatTelegramConnectionComponent', () => {
         });
     });
 
-    it('shows where the bot sends its updates now and replaces that only when the user asks', () => {
-        chatApi.connectTelegram.mockReturnValueOnce(
-            refusal(409, 'telegram_webhook_conflict', null, { current_url: OTHER_HOOK })
-        );
-        chatApi.connectTelegram.mockReturnValue(of(binding({ telegram: CONNECTION })));
-        render(binding());
-        typeToken(TOKEN);
-        click('Connect');
-        expect(shown()).toContain(OTHER_HOOK);
+    it.each([
+        { flow: 'connecting a bot', desk: () => binding(), open: () => undefined, send: 'Connect' },
+        {
+            flow: "changing the connected bot's token",
+            desk: () => binding({ telegram: CONNECTION }),
+            open: () => click('Change token'),
+            send: 'Save token',
+        },
+    ])(
+        'shows where the bot sends its updates now and replaces that only when the user asks, $flow',
+        ({ desk, open, send }) => {
+            chatApi.connectTelegram.mockReturnValueOnce(
+                refusal(409, 'telegram_webhook_conflict', null, { current_url: OTHER_HOOK })
+            );
+            chatApi.connectTelegram.mockReturnValue(of(binding({ telegram: CONNECTION })));
+            render(desk());
+            open();
+            typeToken(TOKEN);
+            click(send);
+            expect(shown()).toContain(OTHER_HOOK);
 
-        click('Replace');
-        expect(chatApi.connectTelegram).toHaveBeenCalledTimes(2);
-        expect(chatApi.connectTelegram).toHaveBeenLastCalledWith('b-1', { bot_token: TOKEN, replace_webhook: true });
-    });
+            click('Replace');
+            expect(chatApi.connectTelegram).toHaveBeenCalledTimes(2);
+            expect(chatApi.connectTelegram).toHaveBeenLastCalledWith('b-1', {
+                bot_token: TOKEN,
+                replace_webhook: true,
+            });
+            expect(tokenField()).toBeNull();
+            expect(shown()).not.toContain(OTHER_HOOK);
+        }
+    );
 
     it('sends nothing more when the user cancels the replace', () => {
         chatApi.connectTelegram.mockReturnValue(
@@ -243,6 +265,165 @@ describe('ChatTelegramConnectionComponent', () => {
         render(binding({ telegram: CONNECTION }), false);
         expect(shown()).toContain('@desk_bot');
         expect(button('Disconnect')).toBeUndefined();
+        expect(button('Change token')).toBeUndefined();
+    });
+
+    describe("changing the connected bot's token", () => {
+        const REJECTED = {
+            telegram: CONNECTION,
+            delivery_failing_since: '2026-12-22T10:00:00+00:00',
+            delivery_last_error: 'telegram_token_rejected',
+        };
+
+        it('sends the new token as a connect that replaces no other webhook, and shows the desk it answers', () => {
+            const answer = binding({ telegram: CONNECTION });
+            chatApi.connectTelegram.mockReturnValue(of(answer));
+            render(binding(REJECTED));
+            const emitted: ChatBinding[] = [];
+            fixture.componentInstance.bindingChange.subscribe((desk) => emitted.push(desk));
+
+            click('Change token');
+            expect(tokenLabel()?.textContent?.trim()).toBe('New bot token');
+            expect(button('Disconnect')).toBeUndefined();
+            typeToken(TOKEN);
+            click('Save token');
+
+            expect(chatApi.connectTelegram).toHaveBeenCalledExactlyOnceWith('b-1', {
+                bot_token: TOKEN,
+                replace_webhook: false,
+            });
+            expect(emitted).toEqual([answer]);
+            // The same bot shows as before: the toast is what says the new token is in use.
+            expect(toast.success).toHaveBeenCalledTimes(1);
+            expect(tokenField()).toBeNull();
+            expect(shown()).not.toMatch(/rejected the bot token/i);
+            expect(button('Change token')).toBeDefined();
+            expect(button('Disconnect')).toBeDefined();
+        });
+
+        it('keeps the field after Telegram refuses the token, and Cancel drops the token and the refusal', () => {
+            chatApi.connectTelegram.mockReturnValue(refusal(400, 'telegram_token_rejected', 'bot_token'));
+            render(binding({ telegram: CONNECTION }));
+            click('Change token');
+            typeToken(TOKEN);
+            click('Save token');
+            expect(shown()).toMatch(/did not accept/i);
+            expect(tokenField()).not.toBeNull();
+
+            click('Cancel');
+
+            expect(tokenField()).toBeNull();
+            expect(shown()).not.toMatch(/did not accept/i);
+            expect(button('Disconnect')).toBeDefined();
+
+            click('Change token');
+            expect(tokenField()?.value).toBe('');
+            expect(shown()).not.toMatch(/did not accept/i);
+            expect(chatApi.connectTelegram).toHaveBeenCalledTimes(1);
+            expect(toast.success).not.toHaveBeenCalled();
+        });
+
+        // The desk shows the same way after either answer; only the toast tells the user which bot answers now.
+        it.each([
+            { answer: 'another bot', botUsername: 'new_desk_bot', says: 'Telegram bot changed to @new_desk_bot' },
+            { answer: 'the same bot', botUsername: 'desk_bot', says: 'Telegram bot token changed' },
+        ])('says in a toast when the new token is of $answer', ({ botUsername, says }) => {
+            chatApi.connectTelegram.mockReturnValue(
+                of(binding({ telegram: { ...CONNECTION, bot_username: botUsername } }))
+            );
+            render(binding({ telegram: CONNECTION }));
+            click('Change token');
+            typeToken(TOKEN);
+
+            click('Save token');
+
+            expect(toast.success).toHaveBeenCalledExactlyOnceWith(says);
+        });
+
+        it('leaves no typed token behind when the bot is disconnected meanwhile', () => {
+            confirmation.confirm.mockReturnValue(of(true));
+            chatApi.disconnectTelegram.mockReturnValue(of(undefined));
+            render(binding({ telegram: CONNECTION }));
+            click('Change token');
+            typeToken(TOKEN);
+
+            // The settings dialog's switch to Bridge disconnects while the token field shows.
+            fixture.componentInstance.confirmAndDisconnect().subscribe();
+            fixture.detectChanges();
+
+            expect(chatApi.disconnectTelegram).toHaveBeenCalledExactlyOnceWith('b-1');
+            expect(button('Connect')).toBeDefined();
+            expect(tokenField()?.value).toBe('');
+            expect(button('Connect')?.disabled).toBe(true);
+        });
+    });
+
+    describe('while the settings dialog saves the desk', () => {
+        it.each([
+            {
+                state: 'a token typed to connect',
+                desk: () => binding(),
+                arrange: () => typeToken(TOKEN),
+                locked: ['Connect'],
+                open: [] as string[],
+                tryAnyway: (tab: ChatTelegramConnectionComponent) => tab.connect(),
+                fieldShown: true,
+            },
+            {
+                state: 'a connected bot',
+                desk: () => binding({ telegram: CONNECTION }),
+                arrange: () => confirmation.confirm.mockReturnValue(of(true)),
+                locked: ['Change token', 'Disconnect'],
+                open: [] as string[],
+                tryAnyway: (tab: ChatTelegramConnectionComponent) => {
+                    tab.startTokenChange();
+                    tab.disconnect();
+                },
+                fieldShown: false,
+            },
+            {
+                state: 'a new token typed for the connected bot',
+                desk: () => binding({ telegram: CONNECTION }),
+                arrange: () => {
+                    click('Change token');
+                    typeToken(TOKEN);
+                },
+                locked: ['Save token'],
+                open: ['Cancel'],
+                tryAnyway: (tab: ChatTelegramConnectionComponent) => tab.connect(),
+                fieldShown: true,
+            },
+            {
+                state: 'a webhook conflict',
+                desk: () => binding(),
+                arrange: () => {
+                    chatApi.connectTelegram.mockReturnValueOnce(
+                        refusal(409, 'telegram_webhook_conflict', null, { current_url: OTHER_HOOK })
+                    );
+                    typeToken(TOKEN);
+                    click('Connect');
+                },
+                locked: ['Replace'],
+                open: ['Cancel'],
+                tryAnyway: (tab: ChatTelegramConnectionComponent) => tab.replaceWebhook(),
+                fieldShown: true,
+            },
+        ])('changes nothing with $state', ({ desk, arrange, locked, open, tryAnyway, fieldShown }) => {
+            render(desk());
+            arrange();
+            const connectsBefore = chatApi.connectTelegram.mock.calls.length;
+
+            fixture.componentRef.setInput('disabled', true);
+            fixture.detectChanges();
+
+            for (const label of locked) expect(button(label)?.disabled).toBe(true);
+            for (const label of open) expect(button(label)?.disabled).toBe(false);
+            tryAnyway(fixture.componentInstance);
+            fixture.detectChanges();
+            expect(chatApi.connectTelegram).toHaveBeenCalledTimes(connectsBefore);
+            expect(chatApi.disconnectTelegram).not.toHaveBeenCalled();
+            expect(tokenField() !== null).toBe(fieldShown);
+        });
     });
 
     it.each([
@@ -261,7 +442,7 @@ describe('ChatTelegramConnectionComponent', () => {
             );
 
             expect(shown()).toMatch(/rejected the bot token/i);
-            expect(shown().includes('Disconnect and connect the bot again with a new token.')).toBe(asksForNewToken);
+            expect(shown().includes('Change the token to a new one from @BotFather.')).toBe(asksForNewToken);
         }
     );
 
@@ -572,6 +753,27 @@ describe('ChatTelegramConnectionComponent', () => {
             await act('Replace');
 
             expect(document.activeElement).toBe(button('Disconnect'));
+        });
+
+        it.each([
+            {
+                via: 'Save token',
+                finish: async () => {
+                    chatApi.connectTelegram.mockReturnValue(of(binding({ telegram: CONNECTION })));
+                    typeToken(TOKEN);
+                    await act('Save token');
+                },
+            },
+            { via: 'Cancel', finish: () => act('Cancel') },
+        ])('goes back to Change token after $via', async ({ finish }) => {
+            render(binding({ telegram: CONNECTION }));
+            await act('Change token');
+            expect(document.activeElement).toBe(tokenField());
+
+            await finish();
+
+            expect(button('Change token')).toBeTruthy();
+            expect(document.activeElement).toBe(button('Change token'));
         });
 
         it('goes back to the token field on Cancel', async () => {

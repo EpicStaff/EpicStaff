@@ -41,8 +41,10 @@ it is in your organization).
 another address (another service, a flow's webhook trigger, another EpicStaff), **Connect**
 shows that address and changes nothing. **Replace** points the bot at this desk: the other
 address stops receiving the bot's messages. **Cancel** leaves everything as it was. Reconnecting
-the same desk is no conflict; it gets a new secret. Connecting a desk that already has a bot (the
-same bot with a new token, or another bot) starts its delivery status clear. The same bot with a
+the desk's own bot is no conflict; it gets a new secret, or, when an earlier reconnect failed,
+the secret that one sent (see "A connect cancelled part way" below). Another bot always gets a
+new secret. Connecting a desk that already has a bot (the same bot with a new token, or another
+bot) starts its delivery status clear. The same bot with a
 new token keeps the replies still waiting to be sent, and sends them with the new token. Another
 bot drops them (they belong to the old bot's chats), and the old bot's webhook is removed when it
 still points at this desk.
@@ -151,7 +153,7 @@ change the status when Telegram answers it afterwards.
 | 409 `bot_api_enabled` | The desk has a bot key. |
 | 409 `telegram_bot_in_use` | Another desk has this bot; `context.desk_name` names it when it is in your organization. |
 | 409 `telegram_webhook_conflict` | The bot's webhook points elsewhere: `context.current_url`. Send again with `replace_webhook: true` to take it over. |
-| 502 `telegram_unavailable` | Telegram did not answer usefully (unreachable, a timeout, 5xx, 429). Nothing was changed; try again. |
+| 502 `telegram_unavailable` | Telegram did not answer usefully (unreachable, a timeout, 5xx, 429). The desk's connection was not changed; try again. When the desk already had this bot, Telegram may still have taken the new webhook: the desk then keeps receiving the bot's messages. |
 
 See [troubleshooting.md](troubleshooting.md#telegram) when the bot does not answer.
 
@@ -166,12 +168,22 @@ See [troubleshooting.md](troubleshooting.md#telegram) when the bot does not answ
 - **A bot switch that fails to store.** Connecting a desk to another bot removes the old bot's
   webhook before the new connection is stored. When storing then fails, the desk still shows the
   old bot, which no longer has a webhook. Connect again.
-- **A connect cancelled part way.** A **Connect** cancelled (the request aborted, the service
-  stopped) after Telegram took the new webhook leaves the bot posting with a secret the desk never
-  stored: every update is answered 401. Connect again.
+- **A connect cancelled part way.** A first **Connect**, or one that switches the desk to another
+  bot, cancelled (the request aborted, the service stopped) or answered 502
+  `telegram_unavailable` after Telegram took the new webhook leaves the new bot posting with a
+  secret the desk never stored: every update is answered 401. The desk shows what it showed
+  before (not connected, or the old bot, which still works). Connect again. Reconnecting the
+  bot the desk already has is not affected: the desk keeps the secret it sends as pending (its
+  hash, and the secret encrypted with `CHAT_ENCRYPTION_KEY`) until the reconnect is stored, and
+  takes it as soon as Telegram presents it. A reconnect retried before then sends that same
+  secret again, so Telegram and the desk agree whichever of the attempts Telegram took. Only a
+  pending secret no configured `CHAT_ENCRYPTION_KEY` decrypts is replaced by a new one (logged
+  as a warning): when Telegram held the old one, updates are answered 401 until a reconnect
+  succeeds.
 - **A database connection per change.** **Connect**, **Disconnect** and deleting a desk hold one
-  database connection while they call Telegram (each call at most 10 seconds). Nothing waits for
-  them: a second change of the same desk is refused at once.
+  database connection while they call Telegram (each call at most 10 seconds); reconnecting the
+  bot a desk already has takes a second one for a moment, to note a new secret before Telegram
+  is told it. Nothing waits for them: a second change of the same desk is refused at once.
 - **A desk changed while its organization is deleted.** Deleting an organization removes the
   webhooks of its Telegram desks, then deletes the desks. A desk connected, or switched to another
   bot, between the two keeps a webhook that points at a desk that no longer exists. Connecting

@@ -45,7 +45,10 @@ class TelegramGate:
     async def admit(self, binding_id: UUID, secret: str | None, caller_address: str) -> None:
         """Check the webhook secret, then that the caller is in Telegram's networks.
 
-        The secret comes first, so a caller without it learns nothing about the desk.
+        The secret comes first, so a caller without it learns nothing about the desk. The
+        desk's secret is taken, and so is the one a reconnect of its bot registered without
+        storing it (`TelegramConnector.connect`): once its caller is admitted, that one becomes
+        the desk's secret and the old one is refused from then on.
 
         Raises:
             InvalidTelegramSecretError: No secret, a wrong one, an unknown desk or a desk
@@ -54,7 +57,10 @@ class TelegramGate:
         """
         async with self._uow() as uow:
             binding = await uow.bindings.get(binding_id)
-        if binding is None or not secret_matches(binding.telegram_secret_hash, secret):
+        if binding is None:
+            raise InvalidTelegramSecretError()
+        pending = secret_matches(binding.telegram_pending_secret_hash, secret)
+        if not pending and not secret_matches(binding.telegram_secret_hash, secret):
             raise InvalidTelegramSecretError()
         if not is_allowed_sender(BotSourceMode.LIST, TELEGRAM_NETWORKS, caller_address):
             # Only a caller holding the desk's secret gets here, so strangers cannot flood the
@@ -67,6 +73,13 @@ class TelegramGate:
                 caller_address,
             )
             raise SenderNotAllowedError(SENDER_NOT_TELEGRAM)
+        if pending:
+            # Telegram took the reconnect's webhook: from now on it presents only this secret.
+            async with self._uow() as uow:
+                await uow.bindings.promote_telegram_pending_secret(
+                    binding_id, binding.telegram_pending_secret_hash
+                )
+                await uow.commit()
 
 
 class TelegramInbound:

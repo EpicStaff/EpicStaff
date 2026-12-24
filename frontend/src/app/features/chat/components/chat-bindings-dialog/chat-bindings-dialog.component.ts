@@ -217,6 +217,16 @@ const SWITCH_TO_TELEGRAM_CONFIRMATION: ConfirmationDialogData = {
     type: 'danger',
 };
 
+/**
+ * The fields each action outside Save changes, and the only ones it updates in the dialog's copy of the desk: Save sends
+ * what the form changed against what it was filled from, so taking any other field of the server's fresh copy would
+ * send another admin's newer value back as this form's older one.
+ */
+const TELEGRAM_FIELDS = ['telegram', 'delivery_failing_since', 'delivery_last_error', 'updated_at'] as const;
+const PUBLIC_KEY_FIELDS = ['public_key', 'updated_at'] as const;
+type SideActionField = (typeof TELEGRAM_FIELDS)[number] | (typeof PUBLIC_KEY_FIELDS)[number] | 'bot_api_enabled';
+type SideActionChanges = Partial<Pick<ChatBinding, SideActionField>>;
+
 /** The mode a desk's settings open in: the one in use, else the bridge once anything of it is set, else Telegram. */
 function initialIntegrationMode(binding: ChatBinding | null): IntegrationMode {
     if (!binding || binding.telegram) return 'telegram';
@@ -304,7 +314,10 @@ export class ChatBindingsDialogComponent {
     private readonly telegramConnection = viewChild(ChatTelegramConnectionComponent);
     private readonly integrationModeSwitch = viewChild<RadioButtonComponent>('integrationModeSwitch');
 
-    // The binding as last saved: rotating the key replaces it, so a later save diffs against the server's copy.
+    /**
+     * The desk as the form was filled from: Save sends what the form changed against it. An action outside Save (a key,
+     * Telegram) updates only the fields it changes (`applySideChanges`).
+     */
     readonly binding = signal<ChatBinding | null>(
         inject<ChatBindingsDialogData | null>(DIALOG_DATA, { optional: true })?.binding ?? null
     );
@@ -320,8 +333,22 @@ export class ChatBindingsDialogComponent {
     readonly revealedSecret = signal<string | null>(null);
     /** The bot key the last create or rotate issued; shown once in the bridge, gone when the dialog closes. */
     readonly revealedBotKey = signal<string | null>(null);
-    /** While a bot key is being created, rotated or removed: its buttons wait. */
+    /**
+     * While a bot key is being created, rotated or removed: its buttons wait, and so do Save and closing the dialog, so
+     * it never closes before a new key, the old one already refused, is shown.
+     */
     readonly isChangingBotKey = signal(false);
+    /** While the public key is being rotated (after its confirm): Save and closing wait, so the new key is shown. */
+    readonly isRotatingPublicKey = signal(false);
+    /** While the Telegram tab's connect or disconnect is under way: closing waits, so its answer is not dropped. */
+    private readonly isTelegramBusy = computed(() => this.telegramConnection()?.isBusy() ?? false);
+    /**
+     * A change outside Save (the public key, a bot key, Telegram) is under way: Save and closing the dialog wait for its
+     * answer, which the desk shown and the opener must get.
+     */
+    readonly isChangingOutsideSave = computed(
+        () => this.isRotatingPublicKey() || this.isChangingBotKey() || this.isTelegramBusy()
+    );
     /** The Integration tab's mode shown; it changes once the other mode, if in use, is turned off. */
     readonly integrationMode = signal<IntegrationMode>(initialIntegrationMode(this.binding()));
     /**
@@ -587,9 +614,12 @@ export class ChatBindingsDialogComponent {
     );
     // Read-only without chats:update (only the mode in use shows), and still while a request of either mode is under
     // way: a bot key created meanwhile would land in a hidden mode (shown once), a Telegram change leave both in use.
+    // Still during a save too: a turn-off then would race it.
     private readonly syncModeSwitch = effect(() => {
-        const telegramBusy = this.telegramConnection()?.isBusy() ?? false;
-        setEnabled(this.integrationModeControl, this.canUpdate() && !this.isChangingBotKey() && !telegramBusy);
+        setEnabled(
+            this.integrationModeControl,
+            this.canUpdate() && !this.isChangingOutsideSave() && !this.isSubmitting()
+        );
     });
     // A form opened before the limits arrived is checked against the caps once they do; on create, every field they
     // have a default for that the user has not filled in yet takes it.
@@ -647,12 +677,13 @@ export class ChatBindingsDialogComponent {
     }
 
     submit(): void {
+        // First: Enter while busy leaves an invalid form as it is (no fields marked, no tab jump).
+        if (this.isSubmitting() || this.isChangingOutsideSave()) return;
         if (this.form.invalid) {
             this.form.markAllAsTouched();
             this.showFirstInvalidTab();
             return;
         }
-        if (this.isSubmitting()) return;
         const editing = this.binding();
         const values = this.formValues();
         const request$: Observable<ChatBinding | ChatBindingWithSecret> = editing
@@ -690,9 +721,10 @@ export class ChatBindingsDialogComponent {
         });
     }
 
+    /** Replaces the public key after a confirm; Save and closing wait for its answer (`isRotatingPublicKey`). */
     rotateKey(): void {
         const binding = this.binding();
-        if (!binding) return;
+        if (!binding || this.isSubmitting() || this.isChangingOutsideSave()) return;
         this.confirmationDialogService
             .confirm({
                 title: 'Rotate public key',
@@ -702,24 +734,31 @@ export class ChatBindingsDialogComponent {
                 type: 'danger',
             })
             .pipe(
-                filter((confirmed) => confirmed === true),
-                switchMap(() => this.chatApi.rotateKey(binding.id)),
+                // Checked again: a save or another side change may have started while the confirm was open.
+                filter((confirmed) => confirmed === true && !this.isSubmitting() && !this.isChangingOutsideSave()),
+                switchMap(() => {
+                    this.isRotatingPublicKey.set(true);
+                    return this.chatApi.rotateKey(binding.id);
+                }),
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe({
                 next: (updated) => {
-                    this.binding.set(updated);
-                    this.remember(updated);
+                    this.isRotatingPublicKey.set(false);
+                    this.applySideChanges(pickFields(updated, PUBLIC_KEY_FIELDS));
                     this.toastService.success('Public key rotated');
                 },
-                error: (error: HttpErrorResponse) => this.toastService.error(extractHttpErrorMessage(error)),
+                error: (error: HttpErrorResponse) => {
+                    this.isRotatingPublicKey.set(false);
+                    this.toastService.error(extractHttpErrorMessage(error));
+                },
             });
     }
 
     /** Creates the desk's first bot key, shown once on the tab. Never while Telegram is connected: one of them. */
     createBotKey(): void {
         const binding = this.binding();
-        if (!binding || binding.telegram || this.isChangingBotKey()) return;
+        if (!binding || binding.telegram || this.isChangingBotKey() || this.isSubmitting()) return;
         this.isChangingBotKey.set(true);
         this.chatApi
             .createBotKey(binding.id)
@@ -761,11 +800,11 @@ export class ChatBindingsDialogComponent {
 
     /** Telegram connected or disconnected the desk: shown here, and handed to the opener on close, like a save. */
     onTelegramChange(updated: ChatBinding): void {
-        this.binding.set(updated);
-        this.remember(updated);
+        this.applySideChanges(pickFields(updated, TELEGRAM_FIELDS));
     }
 
     close(): void {
+        if (this.isChangingOutsideSave()) return;
         this.dialogRef.close(this.saved() ?? undefined);
     }
 
@@ -807,14 +846,25 @@ export class ChatBindingsDialogComponent {
 
     /**
      * The desk now has a bot key, or no longer has one; the answer carries no binding, so the shown one is updated here
-     * and handed to the opener on close, like a save.
+     * and handed to the opener on close, like a save. Removing the key clears the delivery status, as the server does.
      */
     private setBotApiEnabled(enabled: boolean): void {
+        this.applySideChanges(
+            enabled
+                ? { bot_api_enabled: true }
+                : { bot_api_enabled: false, delivery_failing_since: null, delivery_last_error: '' }
+        );
+    }
+
+    /**
+     * An action outside Save changed `changes` on the server: the dialog's copy takes only them, so Save still sends
+     * just what the form changed; the opener gets them on close too, over what it would get otherwise.
+     */
+    private applySideChanges(changes: SideActionChanges): void {
         const binding = this.binding();
         if (!binding) return;
-        const updated: ChatBinding = { ...binding, bot_api_enabled: enabled };
-        this.binding.set(updated);
-        this.remember(updated);
+        this.binding.set({ ...binding, ...changes });
+        this.remember({ ...(this.saved() ?? binding), ...changes });
     }
 
     /**
@@ -899,10 +949,10 @@ export class ChatBindingsDialogComponent {
      */
     private confirmAndRemoveBotKey(confirmation: ConfirmationDialogData): Observable<boolean> {
         const binding = this.binding();
-        if (!binding) return of(false);
+        if (!binding || this.isSubmitting()) return of(false);
         return this.confirmationDialogService.confirm(confirmation).pipe(
             switchMap((confirmed) => {
-                if (confirmed !== true || this.isChangingBotKey()) return of(false);
+                if (confirmed !== true || this.isChangingBotKey() || this.isSubmitting()) return of(false);
                 this.isChangingBotKey.set(true);
                 return this.chatApi.deleteBotKey(binding.id).pipe(
                     tap(() => {
@@ -1196,6 +1246,15 @@ export class ChatBindingsDialogComponent {
     private durationCapError(field: DurationField, max: number): string {
         return `At most ${formatNumber(max, this.locale)} ${DURATION_UNITS[field].name} on this deployment.`;
     }
+}
+
+function pickFields<Field extends keyof ChatBinding>(
+    binding: ChatBinding,
+    fields: readonly Field[]
+): Pick<ChatBinding, Field> {
+    const picked: Partial<Pick<ChatBinding, Field>> = {};
+    for (const field of fields) picked[field] = binding[field];
+    return picked as Pick<ChatBinding, Field>;
 }
 
 // Whole units, at least one: a duration is never shown as zero.

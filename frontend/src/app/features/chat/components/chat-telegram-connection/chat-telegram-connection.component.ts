@@ -81,9 +81,10 @@ function tokenFieldIds(connectionId: number): { hint: string; error: string } {
 }
 
 /**
- * A desk's built-in Telegram bot: connects one with a @BotFather token, or shows the connected bot and disconnects it.
- * A bot whose updates already go to another address is taken over only when the user asks (Replace). Read-only without
- * chats:update. Emits the desk as it is after each change.
+ * A desk's built-in Telegram bot: connects one with a @BotFather token, or shows the connected bot, takes a new token for
+ * it (Change token: the connect again, in place, so a revoked token is replaced without a Disconnect) and disconnects
+ * it. A bot whose updates already go to another address is taken over only when the user asks (Replace). Read-only
+ * without chats:update. Emits the desk as it is after each change.
  */
 @Component({
     selector: 'app-chat-telegram-connection',
@@ -94,16 +95,21 @@ function tokenFieldIds(connectionId: number): { hint: string; error: string } {
 export class ChatTelegramConnectionComponent {
     readonly binding = input.required<ChatBinding>();
     readonly canUpdate = input(false);
+    /** While the dialog around the tab saves the desk: nothing here may change it meanwhile. */
+    readonly disabled = input(false);
     readonly bindingChange = output<ChatBinding>();
 
     private readonly tokenInput = viewChild<CustomInputComponent>('tokenInput');
     private readonly connectButton = viewChild<ButtonComponent>('connectButton');
     private readonly replaceButton = viewChild<ButtonComponent>('replaceButton');
     private readonly disconnectButton = viewChild<ButtonComponent>('disconnectButton');
+    private readonly changeTokenButton = viewChild<ButtonComponent>('changeTokenButton');
 
     /** While a connect or disconnect is under way: its buttons wait, and so does the dialog's mode switch. */
     private readonly busy = signal(false);
     readonly isBusy = this.busy.asReadonly();
+    /** The tab's own request, or the dialog's save, is under way: the actions that change the desk wait. */
+    protected readonly isLocked = computed(() => this.isBusy() || this.disabled());
     /** The server's refusal of the typed token, said under the field until it is edited. */
     protected readonly tokenError = signal<string | null>(null);
     /** Any other refusal of a connect, said above the field until the token is edited. */
@@ -114,18 +120,31 @@ export class ChatTelegramConnectionComponent {
     protected readonly conflictUrl = signal<string | null>(null);
     /** What a screen reader says of the last refusal or conflict, from a live region that is always there. */
     protected readonly announcement = signal('');
+    /**
+     * While the user types a new token for the connected bot. Sent as a connect: the server keeps the replies waiting to
+     * be sent when the token is the same bot's, and drops them for another bot.
+     */
+    protected readonly isChangingToken = signal(false);
     protected readonly connection = computed(() => this.binding().telegram);
     protected readonly hasBotKey = computed(() => this.binding().bot_api_enabled);
     protected readonly botLink = computed(() => {
         const connection = this.connection();
         return connection ? `https://t.me/${encodeURIComponent(connection.bot_username)}` : null;
     });
+    /** The token field and its actions: to connect a bot, or to change the connected bot's token. */
+    protected readonly showsTokenForm = computed(
+        () => this.canUpdate() && (this.connection() === null || this.isChangingToken())
+    );
     protected readonly isTokenRejected = computed(
         () => this.binding().delivery_last_error === TOKEN_REJECTED_DELIVERY_ERROR
     );
     protected readonly canConnect = computed(
-        () => !this.isBusy() && !this.hasBotKey() && this.typedToken().trim() !== ''
+        () => !this.isLocked() && !this.hasBotKey() && this.typedToken().trim() !== ''
     );
+    protected readonly connectLabel = computed(() => {
+        if (this.isChangingToken()) return this.isBusy() ? 'Saving...' : 'Save token';
+        return this.isBusy() ? 'Connecting...' : 'Connect';
+    });
     /** The hint, and the refusal of the token while it is shown: both are read with the field. */
     protected readonly tokenDescribedBy = computed(() =>
         this.tokenError() === null ? this.tokenIds.hint : `${this.tokenIds.hint} ${this.tokenIds.error}`
@@ -162,7 +181,7 @@ export class ChatTelegramConnectionComponent {
 
     /** Takes the bot over from the address it sends its updates to now, with the token already typed. */
     replaceWebhook(): void {
-        if (this.isBusy() || this.conflictUrl() === null) return;
+        if (this.isLocked() || this.conflictUrl() === null) return;
         this.send(true);
     }
 
@@ -170,6 +189,21 @@ export class ChatTelegramConnectionComponent {
         this.conflictUrl.set(null);
         this.announcement.set('');
         this.moveFocusAfterChange(() => this.focusTokenField());
+    }
+
+    /** Shows the token field for the connected bot, with the focus on it. */
+    startTokenChange(): void {
+        if (this.isLocked()) return;
+        this.isChangingToken.set(true);
+        this.moveFocusAfterChange(() => this.focusTokenField());
+    }
+
+    /** Leaves the connected bot's token as it is: the typed one and any refusal of it go. */
+    cancelTokenChange(): void {
+        if (this.isBusy()) return;
+        this.isChangingToken.set(false);
+        this.tokenControl.reset('');
+        this.moveFocusAfterChange(() => this.changeTokenButton()?.focus());
     }
 
     /** Disconnects the bot after a confirm: it stops answering on this desk. */
@@ -184,12 +218,15 @@ export class ChatTelegramConnectionComponent {
      */
     confirmAndDisconnect(confirmation: ConfirmationDialogData = DISCONNECT_CONFIRMATION): Observable<boolean> {
         return this.confirmationDialogService.confirm(confirmation).pipe(
-            switchMap((confirmed) => (confirmed === true && !this.isBusy() ? this.sendDisconnect() : of(false))),
+            switchMap((confirmed) => (confirmed === true && !this.isLocked() ? this.sendDisconnect() : of(false))),
             takeUntilDestroyed(this.destroyRef)
         );
     }
 
-    /** Puts the focus on the token field, e.g. once the dialog switches to Telegram; nothing while connected. */
+    /**
+     * Puts the focus on the token field, e.g. once the dialog switches to Telegram; nothing while connected, unless the
+     * token is being changed.
+     */
     focusTokenField(): void {
         this.tokenInput()?.inputEl?.nativeElement.focus();
     }
@@ -202,6 +239,8 @@ export class ChatTelegramConnectionComponent {
         return this.chatApi.disconnectTelegram(binding.id).pipe(
             tap(() => {
                 this.busy.set(false);
+                this.isChangingToken.set(false);
+                this.tokenControl.reset('');
                 // The server clears the desk's delivery status with the connection; the answer carries no desk.
                 this.bindingChange.emit({
                     ...this.binding(),
@@ -228,6 +267,7 @@ export class ChatTelegramConnectionComponent {
     }
 
     private send(replaceWebhook: boolean): void {
+        const previousConnection = this.connection();
         this.busy.set(true);
         this.connectError.set(null);
         // An old refusal of a disconnect is no longer the news: it must not come back once the desk is connected.
@@ -243,9 +283,22 @@ export class ChatTelegramConnectionComponent {
                 next: (updated) => {
                     this.busy.set(false);
                     this.conflictUrl.set(null);
+                    this.isChangingToken.set(false);
                     this.tokenControl.reset('');
                     this.bindingChange.emit(updated);
-                    this.moveFocusAfterChange(() => this.disconnectButton()?.focus());
+                    if (previousConnection !== null) {
+                        // A token of another bot switches the desk to it (its waiting replies are dropped): the toast
+                        // names the new bot. For the same bot nothing else on screen changes: the toast says so.
+                        const botUsername = updated.telegram?.bot_username;
+                        this.toastService.success(
+                            botUsername !== undefined && botUsername !== previousConnection.bot_username
+                                ? `Telegram bot changed to @${botUsername}`
+                                : 'Telegram bot token changed'
+                        );
+                        this.moveFocusAfterChange(() => this.changeTokenButton()?.focus());
+                    } else {
+                        this.moveFocusAfterChange(() => this.disconnectButton()?.focus());
+                    }
                 },
                 error: (error: HttpErrorResponse) => {
                     this.busy.set(false);

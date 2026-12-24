@@ -38,6 +38,13 @@ TELEGRAM_ALL_OR_NONE = "({}) OR ({})".format(
     " AND ".join(f"{column} IS NOT NULL" for column in TELEGRAM_CONNECTION_COLUMNS),
 )
 
+# A reconnect's pending secret: its hash and its ciphertext together, on a connected desk only.
+TELEGRAM_PENDING_SECRET_CHECK = (
+    "(telegram_pending_secret_hash IS NULL AND telegram_pending_secret_encrypted IS NULL) OR "
+    "(telegram_pending_secret_hash IS NOT NULL AND telegram_pending_secret_encrypted IS NOT NULL "
+    "AND telegram_secret_hash IS NOT NULL)"
+)
+
 
 class BindingRow(Base):
     __tablename__ = "binding"
@@ -53,6 +60,12 @@ class BindingRow(Base):
         CheckConstraint(
             "bot_key_encrypted IS NULL OR telegram_token_encrypted IS NULL",
             name="ck_binding_one_bot_connection",
+        ),
+        # A pending webhook secret, hash and ciphertext together, replaces the secret of a
+        # connection; it never makes one.
+        CheckConstraint(
+            TELEGRAM_PENDING_SECRET_CHECK,
+            name="ck_binding_telegram_pending_secret_connected",
         ),
         # One desk per Telegram bot: a bot has one webhook, so its updates reach one desk.
         Index(
@@ -106,6 +119,10 @@ class BindingRow(Base):
     telegram_bot_id: Mapped[int | None] = mapped_column(BigInteger)
     telegram_bot_username: Mapped[str] = mapped_column(String(64), nullable=False)
     telegram_connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The secret a reconnect is registering with Telegram, until it is stored: its SHA-256 hex,
+    # and the secret encrypted, which a retried reconnect sends again.
+    telegram_pending_secret_hash: Mapped[str | None] = mapped_column(String(64))
+    telegram_pending_secret_encrypted: Mapped[str | None] = mapped_column(Text)
 
 
 # Every section filter, and so every partial index predicate, tests `closed_at`, never

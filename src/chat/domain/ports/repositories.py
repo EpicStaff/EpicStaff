@@ -84,6 +84,19 @@ class AbstractBindingRepository(abc.ABC):
         """
 
     @abc.abstractmethod
+    async def set_telegram_pending_secret(
+        self, binding_id: UUID, pending_hash: str, pending_encrypted: str
+    ) -> None:
+        """Write only the pending secret's hash and ciphertext, so a concurrent edit of other
+        columns survives; the desk must be connected to Telegram."""
+
+    @abc.abstractmethod
+    async def promote_telegram_pending_secret(self, binding_id: UUID, pending_hash: str) -> None:
+        """Make `pending_hash` the desk's webhook secret hash and clear the pending secret, hash
+        and ciphertext, when it is still the pending one; otherwise change nothing. Written
+        alone, as one statement."""
+
+    @abc.abstractmethod
     async def list(self, org_id: int) -> list[Binding]: ...
 
     @abc.abstractmethod

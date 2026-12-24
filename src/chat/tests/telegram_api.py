@@ -2,6 +2,7 @@
 owner would, post the updates Telegram would send to its webhook, and finish their runs."""
 
 import contextlib
+import hashlib
 import inspect
 import itertools
 import json
@@ -19,6 +20,7 @@ from litestar.testing import AsyncTestClient
 from main import create_app
 from sqlalchemy import text
 from tests.bot_api import KEY_HOLDER, add_bot_desk, finish_run
+from tests.errors import first_error
 
 OPERATOR = "/chat/operator/v1"
 TELEGRAM_HOST = "api.telegram.org"
@@ -176,6 +178,50 @@ async def add_telegram_desk(client, uow_factory, django, telegram: FakeTelegram,
     assert response.status_code == 200, response.text
     return binding, telegram.secret
 
+
+async def reconnect_answer_lost(client, django, binding, telegram: FakeTelegram, token: str = BOT_TOKEN) -> str:
+    """Connect `binding` to the bot of `token` again, with Telegram taking the new webhook but its
+    answer to `setWebhook` lost on the way back; the connect answers 502.
+
+    Returns the new secret: the one Telegram now presents on every update.
+    """
+
+    def take_the_webhook_and_lose_the_answer(request):
+        telegram.webhooks[token] = json.loads(request.content)["url"]
+        raise httpx.ReadTimeout("answer lost", request=request)
+
+    telegram.respond["setWebhook"] = take_the_webhook_and_lose_the_answer
+    try:
+        response = await connect(client, django, binding, token)
+    finally:
+        del telegram.respond["setWebhook"]
+    assert (response.status_code, first_error(response)["code"]) == (502, "telegram_unavailable"), response.text
+    return telegram.secret
+
+
+def stored_form(secret: str) -> str:
+    """A webhook secret as the desk stores it: its SHA-256, hex."""
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+async def secret_hashes(session_factory, binding_id) -> tuple[str | None, str | None]:
+    """The desk's stored webhook secret hash and its pending one."""
+    async with session_factory() as session:
+        return tuple(
+            (
+                await session.execute(
+                    text("SELECT telegram_secret_hash, telegram_pending_secret_hash FROM binding WHERE id = :id"),
+                    {"id": binding_id},
+                )
+            ).one()
+        )
+
+
+
+async def pending_secret_encrypted(session_factory, binding_id) -> str | None:
+    """The desk's pending webhook secret as stored: encrypted."""
+    async with session_factory() as session:
+        return await session.scalar(text("SELECT telegram_pending_secret_encrypted FROM binding WHERE id = :id"), {"id": binding_id})
 
 _update_ids = itertools.count(1000)
 

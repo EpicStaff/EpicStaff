@@ -173,8 +173,10 @@ The desk's Telegram connection is described in [telegram.md](telegram.md).
     too, and can then choose its own address in `X-Forwarded-For`
     ([SSL: behind a load balancer](../setup/ssl.md#behind-a-load-balancer)).
   - `last_error_message` "Wrong response from the webhook: 401 Unauthorized": the secret Telegram
-    holds is not this desk's (the bot was connected again elsewhere, or the desk was
-    disconnected). Connect again.
+    holds is not this desk's (the bot was connected again elsewhere, the desk was disconnected,
+    or a first connect or a switch to this bot answered `telegram_unavailable` after Telegram
+    took the webhook, or a reconnect found a pending secret no configured `CHAT_ENCRYPTION_KEY`
+    decrypts and its own secret did not reach Telegram). Connect again.
   - A TLS or connection error: `CHAT_PUBLIC_BASE_URL` is not reachable from the internet with a
     certificate Telegram trusts.
 - **The bot answers some users and not others.** Messages a desk does not take are dropped

@@ -96,18 +96,29 @@ class TelegramConnector:
         Checks, in this order: the desk, the token's format, the public address, that no other
         Telegram change of the desk runs, the bot API, the token with Telegram (`getMe`), that
         no other connect of the bot runs, that no other desk has the bot, and the bot's current
-        webhook (`getWebhookInfo`). Then registers the desk's webhook with a new secret
+        webhook (`getWebhookInfo`). Then registers the desk's webhook with a secret
         (`setWebhook`, dropping updates still pending) and stores the encrypted token and the
-        secret's hash. Reconnecting the same bot is no conflict: its webhook is already the
-        desk's, and gets a new secret. A bot replaced by another has its webhook removed when
-        it is still the desk's, and its replies still waiting to be sent are dropped; the same
-        bot with a new token keeps them. The desk's push status and hold go with the connection
-        they were about. Recorded as `updated`, never with the token or secret.
+        secret's hash, clearing any pending secret.
+
+        Reconnecting the same bot is no conflict: its webhook is already the desk's. Its secret
+        is the desk's pending one when an earlier reconnect left one that decrypts, else a new
+        one, committed as pending (hash and ciphertext) in a transaction of its own before
+        `setWebhook`. Should Telegram take that webhook but its answer be lost, the desk keeps
+        its old secret, the bot's first update with the pending one makes it the desk's
+        (`TelegramGate.admit`), and a retried reconnect sends that same secret again, so
+        Telegram and the desk agree whichever of the retries Telegram takes. A first connect
+        or a switch to another bot gets a new secret and records none.
+
+        A bot replaced by another has its webhook removed when it is still the desk's, and its
+        replies still waiting to be sent are dropped; the same bot with a new token keeps them.
+        The desk's push status and hold go with the connection they were about. Recorded as
+        `updated`, never with the token or secret.
 
         Runs under the desk's Telegram lock, and from `getMe` on also under the bot's. A token
         or address that cannot connect is refused before either is taken. When the store fails
         (the desk gone, given a bot key, the bot taken, or the database), the webhook just set
-        is removed again (best effort, when it is still the desk's) and the failure raised.
+        is removed again (best effort, when it is still the desk's) and the failure raised; a
+        reconnect's webhook stays while the desk does, as its pending secret still admits it.
 
         Raises:
             NotFoundError: No such desk in `org_id`.
@@ -117,7 +128,8 @@ class TelegramConnector:
                 another desk's connect of the same bot is running; nothing is changed.
             BotApiEnabledError: The desk has a bot key.
             TelegramTokenRejectedError: Telegram knows no bot by this token.
-            TelegramUnavailableError: Telegram gave no usable answer; nothing is stored.
+            TelegramUnavailableError: Telegram gave no usable answer. The desk's connection is
+                unchanged; a reconnect leaves its pending secret, which Telegram may hold.
             TelegramBotInUseError: Another desk, in any org, has the bot.
             TelegramWebhookConflictError: The bot sends its updates elsewhere and
                 `replace_webhook` is false; nothing is changed.
@@ -143,7 +155,15 @@ class TelegramConnector:
             current_url = await self._registered_url(bot_token)
             if current_url not in ("", url) and not replace_webhook:
                 raise TelegramWebhookConflictError(current_url)
-            secret = new_webhook_secret()
+            reconnects = binding.telegram_connected and binding.telegram_bot_id == bot_id
+            if reconnects:
+                # Telegram may take the webhook and its answer still be lost; the bot then posts
+                # with the secret sent to a desk that stays connected. Only for the same bot: a
+                # first connect leaves the desk unconnected, and another bot's updates belong to
+                # chats the desk's stored token does not reach.
+                secret = await self._reconnect_secret(binding)
+            else:
+                secret = new_webhook_secret()
             self._expect_ok(
                 await self._api.call(
                     bot_token,
@@ -165,13 +185,59 @@ class TelegramConnector:
                 binding = await self._store_connection(
                     uow, binding_id, org_id, bot_token, secret, bot_id, bot_username
                 )
-            except (NotFoundError, BotApiEnabledError, TelegramBotInUseError, SQLAlchemyError):
+            except (
+                NotFoundError,
+                BotApiEnabledError,
+                TelegramBotInUseError,
+                SQLAlchemyError,
+            ) as error:
                 # Nothing was stored: the webhook just set would post to a desk that does not
-                # take it.
-                await self._remove_webhook(bot_token, binding_id)
+                # take it. A reconnect's desk still takes it, through the pending secret, so
+                # its webhook stays unless the desk is gone.
+                if not reconnects or isinstance(error, NotFoundError):
+                    await self._remove_webhook(bot_token, binding_id)
                 raise
         await self._record(org_id, user_id, binding)
         return binding
+
+    async def _reconnect_secret(self, binding: Binding) -> str:
+        """The secret a reconnect registers: the desk's pending one, when it has one that
+        decrypts, else a new one, recorded as pending (`_record_pending_secret`).
+
+        A pending secret is left by an earlier reconnect that was not stored; Telegram may hold
+        it. Sending it again keeps that true whatever this reconnect's `setWebhook` answers: a
+        new secret, should Telegram refuse it or its answer be lost, would replace the one the
+        desk still admits by one Telegram may never hold, and the bot's updates would be refused.
+        """
+        if binding.telegram_pending_secret_encrypted is not None:
+            try:
+                return self._cipher.decrypt(binding.telegram_pending_secret_encrypted)
+            except UndecryptableError:
+                logger.warning(
+                    "Desk {} has a pending Telegram webhook secret no configured "
+                    "CHAT_ENCRYPTION_KEY decrypts; the reconnect registers a new one",
+                    binding.id,
+                )
+        secret = new_webhook_secret()
+        await self._record_pending_secret(binding.id, secret)
+        return secret
+
+    async def _record_pending_secret(self, binding_id: UUID, secret: str) -> None:
+        """Store the secret about to be registered as the desk's pending one, its hash and its
+        ciphertext, and commit it in a transaction of its own, so a failed `setWebhook` keeps it.
+
+        Uses a second connection because the caller's transaction holds the desk's and the
+        bot's advisory locks until it commits; that transaction holds no row lock on the desk,
+        so this one does not wait on it. Left in place when `setWebhook` fails, also when
+        Telegram surely did not take the webhook: the next reconnect sends this same secret
+        again rather than a new one, so a webhook Telegram took without its answer reaching
+        the desk stays admitted however many reconnects fail after it.
+        """
+        async with self._uow() as uow:
+            await uow.bindings.set_telegram_pending_secret(
+                binding_id, secret_hash(secret), self._cipher.encrypt(secret)
+            )
+            await uow.commit()
 
     async def _store_connection(
         self,
@@ -218,8 +284,8 @@ class TelegramConnector:
         """Disconnect the desk from its Telegram bot; a desk without one changes nothing.
 
         The bot's webhook is removed when it is still the desk's (best effort: a Telegram
-        failure is logged and does not stop the disconnect). The token, the secret's hash and
-        the bot are erased, the desk's pending pushes dropped and its push status cleared, in
+        failure is logged and does not stop the disconnect). The token, the secrets and the bot
+        are erased, the desk's pending pushes dropped and its push status cleared, in
         one transaction. Recorded as `updated`, unless nothing was connected.
 
         Raises:

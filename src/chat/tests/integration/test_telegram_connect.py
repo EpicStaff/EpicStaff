@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from common.utils import new_id, utcnow
+from infrastructure.crypto.cipher import FernetCipher
 from infrastructure.database.repositories import TELEGRAM_BOT_LOCK_SPACE, TELEGRAM_DESK_LOCK_SPACE
 from loguru import logger
 from sqlalchemy import text
@@ -31,6 +32,10 @@ from tests.telegram_api import (
     owner_headers,
     post_update,
     message_update,
+    pending_secret_encrypted,
+    reconnect_answer_lost,
+    secret_hashes,
+    stored_form,
     telegram_app,
     telegram_error,
     telegram_ok,
@@ -178,12 +183,14 @@ async def test_a_webhook_set_elsewhere_is_reported_and_replaced_only_when_asked(
     assert replaced.json()["telegram"]["bot_username"] == BOT_USERNAME
 
 
-async def test_reconnecting_the_same_desk_is_no_conflict_and_issues_a_new_secret(tg_client, uow_factory, django, telegram):
+async def test_reconnecting_the_same_desk_is_no_conflict_and_issues_a_new_secret(tg_client, uow_factory, session_factory, django, telegram):
     binding, first_secret = await add_telegram_desk(tg_client, uow_factory, django, telegram)
     again = await connect(tg_client, django, binding)
     assert again.status_code == 200, again.text
     second_secret = telegram.secret
     assert len(telegram.calls("setWebhook")) == 2 and second_secret != first_secret
+    # Stored, the new secret is no longer pending.
+    assert await secret_hashes(session_factory, binding.id) == (stored_form(second_secret), None)
     stale = await post_update(tg_client, binding.id, first_secret, message_update(42, "hi"))
     assert (stale.status_code, first_error(stale)["code"]) == (401, "invalid_telegram_secret")
     assert (await post_update(tg_client, binding.id, second_secret, message_update(42, "hi"))).status_code == 200
@@ -520,6 +527,167 @@ async def test_reconnecting_clears_the_old_connections_push_status_and_hold(tg_c
     assert response.status_code == 200, response.text
     assert await _delivery_status(session_factory, binding.id) == (None, "", 0)
     assert await _delivery_count(session_factory) == pending_after
+
+
+# ---- a reconnect whose answer from Telegram is lost ----------------------------------------------
+
+async def test_a_same_bot_reconnect_whose_answer_is_lost_takes_the_bots_first_update_with_the_new_secret(tg_client, uow_factory, session_factory, django, telegram):
+    binding, old_secret = await add_telegram_desk(tg_client, uow_factory, django, telegram)
+    token_before = json.loads(await _stored_row(session_factory, binding.id))["telegram_token_encrypted"]
+    new_secret = await reconnect_answer_lost(tg_client, django, binding, telegram)
+    # Nothing of the reconnect is stored but its secret, as pending.
+    assert await secret_hashes(session_factory, binding.id) == (stored_form(old_secret), stored_form(new_secret))
+    assert json.loads(await _stored_row(session_factory, binding.id))["telegram_token_encrypted"] == token_before
+    assert (await _shown(tg_client, django, binding))["bot_username"] == BOT_USERNAME
+    # Until Telegram presents the new secret, the old one is still the desk's.
+    assert (await post_update(tg_client, binding.id, old_secret, message_update(42, "before"))).status_code == 200
+    assert await secret_hashes(session_factory, binding.id) == (stored_form(old_secret), stored_form(new_secret))
+    # Telegram took the webhook: its update with the new secret is admitted and makes it the desk's.
+    assert (await post_update(tg_client, binding.id, new_secret, message_update(42, "after"))).status_code == 200
+    assert await secret_hashes(session_factory, binding.id) == (stored_form(new_secret), None)
+    stale = await post_update(tg_client, binding.id, old_secret, message_update(42, "stale"))
+    assert (stale.status_code, first_error(stale)["code"]) == (401, "invalid_telegram_secret")
+    assert (await post_update(tg_client, binding.id, new_secret, message_update(42, "again"))).status_code == 200
+    # Promoted, it is no longer pending: the next reconnect registers a fresh secret.
+    assert (await connect(tg_client, django, binding)).status_code == 200
+    assert telegram.secret not in (old_secret, new_secret)
+
+
+@pytest.mark.parametrize("refusal", [
+    lambda request: telegram_error(429, "Too Many Requests", retry_after=5),
+    lambda request: telegram_error(500, "Internal Server Error"),
+], ids=["429", "500"])
+async def test_a_reconnect_retried_after_a_lost_answer_sends_the_same_secret_so_a_refused_retry_leaves_the_bot_admitted(tg_client, uow_factory, session_factory, django, telegram, refusal):
+    binding, old_secret = await add_telegram_desk(tg_client, uow_factory, django, telegram)
+    lost_secret = await reconnect_answer_lost(tg_client, django, binding, telegram)
+    pending_before = (await secret_hashes(session_factory, binding.id), await pending_secret_encrypted(session_factory, binding.id))
+    telegram.respond["setWebhook"] = refusal
+    retried = await connect(tg_client, django, binding)
+    assert (retried.status_code, first_error(retried)["code"]) == (502, "telegram_unavailable"), retried.text
+    # Telegram may hold the lost reconnect's secret: the retry asks for that same one and records no other.
+    assert telegram.secret == lost_secret
+    assert (await secret_hashes(session_factory, binding.id), await pending_secret_encrypted(session_factory, binding.id)) == pending_before
+    # Telegram kept the lost reconnect's webhook: its updates are admitted and make the secret the desk's.
+    assert (await post_update(tg_client, binding.id, lost_secret, message_update(42, "hi"))).status_code == 200
+    assert await secret_hashes(session_factory, binding.id) == (stored_form(lost_secret), None)
+    stale = await post_update(tg_client, binding.id, old_secret, message_update(42, "stale"))
+    assert (stale.status_code, first_error(stale)["code"]) == (401, "invalid_telegram_secret")
+
+
+async def test_a_reconnect_retried_after_a_lost_answer_stores_the_same_secret(tg_client, uow_factory, session_factory, django, telegram):
+    binding, old_secret = await add_telegram_desk(tg_client, uow_factory, django, telegram)
+    lost_secret = await reconnect_answer_lost(tg_client, django, binding, telegram)
+    assert (await connect(tg_client, django, binding)).status_code == 200
+    assert telegram.secret == lost_secret
+    assert await secret_hashes(session_factory, binding.id) == (stored_form(lost_secret), None)
+    assert await pending_secret_encrypted(session_factory, binding.id) is None
+    assert (await post_update(tg_client, binding.id, lost_secret, message_update(42, "hi"))).status_code == 200
+    stale = await post_update(tg_client, binding.id, old_secret, message_update(42, "stale"))
+    assert (stale.status_code, first_error(stale)["code"]) == (401, "invalid_telegram_secret")
+
+
+async def test_a_pending_secret_that_no_longer_decrypts_is_replaced_by_a_new_one_and_never_logged(settings, tg_client, uow_factory, session_factory, django, telegram):
+    binding, _ = await add_telegram_desk(tg_client, uow_factory, django, telegram)
+    lost_secret = await reconnect_answer_lost(tg_client, django, binding, telegram)
+    # Encrypted under a key the chat no longer has, as after CHAT_ENCRYPTION_KEY was replaced.
+    foreign = FernetCipher("another-chat-encryption-key-456789").encrypt(lost_secret)
+    await _execute(session_factory, "UPDATE binding SET telegram_pending_secret_encrypted = :foreign WHERE id = :id", foreign=foreign, id=binding.id)
+    records: list[str] = []
+    sink_id = logger.add(records.append, level="DEBUG", format="{message} {exception}")
+    telegram.respond["setWebhook"] = lambda request: telegram_error(500, "Internal Server Error")
+    try:
+        retried = await connect(tg_client, django, binding)
+    finally:
+        logger.remove(sink_id)
+    assert retried.status_code == 502, retried.text
+    new_secret = telegram.secret
+    assert new_secret != lost_secret
+    # The new secret is the pending one now, its hash and its ciphertext.
+    assert (await secret_hashes(session_factory, binding.id))[1] == stored_form(new_secret)
+    assert FernetCipher(settings.CHAT_ENCRYPTION_KEY).decrypt(await pending_secret_encrypted(session_factory, binding.id)) == new_secret
+    assert [record for record in records if lost_secret in record or new_secret in record] == []
+
+
+async def test_switching_to_another_bot_never_sends_the_old_bots_pending_secret(tg_client, uow_factory, session_factory, django, telegram):
+    binding, _ = await add_telegram_desk(tg_client, uow_factory, django, telegram)
+    lost_secret = await reconnect_answer_lost(tg_client, django, binding, telegram)
+    assert (await connect(tg_client, django, binding, OTHER_BOT_TOKEN)).status_code == 200
+    switched_secret = telegram.secret
+    assert switched_secret != lost_secret
+    assert await secret_hashes(session_factory, binding.id) == (stored_form(switched_secret), None)
+    assert await pending_secret_encrypted(session_factory, binding.id) is None
+
+
+@pytest.mark.parametrize("connected_to", [None, OTHER_BOT_TOKEN], ids=["first connect", "switching bots"])
+async def test_a_connect_of_another_bot_whose_answer_is_lost_leaves_no_pending_secret(tg_client, uow_factory, session_factory, django, telegram, connected_to):
+    # Not the desk's bot: the stored token cannot reach that bot's chats, so its updates stay out.
+    if connected_to is None:
+        binding = await _desk(tg_client, uow_factory, django)
+    else:
+        binding, _ = await add_telegram_desk(tg_client, uow_factory, django, telegram, token=connected_to)
+    stored_before = await secret_hashes(session_factory, binding.id)
+    new_secret = await reconnect_answer_lost(tg_client, django, binding, telegram)
+    assert await secret_hashes(session_factory, binding.id) == stored_before
+    assert stored_before[1] is None
+    refused = await post_update(tg_client, binding.id, new_secret, message_update(42, "hi"))
+    assert (refused.status_code, first_error(refused)["code"]) == (401, "invalid_telegram_secret")
+
+
+async def test_disconnect_drops_a_pending_secret(tg_client, uow_factory, session_factory, django, telegram):
+    binding, _ = await add_telegram_desk(tg_client, uow_factory, django, telegram)
+    new_secret = await reconnect_answer_lost(tg_client, django, binding, telegram)
+    assert (await disconnect(tg_client, django, binding)).status_code == 204
+    assert await secret_hashes(session_factory, binding.id) == (None, None)
+    assert await pending_secret_encrypted(session_factory, binding.id) is None
+    refused = await post_update(tg_client, binding.id, new_secret, message_update(42, "hi"))
+    assert (refused.status_code, first_error(refused)["code"]) == (401, "invalid_telegram_secret")
+
+
+@contextlib.asynccontextmanager
+async def _store_refused_by_the_database(session_factory):
+    """Every write of a desk's Telegram token fails in the database until the block ends."""
+    await _execute(session_factory, (
+        "CREATE FUNCTION test_refuse_telegram_store() RETURNS trigger LANGUAGE plpgsql AS "
+        "$$ BEGIN RAISE EXCEPTION 'store refused by the test'; END $$"
+    ))
+    await _execute(session_factory, (
+        "CREATE TRIGGER test_refuse_telegram_store BEFORE UPDATE OF telegram_token_encrypted ON binding "
+        "FOR EACH ROW EXECUTE FUNCTION test_refuse_telegram_store()"
+    ))
+    try:
+        yield
+    finally:
+        await _execute(session_factory, "DROP TRIGGER IF EXISTS test_refuse_telegram_store ON binding")
+        await _execute(session_factory, "DROP FUNCTION IF EXISTS test_refuse_telegram_store()")
+
+
+async def test_a_same_bot_reconnect_whose_store_fails_in_the_database_keeps_its_webhook_for_the_pending_secret(tg_client, uow_factory, session_factory, django, telegram):
+    binding, old_secret = await add_telegram_desk(tg_client, uow_factory, django, telegram)
+    telegram.requests.clear()
+    async with _store_refused_by_the_database(session_factory):
+        response = await connect(tg_client, django, binding)
+    assert response.status_code == 500, response.text
+    new_secret = telegram.secret
+    # Telegram now sends the new secret; removing the webhook would cut the bot off the desk.
+    assert "deleteWebhook" not in telegram.methods
+    assert telegram.webhooks[BOT_TOKEN] == webhook_url(binding.id)
+    assert (await post_update(tg_client, binding.id, new_secret, message_update(42, "hi"))).status_code == 200
+    stale = await post_update(tg_client, binding.id, old_secret, message_update(42, "hi"))
+    assert (stale.status_code, first_error(stale)["code"]) == (401, "invalid_telegram_secret")
+
+
+async def test_a_same_bot_reconnect_of_a_desk_deleted_meanwhile_removes_the_webhook_just_set(tg_client, uow_factory, session_factory, django, telegram):
+    binding, _ = await add_telegram_desk(tg_client, uow_factory, django, telegram)
+
+    async def set_webhook_then_delete_the_desk(request):
+        telegram.webhooks[BOT_TOKEN] = json.loads(request.content)["url"]
+        await _desk_deleted(session_factory, binding, None)
+        return telegram_ok(True)
+
+    telegram.respond["setWebhook"] = set_webhook_then_delete_the_desk
+    response = await connect(tg_client, django, binding)
+    assert (response.status_code, first_error(response)["code"]) == (404, "not_found"), response.text
+    assert telegram.webhooks[BOT_TOKEN] == ""
 
 
 # ---- one Telegram change of a desk at a time -----------------------------------------------------
