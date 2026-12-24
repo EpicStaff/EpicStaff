@@ -1,9 +1,26 @@
 import itertools
 import secrets
+from dataclasses import fields
 
 from common.utils import new_id, utc_today, utcnow
 from domain.enums import BindingStyle, CloseReason, ConversationStatus, IdentityMode, Mode, OnBudgetExhausted, OnResponseTimeout, RunState
 from domain.models import Binding, Conversation
+
+# A desk with no bot API, no Telegram and no pushes, and a widget conversation: what every row was before the
+# bot API. Filled only for the fields the models declare, so the factories build either schema.
+_BOT_API_DESK_DEFAULTS = dict(
+    bot_key_encrypted=None, delivery_url="", bot_source_mode="any", bot_allowed_source_cidrs=[],
+    delivery_failing_since=None, delivery_last_error="",
+    telegram_token_encrypted=None, telegram_secret_hash=None, telegram_bot_id=None,
+    telegram_bot_username="", telegram_connected_at=None,
+)
+_BOT_API_CONVERSATION_DEFAULTS = dict(channel="widget", queued_since=None)
+
+
+def _declared(model, defaults: dict) -> dict:
+    names = {field.name for field in fields(model)}
+    return {name: value for name, value in defaults.items() if name in names}
+
 
 # Factory rows skip the counter table; numbering them from a million keeps them clear of the
 # numbers a test's real creates draw from it on the same binding.
@@ -27,6 +44,7 @@ def make_binding(org_id=1, graph_id=1, name="Binding", **overrides) -> Binding:
         handoff_enabled=True, broken_reason=None, contract_errors=[], created_at=now, updated_at=now,
         style=BindingStyle.SUPPORT, response_time_seconds=600, on_response_timeout=OnResponseTimeout.HANDBACK,
         handback_message=HANDBACK_NOTICE, close_after_seconds=86_400,
+        **_declared(Binding, _BOT_API_DESK_DEFAULTS),
     )
     return Binding(**{**values, **overrides})
 
@@ -47,6 +65,7 @@ def make_conversation(binding: Binding, subject: str | None = None, mode="bot", 
         last_message_at=None, last_message_preview="", handoff_reason="", created_at=utcnow(),
         handoff_at=handoff_at,
         visitor_waiting_since=handoff_at if mode == Mode.AWAITING_HUMAN else None,
+        **_declared(Conversation, _BOT_API_CONVERSATION_DEFAULTS),
     )
     values.update(overrides)
     if "claimed_at" not in overrides:

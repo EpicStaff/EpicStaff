@@ -5,10 +5,10 @@ from application.orchestrators.streams import StreamOrchestrator
 from application.ports import AbstractTickets
 from domain.errors import InvalidTokenError
 from litestar import Controller, Request, get, post, status_codes
-from litestar.exceptions import ValidationException
 from litestar.params import Parameter
 from litestar.response import ServerSentEvent
 
+from presentation.rest.error_handlers import body_validation_error
 from presentation.rest.request_context import bearer_token, client_ip, last_event_id, origin
 from presentation.rest.schemas import public as public_schemas
 
@@ -16,13 +16,6 @@ MAX_PAGE = 100
 # The largest legitimate body is a 100,000-character message fully \u-escaped (600 KB) plus the
 # action and chat_extra_data caps; anything bigger is refused before it is decoded.
 PUBLIC_MAX_BODY_BYTES = 1024 * 1024
-
-
-def _validation_error(request: Request, errors: list[dict]) -> ValidationException:
-    """Litestar's own 400 for a body, with `errors` in its shape: clients read one shape for both."""
-    return ValidationException(
-        detail=f"Validation failed for {request.method} {request.url.path}", extra=errors
-    )
 
 
 class PublicController(Controller):
@@ -47,7 +40,7 @@ class PublicController(Controller):
         if errors := public_schemas.oversized_objects(
             public_limits, chat_extra_data=data.chat_extra_data
         ):
-            raise _validation_error(request, errors)
+            raise body_validation_error(request, errors)
         conversation, token, binding = await conversations.create(
             data.public_key,
             data.identity_token,
@@ -143,7 +136,7 @@ class PublicController(Controller):
         if errors := public_schemas.oversized_objects(
             public_limits, action=data.action, chat_extra_data=data.chat_extra_data
         ):
-            raise _validation_error(request, errors)
+            raise body_validation_error(request, errors)
         result = await conversations.submit(
             conversation_id,
             bearer_token(request),

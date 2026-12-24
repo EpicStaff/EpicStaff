@@ -3,10 +3,12 @@ __all__ = [
     "AliasTakenError",
     "BindingBrokenError",
     "BindingInactiveError",
+    "BotApiEnabledError",
     "BotNameTakenError",
     "BudgetAboveCapError",
     "CallbackRejectedError",
     "ChatError",
+    "ClaimTimedOutError",
     "ClaimedByOtherError",
     "ContractFailedError",
     "ConversationClosedError",
@@ -17,10 +19,13 @@ __all__ = [
     "FlowStartError",
     "FlowUnavailableError",
     "ForbiddenError",
+    "InvalidBotKeyError",
     "InvalidCursorError",
+    "InvalidFieldError",
     "InvalidIdentityError",
     "InvalidInternalKeyError",
     "InvalidSearchError",
+    "InvalidTelegramSecretError",
     "InvalidTokenError",
     "MessageTooLongError",
     "NotAssignedError",
@@ -31,7 +36,17 @@ __all__ = [
     "RateLimitedError",
     "RunInProgressError",
     "RunNotFoundError",
+    "SenderNotAllowedError",
     "SessionMismatchError",
+    "TelegramBotInUseError",
+    "TelegramChangeInProgressError",
+    "TelegramConnectedError",
+    "TelegramNeedsHttpsError",
+    "TelegramNotConnectedError",
+    "TelegramTokenRejectedError",
+    "TelegramUnavailableError",
+    "TelegramWebhookConflictError",
+    "UndecryptableError",
     "UnknownFlowError",
     "UnknownRunError",
     "UpstreamUnavailableError",
@@ -87,8 +102,40 @@ class InvalidInternalKeyError(ChatError):
     )
 
 
+class InvalidBotKeyError(ChatError):
+    """Every refusal of a bot's key, whatever the cause: no key, a wrong one, another desk's,
+    an unknown desk or a desk without a key. Always raised without a message, so every case
+    answers the same bytes and a caller learns nothing about which desks exist."""
+
+    code, status_code, default_message = (
+        "invalid_bot_key",
+        401,
+        "Missing or wrong bot key for this desk.",
+    )
+
+
 class ForbiddenError(ChatError):
     code, status_code, default_message = "forbidden", 403, "Missing permission."
+
+
+class SenderNotAllowedError(ChatError):
+    code, status_code, default_message = (
+        "sender_not_allowed",
+        403,
+        "This address may not call the desk's bot API.",
+    )
+
+
+class InvalidTelegramSecretError(ChatError):
+    """Every refusal of an update posted to a desk's Telegram webhook before its sender is
+    checked: no secret header, a wrong one, an unknown desk or a desk without Telegram. Always
+    raised without a message, so every case answers the same bytes."""
+
+    code, status_code, default_message = (
+        "invalid_telegram_secret",
+        401,
+        "Missing or wrong Telegram secret for this desk.",
+    )
 
 
 class FlowForbiddenError(ChatError):
@@ -167,6 +214,75 @@ class RateLimitedError(ChatError):
 
     def __init__(self, retry_after: int):
         super().__init__(retry_after=retry_after)
+        self.retry_after = retry_after
+
+
+class TelegramNeedsHttpsError(ChatError):
+    code, status_code, default_message = (
+        "telegram_needs_https",
+        409,
+        "Telegram needs the chat service on a public HTTPS address (CHAT_PUBLIC_BASE_URL).",
+    )
+
+
+class BotApiEnabledError(ChatError):
+    code, status_code, default_message = (
+        "bot_api_enabled",
+        409,
+        "Turn off the bot API first: a desk uses the bot API or Telegram, not both.",
+    )
+
+
+class TelegramConnectedError(ChatError):
+    code, status_code, default_message = (
+        "telegram_connected",
+        409,
+        "Disconnect Telegram first.",
+    )
+
+
+class TelegramNotConnectedError(ChatError):
+    code, status_code, default_message = (
+        "telegram_not_connected",
+        409,
+        "This desk is not connected to a Telegram bot.",
+    )
+
+
+class TelegramBotInUseError(ChatError):
+    code, status_code, default_message = (
+        "telegram_bot_in_use",
+        409,
+        "This bot is already connected to another desk.",
+    )
+
+    def __init__(self, desk_name: str | None):
+        """`desk_name`: the desk it is connected to, only when that desk is in the caller's org."""
+        super().__init__(**({"desk_name": desk_name} if desk_name is not None else {}))
+
+
+class TelegramChangeInProgressError(ChatError):
+    """Another Telegram connect or disconnect of the desk, or its delete, is running; refused
+    at once rather than waited for, since that one may be talking to Telegram for a while."""
+
+    code, status_code, default_message = (
+        "telegram_change_in_progress",
+        409,
+        "A Telegram change of this desk is in progress. Try again in a moment.",
+    )
+
+
+class TelegramWebhookConflictError(ChatError):
+    """The bot already sends its updates to another address; replacing it is the owner's call."""
+
+    code, status_code, default_message = (
+        "telegram_webhook_conflict",
+        409,
+        "This bot already sends its updates to another address.",
+    )
+
+    def __init__(self, current_url: str):
+        super().__init__(current_url=current_url)
 
 
 class AliasTakenError(ChatError):
@@ -215,6 +331,17 @@ class NotATestConversationError(ChatError):
     )
 
 
+class TelegramTokenRejectedError(ChatError):
+    code, status_code, default_message = (
+        "telegram_token_rejected",
+        400,
+        "Telegram did not accept this bot token.",
+    )
+
+    def __init__(self):
+        super().__init__(field="bot_token")
+
+
 class UnknownFlowError(ChatError):
     code, status_code, default_message = (
         "unknown_flow",
@@ -241,6 +368,17 @@ class DeskNameUnusableAsBotNameError(ChatError):
             f"The desk name becomes the bot's name, which visitors see: {reason} Enter a bot name.",
             field="bot_display_name",
         )
+
+
+class InvalidFieldError(ChatError):
+    """A request field the service refuses for a reason the schema cannot see (it needs the
+    stored row, a lookup or the deployment's settings)."""
+
+    # `validation_error` on the field, so the desk dialog shows it under that field.
+    code, status_code = "validation_error", 400
+
+    def __init__(self, field: str, message: str):
+        super().__init__(message, field=field)
 
 
 class NullFieldsError(ChatError):
@@ -271,12 +409,16 @@ class ContractFailedError(ChatError):
         super().__init__(contract_errors=errors, contract_missing=missing)
 
 
+# What a visitor sees when the desk cannot run its flow; the cause is in `code` and the logs.
+TRY_AGAIN_MESSAGE = "Something went wrong. Please try again later."
+
+
 class BindingBrokenError(ChatError):
-    code, status_code, default_message = "binding_broken", 503, "The flow behind this chat is gone."
+    code, status_code, default_message = "binding_broken", 503, TRY_AGAIN_MESSAGE
 
 
 class FlowUnavailableError(ChatError):
-    code, status_code, default_message = "flow_unavailable", 503, "The flow could not be started."
+    code, status_code, default_message = "flow_unavailable", 503, TRY_AGAIN_MESSAGE
 
 
 class UpstreamUnavailableError(ChatError):
@@ -284,6 +426,17 @@ class UpstreamUnavailableError(ChatError):
         "upstream_unavailable",
         503,
         "EpicStaff could not be reached.",
+    )
+
+
+class TelegramUnavailableError(ChatError):
+    """Telegram gave no usable answer: a timeout, a connection error, a 3xx, 5xx or 429, or
+    `ok: false`. Carries no Telegram text: its descriptions are not the chat's to show."""
+
+    code, status_code, default_message = (
+        "telegram_unavailable",
+        502,
+        "Telegram could not be reached.",
     )
 
 
@@ -311,3 +464,12 @@ class RunNotFoundError(Exception):
 
 class NotMemberError(Exception):
     """Django refused the org header for this user."""
+
+
+class UndecryptableError(Exception):
+    """A stored value was encrypted with a key the service no longer holds, or is corrupt."""
+
+
+class ClaimTimedOutError(Exception):
+    """A delivery claim ran out of its time limit, waiting for its turn or claiming, and was
+    cancelled: its transaction is rolled back, so it leased nothing."""

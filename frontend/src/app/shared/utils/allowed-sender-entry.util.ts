@@ -1,8 +1,9 @@
 /**
- * The client-side reading of one allowed-sender entry of a webhook trigger: an IPv4 or IPv6 address, optionally with a
- * `/prefix`. It accepts what the backend's `ipaddress.ip_network(entry, strict=False)` accepts, except that it leaves
- * a few rare forms to the backend instead of checking them: an IPv4 netmask after the slash (`10.0.0.0/255.0.0.0`),
- * an IPv6 zone (`fe80::1%eth0`) and any `preset:` entry. Like the backend, it refuses a range that covers every
+ * The client-side reading of one allowed-sender entry of a webhook trigger (or of another setting with the same rules,
+ * see `AllowedSenderEntryRules`): an IPv4 or IPv6 address, optionally with a `/prefix`. It accepts what the backend's
+ * `ipaddress.ip_network(entry, strict=False)` accepts, except that it leaves a few rare forms to the backend instead of
+ * checking them: an IPv4 netmask after the slash (`10.0.0.0/255.0.0.0`), an IPv6 zone (`fe80::1%eth0`) and, where
+ * presets are allowed, any `preset:` entry. Like the backend, it refuses a range that covers every
  * address (prefix length 0); a partly IPv4-mapped IPv6 range that does is left to the backend. It never refuses an
  * entry the backend would store.
  */
@@ -17,27 +18,42 @@ const IPV6_HEXTETS = 8;
 /** The netmask spelling of prefix length 0. */
 const IPV4_EMPTY_NETMASK = '0.0.0.0';
 
+/** How a setting with allowed senders differs from the webhook trigger's, which the defaults describe. */
+export interface AllowedSenderEntryRules {
+    /** The name of the choice that lets every address in, which an entry covering every address points to. */
+    anyOptionLabel: string;
+    /** Whether a `preset:` entry is left to the backend to check; when false it is refused here. */
+    allowsPresets: boolean;
+}
+
+/** The webhook trigger's allowed senders: its Any choice and its Telegram preset. */
+export const WEBHOOK_SENDER_RULES: AllowedSenderEntryRules = { anyOptionLabel: 'Any sender', allowsPresets: true };
+
 export const INVALID_SENDER_ENTRY_MESSAGE = 'Not an IP address or CIDR range.';
-export const EVERY_ADDRESS_SENDER_ENTRY_MESSAGE = 'Covers every address. Choose Any sender instead.';
+export const EVERY_ADDRESS_SENDER_ENTRY_MESSAGE = everyAddressMessage(WEBHOOK_SENDER_RULES.anyOptionLabel);
 /** Said on the later of two same entries. Not an error: the backend keeps one of them. */
 export const REPEATED_SENDER_ENTRY_NOTE = 'Already listed above.';
 
 /** Why the entry cannot be an allowed sender, or null when it can (or when only the backend can tell). */
-export function allowedSenderEntryError(entry: string): string | null {
+export function allowedSenderEntryError(
+    entry: string,
+    rules: AllowedSenderEntryRules = WEBHOOK_SENDER_RULES
+): string | null {
     const value = entry.trim();
-    if (value.toLowerCase().startsWith(PRESET_PREFIX)) return null;
+    if (value.toLowerCase().startsWith(PRESET_PREFIX)) return rules.allowsPresets ? null : INVALID_SENDER_ENTRY_MESSAGE;
     const parts = value.split('/');
     if (parts.length > 2) return INVALID_SENDER_ENTRY_MESSAGE;
     const [address, prefix] = parts;
+    const everyAddress = everyAddressMessage(rules.anyOptionLabel);
     if (isIpv4Address(address)) {
         if (prefix === undefined) return null;
         if (!isIpv4Prefix(prefix)) return INVALID_SENDER_ENTRY_MESSAGE;
-        return isZeroPrefixLength(prefix) || prefix === IPV4_EMPTY_NETMASK ? EVERY_ADDRESS_SENDER_ENTRY_MESSAGE : null;
+        return isZeroPrefixLength(prefix) || prefix === IPV4_EMPTY_NETMASK ? everyAddress : null;
     }
     if (isIpv6Address(address)) {
         if (prefix === undefined) return null;
         if (!isPrefixLength(prefix, IPV6_BITS)) return INVALID_SENDER_ENTRY_MESSAGE;
-        return isZeroPrefixLength(prefix) ? EVERY_ADDRESS_SENDER_ENTRY_MESSAGE : null;
+        return isZeroPrefixLength(prefix) ? everyAddress : null;
     }
     return INVALID_SENDER_ENTRY_MESSAGE;
 }
@@ -67,6 +83,10 @@ export function isRepeatedSenderEntry(entry: string, entriesAbove: readonly stri
  */
 export function senderEntryKey(entry: string): string {
     return displayedSenderEntry(entry.trim().toLowerCase());
+}
+
+function everyAddressMessage(anyOptionLabel: string): string {
+    return `Covers every address. Choose ${anyOptionLabel} instead.`;
 }
 
 function isIpv4Address(text: string): boolean {

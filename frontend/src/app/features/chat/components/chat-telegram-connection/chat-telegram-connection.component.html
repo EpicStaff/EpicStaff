@@ -1,0 +1,232 @@
+<!-- Always present, so a refusal, a conflict or a webhook check asked for is read out when it appears. -->
+<p
+    class="visually-hidden"
+    role="alert"
+>
+    {{ announcement() }}
+</p>
+@if (connection(); as connected) {
+    @if (binding().delivery_failing_since; as failingSince) {
+        <app-hint-message tone="warning">
+            @if (isTokenRejected()) {
+                Telegram rejected the bot token since {{ failingSince | userDate: 'medium' }}.
+                @if (canUpdate()) {
+                    Change the token to a new one from &#64;BotFather.
+                }
+            } @else {
+                Delivery failing since {{ failingSince | userDate: 'medium' }}: {{ binding().delivery_last_error }}
+            }
+        </app-hint-message>
+    }
+    <p class="telegram-connection__status text-body">
+        Connected to
+        <a
+            class="telegram-connection__bot-link"
+            [href]="botLink()"
+            target="_blank"
+            rel="noopener noreferrer"
+            >&#64;{{ connected.bot_username }}</a
+        >
+    </p>
+    <section
+        class="telegram-connection__registration"
+        [attr.aria-labelledby]="elementIds.registrationTitle"
+    >
+        <div class="telegram-connection__registration-header">
+            <h3
+                class="telegram-connection__registration-title text-body-medium"
+                [id]="elementIds.registrationTitle"
+            >
+                Telegram registration
+            </h3>
+            <!-- Kept focusable while it checks (ariaDisabled), so the focus stays on it for the result. -->
+            <app-button
+                #checkWebhookButton
+                type="ghost"
+                mod="small"
+                leftIcon="refresh"
+                iconSize="0.875rem"
+                ariaLabel="Check where Telegram sends this bot's updates"
+                [disabled]="isBusy()"
+                [ariaDisabled]="isCheckingWebhook()"
+                (click)="checkWebhook()"
+                >Check</app-button
+            >
+        </div>
+
+        <p
+            class="telegram-connection__webhook-status text-body-small"
+            [class.telegram-connection__webhook-status--failed]="isWebhookCheckFailed()"
+        >
+            @if (isWaitingForTelegram()) {
+                <span
+                    class="telegram-connection__spinner"
+                    aria-hidden="true"
+                ></span>
+            } @else if (webhookStatus()?.points_here) {
+                <span
+                    class="telegram-connection__ok-dot"
+                    aria-hidden="true"
+                ></span>
+            }
+            <span>{{ webhookStatusLine() }}</span>
+        </p>
+
+        @if (webhookAddress(); as address) {
+            <p class="telegram-connection__webhook-url">
+                @if (address.origin) {
+                    <span class="telegram-connection__webhook-url-origin">{{ address.origin }}</span>
+                }
+                <span class="telegram-connection__webhook-url-path">{{ address.path }}</span>
+            </p>
+        }
+
+        @if (webhookStatus(); as status) {
+            @if (!status.points_here) {
+                <div class="telegram-connection__warning">
+                    <app-svg-icon
+                        class="telegram-connection__warning-icon"
+                        icon="alert-triangle"
+                        size="1rem"
+                    />
+                    <div class="telegram-connection__warning-body text-body-small">
+                        @if (registerRefusal(); as refusal) {
+                            <p class="telegram-connection__warning-title text-body-small-large">{{ refusal.title }}</p>
+                            <p>{{ refusal.message }}</p>
+                        } @else {
+                            <p class="telegram-connection__warning-title text-body-small-large">
+                                {{ noMessagesTitle }}
+                            </p>
+                            <p>{{ noMessagesText() }}</p>
+                        }
+                    </div>
+                </div>
+            } @else if (status.last_error_message) {
+                <div class="telegram-connection__warning">
+                    <app-svg-icon
+                        class="telegram-connection__warning-icon"
+                        icon="alert-triangle"
+                        size="1rem"
+                    />
+                    <p class="telegram-connection__warning-body text-body-small">
+                        Telegram's last delivery to this desk failed: {{ status.last_error_message }}
+                        @if (status.last_error_at; as failedAt) {
+                            ({{ failedAt | userDate: 'medium' }})
+                        }
+                    </p>
+                </div>
+            }
+        }
+
+        @if (showsReconnect()) {
+            <div class="telegram-connection__register">
+                <app-button
+                    #reconnectWebhookButton
+                    type="primary"
+                    [disabled]="isLocked()"
+                    (click)="reconnectWebhook()"
+                    >{{ registerLabel() }}</app-button
+                >
+            </div>
+        }
+    </section>
+    @if (canUpdate() && !isChangingToken()) {
+        @if (disconnectError(); as message) {
+            <app-hint-message tone="warning">{{ message }}</app-hint-message>
+        }
+        <div class="telegram-connection__actions">
+            <app-button
+                #changeTokenButton
+                type="outline-primary"
+                [disabled]="isLocked()"
+                (click)="startTokenChange()"
+                >Change token</app-button
+            >
+            <app-button
+                #disconnectButton
+                type="outline-danger"
+                [disabled]="isLocked()"
+                (click)="disconnect()"
+                >Disconnect</app-button
+            >
+        </div>
+    }
+} @else if (!canUpdate()) {
+    <p class="telegram-connection__status text-body">Not connected to Telegram.</p>
+}
+@if (showsTokenForm()) {
+    @if (connectError(); as message) {
+        <app-hint-message tone="warning">{{ message }}</app-hint-message>
+    }
+    <div class="telegram-connection__field">
+        <!-- Not a password field: the browser would fill in the user's login or offer to save the token. -->
+        <app-custom-input
+            #tokenInput
+            [label]="isChangingToken() ? 'New bot token' : 'Bot token'"
+            type="secret"
+            autocomplete="off"
+            [formControl]="tokenControl"
+            [invalid]="tokenError() !== null"
+            [ariaDescribedby]="tokenDescribedBy()"
+        />
+        @if (tokenError(); as message) {
+            <p
+                class="telegram-connection__token-error"
+                [id]="elementIds.tokenError"
+            >
+                {{ message }}
+            </p>
+        }
+        <p
+            class="telegram-connection__hint text-body-small"
+            [id]="elementIds.tokenHint"
+        >
+            From &#64;BotFather. Stored encrypted and never shown again.
+            @if (isChangingToken()) {
+                Replies waiting to be sent are kept for the same bot; another bot drops them.
+            }
+        </p>
+    </div>
+    @if (conflictUrl(); as currentUrl) {
+        <app-hint-message tone="warning">
+            <p class="telegram-connection__conflict-line">This bot already sends its updates to another address:</p>
+            <p class="telegram-connection__conflict-url">{{ currentUrl }}</p>
+            <p class="telegram-connection__conflict-line">
+                Replacing it stops that address from receiving this bot's messages.
+            </p>
+        </app-hint-message>
+        <div class="telegram-connection__actions">
+            <app-button
+                #replaceButton
+                type="danger"
+                [disabled]="isLocked()"
+                (click)="replaceWebhook()"
+                >Replace</app-button
+            >
+            <app-button
+                type="outline-primary"
+                [disabled]="isBusy()"
+                (click)="cancelReplace()"
+                >Cancel</app-button
+            >
+        </div>
+    } @else {
+        <div class="telegram-connection__actions">
+            <app-button
+                #connectButton
+                type="outline-primary"
+                [disabled]="!canConnect()"
+                (click)="connect()"
+                >{{ connectLabel() }}</app-button
+            >
+            @if (isChangingToken()) {
+                <app-button
+                    type="outline-primary"
+                    [disabled]="isBusy()"
+                    (click)="cancelTokenChange()"
+                    >Cancel</app-button
+                >
+            }
+        </div>
+    }
+}

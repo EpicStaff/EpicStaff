@@ -1,0 +1,168 @@
+@use '../../../../../styles/validation-message';
+
+:host {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+// The hint callouts space themselves from what is above; here the host's gap does.
+app-hint-message {
+    margin-top: 0;
+}
+
+.telegram-connection__status {
+    margin: 0;
+    color: var(--color-text-primary);
+}
+
+.telegram-connection__bot-link {
+    color: var(--accent-color);
+}
+
+.telegram-connection__token-error {
+    @include validation-message.item;
+    margin: 8px 0 0;
+}
+
+.telegram-connection__hint {
+    margin: 8px 0 0;
+    color: var(--color-text-secondary);
+}
+
+.telegram-connection__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.telegram-connection__conflict-line {
+    margin: 0;
+}
+
+// Selectable, and broken anywhere: a long address must not widen the dialog.
+.telegram-connection__conflict-url {
+    margin: 4px 0;
+    color: var(--color-text-primary);
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+// Where Telegram sends the bot's updates: one card with its own Check, as the flow editor's Telegram trigger shows it.
+.telegram-connection__registration {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 12px 12px;
+    background-color: var(--color-input-background);
+    border: 1px solid var(--color-input-border);
+    border-radius: var(--radius-sm);
+    color: var(--color-text-primary);
+
+    p {
+        margin: 0;
+    }
+}
+
+.telegram-connection__registration-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 1.75rem;
+}
+
+.telegram-connection__registration-title {
+    margin: 0;
+}
+
+.telegram-connection__webhook-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    color: var(--color-text-secondary);
+
+    &--failed {
+        color: var(--color-warning);
+    }
+}
+
+.telegram-connection__ok-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--success-color);
+}
+
+.telegram-connection__spinner {
+    flex: none;
+    width: 0.875rem;
+    height: 0.875rem;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: telegram-connection-spin 0.9s linear infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+        animation: none;
+    }
+}
+
+@keyframes telegram-connection-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+// The origin above the path, which names the receiver: selectable, and broken anywhere.
+.telegram-connection__webhook-url {
+    display: flex;
+    flex-direction: column;
+    // No monospace style exists in the typography tokens; a URL reads better with fixed-width characters.
+    font-family: monospace;
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.telegram-connection__webhook-url-origin {
+    color: var(--color-text-secondary);
+}
+
+.telegram-connection__webhook-url-path {
+    color: var(--color-text-primary);
+}
+
+.telegram-connection__warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 12px;
+    border-left: 3px solid var(--color-warning);
+    border-radius: var(--radius-sm);
+    background: var(--color-warning-background);
+    // A warning on a yellow background is written in yellow too.
+    color: var(--color-warning);
+}
+
+.telegram-connection__warning-icon {
+    flex: none;
+    margin-top: 1px;
+}
+
+.telegram-connection__warning-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.telegram-connection__register {
+    display: flex;
+    padding-top: 4px;
+}

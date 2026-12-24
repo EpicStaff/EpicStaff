@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from uuid import UUID
 
+from application.delivery_url import DELIVERY_URL_MAX_LENGTH
 from application.ports import OPERATOR_NAME_MAX_LENGTH
 from domain.public_name import PUBLIC_NAME_KEY_MAX_LENGTH, PUBLIC_NAME_MAX_LENGTH
 from sqlalchemy import (
@@ -25,6 +26,25 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from infrastructure.database.config import Base
 
+# A desk is connected to Telegram with every one of these, or none.
+TELEGRAM_CONNECTION_COLUMNS = (
+    "telegram_token_encrypted",
+    "telegram_secret_hash",
+    "telegram_bot_id",
+    "telegram_connected_at",
+)
+TELEGRAM_ALL_OR_NONE = "({}) OR ({})".format(
+    " AND ".join(f"{column} IS NULL" for column in TELEGRAM_CONNECTION_COLUMNS),
+    " AND ".join(f"{column} IS NOT NULL" for column in TELEGRAM_CONNECTION_COLUMNS),
+)
+
+# A reconnect's pending secret: its hash and its ciphertext together, on a connected desk only.
+TELEGRAM_PENDING_SECRET_CHECK = (
+    "(telegram_pending_secret_hash IS NULL AND telegram_pending_secret_encrypted IS NULL) OR "
+    "(telegram_pending_secret_hash IS NOT NULL AND telegram_pending_secret_encrypted IS NOT NULL "
+    "AND telegram_secret_hash IS NOT NULL)"
+)
+
 
 class BindingRow(Base):
     __tablename__ = "binding"
@@ -33,6 +53,26 @@ class BindingRow(Base):
         CheckConstraint(
             "NOT is_active OR contract_errors = '[]'::jsonb",
             name="ck_binding_active_contract_clean",
+        ),
+        CheckConstraint(TELEGRAM_ALL_OR_NONE, name="ck_binding_telegram_all_or_none"),
+        # A desk's bot conversations have one sender and one destination: its own bot through the
+        # bot API, or Telegram.
+        CheckConstraint(
+            "bot_key_encrypted IS NULL OR telegram_token_encrypted IS NULL",
+            name="ck_binding_one_bot_connection",
+        ),
+        # A pending webhook secret, hash and ciphertext together, replaces the secret of a
+        # connection; it never makes one.
+        CheckConstraint(
+            TELEGRAM_PENDING_SECRET_CHECK,
+            name="ck_binding_telegram_pending_secret_connected",
+        ),
+        # One desk per Telegram bot: a bot has one webhook, so its updates reach one desk.
+        Index(
+            "uq_binding_telegram_bot_id",
+            "telegram_bot_id",
+            unique=True,
+            postgresql_where=text("telegram_bot_id IS NOT NULL"),
         ),
     )
 
@@ -65,6 +105,24 @@ class BindingRow(Base):
     on_response_timeout: Mapped[str] = mapped_column(String(16), nullable=False)
     handback_message: Mapped[str] = mapped_column(Text, nullable=False)
     close_after_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+    # A Fernet token, never the key itself.
+    bot_key_encrypted: Mapped[str | None] = mapped_column(Text)
+    delivery_url: Mapped[str] = mapped_column(String(DELIVERY_URL_MAX_LENGTH), nullable=False)
+    bot_source_mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    bot_allowed_source_cidrs: Mapped[list] = mapped_column(JSONB, nullable=False)
+    delivery_failing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivery_last_error: Mapped[str] = mapped_column(String(64), nullable=False)
+    # A Fernet token, never the bot token itself.
+    telegram_token_encrypted: Mapped[str | None] = mapped_column(Text)
+    # SHA-256 hex of the webhook secret; the secret itself is never stored.
+    telegram_secret_hash: Mapped[str | None] = mapped_column(String(64))
+    telegram_bot_id: Mapped[int | None] = mapped_column(BigInteger)
+    telegram_bot_username: Mapped[str] = mapped_column(String(64), nullable=False)
+    telegram_connected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The secret a reconnect is registering with Telegram, until it is stored: its SHA-256 hex,
+    # and the secret encrypted, which a retried reconnect sends again.
+    telegram_pending_secret_hash: Mapped[str | None] = mapped_column(String(64))
+    telegram_pending_secret_encrypted: Mapped[str | None] = mapped_column(Text)
 
 
 # Every section filter, and so every partial index predicate, tests `closed_at`, never
@@ -83,10 +141,12 @@ class ConversationRow(Base):
         UniqueConstraint(
             "binding_id", "visitor_number", name="uq_conversation_binding_visitor_number"
         ),
-        # A signed customer has one open conversation per desk, and any number of closed ones.
+        # A signed customer has one open conversation per desk and channel, and any number of
+        # closed ones: a widget visitor and a bot user may share an id.
         Index(
             "uq_conversation_binding_subject_open",
             "binding_id",
+            "channel",
             "subject",
             unique=True,
             postgresql_where=text("closed_at IS NULL"),
@@ -130,6 +190,13 @@ class ConversationRow(Base):
         CheckConstraint(
             "run_state <> 'idle' OR active_run_id IS NULL",
             name="ck_conversation_idle_holds_no_run",
+        ),
+        # Only an open conversation with the bot has messages waiting for a bot run: a close or
+        # a hand-off ends the queue. One left set would start a run for messages a person
+        # already answered as soon as the conversation is handed back to the bot.
+        CheckConstraint(
+            "queued_since IS NULL OR (closed_at IS NULL AND mode = 'bot')",
+            name="ck_conversation_queue_only_open_bot",
         ),
         # The operator inbox, one keyset per section; each predicate is exactly the section's
         # filter in ConversationRepository.list, per org and per binding (the binding filter).
@@ -248,6 +315,14 @@ class ConversationRow(Base):
             postgresql_where=text("run_state = 'idle'"),
         ),
         Index("ix_conversation_run_state", "run_state", "active_since"),
+        # The reconcile loop's look for a bot queue whose follow-up run never started. Few rows
+        # ever have a queue, and only for the length of a run, so the index stays tiny.
+        Index(
+            "ix_conversation_queued_since",
+            "queued_since",
+            "id",
+            postgresql_where=text("queued_since IS NOT NULL"),
+        ),
         # Not expressible here, so only migration 0001 creates it (alembic does not compare
         # statistics): st_conversation_binding_id_org_id, functional dependencies between
         # binding_id and org_id, so a desk's section list is not estimated at a handful of rows.
@@ -292,6 +367,11 @@ class ConversationRow(Base):
     close_reason: Mapped[str | None] = mapped_column(String(16))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_by_user_id: Mapped[int | None] = mapped_column(Integer)
+    # The one column with a database default besides delivery.seq: the channel of every row
+    # written before the bot API, and of any a previous-release container writes during an
+    # upgrade. The service itself always writes it.
+    channel: Mapped[str] = mapped_column(String(16), nullable=False, server_default="widget")
+    queued_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Set only while run_state is 'running'. Not a CHECK yet: see 0005.
     run_paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     run_pause_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -425,6 +505,67 @@ class ConversationEventRow(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, index=True
     )
+
+
+class DeliveryRow(Base):
+    """The outbox of pushes to the desks' bots; see `domain.models.Delivery`."""
+
+    __tablename__ = "delivery"
+    __table_args__ = (
+        # A conversation's lowest row (the only one a claim may take), and its delete's cascade.
+        Index("ix_delivery_conversation_id_seq", "conversation_id", "seq"),
+        # A claim walks the desks with rows (binding_id) and reads each desk's due first rows,
+        # oldest first: only first rows have a time, and NULL sorts after every time, so a range
+        # `next_attempt_at <= now` never reaches the backlog queued behind a failing bot.
+        # Removing a desk's key or URL drops its pending rows, as does the desk's delete cascade.
+        Index("ix_delivery_binding_id_next_attempt_at", "binding_id", "next_attempt_at", "seq"),
+        # A claim counts the pushes in flight per desk and org. Partial: only leased rows, as
+        # many as the workers' pools (plus a dead worker's until they are claimed again), never
+        # the backlog.
+        Index(
+            "ix_delivery_leased_until",
+            "leased_until",
+            "binding_id",
+            postgresql_where=text("leased_until IS NOT NULL"),
+        ),
+    )
+
+    # bigserial: the push order, in insert order within a transaction.
+    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    binding_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("binding.id", ondelete="CASCADE"), nullable=False
+    )
+    conversation_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("conversation.id", ondelete="CASCADE"), nullable=False
+    )
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The claim's lease while a worker pushes the row; None once it is rescheduled, and before
+    # its first claim. A lease that ran out (a dead worker) no longer counts as in flight.
+    leased_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # A database default unlike the service's other columns: what every row written before it
+    # had, and what a container still running the previous release writes during an upgrade.
+    parts_sent: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+
+
+class DeliveryBackoffRow(Base):
+    """A desk whose bot failed a push: no push of the desk goes before `retry_at`.
+
+    A circuit breaker shared by every worker. `failures` counts the desk's failed windows in a
+    row and sets the next window's length; the row goes with the desk's next answered push.
+    """
+
+    __tablename__ = "delivery_backoff"
+
+    binding_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey("binding.id", ondelete="CASCADE"), primary_key=True
+    )
+    failures: Mapped[int] = mapped_column(Integer, nullable=False)
+    retry_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class DailyUsageRow(Base):

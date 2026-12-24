@@ -51,6 +51,8 @@ for name, value in {
     "CHAT_CLOSE_AFTER_MAX": "30d",
     "CHAT_ACTION_MAX_BYTES": "262144",
     "CHAT_EXTRA_DATA_MAX_BYTES": "8192",
+    "CHAT_DELIVERY_ALLOW_PRIVATE_URLS": "false",
+    "CHAT_ENCRYPTION_KEY": "chat-encryption-key-for-tests-0123",
 }.items():
     os.environ.setdefault(name, value)
 
@@ -74,6 +76,7 @@ if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 SERVICE_ROOT = Path(__file__).resolve().parents[1]
+# The delivery table empties with them: its rows cascade from conversation and binding.
 TABLES = ("visitor_token", "callback_receipt", "daily_usage", "conversation_event", "message", "conversation", "visitor_number_counter", "operator_profile", "operator_alias", "binding")
 
 
@@ -117,6 +120,28 @@ def django():
 
 
 @pytest.fixture
+def frozen_rate_window(monkeypatch):
+    """Stop the clock the conversation and message rate limits read: a test's hits share one window.
+
+    The limits count in fixed windows keyed on the clock; a test whose hits straddle a window
+    boundary would otherwise see its counter restart and the limit not trip. Every `time.time()`
+    in the conversation orchestrator stops, the identity-token lifetime check included. Redis
+    expiries keep the real time.
+
+    Returns:
+        The frozen unix time, for a test that checks which window a hit was counted in.
+    """
+    import time
+    from types import SimpleNamespace
+
+    from application.orchestrators import conversation
+
+    now = time.time()
+    monkeypatch.setattr(conversation, "time", SimpleNamespace(time=lambda: now))
+    return now
+
+
+@pytest.fixture
 async def redis_client():
     client = fakeredis.aioredis.FakeRedis()
     yield client
@@ -125,6 +150,7 @@ async def redis_client():
 
 @pytest.fixture
 async def client(settings, session_factory, django, redis_client):
-    app = create_app(settings, django_transport=django.transport, redis_client=redis_client)
+    # No delivery loop: the delivery tests run their rounds by hand.
+    app = create_app(settings, django_transport=django.transport, redis_client=redis_client, run_delivery_loop=False)
     async with AsyncTestClient(app=app) as test_client:
         yield test_client

@@ -1,0 +1,43 @@
+@use '../../../../styles/validation-message';
+
+:host {
+    display: block;
+}
+
+// The choice, its hint, the address list (for Only these addresses), then why it cannot be saved.
+.allowed-senders {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+
+    // Prose: it wraps between words.
+    &__hint {
+        margin: 0;
+        color: var(--color-text-secondary);
+        font-size: var(--text-body-small-size);
+        font-weight: var(--text-body-small-weight);
+        line-height: var(--text-body-small-line-height);
+    }
+
+    &__error {
+        @include validation-message.item;
+        margin: 0;
+    }
+
+    &__readonly {
+        display: flex;
+        flex-direction: column;
+        gap: 0.25rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    &__readonly-entry {
+        color: var(--color-text-primary);
+        font-size: var(--text-body-size);
+        font-weight: var(--text-body-weight);
+        line-height: var(--text-body-line-height);
+        word-break: break-word;
+    }
+}

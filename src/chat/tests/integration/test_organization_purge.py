@@ -1,13 +1,19 @@
+import asyncio
+import contextlib
 from datetime import date, timedelta
 
+import httpx
 import pytest
+from application.orchestrators import retention
 from application.orchestrators.retention import RetentionOrchestrator
 from common.utils import new_id, utcnow
 from domain.enums import BindingStyle, Role, RunState, Stream
 from domain.models import CallbackReceipt, ConversationEvent, Message, VisitorToken
+from loguru import logger
 from sqlalchemy import text
 from tests.errors import first_error
 from tests.factories import make_binding, make_closed, make_conversation
+from tests.telegram_api import BOT_TOKEN, OTHER_BOT_TOKEN, FakeTelegram, add_telegram_desk, telegram_app, telegram_connector, telegram_error, telegram_ok
 
 ORGANIZATIONS = "/chat/internal/v1/organizations"
 KEY_HEADER = "X-Internal-Api-Key"
@@ -86,7 +92,7 @@ async def test_purge_of_an_org_with_no_data_deletes_nothing(client, uow_factory,
     assert await _org_rows(session_factory, KEPT_ORG) == EVERY_TABLE_ONCE
 
 
-async def test_purge_deletes_the_conversations_of_every_batch_and_every_desk(uow_factory, session_factory):
+async def test_purge_deletes_the_conversations_of_every_batch_and_every_desk(settings, uow_factory, session_factory, django):
     desks = [make_binding(org_id=DELETED_ORG), make_binding(org_id=DELETED_ORG)]
     async with uow_factory() as uow:
         for desk in desks:
@@ -95,10 +101,185 @@ async def test_purge_deletes_the_conversations_of_every_batch_and_every_desk(uow
                 await uow.conversations.add(make_closed(desk, closed_at=utcnow() - timedelta(days=1)))
         await uow.commit()
 
-    deleted = await RetentionOrchestrator(uow_factory, batch_size=2).purge_organization(DELETED_ORG)
+    async with telegram_connector(settings, uow_factory, django, FakeTelegram()) as telegram:
+        deleted = await RetentionOrchestrator(uow_factory, telegram=telegram, batch_size=2).purge_organization(DELETED_ORG)
 
     assert deleted == 6
     assert await _org_rows(session_factory, DELETED_ORG) == NOTHING
+
+
+# ---- desks connected to Telegram ------------------------------------------------------------------
+
+OTHER_HOOK = "https://other.example.com/hook"
+
+
+async def _add_closed_conversations(uow_factory, binding, count: int) -> None:
+    async with uow_factory() as uow:
+        for _ in range(count):
+            await uow.conversations.add(make_closed(binding, closed_at=utcnow() - timedelta(days=1)))
+        await uow.commit()
+
+
+async def _telegram_org(client, uow_factory, django, telegram):
+    """Org DELETED_ORG with two desks, each connected to its own bot and holding two conversations."""
+    desks = []
+    for token in (BOT_TOKEN, OTHER_BOT_TOKEN):
+        binding, _ = await add_telegram_desk(client, uow_factory, django, telegram, token, org_id=DELETED_ORG)
+        await _add_closed_conversations(uow_factory, binding, 2)
+        desks.append(binding)
+    telegram.requests.clear()
+    return desks
+
+
+async def test_purge_removes_the_webhook_of_each_telegram_desk_only_when_it_is_still_the_desks(settings, session_factory, uow_factory, django, redis_client, key_headers):
+    telegram = FakeTelegram()
+    async with telegram_app(settings, django, redis_client, telegram) as client:
+        await _telegram_org(client, uow_factory, django, telegram)
+        telegram.webhooks[OTHER_BOT_TOKEN] = OTHER_HOOK
+        response = await client.delete(f"{ORGANIZATIONS}/{DELETED_ORG}", headers=key_headers)
+
+    assert (response.status_code, response.json()) == (200, {"deleted": 4})
+    assert await _org_rows(session_factory, DELETED_ORG) == NOTHING
+    assert telegram.webhooks == {BOT_TOKEN: "", OTHER_BOT_TOKEN: OTHER_HOOK}
+    # Each bot's webhook is read; only the one still pointing at its desk is deleted.
+    assert sorted(telegram.methods) == ["deleteWebhook", "getWebhookInfo", "getWebhookInfo"]
+    deleted_for = [request.url.path for request in telegram.requests if request.url.path.endswith("/deleteWebhook")]
+    assert deleted_for == [f"/bot{BOT_TOKEN}/deleteWebhook"]
+
+
+def _fail_with(error_type):
+    def respond(request):
+        raise error_type("telegram is unreachable", request=request)
+    return respond
+
+
+@pytest.mark.parametrize(
+    ("method", "respond"),
+    [
+        pytest.param("getWebhookInfo", _fail_with(httpx.ConnectError), id="telegram down"),
+        pytest.param("getWebhookInfo", _fail_with(httpx.ReadTimeout), id="webhook read times out"),
+        pytest.param("deleteWebhook", _fail_with(httpx.ReadTimeout), id="webhook delete times out"),
+        pytest.param("getWebhookInfo", lambda request: telegram_error(401, "Unauthorized"), id="token rejected"),
+        pytest.param("deleteWebhook", lambda request: telegram_error(500, "Internal Server Error"), id="webhook delete fails"),
+    ],
+)
+async def test_purge_deletes_everything_whatever_telegram_answers(settings, session_factory, uow_factory, django, redis_client, key_headers, method, respond):
+    telegram = FakeTelegram()
+    async with telegram_app(settings, django, redis_client, telegram) as client:
+        await _telegram_org(client, uow_factory, django, telegram)
+        telegram.respond[method] = respond
+        response = await client.delete(f"{ORGANIZATIONS}/{DELETED_ORG}", headers=key_headers)
+
+    assert (response.status_code, response.json()) == (200, {"deleted": 4})
+    assert await _org_rows(session_factory, DELETED_ORG) == NOTHING
+    assert method in telegram.methods
+
+
+@contextlib.contextmanager
+def _logs():
+    """Every log record written inside the block, with its exception. Added once the app is up:
+    its startup replaces the log sinks."""
+    records: list[str] = []
+    sink_id = logger.add(records.append, level="DEBUG", format="{level} {name} {message} {exception}")
+    try:
+        yield records
+    finally:
+        logger.remove(sink_id)
+
+
+def _retention_warnings(records: list[str]) -> list[str]:
+    return [record for record in records if record.startswith(f"WARNING {retention.__name__} ")]
+
+
+async def test_an_unexpected_error_of_one_desk_neither_stops_the_others_nor_the_purge_nor_reaches_the_log(settings, session_factory, uow_factory, django, redis_client, key_headers):
+    # An error's text may carry the bot token or a Telegram URL: only its type may be logged.
+    marker = "secret-text-that-must-stay-out-of-the-log"
+
+    def fail_for_the_first_bot(request):
+        if request.url.path.startswith(f"/bot{BOT_TOKEN}/"):
+            raise RuntimeError(marker)
+        return telegram_ok({"url": telegram.webhooks.get(OTHER_BOT_TOKEN, "")})
+
+    telegram = FakeTelegram()
+    async with telegram_app(settings, django, redis_client, telegram) as client:
+        failing_desk, _ = await _telegram_org(client, uow_factory, django, telegram)
+        telegram.respond["getWebhookInfo"] = fail_for_the_first_bot
+        with _logs() as records:
+            response = await client.delete(f"{ORGANIZATIONS}/{DELETED_ORG}", headers=key_headers)
+
+    assert (response.status_code, response.json()) == (200, {"deleted": 4})
+    assert await _org_rows(session_factory, DELETED_ORG) == NOTHING
+    # The other desk's webhook is still removed.
+    assert telegram.webhooks[OTHER_BOT_TOKEN] == ""
+    warnings = _retention_warnings(records)
+    assert len(warnings) == 1
+    assert str(failing_desk.id) in warnings[0] and "RuntimeError" in warnings[0]
+    assert not any(marker in record for record in records)
+
+
+async def test_a_telegram_that_never_answers_is_given_up_on_and_the_purge_finishes(settings, session_factory, uow_factory, django, redis_client, key_headers, monkeypatch):
+    monkeypatch.setattr(retention, "WEBHOOK_RELEASE_TIMEOUT_SECONDS", 0.3)
+
+    async def never_answer(request):
+        await asyncio.Event().wait()
+
+    telegram = FakeTelegram()
+    async with telegram_app(settings, django, redis_client, telegram) as client:
+        await _telegram_org(client, uow_factory, django, telegram)
+        telegram.respond["getWebhookInfo"] = never_answer
+        with _logs() as records:
+            async with asyncio.timeout(10):
+                response = await client.delete(f"{ORGANIZATIONS}/{DELETED_ORG}", headers=key_headers)
+
+    assert (response.status_code, response.json()) == (200, {"deleted": 4})
+    assert await _org_rows(session_factory, DELETED_ORG) == NOTHING
+    assert telegram.methods.count("getWebhookInfo") == 2
+    warnings = _retention_warnings(records)
+    assert len(warnings) == 1
+    assert f"org {DELETED_ORG} " in warnings[0]
+
+
+async def test_purge_releases_at_most_the_configured_number_of_webhooks_at_once(settings, session_factory, uow_factory, django, redis_client, key_headers, monkeypatch):
+    monkeypatch.setattr(retention, "WEBHOOK_RELEASE_CONCURRENCY", 2)
+    telegram = FakeTelegram()
+    tokens = [BOT_TOKEN, OTHER_BOT_TOKEN]
+    for bot_id in (333, 444, 555):
+        token = f"{bot_id}:{'C' * 35}"
+        telegram.bots[token] = {"id": bot_id, "is_bot": True, "first_name": "Extra", "username": f"extra_{bot_id}_bot"}
+        tokens.append(token)
+    in_flight = peak = 0
+
+    async def count_concurrent(request):
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.05)
+        in_flight -= 1
+        return telegram_ok({"url": ""})
+
+    async with telegram_app(settings, django, redis_client, telegram) as client:
+        for token in tokens:
+            await add_telegram_desk(client, uow_factory, django, telegram, token, org_id=DELETED_ORG)
+        telegram.requests.clear()
+        telegram.respond["getWebhookInfo"] = count_concurrent
+        response = await client.delete(f"{ORGANIZATIONS}/{DELETED_ORG}", headers=key_headers)
+
+    assert (response.status_code, response.json()) == (200, {"deleted": 0})
+    assert await _org_rows(session_factory, DELETED_ORG) == NOTHING
+    assert telegram.methods.count("getWebhookInfo") == 5
+    assert peak == 2
+
+
+async def test_purge_of_desks_without_telegram_calls_no_telegram(settings, session_factory, uow_factory, django, redis_client, key_headers):
+    telegram = FakeTelegram()
+    await _store_org(uow_factory, DELETED_ORG)
+    await _store_org(uow_factory, DELETED_ORG)
+    async with telegram_app(settings, django, redis_client, telegram) as client:
+        response = await client.delete(f"{ORGANIZATIONS}/{DELETED_ORG}", headers=key_headers)
+
+    assert (response.status_code, response.json()) == (200, {"deleted": 2})
+    assert await _org_rows(session_factory, DELETED_ORG) == NOTHING
+    assert telegram.requests == []
 
 
 async def test_count_names_the_conversations_a_purge_would_delete_and_none_of_another_org(client, uow_factory, key_headers):

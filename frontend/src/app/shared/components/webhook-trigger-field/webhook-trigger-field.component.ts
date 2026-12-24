@@ -40,26 +40,28 @@ import {
     webhookTriggerName,
     WebhookTriggerWrite,
 } from '@shared/models';
-
-import { SecretsStorageService } from '../../services/secrets/secrets-storage.service';
-import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
-import { BinnedSecretNoteComponent } from '../binned-secret-note/binned-secret-note.component';
-import { ToggleSwitchComponent } from '../form-controls/toggle-switch/toggle-switch.component';
-import { CustomInputComponent } from '../form-input/form-input.component';
-import { collectControlIssues, Issue, scrollAndFocusControl } from '../issues-panel';
-import { RadioButtonComponent } from '../radio-button/radio-button.component';
-import { SelectComponent, SelectItem } from '../select/select.component';
-import { StringListComponent } from '../string-list/string-list.component';
-import { TooltipComponent } from '../tooltip/tooltip.component';
-import { WebhookLegacyUrlComponent } from '../webhook-legacy-url/webhook-legacy-url.component';
-import { WebhookTriggerOfflineTagComponent } from '../webhook-trigger-offline-tag/webhook-trigger-offline-tag.component';
 import {
-    allowedSenderEntryError,
     displayedSenderEntry,
     isRepeatedSenderEntry,
     REPEATED_SENDER_ENTRY_NOTE,
     senderEntryKey,
-} from './allowed-sender-entry.util';
+    WEBHOOK_SENDER_RULES,
+} from '@shared/utils';
+
+import { SecretsStorageService } from '../../services/secrets/secrets-storage.service';
+import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
+import {
+    AllowedSendersFieldComponent,
+    AllowedSendersHints,
+} from '../allowed-senders-field/allowed-senders-field.component';
+import { BinnedSecretNoteComponent } from '../binned-secret-note/binned-secret-note.component';
+import { ToggleSwitchComponent } from '../form-controls/toggle-switch/toggle-switch.component';
+import { CustomInputComponent } from '../form-input/form-input.component';
+import { collectControlIssues, Issue, scrollAndFocusControl } from '../issues-panel';
+import { SelectComponent, SelectItem } from '../select/select.component';
+import { TooltipComponent } from '../tooltip/tooltip.component';
+import { WebhookLegacyUrlComponent } from '../webhook-legacy-url/webhook-legacy-url.component';
+import { WebhookTriggerOfflineTagComponent } from '../webhook-trigger-offline-tag/webhook-trigger-offline-tag.component';
 
 export const WEBHOOK_NAME_PATTERN = /^[A-Za-z0-9\-._~/]*$/;
 
@@ -89,24 +91,14 @@ const ERROR_MESSAGES: Record<string, (error: unknown) => string> = {
     allowedSendersInvalid: () => 'One or more allowed-sender entries are invalid.',
 };
 
-interface SourceModeOption {
-    value: WebhookSourceMode;
-    label: string;
-    /** Shown under the choice while it is picked. */
-    hint: string;
-}
-
-const SOURCE_MODE_OPTION_BY_VALUE: Readonly<Record<WebhookSourceMode, SourceModeOption>> = {
-    any: { value: 'any', label: 'Any sender', hint: 'The secret is the only check.' },
-    list: {
-        value: 'list',
-        label: 'Only these addresses',
-        hint: 'Requests from other addresses get 403. The secret is still required.',
-    },
+const SOURCE_MODE_HINTS: AllowedSendersHints = {
+    any: 'The secret is the only check.',
+    list: 'Requests from other addresses get 403. The secret is still required.',
 };
 
 /** How the Telegram preset entry is named on screen, instead of its stored `preset:telegram`. */
 export const TELEGRAM_PRESET_LABEL = 'Telegram (published ranges)';
+const EMPTY_SENDER_LIST_MESSAGE = 'Add at least one address or range, or Telegram.';
 
 type Mode = 'existing' | 'new';
 
@@ -115,12 +107,11 @@ let nextFieldId = 0;
 @Component({
     selector: 'app-webhook-trigger-field',
     imports: [
+        AllowedSendersFieldComponent,
         BinnedSecretNoteComponent,
         ReactiveFormsModule,
         CustomInputComponent,
-        RadioButtonComponent,
         SelectComponent,
-        StringListComponent,
         TooltipComponent,
         ToggleSwitchComponent,
         MatTooltipModule,
@@ -158,7 +149,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
 
     private readonly addTelegramButton = viewChild<ElementRef<HTMLButtonElement>>('addTelegramButton');
     private readonly removeTelegramButton = viewChild<ElementRef<HTMLButtonElement>>('removeTelegramButton');
-    private readonly senderList = viewChild(StringListComponent);
+    private readonly sendersField = viewChild(AllowedSendersFieldComponent);
 
     mode = signal<Mode>('new');
     /** The current path value, mirrored into a signal so the `issues` computation recomputes. */
@@ -185,7 +176,6 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     private readonly keepsStoredSenders = signal(false);
     protected readonly isEnabledValue = signal(true);
 
-    protected readonly sourceModeHint = computed<string>(() => this.sourceModeOption().hint);
     /** The typed entries as the backend counts them: repeats merged (`senderEntryKey`). */
     private readonly distinctSenderKeys = computed<ReadonlySet<string>>(
         () => new Set(this.senderAddresses().map(senderEntryKey))
@@ -213,18 +203,15 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
     protected readonly isSenderListEmpty = computed<boolean>(
         () => this.senderAddresses().length === 0 && !this.hasTelegramPreset()
     );
-    protected readonly senderGroupDescribedBy = computed<string>(() =>
-        this.sourceModeValue() === 'list' && (this.isSenderListEmpty() || this.hasTooManySenderRows())
-            ? `${this.sourceModeHintId} ${this.senderListErrorId}`
-            : this.sourceModeHintId
-    );
-    /** The read-only form of the setting: its name, or the entries of a list. */
-    protected readonly readonlySenderEntries = computed<string[]>(() => {
-        if (this.sourceModeValue() !== 'list') return [this.sourceModeOption().label];
-        return [...this.senderAddresses(), ...(this.hasTelegramPreset() ? [TELEGRAM_PRESET_LABEL] : [])];
+    /** Why a `list` cannot be saved, said under it: no entry, or more rows than one request may send. */
+    protected readonly senderListError = computed<string | null>(() => {
+        if (this.sourceModeValue() !== 'list') return null;
+        if (this.isSenderListEmpty()) return EMPTY_SENDER_LIST_MESSAGE;
+        return this.hasTooManySenderRows() ? this.senderRowLimitText : null;
     });
-    private readonly sourceModeOption = computed<SourceModeOption>(
-        () => SOURCE_MODE_OPTION_BY_VALUE[this.sourceModeValue()]
+    /** The Telegram row as the read-only list names it, after the typed entries. */
+    protected readonly readonlyPresetEntries = computed<string[]>(() =>
+        this.hasTelegramPreset() ? [TELEGRAM_PRESET_LABEL] : []
     );
     /**
      * The issues the panel shows. Walks every leaf control with the shared helper, drops the row of a
@@ -275,10 +262,8 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         return out;
     });
 
-    protected readonly sourceModeOptions: SourceModeOption[] = [
-        SOURCE_MODE_OPTION_BY_VALUE.any,
-        SOURCE_MODE_OPTION_BY_VALUE.list,
-    ];
+    protected readonly senderRules = WEBHOOK_SENDER_RULES;
+    protected readonly sourceModeHints = SOURCE_MODE_HINTS;
     protected readonly authKindItems = WEBHOOK_AUTH_KIND_ITEMS;
     /** The backend refuses to change the kind of an existing auth, so the strategy is fixed once one is set. */
     protected readonly authKindLocked = computed<boolean>(() => this.existingAuth() != null);
@@ -304,20 +289,12 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         const mask = this.existingSecretMask();
         return mask ? `Keep current secret (${mask})` : 'Select a secret';
     });
-    // Unique per field: the hint, the error and the note the senders controls point at.
-    protected readonly sendersIdPrefix = `webhook-trigger-senders-${nextFieldId++}`;
-    protected readonly sourceModeHintId = `${this.sendersIdPrefix}-hint`;
-    protected readonly senderListErrorId = `${this.sendersIdPrefix}-error`;
-    protected readonly telegramPresetNoteId = `${this.sendersIdPrefix}-telegram-note`;
+    // Unique per field: the note the Telegram row's remove button points at.
+    protected readonly telegramPresetNoteId = `webhook-trigger-senders-${nextFieldId++}-telegram-note`;
     protected readonly telegramPresetLabel = TELEGRAM_PRESET_LABEL;
     protected readonly senderLimitText = `Up to ${ALLOWED_SOURCE_ENTRIES_MAX} entries, Telegram included`;
     protected readonly senderRowLimitText = `Too many rows: at most ${ALLOWED_SOURCE_ROWS_MAX} can be saved, repeats included.`;
     protected readonly repeatedSenderEntryNote = REPEATED_SENDER_ENTRY_NOTE;
-    protected readonly senderEntryError = allowedSenderEntryError;
-    protected readonly senderEntryKey = senderEntryKey;
-    /** A repeat is only remarked on: the backend keeps one of the same entries, so it never blocks a save. */
-    protected readonly senderEntryNote = (entry: string, entriesAbove: readonly string[]): string | null =>
-        isRepeatedSenderEntry(entry, entriesAbove) ? REPEATED_SENDER_ENTRY_NOTE : null;
     readonly modeItems: SelectItem[] = [
         { name: 'Create new', value: 'new' },
         { name: 'Use existing', value: 'existing' },
@@ -425,8 +402,11 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
 
     scrollToIssue(issue: Issue): void {
         if (!issue.path) return;
-        const element = this.host.nativeElement;
-        const target = element.querySelector<HTMLElement>(`[formcontrolname="${CSS.escape(issue.path)}"]`);
+        // The sender list is drawn by the senders field, which binds the control without its name.
+        const target =
+            issue.path === 'allowed_source_addresses'
+                ? this.sendersField()?.listElement()
+                : this.host.nativeElement.querySelector<HTMLElement>(`[formcontrolname="${CSS.escape(issue.path)}"]`);
         if (!target) return;
         scrollAndFocusControl(target);
     }
@@ -445,7 +425,7 @@ export class WebhookTriggerFieldComponent implements ControlValueAccessor, Valid
         this.form.controls.has_telegram_preset.setValue(false);
         afterNextRender(
             () => {
-                if (this.isSenderListFull()) this.senderList()?.focusAddButtonOrLastRow();
+                if (this.isSenderListFull()) this.sendersField()?.focusAddButtonOrLastRow();
                 else this.addTelegramButton()?.nativeElement.focus();
             },
             { injector: this.injector }

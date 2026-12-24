@@ -11,6 +11,8 @@ from application.orchestrators.identity import Operator
 from application.orchestrators.operators import OperatorOrchestrator
 from application.orchestrators.retention import RetentionOrchestrator
 from application.orchestrators.streams import StreamOrchestrator
+from application.orchestrators.telegram import TelegramConnector
+from application.orchestrators.telegram_inbound import TelegramInbound
 from application.ports import AbstractTickets
 from infrastructure.database.unit_of_work import SQLAlchemyUnitOfWork
 from litestar import Request
@@ -73,6 +75,25 @@ def operator(request: Request) -> Operator:
 
 
 @register
+def telegram_connector(state: State) -> TelegramConnector:
+    return TelegramConnector(
+        lambda: SQLAlchemyUnitOfWork(state.session_factory),
+        api=state.telegram,
+        cipher=state.cipher,
+        user_actions=state.django,
+        public_base_url=state.settings.CHAT_PUBLIC_BASE_URL,
+    )
+
+
+@register
+def telegram_inbound(state: State, conversations: ConversationOrchestrator) -> TelegramInbound:
+    return TelegramInbound(
+        lambda: SQLAlchemyUnitOfWork(state.session_factory),
+        conversations=conversations,
+    )
+
+
+@register
 def bindings(state: State) -> BindingOrchestrator:
     settings = state.settings
     return BindingOrchestrator(
@@ -96,6 +117,10 @@ def bindings(state: State) -> BindingOrchestrator:
                 "close_after_seconds": settings.CHAT_CLOSE_AFTER_MAX,
             },
         ),
+        cipher=state.cipher,
+        host_resolver=state.host_resolver,
+        allow_private_delivery_urls=settings.CHAT_DELIVERY_ALLOW_PRIVATE_URLS,
+        telegram=telegram_connector(state),
     )
 
 
@@ -108,7 +133,9 @@ def operators(state: State) -> OperatorOrchestrator:
 
 @register
 def retention(state: State) -> RetentionOrchestrator:
-    return RetentionOrchestrator(lambda: SQLAlchemyUnitOfWork(state.session_factory))
+    return RetentionOrchestrator(
+        lambda: SQLAlchemyUnitOfWork(state.session_factory), telegram=telegram_connector(state)
+    )
 
 
 @register

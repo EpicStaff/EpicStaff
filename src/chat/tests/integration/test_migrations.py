@@ -98,10 +98,19 @@ KEY_INDEXES = {
     # conversation_id leads: a conversation's delete cascades to its events through it.
     "ix_event_conversation_seq": "(conversation_id, stream, seq)",
     "ix_conversation_org_id_signed_subject": "(org_id, lower((subject)::text) text_pattern_ops) WHERE is_signed",
-    "uq_conversation_binding_subject_open": "(binding_id, subject) WHERE (closed_at IS NULL)",
+    # One open conversation per desk, channel and user: a widget visitor and a bot user may share an id.
+    "uq_conversation_binding_subject_open": "(binding_id, channel, subject) WHERE (closed_at IS NULL)",
     "uq_conversation_binding_visitor_number": "(binding_id, visitor_number)",
     "uq_operator_alias_binding_alias": "(binding_id, alias_key)",
     "operator_profile_pkey": "(org_id, user_id)",
+    # A claim reads each desk's due first rows, oldest first, and stops at the desk's share.
+    "ix_delivery_binding_id_next_attempt_at": "(binding_id, next_attempt_at, seq)",
+    # A claim counts the pushes in flight on every worker: only leased rows, never the backlog.
+    "ix_delivery_leased_until": "(leased_until, binding_id) WHERE (leased_until IS NOT NULL)",
+    # The reconcile loop's look for a bot queue left without its run.
+    "ix_conversation_queued_since": "(queued_since, id) WHERE (queued_since IS NOT NULL)",
+    # One desk per Telegram bot: its updates have one webhook.
+    "uq_binding_telegram_bot_id": "(telegram_bot_id) WHERE (telegram_bot_id IS NOT NULL)",
 }
 CHECKS = {
     "ck_binding_active_contract_clean": "CHECK (((NOT is_active) OR (contract_errors = '[]'::jsonb)))",
@@ -115,8 +124,11 @@ CHECKS = {
     "ck_conversation_idle_holds_no_run": "CHECK ((((run_state)::text <> 'idle'::text) OR (active_run_id IS NULL)))",
     "ck_message_action_user_only": "CHECK (((action IS NULL) OR ((role)::text = 'user'::text)))",
     "ck_message_visible_name_operator_only": "CHECK ((((role)::text = 'operator'::text) = (visible_name IS NOT NULL)))",
+    "ck_conversation_queue_only_open_bot": "CHECK (((queued_since IS NULL) OR ((closed_at IS NULL) AND ((mode)::text = 'bot'::text))))",
 }
-TABLES = {"alembic_version", "binding", "conversation", "visitor_number_counter", "operator_profile", "operator_alias", "daily_usage", "callback_receipt", "conversation_event", "message", "visitor_token"}
+# Pinned by what they refuse (test_0007_*, test_0008_*), not by their text.
+TELEGRAM_CHECKS = {"ck_binding_telegram_all_or_none", "ck_binding_one_bot_connection", "ck_binding_telegram_pending_secret_connected"}
+TABLES = {"alembic_version", "binding", "conversation", "visitor_number_counter", "operator_profile", "operator_alias", "daily_usage", "callback_receipt", "conversation_event", "message", "visitor_token", "delivery", "delivery_backoff"}
 
 
 def test_head_builds_the_models_schema_from_empty_and_base_removes_it(database):
@@ -130,15 +142,32 @@ def test_head_builds_the_models_schema_from_empty_and_base_removes_it(database):
             assert {name: indexes.get(name) for name in KEY_INDEXES} == KEY_INDEXES, attempt
             # uq_conversation_binding_visitor_number leads with binding_id: a plain index on it is one more write per insert.
             assert "ix_conversation_binding_id" not in indexes, attempt
-            assert _checks(connection) == CHECKS, attempt
+            checks = _checks(connection)
+            assert {name: checks.get(name) for name in CHECKS} == CHECKS, attempt
+            assert set(checks) == set(CHECKS) | TELEGRAM_CHECKS, attempt
             # Dependencies ('f'): a desk's rows are its org's rows, not an independent fraction of them.
             assert _statistics(connection) == {"st_conversation_binding_id_org_id": ("f", ["binding_id", "org_id"])}, attempt
             # The service writes every column itself: a forgotten value must fail, not take a default.
-            assert _column_defaults(connection) == {}, attempt
+            # Three exceptions: the push order's sequence, the channel every row before the bot API had,
+            # and the parts of a push already sent, none on a new row.
+            defaults = _column_defaults(connection)
+            assert set(defaults) == {"conversation.channel", "delivery.seq", "delivery.parts_sent"}, attempt
+            assert "'widget'" in defaults["conversation.channel"] and defaults["delivery.seq"].startswith("nextval("), attempt
+            assert defaults["delivery.parts_sent"] == "0", attempt
         command.downgrade(config, "base")
         with psycopg.connect(url) as connection:
             assert _tables(connection) == {"alembic_version"}, attempt
             assert _statistics(connection) == {}, attempt
+
+
+# What 0005 adds to a conversation (a run paused at a Human approval node); a row written before it has none of them.
+RUN_PAUSE_FIELDS = ("run_paused_at", "run_pause_expires_at", "run_notice_sequence")
+# What 0008 adds to a desk; a row written before it has none of it.
+PENDING_SECRET_FIELDS = ("telegram_pending_secret_hash", "telegram_pending_secret_encrypted")
+# What 0007 adds to a desk; a row written before it has none of them.
+TELEGRAM_FIELDS = ("telegram_token_encrypted", "telegram_secret_hash", "telegram_bot_id", "telegram_bot_username", "telegram_connected_at")
+# What 0006 adds; a row written before it has none of them (nor 0007's or 0008's).
+BOT_API_FIELDS = ("channel", "queued_since", "bot_key_encrypted", "delivery_url", "bot_source_mode", "bot_allowed_source_cidrs", "delivery_failing_since", "delivery_last_error", *TELEGRAM_FIELDS, *PENDING_SECRET_FIELDS)
 
 
 # ---- 0003: when the current holder took the conversation ---------------------------------------
@@ -184,9 +213,9 @@ def test_0003_backfills_the_claim_of_every_held_conversation_and_no_other(databa
     queued = make_conversation(binding, mode="awaiting_human", handoff_at=handed_off_at)
     with_bot = make_conversation(binding)
     with psycopg.connect(url) as connection:
-        _insert(connection, "binding", binding)
+        _insert(connection, "binding", binding, exclude=BOT_API_FIELDS)
         for conversation in (with_claim_event, events_pruned, queued, with_bot):
-            _insert(connection, "conversation", conversation, exclude=("claimed_at", "run_paused_at", "run_pause_expires_at", "run_notice_sequence"))
+            _insert(connection, "conversation", conversation, exclude=("claimed_at", *RUN_PAUSE_FIELDS, *BOT_API_FIELDS))
         _mode_changed(connection, with_claim_event, "awaiting_human", handed_off_at)
         _mode_changed(connection, with_claim_event, "human", first_claim_at)
         _mode_changed(connection, with_claim_event, "human", last_claim_at)
@@ -212,9 +241,9 @@ def test_0003_rerun_after_a_failed_backfill_fills_only_the_claims_still_missing(
     binding = make_binding()
     already_filled, still_missing = (make_conversation(binding, mode="human", handoff_at=handed_off_at) for _ in range(2))
     with psycopg.connect(url) as connection:
-        _insert(connection, "binding", binding)
+        _insert(connection, "binding", binding, exclude=BOT_API_FIELDS)
         for conversation in (already_filled, still_missing):
-            _insert(connection, "conversation", conversation, exclude=("claimed_at", "run_paused_at", "run_pause_expires_at", "run_notice_sequence"))
+            _insert(connection, "conversation", conversation, exclude=("claimed_at", *RUN_PAUSE_FIELDS, *BOT_API_FIELDS))
     command.upgrade(config, "head")
     # A backfill that stopped part way: the column is there, one claim set, and no version stamp.
     filled_at = handed_off_at + timedelta(minutes=30)
@@ -224,3 +253,137 @@ def test_0003_rerun_after_a_failed_backfill_fills_only_the_claims_still_missing(
     command.stamp(config, "0002")
     command.upgrade(config, "head")
     assert _claimed_at(url) == {already_filled.id: filled_at, still_missing.id: handed_off_at}
+
+
+# ---- 0006: the bot API ----------------------------------------------------------------------------
+
+def test_0006_makes_every_existing_conversation_a_widget_one_and_allows_one_open_per_channel(database):
+    config, url = database
+    command.upgrade(config, "0005")
+    binding = make_binding()
+    existing = make_conversation(binding, subject="u1")
+    with psycopg.connect(url) as connection:
+        _insert(connection, "binding", binding, exclude=BOT_API_FIELDS)
+        _insert(connection, "conversation", existing, exclude=BOT_API_FIELDS)
+    command.upgrade(config, "head")
+    with psycopg.connect(url) as connection:
+        assert connection.execute("SELECT channel, queued_since FROM conversation WHERE id = %s", (existing.id,)).fetchone() == ("widget", None)
+    with psycopg.connect(url) as connection, pytest.raises(psycopg.errors.UniqueViolation):
+        _insert(connection, "conversation", make_conversation(binding, subject="u1", channel="widget"))
+    with psycopg.connect(url) as connection:
+        _insert(connection, "conversation", make_conversation(binding, subject="u1", channel="bot"))
+        assert connection.execute("SELECT count(*) FROM conversation WHERE subject = 'u1' AND closed_at IS NULL").fetchone() == (2,)
+
+
+def test_0006_downgrade_deletes_the_bot_conversations_and_keeps_the_widget_ones(database):
+    config, url = database
+    command.upgrade(config, "head")
+    binding = make_binding()
+    # One id on both channels: the previous release would take the bot user for this visitor.
+    widget = make_conversation(binding, subject="u1", is_signed=True, channel="widget")
+    bot = make_conversation(binding, subject="u1", is_signed=True, channel="bot")
+    with psycopg.connect(url) as connection:
+        _insert(connection, "binding", binding)
+        _insert(connection, "conversation", widget)
+        _insert(connection, "conversation", bot)
+    command.downgrade(config, "0005")
+    with psycopg.connect(url) as connection:
+        assert connection.execute("SELECT id FROM conversation").fetchall() == [(widget.id,)]
+
+
+# ---- 0007: the Telegram connector -----------------------------------------------------------------
+
+CONNECTED = "telegram_token_encrypted = 'encrypted', telegram_secret_hash = repeat('a', 64), telegram_bot_id = {bot_id}, telegram_bot_username = 'desk_bot', telegram_connected_at = now()"
+
+
+def test_0007_leaves_existing_desks_unconnected_and_their_pushes_unsent(database):
+    config, url = database
+    command.upgrade(config, "0006")
+    binding = make_binding()
+    conversation = make_conversation(binding, subject="42", is_signed=True, channel="bot")
+    with psycopg.connect(url) as connection:
+        _insert(connection, "binding", binding, exclude=(*TELEGRAM_FIELDS, *PENDING_SECRET_FIELDS))
+        _insert(connection, "conversation", conversation)
+        connection.execute(
+            "INSERT INTO delivery (id, binding_id, conversation_id, type, payload, attempts, next_attempt_at, created_at)"
+            " VALUES (%s, %s, %s, 'message.created', '{}', 0, now(), now())",
+            (new_id(), binding.id, conversation.id),
+        )
+    command.upgrade(config, "head")
+    with psycopg.connect(url) as connection:
+        assert connection.execute(f"SELECT {', '.join(TELEGRAM_FIELDS)} FROM binding").fetchall() == [(None, None, None, "", None)]
+        assert connection.execute("SELECT parts_sent FROM delivery").fetchall() == [(0,)]
+
+
+@pytest.mark.parametrize("change", [
+    "telegram_token_encrypted = 'encrypted'",
+    "telegram_bot_id = 111, telegram_connected_at = now()",
+    "bot_key_encrypted = 'encrypted', " + CONNECTED.format(bot_id=111),
+], ids=["a token alone", "part of a connection", "a bot key and Telegram"])
+def test_0007_refuses_a_half_made_or_double_bot_connection(database, change):
+    config, url = database
+    command.upgrade(config, "head")
+    binding = make_binding()
+    with psycopg.connect(url) as connection:
+        _insert(connection, "binding", binding)
+    with psycopg.connect(url) as connection, pytest.raises(psycopg.errors.CheckViolation):
+        connection.execute(f"UPDATE binding SET {change} WHERE id = %s", (binding.id,))
+
+
+def test_0007_refuses_one_bot_on_two_desks(database):
+    config, url = database
+    command.upgrade(config, "head")
+    first, second = make_binding(), make_binding()
+    with psycopg.connect(url) as connection:
+        for binding in (first, second):
+            _insert(connection, "binding", binding)
+        connection.execute(f"UPDATE binding SET {CONNECTED.format(bot_id=111)} WHERE id = %s", (first.id,))
+    with psycopg.connect(url) as connection, pytest.raises(psycopg.errors.UniqueViolation):
+        connection.execute(f"UPDATE binding SET {CONNECTED.format(bot_id=111)} WHERE id = %s", (second.id,))
+
+
+# ---- 0008: a reconnect's pending webhook secret ------------------------------------------------
+
+def _columns(connection, table: str) -> set[str]:
+    return {name for (name,) in connection.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = %s", (table,))}
+
+
+PENDING = "telegram_pending_secret_hash = repeat('b', 64), telegram_pending_secret_encrypted = 'encrypted'"
+
+
+def test_0008_leaves_existing_desks_without_a_pending_secret_and_its_downgrade_drops_it(database):
+    config, url = database
+    command.upgrade(config, "0007")
+    connected, unconnected = make_binding(), make_binding()
+    with psycopg.connect(url) as connection:
+        for binding in (connected, unconnected):
+            _insert(connection, "binding", binding, exclude=PENDING_SECRET_FIELDS)
+        connection.execute(f"UPDATE binding SET {CONNECTED.format(bot_id=111)} WHERE id = %s", (connected.id,))
+    command.upgrade(config, "head")
+    with psycopg.connect(url) as connection:
+        assert connection.execute(f"SELECT {', '.join(PENDING_SECRET_FIELDS)} FROM binding").fetchall() == [(None, None), (None, None)]
+        # A reconnect of the connected desk's bot under way.
+        connection.execute(f"UPDATE binding SET {PENDING} WHERE id = %s", (connected.id,))
+    command.downgrade(config, "0007")
+    with psycopg.connect(url) as connection:
+        assert set(PENDING_SECRET_FIELDS) & _columns(connection, "binding") == set()
+        assert "ck_binding_telegram_pending_secret_connected" not in _checks(connection)
+        assert connection.execute("SELECT telegram_bot_id FROM binding WHERE id = %s", (connected.id,)).fetchone() == (111,)
+
+
+@pytest.mark.parametrize(("connected", "change"), [
+    (True, "telegram_pending_secret_hash = repeat('b', 64)"),
+    (True, "telegram_pending_secret_encrypted = 'encrypted'"),
+    (False, PENDING),
+], ids=["a hash without its ciphertext", "a ciphertext without its hash", "on an unconnected desk"])
+def test_0008_refuses_half_a_pending_secret_and_one_without_a_connection(database, connected, change):
+    # A pending secret replaces a connection's secret; it never makes a connection.
+    config, url = database
+    command.upgrade(config, "head")
+    binding = make_binding()
+    with psycopg.connect(url) as connection:
+        _insert(connection, "binding", binding)
+        if connected:
+            connection.execute(f"UPDATE binding SET {CONNECTED.format(bot_id=111)} WHERE id = %s", (binding.id,))
+    with psycopg.connect(url) as connection, pytest.raises(psycopg.errors.CheckViolation):
+        connection.execute(f"UPDATE binding SET {change} WHERE id = %s", (binding.id,))

@@ -8,6 +8,7 @@ import {
     linkedSignal,
     output,
     signal,
+    viewChild,
 } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 
@@ -37,6 +38,9 @@ export class CopyFieldComponent {
     readonly hidden = input<boolean>(false);
 
     readonly onCopied = output<void>();
+
+    private readonly copyButton = viewChild.required(ButtonComponent);
+
     protected readonly isCopied = signal(false);
 
     // Follows `hidden` until the user toggles it; inputs are not set yet when the constructor runs.
@@ -45,6 +49,11 @@ export class CopyFieldComponent {
     protected readonly displayValue = computed(() =>
         this.isMasked() ? '•'.repeat(Math.max(this.value().length, 12)) : this.value()
     );
+
+    /** Puts the focus on Copy, e.g. once a new value appears in place of the button that asked for it. */
+    focusCopyButton(): void {
+        this.copyButton().focus();
+    }
 
     protected toggleVisibility(): void {
         this.isMasked.update((v) => !v);

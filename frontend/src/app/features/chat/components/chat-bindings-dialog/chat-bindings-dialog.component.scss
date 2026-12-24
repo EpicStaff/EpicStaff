@@ -2,6 +2,12 @@
 @use '../../../../../styles/touch';
 
 .bindings-dialog {
+    // A set height while the form shows, so switching tabs does not resize the dialog; the shell's body scrolls the
+    // form and its height limit still caps this on a short window. The keys shown once keep their own height.
+    &--fixed-height {
+        height: 720px;
+    }
+
     // The shell's body scrolls the form.
     &__form {
         display: flex;
@@ -9,13 +15,21 @@
         gap: 16px;
     }
 
-    // Same tab strip as the agent additional settings dialog, above the body: it stays while the form scrolls.
+    // Same tab strip as the agent additional settings dialog, above the body: it stays while the form scrolls. The
+    // dialog's width fits all five tabs; on phones the strip scrolls sideways (below).
     &__tabs {
         display: flex;
         flex-shrink: 0;
         align-items: center;
         gap: 1rem;
         border-bottom: 1px solid var(--color-divider-subtle);
+
+        // Each tab keeps its label on one line.
+        > app-tab-button,
+        > .bindings-dialog__tab-divider {
+            flex-shrink: 0;
+            white-space: nowrap;
+        }
 
         // The shared tab button sets its own font, so the agent settings strip's look is applied on its button.
         app-tab-button ::ng-deep .tab-btn {
@@ -53,6 +67,17 @@
         > app-input-number,
         > .bindings-dialog__field--stepper > app-input-number {
             max-width: calc(50% - 8px);
+        }
+    }
+
+    // One mode of the Integration tab, under its switch: laid out as a tab of its own.
+    &__mode {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+
+        &[hidden] {
+            display: none;
         }
     }
 
@@ -142,6 +167,37 @@
     color: var(--color-text-secondary);
 }
 
+// A line under a field on what it is for; the style cards' description look.
+.bindings-dialog__hint {
+    margin: 8px 0 0;
+    color: var(--color-text-secondary);
+}
+
+// The bot key: its state or the key shown once, then what can be done with it.
+.bindings-dialog__bot-key {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.bindings-dialog__bot-key-status {
+    margin: 0;
+    color: var(--color-text-primary);
+}
+
+.bindings-dialog__bot-key-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+// The keys a save leaves to show once, in place of the form.
+.bindings-dialog__issued-keys {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
 .bindings-dialog__backlog-lead {
     margin: 0;
 }
@@ -160,6 +216,12 @@
         border-bottom: none;
         border-radius: var(--radius-xl) var(--radius-xl) 0 0;
 
+        // The whole sheet, as tall as it may be.
+        &--fixed-height {
+            height: calc(100dvh - 24px);
+        }
+
+        // Five tabs are wider than a phone: the strip scrolls sideways instead of spilling out of the sheet.
         &__tabs {
             overflow-x: auto;
         }
