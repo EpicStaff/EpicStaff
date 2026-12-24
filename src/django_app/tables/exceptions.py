@@ -104,7 +104,7 @@ class FlowWithTriggerNodesRequiresUsePermissionError(CustomAPIExeption):
 
     Into a flow that exists (version restore, replacing or partial import, recycle-bin
     restore of the flow) Run on that flow decides; for a new flow (copy, import,
-    flow from a version) Run in the Default Actions for flows. Distinct from
+    flow from a version) Run in the permissions for new flows. Distinct from
     TriggerNodesRequireUsePermissionError (editing one trigger node) so a client can
     tell a refused copy/import/restore from a refused edit.
     """

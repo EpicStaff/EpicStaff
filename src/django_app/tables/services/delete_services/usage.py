@@ -132,7 +132,7 @@ class BucketCollector:
         """A collector of references from the items of `resource_type`, each judged on its own.
 
         The caller sees a reference in full when they may View its item, by the
-        item's own rule or their Default Actions; any other is named only, and
+        item's own rule or their permissions for new items; any other is named only, and
         blocks the delete. An item in the recycle bin (a source may still reach one)
         is judged as if restored, as the bin judges it. One query, whatever the
         number of references.

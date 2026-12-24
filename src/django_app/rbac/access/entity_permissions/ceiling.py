@@ -30,12 +30,12 @@ class RoleAccessSnapshot:
     """A role's access at one moment: before a save, or after it.
 
     Attributes:
-        default_actions: The Default Actions per resource type, as a bit mask; a type
+        default_actions: The permissions for new items per resource type, as a bit mask; a type
             left out has none.
         entity_rules: The role's own rules on the items whose rule the save writes or
             removes, by kind and item id; None is "no own rule". Those are the items it
-            names and those it changes without naming them: a rule kept on a Default
-            Actions change, taken along by a folder's reset, or reached by giving or
+            names and those it changes without naming them: a rule kept on a permission for new
+            items change, taken along by a folder's reset, or reached by giving or
             removing actions everywhere. On every other item the role's rules are the
             stored ones.
     """
@@ -45,7 +45,7 @@ class RoleAccessSnapshot:
 
 
 class _Access:
-    """One side of a comparison: the Default Actions and the own rules somebody holds."""
+    """One side of a comparison: the permissions for new items and the own rules somebody holds."""
 
     default_actions: Mapping[str, int] = MappingProxyType({})
 
@@ -88,7 +88,7 @@ class _RoleAccess(_Access):
 
 
 class _ActorAccess(_Access):
-    """What the actor holds: the Default Actions of their role and its stored rules."""
+    """What the actor holds: the permissions for new items of their role and its stored rules."""
 
     def __init__(self, actor: EffectivePermissions):
         self.default_actions = actor.by_resource
@@ -109,7 +109,7 @@ class _AccessGain:
     after: _Access
 
     def default_actions(self) -> dict[str, int]:
-        """Return the Default Actions gained, per resource type."""
+        """Return the permissions for new items gained, per resource type."""
         return {
             resource_type: mask & ~self.before.default_actions.get(resource_type, 0)
             for resource_type, mask in self.after.default_actions.items()
@@ -137,7 +137,7 @@ class _RulePoints:
 
     They are the items the role or the actor has an own rule on, and the items a save
     names. On every other item both sides hold what the comparison already knows
-    without reading it: their Default Actions, or for a file or folder what the
+    without reading it: their permissions for new items, or for a file or folder what the
     nearest of these points above it gives. One exception: a binned row of another
     batch below a binned folder point is narrowed by that folder's rule, so every such
     row is read too and compared like a point (`kind._rows_narrowed_below`, one more
@@ -222,12 +222,12 @@ class _Excess:
 class _ItemActionsRule:
     """Every action a role gains on an item must be held by the actor on that item.
 
-    Serves an own rule that gains actions, Default Actions that reach items the role
+    Serves an own rule that gains actions, permissions for new items that reach items the role
     has no rule on, and a whole role being handed to a person alike: each is a gain
     on items, compared with the actor at the rule points. On files a gain of the
-    Default Actions is also compared at every own rule of the actor, whatever the role
-    holds there: a file or folder moved or restored elsewhere follows the Default
-    Actions (`kind._default_actions_gain_at_rule`).
+    permissions for new items is also compared at every own rule of the actor, whatever the role
+    holds there: a file or folder moved or restored elsewhere follows the permissions for new
+    items (`kind._default_actions_gain_at_rule`).
     """
 
     def __init__(self, actor: EffectivePermissions, org_id: int, role: Role):
@@ -266,7 +266,7 @@ class _ItemActionsRule:
 
 
 class _DefaultActionsRule:
-    """Every Default Action a role gains must be among the actor's own Default Actions.
+    """Every permission for new items a role gains must be among the actor's own.
 
     Decides for every item no rule point speaks for, the items yet to be created
     included, and for the resource types that have no per-item rules at all.
@@ -308,10 +308,10 @@ class EntityPermissionCeiling:
     """Holds what a role gives against the access of whoever saves or assigns the role.
 
     An action on an item may be given only by somebody who holds it on that item:
-    by an own rule of their role, else by its Default Actions (a file or folder: the
+    by an own rule of their role, else by its permissions for new items (a file or folder: the
     nearest folder rule first). An item the actor cannot view counts like any other.
     A superadmin holds everything and is never held back; the holder of a built-in
-    role holds that role's Default Actions on every item.
+    role holds that role's permissions for new items on every item.
 
     Both checks run one query per kind of item, and none for a kind where neither
     the role nor the actor can have a rule.
@@ -340,9 +340,9 @@ class EntityPermissionCeiling:
 
         Raises:
             PermissionEscalationError: An action is added that the actor does not
-                hold: among the Default Actions or on an item. Its `context` names the items the actor can view
-                (`denied_entities`) and only says that others exist
-                (`has_hidden_denied_entities`), never how many.
+                hold: among the permissions for new items or on an item. Its `context`
+                names the items the actor can view (`denied_entities`) and only says that
+                others exist (`has_hidden_denied_entities`), never how many.
             ValueError: `role` belongs to another organization.
         """
         if actor.is_superadmin:
@@ -365,7 +365,7 @@ class EntityPermissionCeiling:
         Args:
             actor: The permissions, in the organization, of whoever hands the role out.
             org_id: The organization the role is used in.
-            role: A built-in role or one of this organization; its Default Actions are
+            role: A built-in role or one of this organization; its permissions for new items are
                 read from `permissions_set`, so prefetch it.
 
         Raises:
@@ -380,7 +380,7 @@ class EntityPermissionCeiling:
 
     @staticmethod
     def _stored_access(role: Role) -> RoleAccessSnapshot:
-        """Return a role's Default Actions as stored; its rules stay stored."""
+        """Return a role's permissions for new items as stored; its rules stay stored."""
         return RoleAccessSnapshot(
             default_actions={
                 row.resource_type: row.permissions for row in role.permissions_set.all()

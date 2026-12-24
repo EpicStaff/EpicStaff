@@ -146,7 +146,7 @@ class PythonCodeToolViewSet(
     Prevents modifications or deletions of built-in tools.
 
     Each tool is checked per item. A built-in tool takes no rule of any role: it is
-    seen through the role's Default Actions for tools, and the protection above
+    seen through the role's permissions for new tools, and the protection above
     keeps it unchanged whatever those hold.
     """
 

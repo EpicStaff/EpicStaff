@@ -300,7 +300,7 @@ async def test_user_actions_search_returns_org_scoped_items():
 @pytest.mark.asyncio
 async def test_user_actions_search_returns_the_detail_lines():
     event = _user_action("ua-1", ORG_ID, UserAction.UPDATED).model_copy(
-        update={"details": ["Apply Default Actions to new flows: off"]}
+        update={"details": ["Future flow permissions: + Edit"]}
     )
     transport = ASGITransport(app=_user_actions_app([event]))
     headers = auth(AUDIT=None, USER_AUDIT=["read"])
@@ -308,7 +308,7 @@ async def test_user_actions_search_returns_the_detail_lines():
         resp = await client.post("/api/audit/user_actions/search", json={})
 
     assert resp.status_code == 200
-    assert resp.json()["items"][0]["details"] == ["Apply Default Actions to new flows: off"]
+    assert resp.json()["items"][0]["details"] == ["Future flow permissions: + Edit"]
 
 
 def test_user_actions_cannot_be_filtered_by_detail_lines():

@@ -44,7 +44,7 @@ describe('RoleItemsToolbarComponent', () => {
     const searchBox = (): HTMLInputElement => element().querySelector<HTMLInputElement>('app-search input')!;
     const resetButton = (): HTMLButtonElement | undefined =>
         Array.from(element().querySelectorAll<HTMLButtonElement>('button')).find(
-            (button) => button.textContent?.trim() === 'Reset all to default'
+            (button) => button.textContent?.trim() === 'Reset all'
         );
 
     it('keeps the search term in step with its owner, both ways', async () => {
@@ -61,7 +61,7 @@ describe('RoleItemsToolbarComponent', () => {
         expect(searchBox().value).toBe('bill');
     });
 
-    it('asks for a reset of every item with "Reset all to default"', () => {
+    it('asks for a reset of every item with "Reset all"', () => {
         fixture.detectChanges();
 
         resetButton()!.click();
@@ -69,7 +69,7 @@ describe('RoleItemsToolbarComponent', () => {
         expect(host.resets).toBe(1);
     });
 
-    it('greys "Reset all to default" with resetDisabled, and a click then asks for nothing', () => {
+    it('greys "Reset all" with resetDisabled, and a click then asks for nothing', () => {
         host.resetDisabled.set(true);
         fixture.detectChanges();
 
@@ -79,7 +79,7 @@ describe('RoleItemsToolbarComponent', () => {
         expect(host.resets).toBe(0);
     });
 
-    it('has no "Reset all to default" when read-only, and keeps the search', () => {
+    it('has no "Reset all" when read-only, and keeps the search', () => {
         host.readonly.set(true);
         fixture.detectChanges();
 

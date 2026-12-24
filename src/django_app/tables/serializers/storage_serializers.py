@@ -214,10 +214,10 @@ def _entity_actions_allowed_field() -> serializers.ListField:
     return serializers.ListField(
         child=serializers.CharField(),
         help_text=(
-            "The codes of the caller's actions on the entry, in catalog order: its own rule, "
-            "else the nearest folder rule above it, else the Default Actions. Only a folder "
-            "lists `create`; a folder shown by name only lists `create` when it is upload "
-            "only, else nothing."
+            "The codes of the caller's permissions on the entry, in catalog order: its own "
+            "rule, else the nearest folder rule above it, else the role's permissions for new "
+            "items. Only a folder lists `create`; a folder shown by name only lists `create` "
+            "when it is upload only, else nothing."
         ),
     )
 
@@ -260,7 +260,8 @@ class FileItemSerializer(AuthorshipResponseFieldsSerializer):
     limited = serializers.BooleanField(
         help_text=(
             "A folder the caller cannot view, shown by name only because it lies on the "
-            "way to an item they can view. Its other details are empty and it offers no actions."
+            "way to an item they can view. Its other details are empty and it offers no "
+            "permissions."
         ),
     )
     upload_only = serializers.BooleanField(
@@ -404,7 +405,8 @@ class TreeNodeSerializer(AuthorshipResponseFieldsSerializer):
     limited = serializers.BooleanField(
         help_text=(
             "A folder the caller cannot view, shown by name only because it lies on the "
-            "way to an item they can view. Its other details are empty and it offers no actions."
+            "way to an item they can view. Its other details are empty and it offers no "
+            "permissions."
         ),
     )
     upload_only = serializers.BooleanField(

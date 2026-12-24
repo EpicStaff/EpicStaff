@@ -278,8 +278,8 @@ def test_widening_default_actions_alone_reaches_no_flow(editor, acme, refund_bot
     editor.apply(role=support, changes=wider, actor=acting_with(saver))
 
     assert dry_run.lines == [
-        "Default Actions for flows: + Edit",
-        "Existing flows keep their actions.",
+        "Future flow permissions: + Edit",
+        "Existing flows keep their permissions.",
     ]
     assert default_actions_of(support) == {"flows": READ | UPDATE}
     assert [actions_on(support, FLOW, flow) for flow in (refund_bot, payroll)] == [READ, READ]

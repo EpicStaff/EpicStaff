@@ -280,7 +280,7 @@ class GraphStrategy(EntityImportExportStrategy):
             and id_mapper._entity_permissions is not None
             and TriggerNodeInspector.has_any_in_flow_entry(data)
         ):
-            # A new flow has no actions of its own yet: the Default Actions decide. A
+            # A new flow has no actions of its own yet: the permissions for new items decide. A
             # replaced flow was asked Run on itself by `_assert_may_replace`.
             trigger_node_access.assert_user_may_recreate(kwargs.get("user"), org_id)
 

@@ -11,13 +11,20 @@ import {
     viewChildren,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { MatTooltip } from '@angular/material/tooltip';
 import { ActionCode, RoleEntityPermissionRow } from '@shared/models';
 import { catchError, finalize, forkJoin, Subscription, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { RoleAccessDraft } from '../../services/role-access-draft';
 import { RoleAccessRowsLoader } from '../../services/role-access-rows-loader';
-import { appliedSearchTerm, FlatEntityKind, itemAccessCells } from '../../utils/role-access.util';
+import {
+    appliedSearchTerm,
+    FlatEntityKind,
+    ITEM_NOUNS_OF_RESOURCE,
+    itemAccessCells,
+    resourceOfEntityKind,
+} from '../../utils/role-access.util';
 import { RoleAccessCell, RoleAccessRowComponent } from '../role-access-row/role-access-row.component';
 import { RoleItemsToolbarComponent } from '../role-items-toolbar/role-items-toolbar.component';
 
@@ -39,6 +46,8 @@ interface EntityRowView {
     isOwn: boolean;
     noAccess: boolean;
     resettable: boolean;
+    /** aria-label and hover of the reset icon. */
+    resetLabel: string;
 }
 
 /** Start loading the next page a little before its sentinel scrolls into view. */
@@ -51,14 +60,14 @@ const GROUP_LABELS: Partial<Record<FlatEntityKind, string>> = {
 };
 
 /**
- * The single items of one resource type inside the role editor, each with the role's actions on it. Every item the
+ * The single items of one resource type inside the role editor, each with the role's permissions on it. Every item the
  * admin can view is listed, a page at a time as the list scrolls. The rows and every edit live in `RoleAccessDraft`;
  * `RoleAccessRowsLoader` loads the pages into it; the list keeps which rows it shows, in what order, and their loading
- * state. The Default Actions row is projected in after the toolbar.
+ * state. The row for future items is projected in after the toolbar.
  */
 @Component({
     selector: 'app-role-entity-permissions-list',
-    imports: [RoleAccessRowComponent, RoleItemsToolbarComponent],
+    imports: [MatTooltip, RoleAccessRowComponent, RoleItemsToolbarComponent],
     templateUrl: './role-entity-permissions-list.component.html',
     styleUrls: ['./role-entity-permissions-list.component.scss'],
 })
@@ -90,6 +99,20 @@ export class RoleEntityPermissionsListComponent {
             rows: group.rows.map((row) => this.toRowView(group.kind, row)),
         }))
     );
+    /** The texts that name the items of the type: "flow", "Reset all" and "Item-specific" hovers. */
+    protected readonly texts = computed(() => {
+        const { one, many } = ITEM_NOUNS_OF_RESOURCE[resourceOfEntityKind(this.stableEntityKinds()[0])] ?? {
+            one: 'item',
+            many: 'items',
+        };
+        return {
+            future: `the future ${one} permissions`,
+            resetAllHelp:
+                `Sets every ${one} you can see back to the future ${one} permissions ` +
+                `and removes the permissions set on single ${many}.`,
+            itemSpecificHelp: `This ${one} has its own permissions, different from the future ${one} permissions.`,
+        };
+    });
     /** "Reset all" has something to reset: an own rule on any item of the kinds, loaded or not, whatever the search. */
     protected readonly hasOwnRules = computed(() =>
         this.stableEntityKinds().some((kind) => this.draft.hasOwnRules(kind))
@@ -186,6 +209,7 @@ export class RoleEntityPermissionsListComponent {
             isOwn: view.isOwn,
             noAccess: view.isOwn && view.actions.size === 0,
             resettable: view.isOwn && !locked,
+            resetLabel: `Reset ${row.name} to ${this.texts().future}.`,
         };
     }
 

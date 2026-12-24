@@ -297,10 +297,10 @@
         [readonly]="readonly()"
         (cellToggle)="onDefaultActionToggle(resource, $event.action, $event.on)"
     >
-        <span class="resource-name bulk">Default Actions</span>
+        <span class="resource-name bulk">{{ futurePermissionsLabel(resource) }}</span>
         <app-help-tooltip
             size="14px"
-            ariaLabel="Default Actions help"
+            [ariaLabel]="futurePermissionsLabel(resource) + ' help'"
             [text]="defaultActionsHelp(resource)"
         />
     </app-role-access-row>

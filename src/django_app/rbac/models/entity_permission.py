@@ -2,7 +2,8 @@ from django.db import models
 
 
 class RoleEntityPermissionBase(models.Model):
-    """A role's actions on one item, overriding the role's default actions for its resource type.
+    """A role's actions on one item, overriding the role's permissions for new items of its
+    resource type.
 
     `permissions` is the same bit mask as `RolePermission.permissions`; 0 means no
     actions on the item. A rule goes with its role, and with its item when the item is

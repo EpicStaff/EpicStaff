@@ -1,4 +1,4 @@
-"""The one place a role's access is written: Default Actions and own rules."""
+"""The one place a role's access is written: its permissions for new items and own rules."""
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -18,7 +18,7 @@ from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS
 from rbac.models import Role, RolePermission
 
-# Default Actions and computed mask of a resource type the role has no row for.
+# Permissions for new items and computed mask of a resource type the role has no row for.
 _NO_ROW = (0, 0)
 
 
@@ -32,13 +32,14 @@ class EntityRuleChange:
         mask: The actions the item holds from now on; 0 is no actions, which hides
             the item. A rule holds them only where they differ from what the item
             inherits after the save. None removes the rule: the item gets what it
-            inherits after the save, the role's Default Actions (a file or folder: the
-            nearest folder rule above first).
+            inherits after the save, the role's permissions for new items (a file or
+            folder: the nearest folder rule above first).
         include_inside: On a folder, also remove every own rule of the role on the items
-            inside it, those the saver cannot view included, and those in the recycle
-            bin that a restore puts inside it: everything inside then follows the
-            folder, which gets `mask` (None: what it inherits). An item the save names
-            itself keeps its own change.
+            inside it that the saver can view, those in the recycle bin that a restore
+            puts inside it judged as if restored: those items then follow the folder,
+            which gets `mask` (None: what it inherits). A rule on an item the saver
+            cannot view stays as it is. An item the save names itself keeps its own
+            change.
     """
 
     kind: EntityPermissionKind
@@ -56,10 +57,10 @@ class RoleAccessChanges:
     they differ from what the item inherits (see `_KindRuleChanges`).
 
     Attributes:
-        default_actions: The Default Actions of every resource type, as a bit mask per
-            type; a type left out gets none. None leaves all Default Actions as they are.
-            They are what new items get: an existing item keeps the actions it had,
-            unless `keep_existing_item_actions` is false.
+        default_actions: The role's permissions for new items of every resource type, as
+            a bit mask per type; a type left out gets none. None leaves them all as they
+            are. An existing item keeps the actions it had, unless
+            `keep_existing_item_actions` is false.
         entity_rules: The own rules to set or remove; an item is listed once at most.
         give_actions_everywhere: Per kind, the actions to give every stored item of the
             kind, those the saver cannot view or in the recycle bin included. An action
@@ -70,7 +71,8 @@ class RoleAccessChanges:
             item of the kind, those the saver cannot view or in the recycle bin
             included. Taking out View takes out every action except Create on a folder
             (a drop box). An item `entity_rules` names, and every item inside a folder
-            it names with `include_inside`, keeps its own change over both.
+            it names with `include_inside` that the saver can view, keeps its own change
+            over both.
         keep_existing_item_actions: What the existing items do with the actions
             `default_actions` removes from a resource type with per-item rules: True
             keeps them on every item, False removes them from every item of every
@@ -91,11 +93,12 @@ class RoleAccessChangeSummary:
     """What a save changed, or would change.
 
     Attributes:
-        lines: Plain text, one line per change: a resource type's Default Actions, an
-            item the save names, the items of a kind that gain or lose actions
-            everywhere, counted, and the kinds whose existing items keep their actions. A dry run adds how many items gain or lose each action.
-            A number counts only the items the actor can view; the others are told
-            as "some you don't have access to", never counted.
+        lines: Plain text, one line per change: a resource type's permissions for new
+            items, an item the save names, the items of a kind that gain or lose actions
+            everywhere, counted, and the kinds whose existing items keep their actions. A
+            dry run adds how many items gain or lose each action. A number counts only
+            the items the actor can view; the others are told as "some you don't have
+            access to", never counted.
         changed: Whether anything stored differs from before.
     """
 
@@ -129,7 +132,7 @@ class _OwnRuleMasks:
 
 
 class RolePermissionEditor:
-    """Writes a role's access: Default Actions and own rules on items.
+    """Writes a role's access: its permissions for new items and own rules on items.
 
     Every write of these goes through `apply`, so one place validates them, keeps each
     row in place and keeps the computed mask (`RolePermission.allowed_permissions`,
@@ -179,7 +182,7 @@ class RolePermissionEditor:
     ) -> RoleAccessCopyResult:
         """Copy a role's access onto a role just created, held to the escalation ceiling.
 
-        Copies the Default Actions and, when the target is in the source's
+        Copies the permissions for new items and, when the target is in the source's
         organization, every own rule of the source: also those on items
         the actor cannot view or in the recycle bin, which `apply` would refuse as "not
         found". Runs in one transaction; nothing is written when the copy is refused.
@@ -197,7 +200,7 @@ class RolePermissionEditor:
 
         Raises:
             PermissionEscalationError: The copy holds an action the actor does not:
-                by default or on an item. Of items the actor cannot view it only says
+                for new items or on an item. Of items the actor cannot view it only says
                 that they exist. The caller rolls the
                 target back.
         """
@@ -213,11 +216,11 @@ class RolePermissionEditor:
     def recompute_allowed(self, role: Role) -> None:
         """Store the computed mask of each of the role's resource types.
 
-        The mask is the type's Default Actions plus the actions of every own rule of
-        the role on the type's items, rules of items in the recycle bin included: a
-        restored item needs no recompute. A type without per-item rules keeps its
-        Default Actions. A type the role has rules on but no row for gets a row with
-        no Default Actions, to hold the mask.
+        The mask is the type's permissions for new items plus the actions of every own
+        rule of the role on the type's items, rules of items in the recycle bin included:
+        a restored item needs no recompute. A type without per-item rules keeps its
+        permissions for new items. A type the role has rules on but no row for gets a row
+        with no permissions for new items, to hold the mask.
         """
         rule_masks = _OwnRuleMasks(role).by_resource_type()
         stored = {

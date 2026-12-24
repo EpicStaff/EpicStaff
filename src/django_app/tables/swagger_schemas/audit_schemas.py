@@ -10,7 +10,7 @@ AUDIT_TOKEN_CREATE = {
         "active organization (`X-Organization-Id`), consumed directly by "
         "the `auditor` service — the frontend never calls Django again for "
         "audit reads/exports after this. Claims: `org_id`, `AUDIT` and "
-        "`USER_AUDIT` (each lists only the actions the caller actually has — "
+        "`USER_AUDIT` (each lists only the permissions the caller actually has — "
         "`read`/`export` — and may be empty), `retention_days` (from the org's "
         "`audit_retention_days` setting), `org_created_at` (the organization's "
         "creation time in epoch seconds; the auditor returns no event older than "

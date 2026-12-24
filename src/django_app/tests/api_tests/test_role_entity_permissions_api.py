@@ -26,7 +26,7 @@ from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.storage_service.db_sync import StorageFileSync
 from tests.entity_permission_fixtures import *  # noqa: F401,F403
-from tests.error_envelope import attr_details, error_codes, error_context
+from tests.error_envelope import attr_details
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 READ, CREATE, UPDATE, DELETE, EXPORT, USE = (
@@ -120,7 +120,7 @@ def test_dry_run_returns_summary_and_changes_nothing(admin_client, support, acme
     assert response.status_code == status.HTTP_200_OK, response.content
     body = response.json()
     assert body["changed"] is True
-    assert body["summary"][0] == "Default Actions for flows: − Export"
+    assert body["summary"][0] == "Future flow permissions: − Export"
     # The existing flows keep Export: no item is counted as losing it.
     assert [line for line in body["summary"] if " will be " in line] == []
     support.refresh_from_db()
@@ -156,8 +156,8 @@ def test_saving_only_the_default_actions_leaves_every_existing_flow_as_it_was(ad
 
 
 FLAG_NEEDED = (
-    "Removing a Default Action needs keep_existing_item_actions: true keeps the action on "
-    "existing items, false removes it from them too."
+    "Removing a future flow permission needs keep_existing_item_actions: true keeps the "
+    "permission on existing items, false removes it from them too."
 )
 
 
@@ -1161,10 +1161,16 @@ def rule_paths(role):
 
 
 @pytest.mark.django_db
-def test_folder_reset_with_inside_removes_every_rule_inside_hidden_included(
-    limited_admin_client, limited_role, support, folder_with_rules
+@pytest.mark.parametrize(
+    "hidden_rule", [READ, 0], ids=["hidden-rule-gives-view", "hidden-rule-hides-the-file"]
+)
+def test_folder_reset_with_inside_removes_only_the_rules_inside_the_caller_can_view(
+    limited_admin_client, limited_role, support, folder_with_rules, hidden_rule
 ):
-    hr, *_ = folder_with_rules
+    """The limited admin cannot view "hr/sub/pay.csv": Support's rule there stays as it is,
+    also a rule that hides the file from Support, which removing it would open."""
+    hr, _plan, hidden, _outside = folder_with_rules
+    RoleFileEntityPermission.objects.filter(role=support, storage_file=hidden).update(permissions=hidden_rule)
 
     before = rows_by_name(limited_admin_client.get(files_url(support)))
     response = limited_admin_client.patch(role_url(support), reset_with_inside(hr), format="json")
@@ -1173,7 +1179,11 @@ def test_folder_reset_with_inside_removes_every_rule_inside_hidden_included(
     assert before["hr"]["own_rules_inside"] == 1
     assert before["other.csv"]["own_rules_inside"] == 0
     assert response.status_code == status.HTTP_200_OK, response.content
-    assert rule_paths(support) == ["other.csv"]
+    rules = RoleFileEntityPermission.objects.filter(role=support)
+    assert dict(rules.values_list("storage_file__path", "permissions")) == {
+        "hr/sub/pay.csv": hidden_rule,
+        "other.csv": READ | EXPORT,
+    }
     # Only the edited role's rules go.
     assert rule_paths(limited_role) == ["hr/sub/pay.csv"]
 
@@ -1231,8 +1241,8 @@ def test_items_named_in_the_save_keep_their_own_change(admin_client, support, ac
 
     assert dry_run.status_code == status.HTTP_200_OK, dry_run.content
     summary = dry_run.json()["summary"]
-    assert 'File "hr": reset to default, and 1 rule inside it' in summary
-    assert 'File "sub": reset to default' in summary
+    assert 'File "hr": reset to what it inherits, and 1 rule inside it' in summary
+    assert 'File "sub": reset to what it inherits' in summary
     assert response.status_code == status.HTTP_200_OK, response.content
     rules = RoleFileEntityPermission.objects.filter(role=support)
     assert dict(rules.values_list("storage_file__path", "permissions")) == {
@@ -1249,26 +1259,11 @@ def test_dry_run_of_a_folder_reset_counts_the_rules_inside(limited_admin_client,
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["changed"] is True
-    reset_line, export_line = response.json()["summary"]
-    assert_tells_of_hidden_items_without_a_number(reset_line, 'File "hr": reset to default, and 1 rule inside it ')
-    assert export_line == "Export will be removed from 1 file."
-    assert rule_paths(support) == ["hr/", "hr/plan.csv", "hr/sub/pay.csv", "other.csv"]
-
-
-@pytest.mark.django_db
-def test_folder_reset_that_would_give_the_role_more_than_the_admin_holds_is_refused(
-    limited_admin_client, support, folder_with_rules
-):
-    hr, _plan, hidden, _outside = folder_with_rules
-    # Support sees nothing of the hidden file: resetting gives it View there, which the admin lacks.
-    RoleFileEntityPermission.objects.filter(role=support, storage_file=hidden).update(permissions=0)
-
-    response = limited_admin_client.patch(role_url(support), reset_with_inside(hr), format="json")
-
-    assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
-    assert error_codes(response.json())[0] == "permission_escalation_denied"
-    assert error_context(response.json())["denied_entities"] == []
-    assert error_context(response.json())["has_hidden_denied_entities"] is True
+    # The rule on the file hidden from the caller stays, so the summary has nothing to tell of it.
+    assert response.json()["summary"] == [
+        'File "hr": reset to what it inherits, and 1 rule inside it',
+        "Export will be removed from 1 file.",
+    ]
     assert rule_paths(support) == ["hr/", "hr/plan.csv", "hr/sub/pay.csv", "other.csv"]
 
 

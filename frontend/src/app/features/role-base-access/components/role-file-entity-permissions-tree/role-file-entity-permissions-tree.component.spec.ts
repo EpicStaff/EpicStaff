@@ -89,7 +89,7 @@ function item(
     imports: [RoleFileEntityPermissionsTreeComponent],
     template: `
         <app-role-file-entity-permissions-tree [actions]="actions">
-            <div class="default-actions-stand-in">Default Actions</div>
+            <div class="default-actions-stand-in">Future file and folder permissions</div>
         </app-role-file-entity-permissions-tree>
     `,
 })
@@ -179,6 +179,18 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
         return fixture.nativeElement.querySelector(`button[aria-label="${label}"]`);
     }
 
+    function resetIcon(name: string): HTMLButtonElement {
+        return rowElement(name).querySelector<HTMLButtonElement>(`button[aria-label^="Reset ${name} to "]`)!;
+    }
+
+    /** Every hover text inside the element. */
+    function hoversIn(element: HTMLElement): string[] {
+        return fixture.debugElement
+            .queryAll(By.directive(MatTooltip))
+            .filter((tooltipHost) => element.contains(tooltipHost.nativeElement))
+            .map((tooltipHost) => tooltipHost.injector.get(MatTooltip).message);
+    }
+
     function changes() {
         return draft.payload().entity_permission_changes ?? [];
     }
@@ -215,7 +227,8 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
 
         expect(rowElement('plan.csv').textContent).toContain('Inherited from hr');
         expect(box('plan.csv', 'Edit')?.checked).toBe(true);
-        expect(rowElement('notes.csv').textContent).toContain('Default');
+        // A top-level item that follows the future permissions carries no tag.
+        expect(rowElement('notes.csv').textContent).not.toContain('Default');
 
         // Unticking View on the folder clears it ("No access"): the file follows the folder.
         click(box('hr', 'View'));
@@ -223,6 +236,29 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
         expect(rowElement('plan.csv').textContent).toContain('Inherited from hr');
         expect(box('plan.csv', 'View')?.checked).toBe(false);
         expect(box('plan.csv', 'Edit')?.checked).toBe(false);
+    });
+
+    it('marks an item with its own rule "Item-specific", and says on hover what it and its reset mean', () => {
+        render();
+        answer(expectFolderCall(''), [item({ entity_id: 1, path: 'hr/', source: 'own', actions: [Read, Update] })]);
+        click(button('Open hr'));
+        answer(expectFolderCall('hr/'), [item({ entity_id: 2, path: 'hr/plan.csv', source: 'own', actions: [Read] })]);
+
+        const tags = (name: string) =>
+            Array.from(rowElement(name).querySelectorAll('span')).map((span) => span.textContent?.trim());
+        expect([tags('hr'), tags('plan.csv')].map((found) => found.includes('Item-specific'))).toEqual([true, true]);
+        expect(hoversIn(rowElement('hr'))).toEqual(
+            expect.arrayContaining([
+                'This folder has its own permissions, different from what it would inherit.',
+                'Reset hr to the future file and folder permissions.',
+            ])
+        );
+        expect(hoversIn(rowElement('plan.csv'))).toEqual(
+            expect.arrayContaining([
+                'This file has its own permissions, different from what it would inherit.',
+                'Reset plan.csv to hr/',
+            ])
+        );
     });
 
     it('lets a folder keep Create alone ("Upload only") when View is unticked; a file shows the dash for Create', () => {
@@ -278,7 +314,7 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
         render();
         answer(expectFolderCall(''), rows);
 
-        click(button(`Reset ${name} to default`));
+        click(resetIcon(name));
 
         expect(menuItems()).toEqual([]);
         expect(changes()).toEqual([{ entity_kind: 'file', entity_id: entityId, actions: null }]);
@@ -317,7 +353,7 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
                 }),
             ]);
 
-            click(button('Reset hr to default'));
+            click(resetIcon('hr'));
             expect(menuItems().map((menuItem) => menuItem.textContent?.trim())).toEqual(items);
             expect(changes()).toEqual([]);
 
@@ -327,11 +363,11 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
         }
     );
 
-    it('offers the reset of the rules inside on a folder that is not "Own" itself but holds 2 own rules', () => {
+    it('offers the reset of the rules inside on a folder that is not "Item-specific" itself but holds 2 own rules', () => {
         render();
         answer(expectFolderCall(''), [item({ entity_id: 1, path: 'hr/', own_rules_inside: 2 })]);
 
-        click(button('Reset hr to default'));
+        click(resetIcon('hr'));
 
         expect(menuItems().map((menuItem) => menuItem.textContent?.trim())).toContain(
             'Reset folder and 2 rules inside'
@@ -346,7 +382,7 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
         ]);
         const before = rowLevel();
 
-        click(button('Reset hr to default'));
+        click(resetIcon('hr'));
 
         const after = rowLevel();
         expect({ count: after.length, same: after.every((found, index) => found === before[index]) }).toEqual({
@@ -355,7 +391,7 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
         });
     });
 
-    it('"Reset all to default" in the items toolbar resets every top-level folder with the rules inside and every own top-level file', () => {
+    it('"Reset all" in the items toolbar resets every top-level folder with the rules inside and every own top-level file', () => {
         render();
         answer(expectFolderCall(''), [
             item({ entity_id: 1, path: 'hr/', own_rules_inside: 2 }),
@@ -367,7 +403,7 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
         click(
             Array.from(
                 fixture.nativeElement.querySelectorAll('app-role-items-toolbar button') as NodeListOf<HTMLElement>
-            ).find((candidate) => candidate.textContent?.trim() === 'Reset all to default') ?? null
+            ).find((candidate) => candidate.textContent?.trim() === 'Reset all') ?? null
         );
 
         expect(changes()).toEqual([

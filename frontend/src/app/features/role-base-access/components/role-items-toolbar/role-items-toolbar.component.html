@@ -7,14 +7,23 @@
         [(searchTerm)]="searchTerm"
     />
     @if (!readonly()) {
-        <app-button
-            type="ghost"
-            mod="small"
-            leftIcon="refresh"
-            [disabled]="resetDisabled()"
-            (click)="resetAll.emit()"
-            >Reset all to default</app-button
-        >
+        <div class="reset-all">
+            <app-button
+                type="ghost"
+                mod="small"
+                leftIcon="refresh"
+                [disabled]="resetDisabled()"
+                (click)="resetAll.emit()"
+                >Reset all</app-button
+            >
+            @if (resetAllHelp(); as help) {
+                <app-help-tooltip
+                    size="14px"
+                    ariaLabel="Reset all help"
+                    [text]="help"
+                />
+            }
+        </div>
     }
 </div>
 @for (note of notes(); track note) {

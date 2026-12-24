@@ -94,7 +94,7 @@ class EntityPermissionResolver:
     """Answers what a principal may do on an item, and which items an action reaches.
 
     An item's actions are its own rule for the principal's role, else the role's
-    Default Actions for the item's resource type; a file or folder without a rule
+    permissions for new items of the item's resource type; a file or folder without a rule
     first takes the rule of the nearest folder above it that has one. Access never
     comes from who created the item. Every answer stays inside one organization: an
     item of another organization, an item in the recycle bin and a row the model keeps
@@ -418,11 +418,11 @@ class EntityPermissionResolver:
         """Return the principal's actions at each storage path, stored there or not.
 
         The rule of the item stored at the path, else the rule of the nearest folder
-        above it that has one, else the Default Actions. A path nothing is stored at,
+        above it that has one, else the permissions for new items. A path nothing is stored at,
         such as an upload target, is decided by the folders above it.
 
         Create is held by folders: whether a file may be created is asked of the
-        folder it goes into, and a file path gets Create from the Default Actions only.
+        folder it goes into, and a file path gets Create from the permissions for new items only.
 
         Raises:
             ValueError: A path starts with "/".

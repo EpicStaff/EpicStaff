@@ -31,7 +31,7 @@ FlowFileProblems = tuple[int, dict[str, list[str]]]
 _FILE_LISTED_TWICE = "This file is already in the list."
 # Stands for the `storage_file` of an entry that has no such key.
 _NOT_SENT = object()
-_NOT_FLOW_FILE_ACTIONS = f"Expected a list of these actions: {', '.join(FLOW_FILE_ACTIONS)}."
+_NOT_FLOW_FILE_ACTIONS = f"Expected a list of these permissions: {', '.join(FLOW_FILE_ACTIONS)}."
 
 
 @dataclass(frozen=True)

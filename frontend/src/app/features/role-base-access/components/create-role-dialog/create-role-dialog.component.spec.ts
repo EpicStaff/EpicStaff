@@ -938,8 +938,13 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         expect(flowsRowText()).not.toContain('Also needs');
 
         // Export on flows needs View on files: the first tick raises the warning, the rest keep it.
-        for (const label of ['Flows: Export', 'Flows Default Actions: Edit', 'Payroll: Export']) {
-            labelledBox(label).click();
+        const boxes: [string, () => HTMLInputElement][] = [
+            ['Flows: Export', () => labelledBox('Flows: Export')],
+            ['Edit for future flows', () => newItemsBox(1)],
+            ['Payroll: Export', () => labelledBox('Payroll: Export')],
+        ];
+        for (const [label, boxOf] of boxes) {
+            boxOf().click();
             settle();
 
             const after = rowLevel();

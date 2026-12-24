@@ -1,7 +1,8 @@
 """The kinds of items a role can hold its own actions on.
 
 Adding a kind is one entry here, its rule model in `rbac/models/entity_permission.py`
-and that model's migration.
+and that model's migration; a kind of a new resource type also needs that type's words in
+`_wording._FUTURE_ROW_WORDS`.
 """
 
 from collections.abc import Mapping

@@ -6,11 +6,12 @@
         [readonly]="readonly()"
         [resetDisabled]="!hasResettableRows()"
         [notes]="notes()"
+        [resetAllHelp]="resetAllHelp"
         [(searchTerm)]="searchTerm"
         (resetAll)="resetAll()"
     />
 }
-<!-- The Default Actions row: first under the toolbar, never filtered by the search. -->
+<!-- The row for future items: first under the toolbar, never filtered by the search. -->
 <ng-content />
 @if (!hasSource) {
     <p class="hint">Choose an organization to see its items.</p>
@@ -26,7 +27,7 @@
                     [cells]="view.cells"
                     [readonly]="readonly()"
                     [resettable]="view.resettable"
-                    [resetLabel]="'Reset ' + view.row.name + ' to default'"
+                    [resetLabel]="view.resetLabel"
                     [resetMenuOpen]="view.resetMenuOpen"
                     (cellToggle)="onCellToggle(view, $event.action, $event.on)"
                     (resetClick)="onReset(view, $event)"
@@ -60,13 +61,13 @@
                         />
                         <span class="name-text">{{ view.row.name }}</span>
                         @if (view.isOwn) {
-                            <span class="own-mark">Own</span>
-                        } @else {
-                            <span class="source-text">{{
-                                view.inheritedFrom === null
-                                    ? 'Default'
-                                    : 'Inherited from ' + folderLabel(view.inheritedFrom)
-                            }}</span>
+                            <span
+                                class="own-mark"
+                                [matTooltip]="view.itemSpecificHelp"
+                                >Item-specific</span
+                            >
+                        } @else if (view.inheritedFrom !== null) {
+                            <span class="source-text">Inherited from {{ folderLabel(view.inheritedFrom) }}</span>
                         }
                         @if (view.uploadOnly) {
                             <span class="tag">Upload only</span>

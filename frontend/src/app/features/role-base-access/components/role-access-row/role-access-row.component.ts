@@ -44,7 +44,7 @@ export class RoleAccessRowComponent {
     readonly readonly = input(false);
     /** Shows the reset icon in the last column; the column is always there, with or without the icon. */
     readonly resettable = input(false);
-    /** aria-label and hover of the reset icon, e.g. 'Reset Payroll to default'. */
+    /** aria-label and hover of the reset icon, e.g. 'Reset Payroll to the future flow permissions.'. */
     readonly resetLabel = input('Reset to default');
     /** Not null: the reset icon opens a menu (a folder with rules inside), open or not. */
     readonly resetMenuOpen = input<boolean | null>(null);

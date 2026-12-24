@@ -366,7 +366,7 @@ def _validated_actions(
 
 def _action_problems(actions: list[str], declared: list[str]) -> list[str]:
     problems = [
-        f"'{action}' is not an action this plugin declares"
+        f"'{action}' is not a permission this plugin declares"
         for action in dict.fromkeys(actions)
         if action not in declared
     ]
@@ -376,7 +376,7 @@ def _action_problems(actions: list[str], declared: list[str]) -> list[str]:
         if actions.count(action) > 1
     )
     if actions and READ_ACTION not in actions:
-        problems.append("must include read (View) to give any other action")
+        problems.append("must include read (View) to give any other permission")
     return problems
 
 

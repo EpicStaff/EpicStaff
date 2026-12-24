@@ -23,7 +23,7 @@ class RoleAccessCopyResult(NamedTuple):
 
 
 class _RoleAccessCopy:
-    """Writes a source role's Default Actions and own rules onto a new role.
+    """Writes a source role's permissions for new items and own rules onto a new role.
 
     Own rules name items of the source's organization, so they are copied only into
     that organization. Every one of them is: rules on items the copier cannot view and
@@ -42,12 +42,12 @@ class _RoleAccessCopy:
         return self._source.org_id in (None, self._target.org_id)
 
     def write(self) -> list[str]:
-        """Write the copy: the Default Actions and the own rules.
+        """Write the copy: the permissions for new items and the own rules.
 
-        Returns the audit lines, worded as a role's creation words them: each Default
-        Actions that differs from a new role's, then one counted line for all the own
-        rules: a number counts the rules on items the copier can view, the others are
-        told without one and never named.
+        Returns the audit lines, worded as a role's creation words them: the permissions
+        for new items of each resource type that differ from a new role's, then one
+        counted line for all the own rules: a number counts the rules on items the copier
+        can view, the others are told without one and never named.
 
         One query to read the source's rows and one to insert them; then, within one
         organization, one read and one insert per rule table, whatever the number of rules.

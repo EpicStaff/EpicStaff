@@ -226,7 +226,7 @@ class StoragePathAccess:
 
         A row in the recycle bin is judged as if nothing were in the bin: by its own
         rule, else the nearest folder rule above it (a binned folder's too), else the
-        Default Actions. A stored row is judged as everywhere else.
+        permissions for new items. A stored row is judged as everywhere else.
         """
         return self._resolver.accessible(self._kind, Permission.READ, rows, include_binned=True)
 

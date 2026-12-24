@@ -52,7 +52,7 @@ const changedRole: AuditUserAction = {
     target_id: '5',
     target_name: 'Support',
     previous_name: null,
-    details: ['Flows: View → Edit', 'Flow "Payroll" <b>: no actions'],
+    details: ['Flows: View → Edit', 'Flow "Payroll" <b>: no permissions'],
 };
 
 /** `lists`: the signed-in user's list preferences, loaded before the page opens; without it no one is signed in. */
@@ -334,7 +334,7 @@ describe('AuditUserActionsBrowserComponent', () => {
             const details = root.querySelector(`[id="${toggle.getAttribute('aria-controls')}"]`)!;
             expect(Array.from(details.querySelectorAll('li')).map((line) => line.textContent?.trim())).toEqual([
                 'Flows: View → Edit',
-                'Flow "Payroll" <b>: no actions',
+                'Flow "Payroll" <b>: no permissions',
             ]);
             expect(details.querySelector('b')).toBeNull();
 

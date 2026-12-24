@@ -9,6 +9,7 @@ from django.db.models import Model
 from rbac.access.bitmask import actions_to_bitmask
 from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions._editor_lines import _listed
+from rbac.access.entity_permissions._wording import _FUTURE_ROW_WORDS
 from rbac.access.entity_permissions.dependencies import ActionDependencies
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import kinds_of
@@ -36,10 +37,6 @@ _SHARED_ITEM = "A built-in item is shared by every organization and cannot have 
 _LISTED_TWICE = "Listed more than once; list each item at most once."
 _BUILT_IN_ROLE = "A built-in role cannot have this."
 _NOTHING_INSIDE = "Only a folder has rules inside it to reset."
-_EXISTING_ITEMS_UNDECIDED = (
-    "Removing a Default Action needs keep_existing_item_actions: true keeps the action on "
-    "existing items, false removes it from them too."
-)
 
 
 class _RuleTargets:
@@ -128,14 +125,15 @@ class _AccessChangeValidator(BaseRBACValidator):
         return errors
 
     def _existing_items_undecided_errors(self, changes: "RoleAccessChanges") -> list[FieldError]:
-        """Refuse removing a Default Action without saying what the existing items do with it.
+        """Refuse removing a permission for new items without saying what the existing items
+        do with it.
 
         A removal counts only for the actions an item of the type can hold: on a type
         without per-item rules, or of an action no item holds (Create on flows), no
         existing item is concerned. `keep_existing_item_actions` decides it, or the same
         save removing those actions everywhere from every kind of the type. A role being
-        created has no Default Actions to remove; a built-in role holds no rules, so its
-        items always follow its Default Actions.
+        created has no permissions for new items to remove; a built-in role holds no rules,
+        so its items always follow its permissions for new items.
         """
         if (
             changes.default_actions is None
@@ -158,7 +156,8 @@ class _AccessChangeValidator(BaseRBACValidator):
             ):
                 errors.append(
                     FieldError(
-                        f"{_DEFAULT_ACTIONS_FIELD}.{resource_type}", _EXISTING_ITEMS_UNDECIDED
+                        f"{_DEFAULT_ACTIONS_FIELD}.{resource_type}",
+                        _existing_items_undecided(resource_type),
                     )
                 )
         return errors
@@ -220,6 +219,14 @@ class _AccessChangeValidator(BaseRBACValidator):
             return f"{_listed(not_holdable)} cannot be held on this item."
         lacking = kind.dependencies.violations(rule.mask, is_folder_rule=kind._is_folder(item))
         return _requires(kind.dependencies, lacking) if lacking else None
+
+
+def _existing_items_undecided(resource_type: str) -> str:
+    noun = _FUTURE_ROW_WORDS[resource_type].noun
+    return (
+        f"Removing a future {noun} permission needs keep_existing_item_actions: true keeps "
+        "the permission on existing items, false removes it from them too."
+    )
 
 
 def _requires(dependencies: ActionDependencies, lacking_action_codes: Sequence[str]) -> str:

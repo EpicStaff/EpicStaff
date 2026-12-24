@@ -79,7 +79,7 @@ interface FlowFileChangeRow {
 const FLOW_FILE_CHANGE_STATUS_TEXT: Readonly<Record<FlowFileDiffEntry['status'], string>> = {
     added: 'Restore adds: ',
     deleted: 'Restore removes: ',
-    changed: 'Restore changes the actions of: ',
+    changed: 'Restore changes the permissions of: ',
 };
 
 /**

@@ -50,7 +50,7 @@ class EntityPermissionKind(ABC):
 
     Attributes:
         code: Name of the kind on the wire.
-        resource_type: Resource type whose default actions apply to items without an
+        resource_type: Resource type whose permissions for new items apply to items without an
             own rule. Several kinds may share one.
         model_label: `app_label.ModelName` of the item.
         rule_model_label: `app_label.ModelName` of the model storing own rules.
@@ -132,10 +132,10 @@ class EntityPermissionKind(ABC):
         return self.entity_actions
 
     def _default_actions_gain_at_rule(self, item: Model, gained_default_actions: int) -> int:
-        """Return the gained Default Actions the escalation ceiling also holds against an own
-        rule of the saver on `item`.
+        """Return the gained permissions for new items the escalation ceiling also holds
+        against an own rule of the saver on `item`.
 
-        None on a flat kind: an item stays where it is, so a gain of the Default Actions
+        None on a flat kind: an item stays where it is, so a gain of the permissions for new items
         that a save keeps away from it (a rule keeping the actions it had) never reaches it.
         """
         return 0
@@ -181,7 +181,7 @@ class EntityPermissionKind(ABC):
 
         Args:
             rules: The role's own rules, by the item each is on.
-            default_mask: The role's default actions for `resource_type`.
+            default_mask: The role's permissions for new items for `resource_type`.
         """
 
     @abstractmethod
@@ -193,7 +193,7 @@ class EntityPermissionKind(ABC):
         Args:
             queryset: Rows of `model`.
             role: The role whose own rules apply.
-            default_mask: The role's default actions for `resource_type`, used for a
+            default_mask: The role's permissions for new items for `resource_type`, used for a
                 row no rule decides.
             include_binned: Answer a row in the recycle bin as if nothing were in the
                 bin: the rules of binned items count for the binned rows they reach.
@@ -202,7 +202,7 @@ class EntityPermissionKind(ABC):
 
 
 class FlatEntityPermissionKind(EntityPermissionKind):
-    """A kind without a hierarchy: an item's own rule, else the role's default actions."""
+    """A kind without a hierarchy: an item's own rule, else the role's permissions for new items."""
 
     def _actions_by_rules(
         self, rules: Mapping[Model, int], *, default_mask: int
@@ -226,7 +226,8 @@ class FlatEntityPermissionKind(EntityPermissionKind):
         return queryset.annotate(**{_MASK_ANNOTATION: self._on_shared_items(mask)})
 
     def _holdable(self, default_mask: int) -> int:
-        """Return the bits an item's actions can hold for a role with these default actions."""
+        """Return the bits an item's actions can hold, given the role's permissions for new
+        items."""
         # Create is held for the whole resource type: a rule never adds it. Any other
         # bit outside `entity_actions` is no action of the kind and grants nothing.
         return int(self.entity_actions) | (default_mask & Permission.CREATE)
@@ -234,7 +235,7 @@ class FlatEntityPermissionKind(EntityPermissionKind):
 
 class StorageEntityPermissionKind(EntityPermissionKind):
     """Files and folders: an item's own rule, else the rule of the nearest ancestor folder
-    that has one, else the role's default actions."""
+    that has one, else the role's permissions for new items."""
 
     _rule_item_fields: ClassVar[tuple[str, ...]] = (
         "item_type",
@@ -266,7 +267,7 @@ class StorageEntityPermissionKind(EntityPermissionKind):
 
     def _default_actions_gain_at_rule(self, item: Model, gained_default_actions: int) -> int:
         # A file or folder moves, or comes back from the recycle bin, out from under the
-        # folder rule a save kept it with, and then follows the Default Actions: so every
+        # folder rule a save kept it with, and then follows the permissions for new items: so every
         # gained action it can hold is held against the saver's rule on it.
         return gained_default_actions & int(self._rule_actions_on(item))
 

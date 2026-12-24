@@ -100,10 +100,10 @@ class RoleManagementService(CrossOrgResourceService):
         {resource_type, bitmask}; `entity_permission_changes`, `give_actions_everywhere`,
         `remove_actions_everywhere` and `keep_existing_item_actions` are as
         `RoleValidationService` cleans them; the last changes nothing on a new
-        role, which has no Default Actions to remove. Enforces per-org CREATE; the escalation ceiling is held by the
-        editor, after its validation. Atomic.
+        role, which has no permissions for new items to remove. Enforces per-org CREATE;
+        the escalation ceiling is held by the editor, after its validation. Atomic.
 
-        `permissions` are the new role's Default Actions: what it gets on new
+        `permissions` are the new role's permissions for new items: what it gets on new
         items. Like any save, they change no existing item, on which the new
         role held nothing, so it gets nothing there unless
         `give_actions_everywhere` gives it.
@@ -135,7 +135,7 @@ class RoleManagementService(CrossOrgResourceService):
     def duplicate_role(self, actor, role_id, org_id, name, description) -> Role:
         """Create a custom role holding the access of another role.
 
-        The copy gets the source's Default Actions and, in the source's organization,
+        The copy gets the source's permissions for new items and, in the source's organization,
         every own rule (see `RolePermissionEditor.copy_access`).
         Needs ROLES READ on the source and ROLES CREATE in the target organization; the
         escalation ceiling holds the copy as a whole. Atomic: a refused copy leaves no
@@ -213,7 +213,7 @@ class RoleManagementService(CrossOrgResourceService):
         """Apply a partial update (subset of name / description / permissions /
         entity_permission_changes, as
         `RoleValidationService` cleans them). `permissions`, if present, is the
-        whole of the Default Actions: a resource type it leaves out keeps its row
+        whole of the permissions for new items: a resource type it leaves out keeps its row
         with no actions. What it removes from a type with per-item rules is kept
         on, or removed from, the existing items as `keep_existing_item_actions`
         says (see `RoleAccessChanges`). Atomic + row-locked: a refused access change
@@ -805,8 +805,8 @@ class RoleManagementService(CrossOrgResourceService):
     ) -> RoleAccessChanges:
         """Adapt the validator's cleaned shapes onto the editor's input. Collapsing
         `permissions` into a mapping cannot lose an entry -- RoleValidationService
-        rejects a duplicate resource_type. `permissions=None` leaves the Default
-        Actions untouched."""
+        rejects a duplicate resource_type. `permissions=None` leaves the permissions for new
+        items untouched."""
         return RoleAccessChanges(
             default_actions=(
                 None

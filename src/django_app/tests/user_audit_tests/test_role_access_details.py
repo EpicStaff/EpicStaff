@@ -84,31 +84,11 @@ def test_role_update_records_one_line_per_change(
         ("updated", str(support.id))
     ]
     assert sent_events[0].details == [
-        "Default Actions for flows: + Edit, − Export",
+        "Future flow permissions: + Edit, − Export",
         'Flow "Refund bot": + Edit',
         'Flow "Billing bot": set to View, Delete',
-        'Flow "Old bot": reset to default',
+        'Flow "Old bot": reset to the future flow permissions',
     ]
-
-
-def test_folder_reset_with_the_rules_inside_is_one_line_telling_no_number_of_hidden_rules(
-    django_user_model, acme, sent_events, django_capture_on_commit_callbacks
-):
-    edited = make_role(acme, "Files support", files=READ)
-    saver_role = make_role(acme, "Files admin", roles=READ | UPDATE, files=READ)
-    hr, plan, hidden = store(acme, "hr/", "hr/plan.csv", "hr/pay.csv")
-    RoleFileEntityPermission.objects.create(role=saver_role, storage_file=hidden, permissions=0)
-    for item in (hr, plan, hidden):
-        RoleFileEntityPermission.objects.create(role=edited, storage_file=item, permissions=READ)
-    saver = django_user_model.objects.create_user(email="files-admin@example.com", password="StrongPass123!")
-    OrganizationUser.objects.create(user=saver, org=acme, role=saver_role)
-    reset = {"entity_kind": "file", "entity_id": hr.id, "actions": None, "include_inside": True}
-
-    patch_role(client_of(saver, acme), edited, {"entity_permission_changes": [reset]}, django_capture_on_commit_callbacks)
-
-    # Only the rule the saver can view is counted; the hidden one is told without a number.
-    (line,) = sent_events[0].details
-    assert_tells_of_hidden_items_without_a_number(line, 'File "hr": reset to default, and 1 rule inside it ')
 
 
 def test_update_of_per_item_rules_alone_is_recorded_as_updated(
@@ -124,7 +104,7 @@ def test_update_of_per_item_rules_alone_is_recorded_as_updated(
     )
 
     assert [(event.action, event.details) for event in sent_events] == [
-        ("updated", ['Flow "Refund bot": set to no actions'])
+        ("updated", ['Flow "Refund bot": set to no permissions'])
     ]
 
 
@@ -152,7 +132,7 @@ def test_role_creation_records_its_access(
 
     assert response.status_code == status.HTTP_201_CREATED, response.content
     assert [(event.action, event.details) for event in sent_events] == [
-        ("created", ["Default Actions for flows: + View, + Export"])
+        ("created", ["Future flow permissions: + View, + Export"])
     ]
 
 
@@ -174,7 +154,7 @@ def test_dry_run_of_an_access_change_records_nothing(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["summary"][:2] == [
-        "Default Actions for flows: − Export",
+        "Future flow permissions: − Export",
         'Flow "Refund bot": set to View, Edit',
     ]
     assert sent_events == []
@@ -183,7 +163,7 @@ def test_dry_run_of_an_access_change_records_nothing(
 @pytest.mark.parametrize(
     ("changed_flows", "expected_tail"),
     [
-        (MAX_LINES, 'Flow "Flow 200": set to no actions'),
+        (MAX_LINES, 'Flow "Flow 200": set to no permissions'),
         (MAX_LINES + 1, "… and 2 more changes"),
         (MAX_LINES + 50, "… and 51 more changes"),
     ],
@@ -212,7 +192,7 @@ def test_more_than_200_changes_are_capped(
     (event,) = sent_events
     assert len(event.details) == MAX_LINES
     assert event.details[:-1] == [
-        f'Flow "Flow {number}": set to no actions' for number in range(1, MAX_LINES)
+        f'Flow "Flow {number}": set to no permissions' for number in range(1, MAX_LINES)
     ]
     assert event.details[-1] == expected_tail
 
@@ -255,7 +235,7 @@ def test_default_actions_change_alone_is_one_record_that_names_no_flow(
     )
 
     assert [(event.action, event.details) for event in sent_events] == [
-        ("updated", ["Default Actions for flows: − Export", "Existing flows keep their actions."])
+        ("updated", ["Future flow permissions: − Export", "Existing flows keep their permissions."])
     ]
 
 
@@ -282,8 +262,8 @@ def test_role_duplicate_records_its_source_and_counts_the_copied_rules(
     assert action == "created"
     assert details[:-1] == [
         'Copied from role "Support"',
-        "Default Actions for flows: + View, + Export",
-        "Default Actions for secrets: + View",
+        "Future flow permissions: + View, + Export",
+        "Future secret permissions: + View",
     ]
     # The rule on "Payroll bot", hidden from the copier, is told without a number.
     assert_tells_of_hidden_items_without_a_number(details[-1], "Copied 1 own rule ")

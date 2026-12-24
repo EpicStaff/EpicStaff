@@ -836,6 +836,7 @@ def test_creating_items_writes_no_rule(acme):
         created = Graph.objects.bulk_create(
             [Graph(name=f"Bot {number}", org=acme) for number in range(3)]
         )
+        created.append(Graph.objects.create(name="Single bot", org=acme))
 
     assert not RoleFlowEntityPermission.objects.filter(graph__in=created).exists()
     assert [query["sql"] for query in captured if '"rbac_' in query["sql"]] == []
@@ -1017,10 +1018,10 @@ def test_summary_says_what_changed(editor, support, acme, any_actor):
 
     assert summary.changed is True
     assert summary.lines == [
-        "Default Actions for flows: + Edit, − Export",
-        'Flow "Refund bot": set to no actions',
+        "Future flow permissions: + Edit, − Export",
+        'Flow "Refund bot": set to no permissions',
         'Flow "Billing bot": + Delete, − Edit',
-        'Flow "Old bot": reset to default',
+        'Flow "Old bot": reset to the future flow permissions',
     ]
 
 
@@ -1060,7 +1061,7 @@ def test_dry_run_changes_nothing_and_returns_lines(editor, acme, any_actor):
 
     assert summary.changed is True
     assert summary.lines[:2] == [
-        "Default Actions for flows: − Export",
+        "Future flow permissions: − Export",
         'Flow "Billing bot": + Delete, − Edit, − Export',
     ]
     # Only the flow the save names changes: the other two keep Export.
@@ -1105,8 +1106,8 @@ def test_default_only_change_keeps_the_actions_of_flows_the_saver_cannot_see_and
     # One line for every kept flow, naming none of them.
     for summary in (dry_run, saved):
         assert summary.lines == [
-            "Default Actions for flows: − Export",
-            "Existing flows keep their actions.",
+            "Future flow permissions: − Export",
+            "Existing flows keep their permissions.",
         ]
     assert actions_on_flows(night_shift, hidden_bot, billing_bot) == [READ | EXPORT, READ | EXPORT]
 
@@ -1143,11 +1144,11 @@ def test_giving_an_action_everywhere_counts_every_flow_that_gains_it_in_one_line
     saved = editor.apply(role=night_shift, changes=top_row_tick, actor=any_actor)
 
     assert dry_run.lines == [
-        "Default Actions for flows: + Edit",
+        "Future flow permissions: + Edit",
         "Added Edit to 7 flows.",
         "Edit will be added to 7 flows.",
     ]
-    assert saved.lines == ["Default Actions for flows: + Edit", "Added Edit to 7 flows."]
+    assert saved.lines == ["Future flow permissions: + Edit", "Added Edit to 7 flows."]
 
 
 @pytest.mark.django_db
@@ -1165,7 +1166,7 @@ def test_removing_an_action_everywhere_counts_only_the_flows_the_saver_can_view(
     saved = editor.apply(role=night_shift, changes=top_row_untick, actor=saver)
 
     default_line, removed_line, impact_line = dry_run.lines
-    assert default_line == "Default Actions for flows: − Edit"
+    assert default_line == "Future flow permissions: − Edit"
     assert_tells_of_hidden_items_without_a_number(removed_line, "Removed Edit from 5 flows ")
     assert_tells_of_hidden_items_without_a_number(impact_line, "Edit will be removed from 5 flows ")
     # The audit record, which other admins read, carries the same texts.

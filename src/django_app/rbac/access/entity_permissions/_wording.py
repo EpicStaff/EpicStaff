@@ -1,16 +1,48 @@
-"""The words people read for a kind of item and for an action.
+"""The words people read for a kind of item, for a permission and for the role's permissions
+for new items.
 
-One owner for both, so the refusal of an action and the lines of a role's change never
-name the same item or the same action differently.
+One owner for all of them, so the refusal of a permission and the lines of a role's change
+never name the same item or the same permission differently.
 """
 
+from collections.abc import Mapping
 from functools import reduce
 from operator import or_
+from typing import NamedTuple
 
 from rbac.access.catalog import ACTION_METADATA
-from rbac.models.enums import Permission
+from rbac.models.enums import Permission, ResourceType
 
-# Each action the catalog draws, as its bit and the name people see, in catalog order.
+
+class _FutureRowWords(NamedTuple):
+    """How people read the role's permissions for new items of one resource type.
+
+    Attributes:
+        noun: The item, as in "Future flow permissions".
+        reset_to: What an item reset to no rule of its own follows, as in "reset to ...".
+    """
+
+    noun: str
+    reset_to: str
+
+
+def _flat_row_words(noun: str) -> _FutureRowWords:
+    return _FutureRowWords(noun, f"the future {noun} permissions")
+
+
+# Per resource type with items. A resource type without items has no such row: it is
+# read under its own name.
+_FUTURE_ROW_WORDS: Mapping[str, _FutureRowWords] = {
+    ResourceType.FLOWS: _flat_row_words("flow"),
+    ResourceType.AGENTS: _flat_row_words("agent"),
+    ResourceType.TOOLS: _flat_row_words("tool"),
+    ResourceType.KNOWLEDGE_SOURCES: _flat_row_words("knowledge source"),
+    ResourceType.SECRETS: _flat_row_words("secret"),
+    # A file or folder inside a folder inherits from that folder first.
+    ResourceType.FILES: _FutureRowWords("file and folder", "what it inherits"),
+}
+
+# Each permission the catalog draws, as its bit and the name people see, in catalog order.
 _ACTIONS: tuple[tuple[int, str], ...] = tuple(
     (entry["bit"], entry["label"]) for entry in ACTION_METADATA
 )

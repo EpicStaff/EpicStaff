@@ -3,11 +3,12 @@
     <app-role-items-toolbar
         [readonly]="readonly()"
         [resetDisabled]="!hasOwnRules() || resettingAll()"
+        [resetAllHelp]="texts().resetAllHelp"
         [(searchTerm)]="searchTerm"
         (resetAll)="resetAll()"
     />
 }
-<!-- The Default Actions row: first under the toolbar, never filtered by the search. -->
+<!-- The row for future items: first under the toolbar, never filtered by the search. -->
 <ng-content />
 @if (!hasSource) {
     <p class="hint">Choose an organization to see its items.</p>
@@ -25,13 +26,17 @@
                     [cells]="view.cells"
                     [readonly]="readonly()"
                     [resettable]="view.resettable"
-                    [resetLabel]="'Reset ' + view.row.name + ' to default'"
+                    [resetLabel]="view.resetLabel"
                     (cellToggle)="onCellToggle(group.kind, view.row, $event.action, $event.on)"
                     (resetClick)="resetRow(group.kind, view.row)"
                 >
                     <span class="name-text">{{ view.row.name }}</span>
                     @if (view.isOwn) {
-                        <span class="own-mark">Own</span>
+                        <span
+                            class="own-mark"
+                            [matTooltip]="texts().itemSpecificHelp"
+                            >Item-specific</span
+                        >
                     }
                     @if (view.noAccess) {
                         <span class="tag">No access</span>

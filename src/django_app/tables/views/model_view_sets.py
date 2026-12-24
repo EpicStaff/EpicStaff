@@ -1075,7 +1075,7 @@ class GraphVersionViewSet(
     def create_graph(self, request, *args, **kwargs):
         # A flow made from a version is a copy of its flow: like copying the flow, it needs
         # View on that flow (the lookup) and Create on the type (the action map). The new
-        # flow has no actions of its own yet: the Default Actions decide.
+        # flow has no actions of its own yet: the permissions for new items decide.
         version = self.get_object()
         if self._snapshot_holds_trigger_nodes(version):
             trigger_node_access.assert_user_may_recreate(request.user, version.graph.org_id)

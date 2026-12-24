@@ -9,7 +9,12 @@ from typing import TYPE_CHECKING
 
 from rbac.access.catalog import RESOURCE_TYPE_METADATA
 from rbac.access.effective import EffectivePermissions
-from rbac.access.entity_permissions._wording import _ACTIONS, _action_labels, _item_noun
+from rbac.access.entity_permissions._wording import (
+    _ACTIONS,
+    _FUTURE_ROW_WORDS,
+    _action_labels,
+    _item_noun,
+)
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, EntityPermissionKind
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Role, RolePermission
@@ -29,7 +34,7 @@ def _listed(mask: int) -> str:
 
 
 def _added_and_removed(before: int, after: int) -> str:
-    """Return the actions added, each after "+ ", then those removed, after a minus sign.
+    """Return the permissions added, each after "+ ", then those removed, after a minus sign.
 
     The minus is U+2212, not a hyphen: "+ Edit, \N{MINUS SIGN} Export".
     """
@@ -46,11 +51,12 @@ def _resource_type_noun(resource_type: str) -> str:
 
 
 class _ChangeLines:
-    """Says what one save changed in a role, told by what happens to the items' actions.
+    """Says what one save changed in a role, told by what happens to the items' permissions.
 
-    One line per changed Default Actions, one per item the save names, one counted
-    line per kind for what is given or removed everywhere, and one line per kind whose
-    existing items keep their actions while the Default Actions change. Items the save does not name are only counted, never listed.
+    One line per resource type whose permissions for new items change, one per item the
+    save names, one counted line per kind for what is given or removed everywhere, and one
+    line per kind whose existing items keep their permissions while the permissions for new
+    items change. Items the save does not name are only counted, never listed.
 
     The one wording of these lines, for the role's audit record and for the save
     dialog alike, so every line names the resource type or the item it is about. A
@@ -87,13 +93,13 @@ class _ChangeLines:
             lines.append(line)
         for changes in inside.values():
             folder = _item_line_start(changes[0].kind, changes[0].inside_folder.name)
-            lines.append(f"{folder}: {self._counted_rules(changes)} reset to default")
+            lines.append(f"{folder}: {self._counted_rules(changes)} removed")
         return lines
 
     def _removed_everywhere_lines(self) -> list[str]:
-        """One line per kind whose items lose actions by being removed everywhere: "Removed
-        Edit from 7 flows and from some you don't have access to." It names the actions
-        that really went, View taking the others along, not those asked for."""
+        """One line per kind whose items lose permissions by being removed everywhere:
+        "Removed Edit from 7 flows and from some you don't have access to." It names the
+        permissions that really went, View taking the others along, not those asked for."""
         lines = []
         for kind, changes in self._changes_by_kind(lambda change: change.lost_by_removing).items():
             removed = reduce(or_, (change.lost_by_removing for change in changes))
@@ -102,8 +108,9 @@ class _ChangeLines:
         return lines
 
     def _given_everywhere_lines(self) -> list[str]:
-        """One line per kind whose items gain actions by being given them everywhere: "Added
-        Edit to 7 flows." It names the actions that really came, not those asked for."""
+        """One line per kind whose items gain permissions by being given them everywhere:
+        "Added Edit to 7 flows." It names the permissions that really came, not those asked
+        for."""
         lines = []
         for kind, changes in self._changes_by_kind(lambda change: change.gained_by_giving).items():
             given = reduce(or_, (change.gained_by_giving for change in changes))
@@ -112,10 +119,11 @@ class _ChangeLines:
         return lines
 
     def _kept_lines(self) -> list[str]:
-        """One line per kind whose items keep their actions while the Default Actions they
-        inherit change: "Existing flows keep their actions."; the items are never listed."""
+        """One line per kind whose items keep their permissions while the permissions for new
+        items they inherit change: "Existing flows keep their permissions."; the items are
+        never listed."""
         return [
-            f"Existing {_plural(_item_noun(kind.code), 2)} keep their actions."
+            f"Existing {_plural(_item_noun(kind.code), 2)} keep their permissions."
             for kind in self._changes_by_kind(lambda change: change.kept_from_default)
         ]
 
@@ -131,47 +139,50 @@ class _ChangeLines:
 
     @staticmethod
     def _counted_rules(changes: Sequence["_ItemChange"]) -> str:
-        """Return "3 rules inside it and some you don't have access to": the rules removed
-        with a folder."""
-        viewable_count = sum(not change.hidden for change in changes)
-        return _told_without_hidden_number(
-            viewable_count,
-            any_hidden=viewable_count < len(changes),
-            counted=lambda count: f"{count} {_plural('rule', count)} inside it",
-            hidden_too="some you don't have access to",
-            hidden_only="some rules inside it you don't have access to",
-        )
+        """Return "3 rules inside it": the rules removed with a folder.
+
+        A folder reset removes only rules on items the saver can view (an item in the
+        recycle bin as if restored), so each is counted.
+        """
+        return f"{len(changes)} {_plural('rule', len(changes))} inside it"
 
     @staticmethod
     def _default_actions_line(change: "_DefaultActionsChange") -> str:
-        resource_type = _resource_type_noun(change.resource_type)
-        actions = _added_and_removed(change.before, change.after)
-        return f"Default Actions for {resource_type}: {actions}"
+        """Return "Future flow permissions: + Edit", or "LLM configs: + Edit" for a resource
+        type without items, named as the role editor draws its row."""
+        words = _FUTURE_ROW_WORDS.get(change.resource_type)
+        if words is None:
+            row = _resource_type_noun(change.resource_type)
+            row = row[0].upper() + row[1:]
+        else:
+            row = f"Future {words.noun} permissions"
+        return f"{row}: {_added_and_removed(change.before, change.after)}"
 
     @staticmethod
     def _named_item_line(change: "_ItemChange") -> str | None:
-        """Say what the save did to an item it names; None when its actions stay as they were.
+        """Say what the save did to an item it names; None when its permissions stay as they
+        were.
 
-        Told by the item's actions, never by its rule: a rule deleted because the named
-        actions equal what the item inherits is no reset. Only a named reset says so.
-        An item that had no rule is "set to" its new actions.
+        Told by the item's permissions, never by its rule: a rule deleted because the named
+        permissions equal what the item inherits is no reset. Only a named reset says so.
+        An item that had no rule is "set to" its new permissions.
         """
         item = _item_line_start(change.kind, change.name)
         if change.named.mask is None:
-            return f"{item}: reset to default"
+            return f"{item}: reset to {_FUTURE_ROW_WORDS[change.kind.resource_type].reset_to}"
         if change.actions_after == change.actions_before:
             return None
         if change.rule_before is None:
-            return f"{item}: set to {_listed(change.actions_after) or 'no actions'}"
+            return f"{item}: set to {_listed(change.actions_after) or 'no permissions'}"
         return f"{item}: {_added_and_removed(change.actions_before, change.actions_after)}"
 
 
 class _ImpactOnItems:
-    """Counts the items one save gives an action on and the items it takes one from.
+    """Counts the items one save gives a permission on and the items it takes one from.
 
-    Compares the role's actions on every item of the given kinds before and after the
-    write, as the resolver answers them. So the counts follow whatever decides an
-    item's actions: the Default Actions, its own rule, a folder rule above it.
+    Compares the role's permissions on every item of the given kinds before and after the
+    write, as the resolver answers them. So the counts follow whatever decides an item's
+    permissions: the role's permissions for new items, its own rule, a folder rule above it.
 
     A number counts only the items the saver can view; the others are never named nor
     counted: "Export will be removed from 12 flows and from some items you don't have access
@@ -217,7 +228,7 @@ class _ImpactOnItems:
         if not self._kinds:
             return {}
         # Read from the table, not from `role.permissions_set`: a prefetched role would
-        # answer with the Default Actions it had before the write.
+        # answer with the permissions for new items it had before the write.
         default_actions = dict(
             RolePermission.objects.filter(role=self._role).values_list(
                 "resource_type", "permissions"

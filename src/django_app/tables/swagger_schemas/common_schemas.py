@@ -103,7 +103,7 @@ FLOW_WITH_TRIGGER_NODES_403_RESPONSE = OpenApiResponse(
     description=(
         "The flow, file or snapshot holds a trigger node (webhook, Telegram, schedule) and "
         "the caller lacks Run (USE) on the existing flow it lands in, or, for a new flow, "
-        "in the Default Actions for flows; nothing was written. "
+        "in the future flow permissions; nothing was written. "
         "Also returned as the standard `permission_denied` 403 when the caller lacks the "
         "endpoint's own permission."
     ),

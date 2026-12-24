@@ -81,8 +81,9 @@ class _RoleFileRow(_RoleItemRow):
             is "inherited".
         items_inside_differ: A folder holds something the role has other actions on.
         own_rules_inside: How many own rules the role has on the stored items inside a
-            folder that the caller can view, whether or not they differ: of what a reset
-            with `include_inside` removes, the part the caller may know of. 0 for a file.
+            folder that the caller can view, whether or not they differ: what a reset with
+            `include_inside` removes there, besides rules on items in the recycle bin that
+            the caller could view once restored. 0 for a file.
     """
 
     path: str
@@ -171,14 +172,14 @@ class _RoleAccessRows:
     What is listed is the caller's: the items the caller can view, outside the recycle
     bin and owned by the organization. A shared built-in item belongs to none, and no
     role can hold a rule on it. What each row says is the role's: its own rule, a folder
-    rule above a file or folder, else its Default Actions. A rule is "own" only where it
+    rule above a file or folder, else its permissions for new items. A rule is "own" only where it
     differs from what the item inherits (`_differs_from_inherited`), as a save stores it.
 
     `editable_actions` is what the escalation ceiling lets the caller give on the item:
     the caller's own actions there, within what a rule on that item may hold. A role
     that cannot have own rules, a built-in one, has none.
 
-    A role being created holds nothing yet: no rules and no Default Actions, so every row
+    A role being created holds nothing yet: no rules and no permissions for new items, so every row
     lists no permissions, and the caller may give what they hold.
 
     Args:
@@ -231,7 +232,7 @@ class _RoleAccessRows:
 
     def own_rule_summary(self, kind: EntityPermissionKind) -> _OwnRuleSummary:
         """Return how the role's rules on the kind's items the caller can view differ from its
-        Default Actions, whatever page or search is listed.
+        permissions for new items, whatever page or search is listed.
 
         One query: those items counted per rule mask of the role. A mask is a handful of
         bits, so the groups are few however many items there are.
@@ -314,7 +315,7 @@ class _RoleAccessRows:
         from what each inherits, over the whole tree.
 
         `has_items_without_rule` speaks of top-level items: those alone inherit the
-        Default Actions. Counted from the role's rules and `_files_in_view`.
+        permissions for new items. Counted from the role's rules and `_files_in_view`.
         """
         kind = self._file_kind
         role_rules = self._role_file_rules

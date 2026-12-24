@@ -19,7 +19,7 @@ class _RoleItemsQuerySerializer(serializers.Serializer):
 
 
 class RoleEntityPermissionsQuerySerializer(_RoleItemsQuerySerializer):
-    """Query of the items of one kind with a role's actions."""
+    """Query of the items of one kind with a role's permissions."""
 
     entity_kind = serializers.CharField(
         allow_blank=True,
@@ -78,7 +78,7 @@ class RoleFileEntityPermissionsQuerySerializer(_RoleItemsQuerySerializer):
 
 
 class RoleEntityPermissionRowSerializer(serializers.Serializer):
-    """One item with the actions of the role being edited."""
+    """One item with the permissions of the role being edited."""
 
     entity_id = serializers.IntegerField()
     name = serializers.CharField()
@@ -90,20 +90,20 @@ class RoleEntityPermissionRowSerializer(serializers.Serializer):
         help_text=(
             "Where `actions` come from: own when they differ from what the item inherits "
             "(by value), else the rule of a folder above it (files only) or the role's "
-            "Default Actions."
+            "permissions for new items."
         ),
     )
     editable_actions = serializers.ListField(
         child=serializers.CharField(),
         help_text=(
-            "The actions the caller may turn on in an own rule of this item: their own "
-            "actions on it. Empty for a built-in role."
+            "The permissions the caller may turn on in an own rule of this item: their own "
+            "permissions on it. Empty for a built-in role."
         ),
     )
 
 
 class RoleFileEntityPermissionRowSerializer(RoleEntityPermissionRowSerializer):
-    """One file or folder with the actions of the role being edited."""
+    """One file or folder with the permissions of the role being edited."""
 
     path = serializers.CharField()
     item_type = serializers.ChoiceField(choices=("file", "folder"))
@@ -113,7 +113,7 @@ class RoleFileEntityPermissionRowSerializer(RoleEntityPermissionRowSerializer):
     )
     items_inside_differ = serializers.BooleanField(
         help_text=(
-            "A folder holds an item the caller can view whose own rule gives other actions "
+            "A folder holds an item the caller can view whose own rule gives other permissions "
             "than the folder has."
         )
     )
@@ -122,8 +122,10 @@ class RoleFileEntityPermissionRowSerializer(RoleEntityPermissionRowSerializer):
             "How many own rules the role has on the stored items inside a folder that the "
             "caller can view, whether or not they differ from what the item inherits: what "
             "a reset with `include_inside` removes there besides the folder's own rule, as "
-            "far as the caller may know. Rules on items the caller cannot view and in the "
-            "recycle bin are not counted, though the reset removes them too. 0 for a file."
+            "far as the caller may know. Rules on items the caller cannot view are not "
+            "counted, and the reset keeps them. Rules on items in the recycle bin are not "
+            "counted either, though the reset removes those the caller could view once "
+            "restored. 0 for a file."
         )
     )
 
@@ -133,17 +135,19 @@ class RoleOwnRuleSummarySerializer(serializers.Serializer):
 
     rules = serializers.IntegerField(
         help_text=(
-            "How many items the caller can view differ from the Default Actions (a file or "
-            "folder: from what it inherits), whatever search is listed."
+            "How many items the caller can view differ from the role's permissions for new "
+            "items (a file or folder: from what it inherits), whatever search is listed."
         )
     )
     rules_with_action = serializers.DictField(
         child=serializers.IntegerField(),
-        help_text="Per action code, how many of those items hold it; 0 is left out.",
+        help_text="Per permission code, how many of those items hold it; 0 is left out.",
     )
     rules_without_action = serializers.DictField(
         child=serializers.IntegerField(),
-        help_text="Per action code, how many of those items can hold it and do not; 0 is left out.",
+        help_text=(
+            "Per permission code, how many of those items can hold it and do not; 0 is left out."
+        ),
     )
     has_items_without_rule = serializers.BooleanField(
         help_text=(
@@ -154,7 +158,7 @@ class RoleOwnRuleSummarySerializer(serializers.Serializer):
 
 
 class RoleEntityPermissionListSerializer(serializers.Serializer):
-    """A page of the items of one kind with a role's actions."""
+    """A page of the items of one kind with a role's permissions."""
 
     count = serializers.IntegerField()
     next = serializers.CharField(allow_null=True)
@@ -170,7 +174,7 @@ class RoleEntityPermissionListSerializer(serializers.Serializer):
 
 
 class RoleFileEntityPermissionListSerializer(serializers.Serializer):
-    """The files and folders of one folder, or found by a search, with a role's actions."""
+    """The files and folders of one folder, or found by a search, with a role's permissions."""
 
     results = RoleFileEntityPermissionRowSerializer(many=True)
     own_rule_summary = RoleOwnRuleSummarySerializer()
@@ -190,7 +194,7 @@ class RoleAccessChangeSummarySerializer(serializers.Serializer):
         child=serializers.CharField(),
         source="lines",
         help_text=(
-            "One line per change, then how many items gain or lose each action. A number "
+            "One line per change, then how many items gain or lose each permission. A number "
             "counts only the items the caller can view; the others are told as "
             '"some you don\'t have access to".'
         ),

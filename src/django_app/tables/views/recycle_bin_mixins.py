@@ -131,7 +131,7 @@ class RecycleBinActionsMixin(RecycleBinDestroyMixin):
         """The org's bin entries of this resource the caller may see and act on.
 
         An item that takes per-item rules is one only if the caller could View it were
-        it restored (its own rule, else the Default Actions); every other action of the
+        it restored (its own rule, else the permissions for new items); every other action of the
         bin starts here, so a hidden entry answers like a missing one.
         """
         binned = RecycleBinService.binned(self._bin_resource(), self.get_active_org_id())

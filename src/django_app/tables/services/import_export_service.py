@@ -285,7 +285,7 @@ def check_job_archive(
     Args:
         replace_existing: Whether the import replaces existing flows. The Run check
             for trigger nodes is then left to the job, which decides it flow by flow
-            (`GraphStrategy`): Run on a replaced flow, the Default Actions for a new one.
+            (`GraphStrategy`): Run on a replaced flow, the permissions for new flows on a new one.
 
     Raises:
         InvalidArchiveError: The archive is unsafe or unreadable.
@@ -293,7 +293,7 @@ def check_job_archive(
             whole number, it is older than archives (`use_sync_import`), it holds a
             node list outside a flow, or it holds a flow crew would refuse to run.
         FlowWithTriggerNodesRequiresUsePermissionError: It holds a trigger node, it
-            replaces nothing and Run is not in `user`'s Default Actions for flows in
+            replaces nothing and Run is not in `user`'s permissions for new flows in
             `org_id`.
     """
     with ImportArchive.open(path) as archive:

@@ -1,4 +1,4 @@
-"""Checks added to assigning a role, run after the escalation ceiling on Default Actions.
+"""Checks added to assigning a role, run after the escalation ceiling on permissions for new items.
 
 That ceiling covers the permission catalog only. rbac registers its ceiling on single items
 here at app load. So does an app that gives roles authority rbac does not store: assigning a

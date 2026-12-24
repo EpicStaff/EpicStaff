@@ -50,11 +50,11 @@ def test_event_serializes_details():
         actor_email="user@example.com",
         action=UserAction.UPDATED,
         target_type="role",
-        details=["Default Actions for flows: + Edit, − Export", 'Flow "Refund bot": + Edit'],
+        details=["Future flow permissions: + Edit, − Export", 'Flow "Refund bot": + Edit'],
     )
 
     assert event.model_dump(mode="json")["details"] == [
-        "Default Actions for flows: + Edit, − Export",
+        "Future flow permissions: + Edit, − Export",
         'Flow "Refund bot": + Edit',
     ]
     assert "details" in UserActionEvent.public_field_names()

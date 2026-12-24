@@ -37,12 +37,12 @@ class _AccessDiff:
     Holds only what really differs: saving what is already stored gives an empty diff.
 
     Attributes:
-        stored_default_actions: The Default Actions before the save, by resource type;
+        stored_default_actions: The permissions for new items before the save, by resource type;
             the changes are read against them.
         items: Every item whose rule or actions the save changes (`_ItemChange`), the
             items it names first, in the order listed.
         items_follow_default_actions: The role holds no rules (a built-in role): its
-            Default Actions reach every item, and no item is read to keep its actions.
+            permissions for new items reach every item, and no item is read to keep its actions.
     """
 
     default_actions: tuple[_DefaultActionsChange, ...]
@@ -54,7 +54,7 @@ class _AccessDiff:
     def rules(self) -> tuple[_ItemChange, ...]:
         """The item changes that add, change or remove an own rule: what is written and
         held to the ceiling. An item whose actions change while no rule of its own does
-        follows what it inherits (the Default Actions, or a folder rule above it), which
+        follows what it inherits (the permissions for new items, or a folder rule above it), which
         the ceiling already judges."""
         return tuple(change for change in self.items if change.changes_rule)
 
@@ -67,7 +67,7 @@ class _AccessDiff:
         """The kinds where some item gets other actions.
 
         A kind whose changes only keep the actions its items had (rules written or
-        deleted on a Default Actions change) is left out.
+        deleted on a change of the permissions for new items) is left out.
         """
         by_default = (
             (kind for change in self.default_actions for kind in kinds_of(change.resource_type))
@@ -137,7 +137,7 @@ class _StoredAccess:
         )
 
     def _rows(self) -> dict[str, int]:
-        """Default Actions of each resource type the role has a row for."""
+        """Permissions for new items of each resource type the role has a row for."""
         rows = RolePermission.objects.filter(role=self._role).order_by("resource_type")
         return dict(rows.values_list("resource_type", "permissions"))
 
@@ -147,7 +147,7 @@ class _StoredAccess:
     ) -> Iterable[_DefaultActionsChange]:
         if default_actions is None:
             return
-        # The map is the whole of the Default Actions: a type it leaves out has none.
+        # The map is the whole of the permissions for new items: a type it leaves out has none.
         left_out = dict.fromkeys(rows, _NO_ACTIONS)
         for resource_type, after in {**left_out, **default_actions}.items():
             before = rows.get(resource_type, _NO_ACTIONS)
@@ -166,8 +166,8 @@ class _StoredAccess:
 
         One read per kind (`_KindRuleChanges`).
         """
-        # A built-in role holds no rules (its validation refuses them): its Default
-        # Actions reach every item, existing ones included.
+        # A built-in role holds no rules (its validation refuses them): its permissions for new
+        # items reach every item, existing ones included.
         if self._role.is_built_in:
             return ()
         default_actions_after = {
@@ -196,7 +196,7 @@ class _StoredAccess:
             after = default_actions_after.get(resource_type, _NO_ACTIONS)
             removed = changes.remove_actions_everywhere.get(kind, _NO_ACTIONS)
             if changes.keep_existing_item_actions is False:
-                # The actions the Default Actions lose leave every existing item too.
+                # The actions the permissions for new items lose leave every existing item too.
                 removed |= before & ~after
             save = _KindSave(
                 kind=kind,
@@ -220,7 +220,7 @@ class _StoredAccess:
 class _AccessDiffWriter:
     """Writes a diff into a role's rows, each row in place.
 
-    A `RolePermission` row is never deleted: a type left with no Default Actions keeps
+    A `RolePermission` row is never deleted: a type left with no permissions for new items keeps
     its row. Writing the computed mask (`allowed_permissions`) is not done here.
     """
 
@@ -238,7 +238,7 @@ class _AccessDiffWriter:
             self._write_rules(kind, changes)
 
     def _upsert_default_actions(self, mask_by_resource_type: Mapping[str, int]) -> None:
-        """Set the Default Actions of the given types; a type without a row gets one."""
+        """Set the permissions for new items of the given types; a type without a row gets one."""
         RolePermission.objects.bulk_create(
             [
                 RolePermission(role=self._role, resource_type=resource_type, permissions=mask)

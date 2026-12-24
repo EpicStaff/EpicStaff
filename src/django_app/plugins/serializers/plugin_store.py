@@ -272,7 +272,7 @@ class StoreScreenshotSerializer(serializers.Serializer):
 
 class StoreUserPermissionSerializer(serializers.Serializer):
     action = serializers.CharField()
-    label = serializers.CharField(help_text="The action's name in the permission matrix.")
+    label = serializers.CharField(help_text="The permission's name in the permission matrix.")
     description = serializers.CharField()
 
 

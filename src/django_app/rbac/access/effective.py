@@ -19,11 +19,11 @@ class EffectivePermissions:
     Both maps go from a resource type (string code) to a Permission bitmask
     integer. A missing key means no actions on that resource type.
 
-    `by_resource` holds the Default Actions: what the role may do on an item
+    `by_resource` holds the permissions for new items: what the role may do on an item
     that has no rule of its own. Creating an item and the escalation ceiling
     (`covers`) read only this map.
 
-    `allowed_by_resource` holds the computed mask: the Default Actions plus the
+    `allowed_by_resource` holds the computed mask: the permissions for new items plus the
     actions of the role's own per-item rules, so "the role has this action on at
     least one item of the type". It is the resource-type gate (`can`) and what
     the interface is told; which items the action reaches is decided per item.
@@ -49,13 +49,13 @@ class EffectivePermissions:
         return bool(self.allowed_by_resource.get(resource_type, 0) & int(action))
 
     def can_by_default(self, resource_type: str, action: Permission) -> bool:
-        """Whether the action is among the Default Actions of the resource type."""
+        """Whether the action is among the permissions for new items of the resource type."""
         if self.is_superadmin:
             return True
         return bool(self.default_mask(resource_type) & int(action))
 
     def default_mask(self, resource_type: str) -> int:
-        """The Default Actions of the resource type as a bitmask.
+        """The permissions for new items of the resource type as a bitmask.
 
         A superadmin holds no map, so this is 0 for one: check `is_superadmin` first.
         """
@@ -73,7 +73,7 @@ class EffectivePermissions:
 
     @staticmethod
     def bits_of(role) -> dict[str, int]:
-        """A Role's Default Actions per resource type, as `from_role` reads
+        """A Role's permissions for new items per resource type, as `from_role` reads
         them. `role.permissions_set` should be prefetched by the caller."""
         return EffectivePermissions.from_role(role).by_resource
 
@@ -88,7 +88,7 @@ class EffectivePermissions:
             is_superadmin=False,
             role=role,
             by_resource={row.resource_type: row.permissions for row in rows},
-            # The union keeps the gate at least as wide as the Default Actions for a
+            # The union keeps the gate at least as wide as the permissions for new items of a
             # row whose computed mask was never written.
             allowed_by_resource={
                 row.resource_type: row.allowed_permissions | row.permissions for row in rows
@@ -105,7 +105,7 @@ class EffectivePermissions:
         nothing on a resource is never an escalation. Superadmin covers
         everything.
 
-        Compares against the Default Actions, never the computed mask: an
+        Compares against the permissions for new items, never the computed mask: an
         action held on some items only cannot be handed out as a default.
 
         Only the bits grantable **on that resource** are compared
@@ -130,7 +130,7 @@ class EffectivePermissions:
         """Serialize for the wire — either "*" (superadmin) or
         {resource_type: [action_code, ...]}.
 
-        Reports the computed mask, not the Default Actions: the interface
+        Reports the computed mask, not the permissions for new items: the interface
         offers an action when the role holds it on at least one item.
 
         Iterates the catalog (not the map) so every catalog

@@ -25,7 +25,7 @@ import { ActionCode, CatalogAction, CatalogResponse, ResourceCode } from '@share
 
 import { ACTION_ICONS } from '../../constants/permission-table.constant';
 import { RoleAccessDraft, TopState } from '../../services/role-access-draft';
-import { FLAT_ENTITY_KINDS_OF_RESOURCE } from '../../utils/role-access.util';
+import { FLAT_ENTITY_KINDS_OF_RESOURCE, ITEM_NOUNS_OF_RESOURCE, ItemNouns } from '../../utils/role-access.util';
 import {
     RoleAccessCell,
     RoleAccessCellState,
@@ -41,16 +41,6 @@ interface MatrixCell {
     row: PermissionMatrixRow;
     action: ActionCode;
 }
-
-/** How the texts name one item and many items of a type; any other type falls back to its lowercased label. */
-const ITEM_NOUNS: Partial<Record<string, { one: string; many: string }>> = {
-    [ResourceCode.Flows]: { one: 'flow', many: 'flows' },
-    [ResourceCode.Agents]: { one: 'agent', many: 'agents' },
-    [ResourceCode.Tools]: { one: 'tool', many: 'tools' },
-    [ResourceCode.KnowledgeSources]: { one: 'knowledge source', many: 'knowledge sources' },
-    [ResourceCode.Secrets]: { one: 'secret', many: 'secrets' },
-    [ResourceCode.Files]: { one: 'file', many: 'files' },
-};
 
 const CELL_STATES: Record<TopState, RoleAccessCellState> = { all: 'on', some: 'some', none: 'off' };
 
@@ -202,7 +192,7 @@ export class PermissionsTableComponent {
                             this.catalog().actions.map((action) =>
                                 this.cell(row, action, defaults.has(action.code) ? 'on' : 'off', {
                                     tooltip: null,
-                                    ariaLabel: `${row.label} Default Actions: ${this.actionLabel(action)}`,
+                                    ariaLabel: `${this.futurePermissionsLabel(row)}: ${this.actionLabel(action)}`,
                                 })
                             ),
                         ];
@@ -578,16 +568,23 @@ export class PermissionsTableComponent {
         return `${this.isExpanded(row.code) ? 'Hide' : 'Show'} rules for single ${this.itemNouns(row).many}`;
     }
 
+    /** The name of the row for future items: "Future flow permissions". */
+    protected futurePermissionsLabel(row: PermissionMatrixRow): string {
+        if (row.code === ResourceCode.Files) return 'Future file and folder permissions';
+        return `Future ${this.itemNouns(row).one} permissions`;
+    }
+
     protected defaultActionsHelp(row: PermissionMatrixRow): string {
-        // The Default Actions of Storage Files reach top-level items only; inside a folder an item follows the folder.
+        // The future permissions of Storage Files reach top-level items only; inside a folder an item follows the
+        // folder.
         if (row.code === ResourceCode.Files) {
             return (
-                'What this role gets on a new top-level file or folder. ' +
+                'What this role gets on a future top-level file or folder. ' +
                 'Changing it does not change existing files and folders.'
             );
         }
         const { one, many } = this.itemNouns(row);
-        return `What this role gets on a new ${one}. Changing it does not change existing ${many}.`;
+        return `What this role gets on a future ${one}. Changing it does not change existing ${many}.`;
     }
 
     private cell(
@@ -695,9 +692,9 @@ export class PermissionsTableComponent {
         container.scrollTo({ top: Math.max(0, currentOffset - stickyOffset), behavior: 'smooth' });
     }
 
-    private itemNouns(row: PermissionMatrixRow): { one: string; many: string } {
+    private itemNouns(row: PermissionMatrixRow): ItemNouns {
         const label = row.label.toLowerCase();
-        return ITEM_NOUNS[row.code] ?? { one: label, many: label };
+        return ITEM_NOUNS_OF_RESOURCE[row.code] ?? { one: label, many: label };
     }
 
     /** A header box over the cells, grantable ones only: "-" when any cell is "some" or the cells differ. */

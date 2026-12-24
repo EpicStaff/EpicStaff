@@ -797,14 +797,15 @@ def _merge_into(granted: dict[str, _Granted], more: Mapping[str, _Granted]) -> N
 
 
 def _render_file_access_warning(dropped: DroppedFileAccess) -> dict:
-    """The `warnings` item telling a dropped file action, for a copy's or a flow version's response."""
+    """The `warnings` item telling a dropped file permission, for a copy's or a flow version's
+    response."""
     actions = [flag.action_name for flag in dropped.flags]
     listed = ", ".join(actions)
     place = "the flow files" if dropped.of_flow_files else f"'{dropped.source}'"
     if dropped.hidden and dropped.file_gone:
-        message = f"Dropped actions on some files that no longer exist in {place}"
+        message = f"Dropped permissions on some files that no longer exist in {place}"
     elif dropped.hidden:
-        message = f"Dropped actions on some files you don't have access to in {place}"
+        message = f"Dropped permissions on some files you don't have access to in {place}"
     elif dropped.file_gone:
         message = f"Dropped {listed} on '{dropped.path}' in {place} — the file no longer exists"
     else:

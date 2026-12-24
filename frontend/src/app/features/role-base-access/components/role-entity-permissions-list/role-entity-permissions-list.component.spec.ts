@@ -108,7 +108,7 @@ function page(
             [entityKinds]="kinds()"
             [actions]="actions()"
         >
-            <div class="default-actions-stand-in">Default Actions</div>
+            <div class="default-actions-stand-in">Future flow permissions</div>
         </app-role-entity-permissions-list>
     `,
 })
@@ -234,24 +234,24 @@ describe('RoleEntityPermissionsListComponent', () => {
         return ['View', 'Edit', 'Delete'].filter((label) => box(name, label).checked);
     }
 
-    /** What the row's name cell says about it: "Own", "No access", and whether it has a reset icon. */
+    /** What the row's name cell says about it: "Item-specific", "No access", and whether it has a reset icon. */
     function marks(name: string): { own: boolean; noAccess: boolean; resettable: boolean } {
         const found = rowElement(name);
         const tags = Array.from(found.querySelectorAll('span')).map((span) => span.textContent?.trim());
         return {
-            own: tags.includes('Own'),
+            own: tags.includes('Item-specific'),
             noAccess: tags.includes('No access'),
-            resettable: found.querySelector(`button[aria-label="Reset ${name} to default"]`) !== null,
+            resettable: found.querySelector(`button[aria-label^="Reset ${name} to "]`) !== null,
         };
     }
 
     function resetIcon(name: string): HTMLButtonElement {
-        return rowElement(name).querySelector<HTMLButtonElement>(`button[aria-label="Reset ${name} to default"]`)!;
+        return rowElement(name).querySelector<HTMLButtonElement>(`button[aria-label^="Reset ${name} to "]`)!;
     }
 
     function resetAllButton(): HTMLButtonElement {
-        return Array.from(element().querySelectorAll<HTMLButtonElement>('button')).find((button) =>
-            button.textContent?.includes('Reset all to default')
+        return Array.from(element().querySelectorAll<HTMLButtonElement>('button')).find(
+            (button) => button.textContent?.trim() === 'Reset all'
         )!;
     }
 
@@ -259,7 +259,7 @@ describe('RoleEntityPermissionsListComponent', () => {
         return draft.payload().entity_permission_changes ?? [];
     }
 
-    it('lists each item with its saved actions, and "Own" on the items that differ from the Default Actions', () => {
+    it('lists each item with its saved permissions, and "Item-specific" on the items that differ from the future permissions', () => {
         load([
             row({ entity_id: 1, name: 'Billing', actions: [Read], source: 'default_actions' }),
             row({ entity_id: 2, name: 'Payroll', actions: [Read, Delete], source: 'own' }),
@@ -271,7 +271,7 @@ describe('RoleEntityPermissionsListComponent', () => {
         expect(marks('Payroll')).toEqual({ own: true, noAccess: false, resettable: true });
     });
 
-    it('shows an unsaved edit at once: an emptied item is "Own" with "No access", a reset item follows the Default Actions', () => {
+    it('shows an unsaved edit at once: an emptied item is "Item-specific" with "No access", a reset item follows the future permissions', () => {
         load([
             row({ entity_id: 1, name: 'Billing', actions: [Read] }),
             row({ entity_id: 2, name: 'Payroll', actions: [Read, Delete], source: 'own' }),
@@ -286,7 +286,7 @@ describe('RoleEntityPermissionsListComponent', () => {
         expect(marks('Payroll')).toEqual({ own: false, noAccess: false, resettable: false });
     });
 
-    it('keeps every item\'s ticks when the Default Actions change, and marks "Own" the ones that now differ', () => {
+    it('keeps every item\'s ticks when the future permissions change, and marks "Item-specific" the ones that now differ', () => {
         load([
             row({ entity_id: 1, name: 'Billing', actions: [Read] }),
             row({ entity_id: 2, name: 'Payroll', actions: [Read, Update], source: 'own' }),
@@ -313,7 +313,7 @@ describe('RoleEntityPermissionsListComponent', () => {
         expect(changes()).toEqual([{ entity_kind: 'flow', entity_id: 3, actions: expected }]);
     });
 
-    it('resets one own item, and "Reset all to default" resets every own item at once when every page is loaded', () => {
+    it('resets one item-specific item, and "Reset all" resets every item-specific item at once when every page is loaded', () => {
         load([
             row({ entity_id: 1, name: 'Billing', actions: [Read, Update], source: 'own' }),
             row({ entity_id: 2, name: 'Payroll' }),
@@ -337,7 +337,7 @@ describe('RoleEntityPermissionsListComponent', () => {
         { case: 'a page is not loaded yet', term: '', next: `${LIST_URL}?page=2` },
         { case: 'a search is on', term: 'bill', next: null },
     ])(
-        '"Reset all to default" first loads every item of the kind, without the search, when $case',
+        '"Reset all" first loads every item the admin can see, without the search, and resets each by name, when $case',
         ({ term, next }) => {
             vi.useFakeTimers();
             const billing = row({ entity_id: 1, name: 'Billing', actions: [Read, Update], source: 'own' });
@@ -354,10 +354,13 @@ describe('RoleEntityPermissionsListComponent', () => {
             );
             fixture.detectChanges();
 
-            expect(changes()).toEqual([
-                { entity_kind: 'flow', entity_id: 1, actions: null },
-                { entity_kind: 'flow', entity_id: 2, actions: null },
-            ]);
+            // Each listed item by name and no "everywhere" key: a flow the admin cannot see keeps its rule.
+            expect(draft.payload()).toEqual({
+                entity_permission_changes: [
+                    { entity_kind: 'flow', entity_id: 1, actions: null },
+                    { entity_kind: 'flow', entity_id: 2, actions: null },
+                ],
+            });
         }
     );
 
@@ -365,7 +368,7 @@ describe('RoleEntityPermissionsListComponent', () => {
         { rules: 2, enabled: true },
         { rules: 0, enabled: false },
     ])(
-        'enables "Reset all to default" from the summary when no loaded item is own: $rules rules -> $enabled',
+        'enables "Reset all" from the summary when no loaded item is item-specific: $rules rules -> $enabled',
         ({ rules, enabled }) => {
             render();
             expectListCall('flow').flush(

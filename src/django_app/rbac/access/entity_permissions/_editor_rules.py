@@ -17,13 +17,16 @@ if TYPE_CHECKING:
     from rbac.access.entity_permissions.editor import EntityRuleChange
 
 # The annotations each item is read with: the role's stored rule on it (None for no
-# rule), and whether the saver can view it.
+# rule), whether the saver can view it, and, when the save resets a folder with what is
+# inside it, whether the saver can view it as if restored from the recycle bin.
 _STORED_RULE = "stored_rule_mask"
 _SAVER_CAN_VIEW = "saver_can_view"
+_SAVER_CAN_VIEW_RESTORED = "saver_can_view_restored"
 
 
 class _ResetFolder(NamedTuple):
-    """A folder whose removed rule takes the rules inside it along (`include_inside`)."""
+    """A folder whose removed rule takes along the rules inside it that the saver can view
+    (`include_inside`)."""
 
     entity_id: int
     name: str
@@ -36,7 +39,7 @@ class _ItemChange:
     `rule_before` and `rule_after` are the item's own rule, None standing for "no rule";
     only a change where they differ is written and held to the ceiling (`changes_rule`).
     An item whose actions change while its rule stays as stored follows what it
-    inherits: the new Default Actions, or a folder above it. It is told only where the
+    inherits: the new permissions for new items, or a folder above it. It is told only where the
     save asks something of it: it names it, or gives or removes actions everywhere.
 
     Attributes:
@@ -48,11 +51,11 @@ class _ItemChange:
             counted, never named.
         removed_everywhere: `remove_actions_everywhere` reached the item.
         given_everywhere: `give_actions_everywhere` reached the item.
-        kept_from_default: The item keeps the actions it had while the Default Actions it
+        kept_from_default: The item keeps the actions it had while the permissions for new items it
             inherits change; only whether a rule holds them changes. The three flags
             above are counted in one line per kind, never named.
         actions_before: The item's actions before the save, whatever held them: its
-            rule, a folder rule above it or the Default Actions.
+            rule, a folder rule above it or the permissions for new items.
         actions_after: The item's actions after the save, held the same way.
     """
 
@@ -94,12 +97,13 @@ class _KindSave:
     """What one save asks of the stored items of one kind.
 
     Attributes:
-        default_actions_before: The Default Actions of the kind's resource type, as stored.
+        default_actions_before: The permissions for new items of the kind's resource type,
+            as stored.
         default_actions_after: The same, as the save leaves them.
         named: The rule changes the save lists for items of the kind, by item id.
         given: The actions `give_actions_everywhere` gives every item of the kind.
         removed: The actions taken from every item of the kind: those of
-            `remove_actions_everywhere`, and those the Default Actions lose when
+            `remove_actions_everywhere`, and those the permissions for new items lose when
             `keep_existing_item_actions` is false.
     """
 
@@ -114,7 +118,7 @@ class _KindSave:
     def decides_every_item(self) -> bool:
         """Whether the save decides every stored item of the kind again.
 
-        It does when the Default Actions change or actions are given or removed
+        It does when the permissions for new items change or actions are given or removed
         everywhere. Otherwise it decides only the items it names and those whose
         inherited actions it changes (inside a folder it names); any other item keeps
         its rule, or its lack of one, as stored.
@@ -141,16 +145,20 @@ class _KindRuleChanges:
 
         the named change, else ((old actions + given everywhere) - removed everywhere)
 
-    where the old actions are the item's own rule, else what it inherits: the Default
-    Actions as stored for an item of a flat kind and a top-level file or folder, what
-    the folder above it passes on after the save for a file or folder inside one (a
-    folder rule covers what is inside it). So a change of the Default Actions alone
-    changes no existing item, unless `keep_existing_item_actions` is false: the actions
-    it removes then count as removed everywhere (`_KindSave.removed`). A named reset gives the item what it inherits after the
-    save; so does a folder named with `include_inside` to every item inside it, with a
-    rule or without, stored or in the recycle bin with its restore place inside the
-    folder, which follows the folder whatever else the save asks. Removing
-    View removes every action the kind does not allow without it (a folder keeps Create).
+    where the old actions are the item's own rule, else what it inherits: the role's
+    permissions for new items as stored, for an item of a flat kind and a top-level file
+    or folder; what the folder above it passes on after the save, for a file or folder
+    inside one (a folder rule covers what is inside it). So a change of the permissions
+    for new items alone changes no existing item, unless `keep_existing_item_actions` is
+    false: the actions it removes then count as removed everywhere (`_KindSave.removed`).
+    A named reset gives the item what it inherits after the save. So does a folder named
+    with `include_inside` to every item inside it that the saver can view, with a rule or
+    without, stored or in the recycle bin with its restore place inside the folder (judged
+    as if restored): such an item follows the folder whatever else the save asks. An item
+    inside that the saver cannot view is decided by the formula as if the folder were
+    named alone, so its rule stays unless something else the save asks reaches it.
+    Removing View removes every action the kind does not allow without it (a folder keeps
+    Create).
 
     A rule is then stored only where the item's actions differ from what it inherits
     after the save, compared within the actions the item can hold: a rule that stops
@@ -161,8 +169,8 @@ class _KindRuleChanges:
     The items are those the escalation ceiling compares (`_rule_point_rows`), items in
     the recycle bin included: a restored item comes back as the save left it, and a
     binned file or folder inherits from where a restore puts it. A shared built-in item
-    belongs to no organization and cannot hold a rule: it follows the Default Actions.
-    Use once.
+    belongs to no organization and cannot hold a rule: it follows the permissions for new
+    items. Use once.
 
     Args:
         saver: Whoever saves, in the role's organization: an item they cannot view is
@@ -188,6 +196,7 @@ class _KindRuleChanges:
             for entity_id, change in save.named.items()
             if change.include_inside
         ]
+        self._resets_folders = bool(reset_folders)
         # An item inside two folders reset with what is inside goes with the first listed.
         self._reset_folder_holding = kind._first_folder_holding(reset_folders)
         self._outcomes: dict[int, _ItemOutcome] = {}
@@ -202,8 +211,8 @@ class _KindRuleChanges:
         # ponytail: every item of the kind is read and decided in memory (one query), and
         # the kept rules go in one bulk write. Two ceilings follow. Files: past about 1,000
         # rules of one role (`_CASE_RULE_CEILING`) every file check of the role's members
-        # takes the slow correlated path, and one Default Actions change writes a rule on
-        # every top-level file and folder. Flat kinds: the kept rules are loaded by the
+        # takes the slow correlated path, and one change of the permissions for new items
+        # writes a rule on every top-level file and folder. Flat kinds: the kept rules are loaded by the
         # ceiling (`_RulePoints`) on every later save and role assignment. Upgrade: keep
         # rule paths in a table, and write the kept rules with one INSERT ... SELECT.
         kind, role = self._save.kind, self._role
@@ -219,10 +228,14 @@ class _KindRuleChanges:
             named = kind.model._base_manager.filter(pk__in=list(self._save.named)).values("pk")
             items = items.filter(pk__in=ruled.union(named, all=True))
         viewable = self._saver.accessible(kind).filter(pk=OuterRef("pk"))
+        annotations = {_STORED_RULE: Subquery(stored_rule), _SAVER_CAN_VIEW: Exists(viewable)}
+        if self._resets_folders:
+            # A folder reset reaches only the items inside that the saver can view, an item
+            # in the recycle bin as if restored, as the recycle bin shows it.
+            restorable = self._saver.accessible(kind, include_binned=True).filter(pk=OuterRef("pk"))
+            annotations[_SAVER_CAN_VIEW_RESTORED] = Exists(restorable)
         return list(
-            items.annotate(
-                **{_STORED_RULE: Subquery(stored_rule), _SAVER_CAN_VIEW: Exists(viewable)}
-            )
+            items.annotate(**annotations)
             .only(kind.model._meta.pk.name, "org", "active", *kind._rule_item_fields)
             .order_by("pk")
         )
@@ -299,7 +312,7 @@ class _KindRuleChanges:
         actions_before = inherited_before if stored_rule is None else stored_rule & holdable
         named = self._save.named.get(item.pk)
         if item.org_id is None:
-            # A shared built-in item cannot hold a rule: it follows the Default Actions.
+            # A shared built-in item cannot hold a rule: it follows the permissions for new items.
             return _ItemOutcome(actions_before, inherited_after, None)
         if named is not None and named.mask is not None:
             actions_after = named.mask
@@ -310,7 +323,7 @@ class _KindRuleChanges:
             kept_actions = inherited_after if stored_rule is None else stored_rule
             return _ItemOutcome(actions_before, kept_actions, stored_rule)
         else:
-            # Without a rule an item keeps what the Default Actions gave it, but follows
+            # Without a rule an item keeps what the permissions for new items gave it, but follows
             # the folder above it.
             if stored_rule is not None:
                 old_actions = stored_rule
@@ -331,17 +344,20 @@ class _KindRuleChanges:
 
     def _reset_folder_of(self, item: Model) -> _ResetFolder | None:
         """The folder named with `include_inside` that the item lies inside, stored or once
-        restored from the recycle bin, unless the save names the item itself: the item then
-        follows that folder."""
+        restored from the recycle bin, and so follows.
+
+        None when the save names the item itself, or when the saver cannot view it (an item
+        in the recycle bin judged as if restored): the saver changes only what they can view.
+        """
         if item.pk in self._save.named:
             return None
         folder = self._reset_folder_holding(item)
-        if folder is None:
+        if folder is None or not getattr(item, _SAVER_CAN_VIEW_RESTORED):
             return None
         return _ResetFolder(folder.pk, getattr(folder, self._save.kind.name_field))
 
     def _inherits_changed_default_actions(self, item: Model) -> bool:
-        """Whether the item inherits the Default Actions, and the save changes them within
+        """Whether the item inherits the permissions for new items, and the save changes them within
         what it can hold."""
         holdable = int(self._save.kind._rule_actions_on(item))
         changed = self._save.default_actions_before ^ self._save.default_actions_after

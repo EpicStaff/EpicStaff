@@ -87,9 +87,9 @@ class ImportService:
         export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
         export_data, id_mapper.skipped = leave_out_skipped_entities(export_data, self.registry)
         # A trigger node in the file is live once created. Without replacing, every flow
-        # of the file is a new one, which asks Run in the Default Actions: refused here,
+        # of the file is a new one, which asks Run in the permissions for new items: refused here,
         # before the transaction opens. A replacing import is decided flow by flow by
-        # `GraphStrategy` (Run on a replaced flow, the Default Actions for a new one),
+        # `GraphStrategy` (Run on a replaced flow, the permissions for new flows on a new one),
         # inside the transaction, so a refusal still writes nothing.
         if (
             effective_permissions is not None

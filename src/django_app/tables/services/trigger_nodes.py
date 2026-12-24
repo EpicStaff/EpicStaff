@@ -46,8 +46,8 @@ class TriggerNodeAccess:
     """Who may write trigger nodes: the Run (USE) gates around them.
 
     Writing into a flow that exists asks Run on that flow; a flow that a copy or an
-    import creates has no actions of its own yet, so it asks Run in the Default
-    Actions for flows. The resolver decides; superadmin passes through it, never
+    import creates has no actions of its own yet, so it asks Run in the permissions for new
+    flows. The resolver decides; superadmin passes through it, never
     through a check here.
     """
 
@@ -91,7 +91,7 @@ class TriggerNodeAccess:
 
         Raises:
             FlowWithTriggerNodesRequiresUsePermissionError (403): Run is not in the
-                role's Default Actions for flows.
+                role's permissions for new flows.
         """
         if not effective_permissions.can_by_default(ResourceType.FLOWS, Permission.USE):
             raise FlowWithTriggerNodesRequiresUsePermissionError()
@@ -143,7 +143,7 @@ class TriggerNodeAccess:
 
         A version restore, an import replacing the flow, a partial import into it and
         a recycle-bin restore of it: the trigger nodes land in this very flow, so Run on
-        it decides, not the Default Actions. Call it once the source is known to hold a
+        it decides, not the permissions for new items. Call it once the source is known to hold a
         trigger node, after the flow's own checks.
 
         Args:

@@ -116,7 +116,7 @@ def _assert_on_row_type(effective: EffectivePermissions, resource_type, action: 
 
 
 def assert_within_ceiling(effective, by_resource) -> None:
-    """Assert every bit in `by_resource` is within `effective`'s own Default Actions.
+    """Assert every bit in `by_resource` is within `effective`'s own permissions for new items.
 
     The escalation ceiling on what a role gives by default: you cannot grant
     authority you do not hold. It is the first check wherever a role lands on

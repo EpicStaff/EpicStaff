@@ -34,7 +34,7 @@ _FORBIDDEN_403 = admin_read_forbidden_403(
 
 _WRITE_FORBIDDEN_DESCRIPTION = (
     "permission_denied (the caller can see the role but lacks this "
-    "action on ROLES in its org — a role they cannot see is a 404), "
+    "permission on ROLES in its org — a role they cannot see is a 404), "
     "permission_escalation_denied (granting a bit the caller doesn't "
     "hold), or built_in_role_immutable (target is a built-in role)."
 )
@@ -150,10 +150,10 @@ ROLES_CREATE_POST = {
         "Creates an org-scoped custom role (org_id in the body). Requires "
         "ROLES create in that org; the caller can only grant permissions "
         "they themselves hold (ceiling rule). An empty `permissions` list "
-        "is a valid 'no access' role. `permissions` are the Default Actions, what "
-        "the role gets on new items: on the items that exist already the new role "
-        "gets nothing from them. Send `give_actions_everywhere` too to give it "
-        "actions on every existing item of a kind."
+        "is a valid 'no access' role. `permissions` are the role's permissions for new "
+        "items: on the items that exist already the new role gets nothing from them. "
+        "Send `give_actions_everywhere` too to give it permissions on every existing "
+        "item of a kind."
     ),
     "request": RoleWriteSerializer,
     "responses": {
@@ -194,10 +194,10 @@ ROLES_CREATE_POST = {
 ROLES_DUPLICATE_POST = {
     "summary": "Duplicate a role, with its own rules on items",
     "description": (
-        "Creates a custom role holding the source role's Default Actions. In the "
+        "Creates a custom role holding the source role's permissions for new items. In the "
         "source's organization the copy also gets every own rule of the source, rules "
         "on items the caller cannot see or in the recycle bin included. Into another "
-        "organization (`org_id`) only the Default Actions are copied, and "
+        "organization (`org_id`) only the permissions for new items are copied, and "
         "`entity_permissions_copied` is false. A built-in "
         "source needs `org_id`. Requires ROLES read on the source and ROLES create in "
         "the target organization; the whole copy is held to the ceiling rule, and a "
@@ -212,7 +212,7 @@ ROLES_DUPLICATE_POST = {
             "permission_denied (no ROLES create in the target organization), "
             "org_membership_required (the caller is not a member of the target "
             "organization) or "
-            "permission_escalation_denied (the copy holds an action the caller does not; "
+            "permission_escalation_denied (the copy holds a permission the caller does not; "
             "of items the caller cannot view, `has_hidden_denied_entities` only says that "
             "there are some, never how many)."
         ),
@@ -236,26 +236,26 @@ ROLES_UPDATE_PATCH = {
     "summary": "Edit a custom role (name / description / permissions / own rules on items)",
     "description": (
         "Partial update. If `permissions` is sent it fully replaces the "
-        "role's Default Actions, what the role gets on new items; every action "
-        "needs `read` next to it. Adding actions changes no existing item. Removing "
-        "an action from a type with per-item rules needs `keep_existing_item_actions`: "
+        "role's permissions for new items; every permission needs `read` next to it. "
+        "Adding permissions changes no existing item. Removing "
+        "a permission from a type with per-item rules needs `keep_existing_item_actions`: "
         "true keeps it on every existing item (through a rule the save writes where "
         "needed), false removes it from every existing item of the type, as "
         "`remove_actions_everywhere` does; without it the save is refused with 400 on "
-        "`permissions`, unless `remove_actions_everywhere` already removes those actions "
-        "from every kind of the type. "
-        "`entity_permission_changes` sets or resets the role's actions on "
+        "`permissions`, unless `remove_actions_everywhere` already removes those "
+        "permissions from every kind of the type. "
+        "`entity_permission_changes` sets or resets the role's permissions on "
         "single items; a folder with `include_inside` also has the role's rules "
-        "on every item inside it removed, those the caller cannot view included "
-        "and those in the recycle bin that a restore puts inside it, so everything "
-        "inside follows the folder. "
+        "removed on every item inside it that the caller can view, those in the "
+        "recycle bin that a restore puts inside it judged as if restored, so those "
+        "items follow the folder; a rule on an item the caller cannot view stays as it is. "
         "`give_actions_everywhere` and `remove_actions_everywhere` give or take "
-        "actions on every stored item of a kind, hidden ones and those in the "
+        "permissions on every stored item of a kind, hidden ones and those in the "
         "recycle bin included; an item `entity_permission_changes` lists, and "
-        "every stored item inside a folder it lists with `include_inside`, keeps its own "
-        "change. After every save "
-        "a rule is stored only where an item's actions differ from the Default "
-        "Actions (a file or folder: from what it inherits). An item that is "
+        "every item inside a folder it lists with `include_inside` that the caller "
+        "can view, keeps its own change. After every save "
+        "a rule is stored only where an item's permissions differ from the role's "
+        "permissions for new items (a file or folder: from what it inherits). An item that is "
         "missing, in the recycle bin, in another organization or hidden from "
         "the caller is refused as 'Not found.' (400). Built-in roles are "
         "immutable; the ceiling rule applies to added bits. Changes take "
@@ -271,7 +271,7 @@ ROLES_UPDATE_PATCH = {
             required=False,
             description=(
                 "If true, store nothing and return `changed` and `summary`: one line "
-                "per change, then how many items gain or lose each action. A number "
+                "per change, then how many items gain or lose each permission. A number "
                 "counts only the items the caller can view; the others are told as "
                 '"some you don\'t have access to".'
             ),
@@ -304,7 +304,7 @@ ROLES_UPDATE_PATCH = {
             value={
                 "changed": True,
                 "summary": [
-                    "Default Actions for flows: \N{MINUS SIGN} Export",
+                    "Future flow permissions: \N{MINUS SIGN} Export",
                     "Removed Export from 16 flows and from some you don't have access to.",
                     (
                         "Export will be removed from 12 flows and from some items you "
@@ -326,7 +326,7 @@ ROLES_UPDATE_PATCH = {
             request_only=True,
         ),
         OpenApiExample(
-            "Take Export out of the Default Actions and out of every existing flow",
+            "Take Export out of the future flow permissions and out of every existing flow",
             value={
                 "permissions": [{"resource_type": "flows", "actions": ["read"]}],
                 "keep_existing_item_actions": False,

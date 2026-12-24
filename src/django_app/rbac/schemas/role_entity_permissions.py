@@ -30,9 +30,9 @@ _ORG_ID = OpenApiParameter(
 _ROWS_DESCRIPTION = (
     "Only items the caller can view are listed, never items in the recycle bin or shared "
     "built-in items. `actions` and `source` describe the role in the URL; `source` is own "
-    "only when the item's actions differ, by value, from what it inherits. "
-    "`editable_actions` are the actions the caller may turn on in an own rule of the item "
-    "(their own actions on it; empty for a built-in role). `own_rule_summary` counts the "
+    "only when the item's permissions differ, by value, from what it inherits. "
+    "`editable_actions` are the permissions the caller may turn on in an own rule of the "
+    "item (their own permissions on it; empty for a built-in role). `own_rule_summary` counts the "
     "items that differ over every item of the kind the caller can view, whatever the "
     "search; a list of flat items carries it on its first page only (null on later pages), "
     "the file tree always."
@@ -49,7 +49,7 @@ _NOT_FOUND_404 = OpenApiResponse(
 )
 
 ROLE_ENTITY_PERMISSIONS_LIST_GET = {
-    "summary": "Items of one kind with a role's actions on each",
+    "summary": "Items of one kind with a role's permissions on each",
     "description": f"Paginated by name; ?search= narrows by name. {_ROWS_DESCRIPTION}",
     "parameters": [
         OpenApiParameter(
@@ -125,12 +125,12 @@ ROLE_ENTITY_PERMISSIONS_LIST_GET = {
 }
 
 ROLE_FILE_ENTITY_PERMISSIONS_GET = {
-    "summary": "One folder of the file tree, or a search of it, with a role's actions",
+    "summary": "One folder of the file tree, or a search of it, with a role's permissions",
     "description": (
         "The files and folders directly in ?parent_path=, folders first. With ?search=, the "
         "first 50 items by path whose name holds the text, ignoring case, anywhere in the "
         "organization's tree, each with every folder above it the caller can view, once; "
-        "`more_matches` tells that more matched. A file or folder whose actions do not "
+        "`more_matches` tells that more matched. A file or folder whose permissions do not "
         "differ from what it inherits takes the rule of the nearest folder above it that has "
         f"one (`source` inherited, `inherited_from` that folder). {_ROWS_DESCRIPTION} "
         "For files `own_rule_summary.has_items_without_rule` speaks of top-level items; an "
@@ -212,10 +212,10 @@ _NEW_ROLE_ORG_ID = OpenApiParameter(
     name="org_id",
     location=OpenApiParameter.QUERY,
     type=OpenApiTypes.INT,
-    required=True,
+    required=False,
     description=(
-        "The organization the role is created in, whose items are listed. A USER API key "
-        "lists its own organization's items, whatever this names."
+        "The organization the role is created in, whose items are listed. Required with a "
+        "JWT; a USER API key lists its own organization's items, whatever this names."
     ),
 )
 
@@ -229,8 +229,8 @@ _NEW_ROLE_ROWS_DESCRIPTION = (
 
 
 def _for_a_new_role(schema: dict, *, summary: str, description: str) -> dict:
-    """Return `schema` restated for a role being created: `org_id` required, refused like
-    role create."""
+    """Return `schema` restated for a role being created: `org_id` names the organization,
+    refused like role create."""
     parameters = [parameter for parameter in schema["parameters"] if parameter is not _ORG_ID]
     return {
         "summary": summary,

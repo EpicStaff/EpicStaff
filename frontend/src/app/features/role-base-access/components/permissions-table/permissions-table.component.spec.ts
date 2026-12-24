@@ -257,15 +257,18 @@ describe('PermissionsTableComponent per-item rules', () => {
         expect([row('flows'), row('llm_configs')].map((found) => found !== null)).toEqual([true, false]);
     });
 
-    it('opens a type with its Default Actions row, ticked from the draft; a click there saves only the Default Actions', () => {
+    it('opens a type with its row for future items, ticked from the draft; a click there saves only the future permissions', () => {
         start([{ resource_type: 'flows', actions: [ActionCode.Read] }], ONE_FLOW_WITH_EDIT);
         expand('flows');
 
-        const defaultBox = (label: string) =>
-            defaultActionsRow().querySelector<HTMLInputElement>(`input[aria-label="Flows Default Actions: ${label}"]`)!;
-        expect([defaultBox('View').checked, defaultBox('Edit').checked]).toEqual([true, false]);
+        /** A box of the row for new items, by column: View, Edit. */
+        const defaultBox = (column: number) =>
+            defaultActionsRow()
+                .querySelectorAll<HTMLElement>('.action-cell')
+                [column].querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        expect([defaultBox(0).checked, defaultBox(1).checked]).toEqual([true, false]);
 
-        click(defaultBox('Edit'));
+        click(defaultBox(1));
 
         expect(draft.payload()).toEqual({
             permissions: [
@@ -335,6 +338,102 @@ describe('PermissionsTableComponent per-item rules', () => {
         expand(code);
 
         expect(defaultActionsRow().querySelector('app-toggle-switch')).toBeNull();
+    });
+
+    /** Every hover text inside the element. */
+    const hoversIn = (container: HTMLElement): string[] =>
+        fixture.debugElement
+            .queryAll(By.directive(MatTooltip))
+            .filter((tooltipHost) => container.contains(tooltipHost.nativeElement))
+            .map((tooltipHost) => tooltipHost.injector.get(MatTooltip).message);
+
+    it.each([
+        {
+            code: 'flows',
+            label: 'Future flow permissions',
+            help: 'What this role gets on a future flow. Changing it does not change existing flows.',
+        },
+        {
+            code: 'files',
+            label: 'Future file and folder permissions',
+            help:
+                'What this role gets on a future top-level file or folder. ' +
+                'Changing it does not change existing files and folders.',
+        },
+    ])('names the row for future items of $code "$label" and explains it on hover', ({ code, label, help }) => {
+        start([]);
+        expand(code);
+
+        expect(defaultActionsRow().textContent).toContain(label);
+        expect(hoversIn(defaultActionsRow())).toContain(help);
+    });
+
+    describe('a flow with permissions of its own', () => {
+        const PAYROLL = {
+            entity_id: 2,
+            name: 'Payroll',
+            actions: [ActionCode.Read, ActionCode.Update],
+            source: 'own',
+            editable_actions: [ActionCode.Read, ActionCode.Update],
+        };
+
+        /** Role 7 with View for future flows; Flows open with Payroll, which holds Edit by its own rule. */
+        function openFlows(): void {
+            draft.load(roleAccessResources(ENTITY_CATALOG), [{ resource_type: 'flows', actions: [ActionCode.Read] }]);
+            loader.openRole({ roleId: 7, orgId: null }).subscribe();
+            const answerLoads = (): void => {
+                for (const request of http.match(() => true)) {
+                    const kind = request.request.params.get('entity_kind');
+                    request.flush(
+                        kind === null
+                            ? { results: [], own_rule_summary: NO_RULES, more_matches: false }
+                            : {
+                                  count: kind === 'flow' ? 1 : 0,
+                                  next: null,
+                                  previous: null,
+                                  results: kind === 'flow' ? [PAYROLL] : [],
+                                  own_rule_summary: kind === 'flow' ? ONE_FLOW_WITH_EDIT : NO_RULES,
+                              }
+                    );
+                }
+                fixture.detectChanges();
+            };
+            answerLoads();
+            expand('flows');
+            answerLoads();
+        }
+
+        const payrollRow = (): HTMLElement =>
+            Array.from(element().querySelectorAll<HTMLElement>('app-role-access-row')).find(
+                (found) => found.querySelector('.name-text')?.textContent?.trim() === 'Payroll'
+            )!;
+
+        it('marks it "Item-specific", and says on hover what that and its reset icon mean', () => {
+            openFlows();
+
+            const tags = Array.from(payrollRow().querySelectorAll('span')).map((span) => span.textContent?.trim());
+            expect(tags).toContain('Item-specific');
+            expect(hoversIn(payrollRow())).toEqual(
+                expect.arrayContaining([
+                    'This flow has its own permissions, different from the future flow permissions.',
+                    'Reset Payroll to the future flow permissions.',
+                ])
+            );
+        });
+
+        it('offers "Reset all" with a "?" that says it reaches only the flows the admin can see', () => {
+            openFlows();
+
+            const toolbar = element().querySelector<HTMLElement>('.row-expansion app-role-items-toolbar')!;
+            const buttonTexts = Array.from(toolbar.querySelectorAll('button')).map((button) =>
+                button.textContent?.trim()
+            );
+            expect(buttonTexts).toContain('Reset all');
+            expect(hoversIn(toolbar)).toContain(
+                'Sets every flow you can see back to the future flow permissions ' +
+                    'and removes the permissions set on single flows.'
+            );
+        });
     });
 
     it('has no expand control on a row without per-item rules, nor where the dialog shows no items', () => {

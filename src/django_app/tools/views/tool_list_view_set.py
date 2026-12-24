@@ -58,7 +58,7 @@ class ToolListViewSet(OrgScopedResolverMixin, viewsets.ViewSet):
         description=(
             "One list of the tools of the active organization the caller may view, both kinds "
             "sorted and paged together. Rows hold no code, libraries or MCP connection settings; "
-            "each carries the caller's actions on it and why the caller may not copy it. Usage "
+            "each carries the caller's permissions on it and why the caller may not copy it. Usage "
             "counts only the surfaces of agents and flows the caller may view. "
             "`has_tools` and `has_exportable_tools` ignore every filter. A label id that is "
             "not a tool label of the active organization or a built-in one is a 400."

@@ -289,7 +289,7 @@ async def test_csv_export_leaves_ordinary_cells_and_json_blobs_untouched(export)
 
 async def test_csv_export_keeps_non_ascii_detail_lines_readable(export):
     details = [
-        "Default Actions for flows: − Export",
+        "Future flow permissions: − Export",
         'Flow "Звіт": + Edit',
         "… and 51 more changes",
     ]

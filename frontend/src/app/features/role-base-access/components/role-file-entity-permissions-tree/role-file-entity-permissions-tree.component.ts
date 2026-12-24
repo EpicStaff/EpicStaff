@@ -15,6 +15,7 @@ import {
     viewChild,
     viewChildren,
 } from '@angular/core';
+import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent } from '@shared/components';
 import { ActionCode, RoleFileEntityPermissionRow } from '@shared/models';
 import { Subscription } from 'rxjs';
@@ -41,10 +42,11 @@ interface FileRowView {
     expanded: boolean;
     cells: RoleAccessCell[];
     isOwn: boolean;
-    /** The folder whose rule the item follows; null when it follows the Default Actions or has its own rule. */
+    /** The folder whose rule the item follows; null when it follows the future permissions or has its own rule. */
     inheritedFrom: string | null;
     itemsInsideDiffer: boolean;
-    /** Own rules inside the folder: the saved count (hidden ones included), at least the loaded ones shown "Own". */
+    /** Own rules inside the folder: the saved count (hidden ones included), at least the loaded ones shown
+     *  "Item-specific". */
     ownRulesInside: number;
     uploadOnly: boolean;
     noAccess: boolean;
@@ -52,6 +54,10 @@ interface FileRowView {
     resettable: boolean;
     /** Whether the folder's reset menu is open; null when its reset icon resets at once. */
     resetMenuOpen: boolean | null;
+    /** aria-label and hover of the reset icon: back to the folder it is in, or to the future permissions. */
+    resetLabel: string;
+    /** Hover of the "Item-specific" tag. */
+    itemSpecificHelp: string;
 }
 
 /** A search of the tree: the matches and the folders above them, as the folders that show them. */
@@ -75,7 +81,10 @@ type TreeLine =
 
 const ROOT_PATH = '';
 const INDENT_PX = 20;
-const RESET_ALL_NOTE = '"Reset all" leaves the rules of top-level items you don\'t have access to.';
+const RESET_ALL_HELP =
+    'Sets every file and folder you can see back to what it inherits and removes the permissions set on single ' +
+    'files and folders.';
+const RESET_ALL_NOTE = '"Reset all" leaves the rules of items you don\'t have access to.';
 const MORE_MATCHES_NOTE = 'Showing the first 50 matches. Refine the search to see more.';
 
 /** Under the reset icon, right edges aligned (the icon ends the row); above it when there is no room below. */
@@ -86,10 +95,10 @@ const RESET_MENU_POSITIONS: ConnectedPosition[] = [
 
 /**
  * The files and folders of the organization inside the role editor, as a tree whose folders load their items when
- * they are opened, each item with the role's actions on it. A folder may hold Create (upload and make sub-folders);
+ * they are opened, each item with the role's permissions on it. A folder may hold Create (upload and make sub-folders);
  * a file never does. The rows and every edit live in `RoleAccessDraft`; `RoleAccessRowsLoader` loads folders and
  * searches into it; the tree keeps which folders are open and what each shows. A search shows the same tree, cut down
- * to the matches and the folders above them. The Default Actions row is projected in after the toolbar.
+ * to the matches and the folders above them. The row for future items is projected in after the toolbar.
  */
 @Component({
     selector: 'app-role-file-entity-permissions-tree',
@@ -98,6 +107,7 @@ const RESET_MENU_POSITIONS: ConnectedPosition[] = [
         CdkConnectedOverlay,
         CdkMenu,
         CdkMenuItem,
+        MatTooltip,
         RoleAccessRowComponent,
         RoleItemsToolbarComponent,
     ],
@@ -168,6 +178,7 @@ export class RoleFileEntityPermissionsTreeComponent {
         ...(this.search()?.moreMatches ? [MORE_MATCHES_NOTE] : []),
     ]);
     protected readonly resetMenuPositions = RESET_MENU_POSITIONS;
+    protected readonly resetAllHelp = RESET_ALL_HELP;
 
     private readonly reloadOnRoleChange = effect(() => {
         const hasSource = this.rowsLoader.source() !== null;
@@ -251,8 +262,8 @@ export class RoleFileEntityPermissionsTreeComponent {
     }
 
     /**
-     * "Reset all to default": every top-level folder with the rules inside it (hidden ones included), and
-     * every own top-level file. Top-level items the admin cannot view are not listed, so their rules stay.
+     * "Reset all": every top-level folder with the rules inside it, and every own top-level file. The save reaches
+     * only the items the admin can view; the rules of the others stay.
      */
     protected resetAll(): void {
         for (const view of this.resettableTopLevel()) {
@@ -336,7 +347,19 @@ export class RoleFileEntityPermissionsTreeComponent {
             noAccess: view.isOwn && view.actions.size === 0,
             resettable: !locked && (view.isOwn || ownRulesInside > 0),
             resetMenuOpen: ownRulesInside > 0 ? this.resetMenu()?.view.row.entity_id === row.entity_id : null,
+            resetLabel: this.resetLabel(row),
+            itemSpecificHelp: `This ${isFolder ? 'folder' : 'file'} has its own permissions, different from what it would inherit.`,
         };
+    }
+
+    /** A nested item resets to the folder it is in, named as the "Inherited from" tag names it; a top-level item to
+     *  the future permissions. */
+    private resetLabel(row: RoleFileEntityPermissionRow): string {
+        const path = this.folderLabel(row.path);
+        const folderEnd = path.lastIndexOf('/');
+        return folderEnd < 0
+            ? `Reset ${row.name} to the future file and folder permissions.`
+            : `Reset ${row.name} to ${path.slice(0, folderEnd)}/`;
     }
 
     private reload(hasSource: boolean): void {

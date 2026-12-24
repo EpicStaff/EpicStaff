@@ -9,11 +9,14 @@
     justify-content: space-between;
     gap: 12px;
     padding: 12px 16px;
+}
 
-    // The search's host stretches over the row; a button that may shrink would drop its label for the icon alone.
-    app-button {
-        flex: none;
-    }
+// The search's host stretches over the row; a button that may shrink would drop its label for the icon alone.
+.reset-all {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 4px;
 }
 
 .status {

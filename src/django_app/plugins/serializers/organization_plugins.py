@@ -29,10 +29,10 @@ class RoleDefaultsSerializer(serializers.Serializer):
 
 class InstalledUserPermissionSerializer(serializers.Serializer):
     action = serializers.CharField()
-    label = serializers.CharField(help_text="The action's name in the permission matrix.")
+    label = serializers.CharField(help_text="The permission's name in the permission matrix.")
     description = serializers.CharField()
     defaults = RoleDefaultsSerializer(
-        help_text="Whether each built-in role gets the action; no organization can change "
+        help_text="Whether each built-in role gets the permission; no organization can change "
         "these. Custom roles get nothing until set in Roles."
     )
 

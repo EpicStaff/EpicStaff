@@ -12,7 +12,7 @@ def _differs_from_inherited(actions: int, inherited: int, *, holdable: int) -> b
     holds, and the role editor calls an item's rule "own" only then.
 
     Args:
-        inherited: What the item gets without a rule: the Default Actions, or for a file
+        inherited: What the item gets without a rule: the permissions for new items, or for a file
             or folder what the folder above it passes on.
         holdable: The actions a rule on the item may hold (`_rule_actions_on`).
     """

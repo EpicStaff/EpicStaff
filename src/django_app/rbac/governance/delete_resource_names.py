@@ -12,7 +12,7 @@ RBAC_RESOURCE_NAMES: dict[str, str] = {
     "rbac.Role": "roles",
 }
 
-# Role sub-detail (its Default Actions and its own rules on single items) is implied by
+# Role sub-detail (its permissions for new items and its own rules on single items) is implied by
 # "roles", and a resource's last-edit record goes with the resource. The delete target's own row is always part of the cascade
 # Collector.collect([instance]) reports, but the target is already identified by
 # organization_id/user_id, not an affected resource.

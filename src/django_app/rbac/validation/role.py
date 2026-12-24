@@ -206,7 +206,7 @@ class RoleValidationService(BaseRBACValidator):
                 errors.append(
                     FieldError(
                         f"{field}.actions",
-                        f"Actions {bad_platform} are platform-level (superadmin-only) "
+                        f"Permissions {bad_platform} are platform-level (superadmin-only) "
                         f"and cannot be granted.",
                     )
                 )
@@ -216,7 +216,7 @@ class RoleValidationService(BaseRBACValidator):
                 errors.append(
                     FieldError(
                         f"{field}.actions",
-                        f"Actions {bad} are not applicable to {resource_type}.",
+                        f"Permissions {bad} are not applicable to {resource_type}.",
                     )
                 )
                 continue
@@ -232,7 +232,7 @@ class RoleValidationService(BaseRBACValidator):
 
         Each change is cleaned to `{entity_kind, entity_id, bitmask, include_inside}`; a
         `bitmask` of None removes the rule, and `include_inside` on a folder also removes
-        the rules inside it, whatever the folder gets. Whether the item exists, is a
+        the rules inside it that the saver can view, whatever the folder gets. Whether the item exists, is a
         folder and may hold the actions is not decided here.
         """
         if value is None:
@@ -310,10 +310,10 @@ class RoleValidationService(BaseRBACValidator):
         # An empty list asks for nothing, and an empty removal would still drop the
         # actions an item holds without View.
         if not actions:
-            return [FieldError(f"{field}.actions", "Name at least one action.")]
+            return [FieldError(f"{field}.actions", "Name at least one permission.")]
         unknown = [action for action in actions if action not in _ACTION_CODES]
         if unknown:
-            return [FieldError(f"{field}.actions", f"Unknown actions {unknown}.")]
+            return [FieldError(f"{field}.actions", f"Unknown permissions {unknown}.")]
         return []
 
     @staticmethod
@@ -356,5 +356,5 @@ class RoleValidationService(BaseRBACValidator):
             return [FieldError(f"{field}.actions", "Must be a list or null.")]
         unknown = [action for action in actions if action not in _ACTION_CODES]
         if unknown:
-            return [FieldError(f"{field}.actions", f"Unknown actions {unknown}.")]
+            return [FieldError(f"{field}.actions", f"Unknown permissions {unknown}.")]
         return []

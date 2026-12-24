@@ -20,6 +20,22 @@ export const FLAT_ENTITY_KINDS_OF_RESOURCE: ReadonlyMap<string, FlatEntityKind[]
     [ResourceCode.Secrets, ['secret']],
 ]);
 
+/** How the texts name one item and many items of a resource type. */
+export interface ItemNouns {
+    one: string;
+    many: string;
+}
+
+/** The item nouns of the resource types with rules on single items; any other type is named by its own label. */
+export const ITEM_NOUNS_OF_RESOURCE: Partial<Record<string, ItemNouns>> = {
+    [ResourceCode.Flows]: { one: 'flow', many: 'flows' },
+    [ResourceCode.Agents]: { one: 'agent', many: 'agents' },
+    [ResourceCode.Tools]: { one: 'tool', many: 'tools' },
+    [ResourceCode.KnowledgeSources]: { one: 'knowledge source', many: 'knowledge sources' },
+    [ResourceCode.Secrets]: { one: 'secret', many: 'secrets' },
+    [ResourceCode.Files]: { one: 'file', many: 'files' },
+};
+
 const ENTITY_KINDS_OF_RESOURCE: ReadonlyMap<string, readonly EntityKind[]> = new Map<string, readonly EntityKind[]>([
     ...FLAT_ENTITY_KINDS_OF_RESOURCE,
     [ResourceCode.Files, ['file']],

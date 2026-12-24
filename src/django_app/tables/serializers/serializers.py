@@ -31,7 +31,7 @@ class _FileAccessWarningSerializer(serializers.Serializer):
     type = serializers.CharField(read_only=True)
     path = serializers.CharField(read_only=True, help_text="The file or folder, from the org root.")
     source = serializers.CharField(
-        read_only=True, help_text="The node or surface whose row lost the actions."
+        read_only=True, help_text="The node or surface whose row lost the permissions."
     )
     actions = serializers.ListField(child=serializers.CharField(), read_only=True)
     message = serializers.CharField(read_only=True)

@@ -9,7 +9,7 @@ _NO_ACTIONS = Permission(0)
 class ActionDependencies:
     """The actions a set of actions cannot be saved without.
 
-    Serves a role's default actions and its own rules on single items alike. The only
+    Serves a role's permissions for new items and its own rules on single items alike. The only
     strict dependency is "every action requires View"; cross-type hints stay advisory
     in `RECOMMENDED_WITH`.
 
