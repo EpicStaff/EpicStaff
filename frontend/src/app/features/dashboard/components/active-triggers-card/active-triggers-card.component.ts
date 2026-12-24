@@ -1,8 +1,8 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { UserDatePipe } from '@shared/pipes';
 import { largeDialogShellConfig } from '@shared/components';
+import { UserDatePipe } from '@shared/pipes';
 import { getRelativeTime } from '@shared/utils';
 
 import { DASHBOARD_TRIGGER_TYPES } from '../../constants/dashboard-trigger-types';
