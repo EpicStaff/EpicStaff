@@ -23,13 +23,7 @@ from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
-from tables.models import (
-    ClassificationDecisionTableNode,
-    Graph,
-    PythonCode,
-    PythonCodeTool,
-    PythonNode,
-)
+from tables.models import ClassificationDecisionTableNode, Graph, PythonCode, PythonNode
 from tables.services.transfer_jobs import job_service
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.transfer_job_helpers import export_via_job
@@ -44,6 +38,7 @@ from tests.import_export_tests.venv_fakes import (
     upstream_library,
     upstream_wheel,
 )
+from tools.models import PythonCodeTool
 
 pytestmark = pytest.mark.django_db
 

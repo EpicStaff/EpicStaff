@@ -4,8 +4,10 @@
     [isCreating]="isCreating()"
     [showUsage]="false"
     [readOnly]="cardReadOnly()"
+    [acceptDrops]="acceptDrops()"
     [isShared]="isShared()"
     [showMeta]="showMeta()"
+    [showLabels]="showLabels()"
     [currentPlace]="currentPlace()"
     [surfacePlaces]="surfacePlaces()"
     [placesBusy]="placesBusy()"
@@ -21,4 +23,9 @@
     (placesChange)="setSurfacePlaces.emit($event)"
     (duplicate)="duplicate.emit()"
     (deleteSurface)="deleteSurface.emit()"
-/>
+>
+    <ng-content
+        select="app-labels-field"
+        ngProjectAs="app-labels-field"
+    />
+</app-surface-card>

@@ -262,6 +262,22 @@ def test_login_takes_json_with_parameters_and_in_any_case(api_client, regular_us
     assert refresh_cookie_name() in response.cookies
 
 
+@pytest.mark.django_db
+@pytest.mark.usefixtures("refresh_cookie_secure", "no_login_throttle_counts")
+def test_login_records_the_last_login_time(api_client, regular_user):
+    assert regular_user.last_login is None
+
+    response = api_client.post(
+        reverse("login"),
+        data={"email": regular_user.email, "password": "UserStrongPass123!"},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    regular_user.refresh_from_db()
+    assert regular_user.last_login is not None
+
+
 # ---------------- Refresh rotation / logout / blacklist ----------------
 
 

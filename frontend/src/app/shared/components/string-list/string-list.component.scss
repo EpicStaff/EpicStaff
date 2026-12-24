@@ -17,6 +17,16 @@
     border: 1px solid var(--graphite-750);
     border-radius: 0.625rem;
 
+    // Tighter spacing for narrow side panels.
+    &--compact {
+        gap: 0.5rem;
+        padding: 0.5rem 0.75rem 0.75rem;
+    }
+
+    &--compact &__rows {
+        gap: 0.5rem;
+    }
+
     &__rows {
         display: flex;
         flex-direction: column;

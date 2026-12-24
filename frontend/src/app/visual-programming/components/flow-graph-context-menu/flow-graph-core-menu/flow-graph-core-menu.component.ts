@@ -245,7 +245,7 @@ export class FlowGraphCoreMenuComponent {
         return NODE_MENU_GROUPS.map((group) => ({
             title: group.title,
             blocks: group.types
-                .filter((type) => !this.flowReadOnly.isNodeTypeReadOnly(type))
+                .filter((type) => this.flowReadOnly.canCreateNodeType(type))
                 .map((type) => toBlock(type, keyHints.get(type) ?? null))
                 .filter((block) => block.label.toLowerCase().includes(term)),
         })).filter((group) => group.blocks.length > 0);

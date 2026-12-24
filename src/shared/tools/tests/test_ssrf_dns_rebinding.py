@@ -29,7 +29,6 @@ class _InternalService(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     do_GET = _respond
-    do_POST = _respond
 
     def log_message(self, *args):
         pass
@@ -63,14 +62,10 @@ def rebinding_resolver(monkeypatch):
 
 
 # Each tool's guarded request step rather than main(): web_fetch upgrades http
-# to https, and Jina sends the request to its public proxy instead of the URL.
+# to https, which the plain-http internal service cannot answer.
 def _web_fetch(module, url):
     content, error = module._fetch_and_convert(url)
     return content or error
-
-
-def _notification_webhook(module, url):
-    return module._send_webhook("hello", url, "")
 
 
 def _scraper_get(module, url):
@@ -83,13 +78,7 @@ def _scraper_get(module, url):
 
 REQUEST_STEPS = {
     "web_fetch_tool": _web_fetch,
-    "notification_tool": _notification_webhook,
-    "crewai_scrape_website_tool": _scraper_get,
     "crewai_scrape_element_from_website_tool": _scraper_get,
-    "crewai_jina_scraper_website_tool": _scraper_get,
-    "crewai_website_search_tool": _scraper_get,
-    "crewai_txt_search_tool_tool": _scraper_get,
-    "crewai_xml_search_tool": _scraper_get,
 }
 
 

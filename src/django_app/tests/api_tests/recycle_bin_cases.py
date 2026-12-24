@@ -15,17 +15,16 @@ from tables.models import (
     KeyValueTable,
     KeyValueTableEntry,
     PythonCode,
-    PythonCodeTool,
     SourceCollection,
     TaskNode,
     WebhookTrigger,
 )
 from realtime.models import RealtimeChannel
 from tables.graph_versioning.services import GraphVersioningService
-from tables.models.mcp_models import McpTool
 from tables.services.recycle_bin.registry import bin_resources
 from tables.services.secrets.secret_service import secret_service
 from tests.knowledge_content import stored_document_content
+from tools.models import McpTool, PythonCodeTool
 
 FLOWS_URL = "/api/graphs/"
 PYTHON_TOOLS_URL = "/api/python-code-tool/"

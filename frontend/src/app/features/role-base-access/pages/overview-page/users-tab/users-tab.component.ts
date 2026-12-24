@@ -22,6 +22,7 @@ import {
     ConfirmationDialogService,
     DeleteButtonComponent,
     EditButtonComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectItem,
@@ -69,9 +70,8 @@ import {
 } from '../../../utils';
 
 const STATUS_ITEMS: SelectItem[] = [
-    { name: 'Online', value: 'online' },
-    { name: 'Invited', value: 'invited' },
-    { name: 'Offline', value: 'offline' },
+    { name: 'Active', value: 'active' },
+    { name: 'Deactivated', value: 'deactivated' },
 ];
 
 @Component({
@@ -262,7 +262,7 @@ export class UsersTabComponent {
     }
 
     statusLabel(status: string): string {
-        const labels: Record<string, string> = { online: 'Online', invited: 'Invited', offline: 'Offline' };
+        const labels: Record<string, string> = { active: 'Active', deactivated: 'Deactivated' };
         return labels[status] ?? status;
     }
 
@@ -440,18 +440,18 @@ export class UsersTabComponent {
         // SA → Create User (email/password/superadmin + memberships).
         // Delegated → Create Membership (link existing account to org).
         const ref = this.permissionsService.isSuperadmin
-            ? this.dialog.open(CreateUserDialogComponent, {
-                  width: 'calc(100vw - 2rem)',
-                  height: 'calc(100vh - 2rem)',
-                  disableClose: true,
-                  data: { user } as UserDialogData,
-              })
-            : this.dialog.open(CreateMembershipDialogComponent, {
-                  width: 'calc(100vw - 2rem)',
-                  height: 'calc(100vh - 2rem)',
-                  disableClose: true,
-                  data: { user } as MembershipDialogData,
-              });
+            ? this.dialog.open(
+                  CreateUserDialogComponent,
+                  largeDialogShellConfig({
+                      data: { user } as UserDialogData,
+                  })
+              )
+            : this.dialog.open(
+                  CreateMembershipDialogComponent,
+                  largeDialogShellConfig({
+                      data: { user } as MembershipDialogData,
+                  })
+              );
 
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (result) {
@@ -504,8 +504,8 @@ export class UsersTabComponent {
             roles,
             organization: orgs?.map((o) => o.id),
             organizationDetails: orgs,
-            lastActive: null,
-            status: user.isActive ? 'online' : 'offline',
+            lastActive: user.lastLogin ? new Date(user.lastLogin) : null,
+            status: user.isActive ? 'active' : 'deactivated',
         };
     }
 

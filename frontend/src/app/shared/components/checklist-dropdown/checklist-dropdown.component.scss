@@ -1,0 +1,96 @@
+@use '../../../../styles/checklist-panel' as checklist;
+@use '../../../../styles/header-action-buttons' as header-actions;
+
+:host {
+    display: block;
+    width: 100%;
+}
+
+.trigger-host {
+    @include header-actions.tooltip-host;
+    display: flex;
+    width: 100%;
+}
+
+.trigger-btn {
+    @include checklist.trigger;
+
+    &:disabled {
+        cursor: not-allowed;
+        color: var(--color-text-secondary);
+
+        .trigger-text {
+            color: var(--color-text-secondary);
+        }
+
+        &:hover {
+            border-color: var(--color-input-border);
+        }
+    }
+}
+
+.dropdown-panel {
+    @include checklist.panel;
+    padding-top: 1.25rem;
+    // As wide as the trigger: the overlay pane gets the trigger's width on open.
+    width: 100%;
+}
+
+.checklist-search {
+    @include checklist.search;
+}
+
+.checklist-list {
+    @include checklist.list;
+}
+
+.empty-text {
+    @include checklist.empty-text;
+}
+
+.checklist-row {
+    @include checklist.row;
+    padding-left: 0.75rem;
+    min-width: 0;
+
+    // Name and email are cut apart, so each shows its own tooltip when cut.
+    &__text {
+        display: flex;
+        flex: 1;
+        min-width: 0;
+    }
+
+    &__label,
+    &__secondary {
+        @include checklist.row-text;
+        flex: 0 1 auto;
+    }
+
+    &__secondary {
+        margin-left: 0.5rem;
+        color: var(--color-text-secondary);
+    }
+
+    &--readonly {
+        cursor: default;
+
+        &:hover,
+        &:focus-within,
+        &:active {
+            border-color: var(--fog-alpha-16);
+            background: var(--color-input-background);
+        }
+    }
+}
+
+.dropdown-panel--readonly {
+    padding-bottom: 0.75rem;
+
+    .checklist-list:focus {
+        outline: none;
+    }
+}
+
+.dropdown-footer {
+    @include checklist.footer;
+}

@@ -14,8 +14,7 @@ from tables.models.graph_models import (
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
@@ -25,6 +24,7 @@ from realtime.models import RealtimeChannel, TwilioChannel
 from tables.serializers.model_serializers import PythonCodeSerializer
 from tables.services.secrets import secret_service
 from tests.error_envelope import details_by_attr, error_text
+from tools.models import McpTool, PythonCodeTool
 
 
 @pytest.fixture

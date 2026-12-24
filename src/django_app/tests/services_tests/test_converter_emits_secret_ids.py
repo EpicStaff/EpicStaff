@@ -1,6 +1,5 @@
 import pytest
 
-from tables.models import McpTool
 from ai_models.models import (
     EmbeddingConfig,
     EmbeddingModel,
@@ -11,6 +10,7 @@ from ai_models.models import (
 from rbac.models import Organization
 from tables.services.converter_service import ConverterService
 from tables.services.secrets import secret_service
+from tools.models import McpTool
 
 
 @pytest.fixture

@@ -1,5 +1,4 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { hasModifierKey } from '@angular/cdk/keycodes';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     ChangeDetectionStrategy,
@@ -12,11 +11,17 @@ import {
     viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ButtonComponent, HelpTooltipComponent, SelectComponent, SelectItem } from '@shared/components';
+import {
+    ButtonComponent,
+    DialogShellComponent,
+    HelpTooltipComponent,
+    SelectComponent,
+    SelectItem,
+} from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { AssignableUsersResponse, FullMembership, Organization } from '@shared/models';
 import { forkJoin, map, Observable, of } from 'rxjs';
-import { catchError, filter, finalize } from 'rxjs/operators';
+import { catchError, finalize } from 'rxjs/operators';
 
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ToastService } from '../../../../services/notifications';
@@ -35,7 +40,14 @@ export interface MembershipDialogData {
     templateUrl: './create-membership-dialog.component.html',
     styleUrls: ['./create-membership-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [ButtonComponent, EnterSubmitDirective, HelpTooltipComponent, SelectComponent, StepAssignToOrgComponent],
+    imports: [
+        ButtonComponent,
+        DialogShellComponent,
+        EnterSubmitDirective,
+        HelpTooltipComponent,
+        SelectComponent,
+        StepAssignToOrgComponent,
+    ],
 })
 export class CreateMembershipDialogComponent implements OnInit {
     private destroyRef = inject(DestroyRef);
@@ -56,6 +68,7 @@ export class CreateMembershipDialogComponent implements OnInit {
     isLoadingUsers = signal<boolean>(false);
 
     editMode = computed(() => this.editUser() !== null);
+    protected readonly dialogTitle = computed(() => (this.editMode() ? 'Edit Membership' : 'Add Membership'));
     existingMemberships = computed<FullMembership[]>(() => this.editUser()?.memberships ?? []);
 
     userSelectItems = computed<SelectItem<number>[]>(() =>
@@ -76,18 +89,6 @@ export class CreateMembershipDialogComponent implements OnInit {
     submitDisabled = computed(() => this.isSubmitting() || this.hasInvalidInput());
 
     ngOnInit(): void {
-        // disableClose keeps a stray backdrop click from losing the form; Escape is asked for, so it cancels.
-        // A dropdown that closed on this Escape has taken it.
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape' && !hasModifierKey(event) && !event.defaultPrevented),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe((event) => {
-                event.preventDefault();
-                this.onClose();
-            });
-
         const currentUser = this.profileService.currentUserSignal();
         if (currentUser) {
             this.availableOrganizations.set(

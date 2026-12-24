@@ -397,7 +397,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 4px 0;
+    padding: 4px 20px;
 
     &__dots {
         display: inline-flex;
@@ -478,8 +478,8 @@
 .prompt-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.375rem;
-    padding: 0.5rem 1rem 0;
+    gap: 6px;
+    padding: 8px 20px 0;
 }
 
 // Chip text comes from the assistant, so its length is unknown: cut it with an ellipsis; the tooltip shows it whole, only when it is cut.
@@ -498,6 +498,9 @@
     flex-shrink: 0;
 
     &__container {
+        display: flex;
+        align-items: center;
+        gap: 8px;
         margin: 8px 20px 0;
         padding: 6px 8px;
         border: 1px solid var(--ep-color-border);
@@ -511,9 +514,12 @@
     }
 
     &__textarea {
-        width: 100%;
+        flex: 1 1 auto;
+        min-width: 0;
         display: block;
         box-sizing: border-box;
+        margin: 0;
+        padding: 0;
         border: none;
         outline: none;
         resize: none;
@@ -525,6 +531,7 @@
         min-height: 20px;
         max-height: 50vh;
         overflow-y: auto;
+        vertical-align: middle;
 
         &::placeholder {
             color: var(--ep-color-text-muted);
@@ -540,9 +547,9 @@
         display: flex;
         align-items: center;
         justify-content: flex-end;
+        margin-top: auto;
         gap: 8px;
-        margin-top: 4px;
-        padding-top: 4px;
+        flex-shrink: 0;
     }
 
     &__send-btn {

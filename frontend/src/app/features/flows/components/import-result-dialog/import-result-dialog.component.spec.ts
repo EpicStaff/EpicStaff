@@ -1,10 +1,11 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { ImportResult, SkippedImportEntry } from '../../../../core/models/import-result.model';
+import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { ImportResultDialogComponent } from './import-result-dialog.component';
 
 /** jsdom has no ResizeObserver; the dialog watches its summary strip with one. */
@@ -31,7 +32,7 @@ function render(importResult: ImportResult): HTMLElement {
             provideRouter([]),
             provideHttpClient(),
             provideHttpClientTesting(),
-            { provide: DialogRef, useValue: { close: vi.fn() } },
+            provideFakeDialogRef(),
             { provide: DIALOG_DATA, useValue: { importResult } },
         ],
     });
@@ -142,4 +143,19 @@ describe('ImportResultDialogComponent', () => {
             expect(text(host, '[data-test="import-result-unsupported"]')).toBe(unsupportedLine);
         }
     );
+
+    it.each([
+        { reported: 'no warnings', warnings: undefined, shown: [] },
+        { reported: 'an empty list', warnings: [], shown: [] },
+        {
+            reported: 'two warnings',
+            warnings: ['Approvers of "Sign-off" were removed.', 'Approvers of "Legal" were removed.'],
+            shown: ['Approvers of "Sign-off" were removed.', 'Approvers of "Legal" were removed.'],
+        },
+    ])('shows each warning the server reports as its own note when it reports $reported', ({ warnings, shown }) => {
+        const host = render({ warnings });
+
+        const notes = Array.from(host.querySelectorAll('app-warning-note'), (note) => note.textContent?.trim());
+        expect(notes).toEqual(shown);
+    });
 });

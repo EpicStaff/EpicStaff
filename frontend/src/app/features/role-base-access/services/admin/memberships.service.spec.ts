@@ -19,6 +19,7 @@ function membership(id: number): AdminMembershipRow {
             avatar_url: null,
             is_superadmin: false,
             is_active: true,
+            last_login: null,
         },
         role: { id: 3, name: 'Member' },
         org: { id: 1, name: 'A' },

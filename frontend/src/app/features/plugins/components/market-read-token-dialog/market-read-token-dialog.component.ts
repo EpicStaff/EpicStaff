@@ -5,7 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl } from '@angular/forms';
 import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { filter, finalize } from 'rxjs';
+import { finalize } from 'rxjs';
 
 import { MarketSource } from '../../models/market.model';
 import { MarketSourcesApiService } from '../../services/market-sources-api.service';
@@ -56,13 +56,7 @@ export class MarketReadTokenDialogComponent {
     private readonly destroyRef = inject(DestroyRef);
 
     constructor() {
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape'),
-                takeUntilDestroyed()
-            )
-            .subscribe(() => this.close());
-        // The close button closes the dialog without going through `close()`: the token goes with the dialog all the same.
+        // ✕ and Esc close the dialog without going through `close()`: the token goes with the dialog all the same.
         this.destroyRef.onDestroy(() => this.tokenControl.reset());
     }
 

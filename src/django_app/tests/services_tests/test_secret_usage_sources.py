@@ -11,10 +11,7 @@ import pytest
 
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from rbac.models import Organization
-from tables.models import (
-    PythonCode,
-    PythonCodeTool,
-)
+from tables.models import PythonCode
 from tables.models.graph_models import (
     Graph,
     PythonNode,
@@ -38,6 +35,7 @@ from tables.services.secrets.usage_sources import (
     SHAPE_PROJECTIONS,
     usage_sources,
 )
+from tools.models import PythonCodeTool
 
 DECLARING_CODE = 'def main(**kwargs):\n    return get_secret("USAGE_KEY")\n'
 

@@ -119,6 +119,20 @@
             }
         }
 
+        // The trigger as a search field (searchInTrigger): the box of the button, with the field filling it.
+        &--search {
+            cursor: text;
+
+            &:focus-within {
+                border-color: var(--accent-color);
+            }
+
+            &.selector__btn--disabled {
+                cursor: not-allowed;
+                opacity: 0.7;
+            }
+        }
+
         // 16 + 16px funnel + 5 + 16px chevron + 12, with the border: the 67px of the design.
         &--icon-only {
             gap: 0.3125rem;
@@ -325,6 +339,26 @@
 
         &:focus {
             border-color: var(--purple-primary);
+        }
+    }
+
+    &__trigger-search {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        padding: 0;
+        border: none;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        outline: none;
+
+        &::placeholder {
+            color: var(--color-input-text-placeholder);
+        }
+
+        &:disabled {
+            cursor: not-allowed;
         }
     }
 

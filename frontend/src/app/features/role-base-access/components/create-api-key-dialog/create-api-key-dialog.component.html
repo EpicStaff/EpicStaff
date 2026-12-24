@@ -1,6 +1,8 @@
 <app-dialog-shell
     data-test="api-key-dialog"
     [dialogTitle]="step() === 'pending' ? 'Create API key' : 'API key created'"
+    [closeDisabled]="loading()"
+    [closeOnBackdrop]="false"
     (appEnterSubmit)="onEnterSubmit()"
     [appEnterSubmitDisabled]="isEnterSubmitDisabled()"
 >

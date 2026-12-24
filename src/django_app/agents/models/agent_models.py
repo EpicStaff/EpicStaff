@@ -127,14 +127,12 @@ class AgentDefinition(
         help_text="Max retries when enforcing structured-output schema validation.",
     )
 
-    group = models.ForeignKey(
+    labels = models.ManyToManyField(
         "tables.Label",
-        on_delete=models.SET_NULL,
-        null=True,
         blank=True,
         limit_choices_to={"scope": "agent"},
         related_name="agent_definitions",
-        help_text="Agent-scope label this agent is grouped under. Null means ungrouped; deleting the group un-groups the agent.",
+        help_text="Agent-scope labels of this agent, from the agent's own organization.",
     )
 
     # Surface linkage (through AgentDefaultSurface)

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, OnInit, viewChild } from '@angular/core';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { GraphSessionStatus } from '@shared/models';
 import { Subject } from 'rxjs';
@@ -20,6 +20,8 @@ import { GraphMessage } from '../../models/graph-session-message.model';
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class RunningGraphComponent implements OnInit, OnDestroy {
+    private readonly graphMessages = viewChild(GraphMessagesComponent);
+
     public graphId: number | null = null;
     public sessionId: string | null = null;
     public graphData: GraphDto | null = null;
@@ -94,6 +96,7 @@ export class RunningGraphComponent implements OnInit, OnDestroy {
             .subscribe({
                 next: () => {
                     this.currentSessionStatus = GraphSessionStatus.STOP;
+                    this.graphMessages()?.markStopped();
                     this.cdr.markForCheck();
                 },
                 error: () => {

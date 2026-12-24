@@ -11,14 +11,13 @@ import pytest
 
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from tables.graph_versioning.services import GraphVersioningService
-from tables.models import Edge, PythonCode, PythonCodeTool, PythonCodeToolConfig, StartNode
+from tables.models import Edge, PythonCode, StartNode
 from tables.services.converter_service import ConverterService
 from tables.services.copy_services.graph_copy_service import GraphCopyService
-from tables.services.copy_services.python_code_tool_copy_service import (
-    PythonCodeToolCopyService,
-)
 from tables.services.session_manager_service import SessionManagerService
 from tests.python_code_slots import PYTHON_CODE_SLOT_IDS, PYTHON_CODE_SLOTS
+from tools.models import PythonCodeTool, PythonCodeToolConfig
+from tools.services.copy_services.python_code_tool_copy_service import PythonCodeToolCopyService
 
 # Distinct from the default, so a path that drops the value and falls back fails.
 STORED_SECONDS = 7

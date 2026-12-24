@@ -1,8 +1,9 @@
 import pytest
 
 from agents.models import Surface
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool
 
 SURFACES_URL = "/api/surfaces/"
 

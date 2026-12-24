@@ -14,6 +14,7 @@ import {
     output,
     OutputRefSubscription,
     signal,
+    untracked,
     ViewChild,
     ViewContainerRef,
 } from '@angular/core';
@@ -73,6 +74,8 @@ export class VariableHighlightTextareaComponent implements ControlValueAccessor,
     public readonly placeholder = input<string>('');
     public readonly rows = input<number>(3);
     public readonly disabled = input<boolean>(false);
+    /** Shows the value but takes no edits, without the faded disabled look; unlike `disabled`, it leaves the form control alone. */
+    public readonly readonly = input<boolean>(false);
     public readonly invalid = input<boolean>(false);
 
     public readonly label = input<string>('');
@@ -93,6 +96,7 @@ export class VariableHighlightTextareaComponent implements ControlValueAccessor,
 
     private readonly controlDisabled = signal(false);
     public readonly isDisabled = computed(() => this.disabled() || this.controlDisabled());
+    private readonly isLocked = computed(() => this.isDisabled() || this.readonly());
 
     private readonly viewReady = signal(false);
     private cvaActive = false;
@@ -136,6 +140,10 @@ export class VariableHighlightTextareaComponent implements ControlValueAccessor,
         });
 
         effect(() => {
+            if (this.isLocked()) untracked(() => this.closeDropdown());
+        });
+
+        effect(() => {
             if (this.dropdownOpen()) {
                 this.openOverlay();
             } else {
@@ -176,7 +184,7 @@ export class VariableHighlightTextareaComponent implements ControlValueAccessor,
     }
 
     onInput(event: Event): void {
-        if (this.isDisabled()) return;
+        if (this.isLocked()) return;
         const textarea = event.target as HTMLTextAreaElement;
         const newValue = textarea.value;
         this.displayValue.set(newValue);
@@ -252,6 +260,10 @@ export class VariableHighlightTextareaComponent implements ControlValueAccessor,
     }
 
     private checkForTrigger(cursorPosition: number): void {
+        if (this.isLocked()) {
+            this.closeDropdown();
+            return;
+        }
         const text = this.displayValue();
         const textBeforeCursor = text.substring(0, cursorPosition);
         const openIndex = textBeforeCursor.lastIndexOf('{');
@@ -294,7 +306,7 @@ export class VariableHighlightTextareaComponent implements ControlValueAccessor,
 
     /** Inserts `{name}` at the current caret position (or at the end, if unfocused) — for callers outside the `{`-trigger flow, e.g. a click-to-insert chip list. */
     insertAtCursor(name: string): void {
-        if (this.isDisabled()) return;
+        if (this.isLocked()) return;
 
         const textarea = this.textareaRef.nativeElement;
         const current = this.displayValue();
@@ -320,7 +332,7 @@ export class VariableHighlightTextareaComponent implements ControlValueAccessor,
 
     private insertVariable(name: string): void {
         const openIndex = this.triggerIndex();
-        if (openIndex == null) return;
+        if (openIndex == null || this.isLocked()) return;
 
         const textarea = this.textareaRef.nativeElement;
         const text = this.displayValue();

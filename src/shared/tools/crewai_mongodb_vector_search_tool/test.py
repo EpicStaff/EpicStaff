@@ -9,7 +9,6 @@ print(tool.main(
     database_name="test_db",
     collection_name="test_collection",
     vector_index_name="vector_index",
-    text_key="text",
     embedding_key="embedding",
     dimensions=1536,
     embedding_model="text-embedding-3-large",

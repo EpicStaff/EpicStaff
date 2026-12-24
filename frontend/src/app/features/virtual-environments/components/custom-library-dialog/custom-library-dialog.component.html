@@ -12,6 +12,7 @@
     <app-dialog-shell
         [dialogTitle]="title()"
         [closeDisabled]="isSaving()"
+        [closeOnBackdrop]="false"
         [closeResult]="dismissResult()"
     >
         @if (!isManaging()) {

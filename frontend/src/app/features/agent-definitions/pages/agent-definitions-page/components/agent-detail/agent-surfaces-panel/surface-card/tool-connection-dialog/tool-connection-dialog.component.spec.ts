@@ -5,6 +5,7 @@ import { By } from '@angular/platform-browser';
 import { EnterSubmitDirective } from '@shared/directives';
 import { EMPTY } from 'rxjs';
 
+import { createFakeDialogRef } from '../../../../../../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { SurfacePythonTool } from '../../../../../../../models/surface.model';
 import { SurfaceToolOption } from '../../../../../../../models/surface-card.model';
 import { ToolConnectionDialogComponent } from './tool-connection-dialog.component';
@@ -42,7 +43,7 @@ function render(readOnly: boolean): {
     TestBed.configureTestingModule({
         providers: [
             { provide: DIALOG_DATA, useValue: { tool: TOOL, connection: CONNECTION, readOnly } },
-            { provide: DialogRef, useValue: { close, keydownEvents: EMPTY } },
+            { provide: DialogRef, useValue: { ...createFakeDialogRef(), close, keydownEvents: EMPTY } },
         ],
     });
     // The shell, the footer buttons and icons stay plain custom elements: a click on one still reaches the dialog.

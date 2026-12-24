@@ -1,6 +1,7 @@
 <app-dialog-shell
     dialogTitle="Add a market source"
     [closeDisabled]="isBusy()"
+    [closeOnBackdrop]="false"
     (appEnterSubmit)="checkMarket()"
     [appEnterSubmitDisabled]="isEnterDisabled()"
 >

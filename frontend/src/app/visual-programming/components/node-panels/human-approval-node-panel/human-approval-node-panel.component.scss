@@ -1,0 +1,74 @@
+@use '../../../styles/node-panel-mixins.scss' as mixins;
+
+.panel-container {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
+.panel-content {
+    @include mixins.panel-content;
+}
+
+.form-container {
+    @include mixins.form-container;
+}
+
+@include mixins.field-isolated-spacing;
+
+.approver-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.choices {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    &__hint {
+        margin: 0;
+        color: var(--color-ks-transparent-text-60);
+    }
+}
+
+// The unit select takes the full row under Forever, about 60% next to the amount stepper otherwise.
+.timeout {
+    display: flex;
+    flex-direction: column;
+
+    &__row {
+        display: flex;
+        gap: 8px;
+    }
+
+    &__unit {
+        flex: 3 1 0;
+        min-width: 0;
+    }
+
+    &__value {
+        flex: 2 1 0;
+        min-width: 0;
+    }
+
+    &__readonly {
+        color: var(--color-text-primary);
+    }
+}
+
+.choices__toggles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+}
+
+.choices__toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+}

@@ -4,9 +4,10 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { LABELS_STORE } from '@shared/services';
-import { of, Subject } from 'rxjs';
+import { of } from 'rxjs';
 
 import { ConfigService } from '../../../../services/config';
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { CreateFlowDialogComponent } from './create-flow-dialog.component';
 
 const GRAPHS_URL = '/api/graphs/';
@@ -34,7 +35,7 @@ describe('CreateFlowDialogComponent', () => {
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
                 { provide: LABELS_STORE, useValue: labels },
-                { provide: DialogRef, useValue: { close, keydownEvents: new Subject<KeyboardEvent>() } },
+                { provide: DialogRef, useValue: { ...createFakeDialogRef(), close } },
                 { provide: DIALOG_DATA, useValue: { isEdit: false } },
             ],
         });

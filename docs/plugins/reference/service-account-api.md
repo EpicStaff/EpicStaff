@@ -86,7 +86,7 @@ X-EpicStaff-On-Behalf-Of: 17            (optional: see below)
   running one `flows: use`, storing a file `files: create`, and so on. Anything else gets
   `403 permission_denied`. See [Declare what your backend may do](../how-to/declare-access.md).
 - **What it may never do.** Endpoints that only people use refuse it with `403 permission_denied`
-  ("Plugin service accounts cannot use this endpoint."): personal audit filter presets, tool
+  ("Plugin service accounts cannot use this endpoint."): personal audit filter presets,
   favorites, the flow assistant, realtime voice sessions and outgoing notification mail. Account,
   organization, role, membership and API-key management, the plugin administration, purging the
   recycle bin and the WebSocket and SSE tickets never read a plugin key (`401`).

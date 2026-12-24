@@ -48,6 +48,8 @@ export class ToggleSwitchComponent implements ControlValueAccessor {
      * what a press does; it then describes the switch for assistive technology too. Null: the name.
      */
     readonly tooltip = input<string | null>(null);
+    /** `data-testid` of the inner checkbox, the element a test clicks and reads. */
+    readonly inputTestId = input<string | null>(null);
 
     private checkedState = signal(false);
 

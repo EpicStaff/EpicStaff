@@ -1,8 +1,12 @@
-"""A storage-side AccessDenied (the account's policy) surfaces as a readable permission error."""
+"""Storage a run may not use surfaces as a readable permission error.
+
+Either the storage server answers AccessDenied (the account's policy), or the run was given
+no storage at all.
+"""
 
 import pytest
 
-from epicstaff_storage import StoragePermissionError
+from epicstaff_storage import EpicStaffStorage, StoragePermissionError
 from fakes import make_client_error
 
 
@@ -44,3 +48,16 @@ def test_other_storage_errors_stay_runtime_errors(monkeypatch, storage, fake_cli
         storage.write("docs/a.txt", "x")
 
     assert not isinstance(exc_info.value, StoragePermissionError)
+
+
+@pytest.mark.parametrize("missing", [["ENDPOINT", "ACCESS_KEY", "SECRET_KEY", "BUCKET_NAME"], ["ACCESS_KEY"]])
+def test_a_run_without_storage_is_refused_without_naming_its_environment(monkeypatch, missing):
+    for name in ("ENDPOINT", "ACCESS_KEY", "SECRET_KEY", "BUCKET_NAME"):
+        monkeypatch.setenv(f"STORAGE_{name}", "http://storage.test")
+    for name in missing:
+        monkeypatch.delenv(f"STORAGE_{name}")
+
+    with pytest.raises(StoragePermissionError) as exc_info:
+        EpicStaffStorage().read("docs/a.txt")
+
+    assert "STORAGE_" not in str(exc_info.value)

@@ -4,7 +4,7 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { ButtonComponent, DialogShellComponent, LoadingSpinnerComponent } from '@shared/components';
 import { formatFileSize } from '@shared/utils';
-import { filter, finalize, map, Observable } from 'rxjs';
+import { finalize, map, Observable } from 'rxjs';
 
 import { PluginDetail, PluginGrant } from '../../models/plugin-admin.model';
 import { PluginPreviewListView } from '../../models/plugin-preview-view.model';
@@ -151,12 +151,6 @@ export class PluginPurgeDialogComponent implements OnInit {
     private readonly destroyRef = inject(DestroyRef);
 
     ngOnInit(): void {
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape'),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe(() => this.close());
         this.loadPreview();
     }
 

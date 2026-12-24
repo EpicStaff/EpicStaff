@@ -20,6 +20,7 @@ class MembershipResponseSerializer(serializers.Serializer):
                 "display_name": user.display_name,
                 "avatar_url": build_avatar_url(user, self.context.get("request")),
                 "is_active": user.is_active,
+                "last_login": user.last_login,
             },
             "role": {"id": instance.role_id, "name": instance.role.name},
             "joined_at": instance.joined_at,

@@ -40,8 +40,8 @@ from agents.models import (
     SurfacePythonTool,
     ToolMode,
 )
-from django.db.models import Q
-from tables.models import McpTool, PythonCodeTool
+from django.db.models import Count, Q, QuerySet
+from tools.models import McpTool, PythonCodeTool
 
 
 @dataclass(frozen=True)
@@ -154,19 +154,119 @@ def _surfaces_by_tool(
     return surfaces_by_tool
 
 
+def _catalog_surface_links(org_id: int, tool_class: type) -> QuerySet:
+    """The catalog-surface rows of `org_id` that count as using a tool of `tool_class`."""
+    return _TOOL_KIND_REGISTRY[tool_class].catalog_model.objects.filter(
+        mode=ToolMode.ALLOW, surface__org_id=org_id
+    )
+
+
+def _task_inline_surface_links(org_id: int, tool_class: type) -> QuerySet:
+    """The task-node inline-surface rows of `org_id` that count as using a tool of `tool_class`."""
+    return _TOOL_KIND_REGISTRY[tool_class].task_inline_model.objects.filter(
+        mode=ToolMode.ALLOW, inline_surface__task_node__graph__org_id=org_id
+    )
+
+
+def _agent_inline_surface_links(org_id: int, tool_class: type) -> QuerySet:
+    """The agent-node inline-surface rows of `org_id` that count as using a tool of `tool_class`."""
+    return _TOOL_KIND_REGISTRY[tool_class].agent_inline_model.objects.filter(
+        mode=ToolMode.ALLOW, agent_inline_surface__agent_node__graph__org_id=org_id
+    )
+
+
+def usage_counts(
+    org_id: int, tool_class: type, ids: list[int] | None = None
+) -> dict[int, dict[str, int]]:
+    """Per-bucket usage counts of `tool_class` rows in `org_id`, keyed by tool id.
+
+    Counts the same rows `get_tools_usage` does, with one grouped query per link family
+    rather than a subquery per tool, so it costs three queries for one tool or every tool.
+    Only `org_id`'s surfaces count: a built-in tool used by another org reads 0.
+
+    Args:
+        ids: Tools to count; `None` counts every tool `org_id` uses.
+
+    Returns:
+        `{tool_id: {"agent_surface", "shared_surface", "inline_surface"}}`; a tool with
+        no usage is absent.
+    """
+    tool_field = _TOOL_KIND_REGISTRY[tool_class].tool_field
+    id_filter = {} if ids is None else {f"{tool_field}__in": ids}
+    counts: dict[int, dict[str, int]] = defaultdict(_zero_counts)
+
+    catalog = (
+        _catalog_surface_links(org_id, tool_class)
+        .filter(**id_filter)
+        .order_by()
+        .values(tool_field)
+        .annotate(
+            agent_surface=Count("pk", filter=Q(surface__owner_agent__isnull=False)),
+            shared_surface=Count("pk", filter=Q(surface__owner_agent__isnull=True)),
+        )
+        .values_list(tool_field, "agent_surface", "shared_surface")
+    )
+    for tool_id, agent_surface, shared_surface in catalog:
+        counts[tool_id]["agent_surface"] = agent_surface
+        counts[tool_id]["shared_surface"] = shared_surface
+    for links in (
+        _task_inline_surface_links(org_id, tool_class),
+        _agent_inline_surface_links(org_id, tool_class),
+    ):
+        inline = (
+            links.filter(**id_filter)
+            .order_by()
+            .values(tool_field)
+            .annotate(link_count=Count("pk"))
+            .values_list(tool_field, "link_count")
+        )
+        for tool_id, link_count in inline:
+            counts[tool_id]["inline_surface"] += link_count
+    return dict(counts)
+
+
+def _zero_counts() -> dict[str, int]:
+    return {"agent_surface": 0, "shared_surface": 0, "inline_surface": 0}
+
+
+def usage_conditions(org_id: int, tool_class: type) -> dict[str, Q]:
+    """Per bucket, "the `tool_class` row has a usage in it" as a filter condition, plus `"any"`.
+
+    Each is `pk IN (<the org's links>)`: not correlated to the row, so the database reads
+    the links once for all rows rather than once per tool.
+
+    Returns:
+        `{"agent_surface", "shared_surface", "inline_surface", "any"}` to `Q` conditions.
+    """
+    tool_field = _TOOL_KIND_REGISTRY[tool_class].tool_field
+    catalog_links = _catalog_surface_links(org_id, tool_class)
+
+    def has(links: QuerySet) -> Q:
+        return Q(pk__in=links.values(tool_field))
+
+    inline = has(_task_inline_surface_links(org_id, tool_class)) | has(
+        _agent_inline_surface_links(org_id, tool_class)
+    )
+    return {
+        "agent_surface": has(catalog_links.filter(surface__owner_agent__isnull=False)),
+        "shared_surface": has(catalog_links.filter(surface__owner_agent__isnull=True)),
+        "inline_surface": inline,
+        # One catalog probe for both catalog buckets.
+        "any": has(catalog_links) | inline,
+    }
+
+
 def _catalog_surface_entries(org_id: int, tool_ids: list[int], tool_class: type):
     """Yields `(tool_id, bucket, entry)` for catalog-surface rows — one bulk
     query, split by `owner_agent_id` into the `agent_surface`/`shared_surface`
     buckets in Python."""
-    config = _TOOL_KIND_REGISTRY[tool_class]
-    catalog_model = config.catalog_model
-    tool_field = config.tool_field
+    tool_field = _TOOL_KIND_REGISTRY[tool_class].tool_field
 
-    rows = catalog_model.objects.filter(
-        mode=ToolMode.ALLOW,
-        surface__org_id=org_id,
-        **{f"{tool_field}__in": tool_ids},
-    ).values_list(tool_field, "surface_id", "surface__name", "surface__owner_agent_id")
+    rows = (
+        _catalog_surface_links(org_id, tool_class)
+        .filter(**{f"{tool_field}__in": tool_ids})
+        .values_list(tool_field, "surface_id", "surface__name", "surface__owner_agent_id")
+    )
 
     for tool_id, surface_id, surface_name, owner_agent_id in rows:
         bucket = "agent_surface" if owner_agent_id is not None else "shared_surface"
@@ -175,20 +275,18 @@ def _catalog_surface_entries(org_id: int, tool_ids: list[int], tool_class: type)
 
 def _task_inline_surface_entries(org_id: int, tool_ids: list[int], tool_class: type):
     """Yields `(tool_id, entry)` for task-node inline-surface rows."""
-    config = _TOOL_KIND_REGISTRY[tool_class]
-    inline_model = config.task_inline_model
-    tool_field = config.tool_field
+    tool_field = _TOOL_KIND_REGISTRY[tool_class].tool_field
 
-    rows = inline_model.objects.filter(
-        mode=ToolMode.ALLOW,
-        inline_surface__task_node__graph__org_id=org_id,
-        **{f"{tool_field}__in": tool_ids},
-    ).values_list(
-        tool_field,
-        "inline_surface__task_node__graph_id",
-        "inline_surface__task_node__graph__name",
-        "inline_surface__task_node__node_name",
-        "inline_surface__task_node_id",
+    rows = (
+        _task_inline_surface_links(org_id, tool_class)
+        .filter(**{f"{tool_field}__in": tool_ids})
+        .values_list(
+            tool_field,
+            "inline_surface__task_node__graph_id",
+            "inline_surface__task_node__graph__name",
+            "inline_surface__task_node__node_name",
+            "inline_surface__task_node_id",
+        )
     )
 
     for tool_id, graph_id, graph_name, node_name, node_id in rows:
@@ -204,20 +302,18 @@ def _task_inline_surface_entries(org_id: int, tool_ids: list[int], tool_class: t
 
 def _agent_inline_surface_entries(org_id: int, tool_ids: list[int], tool_class: type):
     """Yields `(tool_id, entry)` for agent-node inline-surface rows."""
-    config = _TOOL_KIND_REGISTRY[tool_class]
-    agent_inline_model = config.agent_inline_model
-    tool_field = config.tool_field
+    tool_field = _TOOL_KIND_REGISTRY[tool_class].tool_field
 
-    rows = agent_inline_model.objects.filter(
-        mode=ToolMode.ALLOW,
-        agent_inline_surface__agent_node__graph__org_id=org_id,
-        **{f"{tool_field}__in": tool_ids},
-    ).values_list(
-        tool_field,
-        "agent_inline_surface__agent_node__graph_id",
-        "agent_inline_surface__agent_node__graph__name",
-        "agent_inline_surface__agent_node__node_name",
-        "agent_inline_surface__agent_node_id",
+    rows = (
+        _agent_inline_surface_links(org_id, tool_class)
+        .filter(**{f"{tool_field}__in": tool_ids})
+        .values_list(
+            tool_field,
+            "agent_inline_surface__agent_node__graph_id",
+            "agent_inline_surface__agent_node__graph__name",
+            "agent_inline_surface__agent_node__node_name",
+            "agent_inline_surface__agent_node_id",
+        )
     )
 
     for tool_id, graph_id, graph_name, node_name, node_id in rows:

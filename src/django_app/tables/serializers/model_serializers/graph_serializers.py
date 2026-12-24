@@ -35,6 +35,7 @@ from tables.serializers.model_serializers.node_serializers.flow_control_serializ
     ClassificationDecisionTableNodeSerializer,
     DecisionTableNodeSerializer,
     EndNodeSerializer,
+    HumanApprovalNodeSerializer,
     StartNodeSerializer,
 )
 from tables.serializers.model_serializers.node_serializers.trigger_serializers import (
@@ -223,6 +224,7 @@ class GraphSerializer(
     end_node_list = EndNodeSerializer(many=True, read_only=True, source="end_node")
     telegram_trigger_node_list = TelegramTriggerNodeSerializer(many=True, read_only=True)
     schedule_trigger_node_list = ScheduleTriggerNodeSerializer(many=True, read_only=True)
+    human_approval_node_list = HumanApprovalNodeSerializer(many=True, read_only=True)
     label_ids = OrgScopedPrimaryKeyRelatedField(
         many=True,
         source="labels",
@@ -267,6 +269,7 @@ class GraphSerializer(
             "epicchat_enabled",
             "telegram_trigger_node_list",
             "schedule_trigger_node_list",
+            "human_approval_node_list",
             "label_ids",
             "graph_note_list",
             "save_version",

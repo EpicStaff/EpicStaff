@@ -15,14 +15,13 @@ import {
 export class IndexingConfirmationDialogService {
     private readonly dialog = inject(Dialog);
 
-    /** `true` to start indexing, `false` on Cancel, `'close'` on the close button (it closes with no result). */
+    /** `true` to start indexing, `false` on Cancel, `'close'` on the close button or Esc (both close with no result). */
     confirm(data: IndexingConfirmationDialogData): Observable<ConfirmationResult> {
         return this.dialog
-            .open<ConfirmationResult, IndexingConfirmationDialogData>(
-                IndexingConfirmationDialogComponent,
-                // Esc and a click outside do not close it (the knowledge tour points at it); the close button does.
-                dialogShellConfig({ data, disableClose: true })
-            )
+            .open<
+                ConfirmationResult,
+                IndexingConfirmationDialogData
+            >(IndexingConfirmationDialogComponent, dialogShellConfig({ data }))
             .closed.pipe(map((result) => result ?? 'close'));
     }
 }

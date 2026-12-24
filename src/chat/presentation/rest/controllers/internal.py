@@ -5,7 +5,7 @@ from uuid import UUID
 from application.orchestrators.conversation import ConversationOrchestrator
 from application.orchestrators.retention import RetentionOrchestrator
 from common.utils import INTEGER_COLUMN_MAX
-from domain.enums import TERMINAL_RUN_STATUSES
+from domain.enums import RUN_NOTICE_STATUSES, TERMINAL_RUN_STATUSES
 from domain.errors import UnknownRunError
 from infrastructure.callback_verifier import (
     SESSION_ID_HEADER,
@@ -16,6 +16,7 @@ from infrastructure.callback_verifier import (
 from litestar import Controller, Request, delete, get, post, status_codes
 from litestar.exceptions import ClientException
 from litestar.params import Parameter
+from pydantic import ValidationError
 
 from presentation.rest.guards import internal_api_key_guard
 from presentation.rest.schemas import internal as schemas
@@ -35,15 +36,17 @@ class InternalController(Controller):
     @post(
         path="/session-callbacks/{run_id:uuid}",
         status_code=status_codes.HTTP_200_OK,
-        summary="Signed completion callback from Django",
+        summary="Signed completion callback or session notice from Django",
     )
     async def session_callback(
         self, request: Request, run_id: UUID, conversations: ConversationOrchestrator
     ) -> dict[str, str]:
-        """Apply a run's result. The run id comes from the URL the chat handed Django at start.
+        """Apply a run's result, or a notice that it waits for a person (`wait_for_user`).
 
-        The session id is bound to the run on first sight, so the callback works even when
-        Django's start response never reached the chat. Unknown run → 404, so Django retries.
+        The run id comes from the URL the chat handed Django at start. The session id is bound
+        to the run on first sight, so the callback works even when Django's start response never
+        reached the chat. Unknown run → 404, so Django retries. A notice answers like a result:
+        applied, or ignored when stale or late.
         """
         raw_session_id = request.headers.get(SESSION_ID_HEADER)
         if not raw_session_id or not (raw_session_id.isascii() and raw_session_id.isdigit()):
@@ -74,8 +77,23 @@ class InternalController(Controller):
             or not isinstance(payload.get("status"), str)
         ):
             raise ClientException("Body does not describe the session named in the header.")
+        if payload["status"] in RUN_NOTICE_STATUSES:
+            try:
+                notice = schemas.RunNoticeInput.model_validate(payload)
+            except ValidationError as error:
+                raise ClientException("Body is not a valid session notice.") from error
+            outcome = await conversations.apply_run_notice(
+                run_id,
+                session_id,
+                sequence=notice.sequence,
+                paused_at=notice.changed_at,
+                expires_at=notice.expires_at,
+            )
+            return {"result": outcome.value}
         if payload["status"] not in TERMINAL_RUN_STATUSES:
-            raise ClientException(f"status must be one of {sorted(TERMINAL_RUN_STATUSES)}.")
+            raise ClientException(
+                f"status must be one of {sorted(TERMINAL_RUN_STATUSES | RUN_NOTICE_STATUSES)}."
+            )
         outcome = await conversations.apply_run_result(
             run_id,
             session_id,

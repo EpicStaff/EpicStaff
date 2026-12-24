@@ -1,47 +1,33 @@
-<div
-    class="create-folder-dialog"
+<app-dialog-shell
+    #shell
     data-test="add-files-dialog"
+    dialogTitle="Add files"
+    size="large"
+    bodyLayout="fill"
+    [showClose]="false"
+    [closeResult]="closeResult()"
+    [beforeClose]="confirmCloseDuringUpload"
     (appEnterSubmit)="onConfirm()"
     [appEnterSubmitDisabled]="!isValid() || isUploading()"
 >
-    <div class="create-folder-dialog__header">
-        <h2 class="create-folder-dialog__title">Add files</h2>
-        <div class="create-folder-dialog__header-actions">
-            <button
-                type="button"
-                class="create-folder-dialog__icon-btn create-folder-dialog__icon-btn--cancel"
-                aria-label="Cancel"
-                matTooltip="Cancel"
-                matTooltipPosition="above"
-                (click)="onCancel()"
-            >
-                <app-svg-icon
-                    icon="x-fill"
-                    size="16px"
-                ></app-svg-icon>
-            </button>
-            <button
-                type="button"
-                class="create-folder-dialog__icon-btn create-folder-dialog__icon-btn--confirm"
-                data-test="add-files-confirm-button"
-                aria-label="Add files"
-                [attr.aria-describedby]="uploadLimitsHint() ? uploadLimitsHintId : null"
-                matTooltip="Confirm"
-                matTooltipPosition="above"
-                [disabled]="!isValid() || isUploading()"
-                (click)="onConfirm()"
-            >
-                @if (isUploading()) {
-                    <app-spinner2 [size]="20" />
-                } @else {
-                    <app-svg-icon
-                        icon="check-fill"
-                        size="16px"
-                    ></app-svg-icon>
-                }
-            </button>
-        </div>
-    </div>
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="shell.close()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogHeaderActions
+        type="primary"
+        data-test="add-files-confirm-button"
+        [ariaDescribedby]="uploadLimitsHint() ? uploadLimitsHintId : null"
+        [disabled]="!isValid()"
+        [ariaDisabled]="isUploading()"
+        (click)="onConfirm()"
+    >
+        {{ isUploading() ? 'Uploading…' : 'Add files' }}
+    </app-button>
 
     <div class="create-folder-dialog__body">
         <div class="create-folder-dialog__settings">
@@ -259,7 +245,11 @@
                             (change)="onFileInputChange($event)"
                         />
                     </div>
-                    <ul class="create-folder-dialog__file-list">
+                    <!-- cdkScrollable: tooltips opened from a file follow the list when it scrolls. -->
+                    <ul
+                        class="create-folder-dialog__file-list"
+                        cdkScrollable
+                    >
                         @for (file of files(); track file.name; let i = $index) {
                             <li class="create-folder-dialog__file-item">
                                 <span class="create-folder-dialog__file-index">{{ i + 1 }}</span>
@@ -451,4 +441,4 @@
             </div>
         </ng-template>
     </div>
-</div>
+</app-dialog-shell>

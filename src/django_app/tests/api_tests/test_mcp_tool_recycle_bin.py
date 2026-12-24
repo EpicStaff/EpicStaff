@@ -3,9 +3,8 @@
 import pytest
 
 from agents.models import Surface, SurfaceMcpTool, ToolMode
-from tables.models.favorite_models import McpToolFavorite
-from tables.models.mcp_models import McpTool
 from tables.services.recycle_bin.restore_service import RestoreService
+from tools.models import McpTool
 
 
 def _mcp_tool(org, name="Search") -> McpTool:
@@ -48,30 +47,26 @@ class TestMcpToolGoesToTheRecycleBin:
         assert response.status_code == 200, response.data
         assert McpTool.objects.get(pk=tool.pk).name == "Renamed"
 
-    def test_delete_removes_surface_links_and_bins_favorites(self, default_org, regular_user):
+    def test_delete_removes_surface_links(self, default_org):
         tool = _mcp_tool(default_org)
         surface = Surface.objects.create(org=default_org, name="S")
         link = SurfaceMcpTool.objects.create(surface=surface, mcp_tool=tool, mode=ToolMode.ALLOW)
-        favorite = McpToolFavorite.objects.create(user=regular_user, tool=tool)
 
-        batch = tool.delete()
+        tool.delete()
 
         assert not SurfaceMcpTool.all_objects.filter(pk=link.pk).exists()
-        assert McpToolFavorite.all_objects.get(pk=favorite.pk).soft_delete_batch == batch
 
 
 @pytest.mark.django_db
 class TestMcpToolRestore:
-    def test_restore_brings_the_tool_and_its_favorite_back(self, default_org, regular_user):
+    def test_restore_brings_the_tool_back(self, default_org):
         tool = _mcp_tool(default_org)
-        favorite = McpToolFavorite.objects.create(user=regular_user, tool=tool)
         tool.delete()
 
         result = RestoreService.restore(McpTool.all_objects.get(pk=tool.pk))
 
         assert result.renamed_from is None
         assert McpTool.objects.filter(pk=tool.pk).exists()
-        assert McpToolFavorite.objects.filter(pk=favorite.pk).exists()
 
     def test_restore_renames_when_the_name_is_taken(self, default_org):
         tool = _mcp_tool(default_org, "Search")
@@ -90,13 +85,12 @@ class TestMcpToolRestore:
     [
         ("get", ""),
         ("patch", ""),
-        ("post", "favorite/"),
         ("post", "copy/"),
     ],
 )
 def test_a_binned_tool_is_not_reachable_by_id(auth_client, default_org, method, path):
     # Pins the live-only viewset queryset: a binned tool can't be read, edited,
-    # deleted again, favorited or copied until it's restored.
+    # deleted again or copied until it's restored.
     tool = _mcp_tool(default_org)
     tool.delete()
 

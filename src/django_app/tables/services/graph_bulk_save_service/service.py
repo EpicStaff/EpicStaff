@@ -10,6 +10,7 @@ from tables.models import Graph, Secret
 from tables.models.base_models import BaseGlobalNode
 from tables.models.graph_models import Edge
 from tables.serializers.graph_bulk_save_serializers import EdgeBulkSerializer
+from tables.services.approvals.waiting_sessions import WaitingSessionsGuard
 from tables.services.graph_bulk_save_service.data_types import (
     BuildSaveableResult,
     EdgeItemEnds,
@@ -44,6 +45,7 @@ from tables.services.secrets import SecretUseDeniedError
 from tables.services.secrets.python_code_sites import GRAPH_PYTHON_CODE_SITES
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.storage_grants.actor import GrantActor
+from tables.validators.human_approval_node_validator import other_graph_error
 from tables.validators.run_refusal_validator import node_run_refusals
 
 
@@ -101,7 +103,21 @@ class GraphBulkSaveService:
         )
 
     @transaction.atomic
-    def save(self, graph: Graph, validated_input: dict, request=None) -> Graph:
+    def save(
+        self,
+        graph: Graph,
+        validated_input: dict,
+        request=None,
+        *,
+        stop_waiting_sessions: bool = False,
+    ) -> Graph:
+        """Validate and write the whole payload, or nothing.
+
+        Args:
+            stop_waiting_sessions: The caller agreed that the save stops the flow's
+                sessions waiting for approval; without it a valid save is refused while
+                any waits (`WaitingSessionsExistError`).
+        """
         # Thread the request so node/edge serializers can org-scope their FK
         # fields (e.g. SubGraphNode.subgraph). Without it those
         # fields deny all pks rather than falling back to an unfiltered queryset.
@@ -128,9 +144,9 @@ class GraphBulkSaveService:
             all_errors.add_section("deleted", deletion_errors)
 
         # Pass 1: validate nodes (driven by registry — no hardcoded lists)
-        # {list_key: {item index: real routing target ids}}, so a bad routing ref is
-        # reported on the decision table item that holds it.
-        routing_refs_by_item: dict[str, dict[int, set[int]]] = {}
+        # {list_key: {item index: {route field: real routing target ids}}}, so a bad
+        # routing ref is reported on the item, and the field, that holds it.
+        routing_refs_by_item: dict[str, dict[int, dict[str | None, set[int]]]] = {}
         created_uuids: dict[str, list[tuple[int, UUID]]] = {}
         for config in NODE_TYPE_REGISTRY:
             incoming = validated_input.get(config.list_key, [])
@@ -189,7 +205,8 @@ class GraphBulkSaveService:
             *(
                 refs
                 for refs_by_index in routing_refs_by_item.values()
-                for refs in refs_by_index.values()
+                for refs_by_field in refs_by_index.values()
+                for refs in refs_by_field.values()
             )
         )
         if all_real_refs:
@@ -202,18 +219,22 @@ class GraphBulkSaveService:
                     f"Edge references node IDs not found in this graph: {sorted(invalid_edge_refs)}"
                 )
             for list_key, refs_by_index in routing_refs_by_item.items():
-                for index, refs in refs_by_index.items():
-                    invalid_routing_refs = invalid_ids & refs
-                    if invalid_routing_refs:
-                        message = (
-                            "Decision table routing references node IDs not found in this graph: "
-                            f"{sorted(invalid_routing_refs)}"
-                        )
-                        all_errors.add_item(list_key, index, message)
+                for index, refs_by_field in refs_by_index.items():
+                    for field_name, refs in refs_by_field.items():
+                        invalid_routing_refs = invalid_ids & refs
+                        if invalid_routing_refs:
+                            all_errors.add_item(
+                                list_key,
+                                index,
+                                self._routing_ref_error(field_name, invalid_routing_refs),
+                            )
         if existing_node_ref_errors:
             all_errors.add_section("edge_list", existing_node_ref_errors)
 
         all_errors.raise_if_any()
+
+        # After validation: an invalid save is answered as invalid even while sessions wait.
+        WaitingSessionsGuard().enforce([graph.pk], stop_waiting_sessions=stop_waiting_sessions)
 
         # Pass 2: atomic write
         try:
@@ -298,8 +319,8 @@ class GraphBulkSaveService:
                     result.created_uuids.append((index, build.created_uuid))
                 if build.deferred_saveable is not None:
                     result.deferred_saveables.append(build.deferred_saveable)
-                    routing_refs = self._collect_real_routing_refs(build.deferred_saveable)
-                    if routing_refs:
+                    routing_refs = build.deferred_saveable.real_routing_refs()
+                    if any(routing_refs.values()):
                         result.real_routing_node_ids_by_index[index] = routing_refs
 
         return result
@@ -354,18 +375,18 @@ class GraphBulkSaveService:
         )
 
     @staticmethod
-    def _collect_real_routing_refs(deferred) -> set[int]:
-        """Extract real (non-temp) node IDs from a decision table or classification
-        decision table refs saveable for the batch same-graph check in Pass 1."""
-        refs: set[int] = set()
-        for attr in ("_default_next_ref", "_next_error_ref"):
-            ref = getattr(deferred, attr, None)
-            if ref is not None and not ref.is_temp:
-                refs.add(ref.value)
-        for ref in getattr(deferred, "_group_refs", []):
-            if ref is not None and not ref.is_temp:
-                refs.add(ref.value)
-        return refs
+    def _routing_ref_error(field_name: str | None, invalid_ids: set[int]):
+        """The problem of routing refs outside the graph.
+
+        A route stored in its own field (a Human approval node's) is reported on that
+        field; a decision table's refs are reported on the item as a whole.
+        """
+        if field_name is None:
+            return (
+                "Decision table routing references node IDs not found in this graph: "
+                f"{sorted(invalid_ids)}"
+            )
+        return {field_name: [other_graph_error(node_id) for node_id in sorted(invalid_ids)]}
 
     def _validate_edge_list(
         self,

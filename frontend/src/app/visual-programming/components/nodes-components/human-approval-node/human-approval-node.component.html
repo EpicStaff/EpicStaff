@@ -1,0 +1,119 @@
+<div
+    class="decision-table"
+    appClickOrDrag
+    (actualClick)="onEditClick()"
+>
+    @if (inputPort(); as port) {
+        <div
+            class="input-port-wrapper"
+            [class.no-hover]="isReadOnly()"
+        >
+            <div
+                class="port-circle"
+                fNodeInput
+                fNodeOutput
+                [fInputMultiple]="port.multiple"
+                [fOutputMultiple]="port.multiple"
+                [fInputId]="port.id"
+                [fOutputId]="port.id"
+                [fInputDisabled]="isReadOnly()"
+                [fOutputDisabled]="isReadOnly()"
+                [fCanBeConnectedInputs]="getPortConnections(port.id)"
+                [isSelfConnectable]="false"
+                [fInputConnectableSide]="port.position"
+                [fOutputConnectableSide]="port.position"
+                [ngStyle]="{
+                    'border-color': 'hsl(0, 0%, 15%)',
+                    'background-color': port.color,
+                }"
+            >
+                <i
+                    class="fa-solid fa-plus plus-icon"
+                    [ngStyle]="{ color: 'hsl(0, 0%, 15%)' }"
+                ></i>
+            </div>
+        </div>
+    }
+
+    <div
+        class="decision-table__header"
+        [style.min-height.px]="headerHeightPx"
+    >
+        <div class="icon-wrapper">
+            <i
+                [class]="nodeIcons[node().type]"
+                [style.color]="nodeColors[node().type]"
+            ></i>
+        </div>
+        <div
+            class="title-column"
+            [class.has-node-number]="isNumberedNode()"
+            [class.is-number-pinned]="isNodeNumberPinned()"
+        >
+            <div class="title">
+                <span class="title__label">{{ title() }}</span>
+            </div>
+            @if (isNumberedNode()) {
+                <div class="node-number-line">#{{ node().nodeNumber }}</div>
+            }
+        </div>
+        @if (warningBadge(); as badge) {
+            <div
+                class="node-badge blocked-badge"
+                tabindex="0"
+                [matTooltip]="badge.tooltip"
+                [matTooltipClass]="badge.tooltipClass"
+            >
+                ⚠ {{ badge.label }}
+            </div>
+        }
+    </div>
+
+    <div class="decision-table__groups">
+        @for (port of outputPorts(); track port.id) {
+            @let diff = rowDiff(port);
+            @let diffLabel = rowDiffLabel(diff);
+            <div
+                class="decision-table__group"
+                [class.decision-table__group--added]="diff === 'added'"
+                [class.decision-table__group--removed]="diff === 'removed'"
+                [attr.role]="diffLabel ? 'group' : null"
+                [matTooltip]="diffLabel ?? ''"
+                [attr.aria-label]="diffLabel"
+                [style.min-height.px]="rowHeightPx"
+            >
+                <span class="group-name">{{ port.label }}</span>
+
+                <div
+                    class="port-wrapper"
+                    [class.no-hover]="isReadOnly() || diff === 'removed'"
+                >
+                    <div
+                        class="port-circle"
+                        fNodeInput
+                        fNodeOutput
+                        [fInputMultiple]="port.multiple"
+                        [fOutputMultiple]="port.multiple"
+                        [fInputId]="port.id"
+                        [fOutputId]="port.id"
+                        [fInputDisabled]="isReadOnly()"
+                        [fOutputDisabled]="isReadOnly() || diff === 'removed'"
+                        [fCanBeConnectedInputs]="getPortConnections(port.id)"
+                        [isSelfConnectable]="false"
+                        [fInputConnectableSide]="port.position"
+                        [fOutputConnectableSide]="port.position"
+                        [ngStyle]="{
+                            'border-color': port.color,
+                            'background-color': 'hsl(0, 0%, 15%)',
+                        }"
+                    >
+                        <i
+                            class="fa-solid fa-plus plus-icon"
+                            [ngStyle]="{ color: port.color }"
+                        ></i>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+</div>

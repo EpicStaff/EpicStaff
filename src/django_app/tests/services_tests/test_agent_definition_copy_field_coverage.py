@@ -18,7 +18,6 @@ from django.db import models
 from agents.models import AgentDefinition, Surface
 from agents.services.agent_definition_copy_service import AgentDefinitionCopyService
 from rbac.models import Organization
-from tables.models import Label
 from ai_models.models import LLMConfig
 from tests.fixtures import *  # noqa: F401,F403
 
@@ -38,7 +37,6 @@ AGENT_FIELDS_COPIED_FROM_SOURCE = {
     "tool_timeout",
     "max_consecutive_failures",
     "schema_max_retries",
-    "group",
 }
 # Set for the copy itself (a numbered name, the agent's org, the caller as author) or
 # left to the row's own defaults (identity, timestamps, a live soft-delete state).
@@ -54,13 +52,11 @@ AGENT_FIELDS_NOT_COPIED = {
 }
 
 SURFACE_FIELDS_COPIED_FROM_SOURCE = {"org", "instructions"}
-# The clone gets its own numbered name, the new agent as owner, no group (only a
-# shared surface may have one) and the caller as author.
+# The clone gets its own numbered name, the new agent as owner and the caller as author.
 SURFACE_FIELDS_NOT_COPIED = {
     "id",
     "name",
     "owner_agent",
-    "group",
     "created_by",
     "created_at",
     "updated_at",
@@ -130,10 +126,6 @@ def _related_row_factory(org, llm_model):
         if related_model is LLMConfig:
             return LLMConfig.objects.create(
                 custom_name=f"copied {field.name}", model=llm_model, org=org
-            )
-        if related_model is Label:
-            return Label.objects.create(
-                name=f"copied {field.name}", org=org, scope=Label.Scope.AGENT
             )
         if related_model is Organization:
             # A copy stays in its source's org, so the only valid value is that org.

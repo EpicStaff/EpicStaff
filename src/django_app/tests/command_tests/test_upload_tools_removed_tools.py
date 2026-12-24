@@ -5,10 +5,10 @@ from unittest.mock import patch
 import pytest
 
 from agents.models import Surface, SurfacePythonTool, ToolMode
-from tables.management.commands.upload_tools import upload_tools
 from tables.models import PythonCode
-from tables.models.python_models import PythonCodeTool, PythonCodeToolConfig
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.management.commands.upload_tools import upload_tools
+from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 
 def _tool(name: str, *, built_in: bool, org=None) -> PythonCodeTool:
@@ -28,7 +28,7 @@ def test_removed_built_in_tool_is_unlinked_in_every_org_but_an_org_tool_with_its
     PythonCodeToolConfig.objects.create(org=acme, name="acme config", tool=removed_built_in, configuration={})
 
     # An empty catalog: every built-in tool in the database counts as removed.
-    with patch("tables.management.commands.upload_tools.get_all_tool_paths", return_value=[]):
+    with patch("tools.management.commands.upload_tools.get_all_tool_paths", return_value=[]):
         upload_tools()
 
     assert PythonCodeTool.deleted_objects.filter(id=removed_built_in.id).exists()

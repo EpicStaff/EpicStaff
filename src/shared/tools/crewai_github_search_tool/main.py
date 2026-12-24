@@ -121,6 +121,11 @@ def _pin_host_to_vetted_address(url: str):
     return f"{host}:{port}:{vetted_ip}", None
 
 
+MAX_MATCHES = 100
+MAX_LINE_LENGTH = 300
+CLONE_TIMEOUT_SECONDS = 120
+
+
 def main(
     search_query: str,
     repo_path_or_url: str,
@@ -135,7 +140,7 @@ def main(
         file_types (List[str], optional): List of file extensions to include.
 
     Returns:
-        str: Matching file paths and snippet lines.
+        str: Matching lines with their paths inside the repo, at most MAX_MATCHES.
     """
     url = urlparse(repo_path_or_url)
     if url.scheme not in ("http", "https") or not url.netloc:
@@ -152,7 +157,7 @@ def main(
 
     temp_dir = tempfile.mkdtemp()
     try:
-        print(f"Cloning remote repo {repo_path_or_url} into {temp_dir} ...")
+        print(f"Cloning remote repo {repo_path_or_url} ...")
         try:
             # Redirects are off so git cannot be sent past `_ssrf_guard`, and
             # `http.curloptResolve` pins git to the address vetted by
@@ -176,25 +181,44 @@ def main(
                 check=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                # A private or missing repo must fail, not wait for a user name.
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                timeout=CLONE_TIMEOUT_SECONDS,
             )
         except subprocess.CalledProcessError as e:
-            return f"Error cloning repo: {e.stderr.decode()}"
+            return f"Error cloning repo: {e.stderr.decode().replace(temp_dir, 'repo')}"
+        except subprocess.TimeoutExpired:
+            return f"Error cloning repo: it took longer than {CLONE_TIMEOUT_SECONDS} seconds"
         except OSError as e:
             return f"Error cloning repo: could not run git ({e})"
 
         matches = []
-        for root, _, files in os.walk(temp_dir):
+        for root, folders, files in os.walk(temp_dir):
+            if root == temp_dir and ".git" in folders:
+                folders.remove(".git")
             for file in files:
                 if file_types and not any(file.endswith(ft) for ft in file_types):
                     continue
                 file_path = os.path.join(root, file)
+                # A link in the repo can point at a file outside it.
+                if os.path.islink(file_path):
+                    continue
+                repo_path = os.path.relpath(file_path, temp_dir)
                 try:
                     with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
                         for i, line in enumerate(f, 1):
                             if search_query.lower() in line.lower():
-                                matches.append(f"{file_path} (line {i}): {line.strip()}")
+                                if len(matches) >= MAX_MATCHES:
+                                    matches.append(
+                                        f"Only the first {MAX_MATCHES} matches are shown. "
+                                        "Narrow the search with a longer query or file_types."
+                                    )
+                                    return "\n".join(matches)
+                                matches.append(
+                                    f"{repo_path} (line {i}): {line.strip()[:MAX_LINE_LENGTH]}"
+                                )
                 except Exception as e:
-                    matches.append(f"{file_path}: Error reading file ({e})")
+                    matches.append(f"{repo_path}: Error reading file ({e})")
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 

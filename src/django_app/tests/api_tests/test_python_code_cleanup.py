@@ -31,9 +31,10 @@ from tables.models.graph_models import (
     PythonNode,
     WebhookTriggerNode,
 )
-from tables.models.python_models import PythonCode, PythonCodeResult, PythonCodeTool
+from tables.models.python_models import PythonCode, PythonCodeResult
 from tables.models.webhook_models import WebhookTrigger
 from tests.fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool
 
 
 def _save_url(graph_id: int) -> str:

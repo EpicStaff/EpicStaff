@@ -65,7 +65,9 @@ class AgentDefinitionViewSet(
     export_job_request_serializer_class = KnowledgeExportJobCreateSerializer
     queryset = AgentDefinition.objects.select_related(
         "org", "llm_config", "fallback_llm_config", "realtime_agent"
-    ).prefetch_related("default_surfaces__surface", "owned_surfaces", *authorship_prefetches())
+    ).prefetch_related(
+        "default_surfaces__surface", "owned_surfaces", "labels", *authorship_prefetches()
+    )
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ["llm_config", "fallback_llm_config"]
 

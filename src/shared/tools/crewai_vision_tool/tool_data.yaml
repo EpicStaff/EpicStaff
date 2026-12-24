@@ -1,6 +1,7 @@
 tool-data:
-  name: "Vision Tool TESTED"
-  description: "Tool for analyzing images using OpenAI Vision API. Accepts a public http(s) image URL."
+  name: "Vision Tool"
+  description: "Answers a question about an image with the OpenAI Vision API, for example describes it or reads the text in it. Accepts a public http(s) image URL or the path of an image in storage."
   args-schema: "args_schema.json"
   code-file: "main.py"
   entrypoint: "main"
+  labels: ["Images", "Online"]

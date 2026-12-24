@@ -10,9 +10,10 @@ from rest_framework.test import APIClient
 
 from ai_models.models import EmbeddingModel, LLMModel
 from tables.models.graph_models import Graph, SubGraphNode
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture

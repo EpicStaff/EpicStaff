@@ -2,9 +2,9 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 
 import { ConfigService } from '../../../../../../../services/config';
+import { createFakeDialogRef } from '../../../../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import {
     AgentAdditionalSettingsData,
     AgentAdditionalSettingsDialogComponent,
@@ -52,8 +52,8 @@ describe('AgentAdditionalSettingsDialogComponent voice', () => {
                 {
                     provide: DialogRef,
                     useValue: {
+                        ...createFakeDialogRef(),
                         close: (result?: AgentAdditionalSettingsResult) => closedWith.push(result),
-                        keydownEvents: new Subject<KeyboardEvent>(),
                     },
                 },
                 { provide: DIALOG_DATA, useValue: data },

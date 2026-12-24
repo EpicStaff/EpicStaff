@@ -95,6 +95,7 @@ const MEMBER: AdminCreateUserResponse = {
     display_name: 'Member',
     is_superadmin: false,
     is_active: true,
+    last_login: null,
     memberships: [
         {
             id: MEMBERSHIP_ID,
@@ -109,7 +110,7 @@ const MEMBER: AdminCreateUserResponse = {
 
 function configureDialog(
     dialogData: GetOrganizationResponse | null,
-    dialogRef: { close: Mock; keydownEvents: typeof EMPTY },
+    dialogRef: { close: Mock; keydownEvents: typeof EMPTY; backdropClick: typeof EMPTY },
     toast: { success: Mock; error: Mock },
     confirmation: Subject<ConfirmationResult>
 ): void {
@@ -162,13 +163,13 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
     let fixture: ComponentFixture<CreateOrganizationDialogComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: { close: Mock; keydownEvents: typeof EMPTY };
+    let dialogRef: { close: Mock; keydownEvents: typeof EMPTY; backdropClick: typeof EMPTY };
     let toast: { success: Mock; error: Mock };
     let confirmation: Subject<ConfirmationResult>;
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn(), keydownEvents: EMPTY };
+        dialogRef = { close: vi.fn(), keydownEvents: EMPTY, backdropClick: EMPTY };
         toast = { success: vi.fn(), error: vi.fn() };
         confirmation = new Subject<ConfirmationResult>();
 
@@ -191,7 +192,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
     }
 
     function saveButton(): HTMLButtonElement {
-        return element.querySelector<HTMLButtonElement>('.header app-button[type="primary"] button')!;
+        return element.querySelector<HTMLButtonElement>('header app-button[type="primary"] button')!;
     }
 
     /** Save is blocked while a save is running (aria-disabled, so it keeps the focus) or the input is invalid (disabled). */
@@ -243,7 +244,7 @@ describe('CreateOrganizationDialogComponent saving an organization', () => {
     }
 
     function cancelButton(): HTMLButtonElement {
-        return element.querySelector<HTMLButtonElement>('.header app-button[type="outline-primary"] button')!;
+        return element.querySelector<HTMLButtonElement>('header app-button[type="outline-primary"] button')!;
     }
 
     function pressCustomModelsSwitch(): void {
@@ -639,12 +640,12 @@ describe('CreateOrganizationDialogComponent creating an organization', () => {
     let fixture: ComponentFixture<CreateOrganizationDialogComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: { close: Mock; keydownEvents: typeof EMPTY };
+    let dialogRef: { close: Mock; keydownEvents: typeof EMPTY; backdropClick: typeof EMPTY };
     let toast: { success: Mock; error: Mock };
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn(), keydownEvents: EMPTY };
+        dialogRef = { close: vi.fn(), keydownEvents: EMPTY, backdropClick: EMPTY };
         toast = { success: vi.fn(), error: vi.fn() };
         configureDialog(null, dialogRef, toast, new Subject<ConfirmationResult>());
         http = TestBed.inject(HttpTestingController);
@@ -672,7 +673,7 @@ describe('CreateOrganizationDialogComponent creating an organization', () => {
         nameInput().value = CREATED.name;
         nameInput().dispatchEvent(new Event('input'));
         settle();
-        element.querySelector<HTMLButtonElement>('.header app-button[type="primary"] button')!.click();
+        element.querySelector<HTMLButtonElement>('header app-button[type="primary"] button')!.click();
         settle();
         http.expectOne({ method: 'POST', url: CREATE_URL }).flush(CREATED);
         settle();

@@ -12,7 +12,12 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
-import { DragDropAreaComponent, FetchErrorStateComponent, SpinnerComponent } from '@shared/components';
+import {
+    DragDropAreaComponent,
+    FetchErrorStateComponent,
+    SidebarSlideComponent,
+    SpinnerComponent,
+} from '@shared/components';
 import { STORAGE_SIDEBAR_WIDTH_KEY } from '@shared/constants';
 import { ResizableSidebarDirective } from '@shared/directives';
 import { SidebarWidthService } from '@shared/services';
@@ -32,6 +37,7 @@ import { StorageTreeComponent } from './components/storage-tree/storage-tree.com
         SpinnerComponent,
         DragDropAreaComponent,
         ResizableSidebarDirective,
+        SidebarSlideComponent,
         FetchErrorStateComponent,
     ],
     templateUrl: './storage-page.component.html',

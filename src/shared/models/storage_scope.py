@@ -150,3 +150,9 @@ class StorageScopedData(BaseModel):
     """
 
     model_config = ConfigDict(from_attributes=True)
+
+    def drop_storage(self) -> None:
+        """Make this code run without storage: only a call to storage in it then fails."""
+        self.use_storage = False
+        self.storage_allowed_paths = None
+        self.storage_org_prefix = None

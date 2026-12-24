@@ -20,6 +20,7 @@ from .flow_control_serializers import (
     ConditionSerializer,
     DecisionTableNodeSerializer,
     EndNodeSerializer,
+    HumanApprovalNodeSerializer,
     StartNodeSerializer,
 )
 from .trigger_serializers import (
@@ -46,6 +47,7 @@ __all__ = [
     "EdgeSerializer",
     "EndNodeSerializer",
     "FileExtractorNodeSerializer",
+    "HumanApprovalNodeSerializer",
     "KeyValueNodeSerializer",
     "KnowledgeNodeReadSerializer",
     "KnowledgeNodeSerializer",

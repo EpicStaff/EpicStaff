@@ -64,7 +64,7 @@ secret uses the new value from its next run.
   a secret the plugin did not create.
 - **Nothing while it is suspended.** A suspended plugin's keys stop working in that organization,
   and runs that use what it owns there are refused ([the plugin lifecycle](../explanation/lifecycle.md)).
-- **Nothing that only people do.** Personal filter presets, tool favorites, the flow assistant,
+- **Nothing that only people do.** Personal filter presets, favorites, the flow assistant,
   voice sessions and notification mail refuse service accounts, whatever the declaration.
 - **Nothing beyond the declaration on behalf of a person.** Calling on behalf of an Org Admin
   does not add their rights. And calling on behalf of a Viewer does not remove yours: check the

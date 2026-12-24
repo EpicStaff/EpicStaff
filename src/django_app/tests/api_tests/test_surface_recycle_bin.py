@@ -13,8 +13,8 @@ from agents.models import (
 )
 from agents.models.agent_models import SurfacePlace
 from tables.models import SourceCollection, TaskNode
-from tables.models.mcp_models import McpTool
 from tables.services.recycle_bin.restore_service import RestoreService
+from tools.models import McpTool
 
 
 def _results(response):

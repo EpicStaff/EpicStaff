@@ -1,72 +1,4 @@
 .create-folder-dialog {
-    display: flex;
-    flex-direction: column;
-    background-color: var(--color-background-body);
-    border-radius: 0.75rem;
-    width: calc(100vw - 36px);
-    height: calc(100vh - 40px);
-    overflow: hidden;
-
-    &__header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 1.5rem 2.5rem 1.25rem;
-        border-bottom: 1px solid var(--color-divider-subtle);
-        flex-shrink: 0;
-    }
-
-    &__title {
-        font-size: var(--text-h3-size);
-        font-weight: var(--text-h3-weight);
-        line-height: var(--text-h3-line-height);
-        color: var(--color-text-primary);
-        margin: 0;
-    }
-
-    &__header-actions {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-    }
-
-    &__icon-btn {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: var(--control-height-md);
-        height: var(--control-height-md);
-        padding: 0;
-        border-radius: var(--radius-lg);
-        cursor: pointer;
-        transition: opacity 0.15s ease;
-
-        &--cancel {
-            background: transparent;
-            border: 1.5px solid var(--accent-color);
-            color: var(--accent-color);
-
-            &:is(:hover, :focus-visible) {
-                background-color: var(--color-ghost-btn-hover);
-            }
-        }
-
-        &--confirm {
-            background: var(--accent-color);
-            border: none;
-            color: var(--text);
-
-            &:disabled {
-                opacity: 0.4;
-                cursor: not-allowed;
-            }
-
-            &:not(:disabled):is(:hover, :focus-visible) {
-                background-color: var(--purple-alpha-85);
-            }
-        }
-    }
-
     &__body {
         display: flex;
         flex-direction: column;
@@ -74,6 +6,7 @@
         padding: 0;
         overflow: hidden;
         flex: 1;
+        min-height: 0;
     }
 
     &__footer {
@@ -83,7 +16,7 @@
         justify-content: space-between;
         gap: 1rem;
         height: 80px;
-        padding: 0 1.5rem;
+        padding: 0 var(--space-4xl);
         border-top: 1px solid var(--color-flow-card-bg);
         font-style: normal;
         font-size: var(--text-body-size);
@@ -264,7 +197,7 @@
         display: flex;
         flex-direction: column;
         gap: 1rem;
-        padding: 1.5rem 2.5rem;
+        padding: 24px var(--space-4xl);
         border-bottom: 1px solid var(--color-flow-card-bg);
         flex-shrink: 0;
     }
@@ -273,7 +206,7 @@
         display: flex;
         flex-direction: column;
         gap: 0.5rem;
-        padding: 1.25rem 1.5rem;
+        padding: 20px var(--space-4xl);
         flex: 1;
         min-height: 0;
         overflow-y: hidden;

@@ -286,6 +286,20 @@ class BuiltInToolModificationError(CustomAPIExeption):
         super().__init__(detail=detail, code=code, status_code=400)
 
 
+class UnknownToolLabelError(CustomAPIExeption):
+    """A tool list filter names a label that is not a tool label of the active org or a built-in one.
+
+    Another organization's label gets this same 400, so the answer does not reveal that it exists.
+    """
+
+    status_code = 400
+    default_code = "unknown_tool_label"
+
+    def __init__(self):
+        # Keyed by the query parameter, so the error item's `attr` names it.
+        super().__init__(detail={"labels": ["Unknown tool label."]})
+
+
 class NotInRecycleBinError(CustomAPIExeption):
     """The row isn't in the recycle bin (it's live, or was binned before batches existed)."""
 
@@ -915,14 +929,6 @@ class QuickstartNotFoundError(CustomAPIExeption):
     default_code = "quickstart_not_found"
 
 
-class NotificationEmailNotSentError(CustomAPIExeption):
-    """The mail transport failed to send a notification email; the cause is in the log."""
-
-    status_code = 502
-    default_detail = "The notification email could not be sent."
-    default_code = "notification_email_not_sent"
-
-
 class LLMConfigMissingError(CustomAPIExeption):
     """Raised when the Flow Assistant has no LLM config and its org has no Flow Assistant default."""
 
@@ -1498,3 +1504,90 @@ class ToolUpdateBreaksConnectionsError(CustomAPIExeption):
     def __init__(self, broken_connections: list[dict]):
         super().__init__()
         self.context = {"broken_connections": broken_connections}
+
+
+class SessionNotRunningError(CustomAPIExeption):
+    """Crew tried to pause a session that is no longer running (stopped meanwhile); crew drops it."""
+
+    status_code = 409
+    default_code = "session_not_running"
+    default_detail = "The session is not running."
+
+
+class CheckpointTooLargeError(CustomAPIExeption):
+    """The pause body is over `SESSION_CHECKPOINT_MAX_BYTES`; crew ends the session as an error."""
+
+    status_code = 413
+    default_code = "checkpoint_too_large"
+    default_detail = "Session state is too large to pause."
+
+
+class ApprovalAlreadyDecidedError(CustomAPIExeption):
+    """The approval request left `pending` before this decision: decided, timed out or cancelled.
+
+    `context` carries the request's `status` and who decided it (`decided_by_display`,
+    null when nobody did).
+    """
+
+    status_code = 409
+    default_code = "already_decided"
+    default_detail = "This request is already decided."
+
+    def __init__(self, *, status: str, decided_by_display: str | None):
+        super().__init__()
+        self.context = {"status": status, "decided_by_display": decided_by_display}
+
+
+class ApproversNeedRunPermissionError(CustomAPIExeption):
+    """A write would add or change Human approval node approvers without USE on flows.
+
+    Approvers decide how the flow runs, so changing them needs the permission to run it.
+    """
+
+    status_code = 403
+    default_code = "approvers_need_run_permission"
+    default_detail = (
+        "Approvers decide how the flow runs, so changing them requires the Use permission on flows."
+    )
+
+
+class ApproversNeedMemberViewPermissionError(CustomAPIExeption):
+    """A write would add or change Human approval node approvers without READ on memberships.
+
+    Picking approvers means seeing who the org's members are.
+    """
+
+    status_code = 403
+    default_code = "approvers_need_member_view_permission"
+    default_detail = "Changing approvers needs permission to view members."
+
+
+class DecisionDoesNotFitFormError(CustomAPIExeption):
+    """A Boolean form takes `approved` or `rejected` and no answer; the others take an answer."""
+
+    status_code = 400
+    default_code = "decision_does_not_fit_form"
+    default_detail = "This decision does not fit the request's form."
+
+
+class SessionNotWaitingError(CustomAPIExeption):
+    """An approval request is still open, but its session no longer waits for it."""
+
+    status_code = 409
+    default_code = "session_not_waiting"
+    default_detail = "The session no longer waits for this decision."
+
+
+class WaitingSessionsExistError(CustomAPIExeption):
+    """The flow change would break sessions that wait for approval; `context.count` says how many.
+
+    Sending the change again with `stop_waiting_sessions: true` stops them and makes it.
+    """
+
+    status_code = 409
+    default_code = "waiting_sessions_exist"
+    default_detail = "Sessions of this flow are waiting for approval. Continuing stops them."
+
+    def __init__(self, count: int):
+        super().__init__()
+        self.context = {"count": count}

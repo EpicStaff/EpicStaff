@@ -1,0 +1,173 @@
+<span
+    class="trigger-host"
+    [matTooltip]="disabledTooltip() ?? ''"
+    [matTooltipDisabled]="!disabled() || !disabledTooltip()"
+>
+    <button
+        #triggerButton
+        type="button"
+        class="trigger-btn"
+        data-test="checklist-dropdown-trigger"
+        [disabled]="disabled()"
+        [class.open]="isOpen()"
+        [attr.aria-expanded]="isOpen()"
+        [attr.aria-labelledby]="ariaLabelledby()"
+        appTooltipOnOverflow=".trigger-text"
+        [matTooltip]="summary()"
+        (click)="$event.stopPropagation(); toggleOpen()"
+    >
+        <span class="trigger-text">{{ summary() }}</span>
+        <svg
+            class="chevron"
+            [class.rotated]="isOpen()"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            fill="none"
+        >
+            <path
+                d="M2 4L6 8L10 4"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+            />
+        </svg>
+    </button>
+</span>
+
+<ng-template
+    #rowText
+    let-item
+>
+    <span class="checklist-row__text">
+        <span
+            class="checklist-row__label"
+            appTooltipOnOverflow
+            [matTooltip]="item.label"
+            >{{ item.label }}</span
+        >
+        @if (item.secondary) {
+            <span
+                class="checklist-row__secondary"
+                appTooltipOnOverflow
+                [matTooltip]="item.secondary"
+                >{{ item.secondary }}</span
+            >
+        }
+    </span>
+</ng-template>
+
+<ng-template #panelTemplate>
+    @if (readonly()) {
+        <div
+            class="dropdown-panel dropdown-panel--readonly"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
+            (click)="$event.stopPropagation()"
+        >
+            <div
+                class="checklist-list"
+                role="list"
+                tabindex="-1"
+                cdkFocusInitial
+                [attr.aria-labelledby]="ariaLabelledby()"
+            >
+                @for (item of selectedItems(); track $index) {
+                    <div
+                        class="checklist-row checklist-row--readonly"
+                        role="listitem"
+                        data-test="checklist-dropdown-option"
+                    >
+                        <ng-container
+                            [ngTemplateOutlet]="rowText"
+                            [ngTemplateOutletContext]="{ $implicit: item }"
+                        />
+                    </div>
+                } @empty {
+                    <div class="empty-text">Nothing selected.</div>
+                }
+            </div>
+        </div>
+    } @else {
+        <div
+            class="dropdown-panel"
+            cdkTrapFocus
+            [cdkTrapFocusAutoCapture]="true"
+            (click)="$event.stopPropagation()"
+        >
+            <div class="checklist-search">
+                <input
+                    #searchInput
+                    class="checklist-search__input"
+                    data-test="checklist-dropdown-search"
+                    type="text"
+                    [placeholder]="searchPlaceholder()"
+                    [attr.aria-label]="searchPlaceholder()"
+                    [value]="searchText()"
+                    (input)="setSearch(searchInput.value)"
+                    (keydown.escape)="onSearchEscape($event)"
+                />
+                @if (searchText()) {
+                    <button
+                        type="button"
+                        class="checklist-search__clear"
+                        aria-label="Clear search"
+                        matTooltip="Clear search"
+                        (click)="setSearch('')"
+                    >
+                        <app-svg-icon
+                            icon="x"
+                            size="1rem"
+                        />
+                    </button>
+                }
+            </div>
+
+            <div class="checklist-list">
+                @for (item of rows(); track item.id) {
+                    <div
+                        class="checklist-row"
+                        data-test="checklist-dropdown-option"
+                        [class.selected]="isTicked(item.id)"
+                        (click)="toggleItem(item)"
+                    >
+                        <app-checkbox
+                            [checked]="isTicked(item.id)"
+                            [ariaLabel]="item.label"
+                        />
+                        <ng-container
+                            [ngTemplateOutlet]="rowText"
+                            [ngTemplateOutletContext]="{ $implicit: item }"
+                        />
+                    </div>
+                } @empty {
+                    <div class="empty-text">{{ loading() ? 'Loading...' : emptyText() }}</div>
+                }
+            </div>
+
+            <div class="dropdown-footer">
+                <app-button
+                    type="outline-primary"
+                    data-test="checklist-dropdown-clear-all"
+                    (click)="clearAll()"
+                    >Clear all</app-button
+                >
+                <div class="footer-right">
+                    <app-button
+                        type="outline-primary"
+                        data-test="checklist-dropdown-cancel"
+                        (click)="close()"
+                        >Cancel</app-button
+                    >
+                    <app-button
+                        type="primary"
+                        data-test="checklist-dropdown-save"
+                        (click)="save()"
+                        >Save changes</app-button
+                    >
+                </div>
+            </div>
+        </div>
+    }
+</ng-template>

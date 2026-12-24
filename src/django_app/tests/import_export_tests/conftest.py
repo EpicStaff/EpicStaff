@@ -16,7 +16,6 @@ from tables.models import (
     Graph,
     StartNode,
     PythonCode,
-    PythonCodeTool,
 )
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
@@ -32,6 +31,7 @@ from agents.models import (
 from tables.import_export.services.export_service import ExportService
 from tables.import_export.services.import_service import ImportService
 from tables.import_export.registry import entity_registry
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture

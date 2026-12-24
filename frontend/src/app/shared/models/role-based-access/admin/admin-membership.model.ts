@@ -15,6 +15,7 @@ export interface AdminMembershipUser {
     avatar_url: string | null;
     is_superadmin: boolean;
     is_active: boolean;
+    last_login: string | null;
 }
 
 export type MembershipStatus = 'active' | 'inactive';

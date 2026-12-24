@@ -32,10 +32,10 @@ from tables.models.graph_models import (
     GraphSessionMessage,
     SubGraphNode,
 )
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tables.models.session_models import Session
 from tables.services.llm_clients import ToolSpec
+from tools.models import McpTool, PythonCodeTool
 
 from .node_registry import (
     FLOW_ASSISTANT_NODE_TYPES,

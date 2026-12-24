@@ -7,6 +7,8 @@ import { tourAnchorSelector } from '../../core/guided-tour';
 import { TourIntent, TourStepView } from '../../core/guided-tour/renderer/tour-renderer';
 import { GuidedTourTestbed, setUpGuidedTourTestbed } from '../../core/guided-tour/testing/guided-tour-testing';
 import { PermissionsService } from '../../services/auth/permissions.service';
+import { renderSectionHeaderForTour } from '../../shared/components/section-header/section-header.testing';
+import { stubResizeObserver } from '../agent-definitions/services/label-scope.testing';
 import { QUICK_START_TOUR_KEY } from '../quick-start-tour/quick-start-tour.definition';
 import { CREATE_AGENT_TOUR_KEY, createCreateAgentTour } from './create-agent-tour.definition';
 import { CreateAgentTourActions } from './create-agent-tour-actions.service';
@@ -15,6 +17,8 @@ import { CREATE_AGENT_TOUR_ANCHORS } from './create-agent-tour-anchors';
 const AGENTS_URL = '/agents';
 
 describe('Create Agent tour definition', () => {
+    // The section header's label tooltip watches its size.
+    stubResizeObserver();
     let testbed: GuidedTourTestbed;
     let router: Router;
     /** What the signed-in user may do with agents; no other resource is granted. */
@@ -72,23 +76,34 @@ describe('Create Agent tour definition', () => {
         expect(isOffered()).toBe(false);
     });
 
-    it('add-agent step: Next clicks the Create agent button and moves on to Name it', async () => {
-        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.sidenavAgents);
-        const addAgentButton = testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.addAgent);
-        const clicks: Event[] = [];
-        addAgentButton.addEventListener('click', (event) => clicks.push(event));
-        await router.navigateByUrl(AGENTS_URL);
-        await testbed.service.start(CREATE_AGENT_TOUR_KEY);
-        press('next', 'next');
-        expect(view().content.title).toBe('Create an agent');
-        expect(view().buttons.next).toBe('Next');
+    it.each([
+        { way: 'clicking the Agents "+"', byNext: false },
+        { way: 'pressing Next', byNext: true },
+    ])(
+        'add-agent step: $way on the real section header opens the draft and moves on to Name it',
+        async ({ byNext }) => {
+            testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.sidenavAgents);
+            const header = renderSectionHeaderForTour(ResourceCode.Agents, CREATE_AGENT_TOUR_ANCHORS.addAgent);
+            const clicks: Event[] = [];
+            header.addButton.addEventListener('click', (event) => clicks.push(event));
+            await router.navigateByUrl(AGENTS_URL);
+            await testbed.service.start(CREATE_AGENT_TOUR_KEY);
+            press('next', 'next');
+            expect(view().content.title).toBe('Create an agent');
 
-        press('next');
-        testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.agentName);
-        await domObserved();
+            if (byNext) {
+                press('next');
+            } else {
+                header.addButton.click();
+            }
+            testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.agentName);
+            await domObserved();
 
-        expect(clicks).toHaveLength(1);
-    });
+            expect(clicks).toHaveLength(1);
+            expect(view().content.title).toBe('Name it');
+            header.destroy();
+        }
+    );
 
     it('holds on the draft name without Back until the agent is created, then walks to Finish and saves the tour', async () => {
         testbed.appendAnchor(CREATE_AGENT_TOUR_ANCHORS.sidenavAgents);

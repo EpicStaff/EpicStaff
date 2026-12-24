@@ -11,7 +11,6 @@ from rest_framework import status
 from tables.models import (
     Graph,
     PythonCode,
-    PythonCodeTool,
     SubGraphNode,
     TelegramTriggerNode,
     WebhookTrigger,
@@ -23,6 +22,7 @@ from realtime.models import (
     OpenAIRealtimeConfig,
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool
 
 OLD_CREATED_AT = datetime(2001, 1, 1, tzinfo=UTC)
 

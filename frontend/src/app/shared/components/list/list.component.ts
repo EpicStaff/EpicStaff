@@ -15,6 +15,7 @@ export class ListComponent<T> {
     emptyDescription = input<string | null>(null);
     /** Zebra rows; turn off when rows paint their own state backgrounds. */
     striped = input<boolean>(true);
+    scrollbarGutterStable = input<boolean>(true);
     trackBy = input<(index: number, item: T) => unknown>((index) => index);
 
     @ContentChild(TemplateRef)

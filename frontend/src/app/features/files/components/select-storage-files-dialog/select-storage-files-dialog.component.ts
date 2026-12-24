@@ -1,17 +1,20 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { hasModifierKey } from '@angular/cdk/keycodes';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
+    ButtonComponent,
     ConfirmationDialogService,
+    DialogShellBeforeClose,
+    DialogShellComponent,
     DragDropAreaComponent,
-    Spinner2Component,
+    largeDialogShellConfig,
 } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { catchError, EMPTY, filter, forkJoin, map, merge, of, switchMap, tap } from 'rxjs';
+import { catchError, EMPTY, forkJoin, map, of, switchMap } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
@@ -53,7 +56,9 @@ interface TreeNode {
     imports: [
         FormsModule,
         AppSvgIconComponent,
-        Spinner2Component,
+        ButtonComponent,
+        CdkScrollable,
+        DialogShellComponent,
         MatTooltipModule,
         FileSizePipe,
         DragDropAreaComponent,
@@ -121,9 +126,18 @@ export class SelectStorageFilesDialogComponent implements OnInit {
 
     readonly selectedFolderPaths = signal<Set<string>>(new Set());
 
-    private hasMadeChanges = false;
-    /** The "close during upload" question is open. */
-    private isConfirmingClose = false;
+    private readonly hasMadeChanges = signal(false);
+    /** The opener reloads the flow's files after a change. */
+    protected readonly closeResult = computed<SelectStorageFilesDialogResult>(() => ({
+        changed: this.hasMadeChanges(),
+    }));
+
+    protected readonly confirmCloseDuringUpload: DialogShellBeforeClose = () =>
+        this.isUploading()
+            ? this.confirmationDialogService
+                  .confirm(CLOSE_DURING_UPLOAD_CONFIRMATION)
+                  .pipe(map((result) => result === true))
+            : true;
 
     private readonly allNodes = signal<TreeNode[]>([]);
 
@@ -168,7 +182,6 @@ export class SelectStorageFilesDialogComponent implements OnInit {
     });
 
     ngOnInit(): void {
-        this.closeThroughCancelOnDismiss();
         this.loadAttachedFiles(() => {
             const folders = new Set(this.attachedFolderPaths());
             this.selectedFolderPaths.set(folders);
@@ -358,7 +371,7 @@ export class SelectStorageFilesDialogComponent implements OnInit {
 
     onConfirm(): void {
         if (!this.hasChanges() || this.isSaving()) {
-            this.dialogRef.close({ changed: this.hasMadeChanges });
+            this.dialogRef.close(this.closeResult());
             return;
         }
 
@@ -441,7 +454,7 @@ export class SelectStorageFilesDialogComponent implements OnInit {
 
         if (requests.length === 0) {
             this.isSaving.set(false);
-            this.dialogRef.close({ changed: this.hasMadeChanges });
+            this.dialogRef.close(this.closeResult());
             return;
         }
 
@@ -450,7 +463,7 @@ export class SelectStorageFilesDialogComponent implements OnInit {
             .subscribe({
                 next: () => {
                     this.isSaving.set(false);
-                    this.hasMadeChanges = true;
+                    this.hasMadeChanges.set(true);
                     this.toastService.success('Files updated successfully');
                     this.dialogRef.close({ changed: true });
                 },
@@ -461,27 +474,11 @@ export class SelectStorageFilesDialogComponent implements OnInit {
             });
     }
 
-    /** Closes the dialog (Cancel, Escape, backdrop), asking first while files are uploading. */
-    onCancel(): void {
-        if (this.isConfirmingClose) return;
-        if (!this.isUploading()) {
-            this.dialogRef.close({ changed: this.hasMadeChanges });
-            return;
-        }
-        this.isConfirmingClose = true;
-        this.confirmationDialogService
-            .confirm(CLOSE_DURING_UPLOAD_CONFIRMATION)
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((result) => {
-                this.isConfirmingClose = false;
-                if (result === true) this.dialogRef.close({ changed: this.hasMadeChanges });
-            });
-    }
-
     onAddFilesToStorage(): void {
-        const ref = this.dialog.open<CreateFolderDialogResult>(CreateFolderDialogComponent, {
-            data: {},
-        });
+        const ref = this.dialog.open<CreateFolderDialogResult>(
+            CreateFolderDialogComponent,
+            largeDialogShellConfig({ data: {} })
+        );
 
         ref.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (!result) return;
@@ -523,20 +520,6 @@ export class SelectStorageFilesDialogComponent implements OnInit {
                 },
                 complete: () => this.isUploading.set(false),
             });
-    }
-
-    /** Routes backdrop click and Escape through onCancel, so an upload is never dropped unasked. */
-    private closeThroughCancelOnDismiss(): void {
-        this.dialogRef.disableClose = true;
-        merge(
-            this.dialogRef.backdropClick,
-            this.dialogRef.keydownEvents.pipe(
-                filter((event) => event.key === 'Escape' && !hasModifierKey(event)),
-                tap((event) => event.preventDefault())
-            )
-        )
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.onCancel());
     }
 
     private reloadTree(): void {

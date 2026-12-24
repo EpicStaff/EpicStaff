@@ -1,7 +1,7 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { computed, DestroyRef, effect, inject, Injectable, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ConfirmationDialogService, dialogShellConfig } from '@shared/components';
+import { ConfirmationDialogService, dialogShellConfig, largeDialogShellConfig } from '@shared/components';
 import { downloadBlob, escapeHtml, recycleBinNotice } from '@shared/utils';
 import { defer, EMPTY, forkJoin, from, Observable, of, Subject, Subscription } from 'rxjs';
 import { catchError, concatMap, finalize, map, switchMap, toArray } from 'rxjs/operators';
@@ -462,7 +462,7 @@ export class StorageTreeFacade {
         const data: CreateFolderDialogData = folderPath ? { folderPath } : {};
         const dialogRef = this.dialog.open<CreateFolderDialogResult, CreateFolderDialogData>(
             CreateFolderDialogComponent,
-            { data }
+            largeDialogShellConfig({ data })
         );
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (!result) return;

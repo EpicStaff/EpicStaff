@@ -1,4 +1,4 @@
-import { HttpClient, HttpContext } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import {
@@ -16,6 +16,7 @@ import { catchError, finalize, map, Observable, of, shareReplay, tap, throwError
 
 import { SKIP_FORBIDDEN_RELOAD } from '../../core/interceptors/skip-forbidden-reload.context';
 import { ConfigService } from '../config';
+import { ToastService } from '../notifications/toast.service';
 import { ProfileService } from './profile.service';
 import { SessionEndService } from './session-end.service';
 
@@ -35,8 +36,9 @@ export class AuthService {
     private readonly currentUserService = inject(ProfileService);
     private readonly appStorage = inject(AppStorageService);
     private readonly sessionEnd = inject(SessionEndService);
+    private readonly toastService = inject(ToastService);
 
-    private refreshInProgress$: Observable<string | null> | null = null;
+    private refreshInProgress$: Observable<string> | null = null;
     private statusCache$: Observable<FirstSetupStatus> | null = null;
 
     // ID of the organization created during initial superadmin setup
@@ -114,7 +116,7 @@ export class AuthService {
             .pipe(catchError((err) => throwError(() => err)));
     }
 
-    refreshToken(): Observable<string | null> {
+    refreshToken(): Observable<string> {
         if (this.refreshInProgress$) {
             return this.refreshInProgress$;
         }
@@ -127,7 +129,9 @@ export class AuthService {
                 tap((resp) => this.accessTokenSignal.set(resp.access)),
                 map((resp) => resp.access),
                 catchError((err) => {
-                    this.accessTokenSignal.set(null);
+                    if (err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403)) {
+                        this.accessTokenSignal.set(null);
+                    }
                     return throwError(() => err);
                 }),
                 finalize(() => {
@@ -144,8 +148,12 @@ export class AuthService {
      */
     restoreSession(): Observable<void> {
         return this.refreshToken().pipe(
-            catchError(() => {
-                this.accessTokenSignal.set(null);
+            catchError((err) => {
+                if (err instanceof HttpErrorResponse && (err.status === 401 || err.status === 403)) {
+                    this.accessTokenSignal.set(null);
+                } else {
+                    this.toastService.warning("Can't reach the server. You may need to sign in again.");
+                }
                 return of(null);
             }),
             map(() => void 0)

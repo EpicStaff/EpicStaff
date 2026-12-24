@@ -7,7 +7,7 @@ const LISTENER_OPTIONS: AddEventListenerOptions = { capture: true };
 
 /**
  * Tracks the storage items currently being native-dragged from a storage tree,
- * so unrelated features (e.g. surface cards, knowledge collections) can act as drop targets.
+ * so unrelated features (e.g. knowledge collections) can act as drop targets.
  *
  * `dragged` is the row the user grabbed; `draggedItems` is the whole drag set
  * (the grabbed row plus the rest of the selection when it was part of it).

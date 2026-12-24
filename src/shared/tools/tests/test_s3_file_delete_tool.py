@@ -23,5 +23,5 @@ def test_delete_folder_rejected(patched_storage, fake_client):
 
     result = tool.main(file_path="dir")
 
-    assert "s3_folder_delete_tool" in result
+    assert "Folder Delete Tool" in result
     assert "dir/a.txt" in fake_client.objects

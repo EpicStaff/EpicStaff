@@ -13,7 +13,13 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { ActivatedRoute, NavigationEnd, Router, RouterLink, RouterLinkActive } from '@angular/router';
-import { AppSvgIconComponent, ButtonComponent, SpinnerComponent, TabButtonComponent } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    ButtonComponent,
+    largeDialogShellConfig,
+    SpinnerComponent,
+    TabButtonComponent,
+} from '@shared/components';
 import { DragHoverDirective, HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { filter, map, startWith } from 'rxjs';
@@ -184,7 +190,10 @@ export class FilesListPageComponent {
     }
 
     public onCreateFolderClick(): void {
-        const dialogRef = this.dialog.open<CreateFolderDialogResult>(CreateFolderDialogComponent);
+        const dialogRef = this.dialog.open<CreateFolderDialogResult>(
+            CreateFolderDialogComponent,
+            largeDialogShellConfig()
+        );
 
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result) => {
             if (!result) return;

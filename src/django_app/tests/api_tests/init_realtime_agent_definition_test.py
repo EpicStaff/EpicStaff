@@ -44,12 +44,13 @@ from tables.models.knowledge_models.collection_models import (
 )
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 from tables.services.redis_service import RedisService
 from tests.error_envelope import error_codes, error_text
 from tests.fixtures import *  # noqa: F401,F403
 from tests.knowledge_index import index_graph_rag, index_naive_rag
+from tools.models import PythonCodeTool
 
 
 # ---------------------------------------------------------------------------
@@ -448,7 +449,6 @@ def test_init_realtime_without_the_orgs_storage_credential_gets_the_missing_cred
         name="voice-storage-tool",
         description="test",
         python_code=PythonCode.objects.create(code="def main(): pass"),
-        use_storage=True,
     )
     SurfacePythonTool.objects.create(surface=surface, python_tool=storage_tool, mode=ToolMode.ALLOW)
     report = StorageFile.objects.create(

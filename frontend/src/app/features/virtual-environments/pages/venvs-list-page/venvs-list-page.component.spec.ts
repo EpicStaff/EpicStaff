@@ -488,7 +488,19 @@ describe('VenvsListPageComponent', () => {
         expect(host.querySelector('[data-test="venvs-export-button"]')).not.toBeNull();
     });
 
-    it('exports the custom libraries I pick from the header of their tab', () => {
+    it.each([
+        { picked: 0, label: 'Export 0 virtual environments' },
+        { picked: 1, label: 'Export 1 virtual environment' },
+    ])('counts $picked picked venv(s) on the export button as $label', ({ picked, label }) => {
+        answerList([venv(1, 'alpha'), venv(2, 'beta')]);
+
+        click('[data-test="venvs-export-button"]');
+        for (let index = 0; index < picked; index++) tick(index);
+
+        expect(host.querySelector('[data-test="venvs-export-selected-button"]')!.textContent!.trim()).toBe(label);
+    });
+
+    function openCustomLibrariesExport(): void {
         answerList([]);
         fixture.componentInstance.selectTab('custom-libraries');
         fixture.detectChanges();
@@ -502,12 +514,31 @@ describe('VenvsListPageComponent', () => {
             result: [customLibrary(1, 'acme-utils'), customLibrary(2, 'acme-ml')],
         });
         fixture.detectChanges();
-
         click('[data-test="custom-libraries-export-button"]');
-        host.querySelectorAll<HTMLInputElement>('[data-test="custom-library-card-select"] input').item(1).click();
+    }
+
+    function tickLibrary(index: number): void {
+        host.querySelectorAll<HTMLInputElement>('[data-test="custom-library-card-select"] input').item(index).click();
         fixture.detectChanges();
-        expect(host.querySelector('[data-test="custom-libraries-export-selected-button"]')!.textContent).toContain(
-            'Export 1 custom libraries'
+    }
+
+    it.each([
+        { picked: 0, label: 'Export 0 custom libraries' },
+        { picked: 2, label: 'Export 2 custom libraries' },
+    ])('counts $picked picked custom libraries on the export button as $label', ({ picked, label }) => {
+        openCustomLibrariesExport();
+        for (let index = 0; index < picked; index++) tickLibrary(index);
+
+        expect(host.querySelector('[data-test="custom-libraries-export-selected-button"]')!.textContent!.trim()).toBe(
+            label
+        );
+    });
+
+    it('exports the custom libraries I pick from the header of their tab', () => {
+        openCustomLibrariesExport();
+        tickLibrary(1);
+        expect(host.querySelector('[data-test="custom-libraries-export-selected-button"]')!.textContent!.trim()).toBe(
+            'Export 1 custom library'
         );
         click('[data-test="custom-libraries-export-selected-button"]');
 

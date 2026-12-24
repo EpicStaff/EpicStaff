@@ -30,6 +30,8 @@ export enum MessageType {
     TASK_NODE_STREAM = 'task_node_stream',
     AGENT_NODE_STREAM = 'agent_node_stream',
     KEY_VALUE = 'key_value',
+    APPROVAL_REQUESTED = 'approval_requested',
+    APPROVAL_DECIDED = 'approval_decided',
 }
 
 export type FinishStopReason =
@@ -279,6 +281,28 @@ export interface KeyValueMessageData {
     message_type: MessageType.KEY_VALUE;
 }
 
+/** A Human approval node paused the session; `message` is what the approvers see. */
+export interface ApprovalRequestedMessageData {
+    message: string;
+    message_type: MessageType.APPROVAL_REQUESTED;
+}
+
+export type ApprovalOutcome = 'approved' | 'rejected' | 'answered' | 'timeout';
+
+/**
+ * The session went on after a decision on its approval request.
+ * `answer`: a Boolean form's true/false, a Text form's text, a Choices form's options (always a list), null on a timeout.
+ * `other_option_selected`: true when the one item of `answer` is the approver's own text; null without an "Other" option.
+ */
+export interface ApprovalDecidedMessageData {
+    decision: ApprovalOutcome;
+    answer: boolean | string | string[] | null;
+    other_option_selected: boolean | null;
+    decided_by_display: string;
+    comment: string | null;
+    message_type: MessageType.APPROVAL_DECIDED;
+}
+
 // TaskNode / AgentNode stream events (task_start / tool_call / tool_result / task_finish) —
 // same envelope shape, only message_type differs. AgentNode events MAY additionally carry
 // `data.task` to indicate which sub-task the activity belongs to (absent for single-task
@@ -378,4 +402,6 @@ export type MessageData =
     | ConditionGroupManipulationMessageData
     | TaskNodeStreamMessageData
     | AgentNodeStreamMessageData
-    | KeyValueMessageData;
+    | KeyValueMessageData
+    | ApprovalRequestedMessageData
+    | ApprovalDecidedMessageData;

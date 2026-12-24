@@ -2,6 +2,7 @@
     icon="alert-triangle"
     [dialogTitle]="texts().title"
     [closeDisabled]="isPurging()"
+    [closeOnBackdrop]="false"
 >
     <p class="purge__summary text-body"><strong>This cannot be undone.</strong> {{ texts().summary }}</p>
 

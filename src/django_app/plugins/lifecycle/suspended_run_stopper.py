@@ -58,7 +58,7 @@ class SuspendedRunStopper:
                 graph__org_id__in=organization_ids, status__in=OPEN_SESSION_STATES
             )
             .annotate(organization_id=F("graph__org_id"))
-            .only("pk", "graph_id")
+            .only("pk", "graph_id", "status")
             .order_by("pk")
         ):
             sessions_by_organization[session.organization_id].append(session)
@@ -73,7 +73,7 @@ class SuspendedRunStopper:
     def _stop_refused_sessions(self, organization_id: int) -> tuple[int, int]:
         sessions = list(
             Session.objects.filter(graph__org_id=organization_id, status__in=OPEN_SESSION_STATES)
-            .only("pk", "graph_id")
+            .only("pk", "graph_id", "status")
             .order_by("pk")
         )
         return self._stop_sessions(organization_id, sessions)

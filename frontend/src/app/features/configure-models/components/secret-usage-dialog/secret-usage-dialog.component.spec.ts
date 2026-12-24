@@ -9,6 +9,7 @@ import { firstValueFrom } from 'rxjs';
 
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { CreateCustomToolDialogComponent } from '../../../../user-settings-page/tools/custom-tool-editor/create-custom-tool-dialog/create-custom-tool-dialog.component';
 import { OpenAIRealtimeConfigStorageService } from '../../services/llms/openai-realtime-config-storage.service';
 import { RealtimeConfigDialogComponent } from '../realtime-config-dialog/realtime-config-dialog.component';
@@ -72,8 +73,11 @@ afterEach(() => vi.unstubAllGlobals());
 describe('SecretUsageDialogComponent', () => {
     let fixture: ComponentFixture<SecretUsageDialogComponent>;
     let element: HTMLElement;
+    let dialogRef: FakeDialogRef;
 
-    function open(response: SecretUsageResponse, isRealtimeEnabled = false): void {
+    /** Opens the dialog with its usage request still pending. */
+    function create(isRealtimeEnabled = false): void {
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [SecretUsageDialogComponent],
             providers: [
@@ -81,17 +85,26 @@ describe('SecretUsageDialogComponent', () => {
                 provideHttpClientTesting(),
                 provideRouter([]),
                 { provide: ConfigService, useValue: { apiUrl: API_URL, isRealtimeEnabled } },
-                { provide: DialogRef, useValue: { close: vi.fn() } },
+                { provide: DialogRef, useValue: dialogRef },
                 { provide: DIALOG_DATA, useValue: { secretId: SECRET_ID, secretName: 'STRIPE_KEY' } },
             ],
         });
         fixture = TestBed.createComponent(SecretUsageDialogComponent);
         element = fixture.nativeElement as HTMLElement;
         fixture.detectChanges();
+    }
+
+    function open(response: SecretUsageResponse, isRealtimeEnabled = false): void {
+        create(isRealtimeEnabled);
         TestBed.inject(HttpTestingController).expectOne(`${API_URL}secrets/${SECRET_ID}/usage/`).flush(response);
         fixture.detectChanges();
         element.querySelector<HTMLElement>('.secret-usage-dialog__nodes-toggle')?.click();
         fixture.detectChanges();
+    }
+
+    /** The native ✕ inside the shell's icon button. */
+    function closeButton(): HTMLButtonElement {
+        return element.querySelector<HTMLButtonElement>('[data-test="dialog-shell-close-button"] button')!;
     }
 
     /** The dialog's own "Open node" button, one per node row. */
@@ -211,6 +224,39 @@ describe('SecretUsageDialogComponent', () => {
                 }),
             ],
         ]);
+    });
+
+    it('opens as a large dialog titled Secret Usage that its close button closes', () => {
+        open(TWO_SAME_NAMED_NODES);
+        const shell = element.querySelector<HTMLElement>('app-dialog-shell')!;
+
+        expect(shell.classList.contains('dialog-shell--large')).toBe(true);
+        expect(shell.querySelector('h2')!.textContent!.trim()).toBe('Secret Usage');
+
+        closeButton().click();
+
+        expect(dialogRef.close).toHaveBeenCalledTimes(1);
+    });
+
+    // Retry disappears while the usage reloads; the focus would otherwise fall out of the dialog.
+    it('moves the focus to the close button when Retry is pressed after a failed load', () => {
+        create();
+        const http = TestBed.inject(HttpTestingController);
+        http.expectOne(`${API_URL}secrets/${SECRET_ID}/usage/`).flush(
+            { detail: 'Server error' },
+            { status: 500, statusText: 'Server Error' }
+        );
+        fixture.detectChanges();
+        const retry = Array.from(element.querySelectorAll<HTMLButtonElement>('button')).find(
+            (button) => button.textContent!.trim() === 'Retry'
+        )!;
+        retry.focus();
+
+        retry.click();
+        fixture.detectChanges();
+
+        expect(document.activeElement).toBe(closeButton());
+        http.expectOne(`${API_URL}secrets/${SECRET_ID}/usage/`);
     });
 
     it('lists two same-named Python tools as two rows and opens each by its own id', () => {

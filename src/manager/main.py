@@ -6,9 +6,11 @@ import settings
 from db.config import AsyncSessionLocal
 from helpers.chat_retention_client import ChatRetentionClient
 from helpers.logger import logger
+from repositories.approval_repository import ApprovalRepository
 from repositories.retention_repository import RetentionRepository
 from repositories.session_repository import SessionRepository
 from repositories.temp_storage_account_repository import TempStorageAccountRepository
+from services.approval_sweep_service import ApprovalSweepService
 from services.audit_export_cleanup_service import (
     ExportCleanupService,
     build_export_redis_client,
@@ -39,6 +41,12 @@ session_timeout_service = SessionTimeoutService(
     session_timeout_channel=settings.SESSION_TIMEOUT_CHANNEL,
     session_repository=session_repository,
     sweep_interval_seconds=settings.SESSION_TIMEOUT_SWEEP_INTERVAL_SECONDS,
+)
+approval_sweep_service = ApprovalSweepService(
+    redis_service=redis_service,
+    approval_repository=ApprovalRepository(AsyncSessionLocal),
+    retry_after_seconds=settings.SESSION_RESUME_RETRY_AFTER_SECONDS,
+    sweep_interval_seconds=settings.APPROVAL_SWEEP_INTERVAL_SECONDS,
 )
 
 schedule_service = ScheduleService(redis_service=redis_service)
@@ -108,7 +116,7 @@ async def test_database_connection():
 
 
 async def main():
-    """Connect to the DB and Redis, then start the schedule, cleanup, retention, session-timeout and export-cleanup services."""
+    """Connect to the DB and Redis, then start the schedule, cleanup, retention, session-timeout, approval and export-cleanup services."""
     loop = asyncio.get_running_loop()
     stop_event = asyncio.Event()
 
@@ -135,6 +143,9 @@ async def main():
         await session_timeout_service.start()
         logger.info("SessionTimeoutService started successfully.")
 
+        await approval_sweep_service.start()
+        logger.info("ApprovalSweepService started successfully.")
+
         await export_cleanup_service.start()
         logger.info("ExportCleanupService started successfully.")
 
@@ -159,6 +170,7 @@ async def main():
 async def shutdown():
     if session_timeout_service:
         await session_timeout_service.stop()
+    await approval_sweep_service.stop()
 
     if schedule_service.scheduler.running:
         schedule_service.scheduler.shutdown(wait=False)

@@ -1,7 +1,9 @@
-"""Browser journeys for custom Python tools: create one through the dialog and delete it; type and edit its code.
+"""Browser journeys for custom Python tools: create one in the agents page and delete it; type and edit its code.
 
-The first journey keeps the code editor's working template and fills only the name and
-description. The second types the code into the editor (Monaco). Every step is confirmed on
+Tools live in the explorer's Tools section, and a tool opens in the page's detail pane. The pane
+has no Save button: a new tool is created once it has a name and a description, and every later
+edit saves by itself. The first journey keeps the pane's code template and fills only the name
+and description. The second types the code into the editor (Monaco). Every step is confirmed on
 the server through the API, as the superadmin: the API tests' user has no tools permissions.
 """
 
@@ -11,6 +13,7 @@ from playwright.sync_api import Locator, Page, expect
 from helpers.api import ApiClient, page_results
 from helpers.bootstrap import unique_suffix
 from helpers.polling import poll
+from helpers.ui import open_tools_section, search_explorer, tool_row
 
 pytestmark = pytest.mark.ui
 
@@ -22,41 +25,52 @@ def tools_named(client: ApiClient, tool_name: str) -> list[dict]:
     return [tool for tool in tools if tool["name"] == tool_name]
 
 
-def tool_card(page: Page, tool_name: str) -> Locator:
-    """The tool's card, found by the tool's name."""
-    return page.get_by_test_id("tool-card").filter(has_text=tool_name)
+def start_new_python_tool(page: Page, tool_name: str, description: str) -> None:
+    """Open an empty Python tool from the Tools section's "+" menu and fill its name and description."""
+    open_tools_section(page).get_by_role("button", name="Add", exact=True).click()
+    page.get_by_test_id("agents-explorer-menu-item-new-python-tool").click()
+    page.locator("#custom-tool-name").fill(tool_name)
+    page.locator("#custom-tool-description").fill(description)
+    # Leaving the field saves.
+    page.locator("#custom-tool-description").press("Tab")
+
+
+def wait_for_tool(client: ApiClient, tool_name: str) -> dict:
+    [tool] = poll(
+        lambda: tools_named(client, tool_name),
+        lambda found: len(found) == 1,
+        timeout=SAVE_TIMEOUT_SECONDS,
+        describe=f"tool {tool_name} to be created",
+    )
+    return tool
+
+
+def find_tool_row(page: Page, tool_name: str) -> Locator:
+    """Search for the tool: the list has dozens of built-in tools and loads page by page."""
+    search_explorer(page, tool_name)
+    row = tool_row(page, tool_name)
+    expect(row).to_be_visible()
+    return row
+
+
+def delete_tool(page: Page, row: Locator) -> None:
+    """Delete the tool from its row's menu and wait until the row is gone."""
+    row.get_by_role("button", name="More actions").click()
+    page.get_by_test_id("agents-explorer-menu-item-delete").click()
+    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
+    expect(row).to_have_count(0)
 
 
 def test_custom_tool_is_created_and_deleted(editor_page: Page, superadmin_client: ApiClient) -> None:
     page = editor_page
     tool_name = f"e2e_ui_tool_{unique_suffix()}"
+    description = "Adds two numbers for the e2e suite."
 
-    page.goto("/tools/custom")
-    # Wait for the list: a tool created while it still loads is dropped from it until a reload
-    # (the load replaces the list it had when it started), a race users can hit too.
-    expect(page.get_by_test_id("tool-card").first).to_be_visible()
-    page.get_by_test_id("tools-create-button").locator("button").click()
-    dialog = page.get_by_test_id("custom-tool-dialog")
-    dialog.get_by_test_id("custom-tool-name-input").locator("input").fill(tool_name)
-    dialog.get_by_test_id("custom-tool-description-input").locator("textarea").fill(
-        "Adds two numbers for the e2e suite."
-    )
-    dialog.get_by_test_id("custom-tool-dialog-save-button").click()
+    start_new_python_tool(page, tool_name, description)
+    tool = wait_for_tool(superadmin_client, tool_name)
+    assert tool["description"] == description
 
-    [tool] = poll(
-        lambda: tools_named(superadmin_client, tool_name),
-        lambda found: len(found) == 1,
-        timeout=SAVE_TIMEOUT_SECONDS,
-        describe=f"tool {tool_name} to be created",
-    )
-    # The list starts with dozens of built-in tools; a user finds a new one by searching.
-    page.get_by_test_id("tools-search-input").locator("input").fill(tool_name)
-    expect(tool_card(page, tool_name)).to_be_visible()
-
-    tool_card(page, tool_name).get_by_test_id("tool-card-menu-button").click()
-    page.get_by_test_id("tool-card-menu-delete").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
-    expect(tool_card(page, tool_name)).to_have_count(0)
+    delete_tool(page, find_tool_row(page, tool_name))
     superadmin_client.get(f"/api/python-code-tool/{tool['id']}/", expect=404)
 
 
@@ -67,23 +81,36 @@ SET_EDITOR_CODE = """(host, code) => {
     const editor = window.monaco.editor.getEditors().find((candidate) => host.contains(candidate.getDomNode()));
     editor.setValue(code);
 }"""
+EDITOR_HOLDS_CODE = """([host, code]) => {
+    const editor = window.monaco?.editor.getEditors().find((candidate) => host.contains(candidate.getDomNode()));
+    return editor?.getValue().trim() === code;
+}"""
 
 
-def type_code(page: Page, dialog: Locator, code: str) -> None:
-    """Replace the code in the dialog's Monaco editor with `code`.
+def code_editor(page: Page) -> Locator:
+    return page.locator("app-code-editor")
+
+
+def type_code(page: Page, code: str) -> None:
+    """Replace the code in the open tool's Monaco editor with `code`.
 
     Typing into Monaco's hidden textarea does not reach the editor reliably, and its typing rules
     (auto-indent, auto-closing brackets) would change the text; the editor's own `setValue` does
     neither, and the change reaches the form like an edit.
     """
-    editor = dialog.get_by_test_id("custom-tool-code-editor")
+    editor = code_editor(page)
     expect(editor).to_be_visible()
     page.wait_for_function(EDITOR_IS_READY, arg=editor.element_handle())
     editor.evaluate(SET_EDITOR_CODE, code)
 
 
-def stored_code(client: ApiClient, tool_id: int) -> str:
-    return client.get(f"/api/python-code-tool/{tool_id}/").json()["python_code"]["code"].strip()
+def wait_for_stored_code(client: ApiClient, tool_id: int, code: str) -> None:
+    poll(
+        lambda: client.get(f"/api/python-code-tool/{tool_id}/").json()["python_code"]["code"].strip(),
+        lambda stored: stored == code,
+        timeout=SAVE_TIMEOUT_SECONDS,
+        describe=f"tool {tool_id} to store the typed code",
+    )
 
 
 def test_custom_tool_code_is_typed_and_edited(editor_page: Page, superadmin_client: ApiClient) -> None:
@@ -92,41 +119,18 @@ def test_custom_tool_code_is_typed_and_edited(editor_page: Page, superadmin_clie
     first_code = "def main(a, b): return a * b"
     edited_code = "def main(a, b): return a + b"
 
-    page.goto("/tools/custom")
-    expect(page.get_by_test_id("tool-card").first).to_be_visible()
-    page.get_by_test_id("tools-create-button").locator("button").click()
-    dialog = page.get_by_test_id("custom-tool-dialog")
-    dialog.get_by_test_id("custom-tool-name-input").locator("input").fill(tool_name)
-    dialog.get_by_test_id("custom-tool-description-input").locator("textarea").fill("Multiplies two numbers.")
-    type_code(page, dialog, first_code)
-    dialog.get_by_test_id("custom-tool-dialog-save-button").click()
-    [tool] = poll(
-        lambda: tools_named(superadmin_client, tool_name),
-        lambda found: len(found) == 1,
-        timeout=SAVE_TIMEOUT_SECONDS,
-        describe=f"tool {tool_name} to be created",
-    )
-    assert stored_code(superadmin_client, tool["id"]) == first_code
-    assert superadmin_client.get(f"/api/python-code-tool/{tool['id']}/").json()["use_storage"] is False
+    start_new_python_tool(page, tool_name, "Multiplies two numbers.")
+    tool = wait_for_tool(superadmin_client, tool_name)
+    type_code(page, first_code)
+    wait_for_stored_code(superadmin_client, tool["id"], first_code)
 
-    # Reopen it from its card, change the code and the storage setting.
-    page.get_by_test_id("tools-search-input").locator("input").fill(tool_name)
-    tool_card(page, tool_name).click()
-    expect(dialog).to_be_visible()
-    type_code(page, dialog, edited_code)
-    dialog.get_by_test_id("custom-tool-storage-toggle").click()
-    dialog.get_by_test_id("custom-tool-dialog-save-button").click()
-    poll(
-        lambda: superadmin_client.get(f"/api/python-code-tool/{tool['id']}/").json(),
-        lambda stored: stored["python_code"]["code"].strip() == edited_code and stored["use_storage"] is True,
-        timeout=SAVE_TIMEOUT_SECONDS,
-        describe=f"tool {tool_name} to store the edited code and storage setting",
-    )
+    # Reopen it from its row: the editor holds the stored code. Change it.
+    open_tools_section(page)
+    find_tool_row(page, tool_name).get_by_text(tool_name, exact=True).click()
+    expect(page.locator("#custom-tool-name")).to_have_value(tool_name)
+    page.wait_for_function(EDITOR_HOLDS_CODE, arg=[code_editor(page).element_handle(), first_code])
+    type_code(page, edited_code)
+    wait_for_stored_code(superadmin_client, tool["id"], edited_code)
 
-    # Delete: the dialog has closed after saving, so wait for the card, then use its menu.
-    expect(dialog).to_have_count(0)
-    tool_card(page, tool_name).get_by_test_id("tool-card-menu-button").click()
-    page.get_by_test_id("tool-card-menu-delete").click()
-    page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
-    expect(tool_card(page, tool_name)).to_have_count(0)
+    delete_tool(page, tool_row(page, tool_name))
     superadmin_client.get(f"/api/python-code-tool/{tool['id']}/", expect=404)

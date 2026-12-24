@@ -22,7 +22,8 @@ from agents.services.surface_content_service import (
 from rbac.models import Organization
 from tables.models.graph_models import Graph, StorageFile, TaskNode
 from tables.models.knowledge_models.collection_models import BaseRagType, SourceCollection
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture

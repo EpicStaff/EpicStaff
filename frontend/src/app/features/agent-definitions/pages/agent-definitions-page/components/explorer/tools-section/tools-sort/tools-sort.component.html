@@ -1,0 +1,34 @@
+<button
+    #trigger="cdkOverlayOrigin"
+    cdkOverlayOrigin
+    type="button"
+    class="tools-sort__trigger"
+    aria-haspopup="menu"
+    [class.tools-sort__trigger--active]="tools.sortOrder() !== 'default'"
+    [attr.aria-expanded]="open()"
+    [attr.aria-label]="tooltip()"
+    [matTooltip]="tooltip()"
+    (click)="toggle($event)"
+>
+    <app-svg-icon
+        icon="arrow-up-down"
+        size="14px"
+    />
+</button>
+
+<!-- Escape detaches the overlay, which closes the menu; its focus trap returns the focus here. -->
+<ng-template
+    cdkConnectedOverlay
+    [cdkConnectedOverlayOrigin]="trigger"
+    [cdkConnectedOverlayOpen]="open()"
+    [cdkConnectedOverlayPositions]="positions"
+    [cdkConnectedOverlayViewportMargin]="8"
+    (overlayOutsideClick)="open.set(false)"
+    (detach)="open.set(false)"
+>
+    <app-tools-sort-menu
+        [items]="sortItems"
+        [activeSort]="tools.sortOrder()"
+        (sortSelected)="select($event)"
+    />
+</ng-template>

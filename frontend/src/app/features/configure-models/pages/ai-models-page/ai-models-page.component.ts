@@ -741,7 +741,7 @@ export class AiModelsPageComponent implements OnInit {
     }
 
     private openRealtimeDialog(data: RealtimeConfigDialogData): void {
-        this.dialog.open(RealtimeConfigDialogComponent, dialogShellConfig({ disableClose: true, data }));
+        this.dialog.open(RealtimeConfigDialogComponent, dialogShellConfig({ data }));
     }
 
     /**

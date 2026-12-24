@@ -1,6 +1,6 @@
 from rest_framework import serializers
+from tools.models import McpTool
 
-from tables.models import McpTool
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 
 

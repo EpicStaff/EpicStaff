@@ -1,3 +1,4 @@
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { ChangeDetectionStrategy, Component, computed, input, model } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { AppSvgIconComponent, CheckboxComponent } from '@shared/components';
@@ -10,7 +11,7 @@ import { VariablesInputComponent } from './variables-input/variables-input.compo
     selector: 'app-telegram-fields-table',
     templateUrl: './fields-table.component.html',
     styleUrls: ['./fields-table.component.scss'],
-    imports: [AppSvgIconComponent, CheckboxComponent, VariablesInputComponent, MatTooltip],
+    imports: [AppSvgIconComponent, CdkScrollable, CheckboxComponent, VariablesInputComponent, MatTooltip],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TelegramTriggerFieldsTableComponent {

@@ -23,6 +23,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rbac",
     "tables",
+    "tools",
     "dashboard",
     "ai_models",
     "agents",
@@ -137,6 +138,12 @@ ORG_STORAGE_QUOTA = env.byte_size("DJANGO_ORG_STORAGE_QUOTA")
 MAX_STREAM_UPLOAD_FILE_SIZE = env.byte_size("DJANGO_MAX_STREAM_UPLOAD_FILE_SIZE")
 MAX_ARCHIVE_FILE_SIZE = env.byte_size("DJANGO_MAX_ARCHIVE_FILE_SIZE")
 MAX_VOICE_RECORDING_SIZE = env.byte_size("MAX_VOICE_RECORDING_SIZE")
+# Largest pause body crew may send for a session reaching a Human approval node.
+SESSION_CHECKPOINT_MAX_BYTES = env.byte_size("DJANGO_SESSION_CHECKPOINT_MAX_SIZE")
+if SESSION_CHECKPOINT_MAX_BYTES is None:
+    raise ImproperlyConfigured("DJANGO_SESSION_CHECKPOINT_MAX_SIZE cannot be none.")
+# The manager's resume retry sweep reads it too: both must agree when a retry is due.
+SESSION_RESUME_RETRY_AFTER_SECONDS = env.int("SESSION_RESUME_RETRY_AFTER_SECONDS")
 MAX_KNOWLEDGE_ARCHIVE_SIZE = env.byte_size("DJANGO_MAX_KNOWLEDGE_ARCHIVE_SIZE")
 MAX_KNOWLEDGE_ARCHIVE_ENTRIES = env.int("DJANGO_MAX_KNOWLEDGE_ARCHIVE_ENTRIES")
 MAX_KNOWLEDGE_ARCHIVE_UNCOMPRESSED_SIZE = env.byte_size(

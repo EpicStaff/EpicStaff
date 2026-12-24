@@ -17,6 +17,7 @@
         type="checkbox"
         [attr.aria-disabled]="ariaDisabled() || null"
         [attr.aria-label]="fieldName()"
+        [attr.data-testid]="inputTestId()"
         [matTooltip]="hoverText()"
         [checked]="checked"
         [disabled]="isDisabled()"

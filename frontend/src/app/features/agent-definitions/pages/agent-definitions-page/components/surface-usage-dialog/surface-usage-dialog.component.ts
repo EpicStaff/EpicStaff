@@ -2,7 +2,7 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, ResourceRef, signal } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, DialogShellComponent } from '@shared/components';
 
 import { SurfaceUsage, surfaceUsageAgentCount, surfaceUsageFlowCount } from '../../../../models/surface-usage.model';
 
@@ -12,7 +12,7 @@ export interface SurfaceUsageDialogData {
 
 @Component({
     selector: 'app-surface-usage-dialog',
-    imports: [AppSvgIconComponent, MatTooltip],
+    imports: [AppSvgIconComponent, DialogShellComponent, MatTooltip],
     templateUrl: './surface-usage-dialog.component.html',
     styleUrls: ['./surface-usage-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -37,10 +37,6 @@ export class SurfaceUsageDialogComponent {
     });
     protected readonly total = computed(() => this.agentCount() + this.flowCount());
     protected readonly expandedFlowIds = signal<ReadonlySet<number>>(new Set());
-
-    close(): void {
-        this.dialogRef.close();
-    }
 
     retry(): void {
         this.data.usage.reload();

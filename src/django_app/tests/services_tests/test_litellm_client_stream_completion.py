@@ -14,6 +14,7 @@ import litellm
 import pytest
 from litellm.litellm_core_utils.streaming_handler import CustomStreamWrapper
 from litellm.llms.groq.chat.transformation import GroqChatCompletionStreamingHandler
+from litellm.types.utils import PromptTokensDetailsWrapper, Usage
 
 from src.shared.models import LLMConfigData
 from tables.services.llm_clients.base import DoneEvent, LLMProviderError, TokenEvent
@@ -72,6 +73,33 @@ async def test_tokens_stream_and_the_finish_reason_reaches_the_done_event(chunks
 
     assert [event.content for event in events if isinstance(event, TokenEvent)] == ["Hel", "lo"]
     assert events[-1] == DoneEvent(finish_reason=expected_finish_reason)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("cache_write_details", "expected_cache_write"),
+    [({}, 0), ({"cache_creation_tokens": 60}, 60)],
+    ids=["provider-reports-no-cache-writes", "provider-reports-cache-writes"],
+)
+async def test_prompt_token_details_reach_the_done_event_usage(cache_write_details, expected_cache_write):
+    # Real litellm objects: the details object drops the attributes a provider did not send.
+    usage_chunk = SimpleNamespace(
+        choices=[],
+        usage=Usage(
+            prompt_tokens=100,
+            completion_tokens=20,
+            total_tokens=120,
+            prompt_tokens_details=PromptTokensDetailsWrapper(cached_tokens=40, **cache_write_details),
+        ),
+    )
+
+    events = await collect_events([make_chunk(content="ok", finish_reason="stop"), usage_chunk])
+
+    assert isinstance(events[-1], DoneEvent)
+    usage = events[-1].usage
+    assert (usage.prompt_tokens, usage.completion_tokens) == (100, 20)
+    assert usage.cached_prompt_tokens == 40
+    assert usage.cache_write_prompt_tokens == expected_cache_write
 
 
 @pytest.mark.asyncio

@@ -17,9 +17,10 @@ from proxies.sandbox.models import SandboxVenvBinding
 from rbac.models import Organization
 from rest_framework import status
 
-from tables.models import PythonCode, PythonCodeTool
+from tables.models import PythonCode
 from tables.models.graph_models import Graph, PythonNode
 from tests.error_envelope import error_text
+from tools.models import PythonCodeTool
 
 UPSTREAM_ID = "4711"
 CLIENT_PATH = "proxies.sandbox.services.VenvService.client_class"

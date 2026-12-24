@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tables.models.python_models import PythonCodeTool
+from tools.models import PythonCodeTool
 
 from agents.exceptions import SurfaceValidationError
 from agents.models.surface_models import StorageAccess, ToolMode

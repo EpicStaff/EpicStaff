@@ -13,6 +13,7 @@ from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     DecisionTableNode,
     FileExtractorNode,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     ScheduleTriggerNode,
@@ -162,7 +163,7 @@ def test_restore_mints_a_number_held_by_a_binned_node_the_wipe_keeps(numbered_fl
     assert AgentNode.all_objects.get(pk=binned.pk).node_number == 4
 
 
-def _create_every_numbered_node_type(graph):
+def _create_every_numbered_node_type(graph, approver):
     """One node of every numbered type that a version can hold, numbered #10, #20, ..."""
     nodes = [
         KeyValueNode(graph=graph, node_name="key value"),
@@ -178,10 +179,12 @@ def _create_every_numbered_node_type(graph):
         SubGraphNode(graph=graph, node_name="subgraph"),
         DecisionTableNode(graph=graph, node_name="decision"),
         ClassificationDecisionTableNode(graph=graph, node_name="classification"),
+        HumanApprovalNode(graph=graph, node_name="approval", message="Approve?"),
     ]
     for position, node in enumerate(nodes, start=1):
         node.node_number = position * 10
         node.save()
+    nodes[-1].approver_users.set([approver])
     return nodes
 
 
@@ -195,9 +198,9 @@ def _numbers_by_type(graph):
 
 
 @pytest.mark.django_db
-def test_restore_keeps_the_stored_number_of_every_numbered_node_type(acme):
+def test_restore_keeps_the_stored_number_of_every_numbered_node_type(acme, member_only):
     graph = Graph.objects.create(name="Every Node Flow", org=acme)
-    nodes = _create_every_numbered_node_type(graph)
+    nodes = _create_every_numbered_node_type(graph, approver=member_only)
     numbered_models = {model for model in apps.get_models() if issubclass(model, NumberedNode)}
     assert {type(node) for node in nodes} == numbered_models
     stored_numbers = _numbers_by_type(graph)
@@ -206,7 +209,7 @@ def test_restore_keeps_the_stored_number_of_every_numbered_node_type(acme):
     _restore(graph, version)
 
     assert _numbers_by_type(graph) == stored_numbers
-    assert graph.node_number_seq == 130
+    assert graph.node_number_seq == 140
 
 
 @pytest.mark.django_db

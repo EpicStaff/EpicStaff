@@ -65,19 +65,13 @@ export class PluginDialogsService {
     private readonly dialog = inject(Dialog);
 
     openUpload(): Observable<PackageReview | undefined> {
-        return this.dialog.open<PackageReview>(
-            PluginUploadDialogComponent,
-            dialogShellConfig({
-                disableClose: true,
-            })
-        ).closed;
+        return this.dialog.open<PackageReview>(PluginUploadDialogComponent, dialogShellConfig()).closed;
     }
 
     openReview(data: PluginReviewDialogData): Observable<PluginReviewDialogResult | undefined> {
         return this.dialog.open<PluginReviewDialogResult, PluginReviewDialogData>(
             PluginReviewDialogComponent,
             dialogShellConfig({
-                disableClose: true,
                 data,
             })
         ).closed;
@@ -100,7 +94,6 @@ export class PluginDialogsService {
         return this.dialog.open<Result, PluginSuspendDialogData<Result>>(
             PluginSuspendDialogComponent,
             dialogShellConfig({
-                disableClose: true,
                 data,
             })
         ).closed;
@@ -111,7 +104,6 @@ export class PluginDialogsService {
         return this.dialog.open<PluginStoreOrganization, PluginStoreAddDialogData>(
             PluginStoreAddDialogComponent,
             dialogShellConfig({
-                disableClose: true,
                 data,
             })
         ).closed;
@@ -122,7 +114,6 @@ export class PluginDialogsService {
         return this.dialog.open<PluginDetail, PluginUninstallDialogData>(
             PluginUninstallDialogComponent,
             dialogShellConfig({
-                disableClose: true,
                 data,
             })
         ).closed;
@@ -147,7 +138,6 @@ export class PluginDialogsService {
         return this.dialog.open<PluginRestore, PluginRestoreDialogData>(
             PluginRestoreDialogComponent,
             dialogShellConfig({
-                disableClose: true,
                 data,
             })
         ).closed;
@@ -155,19 +145,14 @@ export class PluginDialogsService {
 
     /** Emits the added market source; closes as the suspend dialog does. */
     openAddMarketSource(): Observable<MarketSource | undefined> {
-        return this.dialog.open<MarketSource>(
-            MarketSourceAddDialogComponent,
-            dialogShellConfig({
-                disableClose: true,
-            })
-        ).closed;
+        return this.dialog.open<MarketSource>(MarketSourceAddDialogComponent, dialogShellConfig()).closed;
     }
 
     /** Emits the source once the key is confirmed, or that the list is out of date; closes as the suspend dialog does. */
     openConfirmMarketKey(data: MarketKeyConfirmDialogData): Observable<MarketKeyConfirmDialogResult | undefined> {
         return this.dialog.open<MarketKeyConfirmDialogResult, MarketKeyConfirmDialogData>(
             MarketKeyConfirmDialogComponent,
-            dialogShellConfig({ disableClose: true, data })
+            dialogShellConfig({ data })
         ).closed;
     }
 
@@ -177,7 +162,6 @@ export class PluginDialogsService {
             MarketReadTokenDialogComponent,
             dialogShellConfig({
                 autoFocus: `#${MARKET_READ_TOKEN_INPUT_ID}`,
-                disableClose: true,
                 data,
             })
         ).closed;
@@ -192,7 +176,6 @@ export class PluginDialogsService {
             MarketCaCertificatesDialogComponent,
             dialogShellConfig({
                 autoFocus: `#${MARKET_CA_CERTIFICATES_INPUT_ID}`,
-                disableClose: true,
                 data,
             })
         ).closed;
@@ -202,7 +185,6 @@ export class PluginDialogsService {
         return this.dialog.open<PluginPurgeDialogResult, PluginPurgeDialogData>(
             PluginPurgeDialogComponent,
             dialogShellConfig({
-                disableClose: true,
                 data,
             })
         ).closed;

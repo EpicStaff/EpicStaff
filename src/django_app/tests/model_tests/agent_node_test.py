@@ -26,14 +26,14 @@ from tables.models.graph_models import (
     GraphStorageFile,
     StorageFile,
 )
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tables.serializers.model_serializers.node_serializers.basic_node_serializers import (
     AgentNodeSerializer,
 )
 from agents.services.agent_inline_surface_service import AgentInlineSurfaceService
 from tables.services.agent_node_payload_service import AgentNodePayloadService
 from tables.services.converter_service import ConverterService
+from tools.models import McpTool, PythonCodeTool
 
 
 # ---------------------------------------------------------------------------

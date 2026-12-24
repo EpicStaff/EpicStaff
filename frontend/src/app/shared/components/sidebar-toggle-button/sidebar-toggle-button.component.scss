@@ -1,6 +1,37 @@
+@use '../../../../styles/sidebar-slide' as *;
+
+$pane-toggle-size: var(--control-height-sm);
+
 :host {
     display: inline-flex;
     flex-shrink: 0;
+}
+
+// The button's place in a header. It keeps its size while the button travels out of the flow, and grows or shrinks
+// along with the sidebar's slide when the button comes or goes.
+:host(.sidebar-toggle-place) {
+    width: $pane-toggle-size;
+    height: $pane-toggle-size;
+    transition:
+        width $sidebar-slide-timing,
+        margin-right $sidebar-slide-timing;
+}
+
+// No button, no room: the negative margin takes back the header's flex gap too.
+:host(.sidebar-toggle-place--empty) {
+    width: 0;
+    margin-right: calc(-1 * var(--sidebar-toggle-gap, 0px));
+}
+
+// The sidebar sliding out is still painted, but the main pane's toggle has already taken over from this one.
+:host-context(app-sidebar-slide[inert]) {
+    visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :host(.sidebar-toggle-place) {
+        transition: none;
+    }
 }
 
 .sidebar-toggle-button {
@@ -8,25 +39,61 @@
     align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    width: var(--control-height-md);
-    height: var(--control-height-md);
     padding: 0;
     background: transparent;
-    border: 1px solid var(--graphite-750);
-    border-radius: var(--radius-lg);
-    color: var(--accent-color);
-    // In the icon's 13-unit viewBox drawn at 16px: 1.3 units render as a 1.6px stroke.
-    --expand-sidebar-stroke-width: 1.3;
-    opacity: 0.8;
     cursor: pointer;
-    transition: opacity 0.15s ease;
 
-    &:hover {
-        opacity: 1;
+    &--sidenav {
+        width: var(--control-height-md);
+        height: var(--control-height-md);
+        border: 1px solid var(--graphite-750);
+        border-radius: var(--radius-lg);
+        color: var(--accent-color);
+        // In the icon's 13-unit viewBox drawn at 16px: 1.3 units render as a 1.6px stroke.
+        --expand-sidebar-stroke-width: 1.3;
+        opacity: 0.8;
+        transition: opacity 0.15s ease;
+
+        &:hover {
+            opacity: 1;
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--accent-color);
+            outline-offset: 2px;
+        }
     }
 
-    &:focus-visible {
-        outline: 2px solid var(--accent-color);
-        outline-offset: 2px;
+    &--pane {
+        width: $pane-toggle-size;
+        height: $pane-toggle-size;
+        border: 1px solid var(--color-text-secondary);
+        border-radius: var(--radius-sm);
+        color: var(--color-text-secondary);
+
+        &:is(:hover, :focus-visible) {
+            color: var(--color-text-primary);
+            border-color: var(--color-text-primary);
+        }
+
+        // Headers clip what is drawn outside them.
+        &:focus-visible {
+            outline-offset: -2px;
+        }
+    }
+
+    // Fixed with no offsets: it stays where the header puts it, but neither the sidebar's nor the pane's edge clips it.
+    // Above the list pages' sticky breadcrumb bar (3), which it starts over when the sidebar opens.
+    &--travelling {
+        position: fixed;
+        z-index: 4;
+    }
+
+    &--pane.sidebar-toggle-button--active {
+        &,
+        &:is(:hover, :focus-visible) {
+            color: var(--accent-color);
+            border-color: var(--accent-color);
+        }
     }
 }

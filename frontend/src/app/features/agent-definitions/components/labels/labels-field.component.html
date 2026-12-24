@@ -1,0 +1,48 @@
+<div
+    class="labels"
+    role="list"
+    aria-label="Labels"
+>
+    @for (chip of chips(); track chip.row.id) {
+        <span
+            class="labels__chip"
+            role="listitem"
+            [style.color]="chip.row.textColor"
+            [style.background-color]="chip.row.tintColor"
+            [attr.aria-label]="chip.ariaLabel"
+            [matTooltip]="chip.tooltip"
+        >
+            @if (chip.row.builtIn) {
+                <app-svg-icon
+                    class="labels__lock"
+                    icon="lock"
+                    size="12px"
+                />
+            }
+            {{ chip.text }}</span
+        >
+    }
+    @if (canEdit()) {
+        <!-- One button for both: the picker stays open at it, and returns the focus to it, as the first label is added. -->
+        <button
+            #pickerButton
+            type="button"
+            [class.labels__add]="chips().length === 0"
+            [class.labels__manage]="chips().length > 0"
+            aria-haspopup="dialog"
+            [attr.aria-expanded]="pickerAnchor() !== null"
+            (click)="pickerAnchor.set(pickerButton)"
+        >
+            {{ chips().length === 0 ? '+ Add Label' : 'Manage Labels' }}
+        </button>
+    } @else if (chips().length === 0) {
+        <span class="labels__none">No labels</span>
+    }
+</div>
+
+<app-label-picker
+    [scope]="scope()"
+    [keys]="keys()"
+    [anchor]="pickerAnchor()"
+    (closed)="pickerAnchor.set(null)"
+/>

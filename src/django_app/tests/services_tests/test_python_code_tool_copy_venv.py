@@ -7,10 +7,10 @@ import pytest
 from proxies.sandbox.errors import VenvNameTakenError
 from proxies.sandbox.models import SandboxVenvBinding
 from tables.models import PythonCode
-from tables.models.python_models import PythonCodeTool
-from tables.services.copy_services import PythonCodeToolCopyService
-from tables.services.copy_services.python_code_tool_copy_service import venv_name_for_copy
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool
+from tools.services.copy_services import PythonCodeToolCopyService
+from tools.services.copy_services.python_code_tool_copy_service import venv_name_for_copy
 
 LIBRARIES = [
     {"name": "psycopg[binary]", "specification": "==3.3.4"},
@@ -162,7 +162,7 @@ def test_a_copy_that_fails_after_its_venv_was_created_removes_the_venv(sandbox, 
 
     with (
         patch(
-            "tables.services.copy_services.python_code_tool_copy_service.record_last_edit",
+            "tools.services.copy_services.python_code_tool_copy_service.record_last_edit",
             side_effect=RuntimeError("storing the copy failed"),
         ),
         pytest.raises(RuntimeError),

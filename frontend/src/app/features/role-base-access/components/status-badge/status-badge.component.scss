@@ -7,21 +7,6 @@
     font-size: 0.75rem;
     white-space: nowrap;
 
-    &.online {
-        background: var(--transparent-green-8);
-        color: var(--color-ks-status-new);
-    }
-
-    &.invited {
-        background: var(--transparent-orange-8);
-        color: var(--color-ks-status-processing);
-    }
-
-    &.offline {
-        background: var(--transparent-white-8);
-        color: var(--color-text-secondary);
-    }
-
     &.active {
         background: var(--transparent-green-8);
         color: var(--color-ks-status-new);

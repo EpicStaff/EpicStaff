@@ -20,6 +20,8 @@ def get_label_descendant_ids(label_id: int) -> set[int]:
     queue = [label_id]
     while queue:
         current = queue.pop()
+        if current in result:  # a stored parent loop
+            continue
         result.add(current)
         queue.extend(children_map.get(current, []))
     return result

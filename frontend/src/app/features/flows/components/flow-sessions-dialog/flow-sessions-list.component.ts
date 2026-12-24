@@ -1,4 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import {
     ChangeDetectionStrategy,
     ChangeDetectorRef,
@@ -23,6 +24,7 @@ import {
     ActionDropdownButtonComponent,
     ActionDropdownItem,
     AppSvgIconComponent,
+    DialogShellComponent,
     InputNumberComponent,
     PaginationControlsComponent,
     SearchComponent,
@@ -74,6 +76,8 @@ import { SessionRef } from './trigger-display.constants';
     templateUrl: './flow-sessions-list.component.html',
     styleUrls: ['./flow-sessions-list.component.scss'],
     imports: [
+        CdkScrollable,
+        DialogShellComponent,
         FlowSessionsTableComponent,
         PaginationControlsComponent,
         SearchComponent,
@@ -91,6 +95,8 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
     @ViewChild('bodyRef') bodyRef!: ElementRef<HTMLElement>;
 
     public flow!: GraphDto;
+    // Set in the constructor with `flow`: a field initializer would run before the injected dialog data is assigned.
+    protected readonly dialogTitle: string;
     public sessions = signal<GraphSessionLight[]>([]);
     public isLoaded = signal<boolean>(false);
     public currentPage = signal(1);
@@ -157,6 +163,7 @@ export class FlowSessionsListComponent implements OnInit, OnDestroy {
         private cdr: ChangeDetectorRef
     ) {
         this.flow = data.flow;
+        this.dialogTitle = `Sessions for ${data.flow.name}`;
         this.idSearchInput$
             .pipe(
                 debounceTime(FlowSessionsListComponent.ID_SEARCH_DEBOUNCE_MS),

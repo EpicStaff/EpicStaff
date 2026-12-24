@@ -94,6 +94,8 @@ export class StringListComponent implements ControlValueAccessor, Validator {
     readonly itemKey = input<((value: string) => string) | null>(null);
     /** Said on the disabled add button at the cap, and under the list above it. */
     readonly maxItemsText = input<string>('');
+    /** Tighter padding and row gaps, for narrow side panels. */
+    readonly compact = input<boolean>(false);
 
     private readonly rowInputs = viewChildren<ElementRef<HTMLInputElement>>('rowInput');
     private readonly addButton = viewChild.required<ElementRef<HTMLButtonElement>>('addButton');

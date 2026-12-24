@@ -24,13 +24,7 @@
         color: var(--text);
 
         .count {
-            .active {
-                color: var(--purple-primary);
-            }
-
-            .limit {
-                color: var(--inactive-purple);
-            }
+            color: var(--purple-primary);
         }
     }
 

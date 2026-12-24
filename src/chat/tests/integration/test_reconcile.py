@@ -21,7 +21,7 @@ from main import create_app
 from sqlalchemy import update
 from sqlalchemy.exc import DBAPIError
 from tests.factories import HANDBACK_NOTICE, make_binding, make_closed, make_conversation
-from tests.integration.test_callback_endpoint import _payload, _signed
+from tests.integration.test_callback_endpoint import _notice, _payload, _signed
 from tests.infrastructure.test_django_client import CHAT_FLOW
 
 ORIGIN = "https://example.com"
@@ -152,6 +152,87 @@ async def test_run_still_running_within_timeout_is_kept(uow_factory, parts, djan
     assert await reconciler.run_once(utcnow()) == 0
     async with uow_factory() as uow:
         assert (await uow.conversations.get(conversation.id)).run_state == RunState.RUNNING
+
+
+# ---- a run paused at a Human approval node in EpicStaff -------------------------------------------
+
+async def _notify_paused(client, uow_factory, conversations, conversation, *, minutes_ago):
+    """Django's "session paused" notice reaches the chat; the run started `minutes_ago`."""
+    receipt = await conversations.receipt(conversation.active_run_id)
+    body, headers = _signed(receipt.secret, _notice())
+    response = await client.post(f"/chat/internal/v1/session-callbacks/{receipt.run_id}", content=body, headers=headers)
+    assert response.status_code == 200, response.text
+    await _age(uow_factory, conversation.id, minutes_ago * 60)
+
+
+@pytest.mark.parametrize("notice_received", [True, False], ids=["notice-received", "notice-lost"])
+async def test_a_run_waiting_for_a_person_is_never_stopped_by_the_run_timeout(uow_factory, parts, django, client, notice_received):
+    conversations, reconciler = parts
+    conversation = await _stuck(uow_factory, conversations, minutes=31)
+    if notice_received:
+        await _notify_paused(client, uow_factory, conversations, conversation, minutes_ago=31)
+    django.sessions[100].update(status="wait_for_user")
+    before_the_pass = utcnow()
+
+    await reconciler.run_once(before_the_pass)
+
+    assert django.stopped == []
+    async with uow_factory() as uow:
+        stored = await uow.conversations.get(conversation.id)
+    assert (stored.run_state, stored.active_run_id) == (RunState.RUNNING, conversation.active_run_id)
+    if notice_received:
+        assert stored.run_paused_at is not None
+    else:
+        # No deadline is known, so no pause is invented; the wait does not count against the run.
+        assert (stored.run_paused_at, stored.run_pause_expires_at) == (None, None)
+        assert stored.active_since >= before_the_pass
+
+    # The person decides; the next pass sees the session running again, well past 30 minutes since it started.
+    django.sessions[100].update(status="run")
+    await reconciler.run_once(utcnow())
+
+    assert django.stopped == []
+    async with uow_factory() as uow:
+        assert (await uow.conversations.get(conversation.id)).run_state == RunState.RUNNING
+    assert "run.finished" not in [event["type"] for event in await _run_events(uow_factory, conversation.id)]
+
+
+@pytest.mark.parametrize("django_status", ["run", "pending"])
+async def test_a_paused_run_that_django_resumed_gets_a_fresh_run_timeout(uow_factory, parts, django, client, django_status):
+    # The person decided (or the request timed out) after 40 minutes, past the 30 minute run timeout.
+    conversations, reconciler = parts
+    conversation = await _stuck(uow_factory, conversations, minutes=40)
+    await _notify_paused(client, uow_factory, conversations, conversation, minutes_ago=40)
+    django.sessions[100].update(status=django_status)
+    before_the_pass = utcnow()
+
+    await reconciler.run_once(before_the_pass)
+
+    assert django.stopped == []
+    async with uow_factory() as uow:
+        stored = await uow.conversations.get(conversation.id)
+    assert (stored.run_state, stored.run_paused_at, stored.run_pause_expires_at) == (RunState.RUNNING, None, None)
+    assert stored.active_since >= before_the_pass
+    run_events = [event["type"] for event in await _run_events(uow_factory, conversation.id)]
+    assert run_events[-2:] == ["run.paused", "run.resumed"]
+
+
+async def test_a_paused_notice_on_an_unconfirmed_start_keeps_it_from_being_released(uow_factory, parts, django, client):
+    # Django's start answer was lost, but its notice proves the run exists.
+    conversations, reconciler = parts
+    conversation, _, run_id = await _unconfirmed(uow_factory, conversations, django)
+    receipt = await conversations.receipt(run_id)
+    body, headers = _signed(receipt.secret, _notice())
+    assert (await client.post(f"/chat/internal/v1/session-callbacks/{run_id}", content=body, headers=headers)).status_code == 200
+    await _age(uow_factory, conversation.id, 90)  # past the 60 s release, inside the 5 min stale window
+
+    await reconciler.run_once(utcnow())
+
+    async with uow_factory() as uow:
+        stored = await uow.conversations.get(conversation.id)
+    assert (stored.run_state, stored.active_run_id) == (RunState.RUNNING, run_id)
+    assert stored.run_paused_at is not None
+    assert "run.finished" not in [event["type"] for event in await _run_events(uow_factory, conversation.id)]
 
 
 async def test_session_missing_in_django_releases_as_error(uow_factory, parts, django):
