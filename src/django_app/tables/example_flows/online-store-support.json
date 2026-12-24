@@ -27,7 +27,21 @@
             "chat_history": [],
             "user_message": "Hi! Where is my order 10432? I ordered it last week.",
             "reply": "",
-            "request_human": false
+            "request_human": false,
+            "actions": [
+              {
+                "type": "prompt",
+                "text": "Where is order 10432?"
+              },
+              {
+                "type": "prompt",
+                "text": "Return order 10419"
+              },
+              {
+                "type": "prompt",
+                "text": "Talk to a person"
+              }
+            ]
           }
         },
         {
@@ -83,7 +97,7 @@
             {
               "id": 1,
               "prompt_key": "classify",
-              "prompt_text": "Classify the message a customer sent to an online store.\n\nCategories:\n- order_status: asks where an order is, when it arrives or how its delivery goes.\n- return: wants to return an item or get money back.\n- complaint: is unhappy with an item, the service or the courier.\n- other: anything else, such as a question about shipping, payment or opening hours.\n\nEarlier messages of the conversation, oldest first (empty outside a chat):\n{chat_history}\n\nThe customer's message:\n{user_message}",
+              "prompt_text": "Classify the message a customer sent to an online store.\n\nCategories:\n- order_status: asks where an order is, when it arrives or how its delivery goes.\n- return: wants to return an item or get money back.\n- complaint: is unhappy with an item, the service or the courier.\n- person: asks to talk to a person, or accepts an offer to pass the conversation to a colleague.\n- other: anything else, such as a question about shipping, payment or opening hours.\n\nEarlier messages of the conversation, oldest first (empty outside a chat):\n{chat_history}\n\nThe customer's message:\n{user_message}",
               "llm_config": null,
               "kind": "llm",
               "decision_config": null,
@@ -98,6 +112,7 @@
                       "order_status",
                       "return",
                       "complaint",
+                      "person",
                       "other"
                     ]
                   }
@@ -176,9 +191,30 @@
                 "intent": "\"complaint\""
               },
               "field_manipulations": {
-                "request_human": "True"
+                "request_human": "True",
+                "actions": "[]"
               },
               "route_code": "COMPLAINT",
+              "section": null,
+              "metadata": {}
+            },
+            {
+              "group_name": "Asks for a person",
+              "order": 4,
+              "expression": null,
+              "prompt": null,
+              "manipulation": null,
+              "continue_flag": false,
+              "next_node_id": 7,
+              "dock_visible": true,
+              "field_expressions": {
+                "intent": "\"person\""
+              },
+              "field_manipulations": {
+                "request_human": "True",
+                "actions": "[]"
+              },
+              "route_code": "PERSON",
               "section": null,
               "metadata": {}
             }
@@ -295,14 +331,14 @@
         {
           "node_type": "AgentNode",
           "id": 7,
-          "uuid": "a38b1be6-9ac2-5301-8284-396b11ec424d",
+          "uuid": "804bb0ea-2a45-5497-9bc8-161523bec056",
           "metadata": {
             "position": {
               "x": 1240,
               "y": 580
             }
           },
-          "node_name": "Apologize and hand over",
+          "node_name": "Hand over to a person",
           "node_number": 6,
           "input_map": {
             "message": "variables.user_message"
@@ -321,9 +357,9 @@
           "tasks": [
             {
               "id": 7,
-              "name": "Apologize and hand over",
+              "name": "Hand over to a person",
               "order": 0,
-              "instructions": "A customer is unhappy.\n\nThe customer's message:\n{message}\n\nWrite a short answer in the language of the customer's message. Apologize, say in one sentence what went wrong as you understood it, and say that a colleague from the support team will take over this conversation. Do not promise a refund, a discount or any other compensation.",
+              "instructions": "A customer complains or asks to talk to a person.\n\nThe customer's message:\n{message}\n\nWrite a short answer in the language of the customer's message. If the customer complains, apologize and say in one sentence what went wrong as you understood it. Then say that a colleague from the support team will take over this conversation. Do not promise a refund, a discount or any other compensation.",
               "output_schema": {},
               "context_tasks": []
             }
@@ -378,6 +414,7 @@
           },
           "output_map": {
             "reply": "variables.reply",
+            "actions": "variables.actions",
             "request_human": "variables.request_human"
           }
         },
@@ -392,10 +429,10 @@
             },
             "size": {
               "width": 640,
-              "height": 540
+              "height": 680
             }
           },
-          "content": "How this flow works\n\nA plain LLM would guess an order's status and decide a refund on its own. This flow lets the LLM do only what it does well, understand and write, and takes the facts and the decisions from code and data.\n\n1. \"Find the order\" (Python) finds a five-digit order number in the message, or in earlier chat messages, and reads the order from a demo order table.\n2. \"What does the customer want?\" (Classification Decision Table) asks the LLM to sort the message into order_status, return, complaint or other, then sends the flow down the matching route.\n3. order_status: the agent \"Answer about the order\" calls the track_parcel tool when the order has a tracking number.\n4. return: \"Apply the return policy\" (Python) decides by the 30-day rule. The agent \"Answer about the return\" only explains the decision.\n5. complaint: the table sets \"request_human\" to true, and the agent apologizes. In a chat desk that allows hand-offs, a person takes over.\n6. other: the agent answers from the store facts in its task.\n\nEnd returns \"reply\" and \"request_human\". After Run, open the Session panel to see each step: the order record, the route the table chose, the tool call and the reply.\n\nThe agents run on your organization's default AI model (\"Use Default\"), and so does the table's prompt. Change them in the nodes, or in Settings > AI Models."
+          "content": "How this flow works\n\nA plain LLM would guess an order's status and decide a refund on its own. This flow lets the LLM do only what it does well, understand and write, and takes the facts and the decisions from code and data.\n\n1. \"Find the order\" (Python) finds a five-digit order number in the message, or in earlier chat messages, and reads the order from a demo order table.\n2. \"What does the customer want?\" (Classification Decision Table) asks the LLM to sort the message into order_status, return, complaint, person or other, then sends the flow down the matching route.\n3. order_status: the agent \"Answer about the order\" calls the track_parcel tool when the order has a tracking number.\n4. return: \"Apply the return policy\" (Python) decides by the 30-day rule. The agent \"Answer about the return\" only explains the decision.\n5. complaint or person: the table sets \"request_human\" to true and removes the buttons, and the agent \"Hand over to a person\" tells the customer. In a chat desk that allows hand-offs, a person takes over.\n6. other: the agent answers from the store facts in its task.\n\nEnd returns \"reply\", \"actions\" and \"request_human\". \"actions\" are the buttons a chat shows under each reply: Start holds the list, and a click sends the button's text as the customer's next message.\n\nAfter Run, open the Session panel to see each step: the order record, the route the table chose, the tool call and the reply.\n\nThe agents run on your organization's default AI model (\"Use Default\"), and so does the table's prompt. Change them in the nodes, or in Settings > AI Models."
         },
         {
           "node_type": "GraphNote",
@@ -408,10 +445,10 @@
             },
             "size": {
               "width": 480,
-              "height": 440
+              "height": 520
             }
           },
-          "content": "Try these messages\n\nReplace \"user_message\" in Start and click Run, or click \"Save and try in chat\" on the example page and chat with the flow.\n\n- Where is my order 10432? (shipped: the agent calls track_parcel)\n- I want to return my running shoes, order 10419. (delivered 12 days ago: the return is accepted)\n- Can I return order 10388? (delivered 45 days ago: the return is refused)\n- Can I return the gift card from order 10450? (final sale: refused)\n- The courier threw my parcel over the fence and the box is crushed! (complaint: a person takes over)\n- Do you ship to Canada? (other: the store facts do not say, so the agent offers a colleague)\n\nThe orders and the parcel tracking are demo data inside the \"Find the order\" node and the track_parcel tool. Connect your own order system and carrier there."
+          "content": "Try these messages\n\nReplace \"user_message\" in Start and click Run, or click \"Save and try in chat\" on the example page and chat with the flow. In a chat, each reply comes with three buttons: two of the messages below and \"Talk to a person\".\n\n- Where is my order 10432? (shipped: the agent calls track_parcel)\n- I want to return my running shoes, order 10419. (delivered 12 days ago: the return is accepted)\n- Can I return order 10388? (delivered 45 days ago: the return is refused)\n- Can I return the gift card from order 10450? (final sale: refused)\n- The courier threw my parcel over the fence and the box is crushed! (complaint: a person takes over)\n- Can I talk to a person? (person: a person takes over)\n- Do you ship to Canada? (other: the store facts do not say, so the agent offers a colleague)\n\nThe orders and the parcel tracking are demo data inside the \"Find the order\" node and the track_parcel tool. Connect your own order system and carrier there."
         }
       ],
       "edge_list": [
