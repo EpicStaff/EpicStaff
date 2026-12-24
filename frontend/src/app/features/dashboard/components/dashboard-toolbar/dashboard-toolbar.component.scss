@@ -7,7 +7,7 @@
 
 .dashboard-toolbar__divider {
     width: 1px;
-    height: 20px;
+    height: var(--control-height-md);
     background: var(--color-divider-subtle);
 }
 
@@ -34,8 +34,6 @@
 
 :host ::ng-deep {
     .date-picker .date-picker__trigger {
-        height: var(--control-height-sm);
-        border-radius: var(--radius-sm);
         gap: 2px;
         padding: 0 6px;
     }
