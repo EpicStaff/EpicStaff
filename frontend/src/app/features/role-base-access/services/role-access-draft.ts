@@ -110,7 +110,7 @@ const UNLOADED_ROW_VIEW: RoleAccessRowView = {
 @Injectable()
 export class RoleAccessDraft {
     private readonly resources = signal<ReadonlyMap<string, RoleAccessDraftResource>>(new Map());
-    /** The Default Actions of every resource type, as saved and after the unsaved edits. */
+    /** The future permissions of every resource type, as saved and after the unsaved edits. */
     private readonly saved = signal<ReadonlyMap<string, ActionSet>>(new Map());
     private readonly current = signal<ReadonlyMap<string, ActionSet>>(new Map());
     private readonly summaries = signal<ReadonlyMap<EntityKind, OwnRuleSummary>>(new Map());
@@ -188,7 +188,7 @@ export class RoleAccessDraft {
     }
 
     /** Drops every loaded row and summary and every unsaved change of single items (top clicks included), keeping the
-     *  Default Actions as edited: the items of another organization are loaded next. */
+     *  future permissions as edited: the items of another organization are loaded next. */
     clearItems(): void {
         this.summaries.set(new Map());
         this.rows.set(new Map());
@@ -204,6 +204,21 @@ export class RoleAccessDraft {
     addRows(kind: EntityKind, rows: readonly (RoleEntityPermissionRow | RoleFileEntityPermissionRow)[]): void {
         this.rows.update((byKind) => {
             const kindRows = new Map(byKind.get(kind));
+            for (const row of rows) kindRows.set(row.entity_id, row);
+            return new Map(byKind).set(kind, kindRows);
+        });
+    }
+
+    /** Every item of the kind: the rows not in it leave the draft, except an item with an unsaved edit of its own, which
+     *  keeps its row so the edit is still sent (the save refuses it when the item is gone). */
+    replaceRows(kind: EntityKind, rows: readonly (RoleEntityPermissionRow | RoleFileEntityPermissionRow)[]): void {
+        const edited = new Set(
+            this.operations().flatMap((operation) =>
+                operation.type === 'item' && operation.kind === kind ? [operation.entityId] : []
+            )
+        );
+        this.rows.update((byKind) => {
+            const kindRows = new Map([...(byKind.get(kind) ?? [])].filter(([entityId]) => edited.has(entityId)));
             for (const row of rows) kindRows.set(row.entity_id, row);
             return new Map(byKind).set(kind, kindRows);
         });

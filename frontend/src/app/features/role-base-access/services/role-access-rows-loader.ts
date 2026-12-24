@@ -1,6 +1,19 @@
 import { inject, Injectable, signal } from '@angular/core';
 import { OwnRuleSummary, ResourceCode, RoleFileEntityPermissionRow } from '@shared/models';
-import { catchError, EMPTY, expand, forkJoin, map, Observable, of, shareReplay, takeLast, tap } from 'rxjs';
+import {
+    catchError,
+    EMPTY,
+    expand,
+    forkJoin,
+    map,
+    Observable,
+    of,
+    shareReplay,
+    Subject,
+    takeLast,
+    takeUntil,
+    tap,
+} from 'rxjs';
 
 import { FLAT_ENTITY_KINDS_OF_RESOURCE, FlatEntityKind } from '../utils/role-access.util';
 import {
@@ -31,8 +44,9 @@ const NO_OWN_RULES: OwnRuleSummary = {
  * The one way rows reach `RoleAccessDraft`: every page, folder and search the role editor loads goes through here, and
  * each response's rows and summary are written into the draft before the caller sees it. The first page of every kind
  * (files: the root folder) is requested once per role and shared by the dialog's opening load and the view that shows
- * it, until its type is expanded (`refreshFirstPage`). A response that lands after another role or organization
- * was opened is not written. Provided next to the draft, by the role dialog. The views keep only what they show and in which order.
+ * it, until its type is expanded (`refreshFirstPage`). A response that lands after another role or organization was
+ * opened is not written. Provided next to the draft, by the role dialog. The views keep only what they show and in
+ * which order.
  */
 @Injectable()
 export class RoleAccessRowsLoader {
@@ -41,6 +55,8 @@ export class RoleAccessRowsLoader {
     private readonly currentSource = signal<RoleAccessRowsSource | null>(null);
     private firstEntityPages = new Map<FlatEntityKind, Observable<EntityRowsPage>>();
     private rootFolder: Observable<FileRowsResponse> | null = null;
+    /** Emits when another role or organization is opened: the loads of every page stop then. */
+    private readonly sourceChanges = new Subject<void>();
 
     /** Where the views' items come from; null while no organization is chosen for a role being created. */
     readonly source = this.currentSource.asReadonly();
@@ -53,6 +69,7 @@ export class RoleAccessRowsLoader {
      * created, which has no rule on any item, so nothing is loaded.
      */
     openRole(source: RoleAccessRowsSource | null): Observable<void> {
+        this.sourceChanges.next();
         this.currentSource.set(source);
         this.firstEntityPages = new Map();
         this.rootFolder = null;
@@ -72,10 +89,11 @@ export class RoleAccessRowsLoader {
 
     /** One page of the items of a kind, found by the search when it is not empty. */
     loadEntityPage(kind: FlatEntityKind, page: number, search: string): Observable<EntityRowsPage> {
-        if (page !== 1 || search) return this.requestEntityPage(kind, page, PAGE_SIZE, search);
+        const source = this.currentSource();
+        if (page !== 1 || search) return this.requestEntityPage(source, kind, page, PAGE_SIZE, search);
         let firstPage = this.firstEntityPages.get(kind);
         if (!firstPage) {
-            firstPage = this.shared(this.requestEntityPage(kind, 1, PAGE_SIZE, ''));
+            firstPage = this.shared(this.requestEntityPage(source, kind, 1, PAGE_SIZE, ''));
             this.firstEntityPages.set(kind, firstPage);
         }
         return firstPage;
@@ -91,19 +109,23 @@ export class RoleAccessRowsLoader {
         else if (resourceCode === ResourceCode.Files) this.rootFolder = null;
     }
 
-    /** Every item of the kind, page after page, without a search. Completes once the last page is in. */
+    /**
+     * Every item of the kind, page after page, without a search, every page from the role or organization open now.
+     * Completes once the last page is in; completes without a value, its request cancelled, when another role or
+     * organization is opened first.
+     */
     loadEveryEntityPage(kind: FlatEntityKind): Observable<void> {
-        return this.requestEntityPage(kind, 1, EVERY_PAGE_SIZE, '').pipe(
+        const source = this.currentSource();
+        const requestPage = (page: number): Observable<EntityRowsPage> =>
+            this.requestEntityPage(source, kind, page, EVERY_PAGE_SIZE, '');
+        return requestPage(1).pipe(
             map((response) => ({ response, page: 1 })),
             expand(({ response, page }) =>
-                response.next
-                    ? this.requestEntityPage(kind, page + 1, EVERY_PAGE_SIZE, '').pipe(
-                          map((next) => ({ response: next, page: page + 1 }))
-                      )
-                    : EMPTY
+                response.next ? requestPage(page + 1).pipe(map((next) => ({ response: next, page: page + 1 }))) : EMPTY
             ),
             takeLast(1),
-            map(() => undefined)
+            map(() => undefined),
+            takeUntil(this.sourceChanges)
         );
     }
 
@@ -120,13 +142,15 @@ export class RoleAccessRowsLoader {
         return this.requestFiles({ search: term });
     }
 
+    /** A first page without a search and without a next page lists every item of the kind: it replaces the kind's
+     *  rows, so an item deleted since it was loaded leaves the draft. */
     private requestEntityPage(
+        source: RoleAccessRowsSource | null,
         kind: FlatEntityKind,
         page: number,
         pageSize: number,
         search: string
     ): Observable<EntityRowsPage> {
-        const source = this.currentSource();
         if (!source) return EMPTY;
         return this.api
             .listEntities(roleIdOf(source), kind, {
@@ -138,7 +162,8 @@ export class RoleAccessRowsLoader {
             .pipe(
                 tap((response) => {
                     if (this.currentSource() !== source) return;
-                    this.draft.addRows(kind, response.results);
+                    if (page === 1 && !search && !response.next) this.draft.replaceRows(kind, response.results);
+                    else this.draft.addRows(kind, response.results);
                     // Only the first page carries the summary; a later page never clears it.
                     if (response.own_rule_summary) this.draft.setOwnRuleSummary(kind, response.own_rule_summary);
                 })

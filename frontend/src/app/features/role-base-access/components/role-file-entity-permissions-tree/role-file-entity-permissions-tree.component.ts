@@ -84,7 +84,7 @@ const INDENT_PX = 20;
 const RESET_ALL_HELP =
     'Sets every file and folder you can see back to what it inherits and removes the permissions set on single ' +
     'files and folders.';
-const RESET_ALL_NOTE = '"Reset all" leaves the rules of items you don\'t have access to.';
+const RESET_ALL_NOTE = '"Reset all" does not change the permissions of items you don\'t have access to.';
 const MORE_MATCHES_NOTE = 'Showing the first 50 matches. Refine the search to see more.';
 
 /** Under the reset icon, right edges aligned (the icon ends the row); above it when there is no room below. */

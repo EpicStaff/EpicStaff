@@ -165,7 +165,8 @@ export class RoleEntityPermissionsListComponent {
 
     /** Every item of the list's kinds, the pages not loaded yet and the ones outside the search included: those are
      *  loaded into the draft first, since the save names each item it resets. A failed load resets nothing and shows
-     *  under its group, with Retry. */
+     *  under its group, with Retry. Another role or organization opened meanwhile stops the loads (the loader owns
+     *  that), and nothing is reset. */
     protected resetAll(): void {
         if (this.resettingAll()) return;
         const kinds = this.stableEntityKinds();

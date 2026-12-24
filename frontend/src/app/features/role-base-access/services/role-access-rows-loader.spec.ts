@@ -70,12 +70,6 @@ function fileRows(results: RoleFileEntityPermissionRow[]) {
     return { results, own_rule_summary: NO_RULES, more_matches: false };
 }
 
-/** The sources `openRole` takes: a saved role, or only the organization of a role being created. Through this
- *  interface the spec compiles whichever of them the loader's own type names. */
-interface RowsSourceOpener {
-    openRole(source: { roleId: number; orgId: number | null } | { orgId: number } | null): Observable<void>;
-}
-
 describe('RoleAccessRowsLoader', () => {
     let http: HttpTestingController;
     let draft: RoleAccessDraft;
@@ -108,6 +102,18 @@ describe('RoleAccessRowsLoader', () => {
         return http.expectOne(
             (candidate) => candidate.url === ITEMS_URL && candidate.params.get('entity_kind') === kind
         );
+    }
+
+    /** Answers an opening load of an organization's items for a role being created: Billing among the flows, the
+     *  folder hr at the root, nothing else; an existing item gets nothing from a role not created yet. */
+    function answerOrganizationOpening(requests: TestRequest[]): void {
+        for (const request of requests) {
+            if (request.request.url === ORGANIZATION_FILES_URL)
+                request.flush(fileRows([{ ...file(10, 'hr/'), actions: [] }]));
+            else if (request.request.params.get('entity_kind') === 'flow')
+                request.flush(entityPage([{ ...flow(1, 'Billing'), actions: [] }], NO_RULES));
+            else request.flush(entityPage([], NO_RULES));
+        }
     }
 
     /** Opens role 7 and answers its opening load: Billing on the first page of flows, the folder hr at the root. */
@@ -166,9 +172,7 @@ describe('RoleAccessRowsLoader', () => {
 
     it("loads the chosen organization's items, without a role, for a role being created", () => {
         let completed = false;
-        (loader as unknown as RowsSourceOpener)
-            .openRole({ orgId: 3 })
-            .subscribe({ complete: () => (completed = true) });
+        loader.openRole({ orgId: 3 }).subscribe({ complete: () => (completed = true) });
         // Every request is taken at once, so a wrong one fails here and leaves none open.
         const opening = http.match(() => true);
         expect(opening.map((request) => ({ url: request.request.url, ...params(request) }))).toEqual(
@@ -184,14 +188,7 @@ describe('RoleAccessRowsLoader', () => {
             ])
         );
         expect(opening).toHaveLength(FLAT_KINDS.length + 1);
-        // An existing item gets nothing from a role not created yet.
-        for (const request of opening) {
-            if (request.request.url === ORGANIZATION_FILES_URL)
-                request.flush(fileRows([{ ...file(10, 'hr/'), actions: [] }]));
-            else if (request.request.params.get('entity_kind') === 'flow')
-                request.flush(entityPage([{ ...flow(1, 'Billing'), actions: [] }], NO_RULES));
-            else request.flush(entityPage([], NO_RULES));
-        }
+        answerOrganizationOpening(opening);
 
         expect(completed).toBe(true);
         expect([draft.itemName('flow', 1), draft.itemName('file', 10)]).toEqual(['Billing', 'hr']);
@@ -202,6 +199,24 @@ describe('RoleAccessRowsLoader', () => {
         search.flush(fileRows([{ ...file(11, 'hr/plan.csv'), actions: [] }]));
 
         expect(draft.itemName('file', 11)).toBe('plan.csv');
+    });
+
+    it('writes nothing from an organization left before its rows came in', () => {
+        loader.openRole({ orgId: 3 }).subscribe();
+        const leftOrganization = http.match(() => true);
+        loader.openRole({ orgId: 4 }).subscribe();
+        const chosenOrganization = http.match(() => true);
+
+        answerOrganizationOpening(leftOrganization);
+
+        // Saved Default Actions hold no Edit and the chosen organization's flows are not in yet: "some".
+        expect({
+            billing: draft.itemName('flow', 1),
+            hr: draft.itemName('file', 10),
+            flowsEdit: draft.topState(ResourceCode.Flows, Update),
+        }).toEqual({ billing: null, hr: null, flowsEdit: 'some' });
+        chosenOrganization.forEach((request) => expect(params(request)['org_id']).toBe('4'));
+        answerOrganizationOpening(chosenOrganization);
     });
 
     it("adds a later page's rows and keeps the first page's summary, which a later page does not carry", () => {

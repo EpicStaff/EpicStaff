@@ -1232,6 +1232,59 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         });
     });
 
+    it("sends nothing of a Reset all still loading when the organization changes, and resets none of the new one's items", () => {
+        renderCreating();
+        toggleItems(ResourceCode.Flows);
+        // Payroll is on the first page of more than one.
+        http.expectOne(
+            (candidate) => candidate.url === ORGANIZATION_ITEMS_URL && candidate.params.get('entity_kind') === 'flow'
+        ).flush({
+            count: 2,
+            next: `${ORGANIZATION_ITEMS_URL}?page=2`,
+            previous: null,
+            results: [flowRow(2, 'Payroll', 'default_actions', [])],
+            own_rule_summary: NO_RULES,
+        });
+        settle();
+        newItemsBox(0).click();
+        settle();
+        labelledBox('Payroll: Edit').click();
+        settle();
+
+        tableButton('Reset all').click();
+        settle();
+        const isResetAllPage = (candidate: { params: { get(name: string): string | null } }): boolean =>
+            candidate.params.get('page_size') === '200';
+        http.expectOne(isResetAllPage).flush({
+            count: 2,
+            next: `${ORGANIZATION_ITEMS_URL}?page=2`,
+            previous: null,
+            results: [flowRow(2, 'Payroll', 'default_actions', [])],
+            own_rule_summary: NO_RULES,
+        });
+        const pendingPage = http.expectOne(isResetAllPage);
+        expect(pendingPage.request.params.get('org_id')).toBe(String(ORG_A.id));
+
+        chooseOrganization(ORG_B.id);
+        answerOrganizationItemLoad(ORG_B.id, [flowRow(5, 'Refunds', 'default_actions', [])]);
+        const lastPage = { count: 3, next: null, previous: null, own_rule_summary: null };
+        if (!pendingPage.cancelled)
+            pendingPage.flush({ ...lastPage, next: `${ORGANIZATION_ITEMS_URL}?page=3`, results: [] });
+        settle();
+        // A later page of the old Reset all, if one is asked for, is answered as the last one.
+        const laterPages = http.match(isResetAllPage);
+        laterPages.forEach((request) => request.flush({ ...lastPage, results: [] }));
+        settle();
+        clickPrimary();
+
+        const body = http.expectOne(ROLES_URL).request.body;
+        expect({
+            laterPagesOrgIds: laterPages.map((request) => request.request.params.get('org_id')),
+            orgId: body.org_id,
+            items: body.entity_permission_changes,
+        }).toEqual({ laterPagesOrgIds: [], orgId: ORG_B.id, items: undefined });
+    });
+
     describe('reloading a type each time it is expanded', () => {
         it('lists a flow created meanwhile and drops one deleted meanwhile, and keeps every unsaved item edit', () => {
             renderEditing();
@@ -1263,6 +1316,23 @@ describe('CreateRoleDialogComponent rules on single items', () => {
                 { entity_kind: 'flow', entity_id: 1, actions: [ActionCode.Read] },
                 { entity_kind: 'flow', entity_id: 2, actions: [ActionCode.Read, ActionCode.Update] },
             ]);
+        });
+
+        it('stops counting a flow with its own rule once a reload finds it deleted', () => {
+            renderEditing();
+            openFlowItems();
+            toggleItems(ResourceCode.Flows);
+
+            // Meanwhile Billing, the one flow with its own rule (View and Edit), was deleted.
+            flowsOnServer = { rows: [FLOWS[1]], summary: NO_RULES };
+            openFlowItems();
+
+            // Edit: neither the permissions for new items nor Payroll hold it.
+            const flowsEdit = cellBox(ResourceCode.Flows, 1);
+            expect({
+                edit: [flowsEdit.checked, flowsEdit.indeterminate],
+                resetAllDisabled: tableButton('Reset all').disabled,
+            }).toEqual({ edit: [false, false], resetAllDisabled: true });
         });
 
         it('asks for the root folder of files again, so a folder created meanwhile is listed', () => {
