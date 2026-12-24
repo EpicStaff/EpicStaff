@@ -40,7 +40,7 @@ Things to note:
 - **`DenyPersonalAndSystemApiKeys`.** A personal or system API key cannot enumerate, create
   or change secrets even if its owner's role would allow it — the same treatment
   key-management endpoints get. A plugin's service account passes when its declared access
-  grants the action.
+  grants the permission.
 - **`usage` and `value` are mapped explicitly.** `HasOrgPermission` default-denies any custom
   `@action` that is not in `rbac_action_map`, so the mapping is required, not decorative.
 

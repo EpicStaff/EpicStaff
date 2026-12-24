@@ -18,7 +18,7 @@ every operation acts only on the active org's files (internally keyed by
 
 Access is gated by the caller's **FILES** permission in the active org, then checked on
 each file or folder the request touches. A role's own rule on a file or folder replaces
-its Default Actions for files there, and a folder's rule reaches everything inside it
+its future file and folder permissions there, and a folder's rule reaches everything inside it
 (see `rbac/per_entity_permissions.md`). An item the caller cannot view is answered like a
 missing one.
 
@@ -34,7 +34,7 @@ A flow uses files through its **Flow files**: the one list of files and folders 
 use, each with List, View, Edit and Delete ticked or not. It is saved with the flow
 (`storage_file_permissions` in `POST /api/graphs/{id}/save/`, Edit on the flow). Code, File
 Extractor and Audio nodes pick its rows; agent and task nodes get what their surfaces give
-where it allows too. Only a ticked action is given. What the caller may do with each row, and which nodes use it, is given by
+where it allows too. Only a ticked permission is given. What the caller may do with each row, and which nodes use it, is given by
 `GET /api/graphs/{id}/storage-access-summary/` (View on the flow). The rules are in
 `rbac/per_entity_permissions.md` (section 9).
 

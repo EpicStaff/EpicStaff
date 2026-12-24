@@ -106,9 +106,9 @@ dictionary. Two predicates answer the usual questions:
 | Predicate | Answer |
 |---|---|
 | `context.is_user` | `True` when a logged-in person makes the request (`mode` is `user`); `context.user` and `context.org` are then set and `permissions` contains `read`. `False` on a public path |
-| `context.has_permission(action)` | Whether the person holds the plugin action `action` (`"read"`, `"create"`, `"update"`, `"delete"`, `"export"`, `"use"`) in the request's organization; always `False` in a public context. Any other name raises `ValueError`, so a misspelt check fails loudly instead of refusing everyone |
+| `context.has_permission(action)` | Whether the person holds the plugin permission `action` (`"read"`, `"create"`, `"update"`, `"delete"`, `"export"`, `"use"`) in the request's organization; always `False` in a public context. Any other name raises `ValueError`, so a misspelt check fails loudly instead of refusing everyone |
 
-The gateway lets a person in on `read` alone, so check finer actions yourself:
+The gateway lets a person in on `read` alone, so check finer permissions yourself:
 `if not context.has_permission("update"): ...`. What `401 login_required` and `403 forbidden` from
 the gateway mean is in [Gateway context](gateway-context.md#who-is-asking-user-contexts).
 

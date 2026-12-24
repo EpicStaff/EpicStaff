@@ -31,15 +31,15 @@ How does a rule on a folder reach what is inside it, and what does a person see 
 Chosen: **option 2**, rules attached to the **`StorageFile` row id**.
 
 ```
-final actions = item rule ?? rule of the nearest folder above that has one ?? Default Actions for files
+final permissions = item rule ?? rule of the nearest folder above that has one ?? future file and folder permissions
 ```
 
 - A rule is stored only where a file or folder differs from what it inherits; a rule that stops differing is deleted by the save that makes it equal (ADR-0015).
-- A folder rule covers everything inside the folder, existing and new. Changing the Default Actions for files changes no existing item: a top-level item without a rule gets one holding the actions it had, and what is inside a folder follows that folder (ADR-0015).
+- A folder rule covers everything inside the folder, existing and new. Changing the future file and folder permissions changes no existing item: a top-level item without a rule gets one holding the permissions it had, and what is inside a folder follows that folder (ADR-0015).
 - A rule travels with its item on rename and move. A copy gets no rule; it inherits at the destination.
 - After a move, item rules travel; everything else inherits from the new place.
 - Rare drift (the reconciler re-creates a row with a new id) loses that row's rule. Accepted.
-- **Pass-through folders**: folders above a visible item show by name only, marked limited. Listing them shows only the way to visible items. No action is allowed on them. Computed, not stored. Folders with nothing visible below never appear.
+- **Pass-through folders**: folders above a visible item show by name only, marked limited. Listing them shows only the way to visible items. They give no permission. Computed, not stored. Folders with nothing visible below never appear.
 - **New files** (from a person or an agent run) inherit from the folder they land in. No setting, no rule written.
 - **Drop box**: a folder rule with Create and no View is upload-only. The holder may upload files and make sub-folders and sees nothing inside, own uploads included. The tree marks it "Upload only". An upload or a new folder whose name clashes with an item the actor cannot see is saved under a "#N" name; it never replaces and never errors. A clash with a visible item follows the normal rule (replacing a file needs Edit on it).
 - **Create** sits on folder rules only. Creating at a path asks Create of the folder it lands in.
@@ -59,8 +59,8 @@ What each file operation needs:
 | Import a file into a knowledge source | Export on each file; a folder reached import skips viewable files without Export (reason `export_not_allowed`) and leaves hidden ones out |
 
 - A request path ending with "/" means the folder only. Without "/", the file at that path wins, else the folder.
-- The recycle bin lists a binned file or folder only if the role could View it (own rule, inherited rule or default, ignoring the bin mark). Rules of binned items reach only within their batch.
-- The role editor shows a folder ☑/☐ for itself plus "items inside differ" when a visible item inside has a different rule. A folder reset resets only the folder, with an option to also reset every rule inside it (`include_inside`).
+- The recycle bin lists a binned file or folder only if the role could View it (its own rule, an inherited rule or the future permissions, ignoring the bin mark). Rules of binned items reach only within their batch.
+- The role editor shows a folder ☑/☐ for itself plus "items inside differ" when a visible item inside has a different rule. A folder reset resets only the folder, with an option to also remove the rules inside it on items the saver can view (`include_inside`); rules on items hidden from the saver stay (ADR-0015).
 
 ### Consequences
 

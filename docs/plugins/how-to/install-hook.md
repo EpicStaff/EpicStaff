@@ -18,7 +18,7 @@ builds one with the Python SDK, the way the Weather sample does
 ```
 
 The hook can do only what `access` declares, and the SuperAdmin approves that list when they
-approve the package. Declare the actions your hook's calls need, including `read` for its
+approve the package. Declare the permissions your hook's calls need, including `read` for its
 lookups, and `flows: use` if it creates a schedule, webhook or Telegram trigger.
 
 ## 2. Register a handler

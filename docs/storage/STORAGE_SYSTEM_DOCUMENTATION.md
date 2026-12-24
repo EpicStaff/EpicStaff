@@ -70,7 +70,7 @@ Surface file access rows (SurfaceStorageItem / InlineSurfaceStorageItem / AgentI
 
 **EpicStaffStorage SDK** is used inside flow execution (Python nodes). It operates with direct S3 access and is constrained by an allowlist of permitted paths (`STORAGE_ALLOWED_PATHS`).
 
-**Surface file access rows** are a separate, file-level access mechanism for the agent system: `SurfaceStorageItem`, `InlineSurfaceStorageItem`, and `AgentInlineSurfaceStorageItem` each attach to a `Surface` a file or folder with four flags (`can_list`/`can_view`/`can_edit`/`can_delete`, each `allow`/`unset`/`deny`). Only `allow` gives an action. In one surface an item's own row decides it, else the nearest folder row above it; across an agent's surfaces a deny closes what another surface allows (see [surfaces.md](../agents/surfaces.md#file-access-rows)). In a flow, the agent gets what its surfaces give only where the flow's Flow files allow it too (see [GraphStorageFilePermission](#graphstoragefilepermission-flow-files-and-node-picks)). At dispatch time, `AgentTaskService._build_agent_spec` resolves these into `s3_refs` on the `AgentSpec` sent to the `agent` microservice — this does not go through the `EpicStaffStorage` SDK/path-allowlist path at all.
+**Surface file access rows** are a separate, file-level access mechanism for the agent system: `SurfaceStorageItem`, `InlineSurfaceStorageItem`, and `AgentInlineSurfaceStorageItem` each attach to a `Surface` a file or folder with four flags (`can_list`/`can_view`/`can_edit`/`can_delete`, each `allow`/`unset`/`deny`). Only `allow` gives a permission. In one surface an item's own row decides it, else the nearest folder row above it; across an agent's surfaces a deny closes what another surface allows (see [surfaces.md](../agents/surfaces.md#file-access-rows)). In a flow, the agent gets what its surfaces give only where the flow's Flow files allow it too (see [GraphStorageFilePermission](#graphstoragefilepermission-flow-files-and-node-picks)). At dispatch time, `AgentTaskService._build_agent_spec` resolves these into `s3_refs` on the `AgentSpec` sent to the `agent` microservice — this does not go through the `EpicStaffStorage` SDK/path-allowlist path at all.
 
 ---
 
@@ -97,7 +97,7 @@ Represents a single file or folder record within an organization's storage space
 ### GraphStorageFilePermission (Flow files) and node picks
 
 **Flow files** are the one list of files and folders a flow may use. Each row is a
-`GraphStorageFilePermission`: one `StorageFile` and the actions the flow may use on it.
+`GraphStorageFilePermission`: one `StorageFile` and the permissions the flow may use on it.
 
 | Field | Type | Notes |
 |-------|------|-------|
@@ -108,9 +108,9 @@ Represents a single file or folder record within an organization's storage space
 
 - Unique constraint: `(graph, storage_file)` — a file is in a flow once
 - Soft-delete fields: a binned flow keeps its rows
-- Only a ticked action is given: a row with nothing ticked closes its file or folder
+- Only a ticked permission is given: a row with nothing ticked closes its file or folder
 - A folder row covers everything inside it, also files added later; an item's own row decides it, else the nearest folder row above it
-- On the wire the actions are the role action codes: `{"storage_file": 12, "actions": ["list", "read", "update", "delete"]}`
+- On the wire the permissions are the role permission codes: `{"storage_file": 12, "actions": ["list", "read", "update", "delete"]}`
 
 A code node slot (`PythonNode`, `WebhookTriggerNode`, the pre and post code of
 `ClassificationDecisionTableNode`), a `FileExtractorNode` or an `AudioTranscriptionNode`
@@ -122,7 +122,7 @@ flow closes; a File Extractor or Audio node keeps View of that alone. A pick is 
 its row.
 
 An agent or task node gets what its surfaces give (see [surfaces.md](../agents/surfaces.md)),
-where its flow's Flow files allow it too: per file and action, only what both give. Storage
+where its flow's Flow files allow it too: per file and permission, only what both give. Storage
 credentials are built at run start, in memory, from the Flow files, the picks and the surfaces
 only (`tables/services/machine_file_access/`). The rules of who may change them are in
 [per_entity_permissions.md](../rbac/per_entity_permissions.md#9-flow-files) and

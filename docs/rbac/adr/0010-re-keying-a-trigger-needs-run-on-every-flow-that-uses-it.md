@@ -37,7 +37,7 @@ Chosen: **option 2**, owned by `TriggerNodeAccess` (signatures take the flow, no
 | Update a webhook trigger (auth, path, Online / Offline switch, stop the legacy URL) | Run on **every** flow holding a live trigger node on it, all or nothing |
 | Restore a webhook trigger from the recycle bin | the same as updating it |
 | Change a secret's value ("Change value", `PUT /api/secrets/{id}/value/`) | Edit on the secret **and** Run on every flow whose live trigger nodes authenticate with it (webhook key, Telegram `secret_token`, Telegram bot key), a binned webhook trigger included |
-| Copy a flow that holds trigger nodes; import a new flow; create a flow from a version | Run in the Default Actions for flows (the new flow has no rule yet) |
+| Copy a flow that holds trigger nodes; import a new flow; create a flow from a version | Run in the future flow permissions (the new flow has no rule yet) |
 | Import replacing a flow | Run on the replaced flow |
 | Partial import into a flow | Run on the target flow (its own trigger nodes do not count) |
 | Version restore | Run on the version's flow, checked before a bot-key Use refusal |

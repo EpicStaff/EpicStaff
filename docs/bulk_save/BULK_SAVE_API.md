@@ -156,12 +156,12 @@ the target graph — an id from another graph/org is reported as `not found in g
 
 ## Flow files (`storage_file_permissions`)
 
-A flow's **Flow files** are the one list of storage files and folders its nodes may use, each with the actions the flow may use there. Each entry is one row:
+A flow's **Flow files** are the one list of storage files and folders its nodes may use, each with the permissions the flow may use there. Each entry is one row:
 
 | Field | Type | Description |
 |---|---|---|
 | `storage_file` | integer | The id of a file or folder of the flow's organization. A file is in the list once. |
-| `actions` | string[] | Any of `list`, `read`, `update`, `delete` (shown as List, View, Edit, Delete). Only a listed action is given; an empty list closes the item. A folder row covers everything inside it; an item's own row decides it, else the nearest folder row above it. |
+| `actions` | string[] | Any of `list`, `read`, `update`, `delete` (shown as List, View, Edit, Delete). Only a listed permission is given; an empty list closes the item. A folder row covers everything inside it; an item's own row decides it, else the nearest folder row above it. |
 
 - **Absent = unchanged; present = the whole list.** The rows the list does not name are removed, and the nodes' picks of them with them.
 - A row whose file the caller cannot view is never changed by the save, whatever the list says. The flow's `GET` shows such a row as `{"storage_file": null, "actions": [...], "reference_names": {"storage_file": "<name>"}}`; sending it back with `storage_file: null` is ignored. Its id, sent as a number, is answered like an id that does not exist.
@@ -175,7 +175,7 @@ Validation errors (400), with `attr` `storage_file_permissions.<index>.<field>`:
 | An entry without `storage_file` | `This field is required.` |
 | A file that does not exist, is in the recycle bin, belongs to another organization or that the caller cannot view | `Invalid pk "77" - object does not exist.` |
 | The same file twice | `This file is already in the list.` |
-| `actions` not a list of the four codes (for example `create`) | `Expected a list of these actions: list, read, update, delete.` |
+| `actions` not a list of the four codes (for example `create`) | `Expected a list of these permissions: list, read, update, delete.` |
 
 ## Picks of Flow files on nodes
 
@@ -204,10 +204,10 @@ These checks run on the caller in Pass 2 (the delegation ceiling, `rbac/adr/0008
 
 | What the save does | The caller needs | Example `detail` |
 |---|---|---|
-| Gives an action the rows did not give: ticks it, or removes a row that kept an item closed under a folder row giving more (unticking needs nothing) | List, View: View; Edit: Edit, and Create on a folder; Delete: Delete — on the file, or on the folder and everything inside it. The error's `attr` is `storage_file_permissions`. | `You can't give this flow Edit on the folder "reports/": your role lacks Edit on something inside it.` |
-| A node adds a pick | every action the node newly gets through it, as for ticking it | `You can't use "reports/" in this node: your role lacks Edit on it or on something inside it.` |
-| An agent or task node attaches or removes a surface, or changes its inline surface's file rows or python tools | every action the node newly gets in this flow (where its surfaces and the Flow files both allow it), and the actions held back by every deny a surface of the node gives up | `You can't give this node Edit on the folder "reports/" through its surfaces: your role lacks Edit on something inside it.` |
-| A node the caller does not fully hold (what it gets through its picks, or what an agent or task node gets in the flow) changes in anything but its `metadata`, its connections (edges, and the routing fields of a Classification Decision Table) or deletion | all of that node's file access | `You can't change this node: it uses files your role doesn't have full access to.`, then one sentence per action the caller lacks on a file they can view |
+| Gives a permission the rows did not give: ticks it, or removes a row that kept an item closed under a folder row giving more (unticking needs nothing) | List, View: View; Edit: Edit, and Create on a folder; Delete: Delete — on the file, or on the folder and everything inside it. The error's `attr` is `storage_file_permissions`. | `You can't give this flow Edit on the folder "reports/": your role lacks Edit on something inside it.` |
+| A node adds a pick | every permission the node newly gets through it, as for ticking it | `You can't use "reports/" in this node: your role lacks Edit on it or on something inside it.` |
+| An agent or task node attaches or removes a surface, or changes its inline surface's file rows or python tools | every permission the node newly gets in this flow (where its surfaces and the Flow files both allow it), and the permissions held back by every deny a surface of the node gives up | `You can't give this node Edit on the folder "reports/" through its surfaces: your role lacks Edit on something inside it.` |
+| A node the caller does not fully hold (what it gets through its picks, or what an agent or task node gets in the flow) changes in anything but its `metadata`, its connections (edges, and the routing fields of a Classification Decision Table) or deletion | all of that node's file access | `You can't change this node: it uses files your role doesn't have full access to.`, then one sentence per permission the caller lacks on a file they can view |
 
 ---
 
@@ -412,7 +412,7 @@ for people and may change.
 
 ### HTTP 403 — Refused
 
-The caller lacks Edit on the flow, or a file action the save needs: see [Flow files and picks: refusals](#flow-files-and-picks-refusals). No database writes have occurred.
+The caller lacks Edit on the flow, or a file permission the save needs: see [Flow files and picks: refusals](#flow-files-and-picks-refusals). No database writes have occurred.
 
 ### HTTP 404 — Graph Not Found
 

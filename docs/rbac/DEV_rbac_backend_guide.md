@@ -26,9 +26,9 @@ must decide, for each layer, which mechanism applies:
 │    OrgContextService: URL kwarg `org_id` > `X-Organization-Id` header  │
 │    Validates membership (superadmin bypasses membership, not existence)│
 ├────────────────────────────────────────────────────────────────────────┤
-│ 3. VERB GATE        May this role perform this action on this          │
+│ 3. VERB GATE        Does this role hold this permission on this        │
 │    resource type? HasOrgPermission / assert_org_permission             │
-│    (resource_type × action bit against the role's bitmask)   → 403     │
+│    (resource_type × permission bit vs. the role's bitmask)   → 403     │
 ├────────────────────────────────────────────────────────────────────────┤
 │ 4. ROW SCOPE        Which rows may the caller see/touch?               │
 │    OrgScoped*Mixin queryset filters + OrgScoped/OrgVisible PK fields   │
@@ -140,17 +140,17 @@ after `migrate`) makes the database match it exactly.
 }
 ```
 
-- **Absence is revocation.** An action missing from a resource's list is removed from the role;
+- **Absence is revocation.** A permission missing from a resource's list is removed from the role;
   a resource missing from `permissions` is removed entirely. To take a permission away, delete
   it from the file.
-- **Only grantable actions are accepted.** Each action must be in that resource's
+- **Only grantable permissions are accepted.** Each permission must be in that resource's
   `applicable_actions` in `rbac/access/catalog.py`, so `use` on `agents`, `list` anywhere, or a
-  platform action is refused. To grant a new kind of action, add it to the catalog and enforce
+  platform permission is refused. To grant a new kind of permission, add it to the catalog and enforce
   it first. This keeps every stored bit one the code enforces and the matrix can show — the
   escalation ceiling compares these masks, so a dead bit can still refuse a legitimate
   assignment.
 - **An invalid file stops startup.** The whole file is validated before anything is written
-  (unknown role, resource or action; empty list; a built-in role missing from the file;
+  (unknown role, resource or permission; empty list; a built-in role missing from the file;
   grants on Superadmin), every error is reported at once, and the writes run in one
   transaction.
 - **Roles are never deleted.** A missing built-in role is created and a changed description is
@@ -158,7 +158,7 @@ after `migrate`) makes the database match it exactly.
   memberships cascade from it.
 - **Superadmin** has `"permissions": {}` — its authority is `User.is_superadmin`.
 
-`key_value_tables` has no `use` action; its built-in grants are in `builtin_roles.json` like
+`key_value_tables` has no `use` permission; its built-in grants are in `builtin_roles.json` like
 every other resource. A Key-Value node's mode decides which `key_value_tables` bits configuring
 it needs (`MODE_PERMISSIONS` in `tables/services/key_value_table_service.py`: read → R, write →
 C and U, delete → R and D, since a delete node's session message shows the deleted values).
@@ -431,7 +431,7 @@ derives everything else from them:
   version restore, an import replacing the flow (`GraphStrategy._assert_may_replace`),
   a partial import, a recycle-bin restore of the flow — Run on that flow decides
   (`TriggerNodeAccess._assert_may_recreate_into`). A new flow — copy, import,
-  create-graph — has no actions of its own yet, so Run in the Default Actions decides:
+  create-graph — has no permissions of its own yet, so Run in the future flow permissions decides:
   `trigger_node_access.assert_user_may_recreate` (views, `GraphStrategy` for a flow the
   import creates) or `assert_may_recreate` (the import service up front, when it
   replaces nothing, with the `effective_permissions` the caller passes in). One "holds a
@@ -468,7 +468,7 @@ decides the 403.**
 and raises the resource's own 404 unless the row is visible to them. A row is visible when the
 caller is a member of its org **and** holds either READ on the resource there **or** the
 `action` being attempted. So there are two 404 conditions — not a member, or a member who can
-neither read the resource nor perform this action on it — and only a visible row can go on to
+neither read the resource nor hold that permission on it — and only a visible row can go on to
 produce a 403 from `assert_can`. Returning 403 for an invisible row would confirm an id the
 read surface reports as missing. READ-**or**-action, rather than READ alone, is what keeps the
 deliberate write-without-read grant working: a role carrying `delete` but not `read` must be
@@ -509,8 +509,8 @@ transactions with `SELECT FOR UPDATE`:
   assigning any role (`MembershipManagementService.add_member` / `change_role`,
   the bits it grants). It never inspects `is_built_in`, so built-in Org Admin
   and an over-ceiling custom role are refused identically, and it compares only
-  the catalog's grantable action bits per resource (`grantable_bits_for`) so a stored bit
-  that is not an action of its resource cannot block a legitimate grant. Superadmin bypasses
+  the catalog's grantable permission bits per resource (`grantable_bits_for`) so a stored bit
+  that is not a permission of its resource cannot block a legitimate grant. Superadmin bypasses
   inside `covers`.
 - last-active-superadmin guard (`user_management_service.py`)
 - last-active-organization guard (`organization_management_service.py`)
@@ -735,14 +735,14 @@ Serializer rules for org-scoped models:
 
 - `GET /api/permissions/catalog/` — static taxonomy from
   `rbac/access/catalog.py` (`RESOURCE_TYPE_METADATA`,
-  `ACTION_METADATA`). This file is the **single source of truth** for which actions apply
+  `ACTION_METADATA`). This file is the **single source of truth** for which permissions apply
   to which resource type; the FE matrix, role serializers, and bitmask↔codes conversion
   all read it.
 - `GET /api/permissions/me/` (header required) — `{org_id, is_superadmin, role,
   permissions}` where `permissions` is `"*"` for superadmin or
   `{resource_type: [action_code, ...]}` with **every** catalog resource present (zero
   permissions surface as `[]`).
-- Wire format is always action-code strings, never raw bitmask ints
+- Wire format is always permission-code strings, never raw bitmask ints
   (`rbac/access/bitmask.py` converts both ways, filtering non-applicable bits).
 
 ### 7.3 Error envelope

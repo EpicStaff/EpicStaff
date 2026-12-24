@@ -52,14 +52,14 @@ Body (403, code `entity_permission_denied`; the project error envelope carries t
 }
 ```
 
-- `denied_entities[].entity_type` is the kind code (`flow`, `python_tool`, `file` …), because python and MCP tools share one resource type with separate id spaces. `action` is the action code. Only actions an item rule may hold are named; Create on a flat kind is refused all the same and named nowhere.
+- `denied_entities[].entity_type` is the kind code (`flow`, `python_tool`, `file` …), because python and MCP tools share one resource type with separate id spaces. `action` is the permission code. Only permissions an item rule may hold are named; Create on a flat kind is refused all the same and named nowhere.
 - `has_hidden_denied_entities`: true when the refusal also affects items the caller cannot view or cannot reach (another organization, the recycle bin, a missing id) — fail closed. It is a yes or no: no number of hidden items leaves the server, in `context` or in `detail`.
 - `more_denied_count`: refused viewable items past the cap.
-- The cap: every refusal names at most **20** items (`NAMED_DENIED_LIMIT`), whatever the request; `EntityPermissionDeniedError` applies it, so no caller can forget it. An item refused several actions counts once. An item past the cap that the caller cannot view (a refused reference names one without its id) sets `has_hidden_denied_entities`, never counts in `more_denied_count`.
+- The cap: every refusal names at most **20** items (`NAMED_DENIED_LIMIT`), whatever the request; `EntityPermissionDeniedError` applies it, so no caller can forget it. An item refused several permissions counts once. An item past the cap that the caller cannot view (a refused reference names one without its id) sets `has_hidden_denied_entities`, never counts in `more_denied_count`.
 
 Two shapes of request:
 
-| Request | Hidden item | Viewable items without the action |
+| Request | Hidden item | Viewable items without the permission |
 |---|---|---|
 | Items the caller **named by id** (`assert_can`: open, save, delete, bulk delete, export selection) | 404 for the whole request, before anything else | the first 20 named, in the order asked; the rest counted in `more_denied_count` |
 | Items **reached through something else** (`assert_can_on_every`, `refused_files`, the machine file ceiling: what lies inside a folder, the flows using a trigger or a secret, the collections sharing a document) | sets `has_hidden_denied_entities` | the first 20 named, ordered by name (only those are read); the rest counted in `more_denied_count` |
@@ -67,10 +67,10 @@ Two shapes of request:
 Sentences (`_DenialWording`):
 
 - One item: `You can't edit the flow "Refund bot": your role does not have Edit on it.`
-- Several of one kind and action: `You can't delete 3 flows: "A", "B", "C".`
+- Several of one kind and permission: `You can't delete 3 flows: "A", "B", "C".`
 - Past the cap: `… and 5 more.`
 - Hidden items with named ones: `It also affects some items you don't have access to.`; hidden items only: `You can't do this: it affects some items you don't have access to.`
-- Action labels come from the catalog (View, Create, Edit, Delete, Export, Use).
+- Permission labels come from the catalog (View, Create, Edit, Delete, Export, Use).
 - A copy refused over references: `Can't copy: this flow uses the agent "Accountant", which you can't access.` (ADR-0006).
 - A refused reference may name an item the caller cannot view, with `id: null`, because the referrer shows that name anyway.
 

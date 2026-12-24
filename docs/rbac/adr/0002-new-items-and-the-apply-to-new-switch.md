@@ -1,10 +1,12 @@
 ---
-status: accepted
+status: superseded by ADR-0016
 date: 2026-12-07
 decision-makers: Artur Drohomeretskyi
 ---
 
 # New items: the "Apply to new …" setting and rules written at create
+
+Superseded by ADR-0016: [New items follow the role's permissions for new items](0016-new-items-follow-the-future-permissions.md).
 
 ## Context and Problem Statement
 

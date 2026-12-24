@@ -101,9 +101,9 @@ a listing, though ([A plugin no Store page shows](#a-plugin-no-store-page-shows)
 
 Nobody can give a plugin more than they hold themselves. Adding a plugin gives its backend the
 access its manifest declares in the organization, for example `flows: delete`, so EpicStaff checks
-that the adder's own role in the organization has every action the plugin declares.
+that the adder's own role in the organization has every permission the plugin declares.
 
-The built-in Org Admin holds every action a plugin can declare, so it always passes. The ceiling
+The built-in Org Admin holds every permission a plugin can declare, so it always passes. The ceiling
 binds a custom role with Edit on Organizations that lacks some access the plugin declares, for
 example a role that may edit the organization but not delete flows, adding a plugin that declares
 `flows: delete`. The page then says so before anything is pressed, `This plugin needs access your

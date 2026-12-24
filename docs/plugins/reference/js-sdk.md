@@ -63,7 +63,7 @@ It throws `PluginLoginError` with `code`:
 | Member | Meaning |
 |---|---|
 | `state` | Where the sign-in stands; see below |
-| `session` | `{plugin, org, user, permissions, expiresAt}` while `state` is `signed-in`, else `null`. `permissions` are the person's actions on the plugin in this organization, in manifest order, always with `read`. `expiresAt` is in milliseconds since the epoch, by the browser's clock |
+| `session` | `{plugin, org, user, permissions, expiresAt}` while `state` is `signed-in`, else `null`. `permissions` are the person's permissions on the plugin in this organization, in manifest order, always with `read`. `expiresAt` is in milliseconds since the epoch, by the browser's clock |
 | `error` | A `PluginLoginError` while `state` is `failed`, else `null` |
 | `availability` | Whether the plugin's API can be reached: `available`, `maintenance` or `unavailable`; see [Availability](#availability) |
 | `onChange(listener)` | Calls `listener(state)` on every state change and on every renewed token. Returns the function that stops it |

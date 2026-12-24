@@ -161,7 +161,7 @@ A person who may use the plugin in the service account's organization:
 }
 ```
 
-- `plugin_permissions`: the person's actions on the plugin, in manifest order, always with
+- `plugin_permissions`: the person's permissions on the plugin, in manifest order, always with
   `read`; the same as their gateway context's `permissions`.
 - `epicstaff_permissions`: the person's own rights in EpicStaff from their membership role, in
   the shape of `GET /api/permissions/me/`'s `permissions`: every resource type of the catalog is a

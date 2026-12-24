@@ -51,7 +51,7 @@ You will **almost always** be in the "active org" case. Target-org endpoints exi
 { "is_superadmin": true, "role": null, "permissions": "*" }
 ```
 
-Notice `permissions: "*"` — a literal string, not an object. Your `can()` helper has to handle both `"*"` (allow everything) and the per-resource dict shape (check the action list). See § "Permission state service" below.
+Notice `permissions: "*"` — a literal string, not an object. Your `can()` helper has to handle both `"*"` (allow everything) and the per-resource dict shape (check the permission list). See § "Permission state service" below.
 
 Superadmins can set `X-Organization-Id` to **any** existing org id and the BE accepts it — no membership check. This is how the admin panel lets a superadmin "look into" any org.
 
@@ -585,8 +585,8 @@ export interface ProfileResponse {
 - **Target org** — the org being administered, may differ from active org. Lives in URL path (`/api/admin/organizations/{org_id}/...`).
 - **Built-in role** — Superadmin / Org Admin / Member / Viewer. Immutable (cannot be edited or deleted via API). `is_built_in=true` in role responses.
 - **Custom role** — future feature. Org-scoped, editable. Coexists with built-ins in `/api/admin/roles/` once it lands.
-- **Permission bitmask** — internal storage. Each action is a bit (create=1, read=2, update=4, delete=8, ...). FE never sees the integer; only action-code arrays.
-- **Catalog** — the static taxonomy of resource types × applicable actions. Source of truth for "which cells of the matrix are valid".
+- **Permission bitmask** — internal storage. Each permission is a bit (create=1, read=2, update=4, delete=8, ...). FE never sees the integer; only permission-code arrays.
+- **Catalog** — the static taxonomy of resource types × applicable permissions. Source of truth for "which cells of the matrix are valid".
 - **Effective permissions** — the resolved set of permissions for a (user, org) pair after applying role bitmasks. Returned as either `"*"` (superadmin) or a `Record<ResourceCode, ActionCode[]>` (everyone else).
 
 ---

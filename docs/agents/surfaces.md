@@ -97,8 +97,8 @@ class StorageAccess(models.TextChoices):
   `SurfacePythonTool`/`SurfaceMcpTool` row for a given surface is simply "not
   mentioned" by that surface — neither allowed nor denied by it.
 - **`StorageAccess`** is a true tri-state per flag. Only `ALLOW` gives the
-  action. `UNSET` is the default: the surface gives nothing there, and closes
-  nothing another surface gives. `DENY` closes the action for the agent, also
+  permission. `UNSET` is the default: the surface gives nothing there, and closes
+  nothing another surface gives. `DENY` closes the permission for the agent, also
   where another of its surfaces allows it (see [File access rows](#file-access-rows)).
 
 ## Child content models
@@ -177,7 +177,7 @@ only where the flow's Flow files allow it too (see [Runtime resolution](#runtime
 Attaching a surface to a node, removing one, or changing the file rows or python
 tools of the node's inline surface is judged on what the node newly gets in its
 flow with the save, and on every deny a surface of the node gives up: the saver
-must hold each such action (the delegation ceiling,
+must hold each such permission (the delegation ceiling,
 [ADR-0008](../rbac/adr/0008-flow-files-surfaces-and-the-delegation-ceiling.md)).
 
 ## REST API
@@ -339,22 +339,22 @@ shape of a surface's rows (`storage_file` and `can_list` / `can_view` /
 ## File access rows
 
 Each `*StorageItem` row is one file or folder with four flags. Only `allow`
-gives an action; `unset` and `deny` both leave it closed. The rows resolve as
+gives a permission; `unset` and `deny` both leave it closed. The rows resolve as
 [ADR-0008](../rbac/adr/0008-flow-files-surfaces-and-the-delegation-ceiling.md#how-rows-give-access)
 sets out, in one resolver
 (`src/django_app/tables/services/machine_file_access/file_access_resolution.py`):
 
-1. **One surface** (`resolve_list`): for an item and an action, the item's own
+1. **One surface** (`resolve_list`): for an item and a permission, the item's own
    row decides; without one, the nearest folder row above it; without one,
    nothing. A closer row beats a farther one, a deny included. Example:
    `finance/` with View `allow` and `finance/q1.csv` with View `unset` give View
    on every file in `finance/` but `q1.csv`.
 2. **The agent's surfaces** (`resolve_surfaces`): each surface is resolved
-   alone, then per item and action `DENY > ALLOW > UNSET`: a deny in any surface
+   alone, then per item and permission `DENY > ALLOW > UNSET`: a deny in any surface
    closes, else an allow in any surface gives, else nothing. An `unset` closes
    nothing another surface gives.
-3. **In a flow** (`intersect`): an action is allowed only where step 2 allows it
-   and the flow's Flow files, resolved as in step 1 (a ticked action is
+3. **In a flow** (`intersect`): a permission is allowed only where step 2 allows it
+   and the flow's Flow files, resolved as in step 1 (a ticked permission is
    `allow`), allow it too.
 
 On a folder, List lists everything inside it, at any depth, and View opens files
@@ -409,7 +409,7 @@ gets what its surfaces give.
   with the node's file access, as one storage account.
 - `_build_s3_pool` — describes each file and folder the node's credential
   names, closed ones included, as `S3FileSpec`; the per-flag values ride along
-  in `metadata.flags`, so the agent is never told of an action its credential
+  in `metadata.flags`, so the agent is never told of a permission its credential
   refuses. A surface folder the flow narrows to a row inside it is described as
   that row's file or folder.
 - `_build_collection_pool` — each `knowledge` entry is resolved against the

@@ -32,7 +32,7 @@ Source: `src/shared/epicstaff_storage/storage.py`
 
 ## Availability
 
-Python, Webhook trigger and Classification decision table nodes always get an `EpicStaffStorage` instance as the variable `storage` in their execution context. What it may do to the organization's files is set by the rows of the flow's **Flow files** the node picks: a file or folder with List, View, Edit and Delete each given or not (a folder row covers everything inside it). Only a ticked action is given, and an item's own row decides it, else the nearest folder row above it. The code gets what the flow's Flow files give at and under the rows it picks, so a pick never opens what the flow closes; the code before and after a Classification decision table pick their rows each on its own. View opens files by name; listing a folder needs List on it. With no pick the code reaches only its own `sessions/<id>/` folder.
+Python, Webhook trigger and Classification decision table nodes always get an `EpicStaffStorage` instance as the variable `storage` in their execution context. What it may do to the organization's files is set by the rows of the flow's **Flow files** the node picks: a file or folder with List, View, Edit and Delete each given or not (a folder row covers everything inside it). Only a ticked permission is given, and an item's own row decides it, else the nearest folder row above it. The code gets what the flow's Flow files give at and under the rows it picks, so a pick never opens what the flow closes; the code before and after a Classification decision table pick their rows each on its own. View opens files by name; listing a folder needs List on it. With no pick the code reaches only its own `sessions/<id>/` folder.
 
 ```python
 # Inside a Python node

@@ -10,7 +10,7 @@ decision-makers: Artur Drohomeretskyi
 
 Every list of flows, agents, tools, knowledge sources, secrets and files is now filtered by the caller's View, and every item carries `entity_actions_allowed`. Files inherit rules down the tree (ADR-0003). Refusals, the escalation ceiling, reference checks and copies all ask about many items at once.
 
-Where are per-item actions computed, and what may they cost?
+Where are per-item permissions computed, and what may they cost?
 
 ## Decision Drivers
 
@@ -21,7 +21,7 @@ Where are per-item actions computed, and what may they cost?
 ## Considered Options
 
 1. **Compute in SQL with the list: one annotated query per page.**
-2. A precomputed table of final actions per (role, item).
+2. A precomputed table of final permissions per (role, item).
 3. A cross-request cache of resolved permissions.
 4. Load rows, then check each in Python.
 
@@ -29,7 +29,7 @@ Where are per-item actions computed, and what may they cost?
 
 Chosen: **option 1**.
 
-- One access query (`EntityPermissionResolver.with_actions`) is the single source of truth for lists, single-item checks, exports and references. It filters by organization (own rows plus shared built-in rows), then annotates each row with the role's mask: `COALESCE(item rule, Default Actions)` for flat kinds.
+- One access query (`EntityPermissionResolver.with_actions`) is the single source of truth for lists, single-item checks, exports and references. It filters by organization (own rows plus shared built-in rows), then annotates each row with the role's mask: `COALESCE(item rule, future permissions)` for flat kinds.
 - Files: the mask is one `CASE` branch per file rule of the role, matched by path prefix on the `(org, path)` index. Up to 1000 rules (`_CASE_RULE_CEILING`); measured on 35,000 stored items, listing 100 rows took 16 ms with 1000 rules. Past the ceiling each row finds its nearest rule in a correlated subquery: correct, not fast (1.8 s for 100 rows). If roles ever reach this many file rules, keep the rule paths in a table of their own and join it.
 - Budgets:
   - a single item: one more indexed query;
@@ -52,7 +52,7 @@ Chosen: **option 1**.
 
 ### 2. Precomputed table
 
-- Bad, because every rule change, Default Actions change, folder move and new file would rewrite many rows; kept as a possible cache behind the same interface if ever measured necessary.
+- Bad, because every rule change, future permissions change, folder move and new item would rewrite many rows; kept as a possible cache behind the same interface if ever measured necessary.
 
 ### 3. Cross-request cache
 

@@ -29,14 +29,14 @@ What must a person hold on an item to start referencing it, and where is that ch
 
 Chosen: **option 2**, through two entry points only.
 
-- Each kind declares its reference action once, next to its item actions: agent, python tool, MCP tool, knowledge source, file → **View**; secret → **Use**; flow as a subflow → **Run** (and View, since a hidden flow is not found).
+- Each kind declares its reference permission once, next to its item permissions: agent, python tool, MCP tool, knowledge source, file → **View**; secret → **Use**; flow as a subflow → **Run** (and View, since a hidden flow is not found).
 - `EntityPermissionRelatedField` (access-aware related field with an `action` parameter) replaces the two org fields wherever the target is one of the six kinds. The org fields stay for every other target. It batches `pk IN` per kind and skips unchanged references.
 - `EntityReferenceGuard` serves paths without a serializer: import, copy, version restore, quickstart, string ids. The bulk flow save goes through the access-aware fields of each node, in their own lookup query.
 - A guard test fails on any serializer field that references one of the kinds without the access-aware field.
 
 Rules:
 
-- A hidden target → 400 "not found" on that field. A viewable target without the action → 403 naming it (ADR-0005).
+- A hidden target → 400 "not found" on that field. A viewable target without the permission → 403 naming it (ADR-0005).
 - **Unchanged references keep saving**, even if the saver lost access to the target.
 - **No run-time re-check** (ADR-0009): a saved reference is trusted when the flow runs.
 - Secret Use refusals are collected over the whole write and raised once, naming every view-only secret. A secret moved between two fields of the same destination (sink) is not new; between different sinks it is.

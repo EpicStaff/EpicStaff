@@ -32,12 +32,12 @@ list spans organizations.
 | PATCH | `/api/admin/memberships/{id}/` | `MEMBERSHIPS.UPDATE` in the row's org | Change a member's role |
 | DELETE | `/api/admin/memberships/{id}/` | `MEMBERSHIPS.DELETE` in the row's org | Remove a member |
 
-The door gate is coarse — it passes if you hold the action in at least one org.
+The door gate is coarse — it passes if you hold the permission in at least one org.
 The precise per-org check runs behind it, and it answers two questions in order:
-**can you see this membership**, and **may you perform this action on it**. A
+**can you see this membership**, and **do you hold the permission the request needs**. A
 membership you cannot see is **404**, indistinguishable from one that doesn't
 exist — that covers both an org you don't belong to and an org where you hold
-neither `MEMBERSHIPS.READ` nor the action you're attempting. Only once the row is
+neither `MEMBERSHIPS.READ` nor the permission the request needs. Only once the row is
 visible does a missing permission surface as **403**, so a 403 never confirms a
 membership id the list won't show you.
 
@@ -363,12 +363,12 @@ after the `404` and the blockers above.
 | `invalid_role_assignment` | 400 | Global Superadmin role, or a custom role from another org |
 | `permission_escalation_denied` | 403 | The role being assigned grants permissions you do not hold in that org |
 | `cannot_modify_self_membership` | 403 | You cannot change or remove your own membership |
-| `membership_not_found` | 404 | No such membership, or one you cannot see (an org you don't belong to, or one where you hold neither `MEMBERSHIPS.READ` nor the attempted action) |
+| `membership_not_found` | 404 | No such membership, or one you cannot see (an org you don't belong to, or one where you hold neither `MEMBERSHIPS.READ` nor the permission the request needs) |
 | `organization_not_found` | 404 | No such organization, or you cannot access it |
 | `email_already_exists` | 400 | An account with that email exists |
 | `last_superadmin` | 400 | At least one active superadmin must remain |
 | `cannot_delete_self` | 400 | You cannot permanently delete your own account |
 | `invalid_verification_phrase` | 400 | Permanent delete: `verification_phrase` is missing or is not exactly `delete-<email>` |
-| `permission_denied` | 403 | You can see the membership but lack the required `MEMBERSHIPS` action (one you cannot see is a 404 instead) |
+| `permission_denied` | 403 | You can see the membership but lack the required `MEMBERSHIPS` permission (one you cannot see is a 404 instead) |
 | `invalid` | 400 | Field validation, a bad list filter, or a malformed permanent-delete body (not a JSON object, or a non-string `verification_phrase`) |
 | `org_context_required` | 400 | A non-integer value in `?org_ids=` |

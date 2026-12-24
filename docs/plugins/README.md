@@ -88,7 +88,7 @@ You need Python 3.12 or 3.13 with [uv](https://docs.astral.sh/uv/), and Node.js 
 | [Gateway context](reference/gateway-context.md) | The signed statement every backend request carries (public or a logged-in person), and how it is verified |
 | [Serve public paths](how-to/public-paths.md) | Paths reached without a login: canonical paths, body caps, rate limits |
 | [Use settings](how-to/settings.md) | Settings a SuperAdmin fills in, secrets, required settings |
-| [Declare what your backend may do](how-to/declare-access.md) | `access`: which actions each call needs, what a declaration never gives, what administrators see |
+| [Declare what your backend may do](how-to/declare-access.md) | `access`: which permissions each call needs, what a declaration never gives, what administrators see |
 | [Call EpicStaff from your backend](how-to/call-epicstaff-from-the-backend.md) | The SDK's EpicStaff client: per-organization keys, calling on behalf of a person, people lookups, running flows |
 | [Service account API](reference/service-account-api.md) | The service account and its keys, what it may do, on behalf of a person, `/api/plugin-runtime/`, activity |
 | [Run code when an organization gets your plugin](how-to/install-hook.md) | The install hook: registering a handler, idempotency, failures and retries |

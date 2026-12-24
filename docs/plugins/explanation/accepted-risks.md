@@ -247,7 +247,7 @@ organization it is granted to: keeping their data apart there is up to the plugi
 
 ## Declared access covers every item of a type
 
-A plugin's `access` grants actions on a type of resource, such as `flows: read`, across the whole
+A plugin's `access` grants permissions on a type of resource, such as `flows: read`, across the whole
 organization it is granted to. It is not limited to the items the plugin created, except for the
 secrets it may refer to.
 
@@ -262,8 +262,8 @@ setting keeps a plugin for SuperAdmins to add.
 What limits it:
 
 - **The access ceiling.** An admin adds a plugin, or adds it back, only when their own role in
-  the organization holds every action the plugin declares, so adding a plugin never hands its
-  backend more than the admin could do themselves. The built-in Org Admin holds every action a
+  the organization holds every permission the plugin declares, so adding a plugin never hands its
+  backend more than the admin could do themselves. The built-in Org Admin holds every permission a
   plugin can declare, so the ceiling binds a custom role with `organizations.update` that lacks
   some access the plugin declares; a SuperAdmin, or an Org Admin, adds such a plugin
   ([The access ceiling](../operator/organization-plugins.md#the-access-ceiling)).

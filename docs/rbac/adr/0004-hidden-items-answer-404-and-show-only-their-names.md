@@ -33,9 +33,9 @@ Chosen: **option 2**.
 Direct access:
 
 - No View on the item → **404**, exactly like an item of another organization. A hidden-item sweep test calls every routed URL of the six kinds with a hidden item and expects 404.
-- View but not the requested action → **403** with the refusal body of ADR-0005.
-- Order: the type gate first (403 when the role holds the action on no item at all, whatever the id), then the item (404 when hidden).
-- Lists are filtered by View inside the database. Every list and detail item carries `entity_actions_allowed`: the caller's actions on it, from the same query.
+- View but not the requested permission → **403** with the refusal body of ADR-0005.
+- Order: the type gate first (403 when the role holds the permission on no item at all, whatever the id), then the item (404 when hidden).
+- Lists are filtered by View inside the database. Every list and detail item carries `entity_actions_allowed`: the caller's permissions on it, from the same query.
 - Run sessions, versions, nodes, documents and other content resolve to their root: reading = View on the root, changing = Edit on it, starting or stopping a run = Run on the flow, deleting a run = Delete on the flow. A realtime chat with an agent = View on that agent.
 - A Python code run result (`/api/python-code-result/{id}/`) is readable only by the user who started that run.
 

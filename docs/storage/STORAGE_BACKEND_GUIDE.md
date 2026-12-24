@@ -304,13 +304,13 @@ Memory: the command loads all S3 keys per org into a `set` (~20 MB at 200k keys)
 
 - `StorageFile` — core record per org-scoped path
 - `GraphStorageFilePermission` — one row of a flow's **Flow files**: a file or folder and the
-  actions the flow may use on it (`permissions`, a bitmask of List, View, Edit, Delete). A file
+  permissions the flow may use on it (`permissions`, a bitmask of List, View, Edit, Delete). A file
   is in a flow once; a folder row covers everything inside it. Saved with the flow
   (`storage_file_permissions` in `POST /api/graphs/{id}/save/`).
 - Node picks — a code node slot (Python, Webhook Trigger, decision table pre / post code), a
   File Extractor or an Audio node picks rows of its flow (`graph_storage_file_permissions`,
   `pre_…` / `post_…`) and gets the flow's resolved Flow files at and under them (File
-  Extractor and Audio: View only). Only a ticked action is given, and an item's own row
+  Extractor and Audio: View only). Only a ticked permission is given, and an item's own row
   decides it, else the nearest folder row above it. An agent or task node gets what its
   surfaces give where the Flow files allow it too. Storage credentials are built from Flow
   files, picks and surfaces only.
@@ -320,7 +320,7 @@ Moving a file to the recycle bin deletes its Flow files rows in every flow, and 
 them (`db_sync.storage_file_link_models`); restoring the file does not bring them back.
 
 `GET /api/graphs/{id}/storage-access-summary/` (View on the flow) gives the flow editor, for
-the caller, each row of Flow files with the actions they hold on it and the nodes using it, and
+the caller, each row of Flow files with the permissions they hold on it and the nodes using it, and
 each node with file access with its lock state and, for agent and task nodes, what their
 surfaces ask and what the flow gives, and the access notes: where storage gives less than the
 rows say. `POST /api/graphs/{id}/storage-access-preview/` tells what an unsaved Flow files list
@@ -417,11 +417,11 @@ Minting itself (`_mint_accounts()`):
   `tables/services/machine_file_access/file_access_resolution.py`; a code slot
   gets its flow's Flow files at and under the rows it picks, an agent its
   surfaces, in a flow only where the Flow files allow too). Each entry gets
-  exactly its actions: List → `s3:ListBucket` on a folder only, View →
+  exactly its permissions: List → `s3:ListBucket` on a folder only, View →
   `s3:GetObject` (opens files by name, lists nothing), Edit → `s3:PutObject`,
   Delete → `s3:DeleteObject`. An item closed inside an allowed folder becomes
   an explicit Deny, which storage applies over every Allow, so an item allowed
-  inside it stays closed. The run's own folders get every action. Every path is
+  inside it stays closed. The run's own folders get every permission. Every path is
   placed under `org_<id>/` there, and one that does not resolve to a key under
   it, or lies in the org's recycle bin, is refused. This is what stops a run
   from ever being handed a credential wider than its machines' file access.
