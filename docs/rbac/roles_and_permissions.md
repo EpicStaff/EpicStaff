@@ -582,7 +582,8 @@ item adds the key (`false` for that result). See
   list (the folder then gets those permissions and those items follow it).
   An item in the recycle bin that would be restored into the folder is
   judged as if restored. The reset does not remove rules on items hidden
-  from the caller; like any rule, one is dropped once it holds exactly what its item then inherits, which changes no permission.
+  from the caller; like any rule, one is dropped once it holds exactly
+  what its item then inherits, which changes no permission.
 - `give_actions_everywhere` — per `entity_kind`, the permissions to give to
   every stored item of the kind, items hidden from the caller and items
   in the recycle bin included. A permission an item cannot hold is skipped
