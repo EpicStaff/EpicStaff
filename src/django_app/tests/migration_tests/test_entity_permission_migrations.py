@@ -175,20 +175,13 @@ def test_view_is_added_next_to_bits_that_are_no_action_and_they_are_kept(migrato
     }
 
 
-def test_applying_again_keeps_actions_of_own_rules_and_the_new_entities_choice(migrator):
-    # The state a role can reach after the upgrade: Edit comes from a rule on one flow,
-    # and an administrator switched off default actions for new flows.
-    migrator.create_roles(
-        ["Reader with a rule"],
-        {"flows": VIEW},
-        allowed_permissions=VIEW | EDIT,
-        auto_grant_new_entities=False,
-    )
+def test_applying_again_keeps_actions_of_own_rules(migrator):
+    # The state a role can reach after the upgrade: Edit comes from a rule on one flow.
+    migrator.create_roles(["Reader with a rule"], {"flows": VIEW}, allowed_permissions=VIEW | EDIT)
 
     rows = migrator.migrate()
 
     assert _masks(rows) == {("Reader with a rule", "flows"): (VIEW, VIEW | EDIT)}
-    assert rows[("Reader with a rule", "flows")].auto_grant_new_entities is False
 
 
 def test_built_in_roles_get_the_computed_mask_too(migrator, migration_apps):

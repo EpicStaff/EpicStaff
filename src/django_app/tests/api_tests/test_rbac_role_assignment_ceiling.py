@@ -159,49 +159,25 @@ def test_assigning_in_another_organization_stays_not_found(
     assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
-# ---- assigning a role that applies its Default Actions to new items ----
-
-
-@pytest.fixture
-def assigner_of(custom_role_user, admin_acme, superadmin, acme):
-    """Factory -> an assigner by name; a "shift lead" manages members and views flows."""
-
-    def shift_lead(applies_to_new_flows):
-        user = custom_role_user(
-            acme,
-            "shift-lead-ceiling@example.com",
-            {ResourceType.MEMBERSHIPS: EVERY_ACTION_ON_ROLES, ResourceType.FLOWS: Permission.READ},
-        )
-        own_role = OrganizationUser.objects.get(user=user, org=acme).role
-        RolePermission.objects.filter(role=own_role, resource_type="flows").update(
-            auto_grant_new_entities=applies_to_new_flows
-        )
-        return user
-
-    assigners = {
-        "shift lead, setting off": lambda: shift_lead(False),
-        "shift lead, setting on": lambda: shift_lead(True),
-        "built-in org admin": lambda: admin_acme,
-        "superadmin": lambda: superadmin,
-    }
-    return lambda name: assigners[name]()
+# ---- assigning a role: the permissions for new items ----
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("assigner", "expected_status"),
-    [
-        ("shift lead, setting off", status.HTTP_403_FORBIDDEN),
-        ("shift lead, setting on", status.HTTP_200_OK),
-        ("built-in org admin", status.HTTP_200_OK),
-        ("superadmin", status.HTTP_200_OK),
-    ],
+    ("assigner_on_flows", "expected_status"),
+    [(Permission.READ, status.HTTP_200_OK), (0, status.HTTP_403_FORBIDDEN)],
+    ids=["assigner-views-new-flows", "assigner-holds-nothing-on-flows"],
 )
-def test_assigning_a_role_that_views_new_flows_needs_the_same_of_the_assigner(
-    client_as, assigner_of, acme, newcomer, assigner, expected_status
+def test_assigning_a_role_that_views_new_flows_needs_view_among_the_assigners_permissions_for_new_flows(
+    custom_role_user, client_as, acme, newcomer, assigner_on_flows, expected_status
 ):
-    """The role "Reader" views the flows other roles create later. A shift lead whose own
-    Default Actions do not apply to new flows would hand out more than they hold."""
+    """The role "Reader" views every flow created from now on. A shift lead who views new
+    flows themselves may hand it out; one who holds nothing on flows may not."""
+    shift_lead = custom_role_user(
+        acme,
+        "shift-lead-ceiling@example.com",
+        {ResourceType.MEMBERSHIPS: EVERY_ACTION_ON_ROLES, ResourceType.FLOWS: assigner_on_flows},
+    )
     night_shift = Role.objects.create(name="Night shift", org=acme, is_built_in=False)
     reader = Role.objects.create(name="Reader", org=acme, is_built_in=False)
     RolePermission.objects.create(
@@ -209,7 +185,7 @@ def test_assigning_a_role_that_views_new_flows_needs_the_same_of_the_assigner(
     )
     membership = OrganizationUser.objects.create(user=newcomer, org=acme, role=night_shift)
 
-    response = change_role(client_as(assigner_of(assigner)), membership, reader)
+    response = change_role(client_as(shift_lead), membership, reader)
 
     assert response.status_code == expected_status, response.json()
     membership.refresh_from_db()
@@ -398,35 +374,6 @@ def test_creating_a_role_that_gives_actions_on_every_flow_beyond_the_caller_is_4
     ]
     assert error_context(body)["has_hidden_denied_entities"] is False
     assert not Role.objects.filter(name="Editors").exists()
-
-
-@pytest.mark.django_db
-def test_creating_a_role_with_the_checkbox_on_needs_it_on_the_callers_role(
-    client_as, role_manager, acme
-):
-    """The caller's own Default Actions do not apply to new flows, so a role they create
-    may not apply its Default Actions to new flows either."""
-    own_role = OrganizationUser.objects.get(user=role_manager, org=acme).role
-    RolePermission.objects.filter(role=own_role, resource_type="flows").update(
-        auto_grant_new_entities=False
-    )
-
-    def create(name, **setting):
-        flows = {"resource_type": "flows", "actions": ["read"], **setting}
-        return client_as(role_manager).post(
-            ROLES_URL, {"org_id": acme.id, "name": name, "permissions": [flows]}, format="json"
-        )
-
-    with_it_on = create("Readers")
-    with_it_off = create("Readers of today", auto_grant_new_entities=False)
-
-    assert with_it_on.status_code == status.HTTP_403_FORBIDDEN
-    refusal = with_it_on.json()
-    assert error_codes(refusal)[0] == "permission_escalation_denied"
-    # The same keys as a refusal about items, empty.
-    assert (error_context(refusal)["denied_entities"], error_context(refusal)["has_hidden_denied_entities"]) == ([], False)
-    assert not Role.objects.filter(name="Readers").exists()
-    assert with_it_off.status_code == status.HTTP_201_CREATED, with_it_off.json()
 
 
 @pytest.mark.django_db

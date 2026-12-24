@@ -1,4 +1,4 @@
-"""The one place a role's access is written: Default Actions, the new-items setting, own rules."""
+"""The one place a role's access is written: Default Actions and own rules."""
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
@@ -60,8 +60,6 @@ class RoleAccessChanges:
             type; a type left out gets none. None leaves all Default Actions as they are.
             They are what new items get: an existing item keeps the actions it had,
             unless `keep_existing_item_actions` is false.
-        auto_grant_new_entities: Per resource type, whether the Default Actions apply to
-            items other roles create. Only the types being changed.
         entity_rules: The own rules to set or remove; an item is listed once at most.
         give_actions_everywhere: Per kind, the actions to give every stored item of the
             kind, those the saver cannot view or in the recycle bin included. An action
@@ -82,7 +80,6 @@ class RoleAccessChanges:
     """
 
     default_actions: Mapping[str, int] | None
-    auto_grant_new_entities: Mapping[str, bool]
     entity_rules: Sequence[EntityRuleChange]
     give_actions_everywhere: Mapping[EntityPermissionKind, int] = field(default_factory=dict)
     remove_actions_everywhere: Mapping[EntityPermissionKind, int] = field(default_factory=dict)
@@ -94,10 +91,9 @@ class RoleAccessChangeSummary:
     """What a save changed, or would change.
 
     Attributes:
-        lines: Plain text, one line per change: a resource type's Default Actions, its
-            new-items setting, an item the save names, the items of a kind that gain or
-            lose actions everywhere, counted, and the kinds whose existing items keep
-            their actions. A dry run adds how many items gain or lose each action.
+        lines: Plain text, one line per change: a resource type's Default Actions, an
+            item the save names, the items of a kind that gain or lose actions
+            everywhere, counted, and the kinds whose existing items keep their actions. A dry run adds how many items gain or lose each action.
             A number counts only the items the actor can view; the others are told
             as "some you don't have access to", never counted.
         changed: Whether anything stored differs from before.
@@ -133,7 +129,7 @@ class _OwnRuleMasks:
 
 
 class RolePermissionEditor:
-    """Writes a role's access: Default Actions, the new-items setting and own rules on items.
+    """Writes a role's access: Default Actions and own rules on items.
 
     Every write of these goes through `apply`, so one place validates them, keeps each
     row in place and keeps the computed mask (`RolePermission.allowed_permissions`,
@@ -183,8 +179,8 @@ class RolePermissionEditor:
     ) -> RoleAccessCopyResult:
         """Copy a role's access onto a role just created, held to the escalation ceiling.
 
-        Copies the Default Actions and the new-items settings, and, when the target is
-        in the source's organization, every own rule of the source: also those on items
+        Copies the Default Actions and, when the target is in the source's
+        organization, every own rule of the source: also those on items
         the actor cannot view or in the recycle bin, which `apply` would refuse as "not
         found". Runs in one transaction; nothing is written when the copy is refused.
 
@@ -201,8 +197,8 @@ class RolePermissionEditor:
 
         Raises:
             PermissionEscalationError: The copy holds an action the actor does not:
-                by default, on an item, or on items other roles create later. Of items the
-                actor cannot view it only says that they exist. The caller rolls the
+                by default or on an item. Of items the actor cannot view it only says
+                that they exist. The caller rolls the
                 target back.
         """
         copy = _RoleAccessCopy(source, target, actor)

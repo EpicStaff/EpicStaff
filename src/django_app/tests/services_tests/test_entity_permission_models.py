@@ -9,11 +9,9 @@ from rbac.models import (
     RoleFlowEntityPermission,
     RoleKnowledgeSourceEntityPermission,
     RoleMcpToolEntityPermission,
-    RolePermission,
     RolePythonToolEntityPermission,
     RoleSecretEntityPermission,
 )
-from rbac.models.enums import ResourceType
 from tables.models import Graph, StorageFile
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.restore_service import RestoreService
@@ -91,15 +89,6 @@ def test_a_file_rule_stays_while_the_file_is_binned_and_goes_on_purge(default_or
     StorageRecycleBinService(storage_manager).purge(default_org.id, storage_file.pk, actor="test")
 
     assert not RoleFileEntityPermission.objects.filter(pk=rule.pk).exists()
-
-
-@pytest.mark.django_db
-def test_new_columns_default(custom_role):
-    role_permission = RolePermission.objects.create(role=custom_role, resource_type=ResourceType.FLOWS)
-
-    role_permission.refresh_from_db()
-    assert role_permission.auto_grant_new_entities is True
-    assert role_permission.allowed_permissions == 0
 
 
 @pytest.mark.parametrize(

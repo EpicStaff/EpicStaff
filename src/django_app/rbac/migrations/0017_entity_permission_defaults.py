@@ -10,8 +10,6 @@ Forward, for every `RolePermission` row, built-in roles included:
   actions plus the actions of its own rules on single items; no such rule exists at the
   upgrade, so the mask then equals `permissions`. Added, not assigned: applying this
   migration again later must not drop the actions that own rules contribute.
-- `auto_grant_new_entities` is not written. Migration 0016 created it as true on every
-  row, and writing it here would undo an administrator's later choice on a second run.
 
 Every row that gained View is logged as a warning, for the release notes.
 

@@ -19,11 +19,6 @@ class Migration(migrations.Migration):
             name="allowed_permissions",
             field=models.IntegerField(default=0),
         ),
-        migrations.AddField(
-            model_name="rolepermission",
-            name="auto_grant_new_entities",
-            field=models.BooleanField(default=True),
-        ),
         migrations.CreateModel(
             name="RoleAgentEntityPermission",
             fields=[

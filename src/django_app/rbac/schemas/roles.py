@@ -194,11 +194,11 @@ ROLES_CREATE_POST = {
 ROLES_DUPLICATE_POST = {
     "summary": "Duplicate a role, with its own rules on items",
     "description": (
-        "Creates a custom role holding the source role's Default Actions and new-items "
-        "settings. In the source's organization the copy also gets every own rule of the "
-        "source, rules on items the caller cannot see or in the recycle bin included. "
-        "Into another organization (`org_id`) only the Default Actions and new-items "
-        "settings are copied, and `entity_permissions_copied` is false. A built-in "
+        "Creates a custom role holding the source role's Default Actions. In the "
+        "source's organization the copy also gets every own rule of the source, rules "
+        "on items the caller cannot see or in the recycle bin included. Into another "
+        "organization (`org_id`) only the Default Actions are copied, and "
+        "`entity_permissions_copied` is false. A built-in "
         "source needs `org_id`. Requires ROLES read on the source and ROLES create in "
         "the target organization; the whole copy is held to the ceiling rule, and a "
         "refused copy creates nothing."

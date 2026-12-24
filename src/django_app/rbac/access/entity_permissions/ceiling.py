@@ -15,9 +15,9 @@ from rbac.access.entity_permissions.errors import (
     _within_named_limit,
 )
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
-from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS, _has_auto_grant
+from rbac.access.entity_permissions.registry import ENTITY_PERMISSION_KINDS
 from rbac.exceptions import PermissionEscalationError
-from rbac.models import Role, RolePermission
+from rbac.models import Role
 from rbac.models.enums import Permission
 
 # The stored rule of the role and of the actor's role on an item; None is "no own rule".
@@ -32,8 +32,6 @@ class RoleAccessSnapshot:
     Attributes:
         default_actions: The Default Actions per resource type, as a bit mask; a type
             left out has none.
-        auto_grant_new_entities: Whether the Default Actions apply to items other roles
-            create, per resource type that has this setting.
         entity_rules: The role's own rules on the items whose rule the save writes or
             removes, by kind and item id; None is "no own rule". Those are the items it
             names and those it changes without naming them: a rule kept on a Default
@@ -43,12 +41,7 @@ class RoleAccessSnapshot:
     """
 
     default_actions: Mapping[str, int]
-    auto_grant_new_entities: Mapping[str, bool]
     entity_rules: Mapping[tuple[EntityPermissionKind, int], int | None]
-
-
-# What a whole role is measured from: no Default Actions and no new-items setting on.
-_NOTHING_HELD = RoleAccessSnapshot(default_actions={}, auto_grant_new_entities={}, entity_rules={})
 
 
 class _Access:
@@ -287,47 +280,6 @@ class _DefaultActionsRule:
             raise _escalation()
 
 
-class _NewItemsRule:
-    """What a role gains on items other roles create later must be held by the actor on such items.
-
-    A role holds a type's Default Actions on such an item while the type's new-items
-    setting is on. So a save gives all of them when it turns the setting on or creates
-    the role, the added ones when the setting was on already, and none while it stays
-    off. The actor holds their own Default Actions on such an item under the same
-    condition: their role has the setting on, or is built-in.
-    """
-
-    def __init__(self, actor: EffectivePermissions):
-        self._actor = actor
-
-    def assert_within(self, before: RoleAccessSnapshot, after: RoleAccessSnapshot) -> None:
-        gained = self._gained(before, after)
-        if not gained:
-            return
-        if not self._actor.covers(gained) or self._setting_is_off_for_actor(gained):
-            raise _escalation()
-
-    @staticmethod
-    def _gained(before: RoleAccessSnapshot, after: RoleAccessSnapshot) -> dict[str, int]:
-        """Return the Default Actions gained on new items, per resource type that gains any."""
-        gained = {}
-        for resource_type, default_actions in after.default_actions.items():
-            # A type a snapshot leaves out is read the stricter way: on after, off before.
-            is_on = after.auto_grant_new_entities.get(resource_type, True)
-            was_on = before.auto_grant_new_entities.get(resource_type, False)
-            held_before = before.default_actions.get(resource_type, 0) if was_on else 0
-            if _has_auto_grant(resource_type) and is_on and default_actions & ~held_before:
-                gained[resource_type] = default_actions & ~held_before
-        return gained
-
-    def _setting_is_off_for_actor(self, resource_types: Collection[str]) -> bool:
-        if not self._actor.has_entity_rules:
-            return False
-        return RolePermission.objects.filter(
-            role=self._actor.role, resource_type__in=resource_types, auto_grant_new_entities=False
-        ).exists()
-
-
 def _escalation(excesses: Sequence[_Excess] = ()) -> PermissionEscalationError:
     """Return the refusal, naming the items the actor can view and saying only that others exist.
 
@@ -377,8 +329,7 @@ class EntityPermissionCeiling:
         """Refuse a save that gives the role an action the actor does not hold.
 
         Only what the save adds is checked; what it takes away is always allowed,
-        also on items the actor cannot view. Turning the new-items setting on adds
-        nothing on the items that exist.
+        also on items the actor cannot view.
 
         Args:
             actor: The permissions, in the organization, of whoever saves.
@@ -389,15 +340,13 @@ class EntityPermissionCeiling:
 
         Raises:
             PermissionEscalationError: An action is added that the actor does not
-                hold: among the Default Actions, on an item, or on the items other
-                roles create later. Its `context` names the items the actor can view
+                hold: among the Default Actions or on an item. Its `context` names the items the actor can view
                 (`denied_entities`) and only says that others exist
                 (`has_hidden_denied_entities`), never how many.
             ValueError: `role` belongs to another organization.
         """
         if actor.is_superadmin:
             return
-        _NewItemsRule(actor).assert_within(before, after)
         gain = _AccessGain(before=_RoleAccess(before), after=_RoleAccess(after))
         gained_default_actions = gain.default_actions()
         kinds = [
@@ -408,18 +357,16 @@ class EntityPermissionCeiling:
         self._assert_within(actor, org_id, role, gain, kinds)
 
     def assert_role_within(self, *, actor: EffectivePermissions, org_id: int, role: Role) -> None:
-        """Refuse a role that holds more than the actor does: by default, on any item,
-        or on the items other roles create later.
+        """Refuse a role that holds more than the actor does: by default or on any item.
 
         The whole role is compared, as when it is handed to a person or copied:
-        everything it holds counts as gained from nothing. A built-in role applies
-        its Default Actions to new items, whatever its rows say.
+        everything it holds counts as gained from nothing.
 
         Args:
             actor: The permissions, in the organization, of whoever hands the role out.
             org_id: The organization the role is used in.
-            role: A built-in role or one of this organization; its Default Actions and
-                new-items settings are read from `permissions_set`, so prefetch it.
+            role: A built-in role or one of this organization; its Default Actions are
+                read from `permissions_set`, so prefetch it.
 
         Raises:
             PermissionEscalationError: The role holds an action the actor does not;
@@ -428,25 +375,16 @@ class EntityPermissionCeiling:
         """
         if actor.is_superadmin:
             return
-        whole_role = self._stored_access(role)
-        _NewItemsRule(actor).assert_within(_NOTHING_HELD, whole_role)
-        gain = _AccessGain(before=_NoAccess(), after=_RoleAccess(whole_role))
+        gain = _AccessGain(before=_NoAccess(), after=_RoleAccess(self._stored_access(role)))
         self._assert_within(actor, org_id, role, gain, ENTITY_PERMISSION_KINDS.values())
 
     @staticmethod
     def _stored_access(role: Role) -> RoleAccessSnapshot:
-        """Return a role's Default Actions and new-items settings as stored; its rules stay stored."""
-        # Read once: without a prefetch every `.all()` is a query of its own.
-        rows = list(role.permissions_set.all())
-        # A type left out is read as "on", which is what a built-in role always is.
-        settings = (
-            {}
-            if role.is_built_in
-            else {row.resource_type: row.auto_grant_new_entities for row in rows}
-        )
+        """Return a role's Default Actions as stored; its rules stay stored."""
         return RoleAccessSnapshot(
-            default_actions={row.resource_type: row.permissions for row in rows},
-            auto_grant_new_entities=settings,
+            default_actions={
+                row.resource_type: row.permissions for row in role.permissions_set.all()
+            },
             entity_rules={},
         )
 
@@ -466,8 +404,8 @@ class EntityPermissionCeiling:
 
 
 class EntityPermissionRoleAssignmentCheck:
-    """Refuses assigning a role that holds more than the assigner does, on some item or
-    on the items other roles create later.
+    """Refuses assigning a role that holds more than the assigner does, by default or
+    on some item.
 
     Registered with rbac's role-assignment checks at app load.
     """

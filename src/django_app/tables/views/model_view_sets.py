@@ -551,8 +551,7 @@ class GraphViewSet(
 
     def perform_create(self, serializer):
         org_id = self.get_active_org_id()
-        # One transaction: the flow never exists without what is written with it, the
-        # rules that hide it from roles among them (NewEntityPermissionWriter).
+        # One transaction: the flow never exists without its `GraphOrganization` row.
         with transaction.atomic():
             created_graph = serializer.save(
                 org_id=org_id, created_by=resolve_author(self.request.user)

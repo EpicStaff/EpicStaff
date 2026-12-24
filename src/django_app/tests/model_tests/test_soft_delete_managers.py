@@ -24,8 +24,7 @@ def test_every_soft_delete_model_has_the_three_managers(model):
     assert model._default_manager.name == "objects"
     assert isinstance(model._default_manager, ActiveManager)
     assert isinstance(model.deleted_objects, DeletedManager)
-    # `all_objects` filters nothing; its class only adds what `bulk_create` owes new rows.
-    assert type(model.all_objects).get_queryset is models.Manager.get_queryset
+    assert type(model.all_objects) is models.Manager
     assert model._base_manager.name == "all_objects"
     assert not isinstance(model._base_manager, (ActiveManager, DeletedManager))
 

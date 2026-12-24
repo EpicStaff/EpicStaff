@@ -41,7 +41,6 @@ from rbac.models.enums import BuiltInRole, Permission, ResourceType
 _ACCESS_CHANGE_KEYS = frozenset(
     {
         "permissions",
-        "auto_grant_new_entities",
         "entity_permission_changes",
         "give_actions_everywhere",
         "remove_actions_everywhere",
@@ -92,15 +91,13 @@ class RoleManagementService(CrossOrgResourceService):
         name,
         description,
         permissions,
-        auto_grant_new_entities=None,
         entity_permission_changes=(),
         give_actions_everywhere=(),
         remove_actions_everywhere=(),
         keep_existing_item_actions=None,
     ) -> Role:
         """Create an org-scoped custom role. `permissions` is a list of
-        {resource_type, bitmask}; `auto_grant_new_entities`,
-        `entity_permission_changes`, `give_actions_everywhere`,
+        {resource_type, bitmask}; `entity_permission_changes`, `give_actions_everywhere`,
         `remove_actions_everywhere` and `keep_existing_item_actions` are as
         `RoleValidationService` cleans them; the last changes nothing on a new
         role, which has no Default Actions to remove. Enforces per-org CREATE; the escalation ceiling is held by the
@@ -123,7 +120,6 @@ class RoleManagementService(CrossOrgResourceService):
                 role=role,
                 changes=self._access_changes(
                     permissions,
-                    auto_grant_new_entities,
                     entity_permission_changes,
                     give_actions_everywhere,
                     remove_actions_everywhere,
@@ -139,8 +135,8 @@ class RoleManagementService(CrossOrgResourceService):
     def duplicate_role(self, actor, role_id, org_id, name, description) -> Role:
         """Create a custom role holding the access of another role.
 
-        The copy gets the source's Default Actions and new-items settings and, in the
-        source's organization, every own rule (see `RolePermissionEditor.copy_access`).
+        The copy gets the source's Default Actions and, in the source's organization,
+        every own rule (see `RolePermissionEditor.copy_access`).
         Needs ROLES READ on the source and ROLES CREATE in the target organization; the
         escalation ceiling holds the copy as a whole. Atomic: a refused copy leaves no
         role and no rule behind and records nothing.
@@ -215,7 +211,7 @@ class RoleManagementService(CrossOrgResourceService):
 
     def update_role(self, actor, role_id, changes) -> Role:
         """Apply a partial update (subset of name / description / permissions /
-        auto_grant_new_entities / entity_permission_changes, as
+        entity_permission_changes, as
         `RoleValidationService` cleans them). `permissions`, if present, is the
         whole of the Default Actions: a resource type it leaves out keeps its row
         with no actions. What it removes from a type with per-item rules is kept
@@ -775,7 +771,6 @@ class RoleManagementService(CrossOrgResourceService):
             role=role,
             changes=self._access_changes(
                 changes.get("permissions"),
-                changes.get("auto_grant_new_entities"),
                 changes.get("entity_permission_changes"),
                 changes.get("give_actions_everywhere"),
                 changes.get("remove_actions_everywhere"),
@@ -788,7 +783,6 @@ class RoleManagementService(CrossOrgResourceService):
     @staticmethod
     def _access_changes(
         permissions,
-        auto_grant_new_entities,
         entity_permission_changes,
         give_actions_everywhere,
         remove_actions_everywhere,
@@ -804,7 +798,6 @@ class RoleManagementService(CrossOrgResourceService):
                 if permissions is None
                 else {entry["resource_type"]: entry["bitmask"] for entry in permissions}
             ),
-            auto_grant_new_entities=auto_grant_new_entities or {},
             entity_rules=[
                 EntityRuleChange(
                     kind=kind_for(change["entity_kind"]),

@@ -58,8 +58,6 @@ class EntityPermissionKind(ABC):
         entity_actions: Actions an own rule may hold.
         reference_action: Action needed on an item to start referencing it elsewhere.
         dependencies: Which actions cannot be saved without another one.
-        supports_auto_grant: Whether a role chooses if its default actions apply to
-            items created by other roles.
         name_field: Field of the item shown to people.
     """
 
@@ -71,7 +69,6 @@ class EntityPermissionKind(ABC):
     entity_actions: Permission
     reference_action: Permission
     dependencies: ActionDependencies
-    supports_auto_grant: bool
     name_field: str = "name"
 
     # Models are resolved on use, not on import, so the registry can be imported

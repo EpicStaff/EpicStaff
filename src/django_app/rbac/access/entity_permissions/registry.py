@@ -36,7 +36,6 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
         # A flow is referenced as a subflow, which runs it.
         reference_action=Permission.USE,
         dependencies=_EVERY_ACTION_NEEDS_VIEW,
-        supports_auto_grant=True,
     ),
     FlatEntityPermissionKind(
         code="agent",
@@ -47,7 +46,6 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
         entity_actions=_VIEW_EDIT_DELETE_EXPORT,
         reference_action=Permission.READ,
         dependencies=_EVERY_ACTION_NEEDS_VIEW,
-        supports_auto_grant=True,
     ),
     FlatEntityPermissionKind(
         code="python_tool",
@@ -58,7 +56,6 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
         entity_actions=_VIEW_EDIT_DELETE_EXPORT,
         reference_action=Permission.READ,
         dependencies=_EVERY_ACTION_NEEDS_VIEW,
-        supports_auto_grant=True,
     ),
     FlatEntityPermissionKind(
         code="mcp_tool",
@@ -69,7 +66,6 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
         entity_actions=_VIEW_EDIT_DELETE_EXPORT,
         reference_action=Permission.READ,
         dependencies=_EVERY_ACTION_NEEDS_VIEW,
-        supports_auto_grant=True,
     ),
     FlatEntityPermissionKind(
         code="knowledge_source",
@@ -80,7 +76,6 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
         entity_actions=_VIEW_EDIT_DELETE_EXPORT,
         reference_action=Permission.READ,
         dependencies=_EVERY_ACTION_NEEDS_VIEW,
-        supports_auto_grant=True,
         name_field="collection_name",
     ),
     FlatEntityPermissionKind(
@@ -93,7 +88,6 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
         entity_actions=Permission.READ | Permission.UPDATE | Permission.USE | Permission.DELETE,
         reference_action=Permission.USE,
         dependencies=_EVERY_ACTION_NEEDS_VIEW,
-        supports_auto_grant=True,
     ),
     StorageEntityPermissionKind(
         code=_FILE_KIND_CODE,
@@ -104,9 +98,8 @@ _KINDS: tuple[EntityPermissionKind, ...] = (
         entity_actions=_VIEW_EDIT_DELETE_EXPORT,
         reference_action=Permission.READ,
         # Create belongs to folder rules only: a new file or folder inherits from the
-        # folder it lands in, so nothing is auto-granted either.
+        # folder it lands in.
         dependencies=ActionDependencies(folder_exempt_actions=Permission.CREATE),
-        supports_auto_grant=False,
     ),
 )
 
@@ -140,14 +133,3 @@ def kind_for_model(model: type[Model]) -> EntityPermissionKind | None:
 def kinds_of(resource_type: str) -> tuple[EntityPermissionKind, ...]:
     """Return the kinds sharing a resource type; empty for a type without per-item rules."""
     return tuple(kind for kind in _KINDS if kind.resource_type == resource_type)
-
-
-# NOTE: private until its public name is approved; the role permission editor and the
-# role response both ask it, so they cannot disagree about which types have the setting.
-def _has_auto_grant(resource_type: str) -> bool:
-    """Return whether a role chooses, for this type, if its default actions apply to new items.
-
-    True when the type has per-item rules and every kind of it supports the choice.
-    """
-    kinds = kinds_of(resource_type)
-    return bool(kinds) and all(kind.supports_auto_grant for kind in kinds)

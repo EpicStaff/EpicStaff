@@ -61,16 +61,11 @@ def payroll(acme):
     return Graph.objects.create(name="Payroll", org=acme)
 
 
-def custom_role(org, name, default_actions=None, rules=(), new_items_setting_off=()):
-    """Store a custom role with these Default Actions and own rules `(kind, item, mask)`."""
+def custom_role(org, name, default_actions=None, rules=()):
+    """Store a custom role with these permissions for new items and own rules `(kind, item, mask)`."""
     role = Role.objects.create(name=name, org=org, is_built_in=False)
     for resource_type, mask in (default_actions or {}).items():
-        RolePermission.objects.create(
-            role=role,
-            resource_type=resource_type,
-            permissions=mask,
-            auto_grant_new_entities=resource_type not in new_items_setting_off,
-        )
+        RolePermission.objects.create(role=role, resource_type=resource_type, permissions=mask)
     for kind, item, mask in rules:
         kind.rule_model.objects.create(role=role, permissions=mask, **{kind.link_field: item})
     return role
@@ -81,12 +76,11 @@ def acting_with(role):
     return EffectivePermissions.from_role(Role.objects.get(pk=role.pk))
 
 
-def access(default_actions=None, auto_grant_new_entities=None, entity_rules=(), **everywhere):
+def access(default_actions=None, entity_rules=(), **everywhere):
     """`everywhere` takes `give_actions_everywhere` and `remove_actions_everywhere`, by kind,
     and `keep_existing_item_actions`."""
     return RoleAccessChanges(
         default_actions=default_actions,
-        auto_grant_new_entities=auto_grant_new_entities or {},
         entity_rules=[
             EntityRuleChange(kind=kind, entity_id=item.pk, mask=mask)
             for kind, item, mask in entity_rules
@@ -271,37 +265,23 @@ def test_cannot_give_an_action_everywhere_when_one_flow_is_beyond_the_saver(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("saver_setting_on", [True, False], ids=["saver-on", "saver-off"])
-def test_widening_default_actions_alone_reaches_no_flow_and_needs_the_savers_new_items_setting(
-    editor, acme, refund_bot, payroll, saver_setting_on
-):
+def test_widening_default_actions_alone_reaches_no_flow(editor, acme, refund_bot, payroll):
     """The same saver as above: Edit by default, only View on the flow "Payroll". Edit in
-    the Default Actions reaches new flows only, so "Payroll" does not hold the saver back;
-    what new flows get needs the saver's own Default Actions to reach new flows too."""
+    the Default Actions reaches new flows only, so "Payroll" does not hold the saver back."""
     saver = custom_role(
-        acme,
-        "Role manager",
-        {"flows": READ | UPDATE},
-        rules=[(FLOW, payroll, READ)],
-        new_items_setting_off=() if saver_setting_on else ("flows",),
+        acme, "Role manager", {"flows": READ | UPDATE}, rules=[(FLOW, payroll, READ)]
     )
     support = custom_role(acme, "Support", {"flows": READ})
     wider = access({"flows": READ | UPDATE})
 
-    if saver_setting_on:
-        dry_run = editor.apply(role=support, changes=wider, actor=acting_with(saver), dry_run=True)
-        editor.apply(role=support, changes=wider, actor=acting_with(saver))
-        assert dry_run.lines == [
-            "Default Actions for flows: + Edit",
-            "Existing flows keep their actions.",
-        ]
-    else:
-        with pytest.raises(PermissionEscalationError) as raised:
-            editor.apply(role=support, changes=wider, actor=acting_with(saver))
-        assert refused_items(raised) == ([], False)
+    dry_run = editor.apply(role=support, changes=wider, actor=acting_with(saver), dry_run=True)
+    editor.apply(role=support, changes=wider, actor=acting_with(saver))
 
-    expected = READ | UPDATE if saver_setting_on else READ
-    assert default_actions_of(support) == {"flows": expected}
+    assert dry_run.lines == [
+        "Default Actions for flows: + Edit",
+        "Existing flows keep their actions.",
+    ]
+    assert default_actions_of(support) == {"flows": READ | UPDATE}
     assert [actions_on(support, FLOW, flow) for flow in (refund_bot, payroll)] == [READ, READ]
 
 
@@ -609,21 +589,6 @@ def test_removing_an_action_on_a_hidden_flow_is_allowed_and_names_nothing(
 
 
 @pytest.mark.django_db
-def test_turning_the_checkbox_off_is_always_allowed(editor, acme, payroll):
-    saver = custom_role(acme, "Role manager", {"roles": READ}, rules=[(FLOW, payroll, 0)])
-    support = custom_role(acme, "Support", {"flows": READ | UPDATE})
-
-    editor.apply(
-        role=support,
-        changes=access(auto_grant_new_entities={"flows": False}),
-        actor=acting_with(saver),
-    )
-
-    row = RolePermission.objects.get(role=support, resource_type="flows")
-    assert row.auto_grant_new_entities is False
-
-
-@pytest.mark.django_db
 def test_narrowing_an_own_rule_is_allowed_whatever_the_saver_holds(editor, acme, refund_bot):
     saver = custom_role(acme, "Role manager", {"flows": READ})
     support = custom_role(
@@ -639,131 +604,6 @@ def test_narrowing_an_own_rule_is_allowed_whatever_the_saver_holds(editor, acme,
     assert rule_masks(FLOW, support) == {refund_bot.pk: READ | UPDATE}
 
 
-# ---- the new-items checkbox ----
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("saver_has_it_on", [False, True], ids=["saver-off", "saver-on"])
-def test_turning_the_checkbox_on_needs_it_on_the_savers_role(editor, acme, saver_has_it_on):
-    saver = custom_role(
-        acme,
-        "Role manager",
-        {"flows": READ | UPDATE},
-        new_items_setting_off=() if saver_has_it_on else ("flows",),
-    )
-    support = custom_role(acme, "Support", {"flows": READ}, new_items_setting_off=("flows",))
-    turn_on = access(auto_grant_new_entities={"flows": True})
-
-    if saver_has_it_on:
-        editor.apply(role=support, changes=turn_on, actor=acting_with(saver))
-    else:
-        with pytest.raises(PermissionEscalationError):
-            editor.apply(role=support, changes=turn_on, actor=acting_with(saver))
-
-    row = RolePermission.objects.get(role=support, resource_type="flows")
-    assert row.auto_grant_new_entities is saver_has_it_on
-
-
-@pytest.mark.django_db
-def test_turning_the_checkbox_on_needs_the_roles_default_actions_from_the_saver(editor, acme):
-    """The Default Actions stay as they are, yet turning the checkbox on hands them out anew."""
-    saver = custom_role(acme, "Role manager", {"flows": READ})
-    support = custom_role(
-        acme, "Support", {"flows": READ | UPDATE}, new_items_setting_off=("flows",)
-    )
-
-    with pytest.raises(PermissionEscalationError):
-        editor.apply(
-            role=support,
-            changes=access(auto_grant_new_entities={"flows": True}),
-            actor=acting_with(saver),
-        )
-
-
-@pytest.mark.django_db
-def test_turning_the_checkbox_on_is_no_gain_on_the_flows_that_exist(editor, acme, refund_bot):
-    """The saver only views the flow "Refund bot"; the role edited it before and still does."""
-    saver = custom_role(
-        acme, "Role manager", {"flows": READ | UPDATE}, rules=[(FLOW, refund_bot, READ)]
-    )
-    support = custom_role(
-        acme, "Support", {"flows": READ | UPDATE}, new_items_setting_off=("flows",)
-    )
-
-    editor.apply(
-        role=support,
-        changes=access(auto_grant_new_entities={"flows": True}),
-        actor=acting_with(saver),
-    )
-
-    row = RolePermission.objects.get(role=support, resource_type="flows")
-    assert row.auto_grant_new_entities is True
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("sent_setting", [None, True, False], ids=["not-sent", "on", "off"])
-def test_new_role_with_the_checkbox_on_needs_it_on_the_savers_role(editor, acme, sent_setting):
-    """A new role has the checkbox on unless the save turns it off."""
-    saver = custom_role(
-        acme, "Role manager", {"flows": READ | UPDATE}, new_items_setting_off=("flows",)
-    )
-    support = custom_role(acme, "Support")
-    changes = access(
-        {"flows": READ},
-        auto_grant_new_entities={} if sent_setting is None else {"flows": sent_setting},
-    )
-
-    if sent_setting is False:
-        editor.apply(role=support, changes=changes, actor=acting_with(saver))
-        assert default_actions_of(support) == {"flows": READ}
-    else:
-        with pytest.raises(PermissionEscalationError):
-            editor.apply(role=support, changes=changes, actor=acting_with(saver))
-        assert default_actions_of(support) == {}
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize("role_has_it_on", [True, False], ids=["role-on", "role-off"])
-def test_widening_default_under_the_checkbox_needs_it_on_the_savers_role(
-    editor, acme, role_has_it_on
-):
-    """The saver's own Default Actions do not apply to new flows, so the saver cannot
-    give Edit on new flows; where the role's checkbox is off, nothing is given on them."""
-    saver = custom_role(
-        acme, "Role manager", {"flows": READ | UPDATE}, new_items_setting_off=("flows",)
-    )
-    support = custom_role(
-        acme,
-        "Support",
-        {"flows": READ},
-        new_items_setting_off=() if role_has_it_on else ("flows",),
-    )
-    wider = access({"flows": READ | UPDATE})
-
-    if role_has_it_on:
-        with pytest.raises(PermissionEscalationError) as raised:
-            editor.apply(role=support, changes=wider, actor=acting_with(saver))
-        assert refused_items(raised) == ([], False)
-    else:
-        editor.apply(role=support, changes=wider, actor=acting_with(saver))
-
-    expected = READ if role_has_it_on else READ | UPDATE
-    assert default_actions_of(support) == {"flows": expected}
-
-
-@pytest.mark.django_db
-def test_the_checkbox_does_not_hold_back_a_type_that_has_none(editor, acme):
-    """Files have no such checkbox: a row that says "off" for them means nothing."""
-    saver = custom_role(
-        acme, "Role manager", {"files": READ | UPDATE}, new_items_setting_off=("files",)
-    )
-    support = custom_role(acme, "Support", {"files": READ})
-
-    editor.apply(role=support, changes=access({"files": READ | UPDATE}), actor=acting_with(saver))
-
-    assert default_actions_of(support) == {"files": READ | UPDATE}
-
-
 # ---- who is not held back ----
 
 
@@ -771,10 +611,9 @@ def test_the_checkbox_does_not_hold_back_a_type_that_has_none(editor, acme):
 def test_superadmin_and_built_in_org_admin_pass(
     editor, ceiling, acme, refund_bot, role_org_admin, django_assert_num_queries
 ):
-    support = custom_role(acme, "Support", {"flows": READ}, new_items_setting_off=("flows",))
+    support = custom_role(acme, "Support", {"flows": READ})
     changes = access(
         {"flows": READ | UPDATE | DELETE},
-        auto_grant_new_entities={"flows": True},
         entity_rules=[(FLOW, refund_bot, READ | EXPORT)],
     )
 
@@ -877,12 +716,8 @@ def test_actor_without_a_role_is_refused_any_gain(
     viewers = Role.objects.prefetch_related("permissions_set").get(pk=viewers.pk)
     one_flow_only = custom_role(acme, "One flow only", rules=[(FLOW, refund_bot, READ)])
     one_flow_only = Role.objects.prefetch_related("permissions_set").get(pk=one_flow_only.pk)
-    nothing = RoleAccessSnapshot(default_actions={}, auto_grant_new_entities={}, entity_rules={})
-    a_rule = RoleAccessSnapshot(
-        default_actions={},
-        auto_grant_new_entities={},
-        entity_rules={(FLOW, refund_bot.pk): READ},
-    )
+    nothing = RoleAccessSnapshot(default_actions={}, entity_rules={})
+    a_rule = RoleAccessSnapshot(default_actions={}, entity_rules={(FLOW, refund_bot.pk): READ})
 
     # Default Actions are refused on what the actor holds by default: nothing is read.
     with django_assert_num_queries(0), pytest.raises(PermissionEscalationError):
@@ -905,14 +740,10 @@ def test_actor_without_a_role_may_do_what_gives_nothing(ceiling, acme, refund_bo
     empty_role = custom_role(acme, "Nothing yet")
     viewers = custom_role(acme, "Viewers", {"flows": READ}, rules=[(FLOW, refund_bot, READ)])
     stored = RoleAccessSnapshot(
-        default_actions={"flows": READ},
-        auto_grant_new_entities={"flows": True},
-        entity_rules={(FLOW, refund_bot.pk): READ},
+        default_actions={"flows": READ}, entity_rules={(FLOW, refund_bot.pk): READ}
     )
     emptied = RoleAccessSnapshot(
-        default_actions={"flows": 0},
-        auto_grant_new_entities={"flows": True},
-        entity_rules={(FLOW, refund_bot.pk): 0},
+        default_actions={"flows": 0}, entity_rules={(FLOW, refund_bot.pk): 0}
     )
 
     ceiling.assert_role_within(actor=without_a_role, org_id=acme.id, role=empty_role)
@@ -999,45 +830,13 @@ def test_role_with_default_actions_beyond_the_assigners_is_refused(ceiling, acme
 
 
 @pytest.mark.django_db
-def test_role_that_applies_its_default_actions_to_new_flows_needs_that_of_the_assigner(
-    ceiling, acme, role_viewer
-):
-    """The assigner views flows, but not the flows other roles create later: a role that
-    views those too holds more. A built-in role always does."""
-    assigner = acting_with(
-        custom_role(
-            acme,
-            "Team lead",
-            EffectivePermissions.bits_of(role_viewer),
-            new_items_setting_off=("flows",),
-        )
-    )
-    views_new_flows = custom_role(acme, "Support", {"flows": READ})
-    views_no_new_flows = custom_role(
-        acme, "Night shift", {"flows": READ}, new_items_setting_off=("flows",)
-    )
-
-    # No row of a built-in role can turn that off for it.
-    RolePermission.objects.filter(role=role_viewer, resource_type="flows").update(
-        auto_grant_new_entities=False
-    )
-
-    for role in (views_new_flows, role_viewer):
-        with pytest.raises(PermissionEscalationError) as raised:
-            ceiling.assert_role_within(actor=assigner, org_id=acme.id, role=role)
-
-        assert refused_items(raised) == ([], False)
-    ceiling.assert_role_within(actor=assigner, org_id=acme.id, role=views_no_new_flows)
-
-
-@pytest.mark.django_db
-def test_role_that_applies_its_default_actions_to_new_flows_is_within_an_assigner_who_does(
+def test_role_whose_default_actions_the_assigner_holds_is_within_the_assigner(
     ceiling, acme, role_viewer, role_org_admin
 ):
-    with_the_setting_on = custom_role(acme, "Team lead", EffectivePermissions.bits_of(role_viewer))
+    team_lead = custom_role(acme, "Team lead", EffectivePermissions.bits_of(role_viewer))
     support = custom_role(acme, "Support", {"flows": READ})
 
-    for assigner in (acting_with(with_the_setting_on), acting_with(role_org_admin), SUPERADMIN):
+    for assigner in (acting_with(team_lead), acting_with(role_org_admin), SUPERADMIN):
         for role in (support, role_viewer):
             ceiling.assert_role_within(actor=assigner, org_id=acme.id, role=role)
 
@@ -1088,13 +887,9 @@ def test_an_item_a_save_names_that_cannot_be_read_is_refused_and_not_named(ceili
     foreign_flow = Graph.objects.create(name="Foreign bot", org=beta)
     saver = custom_role(acme, "Role manager", {"flows": READ | UPDATE})
     support = custom_role(acme, "Support", {"flows": READ})
-    stored = RoleAccessSnapshot(
-        default_actions={"flows": READ}, auto_grant_new_entities={}, entity_rules={}
-    )
+    stored = RoleAccessSnapshot(default_actions={"flows": READ}, entity_rules={})
     with_a_rule = RoleAccessSnapshot(
-        default_actions={"flows": READ},
-        auto_grant_new_entities={},
-        entity_rules={(FLOW, foreign_flow.pk): READ | UPDATE},
+        default_actions={"flows": READ}, entity_rules={(FLOW, foreign_flow.pk): READ | UPDATE}
     )
 
     with pytest.raises(PermissionEscalationError) as raised:
@@ -1342,7 +1137,6 @@ def test_widening_a_binned_folder_rule_is_held_to_the_actor_on_rows_binned_befor
     def access_with(rule_mask):
         return RoleAccessSnapshot(
             default_actions={"files": READ},
-            auto_grant_new_entities={},
             entity_rules={(FILE, hidden_folder.pk): rule_mask},
         )
 
@@ -1434,7 +1228,6 @@ def test_widening_a_rule_over_rows_binned_below_a_binned_folder_is_refused_at_a_
         def access_with(rule_mask):
             return RoleAccessSnapshot(
                 default_actions={"files": READ},
-                auto_grant_new_entities={},
                 entity_rules={(FILE, hidden_folder.pk): rule_mask},
             )
 
@@ -1487,24 +1280,19 @@ def test_ceiling_uses_one_query_per_kind(
     support = Role.objects.prefetch_related("permissions_set").get(pk=support.pk)
     stored = RoleAccessSnapshot(
         default_actions={"flows": READ, "tools": READ, "files": READ},
-        auto_grant_new_entities={},
         entity_rules={(FILE, finance.pk): READ},
     )
     wider = RoleAccessSnapshot(
         default_actions={"flows": READ | EXPORT, "tools": READ, "files": READ},
-        auto_grant_new_entities={},
         entity_rules={(FILE, finance.pk): READ | EXPORT},
     )
     org_admin = acting_with(role_org_admin)
     viewer = Role.objects.prefetch_related("permissions_set").get(pk=role_viewer.pk)
 
-    # One per kind, and one that asks whether the assigner's own Default Actions apply
-    # to new items: the role's do.
-    with django_assert_num_queries(len(ENTITY_PERMISSION_KINDS) + 1):
+    with django_assert_num_queries(len(ENTITY_PERMISSION_KINDS)):
         ceiling.assert_role_within(actor=assigner, org_id=acme.id, role=support)
     # The flows by the Default Actions, the files by the rule; no other kind is touched.
-    # One more asks whether the assigner's own Default Actions apply to new flows.
-    with django_assert_num_queries(3):
+    with django_assert_num_queries(2):
         ceiling.assert_save_within(
             actor=assigner, org_id=acme.id, role=support, before=stored, after=wider
         )

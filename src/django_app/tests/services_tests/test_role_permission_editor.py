@@ -1,4 +1,4 @@
-"""Writing a role's access: its Default Actions, the new-items checkbox and its own rules on items."""
+"""Writing a role's access: its permissions for new items and its own rules on items."""
 
 import pytest
 from agents.models import AgentDefinition
@@ -73,12 +73,11 @@ def refund_bot(acme):
     return Graph.objects.create(name="Refund bot", org=acme)
 
 
-def access(default_actions=None, auto_grant_new_entities=None, entity_rules=(), **everywhere):
+def access(default_actions=None, entity_rules=(), **everywhere):
     """`everywhere` takes `remove_actions_everywhere` and `give_actions_everywhere`, by kind,
     and `keep_existing_item_actions`."""
     return RoleAccessChanges(
         default_actions=default_actions,
-        auto_grant_new_entities=auto_grant_new_entities or {},
         entity_rules=list(entity_rules),
         **everywhere,
     )
@@ -338,25 +337,7 @@ def test_two_changes_for_one_item_are_rejected(editor, support, refund_bot, any_
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("resource_type", ["files", "roles"], ids=["files", "type-without-items"])
-def test_new_items_checkbox_is_refused_where_the_type_has_none(
-    editor, support, any_actor, resource_type
-):
-    with pytest.raises(FormValidationError) as raised:
-        editor.apply(
-            role=support,
-            changes=access(auto_grant_new_entities={resource_type: False}),
-            actor=any_actor,
-        )
-
-    assert field_errors(raised) == [
-        (f"auto_grant_new_entities.{resource_type}", "This resource type has no such setting.")
-    ]
-    assert not RolePermission.objects.filter(role=support).exists()
-
-
-@pytest.mark.django_db
-def test_built_in_role_takes_no_checkbox_no_own_rules_and_nothing_everywhere(
+def test_built_in_role_takes_no_own_rules_and_nothing_everywhere(
     editor, role_member, refund_bot, any_actor
 ):
     """A built-in role has no item rules, so it cannot give or take an action on every item."""
@@ -364,7 +345,6 @@ def test_built_in_role_takes_no_checkbox_no_own_rules_and_nothing_everywhere(
         editor.apply(
             role=role_member,
             changes=access(
-                auto_grant_new_entities={"flows": False},
                 entity_rules=[rule(FLOW, refund_bot, READ)],
                 give_actions_everywhere={FLOW: READ | DELETE},
                 remove_actions_everywhere={FLOW: UPDATE},
@@ -374,12 +354,10 @@ def test_built_in_role_takes_no_checkbox_no_own_rules_and_nothing_everywhere(
 
     reason = "A built-in role cannot have this."
     assert field_errors(raised) == [
-        ("auto_grant_new_entities", reason),
         ("entity_permission_changes", reason),
         ("give_actions_everywhere", reason),
         ("remove_actions_everywhere", reason),
     ]
-    assert default_row(role_member, "flows").auto_grant_new_entities is True
     assert rule_masks(FLOW, role_member) == {}
 
 
@@ -541,21 +519,6 @@ def test_giving_edit_everywhere_leaves_no_rule_equal_to_the_default_actions(
         READ | UPDATE | EXPORT,
     ]
     assert rule_masks(FLOW, night_shift) == {payroll.pk: READ | UPDATE | EXPORT}
-
-
-@pytest.mark.django_db
-def test_flow_hidden_at_creation_stays_hidden_when_view_is_added_to_the_default_actions(
-    editor, acme, member_only, any_actor
-):
-    """"Night shift" holds no Default Actions and keeps new flows to those its own members
-    create; a member of another role creates "Payroll bot"."""
-    night_shift = make_role(acme, "Night shift", auto_grant_off=("flows",), flows=0)
-    payroll = Graph.objects.create(name="Payroll bot", org=acme, created_by=member_only)
-    assert rule_masks(FLOW, night_shift) == {payroll.pk: 0}
-
-    editor.apply(role=night_shift, changes=access({"flows": READ}), actor=any_actor)
-
-    assert mask_on(night_shift, FLOW, payroll) == 0
 
 
 @pytest.mark.django_db
@@ -813,7 +776,7 @@ def test_recompute_allowed_of_a_built_in_role_is_its_default_actions(editor, rol
     assert rows.exclude(permissions=0).exists()
 
 
-# ---- Default Actions and the checkbox ----
+# ---- permissions for new items ----
 
 
 @pytest.mark.django_db
@@ -822,7 +785,7 @@ def test_type_left_out_of_the_default_actions_keeps_its_row_with_no_actions(
 ):
     editor.apply(
         role=support,
-        changes=access({"flows": READ, "agents": READ}, auto_grant_new_entities={"flows": False}),
+        changes=access({"flows": READ, "agents": READ}),
         actor=any_actor,
     )
     flows_row_id = default_row(support, "flows").pk
@@ -836,18 +799,7 @@ def test_type_left_out_of_the_default_actions_keeps_its_row_with_no_actions(
     flows_row = default_row(support, "flows")
     assert flows_row.pk == flows_row_id
     assert (flows_row.permissions, flows_row.allowed_permissions) == (0, 0)
-    assert flows_row.auto_grant_new_entities is False
     assert default_row(support, "agents").permissions == READ | UPDATE
-
-
-@pytest.mark.django_db
-def test_checkbox_is_stored_for_a_type_without_default_actions(editor, support, any_actor):
-    editor.apply(
-        role=support, changes=access(auto_grant_new_entities={"flows": False}), actor=any_actor
-    )
-
-    row = default_row(support, "flows")
-    assert (row.permissions, row.auto_grant_new_entities) == (0, False)
 
 
 @pytest.mark.django_db
@@ -861,6 +813,32 @@ def test_changes_that_say_nothing_about_default_actions_leave_them(
     )
 
     assert default_row(support, "flows").permissions == READ | UPDATE
+
+
+@pytest.mark.django_db
+def test_a_new_flow_follows_the_roles_permissions_for_new_flows_without_a_stored_rule(
+    acme, member_only
+):
+    """"Readers" view flows; a member of another role creates "Payroll bot" afterwards."""
+    readers = make_role(acme, "Readers", flows=READ)
+
+    payroll = Graph.objects.create(name="Payroll bot", org=acme, created_by=member_only)
+
+    assert mask_on(readers, FLOW, payroll) == READ
+    assert rule_masks(FLOW, readers) == {}
+
+
+@pytest.mark.django_db
+def test_creating_items_writes_no_rule(acme):
+    make_role(acme, "Readers", flows=READ)
+
+    with CaptureQueriesContext(connection) as captured:
+        created = Graph.objects.bulk_create(
+            [Graph(name=f"Bot {number}", org=acme) for number in range(3)]
+        )
+
+    assert not RoleFlowEntityPermission.objects.filter(graph__in=created).exists()
+    assert [query["sql"] for query in captured if '"rbac_' in query["sql"]] == []
 
 
 # ---- through the role service ----
@@ -887,7 +865,6 @@ def test_created_role_gets_its_computed_mask(roles, admin_acme, acme):
 
     row = default_row(role, "flows")
     assert (row.permissions, row.allowed_permissions) == (6, 6)
-    assert row.auto_grant_new_entities is True
 
 
 @pytest.mark.django_db
@@ -910,26 +887,6 @@ def test_default_change_updates_rows_in_place(roles, admin_acme, acme):
     row = default_row(role, "flows")
     assert row.pk == row_id
     assert (row.permissions, row.allowed_permissions) == (6, 6)
-
-
-@pytest.mark.django_db
-def test_checkbox_survives_a_default_actions_save(roles, admin_acme, acme):
-    role = roles.create_role(
-        actor=admin_acme,
-        org_id=acme.id,
-        name="Support",
-        description=None,
-        permissions=[granted("flows", READ)],
-        auto_grant_new_entities={"flows": False},
-    )
-
-    roles.update_role(
-        actor=admin_acme,
-        role_id=role.id,
-        changes={"permissions": [granted("flows", READ | UPDATE)]},
-    )
-
-    assert default_row(role, "flows").auto_grant_new_entities is False
 
 
 @pytest.mark.django_db
@@ -1048,7 +1005,6 @@ def test_summary_says_what_changed(editor, support, acme, any_actor):
         role=support,
         changes=access(
             {"flows": READ | UPDATE, "agents": READ},
-            auto_grant_new_entities={"flows": False},
             entity_rules=[
                 rule(FLOW, refund_bot, 0),
                 rule(FLOW, billing_bot, READ | DELETE),
@@ -1062,7 +1018,6 @@ def test_summary_says_what_changed(editor, support, acme, any_actor):
     assert summary.changed is True
     assert summary.lines == [
         "Default Actions for flows: + Edit, − Export",
-        "Apply Default Actions to new flows: off",
         'Flow "Refund bot": set to no actions',
         'Flow "Billing bot": + Delete, − Edit',
         'Flow "Old bot": reset to default',
@@ -1071,11 +1026,7 @@ def test_summary_says_what_changed(editor, support, acme, any_actor):
 
 @pytest.mark.django_db
 def test_saving_what_is_already_stored_changes_nothing(editor, support, refund_bot, any_actor):
-    changes = access(
-        {"flows": READ},
-        auto_grant_new_entities={"flows": True},
-        entity_rules=[rule(FLOW, refund_bot, READ | UPDATE)],
-    )
+    changes = access({"flows": READ}, entity_rules=[rule(FLOW, refund_bot, READ | UPDATE)])
     editor.apply(role=support, changes=changes, actor=any_actor)
 
     summary = editor.apply(role=support, changes=changes, actor=any_actor)

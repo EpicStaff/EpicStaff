@@ -79,19 +79,12 @@ __all__ = [
 ]
 
 
-def make_role(org, name, auto_grant_off=(), **default_actions):
-    """Store a custom role with these Default Actions and the computed mask in step with them.
-
-    `auto_grant_off` names the resource types whose new-items setting is off.
-    """
+def make_role(org, name, **default_actions):
+    """Store a custom role with these permissions for new items and the computed mask in step with them."""
     role = Role.objects.create(name=name, org=org, is_built_in=False)
     for resource_type, mask in default_actions.items():
         RolePermission.objects.create(
-            role=role,
-            resource_type=resource_type,
-            permissions=mask,
-            allowed_permissions=mask,
-            auto_grant_new_entities=resource_type not in auto_grant_off,
+            role=role, resource_type=resource_type, permissions=mask, allowed_permissions=mask
         )
     return role
 

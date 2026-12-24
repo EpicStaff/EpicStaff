@@ -11,7 +11,7 @@ from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions._editor_lines import _listed
 from rbac.access.entity_permissions.dependencies import ActionDependencies
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
-from rbac.access.entity_permissions.registry import _has_auto_grant, kinds_of
+from rbac.access.entity_permissions.registry import kinds_of
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import Role, RolePermission
 from rbac.validation.base import BaseRBACValidator, FieldError
@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 # granting nothing is dropped when cleaned, and a removed resource type is not listed at
 # all, so an error about a resource type names the whole field.
 _DEFAULT_ACTIONS_FIELD = "permissions"
-_AUTO_GRANT_FIELD = "auto_grant_new_entities"
 _RULES_FIELD = "entity_permission_changes"
 _GIVEN_EVERYWHERE_FIELD = "give_actions_everywhere"
 _REMOVED_EVERYWHERE_FIELD = "remove_actions_everywhere"
@@ -36,7 +35,6 @@ _NOT_FOUND = "Not found."
 _SHARED_ITEM = "A built-in item is shared by every organization and cannot have its own rule."
 _LISTED_TWICE = "Listed more than once; list each item at most once."
 _BUILT_IN_ROLE = "A built-in role cannot have this."
-_NO_AUTO_GRANT = "This resource type has no such setting."
 _NOTHING_INSIDE = "Only a folder has rules inside it to reset."
 _EXISTING_ITEMS_UNDECIDED = (
     "Removing a Default Action needs keep_existing_item_actions: true keeps the action on "
@@ -103,7 +101,6 @@ class _AccessChangeValidator(BaseRBACValidator):
             [
                 *self._default_action_errors(changes.default_actions or {}),
                 *self._existing_items_undecided_errors(changes),
-                *self._auto_grant_errors(changes.auto_grant_new_entities),
                 *self._given_everywhere_errors(changes.give_actions_everywhere),
                 *self._rule_errors(changes.entity_rules, targets),
             ]
@@ -114,7 +111,6 @@ class _AccessChangeValidator(BaseRBACValidator):
         if not self._role.is_built_in:
             return []
         refused = {
-            _AUTO_GRANT_FIELD: changes.auto_grant_new_entities,
             _RULES_FIELD: changes.entity_rules,
             _GIVEN_EVERYWHERE_FIELD: changes.give_actions_everywhere,
             _REMOVED_EVERYWHERE_FIELD: changes.remove_actions_everywhere,
@@ -173,14 +169,6 @@ class _AccessChangeValidator(BaseRBACValidator):
         # them; kinds that ask the same are asked once.
         of_kinds = dict.fromkeys(kind.dependencies for kind in kinds_of(resource_type))
         return list(of_kinds) or [ActionDependencies()]
-
-    @staticmethod
-    def _auto_grant_errors(auto_grant: Mapping[str, bool]) -> list[FieldError]:
-        return [
-            FieldError(f"{_AUTO_GRANT_FIELD}.{resource_type}", _NO_AUTO_GRANT)
-            for resource_type in auto_grant
-            if not _has_auto_grant(resource_type)
-        ]
 
     @staticmethod
     def _given_everywhere_errors(given: Mapping[EntityPermissionKind, int]) -> list[FieldError]:

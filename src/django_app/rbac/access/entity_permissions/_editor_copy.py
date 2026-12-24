@@ -3,7 +3,7 @@
 from typing import NamedTuple
 
 from rbac.access.effective import EffectivePermissions
-from rbac.access.entity_permissions._editor_diff import _AutoGrantChange, _DefaultActionsChange
+from rbac.access.entity_permissions._editor_diff import _DefaultActionsChange
 from rbac.access.entity_permissions._editor_lines import (
     _ChangeLines,
     _plural,
@@ -23,7 +23,7 @@ class RoleAccessCopyResult(NamedTuple):
 
 
 class _RoleAccessCopy:
-    """Writes a source role's Default Actions, new-items settings and own rules onto a new role.
+    """Writes a source role's Default Actions and own rules onto a new role.
 
     Own rules name items of the source's organization, so they are copied only into
     that organization. Every one of them is: rules on items the copier cannot view and
@@ -42,30 +42,27 @@ class _RoleAccessCopy:
         return self._source.org_id in (None, self._target.org_id)
 
     def write(self) -> list[str]:
-        """Write the copy: the Default Actions, the new-items settings and the own rules.
+        """Write the copy: the Default Actions and the own rules.
 
         Returns the audit lines, worded as a role's creation words them: each Default
-        Actions and new-items setting that differs from a new role's, then one counted
-        line for all the own rules: a number counts the rules on items the copier can
-        view, the others are told without one and never named.
+        Actions that differs from a new role's, then one counted line for all the own
+        rules: a number counts the rules on items the copier can view, the others are
+        told without one and never named.
 
         One query to read the source's rows and one to insert them; then, within one
         organization, one read and one insert per rule table, whatever the number of rules.
         """
         rows = list(
             RolePermission.objects.filter(role=self._source).values_list(
-                "resource_type", "permissions", "auto_grant_new_entities"
+                "resource_type", "permissions"
             )
         )
         RolePermission.objects.bulk_create(
             [
                 RolePermission(
-                    role=self._target,
-                    resource_type=resource_type,
-                    permissions=permissions,
-                    auto_grant_new_entities=auto_grant,
+                    role=self._target, resource_type=resource_type, permissions=permissions
                 )
-                for resource_type, permissions, auto_grant in rows
+                for resource_type, permissions in rows
             ]
         )
         # A built-in source has no rule to read: the reads are skipped, not run empty.
@@ -78,13 +75,8 @@ class _RoleAccessCopy:
         return [
             *(
                 _ChangeLines._default_actions_line(_DefaultActionsChange(resource_type, 0, mask))
-                for resource_type, mask, _ in rows
+                for resource_type, mask in rows
                 if mask
-            ),
-            *(
-                _ChangeLines._auto_grant_line(_AutoGrantChange(resource_type, False))
-                for resource_type, _, auto_grant in rows
-                if not auto_grant
             ),
             *self._rules_line(copied, hidden),
         ]

@@ -45,7 +45,7 @@ class RoleValidationService(BaseRBACValidator):
         errors.extend(self._validate_positive_int_field("org_id", data.get("org_id")))
         errors.extend(self._validate_name(data.get("name")))
         errors.extend(self._validate_description(data.get("description")))
-        permissions, auto_grant, perm_errors = self._validate_permissions(data.get("permissions"))
+        permissions, perm_errors = self._validate_permissions(data.get("permissions"))
         errors.extend(perm_errors)
         rule_changes, rule_errors = self._validate_entity_permission_changes(
             data.get("entity_permission_changes")
@@ -65,7 +65,6 @@ class RoleValidationService(BaseRBACValidator):
             "name": data["name"].strip(),
             "description": self._clean_description(data.get("description")),
             "permissions": permissions,
-            "auto_grant_new_entities": auto_grant,
             "entity_permission_changes": rule_changes,
             **everywhere,
             _KEEP_EXISTING_FIELD: keep_existing,
@@ -100,13 +99,10 @@ class RoleValidationService(BaseRBACValidator):
             if not desc_errors:
                 cleaned["description"] = self._clean_description(data.get("description"))
         if "permissions" in data:
-            permissions, auto_grant, perm_errors = self._validate_permissions(
-                data.get("permissions")
-            )
+            permissions, perm_errors = self._validate_permissions(data.get("permissions"))
             errors.extend(perm_errors)
             if not perm_errors:
                 cleaned["permissions"] = permissions
-                cleaned["auto_grant_new_entities"] = auto_grant
         if "entity_permission_changes" in data:
             rule_changes, rule_errors = self._validate_entity_permission_changes(
                 data.get("entity_permission_changes")
@@ -167,18 +163,13 @@ class RoleValidationService(BaseRBACValidator):
         trimmed = value.strip()
         return trimmed or None
 
-    def _validate_permissions(
-        self, value: Any
-    ) -> tuple[list[dict], dict[str, bool], list[FieldError]]:
-        """Return the cleaned Default Actions, the new-items setting of the resource
-        types that state it, and the errors."""
+    def _validate_permissions(self, value: Any) -> tuple[list[dict], list[FieldError]]:
         if value is None:
-            return [], {}, []
+            return [], []
         if not isinstance(value, list):
-            return [], {}, [FieldError("permissions", "Must be a list.")]
+            return [], [FieldError("permissions", "Must be a list.")]
 
         cleaned: list[dict] = []
-        auto_grant: dict[str, bool] = {}
         errors: list[FieldError] = []
         seen_resource_types: set = set()
         for index, entry in enumerate(value):
@@ -206,18 +197,6 @@ class RoleValidationService(BaseRBACValidator):
                 )
                 continue
             seen_resource_types.add(resource_type)
-            # Read before the actions: a type granted nothing still states its setting.
-            if "auto_grant_new_entities" in entry:
-                applies_to_new_items = entry["auto_grant_new_entities"]
-                if not isinstance(applies_to_new_items, bool):
-                    errors.append(
-                        FieldError(
-                            f"{field}.auto_grant_new_entities",
-                            "Must be true or false.",
-                        )
-                    )
-                    continue
-                auto_grant[resource_type] = applies_to_new_items
             if not isinstance(actions, list):
                 errors.append(FieldError(f"{field}.actions", "Must be a list."))
                 continue
@@ -244,7 +223,7 @@ class RoleValidationService(BaseRBACValidator):
             bitmask = actions_to_bitmask(actions)
             if bitmask != 0:
                 cleaned.append({"resource_type": resource_type, "bitmask": bitmask})
-        return cleaned, auto_grant, errors
+        return cleaned, errors
 
     def _validate_entity_permission_changes(
         self, value: Any

@@ -116,7 +116,6 @@ class RoleAdminViewSet(CrossOrgAdminViewSet):
             name=cleaned["name"],
             description=cleaned["description"],
             permissions=cleaned["permissions"],
-            auto_grant_new_entities=cleaned["auto_grant_new_entities"],
             entity_permission_changes=cleaned["entity_permission_changes"],
             give_actions_everywhere=cleaned["give_actions_everywhere"],
             remove_actions_everywhere=cleaned["remove_actions_everywhere"],

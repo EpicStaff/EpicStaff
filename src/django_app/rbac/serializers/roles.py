@@ -7,14 +7,6 @@ from rbac.serializers.permissions import RoleResponseSerializer
 class RolePermissionInputSerializer(serializers.Serializer):
     resource_type = serializers.CharField()
     actions = serializers.ListField(child=serializers.CharField(), allow_empty=True)
-    auto_grant_new_entities = serializers.BooleanField(
-        required=False,
-        help_text=(
-            "Whether the Default Actions apply to items other roles create. Only for "
-            "resource types with per-item rules that have this setting; left out, the "
-            "stored value stays."
-        ),
-    )
 
 
 class _EntityPermissionChangeInputSerializer(serializers.Serializer):
@@ -133,8 +125,7 @@ class RoleDuplicateResponseSerializer(RoleResponseSerializer):
         help_text=(
             "True when the source's own rules on items were copied: the copy is in the "
             "source's organization, or the source is built-in and has none. False for a "
-            "copy into another organization, which gets Default Actions and new-items "
-            "settings only."
+            "copy into another organization, which gets the Default Actions only."
         )
     )
 

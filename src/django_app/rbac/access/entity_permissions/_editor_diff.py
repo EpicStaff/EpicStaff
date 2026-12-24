@@ -21,7 +21,6 @@ if TYPE_CHECKING:
 _ROW_KEY = ["role", "resource_type"]
 # What a resource type holds while the role has no row for it.
 _NO_ACTIONS = 0
-_AUTO_GRANT_BY_DEFAULT = RolePermission._meta.get_field("auto_grant_new_entities").default
 
 
 @dataclass(frozen=True)
@@ -29,12 +28,6 @@ class _DefaultActionsChange:
     resource_type: str
     before: int
     after: int
-
-
-@dataclass(frozen=True)
-class _AutoGrantChange:
-    resource_type: str
-    enabled: bool
 
 
 @dataclass(frozen=True)
@@ -46,7 +39,6 @@ class _AccessDiff:
     Attributes:
         stored_default_actions: The Default Actions before the save, by resource type;
             the changes are read against them.
-        stored_auto_grant: The new-items setting before the save, by resource type.
         items: Every item whose rule or actions the save changes (`_ItemChange`), the
             items it names first, in the order listed.
         items_follow_default_actions: The role holds no rules (a built-in role): its
@@ -54,10 +46,8 @@ class _AccessDiff:
     """
 
     default_actions: tuple[_DefaultActionsChange, ...]
-    auto_grant: tuple[_AutoGrantChange, ...]
     items: tuple[_ItemChange, ...]
     stored_default_actions: Mapping[str, int]
-    stored_auto_grant: Mapping[str, bool]
     items_follow_default_actions: bool = False
 
     @property
@@ -70,7 +60,7 @@ class _AccessDiff:
 
     @property
     def changed(self) -> bool:
-        return bool(self.default_actions or self.auto_grant or self.rules)
+        return bool(self.default_actions or self.rules)
 
     @property
     def kinds_with_changed_access(self) -> tuple[EntityPermissionKind, ...]:
@@ -92,7 +82,6 @@ class _AccessDiff:
         """The role's access as stored, at what the save changes."""
         return RoleAccessSnapshot(
             default_actions=self.stored_default_actions,
-            auto_grant_new_entities=self.stored_auto_grant,
             entity_rules={
                 (change.kind, change.entity_id): change.rule_before for change in self.rules
             },
@@ -105,15 +94,8 @@ class _AccessDiff:
             **self.stored_default_actions,
             **{change.resource_type: change.after for change in self.default_actions},
         }
-        # A type that gets its row by this save starts with the setting's default.
-        auto_grant = {
-            **dict.fromkeys(default_actions, _AUTO_GRANT_BY_DEFAULT),
-            **self.stored_auto_grant,
-            **{change.resource_type: change.enabled for change in self.auto_grant},
-        }
         return RoleAccessSnapshot(
             default_actions=default_actions,
-            auto_grant_new_entities=auto_grant,
             entity_rules={
                 (change.kind, change.entity_id): change.rule_after for change in self.rules
             },
@@ -141,55 +123,36 @@ class _StoredAccess:
         Args:
             targets: The items the rule changes are about, by kind code and id.
         """
-        rows = self._rows()
-        stored_default_actions = {
-            resource_type: default_actions for resource_type, (default_actions, _) in rows.items()
-        }
-        default_action_changes = tuple(self._default_action_changes(rows, changes.default_actions))
+        stored_default_actions = self._rows()
+        default_action_changes = tuple(
+            self._default_action_changes(stored_default_actions, changes.default_actions)
+        )
         return _AccessDiff(
             default_actions=default_action_changes,
-            auto_grant=tuple(self._auto_grant_changes(rows, changes.auto_grant_new_entities)),
             items=self._item_changes(
                 changes, targets, stored_default_actions, default_action_changes
             ),
             stored_default_actions=stored_default_actions,
-            stored_auto_grant={
-                resource_type: auto_grant for resource_type, (_, auto_grant) in rows.items()
-            },
             items_follow_default_actions=self._role.is_built_in,
         )
 
-    def _rows(self) -> dict[str, tuple[int, bool]]:
-        """Default Actions and the new-items setting of each resource type the role has a row for."""
+    def _rows(self) -> dict[str, int]:
+        """Default Actions of each resource type the role has a row for."""
         rows = RolePermission.objects.filter(role=self._role).order_by("resource_type")
-        return {
-            resource_type: (permissions, auto_grant)
-            for resource_type, permissions, auto_grant in rows.values_list(
-                "resource_type", "permissions", "auto_grant_new_entities"
-            )
-        }
+        return dict(rows.values_list("resource_type", "permissions"))
 
     @staticmethod
     def _default_action_changes(
-        rows: Mapping[str, tuple[int, bool]], default_actions: Mapping[str, int] | None
+        rows: Mapping[str, int], default_actions: Mapping[str, int] | None
     ) -> Iterable[_DefaultActionsChange]:
         if default_actions is None:
             return
         # The map is the whole of the Default Actions: a type it leaves out has none.
         left_out = dict.fromkeys(rows, _NO_ACTIONS)
         for resource_type, after in {**left_out, **default_actions}.items():
-            before, _ = rows.get(resource_type, (_NO_ACTIONS, _AUTO_GRANT_BY_DEFAULT))
+            before = rows.get(resource_type, _NO_ACTIONS)
             if after != before:
                 yield _DefaultActionsChange(resource_type, before, after)
-
-    @staticmethod
-    def _auto_grant_changes(
-        rows: Mapping[str, tuple[int, bool]], auto_grant: Mapping[str, bool]
-    ) -> Iterable[_AutoGrantChange]:
-        for resource_type, enabled in auto_grant.items():
-            _, stored = rows.get(resource_type, (_NO_ACTIONS, _AUTO_GRANT_BY_DEFAULT))
-            if enabled != stored:
-                yield _AutoGrantChange(resource_type, enabled)
 
     def _item_changes(
         self,
@@ -258,20 +221,15 @@ class _AccessDiffWriter:
     """Writes a diff into a role's rows, each row in place.
 
     A `RolePermission` row is never deleted: a type left with no Default Actions keeps
-    its row, and with it the new-items setting. Writing the computed mask
-    (`allowed_permissions`) is not done here.
+    its row. Writing the computed mask (`allowed_permissions`) is not done here.
     """
 
     def __init__(self, role: Role):
         self._role = role
 
     def write(self, diff: _AccessDiff) -> None:
-        self._upsert_rows(
-            "permissions", {change.resource_type: change.after for change in diff.default_actions}
-        )
-        self._upsert_rows(
-            "auto_grant_new_entities",
-            {change.resource_type: change.enabled for change in diff.auto_grant},
+        self._upsert_default_actions(
+            {change.resource_type: change.after for change in diff.default_actions}
         )
         rules_by_kind = defaultdict(list)
         for change in diff.rules:
@@ -279,16 +237,16 @@ class _AccessDiffWriter:
         for kind, changes in rules_by_kind.items():
             self._write_rules(kind, changes)
 
-    def _upsert_rows(self, field: str, value_by_resource_type: Mapping[str, object]) -> None:
-        """Set one field on the rows of the given types; a type without a row gets one."""
+    def _upsert_default_actions(self, mask_by_resource_type: Mapping[str, int]) -> None:
+        """Set the Default Actions of the given types; a type without a row gets one."""
         RolePermission.objects.bulk_create(
             [
-                RolePermission(role=self._role, resource_type=resource_type, **{field: value})
-                for resource_type, value in value_by_resource_type.items()
+                RolePermission(role=self._role, resource_type=resource_type, permissions=mask)
+                for resource_type, mask in mask_by_resource_type.items()
             ],
             update_conflicts=True,
             unique_fields=_ROW_KEY,
-            update_fields=[field],
+            update_fields=["permissions"],
         )
 
     def _write_rules(self, kind: EntityPermissionKind, changes: Sequence[_ItemChange]) -> None:

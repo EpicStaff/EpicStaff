@@ -37,13 +37,12 @@ def duplicate_url(role):
 
 
 def stored_access(role):
-    return {
-        resource_type: (permissions, auto_grant)
-        for resource_type, permissions, auto_grant in RolePermission.objects.filter(
-            role=role
-        ).values_list("resource_type", "permissions", "auto_grant_new_entities")
-        if permissions or not auto_grant
-    }
+    """The role's permissions for new items, per resource type that holds any."""
+    return dict(
+        RolePermission.objects.filter(role=role)
+        .exclude(permissions=0)
+        .values_list("resource_type", "permissions")
+    )
 
 
 def flow_rules(role):
@@ -58,8 +57,8 @@ def role_named(name):
 
 @pytest.fixture
 def support(acme):
-    """The role being copied: View on flows, new-items setting off for secrets."""
-    return make_role(acme, "Support", auto_grant_off=("secrets",), flows=READ, secrets=READ | USE)
+    """The role being copied: View on flows, View and Use on secrets."""
+    return make_role(acme, "Support", flows=READ, secrets=READ | USE)
 
 
 def limited_client(client_as, django_user_model, *roles, email="limited-admin@example.com"):
@@ -89,11 +88,7 @@ def test_duplicate_in_the_same_org_copies_rules(admin_client, support, acme):
     refund_bot = Graph.objects.create(name="Refund bot", org=acme)
     stripe_key = Secret.objects.create(name="STRIPE_KEY", value="ciphertext", org=acme)
     RoleFlowEntityPermission.objects.create(role=support, graph=refund_bot, permissions=READ | UPDATE)
-    # Support has the new-items setting off for secrets, so creating the secret gave the
-    # role its rule with no actions.
-    assert list(
-        RoleSecretEntityPermission.objects.filter(role=support).values_list("secret_id", "permissions")
-    ) == [(stripe_key.id, 0)]
+    RoleSecretEntityPermission.objects.create(role=support, secret=stripe_key, permissions=0)
 
     response = admin_client.post(
         duplicate_url(support), {"name": "Support copy", "description": "Second line"}, format="json"
@@ -110,7 +105,7 @@ def test_duplicate_in_the_same_org_copies_rules(admin_client, support, acme):
         False,
     )
     assert body["entity_permissions_copied"] is True
-    assert stored_access(copy) == {"flows": (READ, True), "secrets": (READ | USE, False)}
+    assert stored_access(copy) == {"flows": READ, "secrets": READ | USE}
     assert flow_rules(copy) == {refund_bot.id: READ | UPDATE}
     assert list(
         RoleSecretEntityPermission.objects.filter(role=copy).values_list("secret_id", "permissions")
@@ -175,35 +170,6 @@ def test_refused_duplicate_leaves_nothing_behind(limited_admin_client, acme):
     assert Role.objects.count() == roles_before
     assert RoleFlowEntityPermission.objects.count() == rules_before
     assert RolePermission.objects.count() == rows_before
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "source_setting_off, expected_status",
-    [(False, status.HTTP_403_FORBIDDEN), (True, status.HTTP_201_CREATED)],
-    ids=["copy-gives-new-flows", "copy-gives-no-new-flows"],
-)
-def test_copier_without_the_new_items_setting_cannot_copy_it_on(
-    client_as, django_user_model, acme, source_setting_off, expected_status
-):
-    copier_role = make_role(acme, "No new flows", auto_grant_off=("flows",), roles=READ | CREATE, flows=READ)
-    source = make_role(acme, "Flow reader", auto_grant_off=("flows",) if source_setting_off else (), flows=READ)
-
-    response = limited_client(client_as, django_user_model, copier_role).post(
-        duplicate_url(source), {"name": "Flow reader copy"}, format="json"
-    )
-
-    assert response.status_code == expected_status, response.content
-
-
-@pytest.mark.django_db
-def test_duplicate_keeps_a_new_items_setting_turned_off_on_a_type_without_actions(admin_client, acme):
-    source = make_role(acme, "Quiet agents", auto_grant_off=("agents",), agents=0, flows=READ)
-
-    response = admin_client.post(duplicate_url(source), {"name": "Quiet copy"}, format="json")
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    assert stored_access(role_named("Quiet copy")) == {"agents": (0, False), "flows": (READ, True)}
 
 
 @pytest.mark.django_db
@@ -282,7 +248,7 @@ def test_duplicate_of_a_built_in_role_needs_the_organization(admin_client, role_
 
 
 @pytest.mark.django_db
-def test_duplicate_to_another_org_copies_defaults_and_checkboxes_only(
+def test_duplicate_to_another_org_copies_the_permissions_for_new_items_only(
     client_as, superadmin, support, acme, beta
 ):
     refund_bot = Graph.objects.create(name="Refund bot", org=acme)
@@ -297,7 +263,7 @@ def test_duplicate_to_another_org_copies_defaults_and_checkboxes_only(
     assert (body["org_id"], body["entity_permissions_copied"]) == (beta.id, False)
     copy = role_named("Support in Beta")
     assert copy.org_id == beta.id
-    assert stored_access(copy) == {"flows": (READ, True), "secrets": (READ | USE, False)}
+    assert stored_access(copy) == {"flows": READ, "secrets": READ | USE}
     assert flow_rules(copy) == {}
     assert RolePermission.objects.get(role=copy, resource_type="flows").allowed_permissions == READ
 

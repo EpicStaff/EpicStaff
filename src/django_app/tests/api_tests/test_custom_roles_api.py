@@ -616,7 +616,7 @@ def test_search_matches_name_or_description_of_every_role(
     assert not (not_listed & names)
 
 
-# ---- Default Actions, the new-items checkbox and own rules on items ----
+# ---- Permissions for new items and own rules on items ----
 
 
 def _stored_flow_rules(role):
@@ -640,7 +640,7 @@ def test_patch_role_with_entity_permission_changes(auth_client, admin_acme, acme
         f"{ROLES_URL}{role.id}/",
         {
             "permissions": [
-                {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": False},
+                {"resource_type": "flows", "actions": ["read"]},
                 {"resource_type": "agents", "actions": ["read", "update"]},
             ],
             "entity_permission_changes": [
@@ -657,16 +657,8 @@ def test_patch_role_with_entity_permission_changes(auth_client, admin_acme, acme
     assert (flows_row.permissions, flows_row.allowed_permissions) == (2, 6)
     for body in (resp.json(), client.get(f"{ROLES_URL}{role.id}/").json()):
         assert _permissions_of(body) == {
-            "flows": {
-                "resource_type": "flows",
-                "actions": ["read"],
-                "auto_grant_new_entities": False,
-            },
-            "agents": {
-                "resource_type": "agents",
-                "actions": ["read", "update"],
-                "auto_grant_new_entities": True,
-            },
+            "flows": {"resource_type": "flows", "actions": ["read"]},
+            "agents": {"resource_type": "agents", "actions": ["read", "update"]},
         }
 
     resp = client.patch(
@@ -685,7 +677,9 @@ def test_patch_role_with_entity_permission_changes(auth_client, admin_acme, acme
 
 
 @pytest.mark.django_db
-def test_create_role_with_the_new_items_checkbox_off(auth_client, admin_acme, acme):
+def test_create_role_ignores_the_new_items_setting_an_older_client_still_sends(
+    auth_client, admin_acme, acme
+):
     resp = auth_client(admin_acme).post(
         ROLES_URL,
         {
@@ -698,49 +692,18 @@ def test_create_role_with_the_new_items_checkbox_off(auth_client, admin_acme, ac
         format="json",
     )
 
-    assert resp.status_code == status.HTTP_201_CREATED
-    assert _permissions_of(resp.json())["flows"]["auto_grant_new_entities"] is False
+    assert resp.status_code == status.HTTP_201_CREATED, resp.json()
+    assert resp.json()["permissions"] == [{"resource_type": "flows", "actions": ["read"]}]
     row = RolePermission.objects.get(role_id=resp.json()["id"], resource_type="flows")
-    assert (row.permissions, row.allowed_permissions, row.auto_grant_new_entities) == (2, 2, False)
-
-
-@pytest.mark.django_db
-def test_type_with_no_actions_is_still_listed_while_its_checkbox_is_off(
-    auth_client, admin_acme, acme
-):
-    role = Role.objects.create(name="Support-api", org=acme, is_built_in=False)
-    client = auth_client(admin_acme)
-    client.patch(
-        f"{ROLES_URL}{role.id}/",
-        {
-            "permissions": [
-                {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": False},
-                {"resource_type": "agents", "actions": ["read"]},
-            ]
-        },
-        format="json",
-    )
-
-    resp = client.patch(
-        f"{ROLES_URL}{role.id}/",
-        {"permissions": [], "keep_existing_item_actions": True},
-        format="json",
-    )
-
-    assert resp.status_code == status.HTTP_200_OK
-    assert resp.json()["permissions"] == [
-        {"resource_type": "flows", "actions": [], "auto_grant_new_entities": False}
-    ]
+    assert (row.permissions, row.allowed_permissions) == (2, 2)
 
 
 @pytest.fixture
 def role_with_flows_files_and_roles(acme):
-    """A custom role holding a type with the new-items setting, files (per-item rules, no
-    setting) and an admin type (neither)."""
+    """A custom role holding a type with per-item rules, files and an admin type."""
     role = Role.objects.create(name="Support-api", org=acme, is_built_in=False)
     RolePermission.objects.create(
-        role=role, resource_type="flows", permissions=2, allowed_permissions=2,
-        auto_grant_new_entities=False,
+        role=role, resource_type="flows", permissions=2, allowed_permissions=2
     )
     RolePermission.objects.create(
         role=role, resource_type="files", permissions=3, allowed_permissions=3
@@ -752,21 +715,6 @@ def role_with_flows_files_and_roles(acme):
 
 
 @pytest.mark.django_db
-def test_only_a_type_that_has_the_new_items_setting_carries_it(
-    auth_client, admin_acme, role_with_flows_files_and_roles
-):
-    role = role_with_flows_files_and_roles
-
-    body = auth_client(admin_acme).get(f"{ROLES_URL}{role.id}/").json()
-
-    assert _permissions_of(body) == {
-        "flows": {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": False},
-        "files": {"resource_type": "files", "actions": ["create", "read"]},
-        "roles": {"resource_type": "roles", "actions": ["read"]},
-    }
-
-
-@pytest.mark.django_db
 def test_role_read_and_saved_back_unchanged_is_accepted_and_changes_nothing(
     auth_client, admin_acme, role_with_flows_files_and_roles
 ):
@@ -775,7 +723,7 @@ def test_role_read_and_saved_back_unchanged_is_accepted_and_changes_nothing(
     stored = lambda: list(
         RolePermission.objects.filter(role=role)
         .order_by("id")
-        .values("id", "resource_type", "permissions", "allowed_permissions", "auto_grant_new_entities")
+        .values("id", "resource_type", "permissions", "allowed_permissions")
     )
     stored_before = stored()
     received = client.get(f"{ROLES_URL}{role.id}/").json()

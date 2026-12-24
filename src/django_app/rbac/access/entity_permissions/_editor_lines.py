@@ -17,7 +17,6 @@ from rbac.models import Role, RolePermission
 if TYPE_CHECKING:
     from rbac.access.entity_permissions._editor_diff import (
         _AccessDiff,
-        _AutoGrantChange,
         _DefaultActionsChange,
     )
     from rbac.access.entity_permissions._editor_rules import _ItemChange
@@ -49,10 +48,9 @@ def _resource_type_noun(resource_type: str) -> str:
 class _ChangeLines:
     """Says what one save changed in a role, told by what happens to the items' actions.
 
-    One line per changed Default Actions and new-items setting, one per item the save
-    names, one counted line per kind for what is given or removed everywhere, and one
-    line per kind whose existing items keep their actions while the Default Actions
-    change. Items the save does not name are only counted, never listed.
+    One line per changed Default Actions, one per item the save names, one counted
+    line per kind for what is given or removed everywhere, and one line per kind whose
+    existing items keep their actions while the Default Actions change. Items the save does not name are only counted, never listed.
 
     The one wording of these lines, for the role's audit record and for the save
     dialog alike, so every line names the resource type or the item it is about. A
@@ -65,7 +63,6 @@ class _ChangeLines:
     def lines(self) -> list[str]:
         return [
             *map(self._default_actions_line, self._diff.default_actions),
-            *map(self._auto_grant_line, self._diff.auto_grant),
             *self._named_item_lines(),
             *self._removed_everywhere_lines(),
             *self._given_everywhere_lines(),
@@ -150,12 +147,6 @@ class _ChangeLines:
         resource_type = _resource_type_noun(change.resource_type)
         actions = _added_and_removed(change.before, change.after)
         return f"Default Actions for {resource_type}: {actions}"
-
-    @staticmethod
-    def _auto_grant_line(change: "_AutoGrantChange") -> str:
-        resource_type = _resource_type_noun(change.resource_type)
-        setting = "on" if change.enabled else "off"
-        return f"Apply Default Actions to new {resource_type}: {setting}"
 
     @staticmethod
     def _named_item_line(change: "_ItemChange") -> str | None:

@@ -68,11 +68,7 @@ def test_role_update_records_one_line_per_change(
         support,
         {
             "permissions": [
-                {
-                    "resource_type": "flows",
-                    "actions": ["read", "update"],
-                    "auto_grant_new_entities": False,
-                }
+                {"resource_type": "flows", "actions": ["read", "update"]}
             ],
             "entity_permission_changes": [
                 own_rule(refund_bot, ["read", "update"]),
@@ -89,7 +85,6 @@ def test_role_update_records_one_line_per_change(
     ]
     assert sent_events[0].details == [
         "Default Actions for flows: + Edit, − Export",
-        "Apply Default Actions to new flows: off",
         'Flow "Refund bot": + Edit',
         'Flow "Billing bot": set to View, Delete',
         'Flow "Old bot": reset to default',
@@ -185,33 +180,6 @@ def test_dry_run_of_an_access_change_records_nothing(
     assert sent_events == []
 
 
-def test_no_actions_rules_written_at_creation_are_not_logged(
-    admin_client, support, acme, sent_events, django_capture_on_commit_callbacks
-):
-    RolePermission.objects.filter(role=support, resource_type="flows").update(
-        auto_grant_new_entities=False
-    )
-
-    with django_capture_on_commit_callbacks(execute=True):
-        response = admin_client.post(
-            "/api/graphs/",
-            {"name": "Refund bot"},
-            format="json",
-            HTTP_X_ORGANIZATION_ID=str(acme.id),
-        )
-
-    assert response.status_code == status.HTTP_201_CREATED, response.content
-    flow_id = response.json()["id"]
-    # The rule that hides the new flow from Support is written...
-    assert RoleFlowEntityPermission.objects.filter(
-        role=support, graph_id=flow_id, permissions=0
-    ).exists()
-    # ...as part of the flow's creation: only the flow is recorded.
-    assert [(event.action, event.target_type, event.details) for event in sent_events] == [
-        ("created", "flow", [])
-    ]
-
-
 @pytest.mark.parametrize(
     ("changed_flows", "expected_tail"),
     [
@@ -294,7 +262,7 @@ def test_default_actions_change_alone_is_one_record_that_names_no_flow(
 def test_role_duplicate_records_its_source_and_counts_the_copied_rules(
     django_user_model, acme, sent_events, django_capture_on_commit_callbacks
 ):
-    source = make_role(acme, "Support", flows=READ | EXPORT, auto_grant_off=("secrets",), secrets=READ)
+    source = make_role(acme, "Support", flows=READ | EXPORT, secrets=READ)
     saver_role = make_role(acme, "Role copier", roles=READ | CREATE, flows=READ | EXPORT | UPDATE, secrets=READ)
     refund_bot = Graph.objects.create(name="Refund bot", org=acme)
     payroll_bot = Graph.objects.create(name="Payroll bot", org=acme)
@@ -316,7 +284,6 @@ def test_role_duplicate_records_its_source_and_counts_the_copied_rules(
         'Copied from role "Support"',
         "Default Actions for flows: + View, + Export",
         "Default Actions for secrets: + View",
-        "Apply Default Actions to new secrets: off",
     ]
     # The rule on "Payroll bot", hidden from the copier, is told without a number.
     assert_tells_of_hidden_items_without_a_number(details[-1], "Copied 1 own rule ")

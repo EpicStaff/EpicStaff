@@ -83,15 +83,15 @@ def test_invalid_role_is_rejected_naming_the_field(validator, call, field):
     assert field in exc.value.field_errors, exc.value.field_errors
 
 
-# ---- the new-items checkbox and own rules on items ----
+# ---- permissions for new items and own rules on items ----
 
 
-def test_checkbox_and_rule_changes_are_cleaned(validator):
+def test_permissions_and_rule_changes_are_cleaned(validator):
     cleaned = validator.validate_update(
         {
             "permissions": [
-                {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": False},
-                {"resource_type": "agents", "actions": [], "auto_grant_new_entities": True},
+                {"resource_type": "flows", "actions": ["read"]},
+                {"resource_type": "agents", "actions": []},
                 {"resource_type": "secrets", "actions": ["read"]},
             ],
             "entity_permission_changes": [
@@ -107,7 +107,6 @@ def test_checkbox_and_rule_changes_are_cleaned(validator):
             {"resource_type": "flows", "bitmask": 2},
             {"resource_type": "secrets", "bitmask": 2},
         ],
-        "auto_grant_new_entities": {"flows": False, "agents": True},
         "entity_permission_changes": [
             {"entity_kind": "flow", "entity_id": 7, "bitmask": 6, "include_inside": False},
             {"entity_kind": "secret", "entity_id": 8, "bitmask": 0, "include_inside": False},

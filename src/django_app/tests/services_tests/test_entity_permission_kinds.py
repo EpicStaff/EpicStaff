@@ -32,26 +32,25 @@ def test_registry_holds_the_seven_kinds():
 
 
 @pytest.mark.parametrize(
-    ("code", "resource_type", "entity_actions", "reference_action", "supports_auto_grant"),
+    ("code", "resource_type", "entity_actions", "reference_action"),
     [
-        ("flow", ResourceType.FLOWS, VIEW_EDIT_DELETE_EXPORT | Permission.USE, Permission.USE, True),
-        ("agent", ResourceType.AGENTS, VIEW_EDIT_DELETE_EXPORT, Permission.READ, True),
-        ("python_tool", ResourceType.TOOLS, VIEW_EDIT_DELETE_EXPORT, Permission.READ, True),
-        ("mcp_tool", ResourceType.TOOLS, VIEW_EDIT_DELETE_EXPORT, Permission.READ, True),
-        ("knowledge_source", ResourceType.KNOWLEDGE_SOURCES, VIEW_EDIT_DELETE_EXPORT, Permission.READ, True),
-        ("secret", ResourceType.SECRETS, Permission.READ | Permission.UPDATE | Permission.USE | Permission.DELETE, Permission.USE, True),
+        ("flow", ResourceType.FLOWS, VIEW_EDIT_DELETE_EXPORT | Permission.USE, Permission.USE),
+        ("agent", ResourceType.AGENTS, VIEW_EDIT_DELETE_EXPORT, Permission.READ),
+        ("python_tool", ResourceType.TOOLS, VIEW_EDIT_DELETE_EXPORT, Permission.READ),
+        ("mcp_tool", ResourceType.TOOLS, VIEW_EDIT_DELETE_EXPORT, Permission.READ),
+        ("knowledge_source", ResourceType.KNOWLEDGE_SOURCES, VIEW_EDIT_DELETE_EXPORT, Permission.READ),
+        ("secret", ResourceType.SECRETS, Permission.READ | Permission.UPDATE | Permission.USE | Permission.DELETE, Permission.USE),
         # A file row never holds Create; a folder row may (the drop box), through its dependencies.
-        ("file", ResourceType.FILES, VIEW_EDIT_DELETE_EXPORT, Permission.READ, False),
+        ("file", ResourceType.FILES, VIEW_EDIT_DELETE_EXPORT, Permission.READ),
     ],
 )
-def test_kind_values(code, resource_type, entity_actions, reference_action, supports_auto_grant):
+def test_kind_values(code, resource_type, entity_actions, reference_action):
     kind = kind_for(code)
 
     assert kind.code == code
     assert kind.resource_type == resource_type
     assert kind.entity_actions == entity_actions
     assert kind.reference_action == reference_action
-    assert kind.supports_auto_grant is supports_auto_grant
 
 
 def test_per_entity_resource_types_are_the_six():
