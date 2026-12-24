@@ -2,7 +2,6 @@
     "compileOnSave": false,
     "compilerOptions": {
         "outDir": "./dist/out-tsc",
-        "rootDir": "./src",
         "ignoreDeprecations": "5.0",
         "strict": true,
         "noImplicitOverride": true,
