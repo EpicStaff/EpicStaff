@@ -1,3 +1,4 @@
+@use '../../../../../styles/header-action-buttons';
 @use '../../styles/replying-dots';
 @use '../../styles/wait-chip';
 
@@ -226,11 +227,12 @@
         cursor: pointer;
         transition:
             color 0.2s ease-in-out,
-            border-color 0.2s ease-in-out;
+            border-color 0.2s ease-in-out,
+            background-color 0.2s ease-in-out;
 
         // Hover, keyboard focus and Raw data while its editor is open: the border, the label and the icon in the
         // accent; no fill.
-        &:not(.message__chip--static):is(:hover, :focus-visible, [aria-expanded='true']) {
+        &:not(.message__chip--static, :disabled):is(:hover, :focus-visible, [aria-expanded='true']) {
             border-color: var(--accent-color);
             color: var(--accent-color);
 
@@ -246,6 +248,97 @@
 
         // Run without flows read: the same chip, nothing to open, so nothing lights up.
         &--static {
+            cursor: default;
+        }
+
+        // A bot reply's action that cannot be used here (now): muted, nothing lights up. Its wrapper takes the pointer.
+        &:disabled {
+            color: var(--color-text-disabled);
+        }
+
+        // A bot reply's action: the chip, a long label wrapping inside the message rather than leaving it. A prompt
+        // keeps this outlined look.
+        &--suggestion {
+            height: auto;
+            min-height: var(--control-height-sm);
+            padding: 4px 8px;
+            white-space: normal;
+            word-break: break-word;
+            text-align: start;
+        }
+
+        // A bot reply's button: filled with the accent, as the widget's primary buttons and app-button's primary;
+        // the darker accent on hover, the faded one while disabled.
+        &--button {
+            border-color: var(--accent-color);
+            background: var(--accent-color);
+            color: var(--color-text-primary);
+
+            &:not(:disabled):is(:hover, :focus-visible) {
+                border-color: var(--accent-color-hover);
+                background: var(--accent-color-hover);
+                color: var(--color-text-primary);
+            }
+
+            &:disabled {
+                border-color: transparent;
+                background: var(--inactive-purple);
+                color: var(--color-text-secondary);
+            }
+        }
+
+        // A bot reply's link: the accent outline, label and icon, as the widget's links; the accent's tint on hover,
+        // the faded accent while disabled (app-button's outline-primary).
+        &--link {
+            border-color: var(--accent-color);
+            color: var(--accent-color);
+
+            .message__chip-icon {
+                color: inherit;
+            }
+
+            &:not(:disabled):is(:hover, :focus-visible) {
+                background: var(--color-ghost-btn-hover);
+            }
+
+            &:disabled {
+                border-color: var(--inactive-purple);
+                color: var(--inactive-purple);
+            }
+        }
+    }
+
+    // Under a bot reply's bubble, 4px below it: its actions in the widget's groups (buttons, links, prompts), 8px apart.
+    &__bot-actions {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+        margin-top: 2px;
+    }
+
+    // One group: its rows, 4px apart, on the right.
+    &__bot-actions-group {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 4px;
+    }
+
+    // A row of chips, wrapping, on the right, 4px apart.
+    &__bot-actions-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 4px;
+    }
+
+    // Around a bot reply's action: the chip in the row, and its tooltip (the action's JSON, why it is disabled).
+    &__chip-host {
+        @include header-action-buttons.tooltip-host;
+
+        // Most actions in a thread are inactive (older replies): the plain cursor says so, without the "forbidden" one.
+        &:has(> button:disabled) {
             cursor: default;
         }
     }

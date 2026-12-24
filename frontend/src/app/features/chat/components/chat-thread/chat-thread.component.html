@@ -36,6 +36,12 @@
                 </span>
             </div>
         }
+        <!--
+            Read here, ahead of the composer below: a message row is refreshed after a new composer exists but before
+            its inputs are bound, so it must not read the composer itself. Keep it in the root view, outside any @if or
+            @for block, and above the composer block.
+        -->
+        @let sendableReply = sendableReplyId();
         @for (message of messages(); track message.id) {
             @for (note of threadNotes(); track note.kind) {
                 @if (note.beforeMessageId === message.id) {
@@ -98,6 +104,82 @@
                     } @else {
                         <div class="message__content">{{ message.content }}</div>
                     }
+                }
+                <!--
+                    A bot reply's actions under it, in the widget's groups: buttons (a row per sequence), links, then
+                    prompts. Only the reply still to answer sends.
+                -->
+                @let groups = actionGroupsByMessage().get(message.id);
+                @if (groups) {
+                    <div
+                        class="message__bot-actions"
+                        data-test="chat-message-actions"
+                    >
+                        @for (group of groups; track group.type) {
+                            <div class="message__bot-actions-group">
+                                @for (row of group.rows; track $index) {
+                                    <div class="message__bot-actions-row">
+                                        @for (control of row; track $index) {
+                                            <!--
+                                                The hint is on this wrapper, as a disabled button gets no pointer
+                                                events: on a test chat the action's JSON, then why it is disabled.
+                                                Wrapped either way: a send that disables a button toggles the same
+                                                button rather than swapping in another one. The keyboard focus of an
+                                                enabled control shows it too; a disabled one is out of the tab order.
+                                            -->
+                                            @let blockedReason =
+                                                actionBlockedReason(control, message.id === sendableReply);
+                                            <span
+                                                #hint="matTooltip"
+                                                class="message__chip-host"
+                                                matTooltipClass="multiline-tooltip allow-scroll-tooltip"
+                                                [matTooltip]="actionTooltip(control, blockedReason)"
+                                                (focusin)="showActionHintOnKeyboardFocus(hint, $event)"
+                                                (focusout)="hint.hide()"
+                                            >
+                                                @if (control.kind === 'link' && blockedReason === null) {
+                                                    <a
+                                                        class="message__chip message__chip--suggestion message__chip--link"
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        [href]="control.url"
+                                                        [attr.aria-describedby]="newTabHintId"
+                                                    >
+                                                        <span>{{ control.text }}</span>
+                                                        <app-svg-icon
+                                                            class="message__chip-icon"
+                                                            icon="arrow-up-right-filled"
+                                                            size="9px"
+                                                            aria-hidden="true"
+                                                        />
+                                                    </a>
+                                                } @else {
+                                                    <button
+                                                        type="button"
+                                                        class="message__chip message__chip--suggestion"
+                                                        [class.message__chip--button]="control.type === 'button'"
+                                                        [class.message__chip--link]="control.type === 'link'"
+                                                        [disabled]="blockedReason !== null"
+                                                        (click)="sendAction(control)"
+                                                    >
+                                                        <span>{{ control.text }}</span>
+                                                        @if (control.type === 'link') {
+                                                            <app-svg-icon
+                                                                class="message__chip-icon"
+                                                                icon="arrow-up-right-filled"
+                                                                size="9px"
+                                                                aria-hidden="true"
+                                                            />
+                                                        }
+                                                    </button>
+                                                }
+                                            </span>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
                 }
                 @if (message.role === 'system') {
                     <div class="message__time">
@@ -233,6 +315,13 @@
         (operatorMessageSent)="onOperatorMessageSent($event)"
     />
 }
+
+<!-- Read out after an action link's text, as it opens in a new tab; kept out of the link so its text is the action's. -->
+<span
+    class="visually-hidden"
+    [id]="newTabHintId"
+    >Opens in a new tab</span
+>
 
 <!--
     Something that happened to the conversation, where it happened in the thread: queued (orange, a clock) or an

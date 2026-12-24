@@ -2,6 +2,8 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { provideLocationMocks } from '@angular/common/testing';
 import { NgZone, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { provideRouter, Router } from '@angular/router';
 import { ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
@@ -1075,6 +1077,345 @@ describe('ChatPageComponent', () => {
             fixture.detectChanges();
             expect(chatApi.issueVisitorToken).toHaveBeenCalledTimes(1);
             expect(visitorButton().disabled).toBe(false);
+        });
+    });
+
+    describe('action buttons of bot messages', () => {
+        const message = (overrides: Partial<ChatOperatorMessage>): ChatOperatorMessage => ({
+            id: 'm-1',
+            role: 'assistant',
+            content: 'How can I help?',
+            actions: null,
+            action: null,
+            session_id: null,
+            created_at: '2026-10-10T10:01:00Z',
+            author_user_id: null,
+            author_name: null,
+            visible_name: null,
+            ...overrides,
+        });
+        const askOrder = { type: 'prompt', text: 'Where is my order?' };
+        const talkToPerson = {
+            type: 'button',
+            action: 'sendAction',
+            text: 'Talk to a person',
+            params: { id: 'request_human' },
+        };
+        const trackParcel = {
+            type: 'link',
+            text: 'Track the parcel',
+            params: { url: 'https://track.example/EP104320001' },
+        };
+
+        /** Opens `conversation` with these messages; a token, when given, answers the visitor token request. */
+        function open(conversation: ChatConversation, messages: ChatOperatorMessage[], token: string | null): void {
+            if (token) chatApi.issueVisitorToken.mockReturnValueOnce(of({ visitor_token: token }));
+            chatApi.getMessages.mockReturnValueOnce(of(messages));
+            conversationUpdated$.next(conversation);
+            fixture.componentInstance.selectConversation(conversation);
+            fixture.detectChanges();
+        }
+
+        const controls = (): HTMLElement[] =>
+            Array.from(
+                (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(
+                    '[data-test="chat-message-actions"] button, [data-test="chat-message-actions"] a'
+                )
+            );
+        const control = (label: string): HTMLElement | undefined =>
+            controls().find((element) => element.textContent?.replace(/\s+/g, ' ').trim() === label);
+
+        /** 'link': an active link; 'enabled' / 'disabled': a button; 'missing': no control with that text. */
+        function stateOf(label: string): 'link' | 'enabled' | 'disabled' | 'missing' | 'other' {
+            const element = control(label);
+            if (!element) return 'missing';
+            if (element instanceof HTMLAnchorElement && element.hasAttribute('href')) return 'link';
+            if (element instanceof HTMLButtonElement) return element.disabled ? 'disabled' : 'enabled';
+            return 'other';
+        }
+
+        const testChat = row({ id: 't-1', is_test: true });
+
+        it('shows buttons by sequence, then links, then prompts, none for a form or a date picker, and keeps Raw data', () => {
+            open(
+                testChat,
+                [
+                    message({
+                        actions: [
+                            askOrder,
+                            trackParcel,
+                            // A button the widget does not answer with a message: shown, but it sends nothing here.
+                            // Rows go by sequence as numbers, 2 before 10; a button without one counts as 1.
+                            { type: 'button', action: 'openFlow', text: 'Open flow', sequence: 10 },
+                            talkToPerson,
+                            { type: 'button', action: 'sendAction', text: 'Show my orders', sequence: 2 },
+                            { type: 'form', text: 'Your details', fields: [{ name: 'email' }] },
+                            { type: 'datetimePicker', text: 'Pick a delivery slot' },
+                        ],
+                    }),
+                ],
+                'vt-1'
+            );
+
+            expect(text('[data-test="chat-message"][data-role="assistant"] button')).toContain('Raw data');
+            expect(controls().map((element) => element.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+                'Talk to a person',
+                'Show my orders',
+                'Open flow',
+                'Track the parcel',
+                'Where is my order?',
+            ]);
+            expect([stateOf('Where is my order?'), stateOf('Open flow')]).toEqual(['enabled', 'disabled']);
+        });
+
+        // `style` is the bot's alone: what the button sends back carries only its type, action, text and params.
+        const styledTalkToPerson = { ...talkToPerson, style: 'primary' };
+
+        it.each([
+            // The action as the bot sent it, not as the button sends it back.
+            {
+                case: 'an enabled button of a test chat',
+                conversation: testChat,
+                token: 'vt-1',
+                action: styledTalkToPerson,
+                shows: ['"style"'],
+                hides: [],
+            },
+            // Disabled: the action, then why, after a blank line.
+            {
+                case: 'a disabled button of a test chat',
+                conversation: testChat,
+                token: 'vt-1',
+                action: { type: 'button', action: 'openFlow', text: 'Open flow' },
+                shows: ['"openFlow"', /\n\n\S/],
+                hides: [],
+            },
+            // Disabled here too: its tooltip still says why, only without the action.
+            {
+                case: 'a live website chat',
+                conversation: row({ id: 'c-1' }),
+                token: null,
+                action: styledTalkToPerson,
+                shows: [/\S/],
+                hides: ['"style"'],
+            },
+        ])("shows the action's JSON in a control's tooltip on a test chat, never on a live one ($case)", (testCase) => {
+            open(testCase.conversation, [message({ actions: [testCase.action] })], testCase.token);
+
+            const tooltip = fixture.debugElement
+                .queryAll(By.directive(MatTooltip))
+                .find((host) => host.nativeElement.textContent.replace(/\s+/g, ' ').trim() === testCase.action.text)!
+                .injector.get(MatTooltip).message;
+            for (const part of testCase.shows) expect(tooltip).toMatch(part);
+            for (const part of testCase.hides) expect(tooltip).not.toMatch(part);
+        });
+
+        it.each([
+            { case: 'a prompt', action: askOrder, extras: {} },
+            {
+                case: 'a sendAction button with params',
+                action: talkToPerson,
+                extras: {
+                    action: {
+                        type: 'button',
+                        action: 'sendAction',
+                        text: 'Talk to a person',
+                        params: { id: 'request_human' },
+                    },
+                },
+            },
+            {
+                case: 'a sendButtonTextWithParams button with empty params',
+                action: { type: 'button', action: 'sendButtonTextWithParams', text: 'Show my orders', params: {} },
+                extras: { action: { type: 'button', action: 'sendButtonTextWithParams', text: 'Show my orders' } },
+            },
+        ])('sends what the widget sends, as the visitor, for $case', ({ action, extras }) => {
+            chatApi.sendAsVisitor.mockReturnValueOnce(of({ message_id: 'm-9', state: 'processing' }));
+            open(testChat, [message({ actions: [action] })], 'vt-1');
+            expect(stateOf(action.text)).toBe('enabled');
+
+            control(action.text)!.click();
+            fixture.detectChanges();
+
+            expect(chatApi.sendAsVisitor.mock.calls).toStrictEqual([['t-1', 'vt-1', action.text, extras]]);
+        });
+
+        it('sends a clicked prompt as the visitor whichever role the composer is on, and leaves the draft alone', () => {
+            // Forwarded to an operator: no run starts, so the prompt can be clicked again straight away.
+            const forwarded = () => of({ message_id: 'm-9', state: 'forwarded_to_operator' });
+            const refused = () =>
+                throwError(
+                    () =>
+                        new HttpErrorResponse({
+                            status: 400,
+                            error: {
+                                type: 'validation_error',
+                                errors: [{ code: 'invalid', detail: 'Unknown action', attr: 'action' }],
+                            },
+                        })
+                );
+            const sent = ['t-1', 'vt-1', 'Where is my order?', {}];
+            open(testChat, [message({ actions: [askOrder] })], 'vt-1');
+
+            typeInComposer('My order number is');
+            chatApi.sendAsVisitor.mockReturnValueOnce(forwarded());
+            control('Where is my order?')!.click();
+            fixture.detectChanges();
+            expect(chatApi.sendAsVisitor.mock.calls).toStrictEqual([sent]);
+            expect(composerInput().value).toBe('My order number is');
+
+            // A refused click puts nothing into the field; the server's reason is shown above it.
+            typeInComposer('');
+            chatApi.sendAsVisitor.mockReturnValueOnce(refused());
+            control('Where is my order?')!.click();
+            fixture.detectChanges();
+            expect(chatApi.sendAsVisitor.mock.calls).toStrictEqual([sent, sent]);
+            expect(composerInput().value).toBe('');
+            expect(text('.composer__notice')).toEqual(['Unknown action']);
+
+            (
+                fixture.nativeElement.querySelectorAll('.composer__roles .composer__role')[1] as HTMLButtonElement
+            ).click();
+            fixture.detectChanges();
+            chatApi.sendAsVisitor.mockReturnValueOnce(forwarded());
+            control('Where is my order?')!.click();
+            fixture.detectChanges();
+            expect(chatApi.sendAsVisitor.mock.calls).toStrictEqual([sent, sent, sent]);
+        });
+
+        it.each([
+            { case: 'in params.url', link: { params: { url: 'https://track.example/EP104320001' } } },
+            { case: 'in url only', link: { url: 'https://track.example/EP104320001' } },
+            {
+                case: 'in url, params.url being empty',
+                link: { params: { url: '' }, url: 'https://track.example/EP104320001' },
+            },
+            // What opens is the URL as parsed, not the text as written.
+            { case: 'written without slashes', link: { params: { url: 'https:track.example/EP104320001' } } },
+        ])('opens a link to its http(s) URL $case in a new tab', ({ link }) => {
+            open(testChat, [message({ actions: [{ type: 'link', text: 'Track the parcel', ...link }] })], 'vt-1');
+
+            const anchor = control('Track the parcel') as HTMLAnchorElement;
+            expect(anchor.tagName).toBe('A');
+            expect(anchor.getAttribute('href')).toBe('https://track.example/EP104320001');
+            expect(anchor.getAttribute('target')).toBe('_blank');
+            expect(anchor.getAttribute('rel')).toContain('noopener');
+        });
+
+        it('opens nothing for a link to a javascript: URL', () => {
+            open(
+                testChat,
+                [
+                    message({
+                        actions: [{ type: 'link', text: 'Track the parcel', params: { url: 'javascript:alert(1)' } }],
+                    }),
+                ],
+                'vt-1'
+            );
+
+            expect(stateOf('Track the parcel')).toBe('disabled');
+        });
+
+        it.each([
+            // A system line after the latest bot reply leaves it the one to answer.
+            {
+                case: 'a system line',
+                after: message({ id: 'm-s', role: 'system', content: 'Run finished' }),
+                latestPrompt: 'enabled',
+            },
+            {
+                case: 'an operator message',
+                after: message({
+                    id: 'm-o',
+                    role: 'operator',
+                    content: 'I will change it for you',
+                    author_user_id: 3,
+                    author_name: 'Ada Lovelace',
+                }),
+                latestPrompt: 'disabled',
+            },
+        ])(
+            "disables a bot reply's prompts once someone wrote after it, but keeps its links ($case last)",
+            ({ after, latestPrompt }) => {
+                open(
+                    testChat,
+                    [
+                        message({ id: 'm-a', actions: [askOrder, trackParcel], created_at: '2026-10-10T10:01:00Z' }),
+                        message({ id: 'm-v', role: 'user', content: 'My parcel', created_at: '2026-10-10T10:02:00Z' }),
+                        message({
+                            id: 'm-b',
+                            actions: [
+                                { type: 'prompt', text: 'Change the address' },
+                                { type: 'link', text: 'Delivery terms', url: 'https://shop.example/delivery' },
+                            ],
+                            created_at: '2026-10-10T10:03:00Z',
+                        }),
+                        { ...after, created_at: '2026-10-10T10:04:00Z' },
+                    ],
+                    'vt-1'
+                );
+
+                expect([
+                    stateOf('Where is my order?'),
+                    stateOf('Track the parcel'),
+                    stateOf('Change the address'),
+                    stateOf('Delivery terms'),
+                ]).toEqual(['disabled', 'link', latestPrompt, 'link']);
+            }
+        );
+
+        it('disables every action once an open test chat is closed', () => {
+            const actions = [askOrder, talkToPerson, trackParcel];
+            open(testChat, [message({ actions })], 'vt-1');
+            expect([stateOf('Where is my order?'), stateOf('Talk to a person'), stateOf('Track the parcel')]).toEqual([
+                'enabled',
+                'enabled',
+                'link',
+            ]);
+
+            conversationUpdated$.next(
+                row({
+                    id: 't-1',
+                    is_test: true,
+                    status: 'closed',
+                    close_reason: 'resolved',
+                    closed_at: '2026-10-10T10:05:00Z',
+                    closed_by_user_id: 3,
+                })
+            );
+            fixture.detectChanges();
+
+            expect([stateOf('Where is my order?'), stateOf('Talk to a person'), stateOf('Track the parcel')]).toEqual([
+                'disabled',
+                'disabled',
+                'disabled',
+            ]);
+        });
+
+        it.each([
+            { case: 'a live website chat', conversation: row({ id: 'c-1' }), token: null, link: 'disabled' },
+            {
+                case: 'a test chat an operator took',
+                conversation: row({ id: 't-1', is_test: true, mode: 'human', assigned_operator_id: 3 }),
+                token: 'vt-1',
+                link: 'link',
+            },
+            {
+                case: 'a test chat the bot is replying in',
+                conversation: row({ id: 't-1', is_test: true, state: 'processing' }),
+                token: 'vt-1',
+                link: 'link',
+            },
+            // The visitor token request has not answered yet.
+            { case: 'a test chat without its visitor token', conversation: testChat, token: null, link: 'link' },
+        ])('disables the sending controls in $case', ({ conversation, token, link }) => {
+            open(conversation, [message({ actions: [askOrder, talkToPerson, trackParcel] })], token);
+
+            expect([stateOf('Where is my order?'), stateOf('Talk to a person'), stateOf('Track the parcel')]).toEqual([
+                'disabled',
+                'disabled',
+                link,
+            ]);
         });
     });
 

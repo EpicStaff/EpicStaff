@@ -161,6 +161,11 @@ export class ChatThreadComposerComponent {
     readonly isAwaitingRun = signal(false);
     readonly isProcessing = computed(() => this.conversation().state === 'processing' || this.isAwaitingRun());
     readonly isVisitor = computed(() => this.role() === 'visitor');
+    /**
+     * A visitor message can go out now, whichever role the composer is on: the thread's action buttons always send as
+     * the visitor.
+     */
+    readonly canSendAsVisitor = computed(() => this.canWriteAsVisitor() && !this.isSending() && !this.isProcessing());
     // Read once per conversation and visitor token, as the widget reads them on load. A new conversation drops the
     // value and any read in flight, so a switch never applies another desk's limits.
     private readonly deskLimitsResource = rxResource({
@@ -196,9 +201,10 @@ export class ChatThreadComposerComponent {
     });
     // Said under the operator composer only: as the visitor, the user writes under no name.
     readonly operatorVisibleName = computed(() => (this.isVisitor() ? null : this.visibleName()));
+    // As the visitor, the token is checked here too, before a send takes the draft.
     readonly canSend = computed(() =>
         this.isVisitor()
-            ? !this.isSending() && !this.isProcessing()
+            ? this.canSendAsVisitor()
             : this.isClaimedByMe() && !this.isSending() && !this.isActionPending()
     );
     readonly isExtraDataOpen = signal(false);
@@ -302,20 +308,40 @@ export class ChatThreadComposerComponent {
     send(): void {
         if (this.isVisitor()) this.isExtraDataTouched.set(true);
         if (this.message.invalid || !this.canSubmit()) return;
-        if (this.isVisitor()) this.sendAsVisitor();
+        if (this.isVisitor()) this.sendAsVisitor(this.takeDraft(), this.visitorExtras(), { restoreDraftOnError: true });
         else this.sendAsOperator();
     }
 
-    private sendAsVisitor(): void {
+    /**
+     * A bot message's action clicked in the thread: sent as the visitor, as the widget sends it, whichever role the
+     * composer is on. The draft is left as it is.
+     */
+    sendVisitorAction(text: string, action?: Record<string, unknown>): void {
+        if (!this.canSendAsVisitor()) return;
+        // The extra data goes with it as with a typed message, so a wrong one stops it the same way; said up here, as
+        // the field's own error shows only under the visitor composer.
+        const extraDataError = this.extraData().error;
+        if (extraDataError) {
+            this.notice.set(extraDataError);
+            return;
+        }
+        this.sendAsVisitor(text, action ? { ...this.visitorExtras(), action } : this.visitorExtras());
+    }
+
+    /** Sends `text` on the public API with the visitor token; a failed send puts `text` back as the draft when asked. */
+    private sendAsVisitor(
+        text: string,
+        extras: ChatVisitorMessageExtras,
+        { restoreDraftOnError = false }: { restoreDraftOnError?: boolean } = {}
+    ): void {
         const token = this.visitorToken();
         if (!token) return;
         // A response for a conversation the operator has since left must not touch the open one.
         const sentOn = this.conversation();
-        const text = this.takeDraft();
         this.sendingOn.set(sentOn.id);
         this.notice.set(null);
         this.chatApi
-            .sendAsVisitor(sentOn.id, token, text, this.visitorExtras())
+            .sendAsVisitor(sentOn.id, token, text, extras)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: (result) => {
@@ -328,7 +354,7 @@ export class ChatThreadComposerComponent {
                 error: (error: HttpErrorResponse) => {
                     this.endSend(sentOn.id);
                     if (this.conversationId() !== sentOn.id) return;
-                    this.restoreDraft(text);
+                    if (restoreDraftOnError) this.restoreDraft(text);
                     // Widget-side errors are shown inline, exactly as a widget would.
                     // The first error says it: a refused field (extra data, action) comes first, ahead of a generic one.
                     const firstError = extractApiErrors(error)[0];
