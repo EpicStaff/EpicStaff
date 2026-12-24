@@ -1,7 +1,9 @@
-"""OpenAPI schemas for the role editor's item lists (/api/admin/roles/{id}/entity-permissions/).
+"""OpenAPI schemas for the role editor's item lists (/api/admin/roles/{id}/entity-permissions/,
+and /api/admin/roles/entity-permissions/ for a role being created).
 
 Like every role-admin endpoint they do NOT use the X-Organization-Id header: a custom
-role is read in its own organization, a built-in role in `?org_id=`.
+role is read in its own organization, a built-in role and a role being created in
+`?org_id=`.
 """
 
 from drf_spectacular.types import OpenApiTypes
@@ -205,3 +207,63 @@ ROLE_FILE_ENTITY_PERMISSIONS_GET = {
         )
     ],
 }
+
+_NEW_ROLE_ORG_ID = OpenApiParameter(
+    name="org_id",
+    location=OpenApiParameter.QUERY,
+    type=OpenApiTypes.INT,
+    required=True,
+    description=(
+        "The organization the role is created in, whose items are listed. A USER API key "
+        "lists its own organization's items, whatever this names."
+    ),
+)
+
+_NEW_ROLE_ROWS_DESCRIPTION = (
+    "For a role being created, which holds nothing yet: every row has no `actions` and "
+    "`source` default_actions, and `own_rule_summary` counts no rules. Only items the "
+    "caller can view are listed, never items in the recycle bin or shared built-in items. "
+    "`editable_actions` lists the permissions the caller may turn on for the item (their "
+    "own permissions on it)."
+)
+
+
+def _for_a_new_role(schema: dict, *, summary: str, description: str) -> dict:
+    """Return `schema` restated for a role being created: `org_id` required, refused like
+    role create."""
+    parameters = [parameter for parameter in schema["parameters"] if parameter is not _ORG_ID]
+    return {
+        "summary": summary,
+        "description": f"{description} {_NEW_ROLE_ROWS_DESCRIPTION}",
+        "parameters": [*parameters, _NEW_ROLE_ORG_ID],
+        "responses": {
+            **schema["responses"],
+            400: OpenApiResponse(
+                description="Missing or invalid org_id, or a query the role variant refuses "
+                "too (invalid, with `errors`)."
+            ),
+            403: admin_read_forbidden_403("Caller holds ROLES create in no organization."),
+            404: OpenApiResponse(
+                description="An organization that does not exist or where the caller cannot "
+                "create roles (organization_not_found), answered alike."
+            ),
+        },
+    }
+
+
+NEW_ROLE_ENTITY_PERMISSIONS_LIST_GET = _for_a_new_role(
+    ROLE_ENTITY_PERMISSIONS_LIST_GET,
+    summary="Items of one kind of an organization, for a role being created",
+    description="Paginated, newest first; ?search= narrows by name.",
+)
+
+NEW_ROLE_FILE_ENTITY_PERMISSIONS_GET = _for_a_new_role(
+    ROLE_FILE_ENTITY_PERMISSIONS_GET,
+    summary="One folder of an organization's file tree, or a search of it, for a role being "
+    "created",
+    description=(
+        "The files and folders directly in ?parent_path=, folders first. With ?search=, the "
+        "first 50 items by path whose name holds the text, ignoring case, each with every "
+        "folder above it the caller can view; `more_matches` tells that more matched."
+    ),
+)

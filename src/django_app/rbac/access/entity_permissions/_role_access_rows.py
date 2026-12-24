@@ -178,16 +178,24 @@ class _RoleAccessRows:
     the caller's own actions there, within what a rule on that item may hold. A role
     that cannot have own rules, a built-in one, has none.
 
+    A role being created holds nothing yet: no rules and no Default Actions, so every row
+    lists no permissions, and the caller may give what they hold.
+
     Args:
-        role: The role being edited.
+        role: The role being edited; None for a role being created.
         org_id: The organization whose items are listed: the role's own, or for a
-            built-in role the one the caller names.
+            built-in role or a role being created the one the caller names.
         caller: The caller's permissions in that organization.
     """
 
-    def __init__(self, role: Role, org_id: int, caller: EffectivePermissions):
+    def __init__(self, role: Role | None, org_id: int, caller: EffectivePermissions):
         self._org_id = org_id
-        self._role_access = EffectivePermissions.from_role(role)
+        self._role_access = (
+            EffectivePermissions(is_superadmin=False, role=None)
+            if role is None
+            else EffectivePermissions.from_role(role)
+        )
+        self._is_built_in_role = role is not None and role.is_built_in
         self._caller = EntityPermissionResolver(caller, org_id)
 
     def items(self, kind: EntityPermissionKind, search: str = "") -> QuerySet:
@@ -392,7 +400,8 @@ class _RoleAccessRows:
 
     @property
     def _role_with_rules(self) -> Role | None:
-        """The edited role when it can hold own rules; a built-in role cannot."""
+        """The edited role when it can hold own rules; a built-in role cannot, a role being
+        created holds none yet."""
         return self._role_access.role if self._role_access.has_entity_rules else None
 
     def _default_mask(self, kind: EntityPermissionKind) -> int:
@@ -425,7 +434,7 @@ class _RoleAccessRows:
         return _differs_from_inherited(own_rule, inherited, holdable=holdable)
 
     def _editable(self, kind: EntityPermissionKind, item: Model) -> list[str]:
-        if self._role_with_rules is None:
+        if self._is_built_in_role:
             return []
         # The caller's own actions on the row, as the caller's resolver put them there.
         return self._codes(kind, item, getattr(item, _MASK_ANNOTATION))

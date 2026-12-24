@@ -433,14 +433,29 @@ class RoleManagementService(CrossOrgResourceService):
             return role, role.org_id, effective
         if org_id is None:
             raise _built_in_role_needs_org_id()
-        return role, org_id, self._roles_reader_in(actor, org_id)
+        return role, org_id, self._roles_holder_in(actor, org_id, Permission.READ)
 
-    def _roles_reader_in(self, actor, org_id: int) -> EffectivePermissions:
-        """Return the actor's permissions in an organization where they may read roles.
+    def get_role_creator_permissions(self, actor, org_id) -> EffectivePermissions:
+        """Return the actor's permissions in an organization where they may create roles,
+        to list its items for a role being created there.
+
+        Raises:
+            FormValidationError: No `org_id`.
+            OrganizationNotFoundError: The organization does not exist, or the actor
+                cannot create roles there; the two are answered alike.
+        """
+        if org_id is None:
+            raise FormValidationError(
+                {"org_id": ["Required: the organization the role is created in."]}
+            )
+        return self._roles_holder_in(actor, org_id, Permission.CREATE)
+
+    def _roles_holder_in(self, actor, org_id: int, action: Permission) -> EffectivePermissions:
+        """Return the actor's permissions in an organization where they hold `action` on roles.
 
         Raises:
             OrganizationNotFoundError: The organization does not exist, or the actor
-                cannot read roles there; the two are answered alike.
+                does not hold `action` on roles there; the two are answered alike.
         """
         if not Organization.objects.filter(pk=org_id).exists():
             raise OrganizationNotFoundError()
@@ -448,7 +463,7 @@ class RoleManagementService(CrossOrgResourceService):
             effective = self._resolver.resolve(user=actor, org_id=org_id)
         except OrgMembershipRequiredError:
             raise OrganizationNotFoundError() from None
-        if not effective.can(ResourceType.ROLES.value, Permission.READ):
+        if not effective.can(ResourceType.ROLES.value, action):
             raise OrganizationNotFoundError()
         return effective
 

@@ -8,6 +8,8 @@ from rbac.governance.roles import RoleManagementService
 from rbac.models import Role
 from rbac.models.enums import Permission, ResourceType
 from rbac.schemas.role_entity_permissions import (
+    NEW_ROLE_ENTITY_PERMISSIONS_LIST_GET,
+    NEW_ROLE_FILE_ENTITY_PERMISSIONS_GET,
     ROLE_ENTITY_PERMISSIONS_LIST_GET,
     ROLE_FILE_ENTITY_PERMISSIONS_GET,
 )
@@ -84,6 +86,34 @@ class RoleEntityPermissionsViewSet(CrossOrgAdminViewSet):
             limit_to_org_ids=self.key_org_ids(request),
         )
         return _RoleAccessRows(role, org_id, caller)
+
+
+class NewRoleEntityPermissionsViewSet(RoleEntityPermissionsViewSet):
+    """The items of an organization for a role being created, which holds nothing yet.
+
+    list:   GET /api/admin/roles/entity-permissions/?org_id=&entity_kind=&search=&page=&page_size=
+    files:  GET /api/admin/roles/entity-permissions/files/?org_id=&parent_path= or &search=
+
+    The caller needs ROLES CREATE in `?org_id=`, as creating the role does; an
+    organization where they cannot create roles is a 404, like a missing one.
+    """
+
+    rbac_action_map = {"list": Permission.CREATE, "files": Permission.CREATE}
+
+    # Restated only for their schemas: the role variant's examples show a role's actions.
+    @extend_schema(**NEW_ROLE_ENTITY_PERMISSIONS_LIST_GET)
+    def list(self, request, pk=None):
+        return super().list(request, pk)
+
+    @extend_schema(**NEW_ROLE_FILE_ENTITY_PERMISSIONS_GET)
+    def files(self, request, pk=None):
+        return super().files(request, pk)
+
+    def _rows(self, request, pk, query) -> _RoleAccessRows:
+        # A USER API key lists its own org, whatever the query names.
+        org_id = self.key_org_id(request) or query.get("org_id")
+        caller = self._roles.get_role_creator_permissions(actor=request.user, org_id=org_id)
+        return _RoleAccessRows(None, org_id, caller)
 
 
 def _validated(serializer_class: type[serializers.Serializer], query_params) -> dict:

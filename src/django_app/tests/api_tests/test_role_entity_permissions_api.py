@@ -13,6 +13,7 @@ from rbac.access.effective import EffectivePermissions
 from rbac.access.entity_permissions import kind_for
 from rbac.access.entity_permissions.resolver import EntityPermissionResolver
 from rbac.models import (
+    Organization,
     OrganizationUser,
     RoleFileEntityPermission,
     RoleFlowEntityPermission,
@@ -1427,3 +1428,181 @@ def test_removing_view_everywhere_on_files_keeps_create_on_folders(admin_client,
     }
     # The file left with nothing is what its drop box folder passes on: it needs no rule.
     assert actions_on(support, "file", plan) == 0
+
+
+# ---- the items of an organization, for a role being created ----
+
+
+ROLE_LESS_ITEMS_URL = "/api/admin/roles/entity-permissions/"
+ROLE_LESS_FILES_URL = "/api/admin/roles/entity-permissions/files/"
+
+
+@pytest.fixture
+def role_creator(acme):
+    """The custom role of an admin who creates roles and holds View and Edit on flows,
+    View and Create on files."""
+    return make_role(acme, "Role creator", roles=READ | CREATE, flows=READ | UPDATE, files=READ | CREATE)
+
+
+@pytest.fixture
+def role_creator_client(client_as, django_user_model, acme, role_creator):
+    user = django_user_model.objects.create_user(email="role-creator@example.com", password="StrongPass123!")
+    OrganizationUser.objects.create(user=user, org=acme, role=role_creator)
+    return client_as(user)
+
+
+@pytest.mark.django_db
+def test_role_less_items_list_shows_only_items_the_caller_can_view(role_creator_client, role_creator, acme, beta):
+    Graph.objects.create(name="Billing bot", org=acme)
+    give_rule(role_creator, Graph.objects.create(name="Secret bot", org=acme), 0)
+    Graph.objects.create(name="Beta bot", org=beta)
+
+    response = role_creator_client.get(ROLE_LESS_ITEMS_URL, {"org_id": acme.id, "entity_kind": "flow"})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    body = response.json()
+    assert list(rows_by_name(response)) == ["Billing bot"]
+    # Neither the count nor the summary tells of the hidden flow.
+    assert body["count"] == 1
+    assert summary_of(response)["rules"] == 0
+    assert summary_of(response)["rules_with_action"] == summary_of(response)["rules_without_action"] == {}
+    assert "Secret bot" not in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_role_less_items_list_needs_roles_create_in_the_org(
+    client_as, django_user_model, acme, beta, limited_role, role_org_admin
+):
+    """The caller creates roles in Beta only; in Acme they read and edit roles but cannot create one."""
+    user = django_user_model.objects.create_user(email="beta-admin@example.com", password="StrongPass123!")
+    OrganizationUser.objects.create(user=user, org=acme, role=limited_role)
+    OrganizationUser.objects.create(user=user, org=beta, role=role_org_admin)
+    client = client_as(user)
+    missing_org_id = Organization.objects.order_by("-id").first().id + 1
+
+    for url in (ROLE_LESS_ITEMS_URL, ROLE_LESS_FILES_URL):
+        allowed = client.get(url, {"org_id": beta.id, "entity_kind": "flow"})
+        without_create = client.get(url, {"org_id": acme.id, "entity_kind": "flow"})
+        missing = client.get(url, {"org_id": missing_org_id, "entity_kind": "flow"})
+
+        assert allowed.status_code == status.HTTP_200_OK, allowed.content
+        assert without_create.status_code == missing.status_code == status.HTTP_404_NOT_FOUND, without_create.content
+        assert without_create.json() == missing.json()
+
+
+@pytest.mark.django_db
+def test_role_less_items_list_reads_the_organization_of_an_api_key(
+    issue_api_key, admin_acme, role_org_admin, acme, beta
+):
+    OrganizationUser.objects.create(user=admin_acme, org=beta, role=role_org_admin)
+    Graph.objects.create(name="Acme bot", org=acme)
+    Graph.objects.create(name="Beta bot", org=beta)
+    raw_key, _ = issue_api_key(user=admin_acme, org=acme)
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=raw_key)
+
+    response = client.get(ROLE_LESS_ITEMS_URL, {"org_id": beta.id, "entity_kind": "flow"})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert list(rows_by_name(response)) == ["Acme bot"]
+
+
+@pytest.mark.django_db
+def test_role_less_item_rows_give_nothing(role_creator_client, role_creator, acme):
+    billing_bot = Graph.objects.create(name="Billing bot", org=acme)
+    refund_bot = Graph.objects.create(name="Refund bot", org=acme)
+    give_rule(role_creator, refund_bot, READ | UPDATE | DELETE)
+
+    response = role_creator_client.get(ROLE_LESS_ITEMS_URL, {"org_id": acme.id, "entity_kind": "flow"})
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # A role not yet created holds nothing; the caller may give what they hold on each flow.
+    assert response.json()["results"] == [
+        {
+            "entity_id": refund_bot.id,
+            "name": "Refund bot",
+            "actions": [],
+            "source": "default_actions",
+            "editable_actions": ["read", "update", "delete"],
+        },
+        {
+            "entity_id": billing_bot.id,
+            "name": "Billing bot",
+            "actions": [],
+            "source": "default_actions",
+            "editable_actions": ["read", "update"],
+        },
+    ]
+
+
+def role_less_file_row(item, name, item_type, editable_actions):
+    return {
+        "entity_id": item.id,
+        "path": item.path,
+        "name": name,
+        "item_type": item_type,
+        "actions": [],
+        "source": "default_actions",
+        "inherited_from": None,
+        "items_inside_differ": False,
+        "own_rules_inside": 0,
+        "editable_actions": editable_actions,
+    }
+
+
+def sorted_by_path(response):
+    return sorted(response.json()["results"], key=lambda row: row["path"])
+
+
+@pytest.mark.django_db
+def test_role_less_file_tree_lists_the_root_and_searches(role_creator_client, role_creator, acme):
+    finance, budget, notes, hidden = store(
+        acme, "finance/", "finance/budget.csv", "notes.txt", "secret-budget.csv"
+    )
+    give_rule(role_creator, hidden, 0)
+    # A rule of the caller's own role inside "finance/": nothing of it reaches the new role.
+    give_rule(role_creator, budget, READ)
+
+    root = role_creator_client.get(ROLE_LESS_FILES_URL, {"org_id": acme.id})
+    searched = role_creator_client.get(ROLE_LESS_FILES_URL, {"org_id": acme.id, "search": "budget"})
+
+    assert root.status_code == searched.status_code == status.HTTP_200_OK, root.content
+    folder_row = role_less_file_row(finance, "finance", "folder", ["create", "read"])
+    assert sorted_by_path(root) == [folder_row, role_less_file_row(notes, "notes.txt", "file", ["read"])]
+    assert sorted_by_path(searched) == [
+        folder_row,
+        role_less_file_row(budget, "budget.csv", "file", ["read"]),
+    ]
+    assert searched.json()["more_matches"] is False
+    assert summary_of(root)["rules"] == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("listing", ["flows", "files"])
+def test_role_less_listing_query_count_does_not_grow_with_the_page(role_creator_client, role_creator, acme, listing):
+    def add_items(numbers):
+        if listing == "flows":
+            items = Graph.objects.bulk_create([Graph(name=f"flow {number:03}", org=acme) for number in numbers])
+        else:
+            items = store(acme, "big/", *(f"big/file-{number:03}.txt" for number in numbers))[1:]
+        # Rules of the caller's role, so the editable actions cannot be answered without reading them.
+        for item in items[::2]:
+            give_rule(role_creator, item, READ | UPDATE)
+
+    def queries_to_list(expected_rows):
+        query = {"org_id": acme.id}
+        query.update({"entity_kind": "flow"} if listing == "flows" else {"parent_path": "big/"})
+        url = ROLE_LESS_ITEMS_URL if listing == "flows" else ROLE_LESS_FILES_URL
+        with CaptureQueriesContext(connection) as captured:
+            response = role_creator_client.get(url, query)
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert len(response.json()["results"]) == expected_rows
+        return len(captured)
+
+    add_items(range(2))
+    queries_to_list(2)
+    for_two = queries_to_list(2)
+    add_items(range(2, 40))
+    for_forty = queries_to_list(40)
+
+    assert for_forty == for_two

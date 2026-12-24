@@ -944,6 +944,7 @@ OUT_OF_SCOPE: dict[str, tuple[str, ...]] = {
         "admin-memberships-assignable-users", "admin-membership-detail",
         "organization-self-settings", "admin-organization-retention",
         "admin-role-entity-permissions", "admin-role-file-entity-permissions",
+        "admin-new-role-entity-permissions", "admin-new-role-file-entity-permissions",
         "admin-organization-list", "admin-organization-detail",
         "admin-organization-deactivate", "admin-organization-reactivate", "admin-user-list",
         "admin-user-detail", "admin-user-deactivate", "admin-user-grant-superadmin",

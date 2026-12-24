@@ -12,7 +12,8 @@ class _RoleItemsQuerySerializer(serializers.Serializer):
         required=False,
         help_text=(
             "The organization to list a built-in role's items in; required for a built-in "
-            "role, ignored for a custom role, which is listed in its own organization."
+            "role and for a role being created, ignored for a custom role, which is listed "
+            "in its own organization."
         ),
     )
 
