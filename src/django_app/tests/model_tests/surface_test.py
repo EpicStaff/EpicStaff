@@ -22,9 +22,9 @@ from tables.models.knowledge_models.collection_models import (
     BaseRagType,
     SourceCollection,
 )
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization
+from tools.models import McpTool, PythonCodeTool
 
 
 # ---------------------------------------------------------------------------

@@ -21,14 +21,13 @@ import { AuditDomainName } from '../../../../../../../audit/models/audit-domain.
 import { AuditPreset } from '../../../../../../../audit/models/audit-preset.models';
 import { AuditPresetsApiService } from '../../../../../../../audit/services/audit-presets-api.service';
 import { FlowFilterPresetsApiService } from '../../../../../../../flows/services/flow-filter-presets-api.service';
-import { ToolFilterPresetsApiService } from '../../../../../../../tools/services/tool-filter-presets-api.service';
 import {
     NumberPreference,
     SettingsNumberInputComponent,
 } from '../../../settings-section/settings-number-input.component';
 import { SettingsRowComponent } from '../../../settings-section/settings-row.component';
 
-type PresetKey = 'flow_preset_id' | 'tool_preset_id' | 'audit_sessions_preset_id' | 'audit_user_actions_preset_id';
+type PresetKey = 'flow_preset_id' | 'audit_sessions_preset_id' | 'audit_user_actions_preset_id';
 
 /** A preset a list can open with: the user's own, or (audit only) one a colleague shared. */
 interface PresetOption {
@@ -70,7 +69,7 @@ const PAGE_SIZE: NumberPreference<'page_size'> = {
 };
 
 /**
- * The flows and tools lists offer only the user's own presets; the audit tabs also the ones shared in the org. A list the
+ * The flows list offers only the user's own presets; the audit tabs also the ones shared in the org. A list the
  * user cannot open in the active org gets no picker, and its presets are not listed.
  */
 const PRESET_PICKERS: readonly PresetPicker[] = [
@@ -80,13 +79,6 @@ const PRESET_PICKERS: readonly PresetPicker[] = [
         label: 'Flows preset',
         hint: 'The filter preset the flows list opens with',
         noPresetsHint: 'No saved presets yet. Save a filter as a preset on the Flows page to pick it here',
-    },
-    {
-        key: 'tool_preset_id',
-        access: { resource: ResourceCode.Tools },
-        label: 'Tools preset',
-        hint: 'The filter preset the tools list opens with',
-        noPresetsHint: 'No saved presets yet. Save a filter as a preset on the Tools page to pick it here',
     },
     {
         key: 'audit_sessions_preset_id',
@@ -132,7 +124,6 @@ export class ListsSettingsComponent {
     private readonly permissionsService = inject(PermissionsService);
     private readonly configService = inject(ConfigService);
     private readonly flowPresetsApi = inject(FlowFilterPresetsApiService);
-    private readonly toolPresetsApi = inject(ToolFilterPresetsApiService);
     private readonly auditPresetsApi = inject(AuditPresetsApiService);
     private readonly toastService = inject(ToastService);
 
@@ -277,8 +268,6 @@ export class ListsSettingsComponent {
         switch (key) {
             case 'flow_preset_id':
                 return this.flowPresetsApi.getPresets();
-            case 'tool_preset_id':
-                return this.toolPresetsApi.getPresets();
             case 'audit_sessions_preset_id':
                 return this.auditPresetsApi.getPresets('sessions').pipe(map(toAuditOptions));
             case 'audit_user_actions_preset_id':

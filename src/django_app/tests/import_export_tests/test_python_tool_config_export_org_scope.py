@@ -13,7 +13,8 @@ import pytest
 from agents.models import AgentDefinition, Surface, SurfacePythonTool, ToolMode
 from tables.import_export.enums import EntityType
 from tables.models import AgentNode, Graph, StartNode
-from tables.models.python_models import PythonCode, PythonCodeTool, PythonCodeToolConfig
+from tables.models.python_models import PythonCode
+from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

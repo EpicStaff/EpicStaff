@@ -15,7 +15,7 @@ export const PLUGIN_PACKAGE_EXTENSION = '.esplugin';
 
 /**
  * Uploads one `.esplugin` package and closes with its review (the caller shows it). Closing while the upload runs
- * cancels it: Cancel stops it itself, and the close button closes the dialog, whose upload ends with it
+ * cancels it: Cancel stops it itself, and the close button or Esc closes the dialog, whose upload ends with it
  * (`takeUntilDestroyed`).
  */
 @Component({

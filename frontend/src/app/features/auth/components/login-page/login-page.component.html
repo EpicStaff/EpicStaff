@@ -82,7 +82,11 @@
             [disabled]="form.invalid || throttleSecondsLeft() > 0"
             [ariaDisabled]="loading()"
         >
-            Log In
+            @if (loading()) {
+                <app-spinner2 [size]="20" />
+            } @else {
+                Log In
+            }
         </app-button>
     </div>
 

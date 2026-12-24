@@ -18,8 +18,9 @@ from django.db.models import Model
 from django.urls import reverse
 from rest_framework import status
 
-from tables.models import Graph, PythonCode, PythonCodeTool
+from tables.models import Graph, PythonCode
 from tests.python_code_slots import PYTHON_CODE_SLOT_IDS, PYTHON_CODE_SLOTS, PythonCodeSlot
+from tools.models import PythonCodeTool
 
 MAX_SECONDS = 600
 DEFAULT_SECONDS = 45

@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 import pytest
 
-from tables.management.commands.upload_tools import ToolRequirementsError, upload_tools
-from tables.models.python_models import PythonCodeTool
+from tools.management.commands.upload_tools import ToolRequirementsError, upload_tools
+from tools.models import PythonCodeTool
 
 ARGS_SCHEMA = {"title": "ProbeArgs", "type": "object", "properties": {}, "required": []}
 
@@ -36,7 +36,7 @@ def _write_tool(tool_dir: Path, name: str, requirements: str) -> Path:
 
 def _upload(tool_dir: Path) -> None:
     with patch(
-        "tables.management.commands.upload_tools.get_all_tool_paths", return_value=[tool_dir]
+        "tools.management.commands.upload_tools.get_all_tool_paths", return_value=[tool_dir]
     ):
         upload_tools()
 

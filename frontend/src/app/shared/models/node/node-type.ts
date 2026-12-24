@@ -16,4 +16,5 @@ export enum NodeType {
     SCHEDULE_TRIGGER = 'schedule-trigger',
     KNOWLEDGE_RETRIEVER = 'knowledge-retriever',
     KEY_VALUE = 'key-value',
+    HUMAN_APPROVAL = 'human-approval',
 }

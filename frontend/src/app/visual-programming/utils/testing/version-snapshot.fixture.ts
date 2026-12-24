@@ -6,6 +6,7 @@ import {
 import { Edge } from '../../core/models/edge.model';
 import {
     LIVE_AUTHORSHIP,
+    LIVE_HUMAN_APPROVERS,
     LIVE_NODE_ID as ID,
     LIVE_NODE_UUID as UUID,
     liveAgent,
@@ -15,6 +16,7 @@ import {
     liveEdges,
     liveEnd,
     liveFileExtractor,
+    liveHumanApproval,
     liveKeyValue,
     liveKnowledge,
     liveNote,
@@ -51,6 +53,16 @@ export function exportedEdge(edge: Edge): Omit<Edge, 'graph'> {
     const copy: Partial<Edge> = { ...edge };
     delete copy.graph;
     return copy as Omit<Edge, 'graph'>;
+}
+
+function humanApprovalAsExported(): Record<string, unknown> {
+    const row: Record<string, unknown> = {
+        ...liveHumanApproval,
+        approver_member_emails: LIVE_HUMAN_APPROVERS.map((approver) => approver.email).sort(),
+    };
+    delete row['approver_user_ids'];
+    delete row['approvers'];
+    return row;
 }
 
 export const liveGraphSnapshot: GraphVersionSnapshot = {
@@ -115,6 +127,8 @@ export const liveGraphSnapshot: GraphVersionSnapshot = {
             naive_search_config: { search_limit: 3, similarity_threshold: '0.70', is_suggested: false },
         }),
         exported('KeyValueNode', { ...liveKeyValue, key_value_table_name: 'Customers' }),
+        // Member approvers travel by email: user ids mean nothing in another organization.
+        exported('HumanApprovalNode', humanApprovalAsExported()),
     ],
     edge_list: liveEdges.map((edge) => exportedEdge(edge)),
     metadata: {},

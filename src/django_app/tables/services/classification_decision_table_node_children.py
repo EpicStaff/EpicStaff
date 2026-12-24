@@ -138,6 +138,32 @@ def _assert_prompt_kind_fields(prompt_data, existing):
         raise serializers.ValidationError({"prompt_configs": {prompt_data["prompt_key"]: errors}})
 
 
+def assert_distinct_section_ids(sections_data):
+    """Refuse validated sections that lack an id or repeat one.
+
+    Sections are upserted by id, so a repeat would silently overwrite the earlier one.
+    Shared by the single-node service and graph bulk save, which call it before any write.
+    """
+    if any("id" not in section for section in sections_data):
+        raise serializers.ValidationError({"sections": ["Each section must have an id."]})
+    if len({section["id"] for section in sections_data}) != len(sections_data):
+        raise serializers.ValidationError({"sections": ["Section ids must be unique."]})
+
+
+def assert_unique_route_codes(condition_groups_data):
+    """Refuse validated condition groups that repeat a route code.
+
+    Groups are upserted by route code, so a repeat would overwrite the earlier group or
+    violate the unique constraint. Groups without a code are never a repeat.
+    Shared by the single-node service and graph bulk save, which call it before any write.
+    """
+    route_codes = [
+        group["route_code"] for group in condition_groups_data if group.get("route_code")
+    ]
+    if len(set(route_codes)) != len(route_codes):
+        raise serializers.ValidationError({"condition_groups": ["Route codes must be unique."]})
+
+
 def _sync_condition_group_sections(node, sections_data):
     """Reconcile a CDT node's condition-group sections (name + metadata).
 

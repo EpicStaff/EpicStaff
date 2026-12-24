@@ -3,6 +3,7 @@
     <app-dialog-shell
         data-test="webhook-trigger-dialog"
         [dialogTitle]="isEdit ? 'Edit Webhook Trigger' : 'Add Webhook Trigger'"
+        [closeOnBackdrop]="false"
         (appEnterSubmit)="onSubmit()"
         [appEnterSubmitDisabled]="isReadonly || form.invalid || isSubmitting()"
     >

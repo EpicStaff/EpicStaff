@@ -292,6 +292,10 @@ class ConversationRow(Base):
     close_reason: Mapped[str | None] = mapped_column(String(16))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     closed_by_user_id: Mapped[int | None] = mapped_column(Integer)
+    # Set only while run_state is 'running'. Not a CHECK yet: see 0005.
+    run_paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    run_pause_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    run_notice_sequence: Mapped[int | None] = mapped_column(Integer)
 
 
 # The signed-id search: a case-insensitive prefix (LIKE 'q%') of a verified customer id. Declared

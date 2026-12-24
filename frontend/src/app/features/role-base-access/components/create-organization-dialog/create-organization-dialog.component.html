@@ -1,31 +1,30 @@
-<div
-    class="dialog"
+<app-dialog-shell
     data-test="organization-dialog"
+    size="large"
+    bodyLayout="fill"
+    [dialogTitle]="dialogTitle"
+    [showClose]="false"
+    [closeOnBackdrop]="false"
     (appEnterSubmit)="onSubmit()"
     [appEnterSubmitDisabled]="submitDisabled()"
 >
-    <div class="header">
-        <span class="title">{{ isEditMode ? 'Edit organization' : 'Create organization' }}</span>
-
-        <div class="actions">
-            <app-button
-                type="outline-primary"
-                (click)="onCancel()"
-            >
-                Cancel
-            </app-button>
-
-            <app-button
-                type="primary"
-                data-test="organization-dialog-save-button"
-                (click)="onSubmit()"
-                [disabled]="hasInvalidInput()"
-                [ariaDisabled]="isSubmitting()"
-            >
-                {{ isEditMode ? 'Save' : 'Create' }}
-            </app-button>
-        </div>
-    </div>
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="onCancel()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogHeaderActions
+        type="primary"
+        data-test="organization-dialog-save-button"
+        (click)="onSubmit()"
+        [disabled]="hasInvalidInput()"
+        [ariaDisabled]="isSubmitting()"
+    >
+        {{ isEditMode ? 'Save' : 'Create' }}
+    </app-button>
 
     <div class="subheader">
         <div class="organization-name">
@@ -208,7 +207,7 @@
         [organizationId]="organizationId"
         [isEditMode]="isEditMode"
     />
-</div>
+</app-dialog-shell>
 
 <ng-template #timezoneField>
     <div

@@ -84,7 +84,7 @@ def patched_storage(
 
 
 def load_tool_main(tool_dir_name: str) -> ModuleType:
-    """Import a tool's main.py as an isolated module, e.g. load_tool_main("sleep_tool")."""
+    """Import a tool's main.py as an isolated module, e.g. load_tool_main("web_fetch_tool")."""
     main_path = TOOLS_ROOT / tool_dir_name / "main.py"
     module_name = f"_shared_tool_{tool_dir_name}_main"
 
@@ -111,8 +111,8 @@ def seed(fake_client: FakeS3Client, path: str, body: str) -> None:
 
 class FakeResponse:
     """Stand-in for `requests.Response` used by the `_guarded_get` tests
-    below -- carries just the attributes the 4 scraping tools read off a
-    real response (`status_code`, `headers`, `text`/`content`,
+    -- carries just the attributes the scraping tool reads off a real
+    response (`status_code`, `headers`, `text`/`content`,
     `apparent_encoding`) plus a `raise_for_status()` that mirrors
     `requests`'s behavior for 4xx/5xx."""
 

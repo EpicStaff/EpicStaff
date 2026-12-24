@@ -219,6 +219,12 @@
                                     @case (MessageType.KEY_VALUE) {
                                         <app-key-value-message [message]="nestedEntry.message" />
                                     }
+                                    @case (MessageType.APPROVAL_REQUESTED) {
+                                        <app-approval-message [message]="nestedEntry.message" />
+                                    }
+                                    @case (MessageType.APPROVAL_DECIDED) {
+                                        <app-approval-message [message]="nestedEntry.message" />
+                                    }
                                     @case (MessageType.ERROR) {
                                         <app-error-message [message]="nestedEntry.message"></app-error-message>
                                     }
@@ -321,6 +327,12 @@
                         @case (MessageType.KEY_VALUE) {
                             <app-key-value-message [message]="entry.message" />
                         }
+                        @case (MessageType.APPROVAL_REQUESTED) {
+                            <app-approval-message [message]="entry.message" />
+                        }
+                        @case (MessageType.APPROVAL_DECIDED) {
+                            <app-approval-message [message]="entry.message" />
+                        }
                         @case (MessageType.ERROR) {
                             <app-error-message [message]="entry.message"></app-error-message>
                         }
@@ -399,7 +411,25 @@
         <app-loading-dots class="loading-indicator"></app-loading-dots>
     }
 
-    <!-- Waiting for user input component -->
+    @if (isWaitingForApproval) {
+        <div
+            class="waiting-banner"
+            role="status"
+            [style.--waiting-banner-accent]="approvalNodeColor"
+        >
+            <i
+                class="waiting-banner__icon"
+                [class]="approvalNodeIcon"
+                aria-hidden="true"
+            ></i>
+            <div class="waiting-banner__text">
+                <span class="waiting-banner__title text-body-medium">Waiting for approval</span>
+                @if (waitingApprovalMessage; as approvalMessage) {
+                    <p class="waiting-banner__message text-body">{{ approvalMessage }}</p>
+                }
+            </div>
+        </div>
+    }
 
     @if (showScrollToTop) {
         <button

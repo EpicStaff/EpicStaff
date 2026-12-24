@@ -98,5 +98,6 @@ function projectionContext(keyById: ReadonlyMap<string, string>, input: FlowDiff
     return {
         nodeKey: (canvasId) => (canvasId ? (keyById.get(canvasId) ?? null) : null),
         executionTimeoutLimits: input.executionTimeoutLimits,
+        canViewMembers: input.canViewMembers,
     };
 }

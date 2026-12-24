@@ -1,4 +1,5 @@
 import { Dialog } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     ChangeDetectionStrategy,
@@ -20,6 +21,7 @@ import {
     AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
+    largeDialogShellConfig,
     SearchComponent,
     SelectComponent,
     SelectItem,
@@ -52,6 +54,7 @@ import { DocumentStatusFilter } from './configuration-table/configuration-table.
     templateUrl: './naive-rag-configuration.component.html',
     styleUrls: ['./naive-rag-configuration.component.scss'],
     imports: [
+        CdkScrollable,
         FormsModule,
         SearchComponent,
         ConfigurationTableComponent,
@@ -201,18 +204,18 @@ export class NaiveRagConfigurationComponent implements OnInit, RagConfiguration 
 
     openTuneChunkModal({ ragDocumentId, allDocumentIds }: { ragDocumentId: number; allDocumentIds: number[] }) {
         this.tuneChunkOpened.set(true);
-        const dialogRef = this.dialog.open<number>(EditFileParametersDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: {
-                ragId: this.naiveRagId(),
-                collectionId: this.collectionId(),
-                ragDocumentId,
-                allDocumentIds,
-            },
-            disableClose: true,
-            restoreFocus: false,
-        });
+        const dialogRef = this.dialog.open<number>(
+            EditFileParametersDialogComponent,
+            largeDialogShellConfig({
+                data: {
+                    ragId: this.naiveRagId(),
+                    collectionId: this.collectionId(),
+                    ragDocumentId,
+                    allDocumentIds,
+                },
+                restoreFocus: false,
+            })
+        );
 
         dialogRef.closed.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((lastEditedDocumentId) => {
             this.tuneChunkOpened.set(false);

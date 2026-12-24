@@ -1,11 +1,11 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { filter, finalize, Observable } from 'rxjs';
+import { finalize, Observable } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { PluginStoreInstalledRelease, PluginStoreOrganization } from '../../models/plugin-store.model';
@@ -65,7 +65,7 @@ const WORDINGS: Readonly<Record<PluginStoreAddDialogKind, AddDialogWording>> = {
     templateUrl: './plugin-store-add-dialog.component.html',
     styleUrl: './plugin-store-add-dialog.component.scss',
 })
-export class PluginStoreAddDialogComponent implements OnInit {
+export class PluginStoreAddDialogComponent {
     protected readonly isSubmitting = signal(false);
     protected readonly submitError = signal<string | null>(null);
 
@@ -79,15 +79,6 @@ export class PluginStoreAddDialogComponent implements OnInit {
     private readonly dialogRef = inject<DialogRef<PluginStoreOrganization>>(DialogRef);
     private readonly api = inject(PluginStoreApiService);
     private readonly destroyRef = inject(DestroyRef);
-
-    ngOnInit(): void {
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape'),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe(() => this.close());
-    }
 
     protected confirm(): void {
         if (this.isSubmitting()) return;

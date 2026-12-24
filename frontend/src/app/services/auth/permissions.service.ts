@@ -235,8 +235,9 @@ export class PermissionsService implements StorageService {
         if (this._isSuperadmin()) return '/workspace/main';
         if (active === null) return '/unassigned';
 
+        // The tools are on the Agents page, which shows only them without Agents:Read.
         if (this.can(ResourceCode.Agents, ActionCode.Read)) return '/agents';
-        if (this.can(ResourceCode.Tools, ActionCode.Read)) return '/tools';
+        if (this.can(ResourceCode.Tools, ActionCode.Read)) return '/agents';
         if (this.can(ResourceCode.Flows, ActionCode.Read)) return '/flows/my';
         const storageTab = this.resolveStorageTab();
         if (storageTab) return storageTab;

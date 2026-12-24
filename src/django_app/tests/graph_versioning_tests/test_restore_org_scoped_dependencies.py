@@ -17,11 +17,10 @@ from tables.import_export.enums import EntityType
 from tables.models import (
     AgentNode,
     Graph,
-    McpTool,
-    PythonCodeTool,
     TaskNode,
     WebhookTrigger,
 )
+from tools.models import McpTool, PythonCodeTool
 from tests.fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 

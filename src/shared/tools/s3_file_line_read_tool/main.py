@@ -14,12 +14,12 @@ def main(file_path: str, offset: int = 1, limit: int = 2000) -> str:
             return (
                 f"File '{file_path}' is {info['size']} bytes, exceeding the "
                 f"{MAX_LINE_READ_BYTES // (1024 * 1024)} MB read limit — refusing to read it in full. "
-                "Use s3_file_count_lines_tool to check its size, or narrow offset/limit."
+                "Use File Count Lines Tool to check its size, or narrow offset/limit."
             )
         content = storage.read(file_path)
     except FileNotFoundError:
         return (
-            f"File not found: {file_path}. Use s3_folder_list_tool to check the path."
+            f"File not found: {file_path}. Use Folder List Tool to check the path."
         )
     except PermissionError as e:
         return str(e)

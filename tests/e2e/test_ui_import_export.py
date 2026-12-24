@@ -57,7 +57,7 @@ def test_flow_is_exported_and_imported_back_as_a_copy(
     if review_import.is_visible():
         review_import.click()
     expect(result_dialog).to_be_visible()
-    result_dialog.get_by_test_id("import-result-close-button").click()
+    result_dialog.get_by_test_id("dialog-shell-close-button").click()
 
     copy_name = f"{name} #2"
     poll(

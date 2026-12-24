@@ -1,7 +1,7 @@
 import asyncio
 import json
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from uuid import UUID
 
 import jwt
@@ -531,6 +531,46 @@ async def test_reply_after_the_release_unconfirmed_start_raced_a_slow_start_is_n
     stored = await _conversation(uow_factory, conversation.id)
     assert (stored.tokens_used, stored.turns) == (4, 0)
     assert [m.content for m in await _messages(uow_factory, conversation.id)] == ["hi", "The flow could not be started."]
+
+
+async def test_a_paused_notice_that_beats_the_start_response_keeps_the_run_paused(uow_factory, settings, django, redis_client, client):
+    django.graphs[5] = CHAT_FLOW
+    flows = GatedFlows(settings, transport=django.transport, answer_first=True)
+    orchestrator = ConversationOrchestrator(
+        uow_factory, flows=flows, fanout=RedisFanout(redis_client), limiter=RedisRateLimiter(redis_client),
+        config=RunConfig(callback_url=CALLBACK_URL, ip_message_rate=Rate(30, 60), ip_conversation_rate=Rate(20, 3600)),
+        visitor_token_idle_seconds=30 * 86400,
+    )
+    binding = await _binding(uow_factory)
+    conversation, token, _ = await orchestrator.create(binding.public_key, None, ORIGIN, "1.1.1.1")
+    submit = asyncio.create_task(orchestrator.submit(conversation.id, token, "hi", ORIGIN, "1.1.1.1"))
+    await asyncio.wait_for(flows.blocked.wait(), 5)  # Django created session 100, which paused at once
+    run_id = await _active_run(uow_factory, conversation.id)
+    secret = (await orchestrator.receipt(run_id)).secret
+    changed_at, expires_at = "2030-01-01T12:00:00+00:00", "2030-01-01T13:00:00+00:00"
+    body = json.dumps(
+        {"session_id": 100, "status": "wait_for_user", "sequence": 1, "changed_at": changed_at, "expires_at": expires_at},
+        sort_keys=True, separators=(",", ":"),
+    ).encode()
+    timestamp = str(int(time.time()))
+    notice = await client.post(
+        f"/chat/internal/v1/session-callbacks/{run_id}",
+        content=body,
+        headers={SESSION_ID_HEADER: "100", TIMESTAMP_HEADER: timestamp, SIGNATURE_HEADER: sign(secret, timestamp, body)},
+    )
+    assert (notice.status_code, notice.json()) == (200, {"result": "applied"}), notice.text
+    flows.release.set()
+    result = await submit
+    await flows.aclose()
+
+    assert result.state == SubmitState.PROCESSING
+    assert django.stopped == []
+    stored = await _conversation(uow_factory, conversation.id)
+    assert (stored.run_state, stored.active_run_id) == (RunState.RUNNING, run_id)
+    assert (stored.run_paused_at, stored.run_pause_expires_at) == (datetime.fromisoformat(changed_at), datetime.fromisoformat(expires_at))
+    # The notice promoted the run; the late start response announces nothing more.
+    run_events = [event["type"] for event in await _run_events(uow_factory, conversation.id)]
+    assert run_events == ["run.started", "run.paused"]
 
 
 @pytest.mark.parametrize("released_back_to_bot", [False, True])

@@ -15,11 +15,22 @@ class EntityMapping:
 
 
 class IDMapper:
+    """How the entities of one import landed, and what the import had to drop on the way."""
+
     def __init__(self):
         self._mappings: dict[str, dict[int, EntityMapping]] = defaultdict(dict)
+        self._warnings: list[str] = []
         # The file's entries an import left out, as unsupported or switched off, with
         # their reason (`preparation.leave_out_skipped_entities`), in file order.
         self.skipped: list[dict] = []
+
+    def add_warning(self, warning: str) -> None:
+        """Record something the import changed or dropped; the import answer lists it."""
+        self._warnings.append(warning)
+
+    @property
+    def warnings(self) -> list[str]:
+        return list(self._warnings)
 
     def map(
         self,
@@ -79,6 +90,7 @@ class IDMapper:
         ]
 
     def get_detailed_summary(self, registry) -> dict:
+        """Return the import answer: per entity type what was created and reused, plus `warnings`."""
         summary = {}
 
         for entity_type in self._mappings:
@@ -102,6 +114,7 @@ class IDMapper:
                 },
             }
 
+        summary["warnings"] = self.warnings
         return summary
 
     def _serialize_entity(self, strategy, entity_id):

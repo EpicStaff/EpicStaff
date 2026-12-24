@@ -133,7 +133,7 @@ class World:
 
     def python_tool(self):
         return self.make(
-            "tables.PythonCodeTool",
+            "tools.PythonCodeTool",
             name=self.name("tool"),
             description="tool",
             python_code=self.python_code(),
@@ -142,7 +142,7 @@ class World:
 
     def mcp_tool(self):
         return self.make(
-            "tables.McpTool",
+            "tools.McpTool",
             name=self.name("mcp"),
             transport="https://mcp.example.com/sse",
             tool_name="search",
@@ -328,6 +328,7 @@ class World:
             "tables.Condition", condition_group=group, condition_name="c", condition="True"
         )
         self.make("tables.ScheduleTriggerNode", graph=graph, node_name=self.name("schedule"))
+        self.make("tables.HumanApprovalNode", graph=graph, node_name=self.name("approval"))
 
     def voice_channel(self):
         """A voice channel with Twilio settings."""

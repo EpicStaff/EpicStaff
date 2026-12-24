@@ -1,4 +1,3 @@
-import { DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -7,6 +6,7 @@ import { By } from '@angular/platform-browser';
 import { ProfileService } from '../../../services/auth/profile.service';
 import { API_URL, memberOf, ORGANIZATION_A, PROFILE_URL } from '../../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../../services/config';
+import { provideFakeDialogRef } from '../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { FlowSettingsService } from '../../services/flow-settings.service';
 import { FlowViewOverrideService } from '../../services/flow-view-override.service';
 import { FlowViewOverride } from '../../services/flow-view-settings-api.service';
@@ -45,7 +45,7 @@ describe('FlowSettingsPanelComponent', () => {
                 provideHttpClient(),
                 provideHttpClientTesting(),
                 { provide: ConfigService, useValue: { apiUrl: API_URL } as unknown as ConfigService },
-                { provide: DialogRef, useValue: { close: vi.fn() } },
+                provideFakeDialogRef(),
             ],
         });
         http = TestBed.inject(HttpTestingController);

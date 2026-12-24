@@ -20,6 +20,7 @@ from tables.models.graph_models import (
     DecisionTableNode,
     FileExtractorNode,
     GraphVersion,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -203,6 +204,7 @@ FLOW_BIN_NODE_TYPES: dict[type[Model], str] = {
     WebhookTriggerNode: "webhook-trigger",
     TelegramTriggerNode: "telegram-trigger",
     ScheduleTriggerNode: "schedule-trigger",
+    HumanApprovalNode: "human-approval",
 }
 
 
