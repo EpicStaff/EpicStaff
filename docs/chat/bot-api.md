@@ -209,8 +209,10 @@ Telegram token and an HTTPS endpoint for the pushes.
    it (the option's id, or an index into the message's actions that you keep for a while), not
    the whole action.
 5. **A tapped button** (`callback_query`): look the action up by that short id, call
-   `answerCallbackQuery`, and post it to the messages endpoint as `action`, in the shape your
-   flow expects (with `content` empty, or the button's label).
+   `answerCallbackQuery`, and post it to the messages endpoint with the button's label as
+   `content` and the action as `action`, in the shape your flow expects. A `prompt` button is
+   its text alone, with no `action`. With `content` empty, the desk shows an empty message
+   from the user.
 6. **`conversation.mode_changed`** to `human` or `awaiting_human`: optionally tell the user a
    person will answer. **`conversation.closed`**: optionally tell them the conversation ended;
    their next message opens a new one.

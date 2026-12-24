@@ -24,6 +24,7 @@ import {
     ChatSendResult,
     ChatSnippet,
     ChatTelegramConnectInput,
+    ChatTelegramWebhookStatus,
     ChatTestConversation,
     ChatTicket,
     ChatVisitorMessageExtras,
@@ -125,6 +126,23 @@ export class ChatApiService {
     /** Disconnects the desk's Telegram bot: pushes not yet delivered are dropped. 204 also when none is connected. */
     disconnectTelegram(id: string): Observable<void> {
         return this.http.delete<void>(`${this.operatorUrl}bindings/${id}/telegram`);
+    }
+
+    /**
+     * Reads from Telegram where the connected bot sends its updates. 409 `telegram_not_connected`; 400
+     * `telegram_token_rejected`; 502 `telegram_unavailable`.
+     */
+    getTelegramWebhook(id: string): Observable<ChatTelegramWebhookStatus> {
+        return this.http.get<ChatTelegramWebhookStatus>(`${this.operatorUrl}bindings/${id}/telegram/webhook`);
+    }
+
+    /**
+     * Points the connected bot's webhook at this desk again, with the stored token, replacing whatever address it has
+     * now; answers the desk. 409 `telegram_change_in_progress`, `telegram_not_connected`; 400 `telegram_token_rejected`;
+     * 502 `telegram_unavailable`.
+     */
+    reconnectTelegramWebhook(id: string): Observable<ChatBinding> {
+        return this.http.post<ChatBinding>(`${this.operatorUrl}bindings/${id}/telegram/webhook`, {});
     }
 
     getSnippet(id: string): Observable<ChatSnippet> {

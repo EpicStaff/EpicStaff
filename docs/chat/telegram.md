@@ -59,14 +59,45 @@ while one runs (it may wait for Telegram for up to a minute), a second is refuse
 409 `telegram_change_in_progress` and changes nothing; try it again in a moment. Two desks
 connecting the same bot are kept apart the same way, so only one of them gets it.
 
-The operator API has the same actions, both with `chats:update`:
+## Checking the webhook and reconnecting
+
+**A bot has one webhook.** The desk shows **Connected to @your_bot** as long as it stores the
+bot's token, but it receives the bot's messages only while the bot's webhook points at it.
+Anything else that registers a webhook for the same bot takes it away from the desk: a flow's
+Telegram trigger node, a bridge script, another service or another EpicStaff. So does a
+`deleteWebhook` sent with the token. The desk then receives nothing, and nothing tells it so.
+
+The **Integration** tab asks Telegram (`getWebhookInfo`, with the stored token) where the bot
+sends its updates and shows whether that is this desk. When it is not, it shows the address
+the bot uses now and **Reconnect**. **Reconnect** (needs `chats:update`) registers the desk's
+webhook again with the stored token, replacing that address: whatever used it stops getting
+the bot's messages (a flow trigger set up for the same bot stops firing). It is a reconnect of
+the same bot with **Replace**: the same checks and `telegram_change_in_progress` refusal as
+**Connect**, the replies still waiting are kept, the delivery status starts clear, updates
+Telegram held for the address it replaces are dropped, and it is recorded in the desk's history
+as a change. When the bot already points at this desk, **Reconnect** still registers it again
+(with a reconnect's secret, as above), but keeps the updates Telegram holds for it (customers' messages it could
+not deliver yet): they arrive once the webhook is registered. **Connect** keeps them the same way.
+
+The operator API, with `chats:update` unless noted:
 
 | Call | Body | Answer |
 |---|---|---|
 | `POST /chat/operator/v1/bindings/{id}/telegram` | `{bot_token, replace_webhook: false}` | 200, the desk |
 | `DELETE /chat/operator/v1/bindings/{id}/telegram` | | 204, also when nothing was connected |
+| `GET /chat/operator/v1/bindings/{id}/telegram/webhook` (`chats:read`) | | 200, the bot's webhook (below) |
+| `POST /chat/operator/v1/bindings/{id}/telegram/webhook` | | 200, the desk |
 
 Every desk answer has `telegram`: `null`, or `{bot_username, webhook_url, connected_at}`.
+
+The webhook answer is `{url, points_here, pending_update_count, last_error_message,
+last_error_at}`: `url` is where the bot sends its updates (empty when nowhere), `points_here`
+whether that is the desk's `webhook_url`, and `last_error_message` and `last_error_at` (ISO 8601,
+or `null`) Telegram's report of its last failed delivery to `url`. Both calls answer 409
+`telegram_not_connected` for a desk without a bot, and `telegram_token_rejected` and
+`telegram_unavailable` as **Connect** does (below). A stored token no configured
+`CHAT_ENCRYPTION_KEY` decrypts answers `telegram_token_rejected` too (logged as an error): connect
+the bot again with its token.
 
 ## What the user sends
 
@@ -142,12 +173,13 @@ the bridge; the first one that goes through clears it, and so do disconnecting a
 again. A message that was on its way while the desk was disconnected or connected again does not
 change the status when Telegram answers it afterwards.
 
-## Errors when connecting
+## Errors when connecting or reconnecting
 
 | Status / code | Cause |
 |---|---|
 | 400 `validation_error`, `attr` `bot_token` | Not a token in @BotFather's format (`<digits>:<35 or so characters>`). Telegram is not called. |
 | 400 `telegram_token_rejected` | Telegram knows no bot by this token: mistyped, or revoked in @BotFather. |
+| 409 `telegram_not_connected` | Checking or reconnecting the webhook of a desk that has no Telegram bot. Connect one first. |
 | 409 `telegram_needs_https` | `CHAT_PUBLIC_BASE_URL` is not `https://`, or is on a port Telegram does not post to. |
 | 409 `telegram_change_in_progress` | Another **Connect** or **Disconnect** of this desk, its delete, or another desk's **Connect** of the same bot is running. Nothing was changed; try again in a moment. Disconnecting and deleting a desk answer it too, while a **Connect**, **Disconnect** or delete of the same desk runs. |
 | 409 `bot_api_enabled` | The desk has a bot key. |

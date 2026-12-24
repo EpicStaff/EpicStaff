@@ -22,6 +22,7 @@ from domain.errors import (
     TelegramBotInUseError,
     TelegramChangeInProgressError,
     TelegramNeedsHttpsError,
+    TelegramNotConnectedError,
     TelegramTokenRejectedError,
     TelegramUnavailableError,
     TelegramWebhookConflictError,
@@ -32,8 +33,10 @@ from domain.models import Binding
 from domain.telegram import (
     ALLOWED_UPDATES,
     TOKEN_REJECTED_STATUSES,
+    TelegramWebhookInfo,
     accepts_webhook_base,
     is_bot_token,
+    parse_webhook_info,
     secret_hash,
 )
 from loguru import logger
@@ -97,8 +100,9 @@ class TelegramConnector:
         Telegram change of the desk runs, the bot API, the token with Telegram (`getMe`), that
         no other connect of the bot runs, that no other desk has the bot, and the bot's current
         webhook (`getWebhookInfo`). Then registers the desk's webhook with a secret
-        (`setWebhook`, dropping updates still pending) and stores the encrypted token and the
-        secret's hash, clearing any pending secret.
+        (`setWebhook`) and stores the encrypted token and the secret's hash, clearing any
+        pending secret. Updates Telegram still holds are dropped unless the bot's webhook
+        already was the desk's: those are the desk's own, delivered under the new secret.
 
         Reconnecting the same bot is no conflict: its webhook is already the desk's. Its secret
         is the desk's pending one when an earlier reconnect left one that decrypts, else a new
@@ -144,61 +148,150 @@ class TelegramConnector:
             if not accepts_webhook_base(self._base_url):
                 raise TelegramNeedsHttpsError()
             binding = await self.lock_desk(uow, binding_id, org_id)
-            if binding.bot_api_enabled:
-                raise BotApiEnabledError()
-            bot_id, bot_username = await self._bot(bot_token)
-            # Two desks connecting one bot would each set its webhook; one of them would then
-            # store a secret Telegram no longer sends.
-            await self.lock_bot(uow, bot_id)
-            await self._ensure_bot_free(uow, bot_id, binding)
-            url = self.webhook_url(binding.id)
-            current_url = await self._registered_url(bot_token)
-            if current_url not in ("", url) and not replace_webhook:
-                raise TelegramWebhookConflictError(current_url)
-            reconnects = binding.telegram_connected and binding.telegram_bot_id == bot_id
-            if reconnects:
-                # Telegram may take the webhook and its answer still be lost; the bot then posts
-                # with the secret sent to a desk that stays connected. Only for the same bot: a
-                # first connect leaves the desk unconnected, and another bot's updates belong to
-                # chats the desk's stored token does not reach.
-                secret = await self._reconnect_secret(binding)
-            else:
-                secret = new_webhook_secret()
-            self._expect_ok(
-                await self._api.call(
-                    bot_token,
-                    "setWebhook",
-                    {
-                        "url": url,
-                        "secret_token": secret,
-                        "allowed_updates": ALLOWED_UPDATES,
-                        "drop_pending_updates": True,
-                    },
-                )
+            binding = await self._register(
+                uow, binding, org_id, bot_token, replace_webhook=replace_webhook
             )
-            if binding.telegram_connected and binding.telegram_bot_id != bot_id:
-                # The desk switches bots: the old one would keep posting here under a dead
-                # secret. Removed before the commit, while the desk's lock keeps its next
-                # connect from setting that webhook again in between.
-                await self.release_webhook(binding.telegram_token_encrypted, binding.id)
-            try:
-                binding = await self._store_connection(
-                    uow, binding_id, org_id, bot_token, secret, bot_id, bot_username
-                )
-            except (
-                NotFoundError,
-                BotApiEnabledError,
-                TelegramBotInUseError,
-                SQLAlchemyError,
-            ) as error:
-                # Nothing was stored: the webhook just set would post to a desk that does not
-                # take it. A reconnect's desk still takes it, through the pending secret, so
-                # its webhook stays unless the desk is gone.
-                if not reconnects or isinstance(error, NotFoundError):
-                    await self._remove_webhook(bot_token, binding_id)
-                raise
         await self._record(org_id, user_id, binding)
         return binding
+
+    async def reregister_webhook(self, binding_id: UUID, org_id: int, user_id: int) -> Binding:
+        """Point the desk's bot at the desk's webhook again, with the token the desk stores,
+        replacing whatever address the bot sends its updates to now.
+
+        For a desk whose bot was taken over since it connected (a flow's Telegram trigger, a
+        bridge, another service): a reconnect of the same bot with `replace_webhook`, so the
+        same checks, locks, pending secret and failure handling as `connect` apply. Recorded as
+        `updated`, never with the token or secret.
+
+        Raises:
+            NotFoundError: No such desk in `org_id`.
+            TelegramChangeInProgressError: Another Telegram change of the desk, its delete, or
+                another desk's connect of the same bot is running; nothing is changed.
+            TelegramNotConnectedError: The desk has no Telegram bot.
+            TelegramNeedsHttpsError: CHAT_PUBLIC_BASE_URL is no address Telegram posts to.
+            TelegramTokenRejectedError: Telegram no longer takes the stored token, or no
+                configured key decrypts it; connecting again with the bot's token is the remedy.
+            TelegramUnavailableError: Telegram gave no usable answer; the desk keeps its
+                connection and its pending secret, which Telegram may hold.
+        """
+        async with self._uow() as uow:
+            # Under the desk's lock: a connect running meanwhile could otherwise switch the desk
+            # to another bot between the read of the token and its use.
+            binding = await self.lock_desk(uow, binding_id, org_id)
+            if not binding.telegram_connected:
+                raise TelegramNotConnectedError()
+            if not accepts_webhook_base(self._base_url):
+                raise TelegramNeedsHttpsError()
+            bot_token = self._stored_token(binding)
+            binding = await self._register(uow, binding, org_id, bot_token, replace_webhook=True)
+        await self._record(org_id, user_id, binding)
+        return binding
+
+    async def webhook_info(self, binding_id: UUID, org_id: int) -> TelegramWebhookInfo:
+        """Where the desk's bot sends its updates now, by Telegram's `getWebhookInfo`, and
+        whether that is the desk's own webhook.
+
+        Read-only and without the desk's lock: a Telegram change running meanwhile may make the
+        answer stale at once, as any later change of the bot does.
+
+        Raises:
+            NotFoundError: No such desk in `org_id`.
+            TelegramNotConnectedError: The desk has no Telegram bot.
+            TelegramTokenRejectedError: Telegram no longer takes the stored token, or no
+                configured key decrypts it.
+            TelegramUnavailableError: Telegram gave no usable answer.
+        """
+        async with self._uow() as uow:
+            binding = await uow.bindings.get(binding_id, org_id=org_id)
+        if binding is None:
+            raise NotFoundError()
+        if not binding.telegram_connected:
+            raise TelegramNotConnectedError()
+        return await self._current_webhook(self._stored_token(binding), binding.id)
+
+    async def _register(
+        self,
+        uow: AbstractUnitOfWork,
+        binding: Binding,
+        org_id: int,
+        bot_token: str,
+        *,
+        replace_webhook: bool,
+    ) -> Binding:
+        """`connect` from the bot API check on, for a desk read under its lock in `uow`;
+        commits and returns the stored desk."""
+        if binding.bot_api_enabled:
+            raise BotApiEnabledError()
+        bot_id, bot_username = await self._bot(bot_token)
+        # Two desks connecting one bot would each set its webhook; one of them would then
+        # store a secret Telegram no longer sends.
+        await self.lock_bot(uow, bot_id)
+        await self._ensure_bot_free(uow, bot_id, binding)
+        current = await self._current_webhook(bot_token, binding.id)
+        if current.url and not current.points_here and not replace_webhook:
+            raise TelegramWebhookConflictError(current.url)
+        reconnects = binding.telegram_connected and binding.telegram_bot_id == bot_id
+        if reconnects:
+            # Telegram may take the webhook and its answer still be lost; the bot then posts
+            # with the secret sent to a desk that stays connected. Only for the same bot: a
+            # first connect leaves the desk unconnected, and another bot's updates belong to
+            # chats the desk's stored token does not reach.
+            secret = await self._reconnect_secret(binding)
+        else:
+            secret = new_webhook_secret()
+        self._expect_ok(
+            await self._api.call(
+                bot_token,
+                "setWebhook",
+                {
+                    "url": self.webhook_url(binding.id),
+                    "secret_token": secret,
+                    "allowed_updates": ALLOWED_UPDATES,
+                    # Updates Telegram holds for the desk's own webhook are its customers'
+                    # unread messages (held while deliveries failed); they go out under the new
+                    # secret. Those held for another address, or for none, are not the desk's.
+                    "drop_pending_updates": not current.points_here,
+                },
+            )
+        )
+        if binding.telegram_connected and binding.telegram_bot_id != bot_id:
+            # The desk switches bots: the old one would keep posting here under a dead
+            # secret. Removed before the commit, while the desk's lock keeps its next
+            # connect from setting that webhook again in between.
+            await self.release_webhook(binding.telegram_token_encrypted, binding.id)
+        try:
+            return await self._store_connection(
+                uow, binding.id, org_id, bot_token, secret, bot_id, bot_username
+            )
+        except (
+            NotFoundError,
+            BotApiEnabledError,
+            TelegramBotInUseError,
+            SQLAlchemyError,
+        ) as error:
+            # Nothing was stored: the webhook just set would post to a desk that does not
+            # take it. A reconnect's desk still takes it, through the pending secret, so
+            # its webhook stays unless the desk is gone.
+            if not reconnects or isinstance(error, NotFoundError):
+                await self._remove_webhook(bot_token, binding.id)
+            raise
+
+    def _stored_token(self, binding: Binding) -> str:
+        """The desk's bot token in the clear; never logged.
+
+        Raises:
+            TelegramTokenRejectedError: No configured key decrypts it: unusable as a revoked
+                one, and mended the same way, by connecting again with the bot's token.
+        """
+        try:
+            return self._cipher.decrypt(binding.telegram_token_encrypted)
+        except UndecryptableError as error:
+            logger.warning(
+                "Desk {} has a Telegram token no configured CHAT_ENCRYPTION_KEY decrypts; "
+                "connect the bot again with its token",
+                binding.id,
+            )
+            raise TelegramTokenRejectedError() from error
 
     async def _reconnect_secret(self, binding: Binding) -> str:
         """The secret a reconnect registers: the desk's pending one, when it has one that
@@ -360,7 +453,7 @@ class TelegramConnector:
     async def _remove_webhook(self, token: str, binding_id: UUID) -> None:
         """`release_webhook` for a token in the clear."""
         try:
-            if await self._registered_url(token) != self.webhook_url(binding_id):
+            if not (await self._current_webhook(token, binding_id)).points_here:
                 return
             self._expect_ok(await self._api.call(token, "deleteWebhook"))
         except (TelegramTokenRejectedError, TelegramUnavailableError) as error:
@@ -379,13 +472,19 @@ class TelegramConnector:
             raise TelegramUnavailableError("getMe answered without the bot's id and username")
         return bot["id"], bot["username"]
 
-    async def _registered_url(self, token: str) -> str:
-        """Where the bot sends its updates now; empty when nowhere."""
-        info = self._expect_ok(await self._api.call(token, "getWebhookInfo"))
-        url = info.get("url") if isinstance(info, dict) else None
-        if not isinstance(url, str):
+    async def _current_webhook(self, token: str, binding_id: UUID) -> TelegramWebhookInfo:
+        """Where the bot sends its updates now (`url` empty when nowhere), by
+        `getWebhookInfo`, and whether that is the desk's webhook.
+
+        Raises:
+            TelegramTokenRejectedError: Telegram answered 401 or 404.
+            TelegramUnavailableError: Telegram gave no usable answer, or one without a url.
+        """
+        answer = self._expect_ok(await self._api.call(token, "getWebhookInfo"))
+        info = parse_webhook_info(answer, self.webhook_url(binding_id))
+        if info is None:
             raise TelegramUnavailableError("getWebhookInfo answered without a url")
-        return url
+        return info
 
     @staticmethod
     def _expect_ok(result: TelegramApiResult):

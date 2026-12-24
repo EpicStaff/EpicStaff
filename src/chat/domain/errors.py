@@ -42,6 +42,7 @@ __all__ = [
     "TelegramChangeInProgressError",
     "TelegramConnectedError",
     "TelegramNeedsHttpsError",
+    "TelegramNotConnectedError",
     "TelegramTokenRejectedError",
     "TelegramUnavailableError",
     "TelegramWebhookConflictError",
@@ -237,6 +238,14 @@ class TelegramConnectedError(ChatError):
         "telegram_connected",
         409,
         "Disconnect Telegram first.",
+    )
+
+
+class TelegramNotConnectedError(ChatError):
+    code, status_code, default_message = (
+        "telegram_not_connected",
+        409,
+        "This desk is not connected to a Telegram bot.",
     )
 
 

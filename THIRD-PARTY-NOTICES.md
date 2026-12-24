@@ -3968,9 +3968,9 @@ The cycle-removal helper in the same component follows [Douglas Crockford's cycl
 
 <!-- BEGIN GENERATED: backend -->
 <!-- AUTO-GENERATED — do not edit by hand -->
-<!-- generated: 2026-12-18T17:42:24Z UTC -->
-<!-- commit: 28d3eeba0e71d09d32ea80d4b2fc2acd147e1758 -->
-<!-- lock-hashes: agent:3443b8a3ad2946ee, auditor:934690caf51a8e58, chat:12069686ce0d3bf2, crew:353a3e604bbf2bef, django_app:823a2fa8c8e1ce6a, es_plugins:75cfd593321ada59, foundation:6e6167513da91780, knowledge_new:e1e0e9c453dbc327, manager:513718c9414fe824, plugin_sdk:f99bd50d32be2716, plugins_egress:9a5691273399ac26, realtime:4e9951b1608b53f4, sandbox_new:fcff3fa8f80024e5, shared:65c1a59f70ec0dc0, store_cli:4c3410e4623d32b4, webhook:61f6c555c70983d9, sandbox_new/predefined-requirements.txt:7b42edf33c48cec2, sandbox_new/system-venv-requirements/audio_transcription.txt:f8bd61a7e83b8c32, sandbox_new/system-venv-requirements/builtin_tools.txt:65134f8c24c5e71e, sandbox_new/system-venv-requirements/file_extractor.txt:364643c1d3f14aca -->
+<!-- generated: 2026-12-24T09:36:24Z UTC -->
+<!-- commit: ff9eb67e57f92044c8e138a1ea5333953fb14ace -->
+<!-- lock-hashes: agent:3443b8a3ad2946ee, auditor:934690caf51a8e58, chat:da8f26f03c8703fc, crew:353a3e604bbf2bef, django_app:823a2fa8c8e1ce6a, es_plugins:75cfd593321ada59, foundation:6e6167513da91780, knowledge_new:e1e0e9c453dbc327, manager:513718c9414fe824, plugin_sdk:f99bd50d32be2716, plugins_egress:9a5691273399ac26, realtime:4e9951b1608b53f4, sandbox_new:fcff3fa8f80024e5, shared:65c1a59f70ec0dc0, store_cli:4c3410e4623d32b4, webhook:61f6c555c70983d9, sandbox_new/predefined-requirements.txt:7b42edf33c48cec2, sandbox_new/system-venv-requirements/audio_transcription.txt:f8bd61a7e83b8c32, sandbox_new/system-venv-requirements/builtin_tools.txt:65134f8c24c5e71e, sandbox_new/system-venv-requirements/file_extractor.txt:364643c1d3f14aca -->
 
 ## Backend (Python)
 

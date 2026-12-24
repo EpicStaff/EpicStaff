@@ -23,6 +23,7 @@ import {
     ChatBindingWithSecret,
     ChatContractCheck,
     ChatContractMissing,
+    ChatTelegramWebhookStatus,
 } from '../../models/chat.model';
 import { ChatApiService } from '../../services/chat-api.service';
 import { ChatBindingsDialogComponent, ChatBindingsDialogData } from './chat-bindings-dialog.component';
@@ -75,6 +76,16 @@ const contractCheck = (
     contract_missing: ChatContractMissing = NOTHING_MISSING
 ): ChatContractCheck => ({ contract_errors, contract_missing });
 
+/** Telegram's answer on where a connected desk's bot sends its updates. */
+const webhookPointingHere = (overrides: Partial<ChatTelegramWebhookStatus> = {}): ChatTelegramWebhookStatus => ({
+    url: 'https://chat.example.com/chat/telegram/v1/bindings/b-1/updates',
+    points_here: true,
+    pending_update_count: 0,
+    last_error_message: null,
+    last_error_at: null,
+    ...overrides,
+});
+
 const LIMITS: ChatBindingLimits = {
     defaults: {
         token_budget_per_conversation: 50_000,
@@ -112,6 +123,8 @@ describe('ChatBindingsDialogComponent', () => {
         deleteBotKey: vi.fn(),
         connectTelegram: vi.fn(),
         disconnectTelegram: vi.fn(),
+        getTelegramWebhook: vi.fn(),
+        reconnectTelegramWebhook: vi.fn(),
     };
     const clipboard = { copy: vi.fn<(text: string) => boolean>(() => true) };
     const permissions: { can: (resource: ResourceCode, action?: ActionCode) => boolean } = {
@@ -218,6 +231,7 @@ describe('ChatBindingsDialogComponent', () => {
         chatApi.getBindings.mockReturnValue(of([binding({})]));
         chatApi.getBindingLimits.mockReturnValue(of(LIMITS));
         chatApi.checkContract.mockReturnValue(of(contractCheck()));
+        chatApi.getTelegramWebhook.mockReturnValue(of(webhookPointingHere()));
         TestBed.configureTestingModule({
             imports: [ChatBindingsDialogComponent],
             providers: [
@@ -1415,6 +1429,22 @@ describe('ChatBindingsDialogComponent', () => {
                     },
                     answer: undefined,
                     issues: false,
+                },
+                {
+                    action: "Telegram's Register",
+                    open: () => {
+                        chatApi.getTelegramWebhook.mockReturnValueOnce(
+                            of(webhookPointingHere({ url: '', points_here: false }))
+                        );
+                        return openIntegration(binding({ telegram: CONNECTION }));
+                    },
+                    start: (reply$: Subject<unknown>) => {
+                        chatApi.reconnectTelegramWebhook.mockReturnValue(reply$);
+                        clickInTab('Register');
+                    },
+                    answer: binding({ telegram: CONNECTION, updated_at: 'reconnected' }),
+                    issues: false,
+                    carries: { updated_at: 'reconnected' },
                 },
             ])(
                 'neither saves nor closes while $action runs, and does once it ends',

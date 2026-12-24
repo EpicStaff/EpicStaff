@@ -347,6 +347,21 @@ class TelegramConnectInput(BaseSchema):
     )
 
 
+class TelegramWebhookOutput(BaseSchema):
+    """Where the desk's bot sends its updates now, by Telegram's `getWebhookInfo`."""
+
+    url: str = Field(description="The bot's webhook; empty when it has none.")
+    points_here: bool = Field(
+        description="Whether `url` is this desk's webhook. False: the desk receives nothing "
+        "from the bot until it is registered again (POST on this path)."
+    )
+    pending_update_count: int = Field(description="Updates Telegram holds, not yet delivered.")
+    last_error_message: str | None = Field(
+        description="Telegram's text about its last failed delivery to `url`; null when none."
+    )
+    last_error_at: datetime | None = Field(description="When that delivery failed.")
+
+
 class BotKeyOutput(BaseSchema):
     bot_key: str = Field(
         description="Shown once: only its encryption is stored. The bot sends it as "

@@ -340,7 +340,10 @@ export class ChatBindingsDialogComponent {
     readonly isChangingBotKey = signal(false);
     /** While the public key is being rotated (after its confirm): Save and closing wait, so the new key is shown. */
     readonly isRotatingPublicKey = signal(false);
-    /** While the Telegram tab's connect or disconnect is under way: closing waits, so its answer is not dropped. */
+    /**
+     * While the Telegram tab's Connect, Disconnect or Register is under way: closing waits, so its answer is not
+     * dropped.
+     */
     private readonly isTelegramBusy = computed(() => this.telegramConnection()?.isBusy() ?? false);
     /**
      * A change outside Save (the public key, a bot key, Telegram) is under way: Save and closing the dialog wait for its

@@ -149,17 +149,29 @@ The desk's Telegram connection is described in [telegram.md](telegram.md).
 - **Connect answers `telegram_needs_https`.** `CHAT_PUBLIC_BASE_URL` is `http://` or names a
   port Telegram does not post to. Set it to the deployment's public `https://` address (no port,
   or 443, 80, 88, 8443) and restart `chat`.
-- **Connect, Disconnect or deleting the desk answers `telegram_change_in_progress`.** Another
-  Telegram change of the desk (for a connect, also another desk's connect of the same bot) is
-  still waiting for Telegram. Nothing was changed; try again in a moment.
+- **Connect, Reconnect, Disconnect or deleting the desk answers `telegram_change_in_progress`.**
+  Another Telegram change of the desk (for a connect or reconnect, also another desk's connect
+  of the same bot) is still waiting for Telegram. Nothing was changed; try again in a moment.
 - **Connect shows "This bot already sends its updates to another address".** Something else
   (another service, a flow's webhook trigger, another EpicStaff) is the bot's webhook. Press
   **Replace** only when this desk should take the bot over: the other address stops getting its
   messages. A flow trigger set up for the same bot stops firing.
+- **The desk shows "Connected to @your_bot" but receives nothing.** A bot has one webhook, and
+  something else took it: a flow's Telegram trigger node for the same bot, a bridge script,
+  another service or another EpicStaff (or a `deleteWebhook` sent with the token). The
+  **Integration** tab checks the bot's webhook with Telegram and says when it does not point at
+  this desk, with the address it uses now. Press **Reconnect** to point the bot at the desk
+  again; whatever used it then stops getting the bot's messages. If both should get the bot's
+  messages, they cannot: use one bot per receiver. Over the API: `GET` and `POST
+  /chat/operator/v1/bindings/{id}/telegram/webhook` ([telegram.md](telegram.md#checking-the-webhook-and-reconnecting)).
+- **Checking the webhook or Reconnect answers `telegram_token_rejected`.** The stored token was
+  revoked or regenerated in @BotFather, or no configured `CHAT_ENCRYPTION_KEY` decrypts it (the
+  chat log says so). Connect again with the bot's token.
 - **The bot does not answer at all.** Ask Telegram what it sees, with the bot's token:
-  `curl https://api.telegram.org/bot<token>/getWebhookInfo`.
+  `curl https://api.telegram.org/bot<token>/getWebhookInfo` (the **Integration** tab shows the
+  same).
   - `url` is not this desk's webhook (the **Integration** tab shows it): something replaced it.
-    Connect again; it shows the conflict.
+    Press **Reconnect**.
   - `last_error_message` "Wrong response from the webhook: 403 Forbidden": the address nginx
     sees is not in `NGINX_TRUSTED_PROXIES`, so the service takes it for the caller's instead of
     Telegram's ([SSL: real client addresses](../setup/ssl.md#real-client-addresses)). The chat

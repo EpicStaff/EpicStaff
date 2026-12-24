@@ -4,7 +4,7 @@ import { ConfirmationDialogService } from '@shared/components';
 import { of, Subject, throwError } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
-import { CHAT_BINDING_DEFAULTS, ChatBinding } from '../../models/chat.model';
+import { CHAT_BINDING_DEFAULTS, ChatBinding, ChatTelegramWebhookStatus } from '../../models/chat.model';
 import { ChatApiService } from '../../services/chat-api.service';
 import { ChatTelegramConnectionComponent } from './chat-telegram-connection.component';
 
@@ -22,6 +22,19 @@ const CONNECTION = {
     webhook_url: 'https://chat.example.com/chat/telegram/v1/bindings/b-1/updates',
     connected_at: '2026-12-22T10:00:00+00:00',
 };
+
+/** Where Telegram sends the bot's updates, as `GET .../telegram/webhook` answers it. */
+const webhook = (overrides: Partial<ChatTelegramWebhookStatus> = {}): ChatTelegramWebhookStatus => ({
+    url: CONNECTION.webhook_url,
+    points_here: true,
+    pending_update_count: 0,
+    last_error_message: null,
+    last_error_at: null,
+    ...overrides,
+});
+const POINTS_HERE = webhook();
+const ELSEWHERE = webhook({ url: OTHER_HOOK, points_here: false });
+const NO_WEBHOOK = webhook({ url: '', points_here: false });
 
 const binding = (overrides: Partial<ChatBinding> = {}): ChatBinding => ({
     id: 'b-1',
@@ -68,7 +81,12 @@ const refusal = (status: number, code: string, attr: string | null = null, conte
 
 describe('ChatTelegramConnectionComponent', () => {
     let fixture: ComponentFixture<ChatTelegramConnectionComponent>;
-    const chatApi = { connectTelegram: vi.fn(), disconnectTelegram: vi.fn() };
+    const chatApi = {
+        connectTelegram: vi.fn(),
+        disconnectTelegram: vi.fn(),
+        getTelegramWebhook: vi.fn(),
+        reconnectTelegramWebhook: vi.fn(),
+    };
     const confirmation = { confirm: vi.fn(), confirmDelete: vi.fn() };
     const toast = { error: vi.fn(), success: vi.fn(), warning: vi.fn(), info: vi.fn() };
 
@@ -114,9 +132,9 @@ describe('ChatTelegramConnectionComponent', () => {
         return region.textContent?.replace(/\s+/g, ' ').trim() ?? '';
     }
 
-    /** The warning callouts shown, as their text. */
+    /** The warning callouts shown, as their text: the tab's hint messages and the registration card's warnings. */
     function warnings(): string[] {
-        return Array.from(host().querySelectorAll('app-hint-message')).map(
+        return Array.from(host().querySelectorAll('app-hint-message, .telegram-connection__warning')).map(
             (callout) => callout.textContent?.replace(/\s+/g, ' ').trim() ?? ''
         );
     }
@@ -150,6 +168,7 @@ describe('ChatTelegramConnectionComponent', () => {
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         vi.clearAllMocks();
+        chatApi.getTelegramWebhook.mockReturnValue(of(POINTS_HERE));
         TestBed.configureTestingModule({
             imports: [ChatTelegramConnectionComponent],
             providers: [
@@ -408,6 +427,18 @@ describe('ChatTelegramConnectionComponent', () => {
                 tryAnyway: (tab: ChatTelegramConnectionComponent) => tab.replaceWebhook(),
                 fieldShown: true,
             },
+            {
+                state: 'a bot without a webhook',
+                desk: () => binding({ telegram: CONNECTION }),
+                arrange: () => {
+                    chatApi.getTelegramWebhook.mockReturnValue(of(NO_WEBHOOK));
+                    click('Check');
+                },
+                locked: ['Register'],
+                open: [] as string[],
+                tryAnyway: (tab: ChatTelegramConnectionComponent) => tab.reconnectWebhook(),
+                fieldShown: false,
+            },
         ])('changes nothing with $state', ({ desk, arrange, locked, open, tryAnyway, fieldShown }) => {
             render(desk());
             arrange();
@@ -422,6 +453,7 @@ describe('ChatTelegramConnectionComponent', () => {
             fixture.detectChanges();
             expect(chatApi.connectTelegram).toHaveBeenCalledTimes(connectsBefore);
             expect(chatApi.disconnectTelegram).not.toHaveBeenCalled();
+            expect(chatApi.reconnectTelegramWebhook).not.toHaveBeenCalled();
             expect(tokenField() !== null).toBe(fieldShown);
         });
     });
@@ -839,6 +871,346 @@ describe('ChatTelegramConnectionComponent', () => {
             } finally {
                 elsewhere.remove();
             }
+        });
+    });
+
+    describe("where Telegram sends the connected bot's updates", () => {
+        it('reads it for a connected desk, warning of nothing and offering no Register when the desk gets them', () => {
+            render(binding({ telegram: CONNECTION }));
+
+            expect(chatApi.getTelegramWebhook).toHaveBeenCalledExactlyOnceWith('b-1');
+            expect(warnings()).toEqual([]);
+            expect(button('Register')).toBeUndefined();
+        });
+
+        it('reads nothing for a desk without Telegram', () => {
+            render(binding());
+
+            expect(chatApi.getTelegramWebhook).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            { change: 'another bot', telegram: { ...CONNECTION, bot_username: 'new_desk_bot' }, reads: 2 },
+            {
+                change: 'the same bot connected again',
+                telegram: { ...CONNECTION, connected_at: '2026-12-23T09:00:00+00:00' },
+                reads: 2,
+            },
+            { change: 'none (the same connection emitted again)', telegram: { ...CONNECTION }, reads: 1 },
+        ])('reads it again when the connection changes: $change', ({ telegram, reads }) => {
+            render(binding({ telegram: CONNECTION }));
+
+            fixture.componentRef.setInput('binding', binding({ telegram, name: 'Support desk' }));
+            fixture.detectChanges();
+
+            expect(chatApi.getTelegramWebhook).toHaveBeenCalledTimes(reads);
+        });
+
+        it('reads it again on each Check and says what it found, not starting another read while one runs', () => {
+            render(binding({ telegram: CONNECTION }));
+            expect(announced()).toBe('');
+            const answer = new Subject<ChatTelegramWebhookStatus>();
+            chatApi.getTelegramWebhook.mockReturnValue(answer);
+
+            click('Check');
+
+            expect(chatApi.getTelegramWebhook).toHaveBeenCalledTimes(2);
+            expect(announced()).not.toBe('');
+
+            fixture.componentInstance.checkWebhook();
+            fixture.detectChanges();
+            expect(chatApi.getTelegramWebhook).toHaveBeenCalledTimes(2);
+
+            answer.next(ELSEWHERE);
+            fixture.detectChanges();
+            expect(announced()).toContain(OTHER_HOOK);
+
+            const thirdAddress = 'https://third.example.com/hook';
+            chatApi.getTelegramWebhook.mockReturnValue(of(webhook({ url: thirdAddress, points_here: false })));
+            click('Check');
+
+            expect(chatApi.getTelegramWebhook).toHaveBeenCalledTimes(3);
+            expect(announced()).toContain(thirdAddress);
+        });
+
+        // Only the check the user asked for is said: a later re-read of a new connection must not talk over the tab.
+        it.each([
+            {
+                after: 'Check',
+                then: 'the same bot connected again',
+                initial: POINTS_HERE,
+                arrange: () => click('Check'),
+                changes: [{ ...CONNECTION, connected_at: '2026-12-23T09:00:00+00:00' }],
+                reads: 1,
+            },
+            {
+                after: 'Check',
+                then: 'a disconnect and a new connect',
+                initial: POINTS_HERE,
+                arrange: () => click('Check'),
+                changes: [null, { ...CONNECTION, connected_at: '2026-12-23T09:00:00+00:00' }],
+                reads: 1,
+            },
+            {
+                after: 'a successful Register',
+                then: 'another bot',
+                initial: NO_WEBHOOK,
+                arrange: () => {
+                    chatApi.reconnectTelegramWebhook.mockReturnValue(of(binding({ telegram: CONNECTION })));
+                    click('Register');
+                },
+                changes: [{ ...CONNECTION, bot_username: 'new_desk_bot' }],
+                reads: 1,
+            },
+            {
+                after: 'Check and a Save token answered with a webhook conflict',
+                then: 'the same bot connected again',
+                initial: POINTS_HERE,
+                arrange: () => {
+                    click('Check');
+                    chatApi.connectTelegram.mockReturnValue(
+                        refusal(409, 'telegram_webhook_conflict', null, {
+                            current_url: 'https://conflict.example.com/hook',
+                        })
+                    );
+                    click('Change token');
+                    typeToken(TOKEN);
+                    click('Save token');
+                },
+                changes: [{ ...CONNECTION, connected_at: '2026-12-23T09:00:00+00:00' }],
+                reads: 1,
+            },
+        ])('after $after, reads it again but says nothing new when $then', ({ initial, arrange, changes, reads }) => {
+            chatApi.getTelegramWebhook.mockReturnValueOnce(of(initial));
+            render(binding({ telegram: CONNECTION }));
+            arrange();
+            const said = announced();
+            expect(said).not.toBe('');
+            const readsBefore = chatApi.getTelegramWebhook.mock.calls.length;
+            // What a re-read finds differs from what was said, so saying it would change the live region.
+            chatApi.getTelegramWebhook.mockReturnValue(of(ELSEWHERE));
+
+            for (const telegram of changes) {
+                fixture.componentRef.setInput('binding', binding({ telegram }));
+                fixture.detectChanges();
+            }
+
+            expect(chatApi.getTelegramWebhook).toHaveBeenCalledTimes(readsBefore + reads);
+            expect(announced()).toBe(said);
+        });
+
+        it.each([
+            {
+                status: 'points here, its last delivery failed',
+                webhook: webhook({
+                    last_error_message: 'Connection timed out',
+                    last_error_at: '2026-12-23T12:00:00+00:00',
+                }),
+                canUpdate: true,
+                warning: /Connection timed out.*Dec 23, 2026/,
+                reconnect: false,
+            },
+            {
+                status: 'points here, its last delivery failed at no known time',
+                webhook: webhook({ last_error_message: 'Connection timed out', last_error_at: null }),
+                canUpdate: true,
+                warning: /Connection timed out$/,
+                reconnect: false,
+            },
+            {
+                status: 'another address',
+                webhook: ELSEWHERE,
+                canUpdate: true,
+                warning: /./,
+                reconnect: true,
+            },
+            { status: 'no webhook', webhook: NO_WEBHOOK, canUpdate: true, warning: /./, reconnect: true },
+            {
+                status: 'another address, seen without chats:update',
+                webhook: ELSEWHERE,
+                canUpdate: false,
+                warning: /./,
+                reconnect: false,
+            },
+            {
+                status: 'no webhook, seen without chats:update',
+                webhook: NO_WEBHOOK,
+                canUpdate: false,
+                warning: /./,
+                reconnect: false,
+            },
+        ])('warns when it $status (Register offered: $reconnect)', ({ webhook, canUpdate, warning, reconnect }) => {
+            chatApi.getTelegramWebhook.mockReturnValue(of(webhook));
+
+            render(binding({ telegram: CONNECTION }), canUpdate);
+
+            expect(warnings()).toEqual([expect.stringMatching(warning)]);
+            expect(button('Register') !== undefined).toBe(reconnect);
+        });
+
+        it.each([
+            { failure: 'a 502 without a code', reply: () => throwError(() => new HttpErrorResponse({ status: 502 })) },
+            { failure: 'Telegram unreachable', reply: () => refusal(503, 'telegram_unavailable') },
+            { failure: 'the desk disconnected', reply: () => refusal(409, 'telegram_not_connected') },
+            { failure: 'the token refused', reply: () => refusal(400, 'telegram_token_rejected') },
+            { failure: 'any other failure', reply: () => throwError(() => new HttpErrorResponse({ status: 500 })) },
+        ])('shows a read that failed ($failure) unlike a read that succeeded, offering no Register', ({ reply }) => {
+            render(binding({ telegram: CONNECTION }));
+            const succeeded = shown();
+            chatApi.getTelegramWebhook.mockReturnValue(reply());
+
+            render(binding({ telegram: CONNECTION }));
+
+            expect(shown()).not.toBe(succeeded);
+            expect(button('Register')).toBeUndefined();
+        });
+
+        it('asks before taking the bot from another address, naming it, and registers only once confirmed', () => {
+            const address = 'https://other.example.com/hook?bot=1&x=<b>';
+            chatApi.getTelegramWebhook.mockReturnValue(of(webhook({ url: address, points_here: false })));
+            chatApi.reconnectTelegramWebhook.mockReturnValue(new Subject<ChatBinding>());
+            render(binding({ telegram: CONNECTION }));
+
+            confirmation.confirm.mockReturnValue(of(false));
+            click('Register');
+
+            expect(confirmation.confirm).toHaveBeenCalledTimes(1);
+            // The message is HTML: the address is shown as text, never as markup.
+            expect(confirmation.confirm.mock.lastCall?.[0].message).toContain(
+                'https://other.example.com/hook?bot=1&amp;x=&lt;b&gt;'
+            );
+            expect(chatApi.reconnectTelegramWebhook).not.toHaveBeenCalled();
+
+            confirmation.confirm.mockReturnValue(of(true));
+            click('Register');
+
+            expect(chatApi.reconnectTelegramWebhook).toHaveBeenCalledExactlyOnceWith('b-1');
+        });
+
+        it('registers a bot without a webhook at once: no other address loses it', () => {
+            chatApi.getTelegramWebhook.mockReturnValue(of(NO_WEBHOOK));
+            chatApi.reconnectTelegramWebhook.mockReturnValue(new Subject<ChatBinding>());
+            render(binding({ telegram: CONNECTION }));
+
+            click('Register');
+
+            expect(confirmation.confirm).not.toHaveBeenCalled();
+            expect(chatApi.reconnectTelegramWebhook).toHaveBeenCalledExactlyOnceWith('b-1');
+        });
+
+        it('once registered, shows the desk answered, reads the webhook back once and says what it found', () => {
+            const answer = binding({ telegram: CONNECTION, updated_at: '2026-12-23T12:00:00+00:00' });
+            chatApi.getTelegramWebhook.mockReturnValueOnce(of(ELSEWHERE));
+            chatApi.getTelegramWebhook.mockReturnValue(of(webhook({ last_error_message: 'Read timeout expired' })));
+            chatApi.reconnectTelegramWebhook.mockReturnValue(of(answer));
+            confirmation.confirm.mockReturnValue(of(true));
+            render(binding({ telegram: CONNECTION }));
+            const emitted: ChatBinding[] = [];
+            fixture.componentInstance.bindingChange.subscribe((desk) => emitted.push(desk));
+
+            click('Register');
+
+            expect(emitted).toEqual([answer]);
+            expect(toast.success).toHaveBeenCalledTimes(1);
+            expect(chatApi.getTelegramWebhook).toHaveBeenCalledTimes(2);
+            expect(announced()).toContain('Read timeout expired');
+            expect(button('Register')).toBeUndefined();
+        });
+
+        const OTHER_FAILURE = () =>
+            throwError(
+                () =>
+                    new HttpErrorResponse({
+                        status: 500,
+                        error: {
+                            type: 'server_error',
+                            errors: [{ code: 'error', detail: 'Webhook store is down', attr: null }],
+                        },
+                    })
+            );
+
+        it.each([
+            {
+                failure: 'another change in progress',
+                reply: () => refusal(409, 'telegram_change_in_progress'),
+                carries: '',
+            },
+            { failure: 'Telegram unreachable', reply: () => refusal(503, 'telegram_unavailable'), carries: '' },
+            { failure: 'the desk disconnected', reply: () => refusal(409, 'telegram_not_connected'), carries: '' },
+            { failure: 'the token refused', reply: () => refusal(400, 'telegram_token_rejected'), carries: '' },
+            { failure: 'any other failure', reply: OTHER_FAILURE, carries: 'Webhook store is down' },
+        ])(
+            'shows and says why Register failed ($failure), offering to try again until the webhook is read again',
+            ({ reply, carries }) => {
+                chatApi.getTelegramWebhook.mockReturnValue(of(NO_WEBHOOK));
+                chatApi.reconnectTelegramWebhook.mockReturnValue(reply());
+                render(binding({ telegram: CONNECTION }));
+                const before = warnings();
+
+                click('Register');
+
+                const refusalShown = warnings().filter((text) => !before.includes(text));
+                expect(refusalShown).toHaveLength(1);
+                expect(refusalShown[0]).toContain(carries);
+                expect(announced()).not.toBe('');
+                expect(announced()).toContain(carries);
+                expect(button('Try again')?.disabled).toBe(false);
+
+                click('Check');
+
+                expect(warnings()).toEqual(before);
+                expect(button('Register')).toBeDefined();
+            }
+        );
+
+        it("tells Telegram's own refusal of the address apart from the desk, the token or the server standing in the way", () => {
+            chatApi.getTelegramWebhook.mockReturnValue(of(NO_WEBHOOK));
+            render(binding({ telegram: CONNECTION }));
+            const titleAfterRegister = (reply: () => ReturnType<typeof refusal>) => {
+                chatApi.reconnectTelegramWebhook.mockReturnValue(reply());
+                click('Register');
+                const title = host().querySelector('.telegram-connection__warning-title')?.textContent?.trim() ?? '';
+                click('Check');
+                return title;
+            };
+
+            const telegramRefused = titleAfterRegister(() => refusal(503, 'telegram_unavailable'));
+            const otherRefusals = [
+                titleAfterRegister(() => refusal(409, 'telegram_change_in_progress')),
+                titleAfterRegister(() => refusal(409, 'telegram_not_connected')),
+                titleAfterRegister(() => refusal(400, 'telegram_token_rejected')),
+                titleAfterRegister(OTHER_FAILURE),
+            ];
+
+            expect(telegramRefused).not.toBe('');
+            expect(otherRefusals.every((title) => title !== '')).toBe(true);
+            expect(otherRefusals).not.toContain(telegramRefused);
+        });
+
+        it('locks Register and Check while Register runs, sending nothing more meanwhile', () => {
+            chatApi.getTelegramWebhook.mockReturnValue(of(NO_WEBHOOK));
+            chatApi.reconnectTelegramWebhook.mockReturnValue(new Subject<ChatBinding>());
+            render(binding({ telegram: CONNECTION }));
+            const tab = fixture.componentInstance;
+
+            click('Register');
+
+            expect(tab.isBusy()).toBe(true);
+            expect(button('Registering…')?.disabled).toBe(true);
+            expect(button('Check')?.disabled).toBe(true);
+            tab.reconnectWebhook();
+            tab.checkWebhook();
+            fixture.detectChanges();
+            expect(chatApi.reconnectTelegramWebhook).toHaveBeenCalledTimes(1);
+            expect(chatApi.getTelegramWebhook).toHaveBeenCalledTimes(1);
+        });
+
+        it('shows the whole address Telegram sends to when it cannot be read as a URL', () => {
+            chatApi.getTelegramWebhook.mockReturnValue(of(webhook({ url: 'not an address', points_here: false })));
+
+            render(binding({ telegram: CONNECTION }));
+
+            expect(host().textContent).toContain('not an address');
         });
     });
 });

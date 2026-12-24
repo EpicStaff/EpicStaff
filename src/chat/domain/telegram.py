@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -48,6 +49,54 @@ def accepts_webhook_base(public_base_url: str) -> bool:
     except ValueError:
         return False
     return parts.scheme == "https" and bool(parts.hostname) and port in WEBHOOK_PORTS
+
+
+@dataclass(frozen=True)
+class TelegramWebhookInfo:
+    """Where a desk's bot sends its updates, as Telegram's `getWebhookInfo` tells it."""
+
+    # Empty when the bot has no webhook.
+    url: str
+    # Whether `url` is the desk's own webhook.
+    points_here: bool
+    pending_update_count: int
+    # Telegram's text about its last failed delivery to `url`; shown to the desk's owner as text.
+    last_error_message: str | None
+    last_error_at: datetime | None
+
+
+def parse_webhook_info(info, own_url: str) -> TelegramWebhookInfo | None:
+    """`getWebhookInfo`'s `result` for a desk whose webhook is `own_url`; None when it names no
+    url. A field missing or of another type, or a date out of range, reads as none (a count as
+    0)."""
+    url = info.get("url") if isinstance(info, dict) else None
+    if not isinstance(url, str):
+        return None
+    pending = info.get("pending_update_count")
+    message = info.get("last_error_message")
+    error_date = info.get("last_error_date")
+    return TelegramWebhookInfo(
+        url=url,
+        points_here=url == own_url,
+        pending_update_count=_plain_int(pending) or 0,
+        last_error_message=message if isinstance(message, str) and message else None,
+        last_error_at=_timestamp(error_date),
+    )
+
+
+def _timestamp(value) -> datetime | None:
+    """A Unix time as a UTC datetime; None when it is no int, 0, or out of datetime's range."""
+    if not _plain_int(value):
+        return None
+    try:
+        return datetime.fromtimestamp(value, tz=UTC)
+    except (OverflowError, ValueError, OSError):
+        return None
+
+
+def _plain_int(value) -> int | None:
+    # bool is an int subclass; Telegram never sends one for a count or a date.
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def secret_hash(secret: str) -> str:

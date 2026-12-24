@@ -189,6 +189,8 @@ async def test_reconnecting_the_same_desk_is_no_conflict_and_issues_a_new_secret
     assert again.status_code == 200, again.text
     second_secret = telegram.secret
     assert len(telegram.calls("setWebhook")) == 2 and second_secret != first_secret
+    # The bot already posts to the desk: what Telegram holds for it are the desk's customers' unread messages.
+    assert telegram.calls("setWebhook")[-1]["drop_pending_updates"] is False
     # Stored, the new secret is no longer pending.
     assert await secret_hashes(session_factory, binding.id) == (stored_form(second_secret), None)
     stale = await post_update(tg_client, binding.id, first_secret, message_update(42, "hi"))

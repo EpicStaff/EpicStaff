@@ -91,6 +91,19 @@ export interface ChatTelegramConnection {
     connected_at: string;
 }
 
+// `GET /bindings/{id}/telegram/webhook`: where Telegram sends the connected bot's updates now, read from Telegram. Another
+// service or a flow's Telegram trigger may have taken the bot since it was connected, and then the desk gets nothing.
+export interface ChatTelegramWebhookStatus {
+    // The address Telegram sends the bot's updates to; "" when the bot has no webhook.
+    url: string;
+    // Whether `url` is this desk's address.
+    points_here: boolean;
+    pending_update_count: number;
+    // Telegram's last failure to deliver an update to `url`, and when; null while none.
+    last_error_message: string | null;
+    last_error_at: string | null;
+}
+
 // `POST /bindings/{id}/telegram`: `replace_webhook` takes the bot over from a webhook set elsewhere; without it the
 // server refuses with 409 `telegram_webhook_conflict` and names that address.
 export interface ChatTelegramConnectInput {

@@ -127,4 +127,26 @@ describe('ChatApiService', () => {
         httpMock.expectOne({ method: 'DELETE', url }).flush(null, { status: 204, statusText: 'No Content' });
         expect(disconnected).toBe(true);
     });
+
+    it("reads where the desk's bot sends its updates, and points them at the desk again, answering the desk", () => {
+        const url = '/chat/operator/v1/bindings/b-1/telegram/webhook';
+        const status = {
+            url: 'https://other.example.com/hook',
+            points_here: false,
+            pending_update_count: 3,
+            last_error_message: null,
+            last_error_at: null,
+        };
+        let read: unknown;
+        service.getTelegramWebhook('b-1').subscribe((answer) => (read = answer));
+        httpMock.expectOne({ method: 'GET', url }).flush(status);
+        expect(read).toEqual(status);
+
+        let reconnected: ChatBinding | undefined;
+        service.reconnectTelegramWebhook('b-1').subscribe((answer) => (reconnected = answer));
+        const request = httpMock.expectOne({ method: 'POST', url });
+        expect(request.request.body).toEqual({});
+        request.flush({ id: 'b-1', telegram: null });
+        expect(reconnected?.id).toBe('b-1');
+    });
 });

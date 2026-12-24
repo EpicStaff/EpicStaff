@@ -218,6 +218,36 @@ class OperatorController(Controller):
     ) -> None:
         await telegram_connector.disconnect(binding_id, operator.org_id, operator.user_id)
 
+    @get(
+        path="/bindings/{binding_id:uuid}/telegram/webhook",
+        opt={"chats_action": "read"},
+        summary="Where the desk's Telegram bot sends its updates now",
+    )
+    async def telegram_webhook(
+        self, binding_id: UUID, operator: Operator, telegram_connector: TelegramConnector
+    ) -> schemas.TelegramWebhookOutput:
+        return schemas.TelegramWebhookOutput.model_validate(
+            await telegram_connector.webhook_info(binding_id, operator.org_id)
+        )
+
+    @post(
+        path="/bindings/{binding_id:uuid}/telegram/webhook",
+        status_code=status_codes.HTTP_200_OK,
+        opt={"chats_action": "update"},
+        summary="Point the desk's Telegram bot at the desk again, replacing its current webhook",
+    )
+    async def reregister_telegram_webhook(
+        self,
+        binding_id: UUID,
+        operator: Operator,
+        bindings: BindingOrchestrator,
+        telegram_connector: TelegramConnector,
+    ) -> schemas.BindingOutput:
+        binding = await telegram_connector.reregister_webhook(
+            binding_id, operator.org_id, operator.user_id
+        )
+        return _desk_output(bindings, binding)
+
     @post(
         path="/bindings/{binding_id:uuid}/pause",
         status_code=status_codes.HTTP_200_OK,
