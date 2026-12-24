@@ -1049,6 +1049,24 @@ async def test_max_iter_reached():
     assert result.tool_invocations == 2
 
 
+async def test_final_answer_on_the_last_allowed_iteration_is_completed():
+    """The agent finished on its own, so the cap did not cut it off."""
+    llm = FakeLLMClient([tool_chunks("c1", "lookup", "{}"), text_chunks("the answer")])
+    loop = DefaultAgentLoop(llm, agent_cryptographer())
+
+    result = await loop.run(
+        make_context(),
+        StubToolRegistry({"lookup": lambda args: "x"}),
+        RecordingEmitter(),
+        MaxIterAndNoToolCalls(max_iter=2),
+    )
+
+    assert result.stop_reason == "completed"
+    assert result.iterations == 2
+    assert result.tool_invocations == 1
+    assert result.final_text == "the answer"
+
+
 async def test_llm_raises_returns_llm_error_no_on_error():
     """LLMClient.chat raises → stop_reason='llm_error', on_error NOT called (loop no longer emits)."""
     emitter = RecordingEmitter()

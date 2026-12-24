@@ -470,7 +470,15 @@ class ConversationRepository(_Repository, AbstractConversationRepository):
                 ConversationRow.run_state == RunState.IDLE.value,
                 _OPEN,
             )
-            .values(run_state=RunState.STARTING.value, active_since=utcnow())
+            # The pause fields are cleared too: the previous release's container, during an
+            # upgrade or after a rollback, frees the slot without clearing them.
+            .values(
+                run_state=RunState.STARTING.value,
+                active_since=utcnow(),
+                run_paused_at=None,
+                run_pause_expires_at=None,
+                run_notice_sequence=None,
+            )
             .returning(ConversationRow.id)
         )
         return result.scalar_one_or_none() is not None

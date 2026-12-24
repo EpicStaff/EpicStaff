@@ -15,6 +15,7 @@ class EntityType(StrEnum):
     PYTHON_CODE_TOOL = "PythonCodeTool"
     MCP_TOOL = "MCPTool"
     WEBHOOK_TRIGGER = "WebhookTrigger"
+    # CrewAI-era types, kept only so old export files still parse; no strategy handles them.
     AGENT = "Agent"
     CREW = "Project"
     GRAPH = "Flow"
@@ -25,6 +26,7 @@ class EntityType(StrEnum):
     SURFACE = "Surface"
     SOURCE_COLLECTION = "SourceCollection"
 
+    # Kept only so old export files still parse; no strategy handles them.
     AGENT_TAG = "AgentTag"
     CREW_TAG = "CrewTag"
     GRAPH_TAG = "GraphTag"
@@ -33,6 +35,7 @@ class EntityType(StrEnum):
     EMBEDDING_MODEL_TAG = "EmbeddingModelTag"
 
     START_NODE = "StartNode"
+    # Kept only so old export files still parse; no strategy handles it.
     CREW_NODE = "CrewNode"
     PYTHON_NODE = "PythonNode"
     AUDIO_TRANSCRIPTION_NODE = "AudioTranscriptionNode"
@@ -49,10 +52,12 @@ class EntityType(StrEnum):
     KNOWLEDGE_NODE = "KnowledgeNode"
     AGENT_NODE = "AgentNode"
     TASK_NODE = "TaskNode"
+    HUMAN_APPROVAL_NODE = "HumanApprovalNode"
 
 
 class NodeType(StrEnum):
     START_NODE = "StartNode"
+    # Kept only so old export files still parse; no strategy handles it.
     CREW_NODE = "CrewNode"
     PYTHON_NODE = "PythonNode"
     AUDIO_TRANSCRIPTION_NODE = "AudioTranscriptionNode"
@@ -69,3 +74,13 @@ class NodeType(StrEnum):
     KNOWLEDGE_NODE = "KnowledgeNode"
     AGENT_NODE = "AgentNode"
     TASK_NODE = "TaskNode"
+    HUMAN_APPROVAL_NODE = "HumanApprovalNode"
+
+
+class ImportSkipReason(StrEnum):
+    """Why an import left a file's entry out; the `reason` of each `skipped` entry."""
+
+    # Its feature is switched off (the voice configs when realtime is off).
+    DISABLED = "disabled"
+    # No release reads this type any more (`constants.UNSUPPORTED_ENTITY_TYPES`).
+    UNSUPPORTED = "unsupported"

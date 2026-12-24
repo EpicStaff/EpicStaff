@@ -1,7 +1,7 @@
 import pytest
 
-from tables.models import McpTool
 from tables.services.converter_service import ConverterService
+from tools.models import McpTool
 
 
 @pytest.mark.django_db

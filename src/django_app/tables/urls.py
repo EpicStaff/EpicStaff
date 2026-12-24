@@ -10,6 +10,12 @@ from ai_models.views.model_view_sets import (
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from tables.views.approval_pause_views import SessionPauseAPIView
+from tables.views.approval_views import (
+    ApprovalRequestDecideView,
+    ApprovalRequestListView,
+    ApproverCandidatesView,
+)
 from tables.views.execution_timeout_limits_views import ExecutionTimeoutLimitsAPIView
 from tables.views.flow_assistant_views import (
     FlowAssistantAuditView,
@@ -71,32 +77,28 @@ from tables.views.model_view_sets import (
     KeyValueTableViewSet,
     KnowledgeNodeViewSet,
     LabelViewSet,
-    McpToolViewSet,
     PythonCodeResultReadViewSet,
-    PythonCodeToolConfigViewSet,
-    PythonCodeToolViewSet,
     PythonNodeViewSet,
     ScheduleTriggerNodeViewSet,
     SecretViewSet,
     StartNodeModelViewSet,
     SubGraphNodeModelViewSet,
+    SurfaceLabelViewSet,
     TaskNodeViewSet,
     TelegramTriggerNodeViewSet,
-    ToolFilterPresetViewSet,
     ToolLabelViewSet,
     WebhookTriggerNodeViewSet,
     WebhookTriggerViewSet,
 )
 from tables.views.organization_spend_views import OrganizationSpendViewSet
 from tables.views.recycle_bin_views import RecycleBinEmptyView, RecycleBinSettingsView
-from tables.views.sse_views import RunSessionSSEView
+from tables.views.sse_views import ApprovalRequestsSSEView, RunSessionSSEView
 from tables.views.storage_views import StorageAPIView
 from tables.views.subflow_dispatch_views import SubflowDispatchAPIView
 from tables.views.transfer_job_views import TransferJobViewSet
 from tables.views.views import (
     CancelRagIndexingView,
     GetUpdates,
-    NotifyEmailView,
     ProcessRagIndexingEstimateView,
     ProcessRagIndexingView,
     PythonNodeLastTestInputView,
@@ -117,8 +119,6 @@ router.register(r"llm-configs", LLMConfigReadWriteViewSet)
 router.register(r"decision-configs", DecisionConfigReadWriteViewSet)
 router.register(r"embedding-models", EmbeddingModelReadWriteViewSet)
 router.register(r"embedding-configs", EmbeddingConfigReadWriteViewSet)
-# DEPRECATED: agents/crews/tasks routes are deprecated. Use agentnodes/tasknodes instead.
-router.register(r"python-code-tool", PythonCodeToolViewSet)
 router.register(r"python-code-result", PythonCodeResultReadViewSet, basename="python-code-result")
 router.register(r"source-collections", SourceCollectionViewSet, basename="sourcecollection")
 
@@ -127,7 +127,6 @@ collection_documents_viewset = CollectionDocumentsViewSet.as_view({"get": "list"
 
 # Graphs
 router.register(r"graphs", GraphViewSet, basename="graphs")
-# DEPRECATED: crewnodes route is deprecated. Use agentnodes/tasknodes instead.
 router.register(r"pythonnodes", PythonNodeViewSet)
 router.register(r"file-extractor-nodes", FileExtractorNodeViewSet)
 router.register(r"knowledge-nodes", KnowledgeNodeViewSet)
@@ -150,23 +149,21 @@ router.register(r"decision-table-node", DecisionTableNodeModelViewSet)
 router.register(r"classification-decision-table-node", ClassificationDecisionTableNodeModelViewSet)
 
 router.register(r"sessions", SessionViewSet, basename="session")
-router.register(r"mcp-tools", McpToolViewSet)
 router.register(r"graph-organizations", GraphOrganizationViewSet)
 router.register(r"graph-organization-users", GraphOrganizationUserViewSet)
 router.register(r"naive-rag-document-chunks", NaiveRagChunkViewSet)
 router.register(r"webhook-trigger-nodes", WebhookTriggerNodeViewSet)
 router.register(r"webhook-triggers", WebhookTriggerViewSet)
 router.register(r"telegram-trigger-nodes", TelegramTriggerNodeViewSet)
-router.register(r"python-code-tool-configs", PythonCodeToolConfigViewSet)
 router.register(r"graph-notes", GraphNoteViewSet)
 router.register(r"schedule-trigger-nodes", ScheduleTriggerNodeViewSet)
 
 router.register(r"labels", LabelViewSet)
 router.register(r"audit-filter-presets", AuditFilterPresetViewSet)
 router.register(r"flow-filter-presets", FlowFilterPresetViewSet)
-router.register(r"tool-filter-presets", ToolFilterPresetViewSet)
 router.register(r"tool-labels", ToolLabelViewSet, basename="tool-label")
 router.register(r"agent-labels", AgentLabelViewSet, basename="agent-label")
+router.register(r"surface-labels", SurfaceLabelViewSet, basename="surface-label")
 router.register(r"secrets", SecretViewSet)
 router.register(r"key-value-tables", KeyValueTableViewSet, basename="key-value-tables")
 router.register(
@@ -195,7 +192,6 @@ urlpatterns = [
         name="get-updates",
     ),
     path("sessions/<int:session_id>/stop/", StopSession.as_view(), name="stop-session"),
-    path("notify/email/", NotifyEmailView.as_view(), name="notify-email"),
     path(
         "run-python-code/",
         RunPythonCodeAPIView.as_view(),
@@ -219,6 +215,27 @@ urlpatterns = [
         "internal/sessions/<int:session_id>/subflow-dispatch/",
         SubflowDispatchAPIView.as_view(),
         name="subflow-dispatch",
+    ),
+    path(
+        "internal/sessions/<int:session_id>/pause/",
+        SessionPauseAPIView.as_view(),
+        name="session-pause",
+    ),
+    path(
+        "graphs/<int:graph_id>/approver-candidates/",
+        ApproverCandidatesView.as_view(),
+        name="approver-candidates",
+    ),
+    path("approval-requests/", ApprovalRequestListView.as_view(), name="approval-requests"),
+    path(
+        "approval-requests/<int:request_id>/decide/",
+        ApprovalRequestDecideView.as_view(),
+        name="approval-request-decide",
+    ),
+    path(
+        "approval-requests/subscribe/<int:org_id>/",
+        ApprovalRequestsSSEView.as_view(),
+        name="approval-requests-subscribe",
     ),
     path("default-models/", DefaultModelsAPIView.as_view(), name="default_models"),
     path(

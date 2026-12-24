@@ -5,7 +5,7 @@
         [width]="'240px'"
         [(searchTerm)]="searchTerm"
     />
-    <span class="count-label">{{ usersData().length }} users</span>
+    <span class="count-label">{{ usersData().length }} {{ usersData().length === 1 ? 'user' : 'users' }}</span>
     <div class="toolbar-actions">
         <app-table-column-picker [table]="table" />
         <app-button

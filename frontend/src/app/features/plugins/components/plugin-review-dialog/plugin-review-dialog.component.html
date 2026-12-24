@@ -1,4 +1,8 @@
-<app-dialog-shell dialogTitle="Review plugin package">
+<app-dialog-shell
+    dialogTitle="Review plugin package"
+    [closeDisabled]="busy()"
+    [closeOnBackdrop]="false"
+>
     @if (error(); as failure) {
         <div
             class="dialog__error text-body"

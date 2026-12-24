@@ -1,8 +1,8 @@
 """Password reset by email, and what the API says when the stack has no mail server.
 
 There is no public sign-up in EpicStaff: accounts come from the first-setup call (once) or from
-a superadmin (`/api/admin/users/`), and no email is sent for either. Mail leaves Django in two
-places: the password-reset link and the notify endpoint.
+a superadmin (`/api/admin/users/`), and no email is sent for either. The only mail Django
+sends is the password-reset link.
 
 The mail tests are opt-in (`run_e2e.py --with-mail`, marker `mail`): mailpit catches what
 Django sends and the tests read it through mailpit's HTTP API. Without mailpit they are
@@ -160,16 +160,3 @@ def test_weak_password_keeps_the_reset_token_usable(
 def test_unknown_reset_token_is_refused(anonymous_client: ApiClient) -> None:
     response = confirm_reset(anonymous_client, "not-a-real-token", new_password(), expect=None)
     assert_error(response, 400, "invalid_or_expired_reset_token")
-
-
-@pytest.mark.mail
-def test_notify_endpoint_sends_an_email(mailpit: MailpitClient, user_client: ApiClient) -> None:
-    recipient = f"e2e-notify-{unique_suffix()}@{EMAIL_DOMAIN}"
-    body = user_client.post(
-        "/api/notify/email/",
-        json={"to": recipient, "subject": "e2e notification", "message": "Sent by the e2e suite."},
-    ).json()
-    assert body == {"sent": True}
-    [mail] = mailpit.wait_for_messages(recipient, 1)
-    assert mail["Subject"] == "e2e notification"
-    assert "Sent by the e2e suite." in mailpit.text_of(mail["ID"])

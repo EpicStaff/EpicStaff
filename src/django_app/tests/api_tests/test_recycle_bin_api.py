@@ -22,10 +22,8 @@ from tables.models import (
     KeyValueTable,
     KeyValueTableEntry,
     DocumentMetadata,
-    CrewNode,
     Graph,
     PythonCode,
-    PythonCodeTool,
     PythonNode,
     Secret,
     SourceCollection,
@@ -54,6 +52,7 @@ from tests.api_tests.recycle_bin_cases import (
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.knowledge_content import stored_document_content
+from tools.models import PythonCodeTool
 
 SETTINGS_URL = "/api/recycle-bin/settings/"
 
@@ -544,6 +543,7 @@ FRONTEND_NODE_TYPES = {
     "schedule-trigger",
     "knowledge-retriever",
     "key-value",
+    "human-approval",
 }
 
 
@@ -599,7 +599,7 @@ def test_every_named_flow_node_model_has_a_node_type():
         and _has_node_name_column(model)
     }
 
-    assert named_node_models - {CrewNode} == set(FLOW_BIN_NODE_TYPES)
+    assert named_node_models == set(FLOW_BIN_NODE_TYPES)
 
 
 @pytest.mark.django_db

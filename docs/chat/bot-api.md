@@ -89,6 +89,9 @@ run's result is committed; the reply to the run before is only queued for its pu
 one run answers the **newest** queued message: its `user_message` is that message, and the
 earlier queued ones are in its `chat_history` with the reply to the run before. If that result
 hands the conversation to a person, no run starts: the queued messages wait for the operator.
+A run that waits at a Human approval node stays in flight until someone decides in EpicStaff
+or the wait times out (with no time limit, it waits for good), and nothing is pushed about the
+pause: messages sent meanwhile stay queued.
 
 If the desk is paused or broken by the time the follow-up run would start, the queue is
 dropped: the queued messages stay in the conversation, but no run answers them and nothing is

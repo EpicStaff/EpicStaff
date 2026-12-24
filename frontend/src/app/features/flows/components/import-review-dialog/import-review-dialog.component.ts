@@ -1,4 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import {
     ChangeDetectionStrategy,
     Component,
@@ -11,7 +12,7 @@ import {
     ViewChildren,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ButtonComponent, ConfirmationDialogService } from '@shared/components';
+import { ButtonComponent, ConfirmationDialogService, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { FLOW_NODE_TYPE_LABELS } from '@shared/models';
 import { finalize } from 'rxjs/operators';
@@ -30,6 +31,8 @@ import { getEntityTypeResult, getTotalItemsCount, getVisibleEntityTypes } from '
     selector: 'app-import-review-dialog',
     imports: [
         ButtonComponent,
+        CdkScrollable,
+        DialogShellComponent,
         ImportSummaryTabsComponent,
         EntityGroupComponent,
         ReviewNavigatorComponent,
@@ -128,14 +131,10 @@ export class ImportReviewDialogComponent {
 
     private performImport(): void {
         this.isImporting.set(true);
-        this.dialogRef.disableClose = true;
         this.data
             .importFn()
             .pipe(
-                finalize(() => {
-                    this.isImporting.set(false);
-                    this.dialogRef.disableClose = false;
-                }),
+                finalize(() => this.isImporting.set(false)),
                 takeUntilDestroyed(this.destroyRef)
             )
             .subscribe({

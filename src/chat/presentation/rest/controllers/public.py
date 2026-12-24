@@ -170,7 +170,10 @@ class PublicController(Controller):
 
     @get(
         path="/conversations/{conversation_id:uuid}/stream",
-        summary="SSE: message.created, run.started, run.finished, mode.changed, conversation.closed",
+        summary=(
+            "SSE: message.created, run.started, run.paused, run.resumed, run.finished,"
+            " mode.changed, conversation.closed"
+        ),
     )
     async def stream(
         self,

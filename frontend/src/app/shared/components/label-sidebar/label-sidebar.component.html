@@ -1,19 +1,10 @@
 <div class="sidebar-header">
     <span class="sidebar-title">Label Branches</span>
-    <button
-        type="button"
-        class="close-btn"
-        aria-label="Close sidebar"
-        matTooltip="Close sidebar"
-        matTooltipPosition="right"
+    <app-sidebar-toggle-button
         data-selection-safe
-        (click)="closeSidebar.emit()"
-    >
-        <app-svg-icon
-            icon="x"
-            size="1.5rem"
-        />
-    </button>
+        [expanded]="open()"
+        (toggled)="closeSidebar.emit()"
+    />
 </div>
 
 <div class="sidebar-content">
@@ -120,7 +111,7 @@
             [class.dragging]="draggingLabelId() === item.node.id"
             [style.paddingLeft]="getIndentPadding(item.depth)"
             [style.--label-color]="getLabelIconColor(item.node)"
-            [attr.draggable]="canDragLabel()"
+            [attr.draggable]="canDragLabel() && !item.node.built_in"
             (dragstart)="onLabelDragStart($event, item.node)"
             (dragend)="onLabelDragEnd()"
             (click)="selectLabel(item.node.id)"
@@ -203,53 +194,66 @@
                     matTooltipClass="tree-name-tooltip"
                 >
                     {{ item.node.name }}
+                    @if (item.node.built_in) {
+                        <span class="visually-hidden">, built-in label</span>
+                    }
                 </button>
 
-                <div class="item-actions">
-                    <button
-                        *appHasPermission="[resourceCode(), ActionCode.Create]"
-                        type="button"
-                        class="action-btn"
-                        [attr.aria-label]="'Add sublabel to ' + item.node.name"
-                        (click)="$event.stopPropagation(); startAddChildLabel(item.node.id)"
-                        matTooltip="Add sublabel"
+                @if (item.node.built_in) {
+                    <app-svg-icon
+                        class="lock-icon"
+                        icon="lock"
+                        size="12px"
+                        matTooltip="Built-in label"
                         matTooltipPosition="above"
-                    >
-                        <app-svg-icon
-                            icon="plus"
-                            size="1rem"
-                        />
-                    </button>
-                    <button
-                        *appHasPermission="[resourceCode(), ActionCode.Update]"
-                        type="button"
-                        class="action-btn edit-label-btn"
-                        [attr.aria-label]="'Rename ' + item.node.name"
-                        (click)="$event.stopPropagation(); startRename(item.node)"
-                        matTooltip="Rename"
-                        matTooltipPosition="above"
-                    >
-                        <app-svg-icon
-                            icon="edit-label"
-                            size="0.75rem"
-                        />
-                    </button>
-                    <button
-                        *appHasPermission="[resourceCode(), ActionCode.Delete]"
-                        type="button"
-                        class="action-btn danger"
-                        data-test="label-sidebar-delete-button"
-                        [attr.aria-label]="'Delete ' + item.node.name"
-                        (click)="$event.stopPropagation(); openDeleteDialog(item.node)"
-                        matTooltip="Delete"
-                        matTooltipPosition="above"
-                    >
-                        <app-svg-icon
-                            icon="trash"
-                            size="0.75rem"
-                        />
-                    </button>
-                </div>
+                    />
+                } @else {
+                    <div class="item-actions">
+                        <button
+                            *appHasPermission="[resourceCode(), ActionCode.Create]"
+                            type="button"
+                            class="action-btn"
+                            [attr.aria-label]="'Add sublabel to ' + item.node.name"
+                            (click)="$event.stopPropagation(); startAddChildLabel(item.node.id)"
+                            matTooltip="Add sublabel"
+                            matTooltipPosition="above"
+                        >
+                            <app-svg-icon
+                                icon="plus"
+                                size="1rem"
+                            />
+                        </button>
+                        <button
+                            *appHasPermission="[resourceCode(), ActionCode.Update]"
+                            type="button"
+                            class="action-btn edit-label-btn"
+                            [attr.aria-label]="'Rename ' + item.node.name"
+                            (click)="$event.stopPropagation(); startRename(item.node)"
+                            matTooltip="Rename"
+                            matTooltipPosition="above"
+                        >
+                            <app-svg-icon
+                                icon="edit-label"
+                                size="0.75rem"
+                            />
+                        </button>
+                        <button
+                            *appHasPermission="[resourceCode(), ActionCode.Delete]"
+                            type="button"
+                            class="action-btn danger"
+                            data-test="label-sidebar-delete-button"
+                            [attr.aria-label]="'Delete ' + item.node.name"
+                            (click)="$event.stopPropagation(); openDeleteDialog(item.node)"
+                            matTooltip="Delete"
+                            matTooltipPosition="above"
+                        >
+                            <app-svg-icon
+                                icon="trash"
+                                size="0.75rem"
+                            />
+                        </button>
+                    </div>
+                }
             }
         </div>
 

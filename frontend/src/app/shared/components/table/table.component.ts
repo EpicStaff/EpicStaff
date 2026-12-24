@@ -1,3 +1,4 @@
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { NgTemplateOutlet } from '@angular/common';
 import {
     afterRenderEffect,
@@ -83,6 +84,7 @@ interface HeaderGroupSpan {
     styleUrls: ['./table.component.scss'],
     imports: [
         NgTemplateOutlet,
+        CdkScrollable,
         CheckboxComponent,
         MultiSelectComponent,
         MultiSelectTriggerDirective,

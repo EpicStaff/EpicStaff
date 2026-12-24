@@ -1,5 +1,5 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { Component, computed, HostListener, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, ButtonComponent, DialogShellComponent } from '@shared/components';
@@ -39,11 +39,6 @@ export class CdtGroupDialogComponent {
     public readonly title = this.data.mode === 'edit' ? 'Edit Group' : 'Create Group';
     public readonly colorOptions: readonly CdtSectionColorOption[] = CDT_SECTION_COLOR_OPTIONS;
 
-    @HostListener('keydown.escape')
-    public onEscape(): void {
-        this.cancel();
-    }
-
     public onNameKeydown(event: KeyboardEvent): void {
         if (event.key !== 'Enter') {
             return;
@@ -65,9 +60,5 @@ export class CdtGroupDialogComponent {
             return;
         }
         this.dialogRef.close({ name: this.name().trim(), color: this.selectedColor() });
-    }
-
-    public cancel(): void {
-        this.dialogRef.close(undefined);
     }
 }

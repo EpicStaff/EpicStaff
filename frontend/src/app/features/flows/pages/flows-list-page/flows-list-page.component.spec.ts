@@ -275,6 +275,35 @@ describe('FlowsListPageComponent flow import', () => {
             return outcome;
         }
 
+        it('lists only the code-bearing nodes of each flow in the review, leaving out start, end and legacy crew nodes', async () => {
+            const node = (id: number, node_type: string, node_name: string) => ({ id, node_type, node_name });
+            const envelope = {
+                main_entity: 'Flow',
+                version: 5,
+                Flow: [
+                    {
+                        id: 1,
+                        name: 'Mixed',
+                        nodes: [
+                            node(10, 'StartNode', '__start__'),
+                            node(11, 'CrewNode', 'Research crew'),
+                            node(12, 'PythonNode', 'Clean data'),
+                            node(13, 'EndNode', 'End'),
+                        ],
+                    },
+                    { id: 2, name: 'Crew only', nodes: [node(20, 'CrewNode', 'Research crew')] },
+                ],
+            };
+            file = new File([JSON.stringify(envelope)], 'flow.json');
+
+            const review = await openReview();
+
+            expect(review.allFlowNodes).toEqual({
+                Mixed: [{ id: 12, name: 'Clean data', node_type: 'PythonNode' }],
+                'Crew only': [],
+            });
+        });
+
         it("imports the file only when the review dialog's Import is pressed", async () => {
             const review = await openReview();
 
@@ -598,5 +627,39 @@ describe('FlowsListPageComponent list preferences', () => {
 
         httpMock.expectNone((request) => request.url === PRESETS_URL);
         expect(filterCount()).toBeNull();
+    });
+});
+
+// Open, the label sidebar's header holds the sidebar toggle; closed, the list's header does. Closed, the label
+// sidebar stays mounted and is only told it is closed (it hides itself), so reopening keeps its state.
+describe('FlowsListPageComponent sidebar toggle', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    const host = () => fixture.nativeElement as HTMLElement;
+    const sidebarState = () => {
+        const sidebar = host().querySelector('app-label-sidebar') as (HTMLElement & { open?: boolean }) | null;
+        return [sidebar?.open ?? null, sidebar];
+    };
+    const mainPaneToggles = () =>
+        Array.from(host().querySelectorAll('app-sidebar-toggle-button button')).map((button) =>
+            button.getAttribute('aria-label')
+        );
+
+    it('keeps the label sidebar while closed, and shows the main-pane toggle only then', () => {
+        renderPage();
+        const [openAtFirst, sidebar] = sidebarState();
+        expect([openAtFirst, mainPaneToggles()]).toEqual([true, []]);
+
+        fixture.componentInstance.toggleSidebar();
+        fixture.detectChanges();
+        expect([sidebarState()[0], sidebarState()[1] === sidebar, mainPaneToggles()]).toEqual([
+            false,
+            true,
+            ['Show sidebar'],
+        ]);
+
+        host().querySelector<HTMLButtonElement>('app-sidebar-toggle-button button')!.click();
+        fixture.detectChanges();
+        expect([sidebarState()[0], sidebarState()[1] === sidebar, mainPaneToggles()]).toEqual([true, true, []]);
     });
 });

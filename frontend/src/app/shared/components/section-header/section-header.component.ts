@@ -20,6 +20,8 @@ export class SectionHeaderComponent {
     menuActions = input<ActionCode[]>([]);
     showAdd = input<boolean>(true);
     showMenu = input<boolean>(false);
+    /** A guided-tour anchor (`data-tour`) on the "+" button. */
+    addTourAnchor = input<string | null>(null);
 
     toggleSection = output<void>();
     add = output<MouseEvent>();

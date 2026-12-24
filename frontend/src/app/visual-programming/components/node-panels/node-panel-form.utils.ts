@@ -39,6 +39,13 @@ export function getValidInputPairs(inputMapPairs: FormArray): AbstractControl[] 
     });
 }
 
+/** The input map's filled-in keys, trimmed: the `{placeholders}` a templated text field may use. */
+export function getInputMapKeys(inputMapPairs: FormArray): string[] {
+    return getValidInputPairs(inputMapPairs)
+        .map((control) => ((control.value as Partial<InputMapPair>).key ?? '').trim())
+        .filter((key) => key.length > 0);
+}
+
 export function parseCommaSeparatedList(value: string | null | undefined): string[] {
     return value
         ? value

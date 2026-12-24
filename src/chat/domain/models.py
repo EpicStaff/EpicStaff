@@ -297,6 +297,13 @@ class Conversation:
     closed_at: datetime | None = None
     # The operator who resolved it; None for any other reason.
     closed_by_user_id: int | None = None
+    # Set while the running run waits for a person in EpicStaff (a Human approval node), from
+    # Django's "session paused" notice; `run_pause_expires_at` is None when the wait has no timeout.
+    # Only a `running` row is paused (not a CHECK yet: see migration 0005).
+    run_paused_at: datetime | None = None
+    run_pause_expires_at: datetime | None = None
+    # The highest notice sequence applied to the run holding the slot; None before any.
+    run_notice_sequence: int | None = None
 
     @property
     def state(self) -> str:
@@ -350,9 +357,39 @@ class Conversation:
         self.closed_by_user_id = by_user_id
         self.visitor_waiting_since = None
         self.queued_since = None
-        self.run_state, self.active_run_id, self.active_since = RunState.IDLE, None, None
+        self.release_run()
         self.late_reply_run_id = None
         return True
+
+    def release_run(self) -> None:
+        """Free the run slot: no run holds it, so none is paused and no notice is counted."""
+        self.run_state, self.active_run_id, self.active_since = RunState.IDLE, None, None
+        self.run_paused_at = self.run_pause_expires_at = None
+        self.run_notice_sequence = None
+
+    def is_new_notice(self, run_id: UUID, sequence: int) -> bool:
+        """Whether a notice of `run_id` is for the run holding the slot and newer than any applied."""
+        return self.active_run_id == run_id and (
+            self.run_notice_sequence is None or sequence > self.run_notice_sequence
+        )
+
+    def pause_run(self, sequence: int, paused_at: datetime, expires_at: datetime | None) -> None:
+        """Record that the run holding the slot waits for a person; a run still starting is running now.
+
+        The notice proves Django started the run, so a `starting` slot moves to `running`.
+        """
+        self.run_state = RunState.RUNNING
+        self.run_paused_at, self.run_pause_expires_at = paused_at, expires_at
+        self.run_notice_sequence = sequence
+
+    def restart_run_timeout(self, now: datetime) -> None:
+        """Count the run timeout from `now`: the run was just seen waiting for a person, which does not count."""
+        self.active_since = now
+
+    def resume_run(self, now: datetime) -> None:
+        """End the run's wait for a person; the run timeout counts again from `now`."""
+        self.run_paused_at = self.run_pause_expires_at = None
+        self.restart_run_timeout(now)
 
     def claim(self, operator_id: int, now: datetime) -> None:
         """Make `operator_id` the holder in human mode, taking it from any other operator.

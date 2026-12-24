@@ -21,6 +21,8 @@ export interface BulkDeleteUsageBucket {
 export interface BulkDeleteUsageReport {
     blocked: boolean;
     by_resource_type: BulkDeleteUsageBucket[];
+    /** Flows only: how many of the flow's sessions wait for approval; deleting it stops them. */
+    waiting_sessions?: number;
 }
 
 export interface BulkDeleteSkippedEntry {
@@ -46,8 +48,11 @@ export interface BulkDeleteOptions {
 /** Implemented by a storage service (or a component that owns its list). */
 export interface BulkDeleteTarget {
     previewBulkDelete(ids: number[]): Observable<BulkDeleteResponse>;
-    /** Real delete; must drop `deleted_ids ∪ not_found_ids` from its cache. */
-    bulkDelete(ids: number[]): Observable<BulkDeleteResponse>;
+    /**
+     * Real delete; must drop `deleted_ids ∪ not_found_ids` from its cache. `waitingSessionsById` is what the dry run
+     * reported as `waiting_sessions` per id (only ids with some); targets without such sessions ignore it.
+     */
+    bulkDelete(ids: number[], waitingSessionsById?: Record<number, number>): Observable<BulkDeleteResponse>;
     removeFromCache(ids: number[]): void;
 }
 

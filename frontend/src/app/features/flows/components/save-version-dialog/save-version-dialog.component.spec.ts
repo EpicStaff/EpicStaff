@@ -1,7 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { SaveVersionDialogComponent } from './save-version-dialog.component';
 
 // jsdom has no ResizeObserver; app-button's collapse directive only needs it to exist.
@@ -13,17 +13,15 @@ class ResizeObserverStub {
 
 describe('SaveVersionDialogComponent', () => {
     let fixture: ComponentFixture<SaveVersionDialogComponent>;
-    let close: ReturnType<typeof vi.fn>;
-    let keydownEvents: Subject<KeyboardEvent>;
+    let dialogRef: FakeDialogRef;
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        close = vi.fn();
-        keydownEvents = new Subject<KeyboardEvent>();
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [SaveVersionDialogComponent],
             providers: [
-                { provide: DialogRef, useValue: { close, keydownEvents } },
+                { provide: DialogRef, useValue: dialogRef },
                 { provide: DIALOG_DATA, useValue: null },
             ],
         });
@@ -51,13 +49,13 @@ describe('SaveVersionDialogComponent', () => {
         type('#versionName', '   ');
 
         expect(createButton().disabled).toBe(true);
-        keydownEvents.next(new KeyboardEvent('keydown', { code: 'KeyS', ctrlKey: true }));
-        expect(close).not.toHaveBeenCalled();
+        dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { code: 'KeyS', ctrlKey: true }));
+        expect(dialogRef.close).not.toHaveBeenCalled();
 
         type('#versionName', '  Release 1  ');
         type('#versionDescription', '  First cut  ');
         createButton().click();
 
-        expect(close).toHaveBeenCalledExactlyOnceWith({ name: 'Release 1', description: 'First cut' });
+        expect(dialogRef.close).toHaveBeenCalledExactlyOnceWith({ name: 'Release 1', description: 'First cut' });
     });
 });

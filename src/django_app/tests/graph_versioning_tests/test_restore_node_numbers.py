@@ -4,17 +4,16 @@ from datetime import datetime, timezone
 
 import pytest
 from django.apps import apps
-from django.urls import reverse
-from rest_framework import status
 
 from tables.graph_versioning.services import GraphVersioningService
-from tables.models import AgentNode, Crew, CrewNode, Graph, PythonCode, PythonNode, StartNode
+from tables.models import AgentNode, Graph, PythonCode, PythonNode, StartNode
 from tables.models.base_models import NumberedNode
 from tables.models.graph_models import (
     AudioTranscriptionNode,
     ClassificationDecisionTableNode,
     DecisionTableNode,
     FileExtractorNode,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     ScheduleTriggerNode,
@@ -151,35 +150,6 @@ def test_restore_mints_numbers_above_every_kept_one_whatever_the_source_order(
 
 
 @pytest.mark.django_db
-def test_restore_mints_a_number_held_by_a_legacy_crew_node_the_wipe_keeps(
-    client_as, admin_acme, acme
-):
-    graph = Graph.objects.create(name="Crew Flow", org=acme)
-    _python_node(graph, "python", 1)
-    crew_node = CrewNode.objects.create(
-        graph=graph,
-        node_name="legacy crew",
-        crew=Crew.objects.create(org=acme, name="legacy"),
-        node_number=4,
-    )
-    version = GraphVersioningService().save_version(graph, name="with crew node")
-    _set_stored_numbers(version, {"python": 4})
-    graph.refresh_from_db()
-    client = client_as(admin_acme)
-    client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
-
-    response = client.post(
-        reverse("graph-versions-restore", args=[version.id]),
-        {"save_version": graph.save_version},
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert dict(graph.python_node_list.values_list("node_name", "node_number")) == {"python": 5}
-    assert CrewNode.objects.get(pk=crew_node.pk).node_number == 4
-
-
-@pytest.mark.django_db
 def test_restore_mints_a_number_held_by_a_binned_node_the_wipe_keeps(numbered_flow, version):
     binned = AgentNode.objects.get(graph=numbered_flow, node_name="fourth")
     AgentNode.all_objects.filter(pk=binned.pk).update(
@@ -193,7 +163,7 @@ def test_restore_mints_a_number_held_by_a_binned_node_the_wipe_keeps(numbered_fl
     assert AgentNode.all_objects.get(pk=binned.pk).node_number == 4
 
 
-def _create_every_numbered_node_type(graph):
+def _create_every_numbered_node_type(graph, approver):
     """One node of every numbered type that a version can hold, numbered #10, #20, ..."""
     nodes = [
         KeyValueNode(graph=graph, node_name="key value"),
@@ -209,10 +179,12 @@ def _create_every_numbered_node_type(graph):
         SubGraphNode(graph=graph, node_name="subgraph"),
         DecisionTableNode(graph=graph, node_name="decision"),
         ClassificationDecisionTableNode(graph=graph, node_name="classification"),
+        HumanApprovalNode(graph=graph, node_name="approval", message="Approve?"),
     ]
     for position, node in enumerate(nodes, start=1):
         node.node_number = position * 10
         node.save()
+    nodes[-1].approver_users.set([approver])
     return nodes
 
 
@@ -226,19 +198,18 @@ def _numbers_by_type(graph):
 
 
 @pytest.mark.django_db
-def test_restore_keeps_the_stored_number_of_every_numbered_node_type(acme):
+def test_restore_keeps_the_stored_number_of_every_numbered_node_type(acme, member_only):
     graph = Graph.objects.create(name="Every Node Flow", org=acme)
-    nodes = _create_every_numbered_node_type(graph)
-    # Legacy CrewNodes are never recreated by a restore: the wipe keeps them.
+    nodes = _create_every_numbered_node_type(graph, approver=member_only)
     numbered_models = {model for model in apps.get_models() if issubclass(model, NumberedNode)}
-    assert {type(node) for node in nodes} == numbered_models - {CrewNode}
+    assert {type(node) for node in nodes} == numbered_models
     stored_numbers = _numbers_by_type(graph)
     version = GraphVersioningService().save_version(graph, name="every node type")
 
     _restore(graph, version)
 
     assert _numbers_by_type(graph) == stored_numbers
-    assert graph.node_number_seq == 130
+    assert graph.node_number_seq == 140
 
 
 @pytest.mark.django_db

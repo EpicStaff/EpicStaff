@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { AppSvgIconComponent } from '@shared/components';
 
 @Component({
@@ -8,4 +8,7 @@ import { AppSvgIconComponent } from '@shared/components';
     styleUrls: ['./empty-detail.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class EmptyDetailComponent {}
+export class EmptyDetailComponent {
+    /** The user sees no agents here, only tools. */
+    readonly toolsOnly = input<boolean>(false);
+}

@@ -1,0 +1,22 @@
+<app-button
+    type="ghost"
+    mod="small"
+    (click)="cancelled.emit()"
+>
+    Cancel
+</app-button>
+<app-button
+    type="ghost"
+    mod="small"
+    (click)="toggleAll.emit()"
+>
+    {{ allSelected() ? 'Deselect all' : 'Select all' }}
+</app-button>
+<app-button
+    type="primary"
+    mod="small"
+    [disabled]="count() === 0"
+    (click)="confirmed.emit()"
+>
+    Export {{ count() }}
+</app-button>

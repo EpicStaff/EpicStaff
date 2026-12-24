@@ -10,6 +10,7 @@ import { EndNode } from '../../core/models/end-node.model';
 import { GetFileExtractorNodeRequest } from '../../core/models/file-extractor.model';
 import { FlowModel } from '../../core/models/flow.model';
 import { GraphNote } from '../../core/models/graph-note.model';
+import { ApproverCandidate, GetHumanApprovalNodeRequest } from '../../core/models/human-approval-node.model';
 import { GetKeyValueNodeRequest } from '../../core/models/key-value-node.model';
 import { GetKnowledgeRetrieverNodeRequest } from '../../core/models/knowledge-retriever-node.model';
 import { PythonNode } from '../../core/models/python-node.model';
@@ -41,6 +42,7 @@ export const LIVE_NODE_ID = {
     classificationTable: 14,
     knowledge: 15,
     keyValue: 16,
+    humanApproval: 17,
 } as const;
 
 /** Stable node uuids, as the backend returns them on every node. */
@@ -61,6 +63,7 @@ export const LIVE_NODE_UUID = {
     classificationTable: '00000000-0000-4000-8000-000000000014',
     knowledge: '00000000-0000-4000-8000-000000000015',
     keyValue: '00000000-0000-4000-8000-000000000016',
+    humanApproval: '00000000-0000-4000-8000-000000000017',
 } as const satisfies Record<keyof typeof LIVE_NODE_ID, string>;
 
 const ID = LIVE_NODE_ID;
@@ -348,6 +351,29 @@ export const liveKeyValue: GetKeyValueNodeRequest = {
     mode: 'write',
     entries: [{ key: 'customer', value: 'variables.customer' }],
 };
+/** The members a Human approval node lists, as the graph GET shows them (read-only). */
+export const LIVE_HUMAN_APPROVERS: ApproverCandidate[] = [
+    { id: 7, name: 'Ada Lovelace', email: 'ada@example.com' },
+    { id: 8, name: 'grace@example.com', email: 'grace@example.com' },
+];
+export const liveHumanApproval: GetHumanApprovalNodeRequest = {
+    ...nodeBase,
+    ...authored,
+    id: ID.humanApproval,
+    uuid: LIVE_NODE_UUID.humanApproval,
+    node_number: 14,
+    created_at: persisted.created_at,
+    graph: 1,
+    node_name: 'Refund approval',
+    message: 'Approve the refund of {amount}?',
+    approver_user_ids: LIVE_HUMAN_APPROVERS.map((approver) => approver.id),
+    approvers: LIVE_HUMAN_APPROVERS,
+    timeout_enabled: false,
+    timeout_seconds: null,
+    approved_next_node_id: ID.end,
+    rejected_next_node_id: null,
+    timeout_next_node_id: null,
+};
 export const liveEdges: Edge[] = [
     { id: 1, graph: 1, start_node_id: ID.start, end_node_id: ID.python, metadata: {} },
     { id: 2, graph: 1, start_node_id: ID.python, end_node_id: ID.decisionTable, metadata: {} },
@@ -363,7 +389,7 @@ export const liveGraph: GraphDto = {
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-02T00:00:00Z',
     save_version: 3,
-    node_number_seq: 13,
+    node_number_seq: 14,
     // The API sends whatever metadata the canvas stored; an empty object is enough for the loaders.
     metadata: {} as FlowModel,
     start_node_list: [liveStart],
@@ -382,5 +408,6 @@ export const liveGraph: GraphDto = {
     classification_decision_table_node_list: [liveClassificationTable],
     knowledge_node_list: [liveKnowledge],
     key_value_node_list: [liveKeyValue],
+    human_approval_node_list: [liveHumanApproval],
     edge_list: liveEdges,
 };

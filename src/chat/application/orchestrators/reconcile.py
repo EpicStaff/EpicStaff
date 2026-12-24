@@ -2,7 +2,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from common.logging import error_summary
-from domain.enums import TERMINAL_RUN_STATUSES
+from domain.enums import RUN_PAUSED_STATUS, TERMINAL_RUN_STATUSES
 from domain.errors import RunNotFoundError
 from domain.models import Conversation
 from loguru import logger
@@ -174,6 +174,17 @@ class Reconciler:
                 run_id, session_id, run.status, result, run.token_usage, final_usage=False
             )
             return 1
+        # Waiting for a person in EpicStaff does not count against the run timeout. Without
+        # Django's notice no deadline is known, so no pause is recorded here either.
+        if run.status == RUN_PAUSED_STATUS:
+            await self._conversations.restart_run_timeout(conversation.id, run_id, now)
+            return 0
+        if conversation.run_paused_at is not None:
+            # Django sends no notice on a resume: this poll is how the chat learns of it.
+            await self._conversations.resume_paused_run(
+                conversation.id, run_id, conversation.run_notice_sequence, now
+            )
+            return 0
         if conversation.active_since < now - self._run_timeout:
             logger.warning("Session {} exceeded the run timeout; stopping it", session_id)
             await self._flows.stop_run(session_id)

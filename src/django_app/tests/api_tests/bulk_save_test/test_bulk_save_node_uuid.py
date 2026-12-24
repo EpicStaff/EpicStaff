@@ -7,6 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 
+from rbac.models import OrganizationUser
 from tables.models import Graph
 from tables.models.base_models import NodeIdentityMixin
 from tables.models.graph_models import (
@@ -17,6 +18,7 @@ from tables.models.graph_models import (
     EndNode,
     FileExtractorNode,
     GraphNote,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -61,6 +63,8 @@ _NODE_PAYLOADS = {
     ScheduleTriggerNode: {"node_name": "schedule trigger"},
     TaskNode: {"node_name": "task"},
     AgentNode: {"node_name": "agent"},
+    # Its approver ids depend on the flow's org: _node_payload adds them.
+    HumanApprovalNode: {"node_name": "human approval", "message": "Approve?"},
 }
 
 _NODE_CONFIGS = pytest.mark.parametrize(
@@ -73,7 +77,12 @@ def _save_url(graph_id: int) -> str:
 
 
 def _node_payload(model, graph: Graph, **overrides) -> dict:
-    return {"graph": graph.id, **_NODE_PAYLOADS[model], **overrides}
+    payload = {"graph": graph.id, **_NODE_PAYLOADS[model]}
+    if model is HumanApprovalNode:
+        payload["approver_user_ids"] = list(
+            OrganizationUser.objects.filter(org_id=graph.org_id).values_list("user_id", flat=True)[:1]
+        )
+    return {**payload, **overrides}
 
 
 def _save(client, graph: Graph, **lists):

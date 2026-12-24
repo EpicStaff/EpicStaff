@@ -1,117 +1,92 @@
+import { LiveAnnouncer } from '@angular/cdk/a11y';
+import { CdkDrag, CdkDragDrop, CdkDropList } from '@angular/cdk/drag-drop';
 import {
-    AfterViewInit,
+    afterNextRender,
     ChangeDetectionStrategy,
     Component,
+    computed,
     ElementRef,
     inject,
+    Injector,
     input,
-    NgZone,
-    OnDestroy,
     output,
-    signal,
-    viewChild,
+    viewChildren,
 } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { AppSvgIconComponent } from '@shared/components';
 
-import { EXPLORER_SECTIONS, ExplorerSectionDef, ExplorerSectionId } from '../../../../../models/explorer.model';
+import {
+    EXPLORER_SECTIONS,
+    ExplorerSectionDef,
+    ExplorerSectionId,
+    LOCKED_SECTION_COUNT,
+} from '../../../../../models/explorer.model';
 
+export interface ExplorerSectionMove {
+    id: ExplorerSectionId;
+    index: number;
+}
+
+/** One row per section: ticking one shows or hides it at once; dragging a row (or Alt+Up/Down) moves the section. */
 @Component({
     selector: 'app-branches-filter',
-    imports: [AppSvgIconComponent, ButtonComponent, MatTooltip],
+    imports: [AppSvgIconComponent, CdkDrag, CdkDropList, MatTooltip],
     templateUrl: './branches-filter.component.html',
     styleUrls: ['./branches-filter.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class BranchesFilterComponent implements AfterViewInit, OnDestroy {
-    private readonly ngZone = inject(NgZone);
+export class BranchesFilterComponent {
+    readonly selected = input.required<Set<ExplorerSectionId>>();
+    readonly order = input.required<ExplorerSectionId[]>();
 
-    selected = input.required<Set<ExplorerSectionId>>();
+    readonly selectedChange = output<Set<ExplorerSectionId>>();
+    readonly move = output<ExplorerSectionMove>();
 
-    save = output<Set<ExplorerSectionId>>();
-    cancel = output<void>();
+    private readonly rows = viewChildren<ElementRef<HTMLElement>>('row');
 
-    readonly sections: ExplorerSectionDef[] = EXPLORER_SECTIONS;
+    protected readonly sections = computed<ExplorerSectionDef[]>(() =>
+        this.order().flatMap((id) => EXPLORER_SECTIONS.filter((section) => section.id === id))
+    );
 
-    readonly draft = signal<Set<ExplorerSectionId> | null>(null);
+    /** Nothing drops above a locked section. */
+    protected readonly canDropAt = (index: number): boolean => index >= LOCKED_SECTION_COUNT;
 
-    private readonly footerRef = viewChild<ElementRef<HTMLElement>>('footer');
-    readonly footerStage = signal<0 | 1 | 2>(0);
-    private resizeObserver: ResizeObserver | null = null;
+    private readonly announcer = inject(LiveAnnouncer);
+    private readonly injector = inject(Injector);
 
-    ngAfterViewInit(): void {
-        const footer = this.footerRef()?.nativeElement;
-        if (!footer || typeof ResizeObserver === 'undefined') return;
-
-        this.ngZone.runOutsideAngular(() => {
-            this.resizeObserver = new ResizeObserver(() => this.evaluateFooter(footer));
-            this.resizeObserver.observe(footer);
-            setTimeout(() => this.evaluateFooter(footer), 0);
-        });
+    protected isChecked(id: ExplorerSectionId): boolean {
+        return this.selected().has(id);
     }
 
-    ngOnDestroy(): void {
-        this.resizeObserver?.disconnect();
-        this.resizeObserver = null;
-    }
-
-    private evaluateFooter(footer: HTMLElement): void {
-        const hideClear = 'filter__footer--hide-clear';
-        const collapseSave = 'filter__footer--collapse-save';
-
-        const fits = (): boolean => footer.scrollWidth - footer.clientWidth <= 1;
-
-        footer.classList.remove(hideClear, collapseSave);
-        let stage: 0 | 1 | 2 = 0;
-
-        if (!fits()) {
-            footer.classList.add(hideClear);
-            stage = 1;
-            if (!fits()) {
-                footer.classList.add(collapseSave);
-                stage = 2;
-            }
-        }
-
-        if (this.footerStage() !== stage) {
-            this.ngZone.run(() => this.footerStage.set(stage));
-        }
-    }
-
-    private currentDraft(): Set<ExplorerSectionId> {
-        return this.draft() ?? new Set(this.selected());
-    }
-
-    isChecked(id: ExplorerSectionId): boolean {
-        return this.currentDraft().has(id);
-    }
-
-    toggle(section: ExplorerSectionDef): void {
+    protected toggle(section: ExplorerSectionDef): void {
         if (section.locked) return;
-        const next = new Set(this.currentDraft());
+        const next = new Set(this.selected());
         if (next.has(section.id)) next.delete(section.id);
         else next.add(section.id);
-        this.draft.set(next);
+        this.selectedChange.emit(next);
     }
 
-    get canClear(): boolean {
-        const draft = this.currentDraft();
-        return this.sections.some((s) => !s.locked && draft.has(s.id));
+    protected onDrop(event: CdkDragDrop<ExplorerSectionDef[], ExplorerSectionDef[], ExplorerSectionDef>): void {
+        if (event.previousIndex === event.currentIndex) return;
+        this.move.emit({ id: event.item.data.id, index: event.currentIndex });
     }
 
-    onClearFilter(): void {
-        const next = new Set<ExplorerSectionId>();
-        for (const section of this.sections) {
-            if (section.locked) next.add(section.id);
-        }
-        this.draft.set(next);
+    /** Alt+ArrowUp / Alt+ArrowDown moves the focused row one place; the focus stays on it. */
+    protected onRowKeydown(event: KeyboardEvent, section: ExplorerSectionDef, index: number): void {
+        if (!event.altKey || section.locked) return;
+        const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+        if (step === 0) return;
+        event.preventDefault();
+        const target = index + step;
+        if (!this.canDropAt(target) || target >= this.order().length) return;
+        this.move.emit({ id: section.id, index: target });
+        this.announcer.announce(`${section.filterLabel} moved to position ${target + 1} of ${this.order().length}`);
+        afterNextRender(() => this.focusRow(section.id), { injector: this.injector });
     }
 
-    onCancel(): void {
-        this.cancel.emit();
-    }
-
-    onSave(): void {
-        this.save.emit(this.currentDraft());
+    private focusRow(id: ExplorerSectionId): void {
+        this.rows()
+            .find((row) => row.nativeElement.dataset['sectionId'] === id)
+            ?.nativeElement.focus();
     }
 }

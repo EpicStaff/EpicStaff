@@ -18,6 +18,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { SpinnerComponent } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
+import { tickingNow } from '@shared/utils';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
@@ -42,7 +43,6 @@ import {
 } from '../../utils/conversation-section.util';
 import { CONVERSATION_SECTION_ICONS } from '../../utils/conversation-section-icon.util';
 import { WAIT_TICK_MS } from '../../utils/conversation-wait.util';
-import { tickingNow } from '../../utils/ticking-now.util';
 import { ConversationListTabsComponent } from '../conversation-list-tabs/conversation-list-tabs.component';
 import { ConversationListToolbarComponent } from '../conversation-list-toolbar/conversation-list-toolbar.component';
 import { ConversationRowComponent, ConversationRowMove } from '../conversation-row/conversation-row.component';

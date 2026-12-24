@@ -627,7 +627,8 @@ SESSION_WARNINGS_GET = {
         "A RAG gets at most one of `knowledge_rag_outdated`, `knowledge_rag_not_searched` and "
         "`knowledge_rag_searched_with_previous_index` per node.\n\n"
         "`collection_name` and `flow_name` are null when the name could not be looked up. "
-        "An entry may also be a plain string: a warning about the run's variables, as "
+        "An entry may also be a plain string: a warning about the run's variables or that the "
+        "agents' Python tools run without file storage, as "
         "earlier versions recorded them. Show a string as it is."
     ),
     "responses": {

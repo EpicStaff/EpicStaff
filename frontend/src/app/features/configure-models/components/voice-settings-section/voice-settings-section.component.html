@@ -8,6 +8,7 @@
             #addButton
             *appHasPermission="[ResourceCode.Voice, ActionCode.Create]"
             type="primary"
+            leftIcon="plus"
             [disabled]="status() === 'error'"
             (click)="onAddChannel()"
             >Create channel</app-button

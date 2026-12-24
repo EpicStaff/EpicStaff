@@ -8,6 +8,13 @@ import { of, Subject, throwError } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
+import {
+    clickBackdrop,
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+    pressEscape,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { FlowsApiService } from '../../../flows/services/flows-api.service';
 import {
     CHAT_BINDING_DEFAULTS,
@@ -216,7 +223,10 @@ describe('ChatBindingsDialogComponent', () => {
             providers: [
                 { provide: ChatApiService, useValue: chatApi },
                 { provide: FlowsApiService, useValue: { getGraphsLight: () => of([{ id: 5, name: 'Support flow' }]) } },
-                { provide: DialogRef, useValue: { close: vi.fn() } },
+                {
+                    provide: DialogRef,
+                    useValue: createFakeDialogRef(),
+                },
                 { provide: ConfirmationDialogService, useValue: { confirm: vi.fn(), confirmDelete: vi.fn() } },
                 {
                     provide: ToastService,
@@ -393,6 +403,18 @@ describe('ChatBindingsDialogComponent', () => {
         clickButton('Rotate key');
         closeButton().click();
         expect(close).toHaveBeenLastCalledWith(expect.objectContaining({ public_key: 'pk-2' }));
+    });
+
+    it('hands the opener what was saved when Escape closes the dialog', () => {
+        const dialogRef = TestBed.inject(DialogRef) as unknown as FakeDialogRef;
+        vi.mocked(TestBed.inject(ConfirmationDialogService).confirm).mockReturnValue(of(true));
+        chatApi.rotateKey.mockReturnValue(of(binding({ public_key: 'pk-2' })));
+        open(binding({}));
+        clickButton('Rotate key');
+
+        dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+
+        expect(closeResults(dialogRef.close)).toEqual([expect.objectContaining({ public_key: 'pk-2' })]);
     });
 
     it("sends the General fields edited in the settings, the bot name not following the desk's name", () => {
@@ -1329,9 +1351,7 @@ describe('ChatBindingsDialogComponent', () => {
         describe('while the public key, a bot key or Telegram changes', () => {
             const closeButton = (): HTMLButtonElement =>
                 (fixture.nativeElement as HTMLElement).querySelector('[data-test="dialog-shell-close-button"] button')!;
-            /** Escape and the backdrop close the dialog only while this is off. */
-            const escapeBlocked = (): boolean | undefined =>
-                (TestBed.inject(DialogRef) as { disableClose?: boolean }).disableClose;
+            const fakeDialogRef = (): FakeDialogRef => TestBed.inject(DialogRef) as unknown as FakeDialogRef;
 
             it.each([
                 {
@@ -1412,11 +1432,12 @@ describe('ChatBindingsDialogComponent', () => {
                     expect(footerButton('Cancel')?.disabled).toBe(true);
                     expect(footerButton('Rotate key')?.disabled).toBe(true);
                     expect(closeButton().disabled).toBe(true);
-                    expect(escapeBlocked()).toBe(true);
                     // Enter in a field submits the form; the opener's code may call close().
                     (fixture.nativeElement as HTMLElement).querySelector('form')!.dispatchEvent(new Event('submit'));
                     component.close();
                     closeButton().click();
+                    pressEscape(fakeDialogRef());
+                    clickBackdrop(fakeDialogRef());
                     fixture.detectChanges();
                     expect(chatApi.updateBinding).not.toHaveBeenCalled();
                     expect(close).not.toHaveBeenCalled();
@@ -1427,9 +1448,11 @@ describe('ChatBindingsDialogComponent', () => {
 
                     if (issues) expect(copyBotKey()).toBe(KEY);
                     expect(footerButton('Save')?.disabled).toBe(false);
-                    expect(escapeBlocked()).toBeFalsy();
-                    clickButton('Cancel');
+                    pressEscape(fakeDialogRef());
                     expect(close).toHaveBeenCalledTimes(1);
+                    if (carries) expect(closeResults(close)).toEqual([expect.objectContaining(carries)]);
+                    clickButton('Cancel');
+                    expect(close).toHaveBeenCalledTimes(2);
                     if (carries) expect(close.mock.lastCall?.[0]).toEqual(expect.objectContaining(carries));
                 }
             );
@@ -1442,15 +1465,18 @@ describe('ChatBindingsDialogComponent', () => {
                 openIntegration(binding({}));
                 clickButton('Rotate key');
                 expect(footerButton('Save')?.disabled).toBe(true);
+                pressEscape(fakeDialogRef());
+                expect(close).not.toHaveBeenCalled();
 
                 reply$.error(new HttpErrorResponse({ status: 500 }));
                 fixture.detectChanges();
 
                 expect(footerButton('Save')?.disabled).toBe(false);
                 expect(footerButton('Rotate key')?.disabled).toBe(false);
-                expect(escapeBlocked()).toBeFalsy();
+                clickBackdrop(fakeDialogRef());
+                expect(closeResults(close)).toEqual([undefined]);
                 clickButton('Cancel');
-                expect(close).toHaveBeenCalledExactlyOnceWith(undefined);
+                expect(closeResults(close)).toEqual([undefined, undefined]);
             });
 
             // Enter in a field submits the form: while busy, an invalid form is left as it is.

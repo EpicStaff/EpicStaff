@@ -13,7 +13,12 @@ from tables.import_export.archive import (
     detect_file_kind,
     temporary_archive,
 )
-from tables.import_export.constants import ARCHIVE_IMPORT_VERSION, MAIN_ENTITY_KEY
+from tables.import_export.constants import (
+    ARCHIVE_IMPORT_VERSION,
+    MAIN_ENTITY_KEY,
+    TOOL_ENTITY_TYPES,
+    TOOLS_MAIN_ENTITY,
+)
 from tables.import_export.enums import EntityType
 from tables.import_export.preparation import convert_to_current_version
 from tables.import_export.registry import entity_registry
@@ -21,6 +26,7 @@ from tables.import_export.services.import_service import ImportService, ImportSe
 from tables.import_export.services.inspect_service import InspectService
 from tables.import_export.version_conversions.base import file_version
 from tables.import_export.version_conversions.exceptions import UnsupportedImportVersionError
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 from tables.validators.run_refusal_validator import assert_no_run_refusals_in_export
 from tables.validators.top_level_node_list_validator import assert_no_top_level_node_lists
@@ -52,9 +58,12 @@ def ensure_job_import_version(envelope: dict) -> None:
 
 
 class ViewSetImportExportService:
-    """Synchronous import and inspection of one main entity's export files."""
+    """Synchronous import and inspection of one main entity's export files.
 
-    def __init__(self, entity_type):
+    `TOOLS_MAIN_ENTITY` takes every tools export: one tool type's or a mixed one.
+    """
+
+    def __init__(self, entity_type: str):
         self.entity_type = entity_type
         self.import_service = ImportService(entity_registry)
 
@@ -78,6 +87,12 @@ class ViewSetImportExportService:
         carries (custom library wheels). `strategy_kwargs` reach every strategy's
         `import_entity` as keyword arguments.
 
+        Returns:
+            The import summary (see `IDMapper.get_detailed_summary`) plus `skipped`: one
+            `{"entity_type", "entity_id", "name", "reason"}` per entry of the file left
+            out as unsupported or switched off (see `leave_out_skipped_entities`), empty
+            when none. `skipped` is not an entity type.
+
         Raises:
             UseImportJobError: The `.zip` is an export of this entity carrying
                 knowledge collections.
@@ -89,7 +104,7 @@ class ViewSetImportExportService:
             effective_permissions = PermissionResolver().resolve(user=user, org_id=org_id)
             id_mapper, registry = self.import_service.import_data(
                 data,
-                self.entity_type,
+                data[MAIN_ENTITY_KEY],
                 settings=settings,
                 org_id=org_id,
                 user=user,
@@ -97,7 +112,7 @@ class ViewSetImportExportService:
                 archive=archive,
                 **strategy_kwargs,
             )
-        return id_mapper.get_detailed_summary(registry)
+        return {**id_mapper.get_detailed_summary(registry), "skipped": id_mapper.skipped}
 
     def import_archive(
         self,
@@ -112,8 +127,9 @@ class ViewSetImportExportService:
         """Import the export archive at `path`; returns the import summary.
 
         Used by the import job, which owns the file and deletes it afterwards. Besides
-        the summary's per-type keys, `skipped` lists the file's entries left out because
-        their feature is switched off (see `leave_out_disabled_entities`), empty when none.
+        the summary's per-type keys, `skipped` lists the file's entries left out as
+        unsupported or because their feature is switched off (see
+        `leave_out_skipped_entities`), empty when none.
         `actor` is who the import's user-action records name (see `ImportService.import_data`).
 
         Raises:
@@ -166,7 +182,7 @@ def read_import_envelope(file):
 
 @contextmanager
 def opened_sync_import(
-    file, *, main_entity: EntityType | None = None
+    file, *, main_entity: str | None = None
 ) -> Iterator[tuple[Any, ImportArchive | None]]:
     """Give the envelope of an upload for an import that runs within the request.
 
@@ -203,6 +219,11 @@ def opened_sync_import(
 def _check_main_entity(data, main_entity) -> None:
     if not isinstance(data, dict):
         raise ValidationError("Invalid import file: expected a JSON object")
+
+    if main_entity == TOOLS_MAIN_ENTITY:
+        if data.get(MAIN_ENTITY_KEY) not in (TOOLS_MAIN_ENTITY, *TOOL_ENTITY_TYPES.values()):
+            raise ValidationError("This file contains no tools export.")
+        return
 
     if data.get(MAIN_ENTITY_KEY) is None:
         raise ValidationError(f"Missing '{MAIN_ENTITY_KEY}' in import file")
@@ -274,6 +295,7 @@ def check_job_archive(path: str, *, main_entity, user, org_id: int) -> None:
     assert_no_top_level_node_lists(data)
     if TriggerNodeInspector.has_any_in_export(data):
         trigger_node_access.assert_user_may_recreate(user, org_id)
+    approver_change_access.assert_user_may_import(user, data, org_id)
     assert_no_run_refusals_in_export(data)
 
 

@@ -33,6 +33,7 @@
 >
     <app-custom-input
         label="Result Variable"
+        [required]="true"
         placeholder="e.g. classification"
         [ngModel]="prompt().result_variable"
         [ngModelOptions]="{ standalone: true }"

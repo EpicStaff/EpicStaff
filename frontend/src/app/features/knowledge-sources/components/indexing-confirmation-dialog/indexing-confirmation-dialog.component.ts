@@ -61,7 +61,7 @@ let nextDialogId = 0;
 /**
  * Asks before indexing starts: how many files, the embedder, the token and cost estimate as it arrives, what
  * indexing costs, and the files to index and re-index. Closes with `true` (confirm), `false` (cancel), `'close'` (the
- * tour) or no result (the close button), which `IndexingConfirmationDialogService` turns into `'close'`.
+ * tour) or no result (the close button or Esc), which `IndexingConfirmationDialogService` turns into `'close'`.
  */
 @Component({
     selector: 'app-indexing-confirmation-dialog',

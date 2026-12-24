@@ -40,10 +40,12 @@ from tables.import_export.utils import ensure_unique_identifier
 from tables.models import (
     Graph,
     GraphOrganization,
+    HumanApprovalNode,
     TelegramTriggerNode,
 )
 from tables.models.graph_models import ClassificationDecisionTablePrompt
 from tables.models.label_models import Label
+from tables.services.approvals.waiting_sessions import WaitingSessionsGuard
 from tables.services.node_number_service import NodeNumberService, source_order_key
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
 from tables.services.storage_grants.actor import grant_actor_for
@@ -241,6 +243,10 @@ class GraphStrategy(EntityImportExportStrategy):
                     imported_uuid,
                 )
             elif holder_is_active:
+                # Before anything is written. The replace gives every node a new runtime
+                # name a waiting session's checkpoint cannot match, and an import has no
+                # way to agree to stop those sessions.
+                WaitingSessionsGuard().enforce([uuid_holder.pk], stop_waiting_sessions=False)
                 replaced_graph = uuid_holder
             else:
                 if uuid_holder:
@@ -363,7 +369,7 @@ class GraphStrategy(EntityImportExportStrategy):
         )
         self.wipe_graph_children(graph)
         # The imported nodes are numbered in source order right above the numbers the
-        # wipe left behind (legacy CrewNodes), so 1..K when nothing survives.
+        # wipe left behind (soft-deleted nodes), so 1..K when nothing survives.
         NodeNumberService().rewind_to_surviving_nodes(graph.id)
         return replaced_telegram_keys
 
@@ -484,6 +490,7 @@ class GraphStrategy(EntityImportExportStrategy):
         self._create_edges(edges_data, graph, node_mapper)
         self._remap_decision_table_references(graph, node_mapper)
         self._remap_classification_decision_table_references(graph, node_mapper)
+        self._remap_human_approval_routes(graph, node_mapper)
         record_last_edits(created_nodes, user)
 
         # need only for versioning system
@@ -699,6 +706,17 @@ class GraphStrategy(EntityImportExportStrategy):
                 if new_id != group.next_node_id:
                     group.next_node_id = new_id
                     group.save(update_fields=["next_node_id"])
+
+    def _remap_human_approval_routes(self, graph: Graph, node_mapper: IDMapper):
+        new_node_ids = set(node_mapper.get_new_ids(NODE_MAPPING_KEY))
+        for node in graph.human_approval_node_list.filter(id__in=new_node_ids):
+            for field_name in HumanApprovalNode.ROUTE_FIELDS:
+                setattr(
+                    node,
+                    field_name,
+                    self._remap_node_reference(getattr(node, field_name), node_mapper),
+                )
+            node.save(update_fields=list(HumanApprovalNode.ROUTE_FIELDS))
 
     def _set_labels(self, graph: Graph, id_mapper: IDMapper, label_ids: list) -> None:
         new_label_ids = [id_mapper.get(EntityType.LABEL, old_id) for old_id in label_ids]

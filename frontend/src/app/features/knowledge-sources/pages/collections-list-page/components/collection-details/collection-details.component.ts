@@ -19,6 +19,7 @@ import {
     ConfirmationDialogService,
     dialogShellConfig,
     DragDropAreaComponent,
+    largeDialogShellConfig,
     SelectComponent,
     SelectItem,
     SpinnerComponent,
@@ -291,12 +292,12 @@ export class CollectionDetailsComponent {
     onFilePreview(id: number): void {
         const collection = this.fullCollection();
         if (!collection) return;
-        this.dialog.open(CreateCollectionDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { collection_id: collection.collection_id, isUpdate: true, initialDocumentId: id },
-            disableClose: true,
-        });
+        this.dialog.open(
+            CreateCollectionDialogComponent,
+            largeDialogShellConfig({
+                data: { collection_id: collection.collection_id, isUpdate: true, initialDocumentId: id },
+            })
+        );
     }
 
     onFileDownload(id: number): void {
@@ -340,12 +341,12 @@ export class CollectionDetailsComponent {
 
         if (!collection) return;
 
-        const dialog = this.dialog.open(CreateCollectionDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { collection_id: collection.collection_id, isUpdate: true },
-            disableClose: true,
-        });
+        const dialog = this.dialog.open(
+            CreateCollectionDialogComponent,
+            largeDialogShellConfig({
+                data: { collection_id: collection.collection_id, isUpdate: true },
+            })
+        );
 
         dialog.closed
             .pipe(

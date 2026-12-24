@@ -35,8 +35,9 @@ class EntityRegistry:
     def is_enabled(self, entity_type: str) -> bool:
         """Whether an import creates `entity_type`; a switched-off one is left out of the file.
 
-        A type without a strategy counts as enabled: the import services skip it on
-        their own, as no longer supported.
+        A type without a strategy counts as enabled: it is not switched off, only
+        unsupported, and `leave_out_skipped_entities` reports the unsupported types
+        (`UNSUPPORTED_ENTITY_TYPES`) on their own.
         """
         check = self._enabled_checks.get(entity_type)
         return check is None or check()

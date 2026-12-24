@@ -1,10 +1,11 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { ImportResult, SkippedImportEntry } from '../../../../core/models/import-result.model';
+import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { ImportResultDialogComponent } from './import-result-dialog.component';
 
 /** jsdom has no ResizeObserver; the dialog watches its summary strip with one. */
@@ -21,6 +22,7 @@ const VOICE_CONFIG_LEFT_OUT: SkippedImportEntry = {
     entity_type: 'OpenAIRealtimeConfig',
     entity_id: 4,
     name: 'Voice assistant',
+    reason: 'disabled',
 };
 
 function render(importResult: ImportResult): HTMLElement {
@@ -30,7 +32,7 @@ function render(importResult: ImportResult): HTMLElement {
             provideRouter([]),
             provideHttpClient(),
             provideHttpClientTesting(),
-            { provide: DialogRef, useValue: { close: vi.fn() } },
+            provideFakeDialogRef(),
             { provide: DIALOG_DATA, useValue: { importResult } },
         ],
     });
@@ -47,7 +49,12 @@ const ELEVENLABS_CONFIG_LEFT_OUT: SkippedImportEntry = {
     entity_type: 'ElevenLabsRealtimeConfig',
     entity_id: 9,
     name: 'Phone line',
+    reason: 'disabled',
 };
+
+function legacyEntry(entityType: string, entityId: number): SkippedImportEntry {
+    return { entity_type: entityType, entity_id: entityId, name: null, reason: 'unsupported' };
+}
 
 describe('ImportResultDialogComponent', () => {
     it.each([
@@ -76,7 +83,7 @@ describe('ImportResultDialogComponent', () => {
                     created: { count: 1, items: [{ id: 1, name: 'Billing' }] },
                     reused: { count: 1, items: [{ id: 2, name: 'Support' }] },
                 },
-                Agent: {
+                PythonCodeTool: {
                     total: 3,
                     created: {
                         count: 3,
@@ -107,4 +114,48 @@ describe('ImportResultDialogComponent', () => {
             }
         }
     );
+
+    it.each([
+        {
+            skippedEntries: 'none',
+            skipped: [],
+            disabledLine: undefined,
+            unsupportedLine: undefined,
+        },
+        {
+            skippedEntries: 'legacy entries only',
+            skipped: [legacyEntry('Agent', 1), legacyEntry('Project', 2), legacyEntry('Agent', 3)],
+            disabledLine: undefined,
+            unsupportedLine: 'Not imported (no longer supported): 2 Agent (legacy), 1 Project (legacy)',
+        },
+        {
+            skippedEntries: 'legacy entries and a voice config',
+            skipped: [VOICE_CONFIG_LEFT_OUT, legacyEntry('CrewNode', 5), legacyEntry('CrewTag', 6)],
+            disabledLine: 'Not imported (voice is off on this server): 1 OpenAI Realtime Model Configuration',
+            unsupportedLine: 'Not imported (no longer supported): 1 Crew Node (legacy), 1 Project Tag (legacy)',
+        },
+    ])(
+        'groups what the server left out by reason when it reports $skippedEntries',
+        ({ skipped, disabledLine, unsupportedLine }) => {
+            const host = render({ skipped });
+
+            expect(text(host, '[data-test="import-result-skipped"]')).toBe(disabledLine);
+            expect(text(host, '[data-test="import-result-unsupported"]')).toBe(unsupportedLine);
+        }
+    );
+
+    it.each([
+        { reported: 'no warnings', warnings: undefined, shown: [] },
+        { reported: 'an empty list', warnings: [], shown: [] },
+        {
+            reported: 'two warnings',
+            warnings: ['Approvers of "Sign-off" were removed.', 'Approvers of "Legal" were removed.'],
+            shown: ['Approvers of "Sign-off" were removed.', 'Approvers of "Legal" were removed.'],
+        },
+    ])('shows each warning the server reports as its own note when it reports $reported', ({ warnings, shown }) => {
+        const host = render({ warnings });
+
+        const notes = Array.from(host.querySelectorAll('app-warning-note'), (note) => note.textContent?.trim());
+        expect(notes).toEqual(shown);
+    });
 });

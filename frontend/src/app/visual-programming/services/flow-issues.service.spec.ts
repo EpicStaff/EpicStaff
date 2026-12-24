@@ -8,7 +8,9 @@ import { ConnectionModel } from '../core/models/connection.model';
 import {
     EndNodeModel,
     FileExtractorNodeModel,
+    HumanApprovalNodeModel,
     KnowledgeRetrieverNodeModel,
+    NodeModel,
     StartNodeModel,
 } from '../core/models/node.model';
 import { FlowService } from './flow.service';
@@ -107,12 +109,69 @@ describe('FlowIssuesService', () => {
             expect(service.issues()).toEqual([]);
         });
 
+        it('does not ask to connect Start when a trigger node can start the flow', () => {
+            const trigger = { ...BASE, id: 'trigger', type: NodeType.TELEGRAM_TRIGGER, node_name: 'Bot', data: {} };
+            flowService.setFlow({ nodes: [start, trigger as unknown as NodeModel], connections: [] });
+
+            expect(service.issues().map((issue) => issue.title)).not.toContain('Connect a node to Start');
+        });
+
         it('drops the server refusal for a Start of this flow, but keeps it for a subflow', () => {
             service.runRefusal.set('No node connected to start node');
             expect(service.issues().map((issue) => issue.id)).not.toContain('run-refusal');
 
             service.runRefusal.set('No node connected to start node in flow "Child" (used by Subflow node "Sub").');
             expect(service.issues().map((issue) => issue.id)).toContain('run-refusal');
+        });
+    });
+
+    describe('Human Approval node', () => {
+        const approvalNode = (data: Partial<HumanApprovalNodeModel['data']>): HumanApprovalNodeModel => ({
+            ...BASE,
+            id: 'approval',
+            type: NodeType.HUMAN_APPROVAL,
+            node_name: 'Refund approval',
+            data: {
+                message: 'Approve the refund?',
+                approver_user_ids: [],
+                approvers: [],
+                response_type: 'boolean',
+                choices: [],
+                allow_multiple_choices: false,
+                allow_other_answer: false,
+                timeout_enabled: false,
+                timeout_seconds: null,
+                ...data,
+            },
+        });
+        const approvalWarnings = () =>
+            service
+                .issues()
+                .filter((issue) => issue.path === 'approval' && issue.type === 'warning')
+                .map((issue) => issue.title);
+        let flowService: FlowService;
+
+        beforeEach(() => {
+            flowService = TestBed.inject(FlowService);
+        });
+
+        it('warns in the node and in the Issues panel when no one is listed to approve', () => {
+            const node = approvalNode({});
+            flowService.setFlow({ nodes: [node], connections: [] });
+
+            expect(service.nodeWarnings(node).map((badge) => badge.label)).toEqual(['No approvers']);
+            expect(approvalWarnings()).toEqual(['No approvers']);
+        });
+
+        it.each([
+            ['member ids', { approver_user_ids: [7] }],
+            ['listed approvers only', { approvers: [{ id: null, name: 'Ana', email: 'ana@example.com' }] }],
+        ])('does not warn when the node has approvers (%s) and a message', (_case, data) => {
+            const node = approvalNode(data);
+            flowService.setFlow({ nodes: [node], connections: [] });
+
+            expect(service.nodeWarnings(node)).toEqual([]);
+            expect(approvalWarnings()).toEqual([]);
         });
     });
 });

@@ -1,0 +1,201 @@
+<div class="approvals-wrapper">
+    <div class="approvals-header">
+        <div class="flows-prefix">
+            <a
+                class="flows-back"
+                routerLink="/flows"
+            >
+                <app-svg-icon
+                    icon="arrow-left"
+                    size="20px"
+                    class="back-arrow"
+                />
+                <span>Flows</span>
+            </a>
+            <span class="slash">/</span>
+            <span class="current">Approvals</span>
+        </div>
+    </div>
+
+    <div class="tab-bar">
+        <div class="tabs">
+            @for (tab of tabs; track tab.status; let last = $last) {
+                <app-tab-button
+                    mod="bar"
+                    [active]="activeTab() === tab.status"
+                    (action)="selectTab(tab.status)"
+                >
+                    <span class="tab__label">{{ tab.label }}</span>
+                    @if (tabCounts(); as counts) {
+                        <span class="tab__count">{{ counts[tab.status] }}</span>
+                    }
+                </app-tab-button>
+                @if (!last) {
+                    <span
+                        class="tab-separator text-h3"
+                        aria-hidden="true"
+                        >/</span
+                    >
+                }
+            }
+        </div>
+
+        <div class="toolbar">
+            <app-search
+                data-testid="approvals-search"
+                mod="small"
+                iconSize="16px"
+                placeholder="Search flows, nodes, questions..."
+                ariaLabel="Search approval requests"
+                [searchTerm]="searchText()"
+                (searchTermChange)="onSearchText($event)"
+            />
+            <app-select
+                data-testid="approvals-type-filter"
+                mod="small"
+                tooltip="Type"
+                [items]="responseTypeItems"
+                [selectedValue]="responseType()"
+                (changed)="changeResponseType($event)"
+            />
+            @if (activeTab() === 'decided') {
+                <app-select
+                    data-testid="approvals-status-filter"
+                    mod="small"
+                    tooltip="Status"
+                    [items]="closedStatusItems"
+                    [selectedValue]="closedStatus()"
+                    (changed)="changeClosedStatus($event)"
+                />
+            }
+            <app-button
+                data-testid="approvals-sort"
+                type="outline-secondary"
+                mod="small"
+                leftIcon="arrow-up-down"
+                iconSize="16px"
+                [tooltip]="sortHint()"
+                (click)="toggleOrder()"
+                >{{ sortLabel() }}</app-button
+            >
+        </div>
+    </div>
+
+    <div class="list-container">
+        @if (loadFailed()) {
+            <app-fetch-error-state
+                title="Couldn't load approval requests"
+                [busy]="isLoading()"
+                (retry)="load()"
+            />
+        } @else if (isLoading()) {
+            <div class="list-state">
+                <app-loading-spinner
+                    size="md"
+                    message="Loading approval requests..."
+                />
+            </div>
+        } @else if (requests().length === 0) {
+            <div class="list-state empty-state">
+                @if (isFiltered()) {
+                    <app-svg-icon
+                        class="empty-state__icon"
+                        icon="search-off"
+                        size="3rem"
+                    />
+                    <p class="empty-state__title text-h4">No matching requests</p>
+                    <p class="empty-state__text text-body">Try another search or filter.</p>
+                } @else if (activeTab() === 'pending') {
+                    <app-svg-icon
+                        class="empty-state__icon"
+                        icon="inbox"
+                        size="3rem"
+                    />
+                    <p class="empty-state__title text-h4">No requests waiting</p>
+                    <p class="empty-state__text text-body">Requests that wait for your decision show up here.</p>
+                } @else {
+                    <app-svg-icon
+                        class="empty-state__icon"
+                        icon="list-check"
+                        size="3rem"
+                    />
+                    <p class="empty-state__title text-h4">No closed requests</p>
+                    <p class="empty-state__text text-body">Requests you or another approver decided show up here.</p>
+                }
+            </div>
+        } @else {
+            @for (group of groups(); track group.flowId) {
+                <section class="flow-group">
+                    <header class="flow-group__header">
+                        <div class="flow-group__title">
+                            <app-svg-icon
+                                class="flow-group__icon"
+                                icon="flows"
+                                size="12px"
+                                aria-hidden="true"
+                            />
+                            <h2 class="flow-group__name text-body-medium">{{ group.name }}</h2>
+                            <span class="flow-group__count text-body-small"
+                                >{{ group.count }} {{ activeTab() === 'pending' ? 'waiting' : 'closed' }}</span
+                            >
+                        </div>
+                        @if (group.canOpenFlow) {
+                            <app-button
+                                type="outline-primary"
+                                mod="small"
+                                rightIcon="arrow-up-right"
+                                iconSize="16px"
+                                (click)="openFlow(group.flowId)"
+                                >Open flow</app-button
+                            >
+                        }
+                    </header>
+                    <ul class="flow-group__requests">
+                        @for (request of group.requests; track request.id) {
+                            <li>
+                                <app-approval-request-row
+                                    [request]="request"
+                                    [deciding]="isDeciding(request.id)"
+                                    [now]="now()"
+                                    [otherAnswerErrors]="otherAnswerErrorsFor(request.id)"
+                                    (decided)="send(request, $event)"
+                                    (draftChanged)="trackDraft(request.id, $event)"
+                                />
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+        }
+    </div>
+
+    <div class="pagination-bar">
+        <div class="rows-per-page">
+            <span class="text-body-medium">Rows per page:</span>
+            <app-number-stepper
+                class="rows-per-page__stepper"
+                data-testid="approvals-rows-per-page"
+                size="sm"
+                ariaLabel="Rows per page"
+                [alwaysShowButtons]="true"
+                [integer]="true"
+                [min]="MIN_PAGE_SIZE"
+                [max]="MAX_PAGE_SIZE"
+                [step]="PAGE_SIZE_STEP"
+                [value]="pageSize()"
+                (changed)="changePageSize($event)"
+            />
+        </div>
+        @if (pageCount() > 1) {
+            <app-pagination-controls
+                data-testid="approvals-pagination"
+                size="sm"
+                [pageSize]="pageSize()"
+                [totalCount]="totalCount()"
+                [currentPage]="currentPage()"
+                [maxPagesToShow]="5"
+                (pageChange)="changePage($event)"
+            />
+        }
+    </div>
+</div>

@@ -12,7 +12,7 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 0 1.875rem 0.25rem 2.5rem;
+        padding: 0 1.875rem 0.25rem var(--space-4xl);
         width: 100%;
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-medium-weight);
@@ -46,7 +46,7 @@
 
     .rows {
         overflow: visible;
-        margin: 0.5rem 0 0.5rem 2.5rem;
+        margin: 0.5rem 0 0.5rem var(--space-4xl);
         width: 574px;
         border-radius: 10px;
         border: 1px solid var(--color-divider-subtle);

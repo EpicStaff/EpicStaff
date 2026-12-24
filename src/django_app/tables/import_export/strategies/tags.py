@@ -3,7 +3,6 @@ from ai_models.models import EmbeddingModelTag, LLMConfigTag, LLMModelTag
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.tags import (
-    AgentTagImportSerializer,
     EmbeddingModelTagImportSerializer,
     GraphTagImportSerializer,
     LLMConfigTagImportSerializer,
@@ -11,7 +10,7 @@ from tables.import_export.serializers.tags import (
 )
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.utils import create_filters
-from tables.models import AgentTag, GraphTag
+from tables.models import GraphTag
 
 # Every field a tag export carries besides its id. Tags are global rows shared by
 # every organization (no org column), so reuse is not org-scoped.
@@ -48,12 +47,6 @@ class BaseTagStrategy(EntityImportExportStrategy):
             .filter(self.get_org_scope_q(org_id))
             .first()
         )
-
-
-class AgentTagStrategy(BaseTagStrategy):
-    entity_type = EntityType.AGENT_TAG
-    serializer_class = AgentTagImportSerializer
-    model_class = AgentTag
 
 
 class GraphTagStrategy(BaseTagStrategy):

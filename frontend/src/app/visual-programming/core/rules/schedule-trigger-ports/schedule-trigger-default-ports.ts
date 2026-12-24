@@ -20,6 +20,7 @@ export const DEFAULT_SCHEDULE_TRIGGER_NODE_PORTS: BasePort[] = [
             'agent-in',
             'knowledge-retriever-in',
             'key-value-in',
+            'human-approval-in',
         ],
         position: 'right',
         color: NODE_COLORS[NodeType.SCHEDULE_TRIGGER],

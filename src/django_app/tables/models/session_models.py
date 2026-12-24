@@ -2,7 +2,6 @@ from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 
-from tables.models.base_models import CrewSessionMessage
 from tables.models.graph_models import GraphOrganizationUser
 
 
@@ -52,6 +51,9 @@ class Session(models.Model):
     time_to_live = models.IntegerField(
         default=3600, help_text="Session lifitime duration in seconds."
     )
+    # Seconds of the time to live spent in running stretches before the last pause, so a
+    # resume continues the countdown instead of restarting it. Not exposed in the API.
+    time_to_live_used = models.IntegerField(default=0)
     finished_at = models.DateTimeField(null=True)
     status_data = models.JSONField(default=dict)
     variables = models.JSONField(default=dict)
@@ -61,6 +63,9 @@ class Session(models.Model):
     )
     entrypoint = models.CharField(null=True, default=None)
     token_usage = models.JSONField(default=dict)
+    # The run's token hard stop, kept so a resume after a Human approval decision runs with
+    # the same budget. Null when the run has none. Not exposed in the API.
+    token_budget = models.PositiveIntegerField(null=True, default=None)
 
     # Binning the flow leaves `graph` set, so a restore brings its sessions back
     # and a purge deletes them (the FK's CASCADE). `graph_user` is binned with the
@@ -106,35 +111,21 @@ class Session(models.Model):
         indexes = [
             # The retention job's pick: finished root sessions, by flow, oldest first. id
             # completes its keyset order, so a batch is one index range with no sort.
-            # finished_at is set once, so status and token-usage updates stay HOT-eligible.
+            # finished_at is set once, so token-usage updates stay HOT-eligible.
             models.Index(
                 fields=["graph", "finished_at", "id"],
                 name="session_root_graph_finished",
                 condition=Q(parent_session__isnull=True, finished_at__isnull=False),
             ),
+            # The manager's 15 s sweeps (src/shared/session_sweep_queries.py) read only
+            # in-flight sessions. It makes status updates non-HOT; a session changes status
+            # only a few times.
+            models.Index(
+                fields=["status", "id"],
+                name="session_in_flight_status",
+                condition=Q(status__in=["run", "pending"]),
+            ),
         ]
-
-
-class UserSessionMessage(CrewSessionMessage):
-    text = models.TextField()
-
-
-class AgentSessionMessage(CrewSessionMessage):
-    agent = models.ForeignKey("Agent", on_delete=models.SET_NULL, null=True, default=None)
-    thought = models.TextField(blank=True, default="")
-    tool = models.TextField(blank=True, default=None, null=True)
-    tool_input = models.TextField(blank=True, default=None, null=True)
-    text = models.TextField(blank=True, default="")
-    result = models.TextField(blank=True, default="")
-
-
-class TaskSessionMessage(CrewSessionMessage):
-    task = models.ForeignKey("Task", on_delete=models.SET_NULL, null=True, default=None)
-    description = models.TextField(blank=True, default="")
-    name = models.TextField(blank=True, default="")
-    expected_output = models.TextField(blank=True, default="")
-    raw = models.TextField(blank=True, default="")
-    agent = models.TextField(blank=True, default="")
 
 
 class SessionWarningMessage(models.Model):

@@ -36,8 +36,8 @@ VOICE_CONFIG_ENTRIES = {
     ],
 }
 SKIPPED_VOICE_CONFIGS = [
-    {"entity_type": "OpenAIRealtimeConfig", "entity_id": 901, "name": "Front desk voice"},
-    {"entity_type": "GeminiRealtimeConfig", "entity_id": 902, "name": "Night line voice"},
+    {"entity_type": "OpenAIRealtimeConfig", "entity_id": 901, "name": "Front desk voice", "reason": "disabled"},
+    {"entity_type": "GeminiRealtimeConfig", "entity_id": 902, "name": "Night line voice", "reason": "disabled"},
 ]
 
 
@@ -179,7 +179,7 @@ def test_a_skipped_entry_is_named_by_its_custom_name_else_its_name_else_not_at_a
         job = _import_by_job(acme_client, admin_acme, acme, classifier, voice_entries)
 
     assert job.result["skipped"] == [
-        {"entity_type": "OpenAIRealtimeConfig", "entity_id": 901, "name": "Front desk voice"},
-        {"entity_type": "OpenAIRealtimeConfig", "entity_id": 903, "name": "Back office voice"},
-        {"entity_type": "OpenAIRealtimeConfig", "entity_id": 904, "name": None},
+        {"entity_type": "OpenAIRealtimeConfig", "entity_id": 901, "name": "Front desk voice", "reason": "disabled"},
+        {"entity_type": "OpenAIRealtimeConfig", "entity_id": 903, "name": "Back office voice", "reason": "disabled"},
+        {"entity_type": "OpenAIRealtimeConfig", "entity_id": 904, "name": None, "reason": "disabled"},
     ]

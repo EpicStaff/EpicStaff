@@ -1,3 +1,4 @@
+import { Dialog, DialogRef } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -162,5 +163,28 @@ describe('WebhookTriggerSelectComponent reload', () => {
         expect(older.cancelled).toBe(true);
         expect(resolved).toEqual([{ ...TRIGGER, is_enabled: false }]);
         httpMock.verify();
+    });
+});
+
+describe('WebhookTriggerSelectComponent create', () => {
+    // Esc closes the create dialog with no result: nothing is created, so nothing is picked.
+    it('opens the create dialog so Esc closes it, and picks nothing when it closes with nothing', () => {
+        const { fixture, onChange, button } = render(true);
+        const open = vi
+            .spyOn(TestBed.inject(Dialog), 'open')
+            .mockReturnValue({ closed: of(undefined) } as unknown as DialogRef<unknown, unknown>);
+        button.click();
+        fixture.detectChanges();
+
+        TestBed.inject(OverlayContainer)
+            .getContainerElement()
+            .querySelector<HTMLButtonElement>('[aria-label="Create webhook trigger"]')!
+            .click();
+        fixture.detectChanges();
+
+        expect(open).toHaveBeenCalledOnce();
+        expect(open.mock.calls[0][1]).not.toHaveProperty('disableClose', true);
+        expect(onChange).not.toHaveBeenCalled();
+        expect(button.textContent?.trim()).toBe('orders');
     });
 });

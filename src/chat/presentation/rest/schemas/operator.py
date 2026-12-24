@@ -470,6 +470,14 @@ class ConversationOutput(BaseSchema):
     closed_by_name: str | None = Field(
         description="That operator's EpicStaff display name; null when not known yet."
     )
+    run_paused_at: datetime | None = Field(
+        description="Set while the bot's run waits for a person in EpicStaff (a Human approval "
+        "node); null otherwise. Cleared when the run goes on or ends."
+    )
+    run_pause_expires_at: datetime | None = Field(
+        description="When that wait times out in EpicStaff; null while not paused or when the "
+        "wait has no timeout."
+    )
 
 
 class VisitorTokenOutput(BaseSchema):

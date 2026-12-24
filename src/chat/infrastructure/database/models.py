@@ -372,6 +372,10 @@ class ConversationRow(Base):
     # upgrade. The service itself always writes it.
     channel: Mapped[str] = mapped_column(String(16), nullable=False, server_default="widget")
     queued_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set only while run_state is 'running'. Not a CHECK yet: see 0005.
+    run_paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    run_pause_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    run_notice_sequence: Mapped[int | None] = mapped_column(Integer)
 
 
 # The signed-id search: a case-insensitive prefix (LIKE 'q%') of a verified customer id. Declared

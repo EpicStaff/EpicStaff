@@ -67,7 +67,8 @@ def test_file_with_deleted_realtime_types_imports_as_if_they_were_absent(
         org_id=beta.id,
     )
 
-    assert set(summary) == {"OpenAIRealtimeConfig"}
+    assert set(summary) == {"OpenAIRealtimeConfig", "skipped", "warnings"}
+    assert summary["warnings"] == []
     assert summary["OpenAIRealtimeConfig"]["created"]["count"] == 1
     assert list(
         OpenAIRealtimeConfig.objects.filter(org=beta).values_list("custom_name", "model_name")

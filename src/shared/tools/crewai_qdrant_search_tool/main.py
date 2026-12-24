@@ -77,13 +77,13 @@ def main(
         )
 
         results = []
-        for point in search_results:
-            payload = point[1][0].payload
+        for point in search_results.points:
+            payload = point.payload or {}
             results.append(
                 {
                     "metadata": payload.get("metadata", {}),
                     "context": payload.get("text", ""),
-                    "score": point[1][0].score,
+                    "score": point.score,
                 }
             )
 

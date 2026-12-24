@@ -2,10 +2,16 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
-import { Observable, of, throwError } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { ToastService } from '../../../../services/notifications';
+import {
+    clickBackdrop,
+    closeResults,
+    createFakeDialogRef,
+    pressEscape,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { PackageReview, PluginApproveRequest, PluginDetail } from '../../models/plugin-admin.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import { buildPluginDetail, buildPluginUpgrade, buildUpgradePackageReview } from '../../testing/plugin-fixtures';
@@ -20,7 +26,7 @@ describe('PluginReviewDialogComponent', () => {
         approvePackage: Mock<(packageId: number, request: PluginApproveRequest) => Observable<PluginDetail>>;
         rejectPackage: Mock<(packageId: number) => Observable<void>>;
     };
-    const dialogRef = { close: vi.fn() };
+    let dialogRef = createFakeDialogRef();
     const toast = { success: vi.fn(), error: vi.fn() };
 
     function open(data: PluginReviewDialogData): void {
@@ -52,6 +58,7 @@ describe('PluginReviewDialogComponent', () => {
 
     beforeEach(() => {
         vi.clearAllMocks();
+        dialogRef = createFakeDialogRef();
         vi.stubGlobal(
             'ResizeObserver',
             class {
@@ -79,6 +86,29 @@ describe('PluginReviewDialogComponent', () => {
             reviewed_against_package_id: 10,
         });
         expect(dialogRef.close).toHaveBeenCalledWith({ kind: 'approved', plugin: expect.any(Object) });
+    });
+
+    // A stray click must not drop the review; Esc may, but not while a decision is being sent.
+    it('closes on Esc when idle and never on a backdrop click', () => {
+        open({ packageId: 12 });
+
+        clickBackdrop(dialogRef);
+        expect(dialogRef.close).not.toHaveBeenCalled();
+
+        pressEscape(dialogRef);
+        expect(closeResults(dialogRef.close)).toEqual([undefined]);
+    });
+
+    it('does not close from the close button, Esc or the backdrop while the approval is sent', () => {
+        storage.approvePackage.mockReturnValue(new Subject<PluginDetail>());
+        open({ packageId: 12 });
+        approveNewVersion();
+
+        element.querySelector<HTMLButtonElement>('[data-test="dialog-shell-close-button"] button')!.click();
+        pressEscape(dialogRef);
+        clickBackdrop(dialogRef);
+
+        expect(dialogRef.close).not.toHaveBeenCalled();
     });
 
     it('loads the review again when it is outdated, keeps the dialog open and asks for the boxes anew', () => {

@@ -6,7 +6,6 @@ from django.db.models import PositiveIntegerField
 from pgvector.django import VectorField
 
 from ..base_models import SoftDeleteFields, soft_delete_consistency_constraint
-from ..crew_models import Agent
 from .collection_models import BaseRagType, DocumentMetadata
 
 
@@ -43,13 +42,6 @@ class NaiveRag(SoftDeleteFields, models.Model):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-    )
-    agents = models.ManyToManyField(
-        "Agent",
-        through="AgentNaiveRag",
-        related_name="naive_rags",  # Access from Agent: agent.naive_rags.all()
-        blank=True,
-        help_text="Agents that have access to this NaiveRag",
     )
     rag_status = models.CharField(
         max_length=20,
@@ -322,45 +314,6 @@ class NaiveRagEmbedding(SoftDeleteFields, models.Model):
         return f"Embedding for {self.chunk}"
 
 
-class AgentNaiveRag(SoftDeleteFields, models.Model):
-    """
-    Link table connecting Agents to NaiveRag implementations.
-
-    Purpose:
-    - Enables ManyToMany relationship without modifying Agent model
-    - Allows adding future RAG types (GraphRag, HybridRag) independently
-    - Could stores relationship metadata (priority, is_active)
-
-    Current Restriction:
-    - agent field has unique=True: temporarily enforces ONE NaiveRag per Agent
-    - Remove unique=True later to allow multiple NaiveRags per Agent
-
-    Design Pattern:
-    - Relationship defined on NaiveRag model, not Agent
-    - Agent accesses via reverse relation: agent.naive_rags.all()
-    - Keeps Agent model clean and unchanged when adding new RAG types
-    """
-
-    soft_delete_reference_fields = ("naive_rag",)
-
-    agent = models.ForeignKey(
-        Agent,
-        on_delete=models.CASCADE,
-        unique=True,  # TEMPORARY: Remove to allow multiple NaiveRags per Agent
-        related_name="agent_naive_rags",
-    )
-    naive_rag = models.ForeignKey(NaiveRag, on_delete=models.CASCADE, related_name="agent_links")
-
-    @classmethod
-    def check(cls, **kwargs):
-        """
-        Suppress W342 warning about ForeignKey(unique=True).
-        This is intentional: currently 1-to-1, future Many-to-Many.
-        """
-        errors = super().check(**kwargs)
-        return [error for error in errors if error.id != "fields.W342"]
-
-
 class NaiveRagSearchConfigBase(models.Model):
     search_limit = models.PositiveIntegerField(
         default=3, blank=True, help_text="Integer between 0 and 1000 for knowledge"
@@ -379,15 +332,6 @@ class NaiveRagSearchConfigBase(models.Model):
 
     class Meta:
         abstract = True
-
-
-class NaiveRagSearchConfig(NaiveRagSearchConfigBase):
-    agent = models.OneToOneField(
-        "Agent",
-        on_delete=models.CASCADE,
-        related_name="naive_search_config",  # Access via: agent.naive_search_config
-        help_text="Agent this search configuration belongs to",
-    )
 
 
 class KnowledgeNodeNaiveRagSearchConfig(NaiveRagSearchConfigBase, SoftDeleteFields):

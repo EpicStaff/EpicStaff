@@ -15,16 +15,17 @@ from tables.import_export.constants import DEPENDENCY_ORDER, NODE_ENTITY_TYPES, 
 from tables.import_export.default_model_choices import resolve_default_model_choices
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
-from tables.import_export.permissions import ENTITY_RESOURCE_MAP
+from tables.import_export.permissions import created_resource_type
 from tables.import_export.preparation import (
     convert_to_current_version,
-    leave_out_disabled_entities,
+    leave_out_skipped_entities,
     prepare_import_data,
 )
 from tables.import_export.registry import EntityRegistry
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 
 # Node entity types that belong to a graph — handled via recreate_graph_children.
@@ -37,7 +38,9 @@ _NODE_ENTITY_TYPES = NODE_ENTITY_TYPES - {EntityType.START_NODE, EntityType.END_
 class PartialImportResult:
     """Outcome of a partial import.
 
-    `id_mapper` maps the file's dependency ids to the rows used in the active org.
+    `id_mapper` maps the file's dependency ids to the rows used in the active org; its
+    `skipped` lists the file's unsupported entries (legacy nodes among them) and
+    switched-off ones, which are not in `content`.
     `content` holds the file's nodes and the edges between them in the shape of
     `GET /graphs/{id}/` (every `GraphSerializer` node list plus `edge_list`). None of
     it exists in the database: the client adds it to the canvas, and the flow save
@@ -82,9 +85,9 @@ class PartialImportService:
         Args:
             graph: Graph the nodes are prepared for. Nodes are validated against it
                 and numbered from its counter, but not added to it.
-            effective_permissions: `None` means a trusted internal caller: both
+            effective_permissions: `None` means a trusted internal caller: the
                 permission checks (CREATE on new dependencies, and USE for trigger
-                nodes) are skipped.
+                nodes and for approvers) are skipped.
             serializer_context: Context for the read serializers rendering
                 `content`, normally the view's serializer context.
             archive: The uploaded `.zip`, open, when the file is one; strategies read
@@ -103,13 +106,13 @@ class PartialImportService:
         # Nodes are collected from the prepared bundle: preparation may repoint
         # their surface lists, and the default model choices may set their own config.
         export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
-        # Only an import job reports what is left out; this response lists the nodes.
-        export_data, _ = leave_out_disabled_entities(export_data, self.registry)
+        export_data, skipped = leave_out_skipped_entities(export_data, self.registry)
         nodes_data = self._collect_nodes(export_data)
         if not nodes_data:
             raise ValidationError({"detail": "No nodes found in the import file."})
 
         id_mapper = IDMapper()
+        id_mapper.skipped = skipped
         # A trigger node among the imported nodes is live once saved, so the import
         # needs flows:USE; refused here, before the transaction opens, so nothing is
         # written. Only the collected node entries are imported, so only they count.
@@ -117,6 +120,10 @@ class PartialImportService:
             nodes_data
         ):
             trigger_node_access.assert_may_recreate(effective_permissions)
+        # The pasted nodes are saved later by the flow save, but a paste that brings
+        # approvers is refused here, so the editor never shows nodes it cannot save.
+        if effective_permissions is not None:
+            approver_change_access.assert_may_paste(effective_permissions, nodes_data)
 
         # Venvs are created in the sandbox service, which the transaction does not
         # cover; a rollback has to undo them by hand.
@@ -126,7 +133,7 @@ class PartialImportService:
 
         try:
             with transaction.atomic():
-                # Step 1: import non-node dependencies (LLM configs, crews, etc.)
+                # Step 1: import non-node dependencies (LLM configs, tools, etc.)
                 # into the active org, enforcing per-resource CREATE permission.
                 created_dependencies = self._import_dependencies(
                     export_data,
@@ -240,7 +247,7 @@ class PartialImportService:
                         entity_type,
                         *strategy.nested_entity_types(entity_data),
                     ):
-                        resource = ENTITY_RESOURCE_MAP.get(created_type)
+                        resource = created_resource_type(created_type, entity_data)
                         if resource is not None and not effective_permissions.can(
                             resource, Permission.CREATE
                         ):

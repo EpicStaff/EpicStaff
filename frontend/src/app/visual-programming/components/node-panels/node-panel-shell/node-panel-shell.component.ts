@@ -15,6 +15,7 @@ import {
     Signal,
     signal,
     TemplateRef,
+    untracked,
     viewChild,
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -25,7 +26,11 @@ import { NODE_COLORS, NODE_ICONS, NodeType } from '@shared/models';
 import { CREATE_FLOW_TOUR_ANCHORS } from '../../../../features/create-flow-tour/create-flow-tour-anchors';
 import { ToastService } from '../../../../services/notifications';
 import { NODE_DIFF_BADGES } from '../../../core/constants/node-diff-badges';
-import { COMPACT_HEADER_NODE_TYPES, PANEL_COMPONENT_MAP } from '../../../core/enums/node-panel.map';
+import {
+    COMPACT_HEADER_NODE_TYPES,
+    NO_EXPAND_BUTTON_NODE_TYPES,
+    PANEL_COMPONENT_MAP,
+} from '../../../core/enums/node-panel.map';
 import { hasNodeDetails } from '../../../core/helpers/node-details.util';
 import { showsNodeNumber } from '../../../core/helpers/node-number.util';
 import { NodeModel } from '../../../core/models/node.model';
@@ -37,25 +42,10 @@ import { KeymapService } from '../../../services/keymap.service';
 import { NodeAuthorshipStore } from '../../../services/node-authorship.store';
 import { NodeSaveErrorsStore } from '../../../services/node-save-errors.store';
 import { SidePanelService } from '../../../services/side-panel.service';
-import { SaveFieldError } from '../../../utils/save/bulk-save-errors';
+import { describeSaveError } from '../../../utils/save/bulk-save-errors';
 import { NodeSaveErrorsComponent } from '../shared/node-save-errors/node-save-errors.component';
 
 const INVALID_FIELDS_NOT_SAVED_MESSAGE = "Changes weren't saved — this node has invalid fields.";
-
-/** `input_map` → `Input map`. */
-function humanizeKey(key: string): string {
-    const words = key.replace(/_/g, ' ');
-    return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** A save error with where it is: `Input map: …`, `Prompt configs 2 › Input map: …`, or the message alone for the node as a whole. */
-function describeSaveError(error: SaveFieldError): string[] {
-    const place = [
-        ...(error.child ? [`${humanizeKey(error.child.list)} ${error.child.position + 1}`] : []),
-        ...(error.field !== null ? [humanizeKey(error.field)] : []),
-    ].join(' › ');
-    return error.messages.map((message) => (place ? `${place}: ${message}` : message));
-}
 
 /** What the shell reads from the open panel (the component the outlet rendered). */
 interface PanelInstanceView {
@@ -280,13 +270,7 @@ export class NodePanelShellComponent {
 
     public readonly shouldShowExpandButton = computed(() => {
         const node = this.node();
-        return (
-            node &&
-            node.type !== 'table' &&
-            node.type !== NodeType.SCHEDULE_TRIGGER &&
-            node.type !== NodeType.KEY_VALUE &&
-            node.type !== 'classification-decision-table'
-        );
+        return !!node && !NO_EXPAND_BUTTON_NODE_TYPES.has(node.type);
     });
 
     /** The open panel's header content is a 28px row (see COMPACT_HEADER_NODE_TYPES). */
@@ -345,7 +329,7 @@ export class NodePanelShellComponent {
     });
 
     protected readonly isShaking = signal(false);
-    protected readonly isExpanded = signal(false);
+    public readonly isExpanded = signal(false);
     private panelInstance:
         | (NodePanel & {
               onSaveSilently?: () => NodeModel | null;
@@ -461,10 +445,10 @@ export class NodePanelShellComponent {
 
         effect(() => {
             const shouldExpand = this.sidePanelService.expandRequest();
-            if (shouldExpand) {
-                this.isExpanded.set(true);
-                this.sidePanelService.clearExpandRequest();
-            }
+            if (!shouldExpand) return;
+            // A panel without the expand button could never be minimized again.
+            if (untracked(() => this.shouldShowExpandButton())) this.isExpanded.set(true);
+            this.sidePanelService.clearExpandRequest();
         });
     }
 

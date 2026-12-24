@@ -1,7 +1,9 @@
 @if (data().length || hasAnyFilter()) {
+    <!-- cdkScrollable: pickers opened from a cell follow the rows when they scroll. -->
     <div
         #wrapper
         class="table-wrapper"
+        cdkScrollable
         [class.table-wrapper--customizable]="customizable()"
         [class.table-wrapper--compact]="compact()"
         [class.table-wrapper--pinned]="hasPinnedColumns()"
