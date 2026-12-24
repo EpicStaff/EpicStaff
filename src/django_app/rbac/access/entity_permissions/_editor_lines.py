@@ -13,6 +13,8 @@ from rbac.access.entity_permissions._wording import (
     _ACTIONS,
     _FUTURE_ROW_WORDS,
     _action_labels,
+    _flat_row_words,
+    _FutureRowWords,
     _item_noun,
 )
 from rbac.access.entity_permissions.kinds import _MASK_ANNOTATION, EntityPermissionKind
@@ -48,6 +50,14 @@ def _resource_type_noun(resource_type: str) -> str:
     label = _RESOURCE_TYPE_LABELS.get(resource_type, resource_type)
     # Lower case, except words written in capitals, which are abbreviations.
     return " ".join(word if word.isupper() else word.lower() for word in label.split())
+
+
+def _future_row_words(resource_type: str) -> _FutureRowWords:
+    """Return how people read the role's permissions for new items of a resource type; a
+    type missing from `_FUTURE_ROW_WORDS` is read under its own name."""
+    return _FUTURE_ROW_WORDS.get(resource_type) or _flat_row_words(
+        _resource_type_noun(resource_type)
+    )
 
 
 class _ChangeLines:
@@ -169,7 +179,7 @@ class _ChangeLines:
         """
         item = _item_line_start(change.kind, change.name)
         if change.named.mask is None:
-            return f"{item}: reset to {_FUTURE_ROW_WORDS[change.kind.resource_type].reset_to}"
+            return f"{item}: reset to {_future_row_words(change.kind.resource_type).reset_to}"
         if change.actions_after == change.actions_before:
             return None
         if change.rule_before is None:

@@ -232,8 +232,8 @@ class RoleValidationService(BaseRBACValidator):
 
         Each change is cleaned to `{entity_kind, entity_id, bitmask, include_inside}`; a
         `bitmask` of None removes the rule, and `include_inside` on a folder also removes
-        the rules inside it that the saver can view, whatever the folder gets. Whether the item exists, is a
-        folder and may hold the actions is not decided here.
+        the rules inside it that the saver can view, whatever the folder gets. Whether the
+        item exists, is a folder and may hold the actions is not decided here.
         """
         if value is None:
             return [], []

@@ -8,8 +8,7 @@ from django.db.models import Model
 
 from rbac.access.bitmask import actions_to_bitmask
 from rbac.access.effective import EffectivePermissions
-from rbac.access.entity_permissions._editor_lines import _listed
-from rbac.access.entity_permissions._wording import _FUTURE_ROW_WORDS
+from rbac.access.entity_permissions._editor_lines import _future_row_words, _listed
 from rbac.access.entity_permissions.dependencies import ActionDependencies
 from rbac.access.entity_permissions.kinds import EntityPermissionKind
 from rbac.access.entity_permissions.registry import kinds_of
@@ -222,7 +221,7 @@ class _AccessChangeValidator(BaseRBACValidator):
 
 
 def _existing_items_undecided(resource_type: str) -> str:
-    noun = _FUTURE_ROW_WORDS[resource_type].noun
+    noun = _future_row_words(resource_type).noun
     return (
         f"Removing a future {noun} permission needs keep_existing_item_actions: true keeps "
         "the permission on existing items, false removes it from them too."

@@ -31,7 +31,7 @@ class EffectivePermissions:
     """
 
     is_superadmin: bool
-    role: object | None  # Role instance or None for superadmin
+    role: object | None  # Role instance; None for superadmin, or for a role not created yet
     by_resource: dict[str, int] = field(default_factory=dict)
     allowed_by_resource: dict[str, int] | None = None
 

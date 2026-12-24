@@ -34,9 +34,9 @@ class RoleAccessSnapshot:
             left out has none.
         entity_rules: The role's own rules on the items whose rule the save writes or
             removes, by kind and item id; None is "no own rule". Those are the items it
-            names and those it changes without naming them: a rule kept on a permission for new
-            items change, taken along by a folder's reset, or reached by giving or
-            removing actions everywhere. On every other item the role's rules are the
+            names and those it changes without naming them: a rule kept when the
+            permissions for new items change, taken along by a folder's reset, or reached
+            by giving or removing actions everywhere. On every other item the role's rules are the
             stored ones.
     """
 

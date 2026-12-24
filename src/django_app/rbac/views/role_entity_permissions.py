@@ -24,7 +24,7 @@ from rbac.views.cross_org_base import CrossOrgAdminPagination, CrossOrgAdminView
 
 
 class RoleEntityPermissionsViewSet(CrossOrgAdminViewSet):
-    """The items a role editor shows, each with the role's actions.
+    """The items a role editor shows, each with the role's permissions.
 
     list:   GET /api/admin/roles/{id}/entity-permissions/?entity_kind=&search=&page=&page_size=
     files:  GET /api/admin/roles/{id}/entity-permissions/files/?parent_path= or ?search=

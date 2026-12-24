@@ -581,7 +581,8 @@ item adds the key (`false` for that result). See
   on items the caller can view, with `actions: null` or with a permission
   list (the folder then gets those permissions and those items follow it).
   An item in the recycle bin that would be restored into the folder is
-  judged as if restored. Rules on items hidden from the caller stay.
+  judged as if restored. The reset does not remove rules on items hidden
+  from the caller; like any rule, one is dropped once it holds exactly what its item then inherits, which changes no permission.
 - `give_actions_everywhere` — per `entity_kind`, the permissions to give to
   every stored item of the kind, items hidden from the caller and items
   in the recycle bin included. A permission an item cannot hold is skipped
@@ -730,8 +731,8 @@ Each row has the fields above plus `path`, `item_type` (`file` /
 - `own_rules_inside` — how many own rules the role has on stored items
   inside a folder that the caller can view: what a reset with
   `include_inside` removes there besides the folder's own rule. Rules on
-  items the caller cannot view are not counted, and the reset keeps
-  them. Rules on items in the recycle bin are not counted either, though
+  items the caller cannot view are not counted, and the reset does not
+  remove them. Rules on items in the recycle bin are not counted either, though
   the reset removes those the caller could view once restored. `0` for a
   file.
 - `create` appears on folder rows only.

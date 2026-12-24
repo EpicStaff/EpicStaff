@@ -22,12 +22,12 @@ resource type, than before:
   its source does anew.
 
 Forward, for every custom role, `_RULES` add what is needed now wherever the role holds
-what was enough before. Every rule is applied once and decided only on the role's Default
-Actions as they were before this migration: all rows are read before any is written, and
-a bit one rule adds never satisfies another rule. Every action requires View, so View
-comes with every added action. Each added
-bit goes into both the Default Actions (`permissions`) and the computed mask
-(`allowed_permissions`, the Default Actions plus the role's own rules on single items).
+what was enough before. Every rule is applied once and decided only on the role's
+permissions for new items as they were before this migration: all rows are read before
+any is written, and a bit one rule adds never satisfies another rule. Every action
+requires View, so View comes with every added action. Each added bit goes into both the
+permissions for new items (`permissions`) and the computed mask (`allowed_permissions`,
+the permissions for new items plus the role's own rules on single items).
 A resource type the role has no row for gets one, holding only the added bits. No bit is
 removed; own rules on single items are not read or written (none existed before this
 release); built-in roles are left to the built-in role seeder.
@@ -75,7 +75,7 @@ _REFERENCED_BY_FLOWS = {"flows": _USE, "agents": _READ, **_REFERENCED_BY_SURFACE
 
 @dataclass(frozen=True)
 class _Rule:
-    """Adds `added` to a role whose Default Actions hold what `held` asks.
+    """Adds `added` to a role whose permissions for new items hold what `held` asks.
 
     `held` asks, for every resource type in it, at least one of the actions given for
     it. Both map a resource type code to action bits.

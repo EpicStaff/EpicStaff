@@ -60,7 +60,7 @@ What each file operation needs:
 
 - A request path ending with "/" means the folder only. Without "/", the file at that path wins, else the folder.
 - The recycle bin lists a binned file or folder only if the role could View it (its own rule, an inherited rule or the future permissions, ignoring the bin mark). Rules of binned items reach only within their batch.
-- The role editor shows a folder ☑/☐ for itself plus "items inside differ" when a visible item inside has a different rule. A folder reset resets only the folder, with an option to also remove the rules inside it on items the saver can view (`include_inside`); rules on items hidden from the saver stay (ADR-0015).
+- The role editor shows a folder ☑/☐ for itself plus "items inside differ" when a visible item inside has a different rule. A folder reset resets only the folder, with an option to also remove the rules inside it on items the saver can view (`include_inside`); the reset does not remove rules on items hidden from the saver (ADR-0015); like any rule, one is dropped once it holds exactly what its item then inherits, which changes no permission.
 
 ### Consequences
 

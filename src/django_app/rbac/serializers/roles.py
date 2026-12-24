@@ -33,7 +33,9 @@ class _EntityPermissionChangeInputSerializer(serializers.Serializer):
             "the folder that the caller can view, those in the recycle bin that a restore "
             "puts inside it judged as if restored. Those items then follow the folder, "
             "which gets `actions` (null: what it inherits). A rule on an item the caller "
-            "cannot view stays as it is. An item listed on its own keeps its own change."
+            "cannot view is not removed by the reset; like any rule, it is dropped once it "
+            "holds exactly what the item then inherits, which changes no permission. An "
+            "item listed on its own keeps its own change."
         ),
     )
 

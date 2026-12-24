@@ -123,7 +123,9 @@ class RoleFileEntityPermissionRowSerializer(RoleEntityPermissionRowSerializer):
             "caller can view, whether or not they differ from what the item inherits: what "
             "a reset with `include_inside` removes there besides the folder's own rule, as "
             "far as the caller may know. Rules on items the caller cannot view are not "
-            "counted, and the reset keeps them. Rules on items in the recycle bin are not "
+            "counted and not removed by the reset; like any rule, such a rule is dropped "
+            "once it holds exactly what the item then inherits, which changes no "
+            "permission. Rules on items in the recycle bin are not "
             "counted either, though the reset removes those the caller could view once "
             "restored. 0 for a file."
         )

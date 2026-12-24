@@ -39,8 +39,9 @@ class _ItemChange:
     `rule_before` and `rule_after` are the item's own rule, None standing for "no rule";
     only a change where they differ is written and held to the ceiling (`changes_rule`).
     An item whose actions change while its rule stays as stored follows what it
-    inherits: the new permissions for new items, or a folder above it. It is told only where the
-    save asks something of it: it names it, or gives or removes actions everywhere.
+    inherits: the role's permissions for new items after the save, or a folder above it.
+    It is told only where the save asks something of it: it names it, or gives or removes
+    actions everywhere.
 
     Attributes:
         name: The item's name; empty for an item the save does not name.
@@ -156,7 +157,8 @@ class _KindRuleChanges:
     without, stored or in the recycle bin with its restore place inside the folder (judged
     as if restored): such an item follows the folder whatever else the save asks. An item
     inside that the saver cannot view is decided by the formula as if the folder were
-    named alone, so its rule stays unless something else the save asks reaches it.
+    named alone, so the reset does not remove its rule; like any rule, it is dropped once
+    it holds exactly what the item then inherits (below), which changes no permission.
     Removing View removes every action the kind does not allow without it (a folder keeps
     Create).
 
@@ -212,9 +214,10 @@ class _KindRuleChanges:
         # the kept rules go in one bulk write. Two ceilings follow. Files: past about 1,000
         # rules of one role (`_CASE_RULE_CEILING`) every file check of the role's members
         # takes the slow correlated path, and one change of the permissions for new items
-        # writes a rule on every top-level file and folder. Flat kinds: the kept rules are loaded by the
-        # ceiling (`_RulePoints`) on every later save and role assignment. Upgrade: keep
-        # rule paths in a table, and write the kept rules with one INSERT ... SELECT.
+        # writes a rule on every top-level file and folder. Flat kinds: the kept rules are
+        # loaded by the ceiling (`_RulePoints`) on every later save and role assignment.
+        # Upgrade: keep rule paths in a table, and write the kept rules with one
+        # INSERT ... SELECT.
         kind, role = self._save.kind, self._role
         rules = kind.rule_model.objects.filter(role=role)
         stored_rule = rules.filter(**{kind.link_field: OuterRef("pk")}).values("permissions")

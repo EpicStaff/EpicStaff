@@ -38,8 +38,9 @@ class EntityRuleChange:
             inside it that the saver can view, those in the recycle bin that a restore
             puts inside it judged as if restored: those items then follow the folder,
             which gets `mask` (None: what it inherits). A rule on an item the saver
-            cannot view stays as it is. An item the save names itself keeps its own
-            change.
+            cannot view is not removed by the reset; like any rule, it is dropped once
+            it holds exactly what the item then inherits, which changes no permission.
+            An item the save names itself keeps its own change.
     """
 
     kind: EntityPermissionKind
@@ -183,9 +184,9 @@ class RolePermissionEditor:
         """Copy a role's access onto a role just created, held to the escalation ceiling.
 
         Copies the permissions for new items and, when the target is in the source's
-        organization, every own rule of the source: also those on items
-        the actor cannot view or in the recycle bin, which `apply` would refuse as "not
-        found". Runs in one transaction; nothing is written when the copy is refused.
+        organization, every own rule of the source: also those on items the actor cannot
+        view or in the recycle bin, which `apply` would refuse as "not found". Runs in one
+        transaction; nothing is written when the copy is refused.
 
         Args:
             source: The role copied, built-in or custom.
@@ -201,8 +202,7 @@ class RolePermissionEditor:
         Raises:
             PermissionEscalationError: The copy holds an action the actor does not:
                 for new items or on an item. Of items the actor cannot view it only says
-                that they exist. The caller rolls the
-                target back.
+                that they exist. The caller rolls the target back.
         """
         copy = _RoleAccessCopy(source, target, actor)
         with transaction.atomic():
