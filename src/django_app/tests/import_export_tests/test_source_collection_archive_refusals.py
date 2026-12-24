@@ -24,7 +24,7 @@ from tables.import_export.strategies.source_collection import (
     CollectionChangedError,
     SourceCollectionStrategy,
 )
-from tables.models.knowledge_models import (
+from knowledge.models import (
     GraphRag,
     GraphRagDocument,
     GraphRagIndexConfig,

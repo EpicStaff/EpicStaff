@@ -440,7 +440,7 @@ async def test_trigger_nodes_need_use_rights_before_anything_is_stored(
 async def test_a_collection_archive_is_stored_and_queued(
     custom_role_user, acme, backend, enqueued, temp_files
 ):
-    from tables.models.knowledge_models import SourceCollection
+    from knowledge.models import SourceCollection
 
     user = await sync_to_async(_user)(custom_role_user, acme)
 

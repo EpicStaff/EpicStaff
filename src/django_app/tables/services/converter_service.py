@@ -17,6 +17,7 @@ from ai_models.services.connection_arguments import (
 from ai_models.services.decision_config_review import DecisionConfigReviewService
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
 from django.db.models import Prefetch
+from knowledge.services.rag_registry import resolve_rag_in_collection
 from loguru import logger
 from src.shared.models import (
     ArgsSchema,
@@ -89,7 +90,6 @@ from tables.models.webhook_models import (
     WebhookTriggerAuth,
 )
 from tables.services.rag_assignment_service import SearchConfigService
-from tables.services.rag_registry import resolve_rag_in_collection
 from tables.services.secrets import (
     SecretResolutionError,
     assert_tool_secrets_declared,

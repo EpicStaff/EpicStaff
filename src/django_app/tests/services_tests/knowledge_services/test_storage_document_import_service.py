@@ -2,14 +2,15 @@ import pytest
 from django.test import override_settings
 from loguru import logger
 
-from tables.exceptions import (
+from knowledge.exceptions import (
     CollectionNotFoundException,
     NothingToImportException,
     StorageFilesNotFoundException,
     StorageImportLimitExceededException,
 )
-from tables.models import DocumentMetadata, SourceCollection, StorageFile
-from tables.services.knowledge_services.storage_document_import_service import (
+from knowledge.models import DocumentMetadata, SourceCollection
+from tables.models import StorageFile
+from knowledge.services.storage_document_import_service import (
     SkippedStorageFile,
     SkipReason,
     StorageDocumentImportService,

@@ -26,10 +26,8 @@ from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
 from tables.import_export.services.import_service import ImportService
 from tables.models import Graph, KnowledgeNode, TaskNode
-from tables.models.knowledge_models import (
-    KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS,
-    SourceCollection,
-)
+from tables.models import KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS
+from knowledge.models import SourceCollection
 from tables.import_export.utils import flatten_error_detail
 
 from tests.error_envelope import error_text

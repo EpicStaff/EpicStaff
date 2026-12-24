@@ -9,8 +9,8 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from tables.models.knowledge_models import NaiveRagDocumentConfig, NaiveRagPreviewChunk
-from tables.views.knowledge_views.naive_rag_views import NaiveRagChunkSearchView
+from knowledge.models import NaiveRagDocumentConfig, NaiveRagPreviewChunk
+from knowledge.views.naive_rag_views import NaiveRagChunkSearchView
 from tests.error_envelope import attr_details, error_codes
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 

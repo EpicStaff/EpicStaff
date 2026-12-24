@@ -6,7 +6,7 @@ import django.db.models.deletion
 import django.db.models.functions.text
 import django.utils.timezone
 import tables.models.base_models
-import tables.models.knowledge_models.graphrag_models
+import knowledge.models.graphrag_models
 import tables.models.user
 import uuid
 from django.conf import settings
@@ -624,7 +624,7 @@ class Migration(migrations.Migration):
                 ('chunk_size', models.PositiveIntegerField(default=1200, help_text='The chunk size to use.')),
                 ('chunk_overlap', models.PositiveIntegerField(default=100, help_text='The chunk overlap to use.')),
                 ('chunk_strategy', models.CharField(choices=[('tokens', 'Tokens'), ('sentence', 'Sentence')], default='tokens', help_text='The chunking strategy to use (tokens or sentence).', max_length=20)),
-                ('entity_types', models.JSONField(default=tables.models.knowledge_models.graphrag_models.GraphRagIndexConfig.default_entity_types, help_text="The entity extraction types to use. Defaults to ['organization', 'person', 'geo', 'event']")),
+                ('entity_types', models.JSONField(default=knowledge.models.graphrag_models.GraphRagIndexConfig.default_entity_types, help_text="The entity extraction types to use. Defaults to ['organization', 'person', 'geo', 'event']")),
                 ('max_gleanings', models.PositiveIntegerField(default=1, help_text='The maximum number of entity gleanings to use.')),
                 ('max_cluster_size', models.PositiveIntegerField(default=10, help_text='The maximum cluster size to use.')),
             ],

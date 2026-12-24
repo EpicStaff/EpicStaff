@@ -1,20 +1,11 @@
-from django.db.models import Q, QuerySet
+from django.db.models import Q
 from loguru import logger
-from rbac.governance.delete_collector import ModelCount
 from rbac.governance.organization_deletion import OrganizationDeletionCounts, PostCommitCleanup
 from rbac.models import Organization
 from redis.exceptions import RedisError
 from src.shared.redis_keys import org_spend_limits_key
 from tables.exceptions import OrganizationStoragePurgeError
-from tables.models.knowledge_models.collection_models import (
-    DocumentContent,
-    DocumentMetadata,
-    SourceCollection,
-)
-from tables.models.knowledge_models.graphrag_models import GraphRag, GraphRagIndexConfig
 from tables.models.transfer_job_models import TransferJob
-from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
-from tables.services.knowledge_services.graph_rag_service import GraphRagService
 from tables.services.redis_service import RedisService
 from tables.services.storage_service import get_storage_backend
 from tables.services.storage_service.manager import StorageManager
@@ -40,9 +31,6 @@ TABLES_RESOURCE_NAMES: dict[str, str] = {
     "ai_models.EmbeddingConfig": "embedding_configs",
     "tools.PythonCodeTool": "tools",
     "tools.McpTool": "tools",
-    "tables.SourceCollection": "knowledge_collections",
-    "tables.DocumentMetadata": "knowledge_documents",
-    "tables.DocumentContent": "knowledge_documents",
     "agents.AgentDefinition": "agent_definitions",
     "agents.Surface": "surfaces",
     "tables.KeyValueTable": "key_value_tables",
@@ -120,17 +108,6 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "dashboard.DashboardActiveTrigger",
         "dashboard.DashboardKnowledgeUsage",
         "dashboard.DashboardSessionDailyStat",
-        # RAG family -- NaiveRag/GraphRag/BaseRagType and their own descendants,
-        # implied by the already-mapped "knowledge_collections" (they all chain
-        # back to a SourceCollection via BaseRagType.source_collection, CASCADE):
-        "tables.BaseRagType",
-        "tables.NaiveRag",
-        "tables.NaiveRagDocumentConfig",
-        "tables.NaiveRagChunk",
-        "tables.NaiveRagEmbedding",
-        "tables.NaiveRagPreviewChunk",
-        "tables.GraphRag",
-        "tables.GraphRagDocument",
         # RAG search-config sub-detail scoped to a KnowledgeNode (graph-internal,
         # 1:1), implied by "flow":
         "tables.KnowledgeNodeNaiveRagSearchConfig",
@@ -229,47 +206,11 @@ class TablesOrganizationDeletion:
         return {STORAGE_FILES: len(objects)}
 
     def count(self, organization: Organization) -> OrganizationDeletionCounts:
-        """Count what `sweep` would remove, without writing anything."""
-        targets = self._sweep_querysets(organization)
-
-        by_model: list[ModelCount] = []
-        collection_ids = list(targets["collections"].values_list("pk", flat=True))
-        if collection_ids:
-            by_model.append(
-                ModelCount(model=SourceCollection._meta.label, count=len(collection_ids))
-            )
-
-        document_queryset = DocumentMetadata.all_objects.filter(
-            source_collection_id__in=collection_ids
-        )
-        document_count = document_queryset.count()
-        if document_count:
-            by_model.append(ModelCount(model=DocumentMetadata._meta.label, count=document_count))
-
-        # Predict which DocumentContent rows become unreferenced once the
-        # sweep removes this organization's own DocumentMetadata, by excluding
-        # rather than deleting those rows.
-        content_ids = list(
-            document_queryset.exclude(document_content__isnull=True)
-            .values_list("document_content_id", flat=True)
-            .distinct()
-        )
-        unreferenced_count = 0
-        if content_ids:
-            referenced_elsewhere = set(
-                DocumentMetadata.all_objects.filter(document_content_id__in=content_ids)
-                .exclude(source_collection_id__in=collection_ids)
-                .values_list("document_content_id", flat=True)
-                .distinct()
-            )
-            unreferenced_count = len(set(content_ids) - referenced_elsewhere)
-        if unreferenced_count:
-            by_model.append(ModelCount(model=DocumentContent._meta.label, count=unreferenced_count))
-
-        return OrganizationDeletionCounts(by_model=by_model)
+        """Count what `sweep` would remove beyond the cascade: nothing, its stored files are external artifacts."""
+        return OrganizationDeletionCounts()
 
     def sweep(self, organization: Organization) -> PostCommitCleanup:
-        """Purge the organization's stored files, then hard-delete its knowledge collections, and their now-unreferenced content.
+        """Purge the organization's stored files.
 
         The purge runs inside the delete's transaction, before any row goes, so a
         purge that fails refuses the whole delete: the organization and its data
@@ -291,46 +232,14 @@ class TablesOrganizationDeletion:
         keeps sending data, or a large prefix needing many requests, keeps the locks
         for as long as the whole purge takes.
 
-        Stored document files no document refers to any more are deleted after commit;
-        a failure there is only logged, since no row points at them.
-
         Raises:
             OrganizationStoragePurgeError: The prefix could not be deleted.
         """
-        targets = self._sweep_querysets(organization)
         # Captured now: the Collector delete that follows clears organization.pk.
         organization_id = organization.pk
         storage_prefix = StorageManager.organization_prefix(organization_id)
 
         self._purge_storage(storage_prefix)
-
-        collection_ids = list(targets["collections"].values_list("pk", flat=True))
-        content_ids = list(
-            DocumentMetadata.all_objects.filter(source_collection_id__in=collection_ids)
-            .exclude(document_content__isnull=True)
-            .values_list("document_content_id", flat=True)
-            .distinct()
-        )
-
-        # GraphRAG index files live under graphrag/rag_<id>/, outside the org's
-        # prefix, and are keyed by an id that goes with the collections. The
-        # index configs are a forward link the Collector doesn't follow.
-        # all_objects: a binned collection's GraphRAGs are binned with it.
-        graph_rags = GraphRag.all_objects.filter(
-            base_rag_type__source_collection_id__in=collection_ids
-        )
-        graph_rag_ids = list(graph_rags.values_list("graph_rag_id", flat=True))
-        index_config_ids = list(
-            graph_rags.exclude(index_config__isnull=True).values_list("index_config_id", flat=True)
-        )
-
-        # A bulk QuerySet.delete() bypasses SoftDeleteMixin.delete(), so this
-        # hard-deletes instead of using the recycle bin: a permanently
-        # deleted organization must not leave its knowledge content behind.
-        targets["collections"].delete()
-        GraphRagIndexConfig.objects.filter(pk__in=index_config_ids).delete()
-
-        unreferenced_object_keys = DocumentContentStorage.delete_unreferenced_rows(content_ids)
 
         # Transfer archives live outside the org's prefix, keyed by job: the job
         # rows go with the cascade, so their ids are captured now. A failed
@@ -342,22 +251,10 @@ class TablesOrganizationDeletion:
 
         def clean_up_after_commit() -> None:
             self._purge_late_writes(storage_prefix)
-            DocumentContentStorage.delete(unreferenced_object_keys)
             self._clean_up_transfer_archives(transfer_job_ids)
-            self._clean_up_graph_rag_indexes(graph_rag_ids)
             self._clean_up_spend_limits(organization_id)
 
         return clean_up_after_commit
-
-    @staticmethod
-    def _sweep_querysets(organization: Organization) -> dict[str, QuerySet]:
-        """Return the querysets `count` and `sweep` both enumerate, so the two can never disagree."""
-        # all_objects, not the soft-delete-filtered objects: a collection
-        # soft-deleted before this delete started must still be swept, or its
-        # DocumentContent survives as an orphan.
-        return {
-            "collections": SourceCollection.all_objects.filter(org=organization),
-        }
 
     @staticmethod
     def _clean_up_transfer_archives(transfer_job_ids: list) -> None:
@@ -373,21 +270,6 @@ class TablesOrganizationDeletion:
                     job_id=job_id,
                     error=exc,
                 )
-
-    @staticmethod
-    def _clean_up_graph_rag_indexes(graph_rag_ids: list[int]) -> None:
-        """Delete the knowledge service's index files of the organization's GraphRAGs, logging rather than raising."""
-        if not graph_rag_ids:
-            return
-        try:
-            GraphRagService.delete_indexes(graph_rag_ids)
-        except Exception as exc:
-            logger.error(
-                "TablesOrganizationDeletion graph_rag_index_cleanup_failed "
-                "graph_rag_ids={graph_rag_ids} error={error}",
-                graph_rag_ids=graph_rag_ids,
-                error=exc,
-            )
 
     @staticmethod
     def _clean_up_spend_limits(organization_id: int) -> None:

@@ -1,7 +1,9 @@
+from knowledge.exceptions import RagException
+from knowledge.models import SourceCollection
+from knowledge.services.rag_registry import resolve_rag_in_collection
 from rbac.authorship import resolve_author
 from rest_framework.exceptions import ValidationError
 
-from tables.exceptions import RagException
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.knowledge_node import (
@@ -11,16 +13,14 @@ from tables.import_export.serializers.surface_knowledge import resolve_collectio
 from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.strategies.source_collection import RAG_KEYS
 from tables.models import KnowledgeNode
-from tables.models.knowledge_models import SourceCollection
-from tables.serializers.graph_rag_serializers import (
+from tables.serializers.knowledge_node_search_config_serializers import (
     GraphBasicSearchConfigInputSerializer,
     GraphDriftSearchConfigInputSerializer,
     GraphGlobalSearchConfigInputSerializer,
     GraphLocalSearchConfigInputSerializer,
+    NaiveSearchConfigInputSerializer,
 )
-from tables.serializers.naive_rag_serializers import NaiveSearchConfigInputSerializer
 from tables.services.rag_assignment_service import SearchConfigService
-from tables.services.rag_registry import resolve_rag_in_collection
 
 # Each search config block of a node in the file is checked by the serializer the
 # knowledge node API checks it with, and written by the same service, so an import

@@ -8,8 +8,8 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework import status
 
-from tables.models import DocumentMetadata
-from tables.models.knowledge_models import SourceCollection
+from knowledge.models import DocumentMetadata
+from knowledge.models import SourceCollection
 from tests.knowledge_content import stored_document_content
 
 MISSING = 99999
@@ -170,8 +170,8 @@ class TestCollectionSoftDelete:
         documents and the content no other document uses. Content that another
         collection uses survives, even while that collection is in the bin
         too, because a restore of it would need the content."""
-        from tables.models import DocumentContent, DocumentMetadata
-        from tables.services.knowledge_services.collection_management_service import (
+        from knowledge.models import DocumentContent, DocumentMetadata
+        from knowledge.services.collection_management_service import (
             CollectionManagementService,
         )
 

@@ -3,15 +3,15 @@
 import pytest
 from django.utils import timezone
 
-from tables.models.knowledge_models import (
+from knowledge.models import (
     DocumentMetadata,
     NaiveRag,
     NaiveRagChunk,
     NaiveRagDocumentConfig,
     NaiveRagEmbedding,
 )
-from tables.serializers.knowledge_serializers import SourceCollectionDetailSerializer
-from tables.services.knowledge_services.collection_management_service import (
+from knowledge.serializers.knowledge_serializers import SourceCollectionDetailSerializer
+from knowledge.services.collection_management_service import (
     CollectionManagementService,
 )
 from tests.knowledge_content import stored_document_content

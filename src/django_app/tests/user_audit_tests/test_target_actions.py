@@ -10,7 +10,8 @@ from django.db import connection, transaction
 from django.urls import reverse
 from rest_framework import status
 
-from tables.models import Graph, GraphStorageFile, GraphVersion, SourceCollection, StorageFile
+from tables.models import Graph, GraphStorageFile, GraphVersion, StorageFile
+from knowledge.models import SourceCollection
 from src.shared.models import UserAction
 from tables.graph_versioning.services import GraphVersioningService
 from tables.services.storage_service import db_sync

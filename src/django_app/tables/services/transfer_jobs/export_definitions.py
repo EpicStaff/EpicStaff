@@ -26,6 +26,7 @@ from enum import StrEnum
 
 from agents.models import AgentDefinition
 from django.db.models import Model, Q, QuerySet
+from knowledge.models import SourceCollection
 from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
 from rbac.models.enums import Permission, ResourceType
 from tables.import_export.archive import ExportArchiveWriter
@@ -55,7 +56,6 @@ from tables.models import (
     ClassificationDecisionTableNode,
     Graph,
     Session,
-    SourceCollection,
     TransferJob,
 )
 from tables.models.audit_filter_preset_models import AUDIT_PRESET_DOMAIN_RESOURCE_TYPES

@@ -23,6 +23,9 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rbac",
     "tables",
+    # After "tables": an organization delete purges the organization's storage (tables)
+    # before it deletes the knowledge collections, as it did before knowledge had an app.
+    "knowledge",
     "tools",
     "dashboard",
     "ai_models",

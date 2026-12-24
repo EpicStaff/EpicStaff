@@ -16,12 +16,7 @@ from tables.import_export.enums import EntityType
 from tables.import_export.permissions import ExportAccessPolicy
 from tables.import_export.strategies import source_collection as strategy_module
 from tables.import_export.strategies.source_collection import SourceCollectionStrategy
-from tables.models.knowledge_models import (
-    GraphRag,
-    GraphRagDocument,
-    GraphRagIndexConfig,
-    SourceCollection,
-)
+from knowledge.models import GraphRag, GraphRagDocument, GraphRagIndexConfig, SourceCollection
 from tests.import_export_tests.knowledge_builders import (
     COMPLETED_CONFIG,
     bin_row,

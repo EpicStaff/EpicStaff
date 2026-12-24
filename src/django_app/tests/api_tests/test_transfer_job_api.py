@@ -14,7 +14,7 @@ from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
 from tables.models import Graph, TransferJob
-from tables.models.knowledge_models import SourceCollection
+from knowledge.models import SourceCollection
 from tables.services.transfer_jobs import job_service
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore
 from tables.views import transfer_job_views

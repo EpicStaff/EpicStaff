@@ -36,7 +36,7 @@ from tables.models.graph_models import (
     TelegramTriggerNodeField,
     WebhookTriggerNode,
 )
-from tables.models.knowledge_models import KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS
+from tables.models.knowledge_node_search_config_models import KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS
 from tables.services.copy_services.helpers import copy_python_code, get_base_node_fields
 from tables.services.copy_services.inline_surface_copy_helpers import (
     copy_agent_node_tasks,

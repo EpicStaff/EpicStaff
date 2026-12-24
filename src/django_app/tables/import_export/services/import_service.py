@@ -1,6 +1,7 @@
 from collections import defaultdict, deque
 
 from django.db import transaction
+from knowledge.services.document_content_storage import DocumentContentStorage
 from loguru import logger
 from proxies.sandbox.services import CustomLibraryService, VenvService
 from rbac.authorship import record_last_edits
@@ -27,7 +28,6 @@ from tables.import_export.registry import EntityRegistry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.strategies.source_collection import remove_restored_graph_indexes
 from tables.services.approvals.approver_change_access import approver_change_access
-from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
 from tables.services.storage_service.archive_unpacking.extraction_guard import ArchiveLimitExceeded
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 from tables.validators.run_refusal_validator import assert_no_run_refusals_in_export

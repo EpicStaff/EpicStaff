@@ -65,11 +65,13 @@ from .graph_models import (
     WebhookTriggerNode,
 )
 from .key_value_models import KeyValueTable, KeyValueTableEntry
-from .knowledge_models.collection_models import (
-    BaseRagType,
-    DocumentContent,
-    DocumentMetadata,
-    SourceCollection,
+from .knowledge_node_search_config_models import (
+    KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS,
+    KnowledgeNodeGraphRagBasicSearchConfig,
+    KnowledgeNodeGraphRagDriftSearchConfig,
+    KnowledgeNodeGraphRagGlobalSearchConfig,
+    KnowledgeNodeGraphRagLocalSearchConfig,
+    KnowledgeNodeNaiveRagSearchConfig,
 )
 from .label_models import Label
 from .organization_spend_models import OrganizationSpend
@@ -98,6 +100,7 @@ from .webhook_models import (
 )
 
 __all__ = [
+    "KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS",
     "AbstractDefaultFillableModel",
     "ActiveManager",
     "AgentNode",
@@ -111,7 +114,6 @@ __all__ = [
     "BaseGraphEntity",
     "BaseNode",
     "BasePersistentEntity",
-    "BaseRagType",
     "ClassificationConditionGroup",
     "ClassificationDecisionTableNode",
     "ClassificationDecisionTablePrompt",
@@ -119,8 +121,6 @@ __all__ = [
     "ConditionGroup",
     "ContentHashMixin",
     "DecisionTableNode",
-    "DocumentContent",
-    "DocumentMetadata",
     "Edge",
     "EmbedderTask",
     "EnabledToggleFields",
@@ -145,6 +145,11 @@ __all__ = [
     "KeyValueTable",
     "KeyValueTableEntry",
     "KnowledgeNode",
+    "KnowledgeNodeGraphRagBasicSearchConfig",
+    "KnowledgeNodeGraphRagDriftSearchConfig",
+    "KnowledgeNodeGraphRagGlobalSearchConfig",
+    "KnowledgeNodeGraphRagLocalSearchConfig",
+    "KnowledgeNodeNaiveRagSearchConfig",
     "Label",
     "MessageType",
     "MetadataMixin",
@@ -164,7 +169,6 @@ __all__ = [
     "SessionWarningMessage",
     "SoftDeleteFields",
     "SoftDeleteMixin",
-    "SourceCollection",
     "StartNode",
     "StorageFile",
     "SubGraphNode",

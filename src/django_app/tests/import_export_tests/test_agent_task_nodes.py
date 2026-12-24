@@ -7,7 +7,8 @@ import pytest
 from tests.fixtures import *  # noqa: F401,F403
 
 from rbac.models import Organization
-from tables.models import Graph, AgentNode, AgentNodeTask, TaskNode, StorageFile, SourceCollection
+from tables.models import Graph, AgentNode, AgentNodeTask, TaskNode, StorageFile
+from knowledge.models import SourceCollection
 from agents.models import (
     AgentDefinition,
     Surface,

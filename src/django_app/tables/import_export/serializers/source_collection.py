@@ -1,8 +1,6 @@
 """Export shape of a knowledge collection and where its files sit inside the archive."""
 
-from rest_framework import serializers
-
-from tables.models.knowledge_models import (
+from knowledge.models import (
     DocumentMetadata,
     GraphRag,
     GraphRagDocument,
@@ -11,6 +9,7 @@ from tables.models.knowledge_models import (
     NaiveRagDocumentConfig,
     SourceCollection,
 )
+from rest_framework import serializers
 
 # The largest value a PositiveIntegerField column holds in PostgreSQL.
 _POSITIVE_INTEGER_COLUMN_MAX = 2_147_483_647

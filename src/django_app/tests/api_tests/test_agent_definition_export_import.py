@@ -38,7 +38,7 @@ from tables.import_export.services.partial_import_service import PartialImportSe
 from tables.models import AgentNode, Graph
 from tables.models.label_models import Label
 from tables.models import TransferJob
-from tables.models.knowledge_models import DocumentMetadata, SourceCollection
+from knowledge.models import DocumentMetadata, SourceCollection
 from tables.models.python_models import PythonCode
 from tables.models.user import User
 from tables.services.transfer_jobs.archive_store import TransferArchiveStore

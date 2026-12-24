@@ -6,15 +6,15 @@ Real DB, no mocking — these services touch neither Redis nor LLM APIs.
 import pytest
 from rest_framework.exceptions import ValidationError
 
-from tables.models.knowledge_models import (
+from knowledge.models import (
     DocumentMetadata,
     BaseRagType,
     GraphRag,
     GraphRagDocument,
     GraphRagIndexConfig,
 )
-from tables.services.knowledge_services.graph_rag_service import GraphRagService
-from tables.exceptions import (
+from knowledge.services.graph_rag_service import GraphRagService
+from knowledge.exceptions import (
     EmbeddingIndexingInProgressException,
     InvalidChunkParametersException,
     GraphRagDocumentNotFoundException,
@@ -52,7 +52,7 @@ def _make_doc(collection, suffix=""):
 class TestGraphRagUpdateStatus:
     def _fresh_rag(self, source_collection, test_embedding_config, llm_config):
         """Empty GraphRag (no linked documents)."""
-        from tables.constants.knowledge_constants import (
+        from knowledge.constants import (
             GRAPHRAG_DEFAULT_INPUT_FILE_TYPE,
             GRAPHRAG_DEFAULT_CHUNK_SIZE,
             GRAPHRAG_DEFAULT_CHUNK_OVERLAP,

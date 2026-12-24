@@ -26,7 +26,7 @@ from tables.import_export.services.export_service import ExportService
 from tables.import_export.services.import_service import ImportService
 from tables.import_export.strategies import source_collection as strategy_module
 from ai_models.models import EmbeddingConfig, LLMConfig
-from tables.models.knowledge_models import (
+from knowledge.models import (
     GraphRag,
     GraphRagDocument,
     GraphRagIndexConfig,

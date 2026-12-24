@@ -17,7 +17,7 @@ from tables.import_export.registry import entity_registry
 from tables.import_export.schemas import ImportSettings
 from tables.import_export.services.export_service import ExportService
 from tables.models import Graph, KnowledgeNode
-from tables.models.knowledge_models import SourceCollection
+from knowledge.models import SourceCollection
 from tables.services.import_export_service import ViewSetImportExportService
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.import_export_tests.knowledge_builders import make_document, make_naive_rag

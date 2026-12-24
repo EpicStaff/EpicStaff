@@ -17,12 +17,12 @@ from agents.serializers.surface_serializers import (
 )
 from django.core.exceptions import ObjectDoesNotExist
 from django.forms.models import model_to_dict
+from knowledge.models import SourceCollection
 from rest_framework.exceptions import ValidationError
 
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES
-from tables.models.knowledge_models import SourceCollection
 
 # The serializers the surface API checks each search config with: an import is held
 # to the same limits. Each takes only its own fields and fills the model defaults.

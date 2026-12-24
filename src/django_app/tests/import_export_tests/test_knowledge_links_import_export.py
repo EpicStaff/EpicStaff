@@ -36,13 +36,8 @@ from tables.import_export.services.partial_import_service import PartialImportSe
 from tables.import_export.strategies.source_collection import SourceCollectionStrategy
 from tables.import_export.strategies.surface import SurfaceStrategy
 from tables.models import AgentNode, Graph, KnowledgeNode, TaskNode
-from tables.models.knowledge_models import (
-    KnowledgeNodeNaiveRagSearchConfig,
-    BaseRagType,
-    GraphRag,
-    NaiveRag,
-    SourceCollection,
-)
+from tables.models import KnowledgeNodeNaiveRagSearchConfig
+from knowledge.models import BaseRagType, GraphRag, NaiveRag, SourceCollection
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.import_export_tests.knowledge_builders import (
     make_document,

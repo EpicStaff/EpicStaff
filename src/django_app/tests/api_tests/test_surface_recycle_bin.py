@@ -12,7 +12,8 @@ from agents.models import (
     ToolMode,
 )
 from agents.models.agent_models import SurfacePlace
-from tables.models import SourceCollection, TaskNode
+from knowledge.models import SourceCollection
+from tables.models import TaskNode
 from tables.services.recycle_bin.restore_service import RestoreService
 from tools.models import McpTool
 

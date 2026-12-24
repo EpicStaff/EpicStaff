@@ -8,26 +8,19 @@ from collections import Counter, defaultdict
 from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
 from django.utils import timezone
-from rbac.authorship.policy import resolve_author
-from rest_framework.exceptions import ValidationError
-from src.shared.enums.knowledge_new import RAGStrategy
-from utils.logger import logger
-
-from tables.clients.knowledge import ARTIFACT_TIMEOUT, KnowledgeClient
-from tables.constants.knowledge_constants import GRAPHRAG_MAX_CHUNK_OVERLAP, MAX_CHUNK_OVERLAP
-from tables.exceptions import DocumentUploadException, InvalidChunkParametersException
-from tables.import_export.archive import ExportArchiveWriter, ImportArchive, invalid_archive
-from tables.import_export.constants import MAX_REUSE_CANDIDATES
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.serializers.source_collection import (
-    GraphRagIndexConfigExportSerializer,
-    IndexedChunkingSettingsImportSerializer,
-    SourceCollectionExportSerializer,
+from knowledge.clients import (
+    ARTIFACT_TIMEOUT,
+    KnowledgeClient,
 )
-from tables.import_export.strategies.base import EntityImportExportStrategy
-from tables.import_export.utils import flatten_error_detail
-from tables.models.knowledge_models import (
+from knowledge.constants import (
+    GRAPHRAG_MAX_CHUNK_OVERLAP,
+    MAX_CHUNK_OVERLAP,
+)
+from knowledge.exceptions import (
+    DocumentUploadException,
+    InvalidChunkParametersException,
+)
+from knowledge.models import (
     BaseRagType,
     DocumentContent,
     DocumentMetadata,
@@ -40,19 +33,33 @@ from tables.models.knowledge_models import (
     NaiveRagEmbedding,
     SourceCollection,
 )
-from tables.models.knowledge_models.collection_models import is_bare_file_name
-from tables.serializers.knowledge_serializers import validate_collection_description
-from tables.serializers.naive_rag_serializers import ChunkingConfigSerializer
-from tables.services.knowledge_services.chunking_rules import clamp_released_chunk_overlap
-from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
-from tables.services.knowledge_services.document_management_service import (
-    DocumentManagementService,
-)
-from tables.services.knowledge_services.graph_rag_service import GraphRagService
-from tables.services.knowledge_services.naive_rag_service import (
+from knowledge.models.collection_models import is_bare_file_name
+from knowledge.serializers.knowledge_serializers import validate_collection_description
+from knowledge.serializers.naive_rag_serializers import ChunkingConfigSerializer
+from knowledge.services.chunking_rules import clamp_released_chunk_overlap
+from knowledge.services.document_content_storage import DocumentContentStorage
+from knowledge.services.document_management_service import DocumentManagementService
+from knowledge.services.graph_rag_service import GraphRagService
+from knowledge.services.naive_rag_service import (
     CHUNKING_SETTING_FIELDS,
     NaiveRagService,
 )
+from rbac.authorship.policy import resolve_author
+from rest_framework.exceptions import ValidationError
+from src.shared.enums.knowledge_new import RAGStrategy
+from utils.logger import logger
+
+from tables.import_export.archive import ExportArchiveWriter, ImportArchive, invalid_archive
+from tables.import_export.constants import MAX_REUSE_CANDIDATES
+from tables.import_export.enums import EntityType
+from tables.import_export.id_mapper import IDMapper
+from tables.import_export.serializers.source_collection import (
+    GraphRagIndexConfigExportSerializer,
+    IndexedChunkingSettingsImportSerializer,
+    SourceCollectionExportSerializer,
+)
+from tables.import_export.strategies.base import EntityImportExportStrategy
+from tables.import_export.utils import flatten_error_detail
 
 # Rows read or written per database round trip; a collection can hold hundreds of
 # thousands of chunks, so they are never all in memory at once.
