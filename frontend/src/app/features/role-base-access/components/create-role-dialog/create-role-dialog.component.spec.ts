@@ -3,6 +3,8 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
+import { SelectComponent } from '@shared/components';
 import {
     ActionCode,
     CatalogResourceType,
@@ -80,6 +82,7 @@ const WEATHER_ROW: RolePermissionExtensionRow = {
 };
 
 const ORG_A = { id: 1, name: 'Org A' };
+const ORG_B = { id: 2, name: 'Org B' };
 const ROLES_URL = '/api/admin/roles/';
 const ROLE_URL = `${ROLES_URL}7/`;
 
@@ -444,6 +447,8 @@ describe('CreateRoleDialogComponent with extension rows', () => {
 });
 
 const ITEMS_URL = `${ROLES_URL}7/entity-permissions/`;
+/** The items of an organization for a role not created yet. */
+const ORGANIZATION_ITEMS_URL = `${ROLES_URL}entity-permissions/`;
 const FLAT_KINDS: EntityKind[] = ['flow', 'agent', 'python_tool', 'mcp_tool', 'knowledge_source', 'secret'];
 
 function catalogType(
@@ -564,7 +569,7 @@ describe('CreateRoleDialogComponent rules on single items', () => {
                         active: signal(null),
                         isSuperadmin: false,
                         canInOrg: () => true,
-                        orgsWith: () => [ORG_A],
+                        orgsWith: () => [ORG_A, ORG_B],
                     },
                 },
                 { provide: OrganizationsStorageService, useValue: { getOrganizations: () => of([]) } },
@@ -620,6 +625,36 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         return request;
     }
 
+    /** Answers the load of an organization's items for a role being created: the first page of every flat kind
+     *  (flows given) and the files root, without a role. An existing item gets nothing from that role. */
+    function answerOrganizationItemLoad(orgId: number, flows: RoleEntityPermissionRow[]): void {
+        for (const kind of FLAT_KINDS) {
+            const request = http.expectOne(
+                (candidate) => candidate.url === ORGANIZATION_ITEMS_URL && candidate.params.get('entity_kind') === kind
+            );
+            const params = Object.fromEntries(
+                request.request.params.keys().map((key) => [key, request.request.params.get(key)])
+            );
+            expect(params).toEqual({ entity_kind: kind, page: '1', page_size: '50', org_id: String(orgId) });
+            const results = kind === 'flow' ? flows : [];
+            request.flush({ count: results.length, next: null, previous: null, results, own_rule_summary: NO_RULES });
+        }
+        const root = http.expectOne((candidate) => candidate.url === `${ORGANIZATION_ITEMS_URL}files/`);
+        expect([root.request.params.get('parent_path'), root.request.params.get('org_id')]).toEqual([
+            '',
+            String(orgId),
+        ]);
+        root.flush({ results: [], own_rule_summary: NO_RULES, more_matches: false });
+        settle();
+    }
+
+    /** Opens the dialog on a new role in Org A, whose one existing flow, Payroll, the role does not reach. */
+    function renderCreating(): void {
+        render({ preselectedOrgId: ORG_A.id });
+        answerOrganizationItemLoad(ORG_A.id, [flowRow(2, 'Payroll', 'default_actions', [])]);
+        fixture.componentInstance.form.controls.name.setValue('Forecasters');
+    }
+
     function renderEditing(data: CreateRoleDialogData = { role: EDITED_ROLE }): void {
         render(data);
         answerItemLoad();
@@ -647,6 +682,27 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         element
             .querySelector<HTMLButtonElement>(`[data-resource-code="${ResourceCode.Flows}"] .expand-button`)!
             .click();
+        settle();
+    }
+
+    /** A box of the open type's row for new items (View, Edit, Export, Create). */
+    function newItemsBox(column: number): HTMLInputElement {
+        return element
+            .querySelectorAll<HTMLElement>('.row-expansion app-role-access-row.default-actions-row .action-cell')
+            [column].querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    }
+
+    function itemRow(name: string): HTMLElement | undefined {
+        return Array.from(element.querySelectorAll<HTMLElement>('app-role-access-row')).find(
+            (row) => row.querySelector('.name-text')?.textContent?.trim() === name
+        );
+    }
+
+    function chooseOrganization(orgId: number): void {
+        fixture.debugElement
+            .query(By.css('[data-test="role-dialog-organization-select"]'))
+            .injector.get(SelectComponent)
+            .changed.emit(orgId);
         settle();
     }
 
@@ -1048,15 +1104,24 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         ]);
     });
 
-    it('creates the role with its permissions for new items in one request, then edits it with its items loaded', () => {
-        render({ preselectedOrgId: ORG_A.id });
-        fixture.componentInstance.form.controls.name.setValue('Forecasters');
-        // The permissions-for-new-items row is there before the role is saved.
-        element
-            .querySelector<HTMLButtonElement>(`[data-resource-code="${ResourceCode.Flows}"] .expand-button`)!
-            .click();
+    it("lists the chosen organization's items while the role is created, an existing one with no access even when new items get View", () => {
+        renderCreating();
+        openFlowItems();
+
+        newItemsBox(0).click();
         settle();
-        labelledBox('Flows Default Actions: View').click();
+
+        expect(newItemsBox(0).checked).toBe(true);
+        expect(labelledBox('Payroll: View').checked).toBe(false);
+        expect(itemRow('Payroll')?.textContent).toContain('No access');
+    });
+
+    it('creates the role with its permissions for new items and an item edit in one request, then edits it with its items loaded', () => {
+        renderCreating();
+        openFlowItems();
+        newItemsBox(0).click();
+        settle();
+        labelledBox('Payroll: Edit').click();
         settle();
 
         clickPrimary();
@@ -1067,12 +1132,55 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             description: null,
             permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read] }],
             keep_existing_item_actions: true,
+            entity_permission_changes: [
+                { entity_kind: 'flow', entity_id: 2, actions: [ActionCode.Read, ActionCode.Update] },
+            ],
         });
-        create.flush(role({ permissions: [] }));
+        create.flush(role());
         settle();
 
         expect(element.querySelector('.header .title')?.textContent?.trim()).toBe('Edit role in Org A');
         answerItemLoad();
         expect(dialogRef.close).not.toHaveBeenCalled();
+    });
+
+    it('keeps an open type open with its items after Create, when the created role loads its items', () => {
+        renderCreating();
+        openFlowItems();
+
+        clickPrimary();
+        http.expectOne(ROLES_URL).flush(role());
+        settle();
+        answerItemLoad();
+
+        const expand = element.querySelector<HTMLButtonElement>(
+            `[data-resource-code="${ResourceCode.Flows}"] .expand-button`
+        )!;
+        expect(expand.getAttribute('aria-expanded')).toBe('true');
+        expect(itemRow('Billing')).toBeDefined();
+    });
+
+    it("drops the item edits and keeps the permissions for new items when the organization changes, and lists the new one's items", () => {
+        renderCreating();
+        openFlowItems();
+        newItemsBox(0).click();
+        settle();
+        labelledBox('Payroll: Edit').click();
+        settle();
+
+        chooseOrganization(ORG_B.id);
+        answerOrganizationItemLoad(ORG_B.id, [flowRow(5, 'Refunds', 'default_actions', [])]);
+        clickPrimary();
+
+        const body = http.expectOne(ROLES_URL).request.body;
+        expect({
+            orgId: body.org_id,
+            permissions: body.permissions,
+            items: body.entity_permission_changes,
+        }).toEqual({
+            orgId: ORG_B.id,
+            permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read] }],
+            items: undefined,
+        });
     });
 });

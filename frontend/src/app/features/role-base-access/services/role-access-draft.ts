@@ -184,6 +184,12 @@ export class RoleAccessDraft {
         this.resources.set(new Map(resources.map((resource) => [resource.code, resource])));
         this.saved.set(savedState);
         this.current.set(savedState);
+        this.clearItems();
+    }
+
+    /** Drops every loaded row and summary and every unsaved change of single items (top clicks included), keeping the
+     *  Default Actions as edited: the items of another organization are loaded next. */
+    clearItems(): void {
         this.summaries.set(new Map());
         this.rows.set(new Map());
         this.operations.set([]);

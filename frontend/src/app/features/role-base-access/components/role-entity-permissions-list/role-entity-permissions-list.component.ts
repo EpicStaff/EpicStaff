@@ -189,11 +189,11 @@ export class RoleEntityPermissionsListComponent {
         };
     }
 
-    private reload(hasRole: boolean, kinds: FlatEntityKind[]): void {
+    private reload(hasSource: boolean, kinds: FlatEntityKind[]): void {
         this.pageLoads.unsubscribe();
         this.pageLoads = new Subscription();
         this.groups.set(
-            hasRole ? kinds.map((kind) => ({ kind, rows: [], nextPage: 1, loading: false, failedLoad: null })) : []
+            hasSource ? kinds.map((kind) => ({ kind, rows: [], nextPage: 1, loading: false, failedLoad: null })) : []
         );
         kinds.forEach((kind) => this.loadNextPage(kind));
     }

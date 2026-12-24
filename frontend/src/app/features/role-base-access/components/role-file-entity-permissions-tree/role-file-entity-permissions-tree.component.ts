@@ -170,24 +170,24 @@ export class RoleFileEntityPermissionsTreeComponent {
     protected readonly resetMenuPositions = RESET_MENU_POSITIONS;
 
     private readonly reloadOnRoleChange = effect(() => {
-        const hasRole = this.rowsLoader.source() !== null;
-        untracked(() => this.reload(hasRole));
+        const hasSource = this.rowsLoader.source() !== null;
+        untracked(() => this.reload(hasSource));
     });
 
     private readonly searchOnTermChange = effect(() => {
-        const hasRole = this.rowsLoader.source() !== null;
+        const hasSource = this.rowsLoader.source() !== null;
         const term = this.appliedSearch();
-        untracked(() => this.runSearch(hasRole ? term : ''));
+        untracked(() => this.runSearch(hasSource ? term : ''));
     });
 
     protected readonly rowsLoader = inject(RoleAccessRowsLoader);
     private readonly draft = inject(RoleAccessDraft);
     private readonly permissions = inject(PermissionsService);
     private readonly injector = inject(Injector);
-    /** Every open folder load; a reload (another role) cancels them all at once, which `takeUntilDestroyed` alone
-     *  would not. */
+    /** Every open folder load; a reload (another role or organization) cancels them all at once, which
+     *  `takeUntilDestroyed` alone would not. */
     private folderLoads = new Subscription();
-    /** The search request in flight; a new term or role cancels it. */
+    /** The search request in flight; a new term, role or organization cancels it. */
     private searchLoad = new Subscription();
 
     constructor() {
@@ -339,13 +339,13 @@ export class RoleFileEntityPermissionsTreeComponent {
         };
     }
 
-    private reload(hasRole: boolean): void {
+    private reload(hasSource: boolean): void {
         this.folderLoads.unsubscribe();
         this.folderLoads = new Subscription();
         this.folders.set(new Map());
         this.expandedPaths.set(new Set());
         this.resetMenu.set(null);
-        if (hasRole) this.loadFolder(ROOT_PATH);
+        if (hasSource) this.loadFolder(ROOT_PATH);
     }
 
     /** An empty term shows the tree again, its folders opened and closed as before the search. */

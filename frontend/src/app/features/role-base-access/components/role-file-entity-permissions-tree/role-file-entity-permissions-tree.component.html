@@ -1,5 +1,5 @@
-@let hasRole = rowsLoader.source() !== null;
-@if (hasRole) {
+@let hasSource = rowsLoader.source() !== null;
+@if (hasSource) {
     <app-role-items-toolbar
         searchPlaceholder="Search files and folders..."
         searchAriaLabel="Search files and folders"
@@ -12,8 +12,8 @@
 }
 <!-- The Default Actions row: first under the toolbar, never filtered by the search. -->
 <ng-content />
-@if (!hasRole) {
-    <p class="hint">Save the role to set rules for single items</p>
+@if (!hasSource) {
+    <p class="hint">Choose an organization to see its items.</p>
 } @else {
     <div
         role="group"

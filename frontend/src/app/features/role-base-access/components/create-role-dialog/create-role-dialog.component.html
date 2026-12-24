@@ -104,15 +104,18 @@
             </p>
         }
         @if (entityRowsLoading()) {
-            <!-- Unticking before the items land would miss them in the list. -->
             <p
                 class="rule-hint"
                 role="status"
             >
                 Loading items…
             </p>
-        } @else if (catalog(); as cat) {
+        }
+        @if (catalog(); as cat) {
+            <!-- Unticking before the items land would miss them in the list, so the table waits; it stays shown, with
+                 the types open as they were. -->
             <app-permissions-table
+                [attr.inert]="entityRowsLoading() ? '' : null"
                 [catalog]="cat"
                 [extensionGroups]="extensionRows.groups()"
                 [selectedPermissions]="matrixSelection()"

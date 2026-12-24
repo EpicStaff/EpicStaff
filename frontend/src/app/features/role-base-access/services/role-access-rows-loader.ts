@@ -10,11 +10,9 @@ import {
 } from './admin/role-entity-permissions-api.service';
 import { RoleAccessDraft } from './role-access-draft';
 
-/** The role whose items are loaded, and the organization a built-in role is listed in (null for a custom role). */
-export interface RoleAccessRowsSource {
-    roleId: number;
-    orgId: number | null;
-}
+/** Where the role editor's items come from: a saved role, with the organization a built-in role is listed in (null
+ *  for a custom role); or, for a role being created, only the organization, whose items hold nothing yet. */
+export type RoleAccessRowsSource = { roleId: number; orgId: number | null } | { orgId: number };
 
 const PAGE_SIZE = 50;
 /** The backend maximum: loading every item of a kind goes in pages this big. */
@@ -33,7 +31,8 @@ const NO_OWN_RULES: OwnRuleSummary = {
  * The one way rows reach `RoleAccessDraft`: every page, folder and search the role editor loads goes through here, and
  * each response's rows and summary are written into the draft before the caller sees it. The first page of every kind
  * (files: the root folder) is requested once per role and shared by the dialog's opening load and the view that shows
- * it. Provided next to the draft, by the role dialog. The views keep only what they show and in which order.
+ * it. A response that lands after another role or organization was opened is not written. Provided next to the
+ * draft, by the role dialog. The views keep only what they show and in which order.
  */
 @Injectable()
 export class RoleAccessRowsLoader {
@@ -43,16 +42,15 @@ export class RoleAccessRowsLoader {
     private firstEntityPages = new Map<FlatEntityKind, Observable<EntityRowsPage>>();
     private rootFolder: Observable<FileRowsResponse> | null = null;
 
-    /** Where the views' items come from (the role, and the organization of a built-in role); null while the role is
-     *  not saved yet (it has no rule on any item). */
+    /** Where the views' items come from; null while no organization is chosen for a role being created. */
     readonly source = this.currentSource.asReadonly();
 
     /**
-     * Starts on a role, after `draft.load`: loads the first page of every kind and the files root into the draft.
-     * Completes when each of them has answered or failed; a kind that failed stays unknown to the draft (its top
-     * cells show "some" until a top click makes an action known) and is asked again by the view that shows it, which
-     * shows the failure. Null: a role not
-     * saved yet, which has no rule on any item, so nothing is loaded.
+     * Starts on a role or an organization, after `draft.load` (or `draft.clearItems`): loads the first page of every
+     * kind and the files root into the draft. Completes when each of them has answered or failed; a kind that failed
+     * stays unknown to the draft (its top cells show "some" until a top click makes an action known) and is asked
+     * again by the view that shows it, which shows the failure. Null: no organization is chosen for a role being
+     * created, which has no rule on any item, so nothing is loaded.
      */
     openRole(source: RoleAccessRowsSource | null): Observable<void> {
         this.currentSource.set(source);
@@ -121,7 +119,7 @@ export class RoleAccessRowsLoader {
         const source = this.currentSource();
         if (!source) return EMPTY;
         return this.api
-            .listEntities(source.roleId, kind, {
+            .listEntities(roleIdOf(source), kind, {
                 page,
                 pageSize,
                 search: search || undefined,
@@ -129,6 +127,7 @@ export class RoleAccessRowsLoader {
             })
             .pipe(
                 tap((response) => {
+                    if (this.currentSource() !== source) return;
                     this.draft.addRows(kind, response.results);
                     // Only the first page carries the summary; a later page never clears it.
                     if (response.own_rule_summary) this.draft.setOwnRuleSummary(kind, response.own_rule_summary);
@@ -139,8 +138,9 @@ export class RoleAccessRowsLoader {
     private requestFiles(query: { parentPath: string } | { search: string }): Observable<FileRowsResponse> {
         const source = this.currentSource();
         if (!source) return EMPTY;
-        return this.api.listFiles(source.roleId, query, source.orgId ?? undefined).pipe(
+        return this.api.listFiles(roleIdOf(source), query, source.orgId ?? undefined).pipe(
             tap((response) => {
+                if (this.currentSource() !== source) return;
                 this.draft.addRows('file', response.results);
                 this.draft.setOwnRuleSummary('file', response.own_rule_summary);
             })
@@ -151,4 +151,9 @@ export class RoleAccessRowsLoader {
     private shared<Response>(request: Observable<Response>): Observable<Response> {
         return request.pipe(shareReplay({ bufferSize: 1, refCount: false }));
     }
+}
+
+/** Null for a role being created: its items are listed without a role. */
+function roleIdOf(source: RoleAccessRowsSource): number | null {
+    return 'roleId' in source ? source.roleId : null;
 }

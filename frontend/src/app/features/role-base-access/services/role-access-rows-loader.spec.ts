@@ -18,6 +18,9 @@ const { Read, Update } = ActionCode;
 
 const ITEMS_URL = 'http://api/admin/roles/7/entity-permissions/';
 const FILES_URL = `${ITEMS_URL}files/`;
+/** The items of an organization for a role not created yet: the same rows, without a role. */
+const ORGANIZATION_ITEMS_URL = 'http://api/admin/roles/entity-permissions/';
+const ORGANIZATION_FILES_URL = `${ORGANIZATION_ITEMS_URL}files/`;
 const FLAT_KINDS = ['flow', 'agent', 'python_tool', 'mcp_tool', 'knowledge_source', 'secret'];
 
 const RESOURCES: readonly RoleAccessDraftResource[] = [
@@ -65,6 +68,12 @@ function entityPage(results: RoleEntityPermissionRow[], summary: OwnRuleSummary 
 
 function fileRows(results: RoleFileEntityPermissionRow[]) {
     return { results, own_rule_summary: NO_RULES, more_matches: false };
+}
+
+/** The sources `openRole` takes: a saved role, or only the organization of a role being created. Through this
+ *  interface the spec compiles whichever of them the loader's own type names. */
+interface RowsSourceOpener {
+    openRole(source: { roleId: number; orgId: number | null } | { orgId: number } | null): Observable<void>;
 }
 
 describe('RoleAccessRowsLoader', () => {
@@ -146,13 +155,53 @@ describe('RoleAccessRowsLoader', () => {
         expect(draft.topState(ResourceCode.Flows, Read)).toBe('all');
     });
 
-    it('requests nothing for a role not saved yet, and knows that no item of any kind has a rule', () => {
+    it('requests nothing while no organization is chosen for a new role, and knows that no item of any kind has a rule', () => {
         loader.openRole(null).subscribe();
 
         expect(loader.source()).toBeNull();
         // Saved Default Actions hold no Edit, and no item can: "none", not the "some" of an unknown kind.
         expect(draft.topState(ResourceCode.Flows, Update)).toBe('none');
         expect(draft.topState(ResourceCode.Files, Read)).toBe('none');
+    });
+
+    it("loads the chosen organization's items, without a role, for a role being created", () => {
+        let completed = false;
+        (loader as unknown as RowsSourceOpener)
+            .openRole({ orgId: 3 })
+            .subscribe({ complete: () => (completed = true) });
+        // Every request is taken at once, so a wrong one fails here and leaves none open.
+        const opening = http.match(() => true);
+        expect(opening.map((request) => ({ url: request.request.url, ...params(request) }))).toEqual(
+            expect.arrayContaining([
+                ...FLAT_KINDS.map((kind) => ({
+                    url: ORGANIZATION_ITEMS_URL,
+                    entity_kind: kind,
+                    page: '1',
+                    page_size: '50',
+                    org_id: '3',
+                })),
+                { url: ORGANIZATION_FILES_URL, parent_path: '', org_id: '3' },
+            ])
+        );
+        expect(opening).toHaveLength(FLAT_KINDS.length + 1);
+        // An existing item gets nothing from a role not created yet.
+        for (const request of opening) {
+            if (request.request.url === ORGANIZATION_FILES_URL)
+                request.flush(fileRows([{ ...file(10, 'hr/'), actions: [] }]));
+            else if (request.request.params.get('entity_kind') === 'flow')
+                request.flush(entityPage([{ ...flow(1, 'Billing'), actions: [] }], NO_RULES));
+            else request.flush(entityPage([], NO_RULES));
+        }
+
+        expect(completed).toBe(true);
+        expect([draft.itemName('flow', 1), draft.itemName('file', 10)]).toEqual(['Billing', 'hr']);
+
+        loader.searchFiles('plan').subscribe();
+        const search = http.expectOne((candidate) => candidate.url === ORGANIZATION_FILES_URL);
+        expect(params(search)).toEqual({ search: 'plan', org_id: '3' });
+        search.flush(fileRows([{ ...file(11, 'hr/plan.csv'), actions: [] }]));
+
+        expect(draft.itemName('file', 11)).toBe('plan.csv');
     });
 
     it("adds a later page's rows and keeps the first page's summary, which a later page does not carry", () => {

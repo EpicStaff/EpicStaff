@@ -151,7 +151,7 @@ describe('RoleEntityPermissionsListComponent', () => {
     }
 
     /**
-     * Opens role 7 (or a role not saved yet) as the dialog does, answers the opening load of the kinds the list does
+     * Opens role 7 (`saved: false`: nothing, as while no organization is chosen for a new role) as the dialog does, answers the opening load of the kinds the list does
      * not show, and shows the list. The first page of the list's kinds is the opening load's, still open.
      */
     function render(
@@ -542,12 +542,12 @@ describe('RoleEntityPermissionsListComponent', () => {
         expect(element().querySelector('.page-sentinel')).toBeNull();
     });
 
-    it('shows the Default Actions row and the save hint, and loads no item, while the role is being created', () => {
+    it('shows the row for new items and the hint, and loads no item, while no organization is chosen for a new role', () => {
         render({ saved: false });
 
         const defaults = element().querySelector('.default-actions-stand-in')!;
         const hint = element().querySelector('.hint')!;
-        expect(hint.textContent).toContain('Save the role to set rules for single items');
+        expect(hint.textContent?.trim()).toBe('Choose an organization to see its items.');
         expect(defaults.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(element().querySelector('app-role-access-row')).toBeNull();
     });

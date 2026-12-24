@@ -31,14 +31,14 @@ import {
     formatRefusal,
     readRefusal,
 } from '@shared/utils';
-import { distinctUntilChanged, EMPTY, filter, finalize, map, Observable, of, switchMap } from 'rxjs';
+import { distinctUntilChanged, EMPTY, filter, finalize, map, Observable, of, Subscription, switchMap, tap } from 'rxjs';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import { RolesService } from '../../services/admin/roles.service';
 import { RoleAccessDraft } from '../../services/role-access-draft';
-import { RoleAccessRowsLoader } from '../../services/role-access-rows-loader';
+import { RoleAccessRowsLoader, RoleAccessRowsSource } from '../../services/role-access-rows-loader';
 import { defaultActionKeys, resourceOfEntityKind, roleAccessResources } from '../../utils/role-access.util';
 import { CopyRoleDialogComponent, CopyRoleDialogData } from '../copy-role-dialog/copy-role-dialog.component';
 import {
@@ -100,7 +100,7 @@ export class CreateRoleDialogComponent implements OnInit {
     protected readonly extensionRows = inject(PermissionExtensionRowsService);
     /** The one owner of the Default Actions and of every rule on single items, as edited and as saved. */
     private readonly draft = inject(RoleAccessDraft);
-    /** Loads the role's items into the draft. */
+    /** Loads the items of the role, or of the chosen organization while the role is created, into the draft. */
     private readonly rowsLoader = inject(RoleAccessRowsLoader);
 
     /** Switches from create to edit once the role is created, so its rules on single items can be set. */
@@ -129,8 +129,8 @@ export class CreateRoleDialogComponent implements OnInit {
         description: new FormControl<string | null>(this.dialogData?.role?.description ?? ''),
     });
 
-    /** Whether the first rows and summaries of the role's items are loading; until they land the top cells are not
-     *  known, so nothing can be ticked or saved. */
+    /** Whether the first rows and summaries of the items are loading; until they land the top cells are not known, so
+     *  nothing can be ticked or saved. */
     readonly entityRowsLoading = signal(false);
 
     readonly catalog = computed<CatalogResponse | null>(() => this.permissionsService.catalog());
@@ -233,6 +233,9 @@ export class CreateRoleDialogComponent implements OnInit {
     /** The item rule changes of the last save as sent: an error names one by its position in this list. */
     private submittedItemChanges: readonly EntityPermissionChange[] = [];
 
+    /** The load of the first items in flight; opening other items cancels it. */
+    private itemsOpening = Subscription.EMPTY;
+
     ngOnInit(): void {
         // disableClose keeps a stray backdrop click from losing the form; Escape is asked for, so it cancels.
         // A dropdown that closed on this Escape has taken it.
@@ -247,15 +250,24 @@ export class CreateRoleDialogComponent implements OnInit {
             });
 
         const editedRole = this.editedRole();
-        this.permissionsService
-            .loadCatalog()
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.startEditing(editedRole));
-
         if (editedRole) {
+            this.permissionsService
+                .loadCatalog()
+                .pipe(takeUntilDestroyed(this.destroyRef))
+                .subscribe(() => this.startEditing(editedRole));
             this.extensionRows.loadForRole(editedRole.id);
             return;
         }
+        // A new role lists the items of each organization chosen for it, until it is created.
+        this.permissionsService
+            .loadCatalog()
+            .pipe(
+                tap(() => this.startCreating()),
+                switchMap(() => this.targetOrgChanges.pipe(distinctUntilChanged())),
+                filter(() => !this.isEditMode()),
+                takeUntilDestroyed(this.destroyRef)
+            )
+            .subscribe((orgId) => this.openOrganizationItems(orgId));
         this.targetOrgChanges
             .pipe(distinctUntilChanged(), takeUntilDestroyed(this.destroyRef))
             .subscribe((orgId) => this.extensionRows.loadForOrg(orgId));
@@ -273,7 +285,8 @@ export class CreateRoleDialogComponent implements OnInit {
     onTargetOrgChanged(value: unknown): void {
         this.targetOrgId.set(typeof value === 'number' ? value : null);
         // If the newly-selected org lowers the ceiling, drop the Default Actions the actor can't grant there.
-        // (Extension rows are reloaded for the new org and prune their own cells when they land.)
+        // (Extension rows are reloaded for the new org and prune their own cells when they land; its items are
+        // listed instead of the old one's, whose edits are dropped.)
         for (const { resourceCode, action } of this.ungrantableCatalogCells()) {
             if (this.draft.defaultActions(resourceCode).has(action)) {
                 this.draft.toggleDefault(resourceCode, action, false);
@@ -429,15 +442,32 @@ export class CreateRoleDialogComponent implements OnInit {
         this.startEditing(role);
     }
 
-    /** The draft starts from the role as saved (none yet in create mode, so no rule on any item); a saved role's
-     *  first rows and summaries are loaded into it. */
-    private startEditing(role: GetRoleResponse | null): void {
+    /** The draft starts from the role as saved, and the role's first rows and summaries are loaded into it. */
+    private startEditing(role: GetRoleResponse): void {
         const catalog = this.catalog();
         if (!catalog) return;
-        this.draft.load(roleAccessResources(catalog), role?.permissions ?? []);
+        this.draft.load(roleAccessResources(catalog), role.permissions);
+        this.openItems({ roleId: role.id, orgId: null });
+    }
+
+    /** A new role starts with no Default Actions; the items come with the organization chosen for it. */
+    private startCreating(): void {
+        const catalog = this.catalog();
+        if (catalog) this.draft.load(roleAccessResources(catalog), []);
+    }
+
+    /** Lists the items of the chosen organization (none while none is chosen), dropping the edits of the items listed
+     *  before; the Default Actions as edited stay. */
+    private openOrganizationItems(orgId: number | null): void {
+        this.draft.clearItems();
+        this.openItems(orgId === null ? null : { orgId });
+    }
+
+    private openItems(source: RoleAccessRowsSource | null): void {
+        this.itemsOpening.unsubscribe();
         this.entityRowsLoading.set(true);
-        this.rowsLoader
-            .openRole(role ? { roleId: role.id, orgId: null } : null)
+        this.itemsOpening = this.rowsLoader
+            .openRole(source)
             .pipe(
                 finalize(() => this.entityRowsLoading.set(false)),
                 takeUntilDestroyed(this.destroyRef)

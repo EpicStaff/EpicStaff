@@ -11,7 +11,8 @@ interface ListEntitiesOptions {
     page?: number;
     /** The backend default is 50, its maximum 200. */
     pageSize?: number;
-    /** Required for a built-in role, which is listed in this organization; a custom role ignores it. */
+    /** Required for a built-in role, which is listed in this organization, and for a role not created yet; a custom
+     *  role ignores it. */
     orgId?: number;
 }
 
@@ -29,16 +30,18 @@ export interface FileRowsResponse {
     more_matches: boolean;
 }
 
-/** The items the role editor shows, each with the edited role's actions. */
+/** The items the role editor shows, each with the edited role's actions. Without a role (`roleId` null): the items of
+ *  the organization in `orgId`, for a role not created yet, none of them with an action. */
 @Injectable({ providedIn: 'root' })
 export class RoleEntityPermissionsApiService {
     private readonly http = inject(HttpClient);
     private readonly configService = inject(ConfigService);
 
-    /** GET /api/admin/roles/{id}/entity-permissions/?entity_kind=… — one page of the items of a kind and, on the
-     *  first page, what the top state of the kind is computed from (for the whole kind, whatever the search). */
+    /** GET /api/admin/roles/{id}/entity-permissions/?entity_kind=… (no role: without `{id}/`) — one page of the items
+     *  of a kind and, on the first page, what the top state of the kind is computed from (for the whole kind,
+     *  whatever the search). */
     listEntities(
-        roleId: number,
+        roleId: number | null,
         kind: Exclude<EntityKind, 'file'>,
         options: ListEntitiesOptions = {}
     ): Observable<EntityRowsPage> {
@@ -50,10 +53,10 @@ export class RoleEntityPermissionsApiService {
         return this.http.get<EntityRowsPage>(this.urlOf(roleId), { params });
     }
 
-    /** GET /api/admin/roles/{id}/entity-permissions/files/?parent_path=… or ?search=… — the items directly in one
-     *  folder (`""` is the root), or the first matches of a search with every folder above them; not paginated,
-     *  with what the top state of files is computed from. */
-    listFiles(roleId: number, query: FilesQuery, orgId?: number): Observable<FileRowsResponse> {
+    /** GET /api/admin/roles/{id}/entity-permissions/files/?parent_path=… or ?search=… (no role: without `{id}/`) —
+     *  the items directly in one folder (`""` is the root), or the first matches of a search with every folder above
+     *  them; not paginated, with what the top state of files is computed from. */
+    listFiles(roleId: number | null, query: FilesQuery, orgId?: number): Observable<FileRowsResponse> {
         let params =
             'search' in query
                 ? new HttpParams().set('search', query.search)
@@ -62,7 +65,8 @@ export class RoleEntityPermissionsApiService {
         return this.http.get<FileRowsResponse>(`${this.urlOf(roleId)}files/`, { params });
     }
 
-    private urlOf(roleId: number): string {
-        return `${this.configService.apiUrl}admin/roles/${roleId}/entity-permissions/`;
+    private urlOf(roleId: number | null): string {
+        const role = roleId === null ? '' : `${roleId}/`;
+        return `${this.configService.apiUrl}admin/roles/${role}entity-permissions/`;
     }
 }
