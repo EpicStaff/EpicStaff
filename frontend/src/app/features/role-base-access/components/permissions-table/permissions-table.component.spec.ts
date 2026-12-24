@@ -281,46 +281,52 @@ describe('PermissionsTableComponent per-item rules', () => {
     it('opens Flows into its list of items and Storage Files into its tree of folders', () => {
         draft.load(roleAccessResources(ENTITY_CATALOG), []);
         loader.openRole({ roleId: 7, orgId: null }).subscribe();
-        for (const request of http.match(() => true)) {
-            const kind = request.request.params.get('entity_kind');
-            request.flush(
-                kind === null
-                    ? {
-                          results: [
-                              {
-                                  ...BILLING,
-                                  entity_id: 10,
-                                  name: 'hr',
-                                  path: 'hr/',
-                                  item_type: 'folder',
-                                  inherited_from: null,
-                                  items_inside_differ: false,
-                                  own_rules_inside: 0,
-                              },
-                          ],
-                          own_rule_summary: NO_RULES,
-                          more_matches: false,
-                      }
-                    : {
-                          count: 1,
-                          next: null,
-                          previous: null,
-                          results: kind === 'flow' ? [BILLING] : [],
-                          own_rule_summary: NO_RULES,
-                      }
-            );
-        }
-        fixture.detectChanges();
+        // Billing in flows and the folder hr at the root, to the opening load and to whatever an expand asks again.
+        const answerLoads = (): void => {
+            for (const request of http.match(() => true)) {
+                const kind = request.request.params.get('entity_kind');
+                request.flush(
+                    kind === null
+                        ? {
+                              results: [
+                                  {
+                                      ...BILLING,
+                                      entity_id: 10,
+                                      name: 'hr',
+                                      path: 'hr/',
+                                      item_type: 'folder',
+                                      inherited_from: null,
+                                      items_inside_differ: false,
+                                      own_rules_inside: 0,
+                                  },
+                              ],
+                              own_rule_summary: NO_RULES,
+                              more_matches: false,
+                          }
+                        : {
+                              count: 1,
+                              next: null,
+                              previous: null,
+                              results: kind === 'flow' ? [BILLING] : [],
+                              own_rule_summary: NO_RULES,
+                          }
+                );
+            }
+            fixture.detectChanges();
+        };
+        answerLoads();
         const shown = () => ({
             billing: element().querySelector('input[aria-label="Billing: View"]') !== null,
             hrFolder: element().querySelector('button[aria-label="Open hr"]') !== null,
         });
 
         expand('flows');
+        answerLoads();
         expect(shown()).toEqual({ billing: true, hrFolder: false });
 
         expand('flows');
         expand('files');
+        answerLoads();
         expect(shown()).toEqual({ billing: false, hrFolder: true });
     });
 

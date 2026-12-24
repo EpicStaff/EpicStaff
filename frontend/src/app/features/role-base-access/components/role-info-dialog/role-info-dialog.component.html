@@ -63,6 +63,7 @@
                 [selectedPermissions]="matrixSelection()"
                 [readonly]="true"
                 [expandableRows]="showsItems"
+                (resourceExpand)="rowsLoader.refreshFirstPage($event)"
             />
         }
     </div>

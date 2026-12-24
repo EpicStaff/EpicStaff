@@ -14,6 +14,7 @@ import {
     OwnRuleSummary,
     ResourceCode,
     RoleEntityPermissionRow,
+    RoleFileEntityPermissionRow,
 } from '@shared/models';
 import {
     ROLE_PERMISSION_EXTENSIONS,
@@ -519,6 +520,22 @@ const FLOWS: RoleEntityPermissionRow[] = [
     flowRow(2, 'Payroll', 'default_actions', [ActionCode.Read]),
 ];
 
+/** A folder at the root of the files, following the Default Actions. */
+function fileFolder(entityId: number, path: string): RoleFileEntityPermissionRow {
+    return {
+        entity_id: entityId,
+        name: path.replace(/\/$/, ''),
+        path,
+        item_type: 'folder',
+        actions: [ActionCode.Read],
+        source: 'default_actions',
+        editable_actions: [ActionCode.Read, ActionCode.Update, ActionCode.Create],
+        inherited_from: null,
+        items_inside_differ: false,
+        own_rules_inside: 0,
+    };
+}
+
 /** Billing is the one own rule of the flows. */
 const FLOWS_SUMMARY: OwnRuleSummary = {
     rules: 1,
@@ -551,6 +568,8 @@ describe('CreateRoleDialogComponent rules on single items', () => {
 
     /** The role holds View on flows by its Default Actions. */
     const EDITED_ROLE = role();
+    /** The first page of flows the server lists now: set by each item load, answered to every expand of Flows. */
+    let flowsOnServer: { rows: RoleEntityPermissionRow[]; summary: OwnRuleSummary };
 
     function render(data: CreateRoleDialogData): void {
         TestBed.configureTestingModule({
@@ -591,6 +610,7 @@ describe('CreateRoleDialogComponent rules on single items', () => {
     /** Answers the one load of the role's items: the first page of every flat kind (flows given), and the files root,
      *  each with the summary of the whole kind. `failedKind` answers with a server error instead. */
     function answerItemLoad(failedKind: EntityKind | null = null): void {
+        flowsOnServer = { rows: FLOWS, summary: FLOWS_SUMMARY };
         for (const kind of FLAT_KINDS) {
             const request = expectFirstPage(kind);
             if (kind === failedKind) {
@@ -628,6 +648,7 @@ describe('CreateRoleDialogComponent rules on single items', () => {
     /** Answers the load of an organization's items for a role being created: the first page of every flat kind
      *  (flows given) and the files root, without a role. An existing item gets nothing from that role. */
     function answerOrganizationItemLoad(orgId: number, flows: RoleEntityPermissionRow[]): void {
+        flowsOnServer = { rows: flows, summary: NO_RULES };
         for (const kind of FLAT_KINDS) {
             const request = http.expectOne(
                 (candidate) => candidate.url === ORGANIZATION_ITEMS_URL && candidate.params.get('entity_kind') === kind
@@ -677,11 +698,33 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         )!;
     }
 
-    /** Opens the flows' rules on single items; their first page is the one the dialog loaded, so none is asked. */
+    /** Clicks the expand button of a type: opens its rules on single items, or closes them. */
+    function toggleItems(code: ResourceCode): void {
+        element.querySelector<HTMLButtonElement>(`[data-resource-code="${code}"] .expand-button`)!.click();
+        settle();
+    }
+
+    /** Opens the flows' rules on single items. Every opening asks for their first page again, of the role or of the
+     *  organization of a role being created; it is answered with what the server lists now. */
     function openFlowItems(): void {
-        element
-            .querySelector<HTMLButtonElement>(`[data-resource-code="${ResourceCode.Flows}"] .expand-button`)!
-            .click();
+        toggleItems(ResourceCode.Flows);
+        const request = http.expectOne(
+            (candidate) =>
+                (candidate.url === ITEMS_URL || candidate.url === ORGANIZATION_ITEMS_URL) &&
+                candidate.params.get('entity_kind') === 'flow'
+        );
+        expect([request.request.params.get('page'), request.request.params.get('search')]).toEqual(['1', null]);
+        const { rows, summary } = flowsOnServer;
+        request.flush({ count: rows.length, next: null, previous: null, results: rows, own_rule_summary: summary });
+        settle();
+    }
+
+    /** Opens the files' tree; every opening asks for the root folder again, answered with these items. */
+    function openFileItems(rootItems: RoleFileEntityPermissionRow[]): void {
+        toggleItems(ResourceCode.Files);
+        const request = http.expectOne((candidate) => candidate.url === `${ITEMS_URL}files/`);
+        expect(request.request.params.get('parent_path')).toBe('');
+        request.flush({ results: rootItems, own_rule_summary: FILES_SUMMARY, more_matches: false });
         settle();
     }
 
@@ -1068,7 +1111,7 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             [false, true],
         ]);
 
-        openFlowItems();
+        toggleItems(ResourceCode.Flows);
         expectFirstPage('flow').flush('Server error', { status: 500, statusText: 'Server Error' });
         settle();
         const retry = Array.from(element.querySelectorAll<HTMLButtonElement>('[role="alert"] button')).find(
@@ -1181,6 +1224,50 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             orgId: ORG_B.id,
             permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read] }],
             items: undefined,
+        });
+    });
+
+    describe('reloading a type each time it is expanded', () => {
+        it('lists a flow created meanwhile and drops one deleted meanwhile, and keeps every unsaved item edit', () => {
+            renderEditing();
+            openFlowItems();
+            labelledBox('Payroll: Edit').click();
+            settle();
+            labelledBox('Billing: Edit').click();
+            settle();
+            toggleItems(ResourceCode.Flows);
+
+            // Meanwhile Billing was deleted and Forecast created.
+            flowsOnServer = {
+                rows: [FLOWS[1], flowRow(3, 'Forecast', 'default_actions', [ActionCode.Read])],
+                summary: NO_RULES,
+            };
+            openFlowItems();
+
+            expect({
+                listed: ['Billing', 'Payroll', 'Forecast'].filter((name) => itemRow(name) !== undefined),
+                payrollEdit: labelledBox('Payroll: Edit').checked,
+            }).toEqual({ listed: ['Payroll', 'Forecast'], payrollEdit: true });
+
+            clickPrimary();
+            const changes = [...expectDryRun().request.body.entity_permission_changes].sort(
+                (first, second) => first.entity_id - second.entity_id
+            );
+            // Billing's edit is still sent: the save refuses it as not found.
+            expect(changes).toEqual([
+                { entity_kind: 'flow', entity_id: 1, actions: [ActionCode.Read] },
+                { entity_kind: 'flow', entity_id: 2, actions: [ActionCode.Read, ActionCode.Update] },
+            ]);
+        });
+
+        it('asks for the root folder of files again, so a folder created meanwhile is listed', () => {
+            renderEditing();
+            openFileItems([]);
+            toggleItems(ResourceCode.Files);
+
+            openFileItems([fileFolder(20, 'plans/')]);
+
+            expect(element.querySelector('button[aria-label="Open plans"]')).not.toBeNull();
         });
     });
 });

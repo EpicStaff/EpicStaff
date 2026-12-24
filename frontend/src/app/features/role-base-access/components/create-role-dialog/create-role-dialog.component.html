@@ -124,6 +124,7 @@
                 [expandableRows]="true"
                 (extensionCellsToggle)="extensionRows.setSelected($event.keys, $event.select)"
                 (extensionSelectionReplace)="extensionRows.replaceSelection($event)"
+                (resourceExpand)="rowsLoader.refreshFirstPage($event)"
             />
         }
     </div>

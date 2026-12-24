@@ -97,6 +97,8 @@ export class PermissionsTableComponent {
     extensionCellsToggle = output<{ keys: string[]; select: boolean }>();
     /** "Select all" (every grantable extension cell) and "Clear all" (none): the extension cells to keep ticked. */
     extensionSelectionReplace = output<string[]>();
+    /** A type row opened, by its code; emitted before its items are shown, so they can be asked for again. */
+    resourceExpand = output<string>();
 
     /** Not Tab stops: a row takes the focus when its related-permission warning, and the button that had it, goes. */
     private readonly resourceRows = viewChildren<string, ElementRef<HTMLElement>>('resourceRow', { read: ElementRef });
@@ -565,6 +567,7 @@ export class PermissionsTableComponent {
             else next.delete(row.code);
             return next;
         });
+        if (expanded) this.resourceExpand.emit(row.code);
     }
 
     protected isExpanded(resourceCode: string): boolean {

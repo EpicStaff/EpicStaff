@@ -1,5 +1,5 @@
 import { inject, Injectable, signal } from '@angular/core';
-import { OwnRuleSummary, RoleFileEntityPermissionRow } from '@shared/models';
+import { OwnRuleSummary, ResourceCode, RoleFileEntityPermissionRow } from '@shared/models';
 import { catchError, EMPTY, expand, forkJoin, map, Observable, of, shareReplay, takeLast, tap } from 'rxjs';
 
 import { FLAT_ENTITY_KINDS_OF_RESOURCE, FlatEntityKind } from '../utils/role-access.util';
@@ -31,8 +31,8 @@ const NO_OWN_RULES: OwnRuleSummary = {
  * The one way rows reach `RoleAccessDraft`: every page, folder and search the role editor loads goes through here, and
  * each response's rows and summary are written into the draft before the caller sees it. The first page of every kind
  * (files: the root folder) is requested once per role and shared by the dialog's opening load and the view that shows
- * it. A response that lands after another role or organization was opened is not written. Provided next to the
- * draft, by the role dialog. The views keep only what they show and in which order.
+ * it, until its type is expanded (`refreshFirstPage`). A response that lands after another role or organization
+ * was opened is not written. Provided next to the draft, by the role dialog. The views keep only what they show and in which order.
  */
 @Injectable()
 export class RoleAccessRowsLoader {
@@ -79,6 +79,16 @@ export class RoleAccessRowsLoader {
             this.firstEntityPages.set(kind, firstPage);
         }
         return firstPage;
+    }
+
+    /**
+     * Called when a type is expanded: the next load of its first page (files: the root folder) asks the server again,
+     * so an item created or deleted since shows as it is. The draft keeps every item edit by id.
+     */
+    refreshFirstPage(resourceCode: string): void {
+        const kinds = FLAT_ENTITY_KINDS_OF_RESOURCE.get(resourceCode);
+        if (kinds) for (const kind of kinds) this.firstEntityPages.delete(kind);
+        else if (resourceCode === ResourceCode.Files) this.rootFolder = null;
     }
 
     /** Every item of the kind, page after page, without a search. Completes once the last page is in. */

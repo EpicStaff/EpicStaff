@@ -101,7 +101,7 @@ export class CreateRoleDialogComponent implements OnInit {
     /** The one owner of the Default Actions and of every rule on single items, as edited and as saved. */
     private readonly draft = inject(RoleAccessDraft);
     /** Loads the items of the role, or of the chosen organization while the role is created, into the draft. */
-    private readonly rowsLoader = inject(RoleAccessRowsLoader);
+    protected readonly rowsLoader = inject(RoleAccessRowsLoader);
 
     /** Switches from create to edit once the role is created, so its rules on single items can be set. */
     readonly mode = signal<DialogMode>(this.dialogData?.role ? 'edit' : 'create');

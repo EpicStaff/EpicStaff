@@ -53,7 +53,7 @@ export class RoleInfoDialogComponent implements OnInit {
     /** What the role holds, as the editor computes it; read-only here. */
     private readonly draft = inject(RoleAccessDraft);
     /** Loads the role's items into the draft. */
-    private readonly rowsLoader = inject(RoleAccessRowsLoader);
+    protected readonly rowsLoader = inject(RoleAccessRowsLoader);
 
     readonly role = inject<GetRoleResponse>(DIALOG_DATA);
     readonly catalog = computed<CatalogResponse | null>(() => this.permissionsService.catalog());
