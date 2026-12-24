@@ -19,7 +19,6 @@ import {
     HelpTooltipComponent,
     HintMessageComponent,
     SearchComponent,
-    ToggleSwitchComponent,
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, CatalogAction, CatalogResponse, ResourceCode } from '@shared/models';
@@ -72,7 +71,6 @@ const CELL_STATES: Record<TopState, RoleAccessCellState> = { all: 'on', some: 's
         RoleAccessRowComponent,
         RoleEntityPermissionsListComponent,
         RoleFileEntityPermissionsTreeComponent,
-        ToggleSwitchComponent,
         TooltipOnOverflowDirective,
     ],
 })
@@ -89,8 +87,6 @@ export class PermissionsTableComponent {
     /** Set of `${resource}:${action}` keys the actor is NOT allowed to grant (ceiling rule).
      *  Ignored in readonly mode (all cells are already non-interactive). */
     disabledPermissions = input<ReadonlySet<string>>(new Set<string>());
-    /** Greys the "Apply to new {items}" switches: the admin may not change the setting (a built-in role). */
-    autoGrantNewEntitiesDisabled = input(false);
     /** Why the backend refused a row's actions, by row code; shown under the row. */
     rowErrors = input<ReadonlyMap<string, string>>(new Map());
     /** Whether a type with rules on single items opens to show its Default Actions and its items. */
@@ -589,19 +585,6 @@ export class PermissionsTableComponent {
         }
         const { one, many } = this.itemNouns(row);
         return `What this role gets on a new ${one}. Changing it does not change existing ${many}.`;
-    }
-
-    protected applyToNewItemsLabel(row: PermissionMatrixRow): string {
-        return `Apply to new ${this.itemNouns(row).many}`;
-    }
-
-    /** One hover for both states of the switch. */
-    protected applyToNewItemsHover(row: PermissionMatrixRow): string {
-        const { one, many } = this.itemNouns(row);
-        return (
-            `On: every new ${one} gets the Default Actions. ` +
-            `Off: only ${many} that members of this role create get them.`
-        );
     }
 
     private cell(

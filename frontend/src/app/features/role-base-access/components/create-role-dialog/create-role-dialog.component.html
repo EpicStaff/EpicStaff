@@ -117,7 +117,6 @@
                 [extensionGroups]="extensionRows.groups()"
                 [selectedPermissions]="matrixSelection()"
                 [disabledPermissions]="disabledPermissions()"
-                [autoGrantNewEntitiesDisabled]="autoGrantLocked()"
                 [rowErrors]="rowErrors()"
                 [expandableRows]="true"
                 (extensionCellsToggle)="extensionRows.setSelected($event.keys, $event.select)"

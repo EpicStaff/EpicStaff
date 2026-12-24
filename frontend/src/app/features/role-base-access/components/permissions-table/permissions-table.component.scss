@@ -236,24 +236,6 @@ app-role-access-row:focus-visible {
     }
 }
 
-.apply-to-new-items {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    margin-left: auto;
-    padding-right: 8px;
-}
-
-// The switch's visible label toggles it, as a label does.
-.switch-label {
-    cursor: pointer;
-    user-select: none;
-
-    &--disabled {
-        cursor: default;
-    }
-}
-
 .action-item {
     height: var(--control-height-md);
     white-space: nowrap;

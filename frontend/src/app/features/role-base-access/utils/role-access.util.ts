@@ -44,7 +44,6 @@ export function roleAccessResources(catalog: CatalogResponse): RoleAccessDraftRe
             code: row.code,
             kinds: row.expandable ? (ENTITY_KINDS_OF_RESOURCE.get(row.code) ?? []) : [],
             entityActions: row.entityActions,
-            supportsAutoGrant: row.supportsAutoGrant,
         }));
 }
 

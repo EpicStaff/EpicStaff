@@ -16,8 +16,6 @@ export interface PermissionMatrixRow {
     recommendedWith: Readonly<Partial<Record<ActionCode, readonly string[]>>>;
     /** The actions a role may hold on a single item of the row's type; empty for a type without per-item rules. */
     entityActions: readonly ActionCode[];
-    /** Whether a role chooses for this type if its Default Actions apply to new items (flat types, not files). */
-    supportsAutoGrant: boolean;
     /** Whether the row opens to show rules on single items (every type with per-item rules). */
     expandable: boolean;
 }

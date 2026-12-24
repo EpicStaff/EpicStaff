@@ -60,7 +60,7 @@ describe('RolesService', () => {
         httpMock.expectOne('/api/admin/roles/').flush(ROLE);
         const saved: GetRoleResponse = {
             ...ROLE,
-            permissions: [{ resource_type: 'flows', actions: [ActionCode.Read], auto_grant_new_entities: false }],
+            permissions: [{ resource_type: 'flows', actions: [ActionCode.Read] }],
         };
 
         service.updateRole(5, CHANGE).subscribe();

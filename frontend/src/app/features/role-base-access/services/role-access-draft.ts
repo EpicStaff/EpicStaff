@@ -34,7 +34,6 @@ export interface RoleAccessDraftResource {
     kinds: readonly EntityKind[];
     /** Actions an item of this type can hold (catalog `entity_actions`). */
     entityActions: readonly ActionCode[];
-    supportsAutoGrant: boolean;
 }
 
 type DraftRow = RoleEntityPermissionRow | RoleFileEntityPermissionRow;
@@ -47,12 +46,6 @@ type DraftPayload = Pick<
     | 'give_actions_everywhere'
     | 'remove_actions_everywhere'
 >;
-
-/** The Default Actions and the "Apply to new items" switch of every resource type. */
-interface DefaultActionsState {
-    actions: ReadonlyMap<string, ActionSet>;
-    applyToNewItems: ReadonlyMap<string, boolean>;
-}
 
 /** What an item holds: its own actions, or what it inherits. The `actions` of an inheriting item stand in for its
  *  folder when that folder is not loaded. */
@@ -117,8 +110,9 @@ const UNLOADED_ROW_VIEW: RoleAccessRowView = {
 @Injectable()
 export class RoleAccessDraft {
     private readonly resources = signal<ReadonlyMap<string, RoleAccessDraftResource>>(new Map());
-    private readonly saved = signal<DefaultActionsState>({ actions: new Map(), applyToNewItems: new Map() });
-    private readonly current = signal<DefaultActionsState>({ actions: new Map(), applyToNewItems: new Map() });
+    /** The Default Actions of every resource type, as saved and after the unsaved edits. */
+    private readonly saved = signal<ReadonlyMap<string, ActionSet>>(new Map());
+    private readonly current = signal<ReadonlyMap<string, ActionSet>>(new Map());
     private readonly summaries = signal<ReadonlyMap<EntityKind, OwnRuleSummary>>(new Map());
     private readonly rows = signal<ReadonlyMap<EntityKind, ReadonlyMap<number, DraftRow>>>(new Map());
     private readonly operations = signal<readonly DraftOperation[]>([]);
@@ -156,14 +150,7 @@ export class RoleAccessDraft {
             Array.from(items.values()).flatMap((resolved) => (resolved.change ? [resolved.change] : []))
         )
     );
-    private readonly defaultActionsChanged = computed(() => {
-        const saved = this.saved();
-        const current = this.current();
-        return (
-            !sameMapping(saved.actions, current.actions, NO_ACTIONS, sameActions) ||
-            !sameMapping(saved.applyToNewItems, current.applyToNewItems, true, (first, second) => first === second)
-        );
-    });
+    private readonly defaultActionsChanged = computed(() => !sameDefaultActions(this.saved(), this.current()));
     /** The top state of every action of every resource type, computed once per change of the draft. */
     private readonly topStates = computed(() => {
         const states = new Map<string, ReadonlyMap<ActionCode, TopState>>();
@@ -193,18 +180,7 @@ export class RoleAccessDraft {
 
     /** Start from the saved state; drops every unsaved change and every loaded row. */
     load(resources: readonly RoleAccessDraftResource[], saved: readonly RolePermission[]): void {
-        const applyToNewItems = new Map<string, boolean>(
-            resources.filter((resource) => resource.supportsAutoGrant).map((resource) => [resource.code, true])
-        );
-        for (const entry of saved) {
-            if (entry.auto_grant_new_entities !== undefined) {
-                applyToNewItems.set(entry.resource_type, entry.auto_grant_new_entities);
-            }
-        }
-        const savedState: DefaultActionsState = {
-            actions: new Map(saved.map((entry) => [entry.resource_type, new Set(entry.actions)])),
-            applyToNewItems,
-        };
+        const savedState = new Map(saved.map((entry) => [entry.resource_type, new Set(entry.actions)]));
         this.resources.set(new Map(resources.map((resource) => [resource.code, resource])));
         this.saved.set(savedState);
         this.current.set(savedState);
@@ -228,11 +204,7 @@ export class RoleAccessDraft {
     }
 
     defaultActions(resourceCode: string): ReadonlySet<ActionCode> {
-        return this.current().actions.get(resourceCode) ?? NO_ACTIONS;
-    }
-
-    applyToNewItems(resourceCode: string): boolean {
-        return this.current().applyToNewItems.get(resourceCode) ?? true;
+        return this.current().get(resourceCode) ?? NO_ACTIONS;
     }
 
     rowView(kind: EntityKind, entityId: number): RoleAccessRowView {
@@ -315,13 +287,6 @@ export class RoleAccessDraft {
         this.addOperations(...operations);
     }
 
-    setApplyToNewItems(resourceCode: string, on: boolean): void {
-        this.current.update((state) => ({
-            ...state,
-            applyToNewItems: new Map(state.applyToNewItems).set(resourceCode, on),
-        }));
-    }
-
     /** Only what differs from saved. A Default Actions change is for new items only: existing items keep their actions
      *  (a top click reaches them through the "everywhere" keys). */
     payload(): DraftPayload {
@@ -343,7 +308,7 @@ export class RoleAccessDraft {
     }
 
     private setDefaultActions(resourceCode: string, actions: ActionSet): void {
-        this.current.update((state) => ({ ...state, actions: new Map(state.actions).set(resourceCode, actions) }));
+        this.current.update((state) => new Map(state).set(resourceCode, actions));
     }
 
     /** Every loaded item with the unsaved edits applied in the order they were made. */
@@ -415,7 +380,7 @@ export class RoleAccessDraft {
             if (summary.has_items_without_rule) {
                 // ponytail: the items without a rule are one group holding the saved Default Actions (and the top
                 // clicks), even where every one of them is loaded or cannot hold the action; exact after the save.
-                const holds = given ?? this.saved().actions.get(resourceCode)?.has(action) ?? false;
+                const holds = given ?? this.saved().get(resourceCode)?.has(action) ?? false;
                 note(holds, holds);
             }
         }
@@ -427,12 +392,9 @@ export class RoleAccessDraft {
     }
 
     private permissionsPayload(): RolePermission[] {
-        const { actions, applyToNewItems } = this.current();
-        const codes = new Set([...actions.keys(), ...applyToNewItems.keys()]);
-        return Array.from(codes, (code) => ({
+        return Array.from(this.current(), ([code, actions]) => ({
             resource_type: code,
-            actions: orderedActions(actions.get(code) ?? NO_ACTIONS),
-            ...(applyToNewItems.has(code) ? { auto_grant_new_entities: applyToNewItems.get(code) } : {}),
+            actions: orderedActions(actions),
         }));
     }
 
@@ -685,14 +647,10 @@ function sameActions(first: ActionSet, second: ActionSet): boolean {
     return first.size === second.size && [...first].every((action) => second.has(action));
 }
 
-function sameMapping<Value>(
-    first: ReadonlyMap<string, Value>,
-    second: ReadonlyMap<string, Value>,
-    missing: Value,
-    same: (first: Value, second: Value) => boolean
-): boolean {
-    const keys = new Set([...first.keys(), ...second.keys()]);
-    return [...keys].every((key) => same(first.get(key) ?? missing, second.get(key) ?? missing));
+/** A resource type missing from one side holds no Default Actions there. */
+function sameDefaultActions(first: ReadonlyMap<string, ActionSet>, second: ReadonlyMap<string, ActionSet>): boolean {
+    const codes = new Set([...first.keys(), ...second.keys()]);
+    return [...codes].every((code) => sameActions(first.get(code) ?? NO_ACTIONS, second.get(code) ?? NO_ACTIONS));
 }
 
 function orderedActions(actions: ActionSet): ActionCode[] {

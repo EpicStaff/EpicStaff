@@ -161,9 +161,6 @@ const BILLING = {
     editable_actions: [],
 };
 
-const APPLY_TO_NEW_FLOWS_HOVER =
-    'On: every new flow gets the Default Actions. Off: only flows that members of this role create get them.';
-
 /** Stands in for the role dialog: the Default Actions come from the draft, the table opens a type into its items. */
 @Component({
     imports: [PermissionsTableComponent],
@@ -172,7 +169,6 @@ const APPLY_TO_NEW_FLOWS_HOVER =
             [catalog]="catalog"
             [selectedPermissions]="selected()"
             [readonly]="readonly()"
-            [autoGrantNewEntitiesDisabled]="autoGrantDisabled()"
             [rowErrors]="rowErrors()"
             [expandableRows]="expandableRows()"
         />
@@ -183,7 +179,6 @@ class RoleDialogStandInComponent {
     private readonly draft = inject(RoleAccessDraft);
     readonly selected = computed<ReadonlySet<string>>(() => new Set(defaultActionKeys(this.catalog, this.draft)));
     readonly readonly = signal(false);
-    readonly autoGrantDisabled = signal(false);
     readonly rowErrors = signal<ReadonlyMap<string, string>>(new Map());
     readonly expandableRows = signal(true);
 }
@@ -235,13 +230,6 @@ describe('PermissionsTableComponent per-item rules', () => {
     const expand = (code: string): void => click(row(code).querySelector<HTMLButtonElement>('.expand-button')!);
     const defaultActionsRow = (): HTMLElement =>
         element().querySelector<HTMLElement>('.row-expansion app-role-access-row.default-actions-row')!;
-    const applyToNewItemsSwitch = (): HTMLInputElement | null =>
-        defaultActionsRow().querySelector<HTMLInputElement>('app-toggle-switch input');
-    /** The visible words next to the switch. */
-    const applyToNewItemsText = (): HTMLElement =>
-        Array.from(defaultActionsRow().querySelectorAll<HTMLElement>('span')).find(
-            (span) => span.children.length === 0 && span.textContent?.trim() === 'Apply to new flows'
-        )!;
 
     it.each(['All Flows permissions', 'Edit for all core', 'All core permissions'])(
         'shows "%s" as "-" when one type cell is "some" though every Default Action is ticked',
@@ -284,7 +272,6 @@ describe('PermissionsTableComponent per-item rules', () => {
                 {
                     resource_type: 'flows',
                     actions: [ActionCode.Read, ActionCode.Update],
-                    auto_grant_new_entities: true,
                 },
             ],
             keep_existing_item_actions: true,
@@ -337,52 +324,11 @@ describe('PermissionsTableComponent per-item rules', () => {
         expect(shown()).toEqual({ billing: false, hrFolder: true });
     });
 
-    it('puts "Apply to new flows" on the Default Actions row with one hover text, and a press sets it in the draft', () => {
-        start([{ resource_type: 'flows', actions: [ActionCode.Read] }]);
-        expand('flows');
+    it.each(['flows', 'files'])('has no switch on the permissions-for-new-items row of %s', (code) => {
+        start([{ resource_type: code, actions: [ActionCode.Read] }]);
+        expand(code);
 
-        const toggle = applyToNewItemsSwitch()!;
-        expect(toggle.getAttribute('aria-label')).toBe('Apply to new flows');
-        expect(toggle.checked).toBe(true);
-        const hovers = fixture.debugElement
-            .queryAll(By.directive(MatTooltip))
-            .filter((tooltipHost) => toggle.closest('app-toggle-switch')!.contains(tooltipHost.nativeElement))
-            .map((tooltipHost) => tooltipHost.injector.get(MatTooltip).message);
-        expect(hovers).toEqual([APPLY_TO_NEW_FLOWS_HOVER]);
-
-        click(toggle);
-
-        expect(draft.applyToNewItems('flows')).toBe(false);
-        expect(applyToNewItemsSwitch()!.checked).toBe(false);
-    });
-
-    it.each([
-        { case: 'an editable role', builtIn: false, readonly: false, disabled: false },
-        { case: 'a built-in role', builtIn: true, readonly: false, disabled: true },
-        { case: 'the read-only view', builtIn: false, readonly: true, disabled: true },
-    ])(
-        'greys the "Apply to new flows" switch only where it cannot be changed, and a click on its words toggles it only there: $case',
-        (inputs) => {
-            host.autoGrantDisabled.set(inputs.builtIn);
-            host.readonly.set(inputs.readonly);
-            start([{ resource_type: 'flows', actions: [ActionCode.Read] }]);
-            expand('flows');
-
-            expect(applyToNewItemsSwitch()!.disabled).toBe(inputs.disabled);
-
-            click(applyToNewItemsText());
-
-            // On before the click; a switch that can change goes off.
-            expect(draft.applyToNewItems('flows')).toBe(inputs.disabled);
-        }
-    );
-
-    it('has no "Apply to new" switch on the Default Actions row of Storage Files', () => {
-        start([{ resource_type: 'files', actions: [ActionCode.Read] }]);
-        expand('files');
-
-        expect(defaultActionsRow().textContent).toContain('Default Actions');
-        expect(applyToNewItemsSwitch()).toBeNull();
+        expect(defaultActionsRow().querySelector('app-toggle-switch')).toBeNull();
     });
 
     it('has no expand control on a row without per-item rules, nor where the dialog shows no items', () => {
@@ -425,7 +371,6 @@ const PLUGIN_GROUP: PermissionMatrixGroup = {
             },
             recommendedWith: {},
             entityActions: [],
-            supportsAutoGrant: false,
             expandable: false,
         },
     ],
@@ -496,7 +441,6 @@ const RELATED_GROUP: PermissionMatrixGroup = {
             actionDescriptions: {},
             recommendedWith: { [ActionCode.Update]: ['plugin_scripts:read'] },
             entityActions: [],
-            supportsAutoGrant: false,
             expandable: false,
         },
         {
@@ -508,7 +452,6 @@ const RELATED_GROUP: PermissionMatrixGroup = {
             actionDescriptions: {},
             recommendedWith: {},
             entityActions: [],
-            supportsAutoGrant: false,
             expandable: false,
         },
     ],

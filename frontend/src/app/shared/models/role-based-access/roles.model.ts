@@ -3,9 +3,6 @@ import { ActionCode } from './permissions.model';
 export interface RolePermission {
     resource_type: string;
     actions: ActionCode[];
-    /** Whether the Default Actions apply to items other roles create. Only on resource types with per-item
-     *  rules; read a missing value as true. Left out of a write, the stored value stays. */
-    auto_grant_new_entities?: boolean;
 }
 
 /** A kind of item a role can hold its own rule on. */

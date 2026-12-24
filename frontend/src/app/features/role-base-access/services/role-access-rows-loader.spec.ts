@@ -21,8 +21,8 @@ const FILES_URL = `${ITEMS_URL}files/`;
 const FLAT_KINDS = ['flow', 'agent', 'python_tool', 'mcp_tool', 'knowledge_source', 'secret'];
 
 const RESOURCES: readonly RoleAccessDraftResource[] = [
-    { code: ResourceCode.Flows, kinds: ['flow'], entityActions: [Read, Update], supportsAutoGrant: true },
-    { code: ResourceCode.Files, kinds: ['file'], entityActions: [Read, Update], supportsAutoGrant: false },
+    { code: ResourceCode.Flows, kinds: ['flow'], entityActions: [Read, Update] },
+    { code: ResourceCode.Files, kinds: ['file'], entityActions: [Read, Update] },
 ];
 
 const NO_RULES: OwnRuleSummary = {
@@ -85,7 +85,7 @@ describe('RoleAccessRowsLoader', () => {
         http = TestBed.inject(HttpTestingController);
         draft = TestBed.inject(RoleAccessDraft);
         loader = TestBed.inject(RoleAccessRowsLoader);
-        draft.load(RESOURCES, [{ resource_type: ResourceCode.Flows, actions: [Read], auto_grant_new_entities: true }]);
+        draft.load(RESOURCES, [{ resource_type: ResourceCode.Flows, actions: [Read] }]);
     });
 
     afterEach(() => http.verify());

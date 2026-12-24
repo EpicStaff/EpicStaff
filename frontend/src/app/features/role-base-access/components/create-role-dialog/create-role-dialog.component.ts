@@ -135,9 +135,6 @@ export class CreateRoleDialogComponent implements OnInit {
 
     readonly catalog = computed<CatalogResponse | null>(() => this.permissionsService.catalog());
 
-    /** A built-in role's "Apply Default Actions to new {items}" cannot be changed. */
-    protected readonly autoGrantLocked = computed(() => this.editedRole()?.is_built_in ?? false);
-
     /** Why the backend refused a row, by row code; shown under the row until the next submit. */
     readonly rowErrors = signal<ReadonlyMap<string, string>>(new Map());
 
@@ -470,7 +467,7 @@ export class CreateRoleDialogComponent implements OnInit {
             this.showEscalationRefusal(readRefusal(err));
             return;
         }
-        // An error about a Default Actions row, the new-items setting or an item names it in its `attr`.
+        // An error about a Default Actions row or an item names it in its `attr`.
         const fieldErrors: RoleFieldError[] = extractApiErrors(err).flatMap(({ attr, detail }) =>
             attr === null ? [] : [{ field: attr, reason: detail }]
         );
@@ -510,7 +507,7 @@ export class CreateRoleDialogComponent implements OnInit {
         }
     }
 
-    /** Name and description errors under their fields; Default Actions, new-items and item errors under their rows. */
+    /** Name and description errors under their fields; Default Actions and item errors under their rows. */
     private showFieldErrors(errors: RoleFieldError[]): void {
         const byResource = new Map<string, string[]>();
         const unplaced: string[] = [];
@@ -532,15 +529,14 @@ export class CreateRoleDialogComponent implements OnInit {
     }
 
     /**
-     * The row an error is about, by its `attr`: `permissions.<resource type>` and
-     * `auto_grant_new_entities.<resource type>` name the row; `entity_permission_changes.<index>` names the item
-     * sent at that position, shown under its kind's row with its name. Null for any other error (a whole field, a
-     * kind given everywhere), which goes on top.
+     * The row an error is about, by its `attr`: `permissions.<resource type>` names the row;
+     * `entity_permission_changes.<index>` names the item sent at that position, shown under its kind's row with its
+     * name. Null for any other error (a whole field, a kind given everywhere), which goes on top.
      */
     private rowOfFieldError(error: RoleFieldError): { resourceCode: string; text: string } | null {
         const [field, key] = error.field.split('.');
         if (!key) return null;
-        if (field === 'permissions' || field === 'auto_grant_new_entities') {
+        if (field === 'permissions') {
             return { resourceCode: key, text: error.reason };
         }
         if (field !== 'entity_permission_changes') return null;

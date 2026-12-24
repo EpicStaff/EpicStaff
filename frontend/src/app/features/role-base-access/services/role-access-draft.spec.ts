@@ -20,13 +20,13 @@ const FLOW_ACTIONS: readonly ActionCode[] = [Read, Update, Delete, Export, Use];
 const FILE_ACTIONS: readonly ActionCode[] = [Read, Update, Delete, Export];
 
 const RESOURCES: readonly RoleAccessDraftResource[] = [
-    { code: ResourceCode.Flows, kinds: ['flow'], entityActions: FLOW_ACTIONS, supportsAutoGrant: true },
-    { code: ResourceCode.Files, kinds: ['file'], entityActions: FILE_ACTIONS, supportsAutoGrant: false },
+    { code: ResourceCode.Flows, kinds: ['flow'], entityActions: FLOW_ACTIONS },
+    { code: ResourceCode.Files, kinds: ['file'], entityActions: FILE_ACTIONS },
 ];
 
 /** The role's saved Default Actions: View on flows and on files. */
 const SAVED: readonly RolePermission[] = [
-    { resource_type: ResourceCode.Flows, actions: [Read], auto_grant_new_entities: true },
+    { resource_type: ResourceCode.Flows, actions: [Read] },
     { resource_type: ResourceCode.Files, actions: [Read] },
 ];
 
@@ -147,26 +147,17 @@ describe('RoleAccessDraft', () => {
             expect(draft.rowView('flow', PAYROLL)).toMatchObject({ actions: new Set(), isOwn: true });
         });
 
-        it('saves a Default Actions change as the Default Actions alone, with no change on any flow', () => {
+        it('saves a Default Actions change as each type with its actions alone, with no change on any flow', () => {
             draft.toggleDefault(ResourceCode.Flows, Update, true);
 
             const payload = draft.payload();
-            const flows = sentDefaults(draft, ResourceCode.Flows);
-            expect(new Set(flows?.actions)).toEqual(new Set([Read, Update]));
-            expect(flows?.auto_grant_new_entities).toBe(true);
+            expect(payload.permissions).toEqual([
+                { resource_type: ResourceCode.Flows, actions: [Read, Update] },
+                { resource_type: ResourceCode.Files, actions: [Read] },
+            ]);
             expect(payload.entity_permission_changes ?? []).toEqual([]);
             expect(payload.give_actions_everywhere ?? []).toEqual([]);
             expect(payload.remove_actions_everywhere ?? []).toEqual([]);
-        });
-
-        it('saves "Apply to new flows" turned off with the unchanged Default Actions', () => {
-            draft.setApplyToNewItems(ResourceCode.Flows, false);
-
-            expect(draft.applyToNewItems(ResourceCode.Flows)).toBe(false);
-            const flows = sentDefaults(draft, ResourceCode.Flows);
-            expect(flows?.auto_grant_new_entities).toBe(false);
-            expect(new Set(flows?.actions)).toEqual(new Set([Read]));
-            expect(changesOf(draft)).toEqual([]);
         });
 
         it('ticks View too when an action is ticked on a flow, and saves both', () => {
@@ -293,7 +284,7 @@ describe('RoleAccessDraft', () => {
 
     describe('flows, Default Actions', () => {
         it('ticks View in the Default Actions when Create is ticked, and changes no loaded flow', () => {
-            draft.load(RESOURCES, [{ resource_type: ResourceCode.Flows, actions: [], auto_grant_new_entities: true }]);
+            draft.load(RESOURCES, [{ resource_type: ResourceCode.Flows, actions: [] }]);
             draft.addRows('flow', [
                 flowRow(BILLING_BOT, 'Billing bot', [], 'default_actions'),
                 flowRow(REFUND_BOT, 'Refund bot', [Read, Update], 'own'),
@@ -318,9 +309,7 @@ describe('RoleAccessDraft', () => {
         );
 
         it('does not count Create, which no flow can hold, when comparing a flow with the Default Actions', () => {
-            draft.load(RESOURCES, [
-                { resource_type: ResourceCode.Flows, actions: [Create, Read], auto_grant_new_entities: true },
-            ]);
+            draft.load(RESOURCES, [{ resource_type: ResourceCode.Flows, actions: [Create, Read] }]);
             draft.addRows('flow', [flowRow(BILLING_BOT, 'Billing bot', [Read], 'default_actions')]);
 
             expect(draft.rowView('flow', BILLING_BOT).isOwn).toBe(false);

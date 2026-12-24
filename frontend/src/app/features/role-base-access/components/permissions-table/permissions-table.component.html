@@ -303,25 +303,5 @@
             ariaLabel="Default Actions help"
             [text]="defaultActionsHelp(resource)"
         />
-        @if (resource.supportsAutoGrant) {
-            <span class="apply-to-new-items">
-                <!-- The switch's visible label: a click on it toggles the switch, as a label's would. The switch is
-                     named by the same words, so its name matches what is seen. -->
-                <span
-                    class="resource-name bulk switch-label"
-                    [class.switch-label--disabled]="readonly() || autoGrantNewEntitiesDisabled()"
-                    (click)="applyToNewItemsSwitch.onToggle()"
-                    >{{ applyToNewItemsLabel(resource) }}</span
-                >
-                <app-toggle-switch
-                    #applyToNewItemsSwitch
-                    [ariaLabel]="applyToNewItemsLabel(resource)"
-                    [tooltip]="applyToNewItemsHover(resource)"
-                    [checked]="draft.applyToNewItems(resource.code)"
-                    [disabled]="readonly() || autoGrantNewEntitiesDisabled()"
-                    (checkedChange)="draft.setApplyToNewItems(resource.code, $event)"
-                />
-            </span>
-        }
     </app-role-access-row>
 </ng-template>

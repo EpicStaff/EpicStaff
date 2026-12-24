@@ -869,7 +869,6 @@ describe('CreateRoleDialogComponent rules on single items', () => {
                 {
                     resource_type: ResourceCode.Flows,
                     actions: [ActionCode.Read, ActionCode.Export],
-                    auto_grant_new_entities: true,
                 },
             ],
             give_actions_everywhere: [{ entity_kind: 'flow', actions: [ActionCode.Read, ActionCode.Export] }],
@@ -1049,15 +1048,15 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         ]);
     });
 
-    it('creates the role with its new-items setting in one request, then edits it with its items loaded', () => {
+    it('creates the role with its permissions for new items in one request, then edits it with its items loaded', () => {
         render({ preselectedOrgId: ORG_A.id });
         fixture.componentInstance.form.controls.name.setValue('Forecasters');
-        // The Default Actions row, with its switch, is there before the role is saved.
+        // The permissions-for-new-items row is there before the role is saved.
         element
             .querySelector<HTMLButtonElement>(`[data-resource-code="${ResourceCode.Flows}"] .expand-button`)!
             .click();
         settle();
-        labelledBox('Apply to new flows').click();
+        labelledBox('Flows Default Actions: View').click();
         settle();
 
         clickPrimary();
@@ -1066,7 +1065,7 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             org_id: ORG_A.id,
             name: 'Forecasters',
             description: null,
-            permissions: [{ resource_type: ResourceCode.Flows, actions: [], auto_grant_new_entities: false }],
+            permissions: [{ resource_type: ResourceCode.Flows, actions: [ActionCode.Read] }],
             keep_existing_item_actions: true,
         });
         create.flush(role({ permissions: [] }));
