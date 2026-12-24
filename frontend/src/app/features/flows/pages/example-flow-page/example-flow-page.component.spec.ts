@@ -1,6 +1,6 @@
 // Pins the example canvas page at /flows/templates/:slug: a removed example and any other load failure show their own
-// states, without "Save as flow"; "Save and try in chat" is not offered while the copy remembered for the example
-// cannot be read, and saves one copy however often it is clicked.
+// states, without "Save as flow"; "Save as flow and try in chat" is not offered while the copy remembered for the
+// example cannot be read, and saves one copy however often it is clicked.
 // Component layer: the page behind its route, the backend played by HttpTestingController.
 import { HttpRequest, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -23,7 +23,12 @@ const BINDINGS_URL = '/chat/operator/v1/bindings';
 // Matched without its query: a cache-busting parameter is the service's own business.
 const isFlowRead = (request: HttpRequest<unknown>): boolean =>
     request.method === 'GET' && request.url === '/api/graphs/12/';
-const TRY_LABELS = ['Save and try in chat', 'Save a fresh copy and try', 'Open test chat', 'Try the changed flow'];
+const TRY_LABELS = [
+    'Save as flow and try in chat',
+    'Save as new flow and try in chat',
+    'Open test chat',
+    'Try the changed flow',
+];
 
 /** An example a desk can answer with as it is: its Start declares the chat's inputs and its End maps a reply. */
 const CHAT_READY_EXAMPLE = {
@@ -197,12 +202,12 @@ describe('ExampleFlowPageComponent', () => {
             for (const label of TRY_LABELS) expect(controls, label).not.toContain(label);
         });
 
-        it('asks for the save options once when "Save and try in chat" is clicked again before the try ends', async () => {
+        it('asks for the save options once when "Save as flow and try in chat" is clicked again before the try ends', async () => {
             await openExample(CHAT_READY_EXAMPLE);
             const saveAndTry = await vi.waitFor(() => {
                 harness.detectChanges();
-                const control = controlNamed('Save and try in chat');
-                expect(control, 'Save and try in chat').toBeDefined();
+                const control = controlNamed('Save as flow and try in chat');
+                expect(control, 'Save as flow and try in chat').toBeDefined();
                 return control!;
             });
 

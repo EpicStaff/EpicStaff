@@ -45,7 +45,7 @@
                     [tooltip]="saveAndTryTooltip"
                     (click)="onSaveAndTry()"
                 >
-                    Save a fresh copy and try
+                    Save as new flow and try in chat
                 </app-button>
             } @else if (chatTryState()) {
                 <app-button
@@ -53,7 +53,7 @@
                     [tooltip]="saveAndTryTooltip"
                     (click)="onSaveAndTry()"
                 >
-                    Save and try in chat
+                    Save as flow and try in chat
                 </app-button>
             }
             <!-- The try in chat, once shown, is the page's main action; until then this one is. -->

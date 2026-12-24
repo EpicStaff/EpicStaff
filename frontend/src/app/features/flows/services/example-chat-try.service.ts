@@ -42,7 +42,7 @@ const NO_COPY: ExampleChatTryState = { kind: 'none' };
 const TRY_DESK_MAX_MESSAGE_LENGTH = 50_000;
 
 /**
- * "Save and try in chat" on an example: saves it as a flow, makes a desk for that flow and opens a test chat on it in
+ * "Save as flow and try in chat" on an example: saves it as a flow, makes a desk for that flow and opens a test chat on it in
  * Conversations; a later visit offers the copy again while it is untouched. The link from the example to its copy is
  * kept in this browser, per user and organization.
  */

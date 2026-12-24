@@ -1,5 +1,5 @@
-// Pins "Save and try in chat" on an example: who is offered it, the requests that save the example and create its desk,
-// what the browser remembers per user and organization, and how a later visit reads that record back.
+// Pins "Save as flow and try in chat" on an example: who is offered it, the requests that save the example and create
+// its desk, what the browser remembers per user and organization, and how a later visit reads that record back.
 // Service layer: the real service, router and permissions; the backend played by HttpTestingController.
 import { HttpRequest, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';

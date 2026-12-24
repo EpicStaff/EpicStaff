@@ -291,7 +291,7 @@ export class ChatPageComponent {
         });
     });
     /**
-     * Opened to try a flow (an example's "Save and try in chat"): one test chat on the route's desk once that desk is
+     * Opened to try a flow (an example's "Save as flow and try in chat"): one test chat on the route's desk once that desk is
      * known, as Create test chat starts it. The request leaves the history entry first, so neither a reload nor coming
      * back to the entry starts another.
      */
