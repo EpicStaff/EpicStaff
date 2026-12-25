@@ -1,4 +1,4 @@
-<span [title]="builtAt() | date: 'medium'">Updated {{ builtAgo() }}</span>
+<span [title]="builtAt() | userDate: 'dd.MM.yyyy, HH:mm:ss'">Updated {{ builtAgo() }}</span>
 @if (nextBuildAt()) {
-    <span>· next update at {{ nextBuildAt() | date: 'HH:mm' }}</span>
+    <span>· next update at {{ nextBuildAt() | userDate: 'HH:mm' }}</span>
 }
