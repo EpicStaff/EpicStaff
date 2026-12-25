@@ -51,16 +51,14 @@
                         type="ghost"
                         mod="small"
                         [ariaLabel]="'No ' + row.lowercaseLabel + ' limit'"
-                        [disabled]="form.controls[row.period].value === null"
+                        [class.spending__no-limit--hidden]="form.controls[row.period].value === null"
                         (click)="clearLimit(row.period)"
                         >No limit</app-button
                     >
                     <div class="spending__usage text-body-small">
                         <span>
                             Spent {{ row.spent_usd | currency: 'USD' }}
-                            @if (row.limit_usd === null) {
-                                · no limit
-                            } @else {
+                            @if (row.limit_usd !== null) {
                                 of {{ row.limit_usd | currency: 'USD' }}
                             }
                         </span>
