@@ -69,7 +69,7 @@ export class PermissionsTableComponent {
     /** Groups shown after the catalog's groups, with rows extensions add (see `ROLE_PERMISSION_EXTENSIONS`). Their
      *  columns are the catalog's actions; a row shows a cell only for its own actions. */
     extensionGroups = input<readonly PermissionMatrixGroup[]>([]);
-    /** Every ticked cell (`<code>:<action>`): the Default Actions of the catalog types and the extension cells. A
+    /** Every ticked cell (`<code>:<action>`): the future permissions of the catalog types and the extension cells. A
      *  catalog type's cells show its top state from `RoleAccessDraft`; this set drives the counts and the related
      *  permissions. */
     selectedPermissions = input.required<ReadonlySet<string>>();
@@ -79,7 +79,7 @@ export class PermissionsTableComponent {
     disabledPermissions = input<ReadonlySet<string>>(new Set<string>());
     /** Why the backend refused a row's actions, by row code; shown under the row. */
     rowErrors = input<ReadonlyMap<string, string>>(new Map());
-    /** Whether a type with rules on single items opens to show its Default Actions and its items. */
+    /** Whether a type with rules on single items opens to show its future permissions and its items. */
     expandableRows = input(false);
 
     /** Extension cells to tick or clear; every other cell is a catalog type's, which the table sets in
@@ -179,7 +179,7 @@ export class PermissionsTableComponent {
             )
     );
 
-    /** The cells of every type's Default Actions row: what a new item gets. */
+    /** The cells of every type's future permissions row: what a new item gets. */
     protected readonly defaultActionsCells = computed<ReadonlyMap<string, RoleAccessCell[]>>(
         () =>
             new Map(
@@ -543,7 +543,7 @@ export class PermissionsTableComponent {
         this.scrollToResourceWhenSettled(resourceCode);
     }
 
-    /** A Default Actions cell: what a new item of the type gets; no existing item changes. */
+    /** A future permissions cell: what a new item of the type gets; no existing item changes. */
     protected onDefaultActionToggle(row: PermissionMatrixRow, action: ActionCode, on: boolean): void {
         this.lastToggledResources.set(new Set([row.code]));
         this.draft.toggleDefault(row.code, action, on);
@@ -644,7 +644,7 @@ export class PermissionsTableComponent {
         return row.actions.some((action) => this.cellState(row.code, action) !== 'none');
     }
 
-    /** A cell's state: a catalog type's top state (every item and the Default Actions), an extension cell's tick.
+    /** A cell's state: a catalog type's top state (every item and the future permissions), an extension cell's tick.
      *  Every box of the table (cell, row, group, column) counts through this. */
     private cellState(resourceCode: string, actionCode: ActionCode): TopState {
         if (this.catalogCodes().has(resourceCode)) return this.draft.topState(resourceCode, actionCode);

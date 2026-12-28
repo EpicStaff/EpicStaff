@@ -72,7 +72,7 @@ export class CopyRoleDialogComponent {
 
     readonly canSubmit = computed(() => !this.isSubmitting() && this.targetOrgId() !== null);
 
-    /** A copy into another organization gets the Default Actions only; a built-in role has no rules on items. */
+    /** A copy into another organization gets the future permissions only; a built-in role has no rules on items. */
     readonly rulesStayBehind = computed(() => {
         const orgId = this.targetOrgId();
         return !this.source.is_built_in && orgId !== null && orgId !== this.source.org_id;

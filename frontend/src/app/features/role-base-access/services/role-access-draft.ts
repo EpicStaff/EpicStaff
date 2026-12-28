@@ -16,9 +16,9 @@ export type TopState = 'all' | 'some' | 'none';
 
 export interface RoleAccessRowView {
     actions: ReadonlySet<ActionCode>;
-    /** The item's actions differ from the Default Actions (a file or folder: from what it inherits). */
+    /** The item's actions differ from the future permissions (a file or folder: from what it inherits). */
     isOwn: boolean;
-    /** Files only: path of the folder the item inherits from; null when it follows the Default Actions or is own. */
+    /** Files only: path of the folder the item inherits from; null when it follows the future permissions or is own. */
     inheritedFrom: string | null;
     /** Folders only. */
     itemsInsideDiffer: boolean;
@@ -103,9 +103,9 @@ const UNLOADED_ROW_VIEW: RoleAccessRowView = {
 };
 
 /**
- * The role editor's one state owner: the saved Default Actions, every row any view loaded and every unsaved change,
- * turned into what each row, Default Actions row and top row shows and into what the save sends. Provided by the role
- * dialog; every read is signal-backed.
+ * The role editor's one state owner: the saved future permissions, every row any view loaded and every unsaved change,
+ * turned into what each row, future permissions row and top row shows and into what the save sends. Provided by
+ * the role dialog; every read is signal-backed.
  */
 @Injectable()
 export class RoleAccessDraft {
@@ -238,9 +238,9 @@ export class RoleAccessDraft {
     }
 
     /**
-     * `all` when the Default Actions hold the action and every item that can hold it does; `none` when neither the
-     * Default Actions nor any item does; else `some`, also while the items of a kind are not known yet. An action no
-     * item of the type can hold: the Default Actions alone.
+     * `all` when the future permissions hold the action and every item that can hold it does; `none` when neither the
+     * future permissions nor any item does; else `some`, also while the items of a kind are not known yet. An action no
+     * item of the type can hold: the future permissions alone.
      */
     topState(resourceCode: string, action: ActionCode): TopState {
         return (
@@ -289,12 +289,12 @@ export class RoleAccessDraft {
         this.setDefaultActions(resourceCode, withAction(this.defaultActions(resourceCode), action, on, false));
     }
 
-    /** 'none' or 'some' gives the action to the Default Actions and every item; 'all' removes it from both. */
+    /** 'none' or 'some' gives the action to the future permissions and every item; 'all' removes it from both. */
     toggleTop(resourceCode: string, action: ActionCode): void {
         this.setTop(resourceCode, action, this.topState(resourceCode, action) !== 'all');
     }
 
-    /** Gives the action to the Default Actions and every item of the type, or takes it off both (a header box that
+    /** Gives the action to the future permissions and every item of the type, or takes it off both (a header box that
      *  clears a "some" cell); nothing when the top cell already shows that, so the save names only real changes. */
     setTop(resourceCode: string, action: ActionCode, give: boolean): void {
         if (this.topState(resourceCode, action) === (give ? 'all' : 'none')) return;
@@ -308,8 +308,8 @@ export class RoleAccessDraft {
         this.addOperations(...operations);
     }
 
-    /** Only what differs from saved. A Default Actions change is for new items only: existing items keep their actions
-     *  (a top click reaches them through the "everywhere" keys). */
+    /** Only what differs from saved. A future permissions change is for new items only: existing items keep their
+     *  permissions (a top click reaches them through the "everywhere" keys). */
     payload(): DraftPayload {
         const given = this.everywherePayload(true);
         const removed = this.everywherePayload(false);
@@ -352,7 +352,7 @@ export class RoleAccessDraft {
 
     /**
      * Per action the items of the kind can hold, whether they hold it: the loaded ones as shown, the own rules not
-     * loaded from the summary, and the items without a rule (they keep the saved Default Actions), each with the top
+     * loaded from the summary, and the items without a rule (they keep the saved future permissions), each with the top
      * clicks applied. While the kind's summary is not in, its items are not known (no action is in the map), except
      * an action a top click gave to every one or took off every one.
      */
@@ -399,7 +399,7 @@ export class RoleAccessDraft {
             }
             note(unloadedWith > 0, unloadedWithout <= 0);
             if (summary.has_items_without_rule) {
-                // ponytail: the items without a rule are one group holding the saved Default Actions (and the top
+                // ponytail: the items without a rule are one group holding the saved future permissions (and the top
                 // clicks), even where every one of them is loaded or cannot hold the action; exact after the save.
                 const holds = given ?? this.saved().get(resourceCode)?.has(action) ?? false;
                 note(holds, holds);
@@ -430,7 +430,7 @@ export class RoleAccessDraft {
 }
 
 /**
- * What each loaded item of one kind shows, given the current Default Actions: an inheriting file or folder holds
+ * What each loaded item of one kind shows, given the current future permissions: an inheriting file or folder holds
  * what its nearest loaded folder holds, every other item holds its own actions.
  */
 class KindResolution {
@@ -501,7 +501,7 @@ class KindResolution {
         return state.inherits ? (this.inheritedOf(item) ?? state.actions) : state.actions;
     }
 
-    /** The nearest loaded folder's actions; the Default Actions at the top level and on a flat type. */
+    /** The nearest loaded folder's actions; the future permissions at the top level and on a flat type. */
     private inheritedOf(item: DraftItem): ActionSet | null {
         const [folder] = this.ancestorsOf(item);
         if (folder) return intersect(this.actionsOf(folder), item.holdable);
@@ -554,7 +554,7 @@ class KindResolution {
 }
 
 /** A loaded row before any edit. A file or folder inside a folder without its own rule follows that folder; every
- *  other item keeps its actions by value (a top-level item keeps them when the Default Actions change). */
+ *  other item keeps its actions by value (a top-level item keeps them when the future permissions change). */
 function startingItem(row: DraftRow, holdable: ActionSet): DraftItem {
     const state: ItemState = {
         inherits: row.source !== 'own' && isNested(row),
@@ -668,7 +668,7 @@ function sameActions(first: ActionSet, second: ActionSet): boolean {
     return first.size === second.size && [...first].every((action) => second.has(action));
 }
 
-/** A resource type missing from one side holds no Default Actions there. */
+/** A resource type missing from one side holds no future permissions there. */
 function sameDefaultActions(first: ReadonlyMap<string, ActionSet>, second: ReadonlyMap<string, ActionSet>): boolean {
     const codes = new Set([...first.keys(), ...second.keys()]);
     return [...codes].every((code) => sameActions(first.get(code) ?? NO_ACTIONS, second.get(code) ?? NO_ACTIONS));

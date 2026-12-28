@@ -98,7 +98,7 @@ export class CreateRoleDialogComponent implements OnInit {
     private destroyRef = inject(DestroyRef);
     /** Rows extensions (e.g. plugins) add to the matrix; saved through them after the role itself. */
     protected readonly extensionRows = inject(PermissionExtensionRowsService);
-    /** The one owner of the Default Actions and of every rule on single items, as edited and as saved. */
+    /** The one owner of the future permissions and of every rule on single items, as edited and as saved. */
     private readonly draft = inject(RoleAccessDraft);
     /** Loads the items of the role, or of the chosen organization while the role is created, into the draft. */
     protected readonly rowsLoader = inject(RoleAccessRowsLoader);
@@ -141,7 +141,7 @@ export class CreateRoleDialogComponent implements OnInit {
     /** A refusal of the last save that is about no row of the table. */
     readonly saveRefusal = signal<string | null>(null);
 
-    /** What the table shows as ticked: the Default Actions and the extension cells together. */
+    /** What the table shows as ticked: the future permissions and the extension cells together. */
     readonly matrixSelection = computed<ReadonlySet<string>>(() => {
         const catalog = this.catalog();
         return new Set([...(catalog ? defaultActionKeys(catalog, this.draft) : []), ...this.extensionRows.selected()]);
@@ -284,7 +284,7 @@ export class CreateRoleDialogComponent implements OnInit {
 
     onTargetOrgChanged(value: unknown): void {
         this.targetOrgId.set(typeof value === 'number' ? value : null);
-        // If the newly-selected org lowers the ceiling, drop the Default Actions the actor can't grant there.
+        // If the newly-selected org lowers the ceiling, drop the future permissions the actor can't grant there.
         // (Extension rows are reloaded for the new org and prune their own cells when they land; its items are
         // listed instead of the old one's, whose edits are dropped.)
         for (const { resourceCode, action } of this.ungrantableCatalogCells()) {
@@ -450,14 +450,14 @@ export class CreateRoleDialogComponent implements OnInit {
         this.openItems({ roleId: role.id, orgId: null });
     }
 
-    /** A new role starts with no Default Actions; the items come with the organization chosen for it. */
+    /** A new role starts with no future permissions; the items come with the organization chosen for it. */
     private startCreating(): void {
         const catalog = this.catalog();
         if (catalog) this.draft.load(roleAccessResources(catalog), []);
     }
 
     /** Lists the items of the chosen organization (none while none is chosen), dropping the edits of the items listed
-     *  before; the Default Actions as edited stay. */
+     *  before; the future permissions as edited stay. */
     private openOrganizationItems(orgId: number | null): void {
         this.draft.clearItems();
         this.openItems(orgId === null ? null : { orgId });
@@ -497,7 +497,7 @@ export class CreateRoleDialogComponent implements OnInit {
             this.showEscalationRefusal(readRefusal(err));
             return;
         }
-        // An error about a Default Actions row or an item names it in its `attr`.
+        // An error about a future permissions row or an item names it in its `attr`.
         const fieldErrors: RoleFieldError[] = extractApiErrors(err).flatMap(({ attr, detail }) =>
             attr === null ? [] : [{ field: attr, reason: detail }]
         );
@@ -537,7 +537,7 @@ export class CreateRoleDialogComponent implements OnInit {
         }
     }
 
-    /** Name and description errors under their fields; Default Actions and item errors under their rows. */
+    /** Name and description errors under their fields; future permissions and item errors under their rows. */
     private showFieldErrors(errors: RoleFieldError[]): void {
         const byResource = new Map<string, string[]>();
         const unplaced: string[] = [];

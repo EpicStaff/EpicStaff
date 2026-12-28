@@ -74,7 +74,7 @@ export class RoleInfoDialogComponent implements OnInit {
      *  the catalog comes from the account. Its extension rows show what the role holds, like any built-in role's. */
     private readonly isSuperadminRole = this.role.is_built_in && this.role.name === 'Superadmin';
 
-    /** What the table shows as ticked: the Default Actions and the extension cells together. */
+    /** What the table shows as ticked: the future permissions and the extension cells together. */
     readonly matrixSelection = computed<ReadonlySet<string>>(() => {
         const catalog = this.catalog();
         return new Set([...(catalog ? defaultActionKeys(catalog, this.draft) : []), ...this.extensionRows.selected()]);
@@ -131,7 +131,7 @@ export class RoleInfoDialogComponent implements OnInit {
 
     /** The draft holds the role as saved; the first rows and summaries of its items are loaded into it. A role shown
      *  without items (a built-in role outside any organization) has no rule on one there: its top cells are its
-     *  Default Actions. */
+     *  future permissions. */
     private showRole(catalog: CatalogResponse): void {
         this.draft.load(roleAccessResources(catalog), this.savedPermissions(catalog));
         this.entityRowsLoading.set(true);
@@ -144,7 +144,7 @@ export class RoleInfoDialogComponent implements OnInit {
             .subscribe();
     }
 
-    /** The role's Default Actions; the Superadmin role is shown with every catalog permission, since a superadmin's
+    /** The role's future permissions; the Superadmin role is shown with every catalog permission, since a superadmin's
      *  authority over the catalog comes from the account. */
     private savedPermissions(catalog: CatalogResponse): RolePermission[] {
         if (!this.isSuperadminRole) return this.role.permissions;

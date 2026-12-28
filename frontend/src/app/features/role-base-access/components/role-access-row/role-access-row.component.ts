@@ -24,7 +24,7 @@ export interface RoleAccessCell {
 export type RoleAccessRowKind = 'resource' | 'default' | 'item';
 
 /**
- * One row of the role editor's permission table, at every level: a resource type, its Default Actions, or one item.
+ * One row of the role editor's permission table, at every level: a resource type, its future permissions, or one item.
  * Every row has the same columns (`--perm-row-grid`, set by the permissions table), so the vertical lines run through
  * all levels. Presentational: the owner builds the cells and decides what a toggle or a reset does.
  */
