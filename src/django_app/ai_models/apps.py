@@ -8,6 +8,8 @@ class AIModelsConfig(AppConfig):
     name = "ai_models"
 
     def ready(self):
+        self._register_import_export()
+
         # Elect a single owner across web-server workers to run the daily
         # litellm model-cost refresh when LITELLM_MODEL_COST_REFRESH_ENABLED is on;
         # skip during migrate/makemigrations/tests.
@@ -22,3 +24,23 @@ class AIModelsConfig(AppConfig):
             from ai_models.utils.litellm_model_info import start_litellm_refresh_if_owner
 
             start_litellm_refresh_if_owner()
+
+    @staticmethod
+    def _register_import_export() -> None:
+        """Register the import/export strategies of the models, configs and their tags."""
+        from import_export.registry import entity_registry
+
+        from ai_models.import_export.review_projectors import (
+            register_ai_models_review_projectors,
+        )
+        from ai_models.import_export.strategies import configs, llm_models, tags
+
+        entity_registry.register(llm_models.LLMModelStrategy())
+        entity_registry.register(llm_models.EmbeddingModelStrategy())
+        entity_registry.register(configs.LLMConfigStrategy())
+        entity_registry.register(configs.EmbeddingConfigStrategy())
+        entity_registry.register(configs.DecisionConfigStrategy())
+        entity_registry.register(tags.LLMConfigTagStrategy())
+        entity_registry.register(tags.LLMModelTagStrategy())
+        entity_registry.register(tags.EmbeddingModelTagStrategy())
+        register_ai_models_review_projectors()

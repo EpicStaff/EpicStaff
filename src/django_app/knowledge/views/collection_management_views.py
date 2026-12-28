@@ -3,6 +3,11 @@ from drf_spectacular.utils import (
     extend_schema,
     extend_schema_view,
 )
+from import_export.enums import EntityType
+from import_export.models import TransferJob
+from import_export.serializers import ExportJobCreateSerializer, InspectImportRequestSerializer
+from import_export.services.import_export_service import ViewSetImportExportService
+from import_export.views.mixins import ExportJobActionMixin, InspectActionMixin
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.gates import HasOrgPermission
 from rbac.authorship import authorship_prefetches
@@ -12,15 +17,8 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from tables.import_export.enums import EntityType
-from tables.models import TransferJob
-from tables.serializers.serializers import InspectImportRequestSerializer
-from tables.serializers.transfer_job_serializers import ExportJobCreateSerializer
-from tables.services.import_export_service import ViewSetImportExportService
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
-from tables.services.transfer_jobs.export_definitions import export_definition
-from tables.views.mixins import ExportJobActionMixin, InspectActionMixin
 from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
 from user_audit.recorder import record_copy
 
@@ -99,7 +97,7 @@ class SourceCollectionViewSet(
         "inspect_import": Permission.CREATE,
     }
     recycle_bin_resource_key = RecycleBinSource.COLLECTION
-    export_job_definition = export_definition(TransferJob.MainEntity.SOURCE_COLLECTION)
+    export_job_main_entity = TransferJob.MainEntity.SOURCE_COLLECTION
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

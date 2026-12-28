@@ -34,17 +34,17 @@ from agents.models import (
     ToolMode,
 )
 from tables.constants.organization_constants import DEFAULT_ORGANIZATION_NAME
-from tables.import_export.registry import entity_registry
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.services.import_service import ImportService
+from import_export.registry import entity_registry
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.services.import_service import ImportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
 from tables.import_export.services.partial_import_service import PartialImportService
-from tables.import_export.strategies.llm_models import LLMModelStrategy
-from tables.import_export.utils import nest_owned_surface_entries
+from ai_models.import_export.strategies.llm_models import LLMModelStrategy
+from agents.import_export.agent_surface_preparation import nest_owned_surface_entries
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tools.models import McpTool

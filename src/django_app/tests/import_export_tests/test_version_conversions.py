@@ -9,18 +9,16 @@ import time
 import pytest
 
 from src.shared.models import variable_adapter
-from tables.import_export.constants import IMPORT_VERSION, VENV_NAME_MAX_LENGTH
-from tables.import_export.enums import EntityType
-from tables.import_export.serializers.venv import VenvImportSerializer
-from tables.import_export.version_conversions.base import VersionConverter
-from tables.import_export.version_conversions.convertions import (
-    v1_to_v2,
-    v2_to_v3,
-    v3_to_v4,
-    v4_to_v5,
-    v5_to_v6,
-    v6_to_v7,
-)
+from import_export.constants import IMPORT_VERSION, VENV_NAME_MAX_LENGTH
+from import_export.enums import EntityType
+from proxies.import_export.serializers.venv import VenvImportSerializer
+from import_export.version_conversions.base import VersionConverter
+from import_export.version_conversions.convertions.version_1_to_2 import v1_to_v2
+from import_export.version_conversions.convertions.version_2_to_3 import v2_to_v3
+from import_export.version_conversions.convertions.version_3_to_4 import v3_to_v4
+from import_export.version_conversions.convertions.version_4_to_5 import v4_to_v5
+from import_export.version_conversions.convertions.version_5_to_6 import v5_to_v6
+from import_export.version_conversions.convertions.version_6_to_7 import v6_to_v7
 
 
 # ──────────────────────────────────────────

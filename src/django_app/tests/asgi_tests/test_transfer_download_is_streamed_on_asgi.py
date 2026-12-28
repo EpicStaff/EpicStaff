@@ -10,9 +10,9 @@ from django.urls import reverse
 from rest_framework_simplejwt.tokens import AccessToken
 
 from rbac.models.enums import Permission, ResourceType
-from tables.models import TransferJob
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.views import transfer_job_views
+from import_export.models import TransferJob
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.views import transfer_job_views
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
 

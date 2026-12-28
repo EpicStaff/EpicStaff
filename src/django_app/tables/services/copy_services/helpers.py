@@ -3,15 +3,10 @@ from collections.abc import Collection
 
 from django.db import connection, models
 from django.db.models import Q
-from tables.import_export.utils import (
-    clean_base_name,
-    ensure_unique_identifier,
-    ensure_unique_slug,
-    slug_base,
-)
 from tables.models.python_models import PythonCode
 from tables.services.secrets.secret_code_inspector import secret_code_access
 from tables.services.secrets.secret_use_service import SecretActor
+from utils.naming import clean_base_name, ensure_unique_identifier, ensure_unique_slug, slug_base
 
 #: Distinguishes "the payload omitted secrets" from "the payload sent an empty list".
 #: A PATCH that omits secret_ids must leave the declaration alone; one that sends []

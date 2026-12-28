@@ -90,7 +90,6 @@ from .tag_models import (
     GraphTag,
     Tag,
 )
-from .transfer_job_models import TransferJob
 from .user import User, UserTourProgress
 from .user_graph_view_settings import UserGraphViewSettings
 from .webhook_models import (
@@ -177,7 +176,6 @@ __all__ = [
     "TelegramTriggerNode",
     "TelegramTriggerNodeField",
     "TimestampMixin",
-    "TransferJob",
     "User",
     "UserGraphViewSettings",
     "UserTourProgress",

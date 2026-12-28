@@ -82,7 +82,7 @@ PLUGIN_REACHABLE_VIEWS: dict[str, tuple[str, str]] = {
     "knowledge.views.naive_rag_views.NaiveRagChunkPreviewView": (RESOLVER_IN_CODE, "assert_org_permission on the knowledge source in the active organization"),
     "knowledge.views.search_config_views.NaiveRagSuggestParamsView": (RESOLVER_IN_CODE, "assert_org_permission on the knowledge source, fetched in the active organization"),
     "knowledge.views.search_config_views.GraphRagSuggestParamsView": (RESOLVER_IN_CODE, "assert_org_permission on the knowledge source, fetched in the active organization"),
-    "tables.views.transfer_job_views.TransferJobViewSet": (RESOLVER_IN_CODE, "a service account owns no job (empty queryset); a user lists, reads and removes only their own jobs in the active organization, and download re-checks the export's right on the job's organization"),
+    "import_export.views.transfer_job_views.TransferJobViewSet": (RESOLVER_IN_CODE, "a service account owns no job (empty queryset); a user lists, reads and removes only their own jobs in the active organization, and download re-checks the export's right on the job's organization"),
     "ai_models.views.model_view_sets.ProviderReadWriteViewSet": (GLOBAL_READ_ONLY, "the deployment's provider catalog: a service account may read it, writes need a SuperAdmin session, never a key (SuperadminWriteMixin)"),
 }
 

@@ -10,9 +10,9 @@ import json
 import pytest
 from rest_framework.exceptions import ValidationError
 
-from tables.import_export.constants import IMPORT_VERSION
-from tables.import_export.enums import EntityType
-from tables.services.import_export_service import ViewSetImportExportService
+from import_export.constants import IMPORT_VERSION
+from import_export.enums import EntityType
+from import_export.services.import_export_service import ViewSetImportExportService
 
 
 def _file(raw: bytes) -> io.BytesIO:

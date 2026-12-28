@@ -21,20 +21,20 @@ from agents.models import (
     SurfaceNaiveSearchConfig,
 )
 from rbac.models import Organization
-from tables.import_export.archive import ExportArchiveWriter, ImportArchive
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
+from import_export.archive import ExportArchiveWriter, ImportArchive
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
+from import_export.services.import_service import ImportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
-from tables.import_export.serializers.surface_knowledge import create_knowledge
+from agents.import_export.serializers.surface_knowledge import create_knowledge
 from tables.import_export.services.partial_import_service import PartialImportService
-from tables.import_export.strategies.source_collection import SourceCollectionStrategy
-from tables.import_export.strategies.surface import SurfaceStrategy
+from knowledge.import_export.strategies.source_collection import SourceCollectionStrategy
+from agents.import_export.strategies.surface import SurfaceStrategy
 from tables.models import AgentNode, Graph, KnowledgeNode, TaskNode
 from tables.models import KnowledgeNodeNaiveRagSearchConfig
 from knowledge.models import BaseRagType, GraphRag, NaiveRag, SourceCollection

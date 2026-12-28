@@ -242,3 +242,106 @@ def test_an_empty_knowledge_content_type_gives_way_to_the_existing_tables_row():
     finally:
         ContentType.objects.clear_cache()
         _migrate_to_leaves()
+
+
+DUPLICATE_EDITED_AT = datetime(2026, 8, 9, 10, 11, 12, tzinfo=UTC)
+ONLY_UNDER_DUPLICATE_EDIT_ID = 9101
+ONLY_UNDER_DUPLICATE_OWNED_ID = 9102
+UNDER_BOTH_EDIT_ID = 9103
+
+
+def _references(state_apps, content_type_id) -> dict[str, list]:
+    last_edits = state_apps.get_model("rbac", "ResourceLastEdit")._base_manager.filter(
+        content_type_id=content_type_id
+    )
+    owned = state_apps.get_model("plugins", "PluginOwnedResource")._base_manager.filter(
+        content_type_id=content_type_id
+    )
+    return {
+        "last_edits": sorted(last_edits.values_list("object_id", "edited_at")),
+        "owned": sorted(owned.values_list("object_id", flat=True)),
+    }
+
+
+def _seed_duplicate_with_references(state_apps, kept_label: str, duplicate_label: str) -> int:
+    """Give a duplicate content type a last edit, a plugin-owned row and a colliding last edit."""
+    content_type_model = state_apps.get_model("contenttypes", "ContentType")._base_manager
+    kept_id = content_type_model.get_or_create(app_label=kept_label, model="sourcecollection")[0].pk
+    duplicate_id = content_type_model.create(app_label=duplicate_label, model="sourcecollection").pk
+    organization = state_apps.get_model("rbac", "Organization")._base_manager.create(
+        name=f"Duplicate content type {duplicate_label}"
+    )
+    last_edit_model = state_apps.get_model("rbac", "ResourceLastEdit")._base_manager
+    last_edit_model.create(
+        content_type_id=kept_id, object_id=UNDER_BOTH_EDIT_ID, edited_by=None, edited_at=EDITED_AT
+    )
+    last_edit_model.create(
+        content_type_id=duplicate_id,
+        object_id=UNDER_BOTH_EDIT_ID,
+        edited_by=None,
+        edited_at=DUPLICATE_EDITED_AT,
+    )
+    last_edit_model.create(
+        content_type_id=duplicate_id,
+        object_id=ONLY_UNDER_DUPLICATE_EDIT_ID,
+        edited_by=None,
+        edited_at=DUPLICATE_EDITED_AT,
+    )
+    state_apps.get_model("plugins", "PluginOwnedResource")._base_manager.create(
+        org=organization,
+        plugin_identifier="duplicate-ct",
+        content_type_id=duplicate_id,
+        object_id=ONLY_UNDER_DUPLICATE_OWNED_ID,
+    )
+    return kept_id
+
+
+# The duplicate's references move onto the kept row; the one whose object already has a
+# reference under the kept row goes with the duplicate, and the kept record stays as it was.
+REFERENCES_AFTER_MERGE = {
+    "last_edits": [
+        (ONLY_UNDER_DUPLICATE_EDIT_ID, DUPLICATE_EDITED_AT),
+        (UNDER_BOTH_EDIT_ID, EDITED_AT),
+    ],
+    "owned": [ONLY_UNDER_DUPLICATE_OWNED_ID],
+}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_duplicate_content_types_references_move_onto_the_kept_row_in_both_directions():
+    """Records created against post_migrate's duplicate row survive the relabel instead of cascading away."""
+    try:
+        _assert_move_migration_exists()
+
+        kept_id = _seed_duplicate_with_references(
+            _migrate_before(), kept_label="tables", duplicate_label="knowledge"
+        )
+
+        _migrate_to_leaves()
+        ContentType.objects.clear_cache()
+
+        migrated_apps = _applied_state_apps()
+        rows = migrated_apps.get_model("contenttypes", "ContentType")._base_manager
+        assert list(rows.filter(model="sourcecollection").values_list("pk", "app_label")) == [
+            (kept_id, "knowledge")
+        ]
+        assert _references(migrated_apps, kept_id) == REFERENCES_AFTER_MERGE
+
+        # Migrating back with a duplicate under the old label merges the same way.
+        migrated_apps.get_model("rbac", "ResourceLastEdit")._base_manager.all().delete()
+        migrated_apps.get_model("plugins", "PluginOwnedResource")._base_manager.all().delete()
+        kept_id = _seed_duplicate_with_references(
+            migrated_apps, kept_label="knowledge", duplicate_label="tables"
+        )
+
+        reverted_apps = _migrate_before()
+        ContentType.objects.clear_cache()
+
+        rows = reverted_apps.get_model("contenttypes", "ContentType")._base_manager
+        assert list(rows.filter(model="sourcecollection").values_list("pk", "app_label")) == [
+            (kept_id, "tables")
+        ]
+        assert _references(reverted_apps, kept_id) == REFERENCES_AFTER_MERGE
+    finally:
+        ContentType.objects.clear_cache()
+        _migrate_to_leaves()

@@ -24,10 +24,10 @@ from agents.models import (
     ToolMode,
 )
 from tables.constants.organization_constants import DEFAULT_ORGANIZATION_NAME
-from tables.import_export.enums import EntityType
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
-from tables.import_export.registry import entity_registry
+from import_export.enums import EntityType
+from import_export.services.export_service import ExportService
+from import_export.services.import_service import ImportService
+from import_export.registry import entity_registry
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tools.models import McpTool
 

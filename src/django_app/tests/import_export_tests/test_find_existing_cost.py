@@ -12,10 +12,11 @@ from django.db import connection
 from tests.fixtures import *  # noqa: F401,F403
 
 from agents.models import AgentDefinition, Surface
-from tables.import_export.constants import MAX_REUSE_CANDIDATES, OWNED_SURFACE_ENTRIES_KEY
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
+from import_export.constants import MAX_REUSE_CANDIDATES
+from agents.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
 from tables.models import PythonCode
 from tools.models import McpTool, PythonCodeTool
 

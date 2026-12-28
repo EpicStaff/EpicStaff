@@ -13,10 +13,10 @@ import json
 
 import pytest
 
-from tables.import_export.enums import EntityType
-from tables.import_export.schemas import ImportSettings
+from import_export.enums import EntityType
+from import_export.schemas import ImportSettings
 from realtime.models import OpenAIRealtimeConfig
-from tables.services.import_export_service import ViewSetImportExportService
+from import_export.services.import_export_service import ViewSetImportExportService
 from tests.rbac_cross_org_fixtures import beta, superadmin  # noqa: F401
 
 # Keyed by the strings old files use: the entity types themselves are removed.

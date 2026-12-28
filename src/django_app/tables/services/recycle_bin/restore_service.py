@@ -9,12 +9,12 @@ from django.db.models.signals import post_save
 from loguru import logger
 from src.shared.models import UserAction
 from tables.exceptions import NotInRecycleBinError, RestoreConflictError
-from tables.import_export.utils import clean_base_name, slug_base
 from tables.models.base_models import SoftDeleteFields
 from tables.services.copy_services.helpers import name_lock_key, next_copy_name
 from tables.services.recycle_bin.registry import BinResource, bin_resource_for, bin_resources
 from tables.services.recycle_bin.restoring import mark_restoring
 from user_audit.recorder import record_user_action
+from utils.naming import clean_base_name, slug_base
 
 _RESTORED_FIELDS = ["active", "soft_deleted_at", "soft_delete_batch"]
 

@@ -17,12 +17,12 @@ import pytest
 from rest_framework.exceptions import ValidationError
 
 from ai_models.models import DecisionConfig
-from tables.import_export.constants import IMPORT_VERSION
-from tables.import_export.enums import EntityType
-from tables.import_export.preparation import convert_to_current_version
-from tables.import_export.schemas import ImportSettings
+from import_export.constants import IMPORT_VERSION
+from import_export.enums import EntityType
+from import_export.preparation import convert_to_current_version
+from import_export.schemas import ImportSettings
 from tables.models.graph_models import ClassificationDecisionTablePrompt
-from tables.services.import_export_service import ViewSetImportExportService
+from import_export.services.import_export_service import ViewSetImportExportService
 from tests.rbac_cross_org_fixtures import beta, superadmin  # noqa: F401
 
 QUESTIONS = {"is_engineering": {"type": "noul", "instructions": "Engineering?"}}

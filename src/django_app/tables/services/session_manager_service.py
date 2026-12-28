@@ -8,6 +8,7 @@ from ai_models.services.org_default_model_resolver import OrgDefaultModelResolve
 from django.db import transaction
 from django.db.models import Prefetch
 from django.utils import timezone
+from import_export.utils import flatten_error_detail
 from knowledge.services.outdated_knowledge_warning_service import (
     KnowledgeRagWarning,
     OutdatedKnowledgeWarningService,
@@ -41,7 +42,6 @@ from tables.exceptions import (
     SubflowEntryPointException,
     SubGraphValidationError,
 )
-from tables.import_export.utils import flatten_error_detail
 from tables.models import (
     AudioTranscriptionNode,
     Edge,

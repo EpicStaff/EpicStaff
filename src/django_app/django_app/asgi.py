@@ -18,6 +18,7 @@ django_asgi_app = get_asgi_application()
 
 from channels.routing import ProtocolTypeRouter, URLRouter
 from channels.security.websocket import AllowedHostsOriginValidator
+from import_export.views.transfer_import_upload_view import IMPORT_JOB_ROUTES, import_upload_app
 from plugins.ownership.request_scope import PluginRequestScopeASGI
 from rbac.models.enums import ResourceType
 from tables.graph_collab.ws_auth import TicketAuthMiddleware
@@ -27,7 +28,6 @@ from tables.views.storage_upload_stream_view import (
     upload_stream_app,
 )
 from tables.views.storage_views import StorageAPIView
-from tables.views.transfer_import_upload_view import IMPORT_JOB_ROUTES, import_upload_app
 from user_audit.middleware import UserActionASGI
 
 from django_app.forwarding_headers import DropUnderscoreForwardingHeadersMiddleware
@@ -56,7 +56,8 @@ raw_http_apps = {
             resource_type=route.resource_type.value,
             route=route.path.lstrip("/"),
         )
-        for route in IMPORT_JOB_ROUTES
+        # Read here, after get_asgi_application(): every app's ready() has registered its routes.
+        for route in IMPORT_JOB_ROUTES.values()
     },
 }
 

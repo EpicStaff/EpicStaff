@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from tables.import_export.serializers.python_tools import PythonCodeImportSerializer
+from tables.import_export.serializers.python_code import PythonCodeImportSerializer
 from tables.models import Graph, PythonCode, WebhookTrigger, WebhookTriggerNode
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin
 from tables.validators.trigger_payload_validator import validate_trigger_payload

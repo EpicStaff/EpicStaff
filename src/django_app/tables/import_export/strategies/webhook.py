@@ -1,18 +1,20 @@
 from typing import Any
 
 from django.db.models import Q
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.strategies.base import EntityImportExportStrategy
 from rbac.authorship import resolve_author
+from rbac.models.enums import ResourceType
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.webhook import WebhookTriggerImportSerializer
-from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.models import WebhookTrigger
 from tables.services.webhook_trigger_service import find_available_path
 
 
 class WebhookTriggerStrategy(EntityImportExportStrategy):
     entity_type = EntityType.WEBHOOK_TRIGGER
+    resource_type = ResourceType.WEBHOOKS
     serializer_class = WebhookTriggerImportSerializer
 
     def get_instance(self, entity_id: int) -> WebhookTrigger | None:

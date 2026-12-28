@@ -312,10 +312,6 @@ class ImportRequestSerializer(serializers.Serializer):
         return attrs
 
 
-class InspectImportRequestSerializer(serializers.Serializer):
-    file = serializers.FileField()
-
-
 class CodeRunTargetSerializer(serializers.Serializer):
     type = serializers.ChoiceField(choices=sorted(CODE_RUN_TARGETS))
     id = serializers.IntegerField(min_value=1)

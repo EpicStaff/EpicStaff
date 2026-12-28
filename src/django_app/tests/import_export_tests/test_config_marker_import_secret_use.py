@@ -7,9 +7,10 @@ from django.urls import reverse
 from rest_framework.test import APIClient
 
 from rbac.models.enums import Permission, ResourceType
-from tables.import_export.enums import EntityType, NodeType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.enums import EntityType
+from tables.node_types import NodeType
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,

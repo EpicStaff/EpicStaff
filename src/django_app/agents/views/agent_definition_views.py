@@ -1,6 +1,12 @@
 from django.db import transaction
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view
+from import_export.enums import EntityType
+from import_export.models import TransferJob
+from import_export.serializers import KnowledgeExportJobCreateSerializer
+from import_export.services.import_export_service import ViewSetImportExportService
+from import_export.services.import_service import ImportSettings
+from import_export.views.mixins import ExportJobActionMixin, InspectActionMixin
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.gates import HasOrgPermission
 from rbac.authorship import authorship_prefetches
@@ -10,19 +16,13 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from tables.import_export.enums import EntityType
-from tables.import_export.services.import_service import ImportSettings
-from tables.models import TransferJob
 from tables.serializers.serializers import ImportRequestSerializer
-from tables.serializers.transfer_job_serializers import KnowledgeExportJobCreateSerializer
-from tables.services.import_export_service import ViewSetImportExportService
 from tables.services.recycle_bin.sources import RecycleBinSource
-from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.swagger_schemas.tools_schemas import (
     AGENT_DEFINITION_COPY_POST,
     AGENT_DEFINITION_IMPORT_POST,
 )
-from tables.views.mixins import CopyActionMixin, ExportJobActionMixin, InspectActionMixin
+from tables.views.mixins import CopyActionMixin
 from tables.views.recycle_bin_mixins import RECYCLE_BIN_ACTION_MAP, RecycleBinActionsMixin
 
 from agents.models import AgentDefinition
@@ -61,7 +61,7 @@ class AgentDefinitionViewSet(
     recycle_bin_resource_key = RecycleBinSource.AGENT
     copy_service_class = AgentDefinitionCopyService
     copy_serializer_class = AgentDefinitionReadSerializer
-    export_job_definition = export_definition(TransferJob.MainEntity.AGENT_DEFINITION)
+    export_job_main_entity = TransferJob.MainEntity.AGENT_DEFINITION
     export_job_request_serializer_class = KnowledgeExportJobCreateSerializer
     queryset = AgentDefinition.objects.select_related(
         "org", "llm_config", "fallback_llm_config", "realtime_agent"

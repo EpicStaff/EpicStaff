@@ -11,11 +11,11 @@ fitted `parameters` and `connection` are equal to the file's.
 import pytest
 from ai_models.models import EmbeddingConfig, LLMConfig, LLMModel, Provider
 from tables.exceptions import ConfigValidationError
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.import_service import ImportService
-from tables.import_export.version_conversions.base import VersionConverter
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
+from import_export.services.import_service import ImportService
+from import_export.version_conversions.base import VersionConverter
 from tables.services.secrets import secret_service
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

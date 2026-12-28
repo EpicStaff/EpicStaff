@@ -9,7 +9,7 @@ from botocore.response import StreamingBody
 from botocore.stub import Stubber
 
 from tables.services.storage_service.s3_backend import S3StorageBackend
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
 from tests.storage_backend_fake import FakeStorageBackend
 
 

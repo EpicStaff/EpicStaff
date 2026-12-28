@@ -5,10 +5,10 @@ import copy
 
 import pytest
 
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.schemas import ImportSettings
-from tables.import_export.services.import_service import ImportService
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from import_export.schemas import ImportSettings
+from import_export.services.import_service import ImportService
 from tables.models import Graph, PythonCode, WebhookTrigger, WebhookTriggerNode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

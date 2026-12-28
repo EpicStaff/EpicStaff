@@ -21,7 +21,8 @@ from rest_framework import status
 from rbac.models import OrganizationUser
 from tables.clients.errors import ClientResourceNotFoundError
 from knowledge.models import DocumentMetadata, SourceCollection
-from tables.models import Graph, Session, StorageFile, TransferJob
+from tables.models import Graph, Session, StorageFile
+from import_export.models import TransferJob
 from ai_models.models import DefaultModels, EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from tables.models.label_models import Label
 from tables.models.python_models import PythonCode
@@ -30,8 +31,8 @@ from realtime.models import RealtimeChannel, TwilioChannel
 from knowledge.services.graph_rag_service import GraphRagService
 from tables.services.secrets import secret_service
 from tables.services.storage_service.manager import StorageManager
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.services.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
 from tests.transfer_job_helpers import FinishedExport, export_via_job

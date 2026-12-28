@@ -13,10 +13,23 @@ class KnowledgeConfig(AppConfig):
     name = "knowledge"
 
     def ready(self):
+        from import_export.registry import entity_registry
         from rbac.governance.organization_deletion import register_participant
 
         # Imported for its side effect: it connects the NaiveRag signal receiver.
         import knowledge.signals  # noqa: F401
+        from knowledge.import_export.export_definitions import (
+            register_knowledge_export_definitions,
+        )
+        from knowledge.import_export.import_job_routes import (
+            register_knowledge_import_job_routes,
+        )
+        from knowledge.import_export.strategies.source_collection import (
+            SourceCollectionStrategy,
+        )
         from knowledge.services.organization_deletion import KnowledgeOrganizationDeletion
 
         register_participant(KnowledgeOrganizationDeletion())
+        entity_registry.register(SourceCollectionStrategy())
+        register_knowledge_export_definitions()
+        register_knowledge_import_job_routes()

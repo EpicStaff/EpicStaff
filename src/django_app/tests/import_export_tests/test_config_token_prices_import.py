@@ -6,9 +6,9 @@ from copy import deepcopy
 import pytest
 from rest_framework.exceptions import ValidationError
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
 from ai_models.models import LLMConfig
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401

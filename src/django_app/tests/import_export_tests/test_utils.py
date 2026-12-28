@@ -2,14 +2,10 @@ import time
 
 import pytest
 
-from tables.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
-from tables.import_export.enums import EntityType
-from tables.import_export.utils import (
-    clean_base_name,
-    ensure_unique_identifier,
-    ensure_unique_slug,
-    nest_owned_surface_entries,
-)
+from agents.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
+from import_export.enums import EntityType
+from utils.naming import clean_base_name, ensure_unique_identifier, ensure_unique_slug
+from agents.import_export.agent_surface_preparation import nest_owned_surface_entries
 
 
 @pytest.mark.parametrize(

@@ -91,7 +91,7 @@ The copy system duplicates entities within the application. Each copyable entity
 
    ```python
    # my_entity_copy_service.py
-   from tables.import_export.utils import ensure_unique_identifier
+   from utils.naming import ensure_unique_identifier
    from tables.models import MyEntity
    from tables.services.copy_services.base_copy_service import BaseCopyService
 
@@ -152,7 +152,7 @@ The graph copy service dispatches node creation through `NODE_COPY_HANDLERS` —
    }
    ```
 
-   - `NodeType.MY_NEW_NODE` must exist in the `NodeType` enum (`tables/import_export/enums.py`).
+   - `NodeType.MY_NEW_NODE` must exist in the `NodeType` enum (`tables/node_types.py`).
    - `"my_new_node_list"` is the reverse accessor name on the `Graph` model (the `related_name` of the FK on `MyNewNode`).
 
 3. **Check for post-processing needs**: If the new node stores references to other node IDs (like `DecisionTableNode` does), add remapping logic in `GraphCopyService._remap_decision_table_references` or create a dedicated `_remap_*` method and call it at the end of `GraphCopyService.copy()`.

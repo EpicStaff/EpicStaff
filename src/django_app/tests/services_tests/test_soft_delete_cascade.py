@@ -63,8 +63,8 @@ from tables.models.knowledge_node_search_config_models import (
 )
 from tables.models.knowledge_node_search_config_models import KnowledgeNodeNaiveRagSearchConfig
 from tables.models.label_models import Label
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
 from tables.import_export.strategies.nodes.knowledge_node import KnowledgeNodeStrategy
 from tables.services.copy_services.node_copy_handlers import copy_knowledge_node
 from tables.models.session_models import SessionTrigger

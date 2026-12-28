@@ -8,6 +8,8 @@ from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view
+from import_export.models import TransferJob
+from import_export.views.mixins import ExportJobActionMixin
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
 from rbac.access.gates import (
@@ -39,13 +41,7 @@ from tables.exceptions import (
     QuickstartRefusedError,
 )
 from tables.filters import SessionFilter
-from tables.models import (
-    PythonCode,
-    Session,
-    SessionStorageFile,
-    SessionWarningMessage,
-    TransferJob,
-)
+from tables.models import PythonCode, Session, SessionStorageFile, SessionWarningMessage
 from tables.models.graph_models import (
     GraphSessionMessage,
     PythonNode,
@@ -89,7 +85,6 @@ from tables.services.session_access import (
 )
 from tables.services.session_export_selection import select_sessions_to_export
 from tables.services.session_manager_service import SessionManagerService
-from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.trigger_nodes import trigger_node_owns_python_code
 from tables.services.trigger_spec import TriggerSpec
 from tables.services.trigger_test_run.registry import TEST_RUN_STRATEGIES
@@ -121,7 +116,6 @@ from tables.swagger_schemas.telegram_schemas import (
 )
 from tables.throttles import RunPythonCodeThrottle
 from tables.utils.telegram_fields import load_telegram_trigger_fields
-from tables.views.mixins import ExportJobActionMixin
 from user_audit.context import mark_request_handled
 from user_audit.read_only import not_a_user_change
 from user_audit.recorder import record_user_action
@@ -185,7 +179,7 @@ class SessionViewSet(
     org_filter_path = "graph__org_id"
     serializer_class = SessionSerializer
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
-    export_job_definition = export_definition(TransferJob.MainEntity.SESSION)
+    export_job_main_entity = TransferJob.MainEntity.SESSION
     export_job_request_serializer_class = SessionExportJobCreateSerializer
 
     filterset_class = SessionFilter
