@@ -154,7 +154,7 @@ describe('OrganizationsTabComponent membership changes', () => {
     function shownOrganizations(): string[] {
         return [...host().querySelectorAll('.table-row')].map((row) => {
             const name = row.querySelector('.org-name')?.textContent?.trim();
-            const status = row.querySelector('app-status-badge')?.textContent?.trim();
+            const status = row.querySelector('app-rbac-status-badge')?.textContent?.trim();
             return `${name}: ${status}`;
         });
     }

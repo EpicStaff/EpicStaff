@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { AppSvgIconComponent } from '@shared/components';
 
 @Component({
-    selector: 'app-status-badge',
+    selector: 'app-rbac-status-badge',
     imports: [AppSvgIconComponent],
     templateUrl: './status-badge.component.html',
     styleUrls: ['./status-badge.component.scss'],

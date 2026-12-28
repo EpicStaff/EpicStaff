@@ -140,7 +140,7 @@
         let-row
     >
         @if (row['status']) {
-            <app-status-badge
+            <app-rbac-status-badge
                 [modifier]="row['status']"
                 [label]="statusLabel(row['status'])"
             />
