@@ -32,6 +32,7 @@ import { ToastService } from '../../../../services/notifications';
 import { CreateKnowledgeTourActions } from '../../../create-knowledge-tour/create-knowledge-tour-actions.service';
 import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../create-knowledge-tour/create-knowledge-tour-anchors';
 import { RAG_TYPE_CONFIG } from '../../constants/constants';
+import { isValidListDocument } from '../../helpers/is-valid-list-document.util';
 import { RagType } from '../../models/base-rag.model';
 import { CreateCollectionStep } from '../../models/collection.model';
 import { DisplayedListDocument } from '../../models/document.model';
@@ -126,10 +127,10 @@ export class CreateCollectionDialogComponent {
     constructor() {
         const pickedFileCount = computed(() => this.selectedDocuments().length);
         const invalidPickedFileCount = computed(
-            () => this.selectedDocuments().filter((d) => !d.isValidType || !d.isValidSize).length
+            () => this.selectedDocuments().filter((d) => !isValidListDocument(d)).length
         );
         const removeInvalidPickedFiles = () => {
-            this.selectedDocuments.update((docs) => docs.filter((d) => d.isValidType && d.isValidSize));
+            this.selectedDocuments.update((docs) => docs.filter(isValidListDocument));
         };
         const unregisterDialog = this.tourActions.registerCreateCollectionDialog(() => this.dialogRef.close());
         const unregisterCount = this.tourActions.registerPickedFileCount(pickedFileCount);
@@ -165,7 +166,7 @@ export class CreateCollectionDialogComponent {
             canProceed: () =>
                 !this.hasUploadsInProgress() &&
                 this.selectedDocuments().length > 0 &&
-                this.selectedDocuments().every((d) => d.isValidType && d.isValidSize),
+                this.selectedDocuments().every(isValidListDocument),
             hideProceed: () => false,
         },
         {
