@@ -106,6 +106,7 @@ from tables.services.task_node_payload_service import TaskNodePayloadService
 from tables.services.trigger_spec import TriggerSpec
 from tables.validators.end_node_validator import EndNodeValidator
 from tables.validators.file_node_validator import FileNodeValidator
+from tables.validators.human_approval_node_validator import HumanApprovalNodeValidator
 from tables.validators.knowledge_node_validator import KnowledgeNodeValidator
 from tables.validators.subgraph_validator import SubGraphValidator
 from utils.graph_utils import (
@@ -129,6 +130,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         self.converter_service = converter_service
         self.file_node_validator: FileNodeValidator = FileNodeValidator()
         self.knowledge_node_validator: KnowledgeNodeValidator = KnowledgeNodeValidator()
+        self.human_approval_node_validator = HumanApprovalNodeValidator()
         self.end_node_validator: EndNodeValidator = EndNodeValidator()
         self.subgraph_validator = SubGraphValidator()
         self.persistent_variables_service = PersistentVariablesService()
@@ -288,7 +290,15 @@ class SessionManagerService(metaclass=SingletonMeta):
         start_node: StartNode | None,
         token_budget: int | None = None,
         run_type: str = "",
+        is_resume: bool = False,
     ) -> SessionData:
+        """Build what crew runs for `session` from its live flow.
+
+        Args:
+            is_resume: The session continues after a decision, so a Human approval node
+                without active approvers does not refuse it; crew fails the session if it
+                reaches one.
+        """
         self.subgraph_validator.validate(session.graph)
 
         unique_subgraphs: dict[int, SubGraphData] = {}
@@ -298,6 +308,7 @@ class SessionManagerService(metaclass=SingletonMeta):
             session,
             start_node=start_node,
             default_model_resolver=self._default_model_resolver(session.graph.org_id),
+            is_resume=is_resume,
         )
 
         org_id = session.graph.org_id
@@ -693,6 +704,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         subflow_node: SubGraphNode | None = None,
         default_model_resolver: OrgDefaultModelResolver,
         decision_config_review: DecisionConfigReviewService | None = None,
+        is_resume: bool = False,
     ) -> GraphData:
         """Recursively build GraphData for a graph to handle subgraphs
 
@@ -713,6 +725,9 @@ class SessionManagerService(metaclass=SingletonMeta):
             decision_config_review: The session's check of decision model configs, handed to the
                 subflows so that each organization's limit is read once; None for the
                 flow that was run, which creates it.
+            is_resume: Whether a paused session is continued: Human approval nodes without
+                active approvers, here and in the subflows, are then sent to crew instead
+                of refusing the run.
         """
         decision_config_review = decision_config_review or DecisionConfigReviewService()
         if visiting_graph_ids is None:
@@ -767,9 +782,11 @@ class SessionManagerService(metaclass=SingletonMeta):
             "test_payload"
         )
         schedule_trigger_node_list = ScheduleTriggerNode.objects.filter(graph=graph.pk)
-        human_approval_node_list = HumanApprovalNode.objects.filter(
-            graph=graph.pk
-        ).prefetch_related("approver_users")
+        human_approval_node_list = (
+            HumanApprovalNode.objects.filter(graph=graph.pk)
+            .prefetch_related("approver_users")
+            .order_by("id")
+        )
         classification_decision_table_node_list = (
             ClassificationDecisionTableNode.objects.filter(graph=graph.pk)
             .select_related(
@@ -868,6 +885,17 @@ class SessionManagerService(metaclass=SingletonMeta):
         if knowledge_node_list:
             self.knowledge_node_validator.validate_runnable(
                 knowledge_node_list, flow_name=flow_name
+            )
+        # Members who left the org since the flow was saved cannot decide, so they do not count.
+        active_approver_ids = OrgApproverDirectory(graph.org_id).active_member_ids(
+            user.pk for item in human_approval_node_list for user in item.approver_users.all()
+        )
+        # A resume must still deliver the decision already made.
+        if not is_resume:
+            self.human_approval_node_validator.validate_runnable(
+                human_approval_node_list,
+                active_approver_ids=active_approver_ids,
+                flow_name=flow_name,
             )
 
         condition_group_next_ids = list(
@@ -1059,16 +1087,12 @@ class SessionManagerService(metaclass=SingletonMeta):
             cv.convert_decision_table_node_to_pydantic(decision_table_node=item, resolver=resolver)
             for item in decision_table_node_list
         ]
-        # Members who left the org since the flow was saved are not asked, so they do not count.
-        active_approver_ids = OrgApproverDirectory(graph.org_id).active_member_ids(
-            user.pk for item in human_approval_node_list for user in item.approver_users.all()
-        )
         human_approval_node_data_list = [
             cv.convert_human_approval_node_to_pydantic(
                 human_approval_node=item,
                 resolver=resolver,
-                has_approvers=any(
-                    user.pk in active_approver_ids for user in item.approver_users.all()
+                has_approvers=self.human_approval_node_validator.has_active_approver(
+                    item, active_approver_ids
                 ),
             )
             for item in human_approval_node_list
@@ -1095,6 +1119,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                         else self._default_model_resolver(subgraph.org_id)
                     ),
                     decision_config_review=decision_config_review,
+                    is_resume=is_resume,
                 )
                 # Not None here: _build_graph_data raises GraphEntryPointException without one.
                 variables = self._get_actual_variables(subgraph_start_node.variables or {})

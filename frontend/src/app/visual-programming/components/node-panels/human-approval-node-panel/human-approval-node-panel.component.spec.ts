@@ -9,10 +9,11 @@ import { GraphVersionSnapshot } from '../../../../features/flows/models/graph-ve
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { FlowModel } from '../../../core/models/flow.model';
-import { NodeModel } from '../../../core/models/node.model';
+import { HumanApprovalNodeModel, NodeModel } from '../../../core/models/node.model';
 import { CustomPortId } from '../../../core/models/port.model';
 import { FLOW_EDITOR_PREVIEW } from '../../../core/providers/flow-editor-preview.token';
 import { FlowService } from '../../../services/flow.service';
+import { SavedFlowStateService } from '../../../services/saved-flow-state.service';
 import { createFlowConnection } from '../../../utils/connection.factory';
 import { MapKeyChange } from '../../../utils/diff';
 import { mapGraphDtoToFlowModel } from '../../../utils/load/map-graph-dto-to-flow-model';
@@ -424,6 +425,61 @@ describe('HumanApprovalNodePanelComponent member picker', () => {
         clickFooter('save');
 
         expect(panel.onSave()!.data).toEqual(expect.objectContaining({ approver_user_ids: [] }));
+    });
+
+    /** A loaded node whose only listed member is no longer active, with one input map key. */
+    function nodeWithoutActiveApprovers(): NodeModel {
+        const loaded = loadedHumanNode([CANDIDATES[0]], {
+            approvers: [],
+            input_map: { order_id: 'variables.order.id' },
+        });
+        return {
+            ...loaded,
+            data: { ...(loaded as HumanApprovalNodeModel).data, has_active_approvers: false },
+        } as NodeModel;
+    }
+
+    it('forgets that no approver is active once the approvers are changed', () => {
+        const panel = open(nodeWithoutActiveApprovers());
+
+        openApprovers();
+        toggle('Zoe Admin');
+        clickFooter('save');
+
+        const saved = panel.onSave()!;
+        expect(saved.data.approver_user_ids).toContain(6);
+        expect(saved.data.has_active_approvers).toBeUndefined();
+    });
+
+    it('knows again that no approver is active once the approvers are set back to the saved ones', () => {
+        const loaded = nodeWithoutActiveApprovers();
+        const panel = open(loaded);
+        TestBed.inject(SavedFlowStateService).setSavedFlow({ nodes: [loaded], connections: [] });
+
+        openApprovers();
+        toggle('Zoe Admin');
+        clickFooter('save');
+        // The panel shell hands the changed node back to the panel.
+        fixture.componentRef.setInput('node', panel.onSave()!);
+        fixture.detectChanges();
+        openApprovers();
+        toggle('Zoe Admin');
+        clickFooter('save');
+
+        expect(panel.onSave()!.data).toEqual(
+            expect.objectContaining({ approver_user_ids: [CANDIDATES[0].id], has_active_approvers: false })
+        );
+    });
+
+    it('still knows that no approver is active when only the message is changed', () => {
+        const panel = open(nodeWithoutActiveApprovers());
+
+        inputChip('order_id')!.click();
+        fixture.detectChanges();
+
+        const saved = panel.onSave()!;
+        expect(saved.data.message).toContain('{order_id}');
+        expect(saved.data).toHaveProperty('has_active_approvers', false);
     });
 
     it('saves a member ticked from a server search, and keeps listing them once the search is cleared', () => {

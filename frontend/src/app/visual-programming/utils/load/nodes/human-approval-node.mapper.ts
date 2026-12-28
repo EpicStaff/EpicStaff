@@ -13,6 +13,7 @@ export function mapHumanApprovalNodeToModel(dto: GetHumanApprovalNodeRequest): H
         message: dto.message ?? '',
         approver_user_ids: dto.approver_user_ids ?? [],
         approvers: dto.approvers ?? [],
+        has_active_approvers: dto.has_active_approvers,
         response_type: dto.response_type ?? 'boolean',
         choices: dto.choices ?? [],
         allow_multiple_choices: dto.allow_multiple_choices ?? false,

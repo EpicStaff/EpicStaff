@@ -217,7 +217,7 @@ export type SnapshotKeyValueNode = SnapshotNodeOf<'KeyValueNode', GetKeyValueNod
  */
 export type SnapshotHumanApprovalNode = SnapshotNodeOf<
     'HumanApprovalNode',
-    Omit<GetHumanApprovalNodeRequest, 'approver_user_ids' | 'approvers'>
+    Omit<GetHumanApprovalNodeRequest, 'approver_user_ids' | 'approvers' | 'has_active_approvers'>
 > & {
     /** `null` entries: the caller may not view members, so only the count is sent. */
     approver_member_emails?: (string | null)[];

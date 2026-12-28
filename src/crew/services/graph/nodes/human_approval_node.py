@@ -1,14 +1,13 @@
-from datetime import UTC, datetime
 from typing import Any
 
 from langgraph.types import StreamWriter, interrupt
 from loguru import logger
 from models.state import State
 from services.graph.events import StopEvent
-from services.graph.exceptions import RefusedTemplatePlaceholderError
+from services.graph.exceptions import NodeConfigurationError, RefusedTemplatePlaceholderError
 from services.graph.nodes.base_node import BaseNode
 from src.shared.flow_templates import RefusedPlaceholderError, render_template
-from src.shared.models import DecidedBy, Decision, HumanApprovalNodeData
+from src.shared.models import Decision, HumanApprovalNodeData
 
 
 class PendingResume:
@@ -38,8 +37,8 @@ class HumanApprovalNode(BaseNode):
     hands the checkpoint to Django. On resume LangGraph runs the node again and
     `interrupt()` returns the `Decision`, which becomes the node's output (see `_output`).
 
-    A node without approvers does not pause: it outputs status `skipped` with no answer
-    and takes the Approved route, or the Answered route of a Choices or Text form.
+    A node reached without active approvers fails the session: nobody could decide. Django
+    refuses to start such a flow, so only a resumed session can reach one.
     """
 
     TYPE = "HUMAN_APPROVAL"
@@ -68,7 +67,7 @@ class HumanApprovalNode(BaseNode):
     async def execute(self, state: State, writer: StreamWriter, execution_order: int, input_: Any):
         # The paused node still takes its decision when its approvers were removed meanwhile.
         if not self.node_data.has_approvers and not self.pending_resume.pending:
-            return self._pass_without_approvers(state)
+            raise NodeConfigurationError(f"{self._display_name()} has no active approvers.")
         message = self._render_message(input_)
         if not self.pending_resume.take():
             self.custom_session_message_writer.add_approval_requested_message(
@@ -98,34 +97,17 @@ class HumanApprovalNode(BaseNode):
         self._set_next_node(state, decision.decision)
         return self._output(decision)
 
-    def _pass_without_approvers(self, state: State) -> dict:
-        logger.info("Human approval node {} has no approvers; not pausing", self.node_name)
-        outcome = "approved" if self.node_data.response_type == "boolean" else "answered"
-        self._set_next_node(state, outcome)
-        decision = Decision(
-            decision=outcome,
-            decided_by=DecidedBy(kind="system"),
-            decided_by_display="System",
-            decided_at=datetime.now(UTC),
-        )
-        return self._output(decision, skipped=True)
-
-    def _output(self, decision: Decision, skipped: bool = False) -> dict:
+    def _output(self, decision: Decision) -> dict:
         """Map the decision to the node's output.
 
-        `status` is `answered` for any answer (approved, rejected or answered), `timeout`,
-        or `skipped` when the node had no approvers. `type` is the node's form. Only an
-        answer adds a value, under the key named like `type`. A Choices answer to a request
-        that offered "Other" also adds `other_option_selected`, taken from the decision: the
-        node may have been edited since the pause. Routing does not read this output.
+        `status` is `answered` for any answer (approved, rejected or answered), or
+        `timeout`. `type` is the node's form. Only an answer adds a value, under the key
+        named like `type`. A Choices answer to a request that offered "Other" also adds
+        `other_option_selected`, taken from the decision: the node may have been edited
+        since the pause. Routing does not read this output.
         """
         response_type = self.node_data.response_type
-        if skipped:
-            status = "skipped"
-        elif decision.decision == "timeout":
-            status = "timeout"
-        else:
-            status = "answered"
+        status = "timeout" if decision.decision == "timeout" else "answered"
         # Flow variables hold JSON values only; `decided_at` keeps its UTC offset form.
         output = {
             "status": status,
