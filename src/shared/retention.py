@@ -206,9 +206,6 @@ SESSION_PARENT_COLUMN = "parent_session_id"
 # Every table whose rows are deleted with their session.
 SESSION_CHILD_TABLES: tuple[SessionTreeLink, ...] = (
     SessionTreeLink("tables_graphsessionmessage", "session_id"),
-    SessionTreeLink("tables_usersessionmessage", "session_id"),
-    SessionTreeLink("tables_agentsessionmessage", "session_id"),
-    SessionTreeLink("tables_tasksessionmessage", "session_id"),
     SessionTreeLink("tables_sessionwarningmessage", "session_id"),
     SessionTreeLink("tables_sessiontrigger", "session_id"),
     SessionTreeLink("tables_sessionprincipal", "session_id"),

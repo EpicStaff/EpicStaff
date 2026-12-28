@@ -1,7 +1,6 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { Component, inject, signal } from '@angular/core';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 
 import { SurfacePythonTool } from '../../../../../../../models/surface.model';
@@ -17,7 +16,7 @@ export interface ToolConnectionDialogData {
 /** One connection of a python tool to a surface: its name, description and settings. Closes with the edited connection on save. */
 @Component({
     selector: 'app-tool-connection-dialog',
-    imports: [AppSvgIconComponent, ButtonComponent, EnterSubmitDirective, MatTooltip, ToolConnectionEditorComponent],
+    imports: [ButtonComponent, DialogShellComponent, EnterSubmitDirective, ToolConnectionEditorComponent],
     templateUrl: './tool-connection-dialog.component.html',
     styleUrl: './tool-connection-dialog.component.scss',
 })

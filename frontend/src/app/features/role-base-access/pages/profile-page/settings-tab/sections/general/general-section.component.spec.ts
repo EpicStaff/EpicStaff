@@ -30,7 +30,8 @@ import { GeneralSectionComponent } from './general-section.component';
 const GENERAL_URL = '/api/profile/preferences/general/';
 const LISTS_URL = '/api/profile/preferences/lists/';
 const FLOW_PRESETS_URL = '/api/flow-filter-presets/';
-const TOOL_PRESETS_URL = '/api/tool-filter-presets/';
+// Saved tool filter presets were removed; nothing may request them any more.
+const REMOVED_TOOL_PRESETS_URL = '/api/tool-filter-presets/';
 const AUDIT_PRESETS_URL = '/api/audit-filter-presets/';
 
 const BROWSER_ZONE = 'Asia/Tokyo';
@@ -45,14 +46,12 @@ const NO_GENERAL_PREFERENCES: GeneralPreferences = {
 const NO_LIST_PREFERENCES: ListPreferences = {
     page_size: null,
     flow_preset_id: {},
-    tool_preset_id: {},
     audit_sessions_preset_id: {},
     audit_user_actions_preset_id: {},
 };
 
 interface PresetLists {
     readonly flows: readonly unknown[] | 'fails';
-    readonly tools: readonly unknown[] | 'fails';
     readonly auditSessions: readonly unknown[] | 'fails';
     readonly auditActions: readonly unknown[] | 'fails';
 }
@@ -60,7 +59,6 @@ interface PresetLists {
 /** Each preset list: the resource a user must read to have its picker, its row, and the request that loads it. */
 const PRESET_LISTS = [
     { list: 'flows', resource: ResourceCode.Flows, label: 'Flows preset', url: FLOW_PRESETS_URL },
-    { list: 'tools', resource: ResourceCode.Tools, label: 'Tools preset', url: TOOL_PRESETS_URL },
     {
         list: 'auditSessions',
         resource: ResourceCode.Audit,
@@ -97,7 +95,6 @@ const PRESETS: PresetLists = {
         { id: 4, name: 'My running flows' },
         { id: 5, name: 'My failed flows' },
     ],
-    tools: [{ id: 6, name: 'My MCP tools' }],
     auditSessions: [
         { id: 7, name: 'My sessions', is_owner: true, is_shared: false, created_by_name: 'Jane Doe' },
         { id: 8, name: 'Team sessions', is_owner: false, is_shared: true, created_by_name: 'John Roe' },
@@ -372,7 +369,6 @@ describe('GeneralSectionComponent', () => {
 
         it.each([
             { label: 'Flows preset', option: 'My failed flows', saved: { flow_preset_id: { [ORGANIZATION_A.id]: 5 } } },
-            { label: 'Tools preset', option: 'My MCP tools', saved: { tool_preset_id: { [ORGANIZATION_A.id]: 6 } } },
             {
                 label: 'Audit sessions preset',
                 option: 'Team sessions',
@@ -389,6 +385,13 @@ describe('GeneralSectionComponent', () => {
             pickPreset(label, option);
 
             expect(savedBody(LISTS_URL)).toEqual(saved);
+        });
+
+        it('offers no Tools preset and requests no tool presets', () => {
+            render();
+
+            http.expectNone((request) => request.url === REMOVED_TOOL_PRESETS_URL);
+            expect(hasRow('Tools preset')).toBe(false);
         });
 
         it("Clear clears the active org's preset only", () => {
@@ -466,7 +469,6 @@ describe('GeneralSectionComponent', () => {
             expect(listsSave.request.body).toEqual({
                 page_size: null,
                 flow_preset_id: { [ORGANIZATION_A.id]: null },
-                tool_preset_id: { [ORGANIZATION_A.id]: null },
                 audit_sessions_preset_id: { [ORGANIZATION_A.id]: null },
                 audit_user_actions_preset_id: { [ORGANIZATION_A.id]: null },
             });
@@ -486,7 +488,6 @@ describe('GeneralSectionComponent', () => {
             expect(savedBody(LISTS_URL)).toEqual({
                 page_size: null,
                 flow_preset_id: { [ORGANIZATION_A.id]: null },
-                tool_preset_id: { [ORGANIZATION_A.id]: null },
             });
         });
 

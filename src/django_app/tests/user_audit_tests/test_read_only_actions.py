@@ -145,6 +145,7 @@ HOOK_RECORDED_ROUTES = frozenset(
         "POST api/graphs/import/",
         "POST api/mcp-tools/import/",
         "POST api/python-code-tool/import/",
+        "POST api/tools/import/",
         "POST api/custom-libraries/import/",
         "POST api/venvs/import/",
         # TransferJobService.remove_jobs records each export or import job it deletes.

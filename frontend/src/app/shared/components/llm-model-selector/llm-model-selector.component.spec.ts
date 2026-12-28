@@ -377,3 +377,54 @@ describe('LlmModelSelectorComponent of kind decision', () => {
         expect((dialogConfig as { data: ModelConfigDialogData }).data).toEqual({ kind: 'decision' });
     });
 });
+
+describe('LlmModelSelectorComponent focus when the list closes', () => {
+    function trigger(fixture: ComponentFixture<LlmModelSelectorComponent>): HTMLButtonElement {
+        return fixture.nativeElement.querySelector('.selected-model');
+    }
+
+    /** A real click focuses the trigger before it opens the list. */
+    function openFromTrigger(fixture: ComponentFixture<LlmModelSelectorComponent>): void {
+        trigger(fixture).focus();
+        openDropdown(fixture);
+    }
+
+    it.each([
+        { after: 'a pick', close: (option: HTMLButtonElement): void => option.click() },
+        {
+            after: 'Escape',
+            // As a browser sends it: the CDK overlay reads `keyCode`, the list reads `key`.
+            close: (): void => {
+                document.body.dispatchEvent(
+                    new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, cancelable: true })
+                );
+            },
+        },
+    ])('closes the list and gives the focus back to the trigger after $after', ({ close }) => {
+        const { fixture, overlay } = render();
+        openFromTrigger(fixture);
+        const option = overlay.querySelector<HTMLButtonElement>('[data-test="llm-model-selector-option"] button')!;
+        option.focus();
+
+        close(option);
+        fixture.detectChanges();
+
+        expect(optionNames(overlay)).toEqual([]);
+        expect(document.activeElement).toBe(trigger(fixture));
+    });
+
+    it('closes the list on a click outside it and gives the focus back to the trigger', () => {
+        const { fixture, overlay } = render();
+        openFromTrigger(fixture);
+        overlay.querySelector<HTMLButtonElement>('[data-test="llm-model-selector-option"] button')!.focus();
+        expect(optionNames(overlay)).toHaveLength(3);
+
+        // A click outside lands on the transparent backdrop; pressing it takes the focus off the list first.
+        (document.activeElement as HTMLElement).blur();
+        overlay.querySelector<HTMLElement>('.cdk-overlay-backdrop')!.click();
+        fixture.detectChanges();
+
+        expect(optionNames(overlay)).toEqual([]);
+        expect(document.activeElement).toBe(trigger(fixture));
+    });
+});

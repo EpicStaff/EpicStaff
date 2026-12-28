@@ -286,6 +286,20 @@ class BuiltInToolModificationError(CustomAPIExeption):
         super().__init__(detail=detail, code=code, status_code=400)
 
 
+class UnknownToolLabelError(CustomAPIExeption):
+    """A tool list filter names a label that is not a tool label of the active org or a built-in one.
+
+    Another organization's label gets this same 400, so the answer does not reveal that it exists.
+    """
+
+    status_code = 400
+    default_code = "unknown_tool_label"
+
+    def __init__(self):
+        # Keyed by the query parameter, so the error item's `attr` names it.
+        super().__init__(detail={"labels": ["Unknown tool label."]})
+
+
 class NotInRecycleBinError(CustomAPIExeption):
     """The row isn't in the recycle bin (it's live, or was binned before batches existed)."""
 
@@ -745,23 +759,16 @@ class GraphRagDocumentNotFoundException(RagException):
             super().__init__(f"Document {document_id} is not linked to GraphRag {graph_rag_id}")
 
 
-class AgentMissingCollectionException(RagException):
-    """Raised when attempting to assign RAG to agent without knowledge_collection."""
-
-    def __init__(self):
-        super().__init__("Agent must have a knowledge_collection to assign RAG")
-
-
 class RagCollectionMismatchException(RagException):
-    """Raised when RAG doesn't belong to agent's knowledge_collection."""
+    """Raised when a RAG does not belong to the knowledge collection it is used with."""
 
     def __init__(self, rag_type, rag_id, collection_id):
         self.rag_type = rag_type
         self.rag_id = rag_id
         self.collection_id = collection_id
         super().__init__(
-            f"{rag_type.capitalize()}Rag {rag_id} does not belong to agent's "
-            f"knowledge_collection (collection_id={collection_id})"
+            f"{rag_type.capitalize()}Rag {rag_id} does not belong to "
+            f"knowledge collection {collection_id}"
         )
 
 
@@ -920,14 +927,6 @@ class QuickstartNotFoundError(CustomAPIExeption):
     status_code = 404
     default_detail = "No quickstart config found. Run POST /quickstart/ first."
     default_code = "quickstart_not_found"
-
-
-class NotificationEmailNotSentError(CustomAPIExeption):
-    """The mail transport failed to send a notification email; the cause is in the log."""
-
-    status_code = 502
-    default_detail = "The notification email could not be sent."
-    default_code = "notification_email_not_sent"
 
 
 class LLMConfigMissingError(CustomAPIExeption):

@@ -1,6 +1,6 @@
 @use '../plugin-dialog' as plugin-dialog;
 
-@include plugin-dialog.plugin-dialog(520px);
+@include plugin-dialog.plugin-refusal(dialog__error);
 
 .read-token__lead {
     margin: 0;

@@ -16,6 +16,7 @@
     [class.grouped-picker__trigger--disabled]="disabled()"
     [disabled]="disabled()"
     [attr.aria-expanded]="isOpen()"
+    [attr.aria-controls]="isOpen() ? panelId : null"
     (click)="toggle()"
 >
     @if (selectedEntry(); as entry) {
@@ -56,6 +57,7 @@
     <div
         class="grouped-picker__panel"
         cdkTrapFocus
+        [attr.id]="panelId"
         [cdkTrapFocusAutoCapture]="true"
     >
         <div class="grouped-picker__search">

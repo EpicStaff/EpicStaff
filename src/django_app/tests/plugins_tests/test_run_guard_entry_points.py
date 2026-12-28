@@ -5,12 +5,7 @@ from django.urls import reverse
 from src.shared.models import trigger_config_id
 from plugins.models import GrantState
 from rest_framework.test import APIClient
-from tables.models import (
-    PythonCode,
-    PythonCodeResult,
-    PythonCodeTool,
-    Session,
-)
+from tables.models import PythonCode, PythonCodeResult, Session
 from realtime.models import (
     OpenAIRealtimeConfig,
     RealtimeAgentDefinition,
@@ -20,6 +15,7 @@ from tables.models.graph_models import PythonNode, ScheduleTriggerNode, WebhookT
 from tables.models.webhook_models import WebhookTrigger
 from tables.services.schedule_trigger_service import ScheduleTriggerService
 from tables.services.webhook_trigger_service import WebhookTriggerService
+from tools.models import PythonCodeTool
 
 from tests.plugins_tests.suspension_helpers import agent, flow, llm_config, own, secret_row, set_state
 

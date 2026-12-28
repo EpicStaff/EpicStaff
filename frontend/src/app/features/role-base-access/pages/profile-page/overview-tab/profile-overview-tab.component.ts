@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { MatTooltip } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
+    dialogShellConfig,
     ListComponent,
     ListRowComponent,
     SelectComponent,
@@ -17,7 +18,6 @@ import { roleDisplayName } from '@shared/utils';
 import { ProfileService } from '../../../../../services/auth/profile.service';
 import { OrgAvatarComponent } from '../../../components/org-avatar/org-avatar.component';
 import {
-    ROLE_PERMISSIONS_DIALOG_TITLE_ID,
     RolePermissionsDialogComponent,
     RolePermissionsDialogData,
 } from '../../../components/role-permissions-dialog/role-permissions-dialog.component';
@@ -79,16 +79,17 @@ export class ProfileOverviewTabComponent {
     });
 
     protected openRolePermissions(membership: FullMembership): void {
-        this.dialog.open<void, RolePermissionsDialogData>(RolePermissionsDialogComponent, {
-            width: '560px',
-            ariaLabelledBy: ROLE_PERMISSIONS_DIALOG_TITLE_ID,
-            data: {
-                organization: membership.organization,
-                roleId: membership.role.id,
-                roleName: this.roleLabel(membership.role),
-                isSuperadmin: this.user()?.is_superadmin ?? false,
-            },
-        });
+        this.dialog.open<void, RolePermissionsDialogData>(
+            RolePermissionsDialogComponent,
+            dialogShellConfig({
+                data: {
+                    organization: membership.organization,
+                    roleId: membership.role.id,
+                    roleName: this.roleLabel(membership.role),
+                    isSuperadmin: this.user()?.is_superadmin ?? false,
+                },
+            })
+        );
     }
 
     protected rolePermissionsLabel(membership: FullMembership): string {

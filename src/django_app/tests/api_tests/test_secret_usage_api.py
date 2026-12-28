@@ -12,7 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from rest_framework.test import APIClient
-from tables.models import McpTool, PythonCode
+from tables.models import PythonCode
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
@@ -20,6 +20,7 @@ from tables.models.graph_models import (
     PythonNode,
 )
 from tables.services.secrets import secret_service, secret_usage_service
+from tools.models import McpTool
 
 DECLARING_CODE = 'def main(**kwargs):\n    return get_secret("USAGE_KEY")\n'
 
@@ -198,13 +199,18 @@ class TestMarkerUsage:
     def test_a_marker_in_a_config_field_is_usage(
         self, admin_client, org, secret, model_class, field, expected_type
     ):
-        _marker_config(org=org, model_class=model_class, **{field: {"X-Auth": MARKER}})
+        config = _marker_config(
+            org=org, model_class=model_class, **{field: {"X-Auth": MARKER}}
+        )
 
         resp = admin_client.get(f"/api/secrets/{secret.pk}/usage/")
 
         assert resp.status_code == 200, resp.content
         assert resp.data["categories"] == [
-            {"key": "llm_configs", "items": [{"name": "marker cfg", "type": expected_type}]}
+            {
+                "key": "llm_configs",
+                "items": [{"id": config.pk, "name": "marker cfg", "type": expected_type}],
+            }
         ]
         assert (resp.data["readable_total"], resp.data["hidden_total"]) == (1, 0)
         assert _list_count(admin_client, secret.pk) == {"readable": 1, "hidden": 0}
@@ -221,7 +227,7 @@ class TestMarkerUsage:
     def test_a_config_using_the_secret_several_ways_is_one_usage(
         self, admin_client, org, secret, by_api_key, marker_fields
     ):
-        _marker_config(
+        config = _marker_config(
             org=org,
             api_key_secret=secret if by_api_key else None,
             **{field: {"X-Auth": MARKER} for field in marker_fields},
@@ -231,7 +237,10 @@ class TestMarkerUsage:
 
         assert resp.status_code == 200, resp.content
         assert resp.data["categories"] == [
-            {"key": "llm_configs", "items": [{"name": "marker cfg", "type": "llm_config"}]}
+            {
+                "key": "llm_configs",
+                "items": [{"id": config.pk, "name": "marker cfg", "type": "llm_config"}],
+            }
         ]
         assert resp.data["readable_total"] == 1
         assert _list_count(admin_client, secret.pk) == {"readable": 1, "hidden": 0}
@@ -272,13 +281,16 @@ class TestMarkerUsage:
         """Rows stored before header validation may hold any JSON; the sweep must skip
         them and still count the valid marker next to them."""
         _marker_config(org=org, name="bad cfg", extra_headers=bad_headers)
-        _marker_config(org=org, name="good cfg", extra_headers={"X-Auth": MARKER})
+        good = _marker_config(org=org, name="good cfg", extra_headers={"X-Auth": MARKER})
 
         resp = admin_client.get(f"/api/secrets/{secret.pk}/usage/")
 
         assert resp.status_code == 200, resp.content
         assert resp.data["categories"] == [
-            {"key": "llm_configs", "items": [{"name": "good cfg", "type": "llm_config"}]}
+            {
+                "key": "llm_configs",
+                "items": [{"id": good.pk, "name": "good cfg", "type": "llm_config"}],
+            }
         ]
         assert _list_count(admin_client, secret.pk) == {"readable": 1, "hidden": 0}
 
@@ -368,10 +380,10 @@ class TestUsageDetailEndpoint:
         ]
 
         assert resp.data["categories"][1]["items"] == [
-            {"name": "api tool", "type": "mcp_tool"}
+            {"id": McpTool.objects.get(name="api tool").pk, "name": "api tool", "type": "mcp_tool"}
         ]
         assert resp.data["categories"][2]["items"] == [
-            {"name": "api cfg", "type": "llm_config"}
+            {"id": LLMConfig.objects.get(custom_name="api cfg").pk, "name": "api cfg", "type": "llm_config"}
         ]
 
     def test_another_orgs_secret_is_404_not_403(self, admin_client, other_org):

@@ -17,7 +17,9 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
     ConfirmationDialogService,
+    dialogShellConfig,
     DragDropAreaComponent,
+    largeDialogShellConfig,
     SelectComponent,
     SelectItem,
     SpinnerComponent,
@@ -275,24 +277,27 @@ export class CollectionDetailsComponent {
             .documents()
             .filter((d) => d.source_collection === collection.collection_id);
 
-        this.dialog.open(CopyCollectionFilesDialogComponent, {
-            data: {
-                sourceCollectionId: collection.collection_id,
-                documents,
-                allCollections: this.collectionsStorageService.collections(),
-            },
-        });
+        this.dialog.open(
+            CopyCollectionFilesDialogComponent,
+            dialogShellConfig({
+                data: {
+                    sourceCollectionId: collection.collection_id,
+                    documents,
+                    allCollections: this.collectionsStorageService.collections(),
+                },
+            })
+        );
     }
 
     onFilePreview(id: number): void {
         const collection = this.fullCollection();
         if (!collection) return;
-        this.dialog.open(CreateCollectionDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { collection_id: collection.collection_id, isUpdate: true, initialDocumentId: id },
-            disableClose: true,
-        });
+        this.dialog.open(
+            CreateCollectionDialogComponent,
+            largeDialogShellConfig({
+                data: { collection_id: collection.collection_id, isUpdate: true, initialDocumentId: id },
+            })
+        );
     }
 
     onFileDownload(id: number): void {
@@ -336,12 +341,12 @@ export class CollectionDetailsComponent {
 
         if (!collection) return;
 
-        const dialog = this.dialog.open(CreateCollectionDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { collection_id: collection.collection_id, isUpdate: true },
-            disableClose: true,
-        });
+        const dialog = this.dialog.open(
+            CreateCollectionDialogComponent,
+            largeDialogShellConfig({
+                data: { collection_id: collection.collection_id, isUpdate: true },
+            })
+        );
 
         dialog.closed
             .pipe(

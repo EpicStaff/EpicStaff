@@ -7,7 +7,8 @@ from rbac.authorship import record_last_edit, record_last_edits
 from rbac.models import ResourceLastEdit
 from tables.models import Graph, GraphNote
 from tables.models.graph_models import PythonNode, StartNode
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
+from tools.models import PythonCodeTool
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 

@@ -14,7 +14,6 @@ from tables.models.knowledge_models import (
     NaiveRagChunk,
     NaiveRagDocumentConfig,
     NaiveRagPreviewChunk,
-    NaiveRagSearchConfig,
 )
 from tables.serializers.knowledge_serializers import BaseRagTypeSerializer
 from tables.validators.finite_number_validator import validate_finite_number
@@ -393,18 +392,6 @@ class NaiveRagLightSerializer(serializers.ModelSerializer):
             "processed_at",
         ]
         read_only_fields = fields
-
-
-class AssignRagSerializer(serializers.Serializer):
-    """Input serializer for assign-rag action."""
-
-    naive_rag_id = serializers.IntegerField(required=True)
-
-
-class NaiveRagSearchConfigSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = NaiveRagSearchConfig
-        fields = ["search_limit", "similarity_threshold", "is_suggested"]
 
 
 class NaiveSearchConfigInputSerializer(serializers.Serializer):

@@ -155,7 +155,8 @@ function toResourceCards(totals: DashboardTotals, pluginsEnabled: boolean): Dash
                 { value: totals.tools_python, label: 'custom' },
                 { value: totals.tools_mcp, label: 'MCP' },
             ],
-            link: '/tools',
+            link: '/agents',
+            linkQueryParams: { section: 'tools' },
         },
         ...(pluginsEnabled
             ? [{ icon: 'ti-puzzle', label: 'Plugins', value: totals.plugins, details: [], link: '/workspace/plugins' }]

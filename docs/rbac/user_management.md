@@ -312,7 +312,7 @@ identified by `user_id`. An avatar file, if present, appears as
 Flows, agents, tools and secrets they authored stay in their organization
 with `created_by` set to null — but since no rows are destroyed by this,
 it is not reported in `affected_resources` at all. What is destroyed, and
-does appear: memberships, API keys, password-reset tokens, tool
+does appear: memberships, API keys, password-reset tokens, LLM model
 favorites, and flow-assistant conversations. Their avatar file is deleted.
 Any refresh token they hold is blacklisted, so existing sessions cannot be
 renewed.

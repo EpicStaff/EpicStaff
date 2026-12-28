@@ -23,6 +23,7 @@ import { PermissionsService } from '../../../services/auth/permissions.service';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ConfirmationDialogService } from '../cofirm-dialog';
 import { LabelColorPickerComponent } from '../label-color-picker/label-color-picker.component';
+import { SidebarToggleButtonComponent } from '../sidebar-toggle-button/sidebar-toggle-button.component';
 
 interface FlatLabelNode {
     node: LabelTreeNode;
@@ -43,6 +44,7 @@ interface FlatLabelNode {
         FormsModule,
         DialogModule,
         AppSvgIconComponent,
+        SidebarToggleButtonComponent,
         LabelColorPickerComponent,
         MatTooltipModule,
         HasPermissionDirective,
@@ -74,6 +76,8 @@ export class LabelSidebarComponent implements OnInit {
     private readonly permissions = inject(PermissionsService);
 
     readonly storageKey = input.required<string>();
+    /** Whether the sidebar is open, for its toggle. The page slides it shut (SidebarSlideComponent) without destroying it. */
+    readonly open = input<boolean>(true);
 
     protected readonly sidebarWidth = computed(() => this.sidebarWidthService.getWidth(this.storageKey())());
 

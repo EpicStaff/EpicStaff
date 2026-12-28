@@ -1,24 +1,8 @@
-<div
-    class="key-value-dialog"
+<app-dialog-shell
+    [dialogTitle]="isRename ? 'Rename table' : 'Create table'"
     (appEnterSubmit)="submit()"
     [appEnterSubmitDisabled]="isSubmitting()"
 >
-    <header class="key-value-dialog__header">
-        <span class="key-value-dialog__title">{{ isRename ? 'Rename table' : 'Create table' }}</span>
-        <button
-            type="button"
-            class="key-value-dialog__close-btn"
-            aria-label="Close"
-            matTooltip="Close"
-            (click)="cancel()"
-        >
-            <app-svg-icon
-                icon="close"
-                size="16px"
-            />
-        </button>
-    </header>
-
     <form
         class="key-value-dialog__form"
         [formGroup]="form"
@@ -49,19 +33,19 @@
         />
     </form>
 
-    <div class="key-value-dialog__actions">
-        <app-button
-            type="outline-primary"
-            (click)="cancel()"
-        >
-            Cancel
-        </app-button>
-        <app-button
-            type="primary-white"
-            [disabled]="form.invalid || isSubmitting()"
-            (click)="submit()"
-        >
-            {{ isSubmitting() ? 'Saving...' : 'Save' }}
-        </app-button>
-    </div>
-</div>
+    <app-button
+        dialogFooter="cancel"
+        type="outline-primary"
+        (click)="cancel()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogFooter
+        type="primary"
+        [disabled]="form.invalid || isSubmitting()"
+        (click)="submit()"
+    >
+        {{ isSubmitting() ? 'Saving...' : 'Save' }}
+    </app-button>
+</app-dialog-shell>

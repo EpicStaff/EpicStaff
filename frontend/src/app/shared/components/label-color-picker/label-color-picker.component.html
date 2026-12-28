@@ -7,6 +7,7 @@
         #trigger="cdkOverlayOrigin"
         aria-haspopup="listbox"
         [attr.aria-expanded]="isOpen()"
+        [attr.aria-controls]="isOpen() ? listId : null"
         aria-label="Select color"
         matTooltip="Select color"
         (click)="toggle($event)"
@@ -36,6 +37,7 @@
     <!-- An overlay, so a scrolling container around the picker (e.g. a dropdown list) cannot clip it. -->
     <ng-template
         cdkConnectedOverlay
+        appLinkToModalDialog
         [cdkConnectedOverlayOrigin]="trigger"
         [cdkConnectedOverlayOpen]="isOpen()"
         [cdkConnectedOverlayPositions]="positions"
@@ -47,6 +49,7 @@
         <div
             class="color-options-panel"
             role="listbox"
+            [attr.id]="listId"
             aria-label="Color"
             (click)="$event.stopPropagation()"
         >

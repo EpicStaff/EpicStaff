@@ -162,7 +162,7 @@ separately, before the cascade runs: knowledge collection content
 (`SourceCollection`, its documents, and any `DocumentContent` left
 unreferenced elsewhere — the collector can see the first two but never the
 content, since that FK points the other way) and deprecated, non-org-scoped
-`Task`/`TemplateAgent`/`RealtimeAgentChat` rows currently linked to the
+`RealtimeAgentChat` rows currently linked to the
 organization (rather than left behind with their FKs nulled, which is what
 the collector alone would do). Their counts are folded into
 `affected_resources` identically whether `dry_run` is `true` or `false`, so

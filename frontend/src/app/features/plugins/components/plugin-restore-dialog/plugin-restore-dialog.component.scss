@@ -1,6 +1,11 @@
 @use '../plugin-dialog' as plugin-dialog;
 
-@include plugin-dialog.plugin-dialog(560px);
+// The title icon: amber for an action to think twice about, as in the confirmation dialog.
+app-dialog-shell {
+    --dialog-shell-icon-color: var(--color-ks-status-warning);
+}
+
+@include plugin-dialog.plugin-refusal(dialog__error);
 @include plugin-dialog.plugin-phrase-confirmation(restore);
 
 .restore__question {

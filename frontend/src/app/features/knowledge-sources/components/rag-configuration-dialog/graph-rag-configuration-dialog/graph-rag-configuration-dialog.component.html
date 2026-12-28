@@ -1,40 +1,40 @@
-<div
-    class="dialog"
+<app-dialog-shell
+    #shell
     data-test="graph-rag-configuration-dialog"
+    dialogTitle="Graph RAG Configuration"
+    size="large"
+    bodyLayout="fill"
+    [showClose]="false"
+    [beforeClose]="confirmClose"
 >
-    <div class="dialog__header">
-        <span class="dialog__header-title"> Graph RAG Configuration </span>
+    @if (activeTab() === 'configuration' && isIndexing()) {
+        <app-button
+            *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+            dialogHeaderActions
+            type="primary"
+            (click)="stopIndexing(processingDocIds())"
+        >
+            Stop indexing
+        </app-button>
+    } @else if (activeTab() === 'configuration') {
+        <app-button
+            *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
+            dialogHeaderActions
+            type="primary"
+            [disabled]="indexingDisabled()"
+            (click)="runIndexing()"
+        >
+            {{ runButtonLabel() }}
+        </app-button>
+    }
 
-        <div class="dialog__actions">
-            @if (activeTab() === 'configuration') {
-                @if (isIndexing()) {
-                    <app-button
-                        *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
-                        type="primary"
-                        (click)="stopIndexing(processingDocIds())"
-                    >
-                        Stop indexing
-                    </app-button>
-                } @else {
-                    <app-button
-                        *appHasPermission="[ResourceCode.KnowledgeSources, ActionCode.Update]"
-                        type="primary"
-                        [disabled]="indexingDisabled()"
-                        (click)="runIndexing()"
-                    >
-                        {{ runButtonLabel() }}
-                    </app-button>
-                }
-            }
-
-            <app-button
-                type="outline-primary"
-                (click)="onClose()"
-            >
-                Close
-            </app-button>
-        </div>
-    </div>
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="shell.close()"
+    >
+        Close
+    </app-button>
 
     @if (graphRag(); as rag) {
         <app-graph-rag-tabbed-view [ragId]="rag.graph_rag_id">
@@ -44,4 +44,4 @@
             />
         </app-graph-rag-tabbed-view>
     }
-</div>
+</app-dialog-shell>

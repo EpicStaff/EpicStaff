@@ -1,10 +1,15 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
-import { AppSvgIconComponent, HelpTooltipComponent, JsonEditorComponent, SearchComponent } from '@shared/components';
+import {
+    ButtonComponent,
+    DialogShellComponent,
+    HelpTooltipComponent,
+    JsonEditorComponent,
+    SearchComponent,
+} from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 
 import { ToastService } from '../../../services/notifications';
-import { MATERIAL_FORMS } from '../../../shared/material-forms';
 import { VARIABLE_PREFIX } from '../../core/constants/telegram-field-variable-path-prefix';
 import { TELEGRAM_TRIGGER_FIELDS } from '../../core/constants/telegram-trigger-fields';
 import { DisplayedTelegramField } from '../../core/models/telegram-trigger.model';
@@ -19,11 +24,11 @@ export interface TableItem extends DisplayedTelegramField {
     templateUrl: './telegram-trigger-editing-dialog.component.html',
     styleUrls: ['./telegram-trigger-editing-dialog.component.scss'],
     imports: [
-        AppSvgIconComponent,
+        ButtonComponent,
+        DialogShellComponent,
         EnterSubmitDirective,
         HelpTooltipComponent,
         JsonEditorComponent,
-        MATERIAL_FORMS,
         SearchComponent,
         TelegramTriggerFieldsTableComponent,
     ],

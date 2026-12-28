@@ -1,5 +1,4 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
-import { hasModifierKey } from '@angular/cdk/keycodes';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     ChangeDetectionStrategy,
@@ -15,13 +14,14 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
     ButtonComponent,
     ConfirmationDialogService,
+    DialogShellComponent,
     ErrorBannerComponent,
     LoadingSpinnerComponent,
 } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { FullMembership, Organization } from '@shared/models';
 import { escapeHtml, roleDisplayName } from '@shared/utils';
-import { catchError, concat, filter, map, Observable, of, switchMap, toArray } from 'rxjs';
+import { catchError, concat, map, Observable, of, switchMap, toArray } from 'rxjs';
 import { finalize } from 'rxjs/operators';
 
 import { ToastService } from '../../../../services/notifications';
@@ -47,6 +47,7 @@ type OrganizationsLoadState = 'loading' | 'loaded' | 'failed';
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         ButtonComponent,
+        DialogShellComponent,
         EnterSubmitDirective,
         ErrorBannerComponent,
         LoadingSpinnerComponent,
@@ -73,6 +74,7 @@ export class CreateUserDialogComponent implements OnInit {
     organizationsLoadState = signal<OrganizationsLoadState>('loading');
 
     editMode = computed(() => this.editUser() !== null);
+    protected readonly dialogTitle = computed(() => (this.editMode() ? 'Edit User' : 'Create New User'));
     existingMemberships = computed<FullMembership[]>(() => this.editUser()?.memberships ?? []);
     superadminActive = computed(() => this.userDetailsStep()?.superadminValue() ?? false);
     // A selected org without a role would be silently dropped by `getAssignments()`. Superadmins skip
@@ -89,17 +91,6 @@ export class CreateUserDialogComponent implements OnInit {
     submitDisabled = computed(() => this.isSubmitting() || this.saveBlocked());
 
     ngOnInit(): void {
-        // disableClose keeps a stray backdrop click from losing the form; Escape is asked for, so it cancels.
-        // A dropdown that closed on this Escape has taken it.
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape' && !hasModifierKey(event) && !event.defaultPrevented),
-                takeUntilDestroyed(this.destroyRef)
-            )
-            .subscribe((event) => {
-                event.preventDefault();
-                this.onClose();
-            });
         this.loadOrganizations();
     }
 

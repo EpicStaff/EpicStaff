@@ -2,10 +2,9 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
-import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { MarketCaCertificate, MarketSource } from '../../models/market.model';
 import { buildErrorBody, buildProblemListErrorBody } from '../../testing/plugin-error-fixtures';
 import { buildMarketSource, buildMarketSourceSync } from '../../testing/plugin-fixtures';
@@ -35,7 +34,7 @@ describe('MarketCaCertificatesDialogComponent', () => {
     let element: HTMLElement;
     let http: HttpTestingController;
     let dialogData: MarketCaCertificatesDialogData;
-    let dialogRef: { close: Mock<(result?: MarketSource) => void>; keydownEvents: Subject<KeyboardEvent> };
+    let dialogRef: FakeDialogRef<MarketSource>;
 
     function text(node: Element | null | undefined): string {
         return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -74,7 +73,7 @@ describe('MarketCaCertificatesDialogComponent', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [MarketCaCertificatesDialogComponent],
             providers: [
@@ -111,12 +110,12 @@ describe('MarketCaCertificatesDialogComponent', () => {
         render(source);
 
         expect(text(element.querySelector('h2'))).toBe(title);
-        expect(text(element.querySelector('.dialog__body'))).toContain(
+        expect(text(element.querySelector('.dialog-shell__body'))).toContain(
             'EpicStaff trusts these certificates, on top of the public ones, only when it reads ' +
                 'https://market.acme.example/.'
         );
-        if (replaceNote) expect(text(element.querySelector('.dialog__body'))).toContain(replaceNote);
-        else expect(text(element.querySelector('.dialog__body'))).not.toContain('replace the');
+        if (replaceNote) expect(text(element.querySelector('.dialog-shell__body'))).toContain(replaceNote);
+        else expect(text(element.querySelector('.dialog-shell__body'))).not.toContain('replace the');
         expect(button(action)!.disabled).toBe(true);
     });
 

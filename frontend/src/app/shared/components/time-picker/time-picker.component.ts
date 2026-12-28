@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { Overlay, OverlayModule, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import {
@@ -17,6 +17,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
+import { linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipComponent } from '../tooltip/tooltip.component';
@@ -84,6 +85,7 @@ export class TimePickerComponent implements ControlValueAccessor {
     /** The hh:mm portion typed or selected (no meridiem). */
     timeInput = signal<string>('');
     isOpen = signal<boolean>(false);
+    protected readonly dropdownId = inject(_IdGenerator).getId('time-picker-dropdown-');
     isDisabled = signal<boolean>(false);
 
     /** The input's accessible name and tooltip: the label shown above it isn't tied to it. */
@@ -187,6 +189,7 @@ export class TimePickerComponent implements ControlValueAccessor {
             backdropClass: 'transparent-backdrop',
             width: this.triggerEl.nativeElement.offsetWidth,
         });
+        linkOverlayToModalDialog(this.overlayRef, this.triggerEl.nativeElement);
 
         this.overlayRef
             .backdropClick()

@@ -2,7 +2,7 @@ import { Dialog } from '@angular/cdk/dialog';
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { StatusBadgeComponent } from '@shared/components';
+import { largeDialogShellConfig, StatusBadgeComponent } from '@shared/components';
 import { getRelativeTime } from '@shared/utils';
 
 import { DASHBOARD_TRIGGER_TYPES } from '../../constants/dashboard-trigger-types';
@@ -45,10 +45,6 @@ export class ActiveTriggersCardComponent {
     );
 
     protected openAll(): void {
-        this.dialog.open(ActiveTriggersDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            maxWidth: '100vw',
-        });
+        this.dialog.open(ActiveTriggersDialogComponent, largeDialogShellConfig());
     }
 }

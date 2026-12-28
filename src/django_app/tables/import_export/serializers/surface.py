@@ -13,9 +13,8 @@ from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsM
 class SurfaceImportSerializer(ExcludeSoftDeleteFieldsMixin, serializers.ModelSerializer):
     class Meta:
         model = Surface
-        # group is an org-local label id: never exported, so an imported surface is
-        # always ungrouped.
-        exclude = ["org", "created_by", "owner_agent", "created_at", "updated_at", "group"]
+        # labels travel as Label entities: SurfaceStrategy exports and attaches them.
+        exclude = ["org", "created_by", "owner_agent", "created_at", "updated_at", "labels"]
 
     def to_representation(self, instance):
         ret = super().to_representation(instance)

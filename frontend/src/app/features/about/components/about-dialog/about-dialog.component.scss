@@ -1,58 +1,12 @@
-// Frame, header, spacing and footer follow the shared confirmation dialog (`app-confirmation-dialog`), as the
-// indexing confirmation dialog does.
-.dialog {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    width: 520px;
-    max-width: calc(100vw - 2rem);
-    max-height: calc(100vh - 2rem);
-    padding: 24px 24px 0;
-    border: 1px solid var(--color-divider-subtle);
-    border-radius: 10px;
-    background: var(--color-modals-background);
-    color: var(--color-text-primary);
-
-    &__header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin: 0 -24px;
-        padding: 0 24px 16px;
-        border-bottom: 1px solid var(--color-divider-subtle);
-    }
-
-    &__title {
-        margin: 0;
-    }
-
-    &__close {
-        margin-right: -8px;
-    }
-
-    // Only the body scrolls, so the buttons stay in view on a short window.
+// The shell's body spaces its blocks by 16px; these by 24px, as before.
+.about-dialog {
     &__body {
         display: flex;
         flex-direction: column;
         gap: 24px;
-        min-height: 0;
-        overflow-y: auto;
-    }
-
-    // Spaced as the unsaved-changes dialog (`app-unsaved-changes-dialog`): its message ends with 20px of padding and its
-    // actions have 16px above and below. Here the container's 16px gap plus 4px gives the 20px, so the button sits 36px
-    // under the content and 16px over the bottom edge (the container has no bottom padding).
-    &__actions {
-        display: flex;
-        align-items: center;
-        justify-content: flex-end;
-        gap: 8px;
-        margin-top: 4px;
-        padding: 16px 0;
     }
 
     &__note {
-        flex-grow: 1;
         color: var(--color-text-secondary);
     }
 }

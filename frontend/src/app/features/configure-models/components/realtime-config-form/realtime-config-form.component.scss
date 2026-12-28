@@ -1,12 +1,8 @@
-// The dialog's scrolling body: the host dialog keeps the header and footer fixed around it.
+// A part of the dialog's body, which scrolls it.
 :host {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: 1.25rem;
-    padding: 1.25rem 1.5rem;
 }
 
 // `display: flex` above would otherwise override the `hidden` attribute set by a tabbed host.

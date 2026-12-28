@@ -68,6 +68,8 @@ export interface ExportJobRequests {
     collections: { ids: number[] };
     pythonCodeTools: { ids: number[] };
     mcpTools: { ids: number[] };
+    /** Python and MCP tools in one archive. */
+    tools: { python_code_tools: number[]; mcp_tools: number[] };
     auditFilterPresets: { ids: number[] };
     sessions: ({ ids: number[] } | SessionExportFilters) & { export_format: ExportFormat };
     /** One node at a time. */
@@ -84,6 +86,7 @@ const EXPORT_PATHS: Record<ExportJobTarget, string> = {
     collections: 'source-collections/export-jobs/',
     pythonCodeTools: 'python-code-tool/export-jobs/',
     mcpTools: 'mcp-tools/export-jobs/',
+    tools: 'tools/export-jobs/',
     auditFilterPresets: 'audit-filter-presets/export-jobs/',
     sessions: 'sessions/export-jobs/',
     classificationDecisionTables: 'classification-decision-table-node/export-jobs/',

@@ -17,7 +17,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ConfirmationDialogService } from '@shared/components';
+import { AppSvgIconComponent, ConfirmationDialogService, dialogShellConfig } from '@shared/components';
 import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { escapeHtml } from '@shared/utils';
@@ -219,7 +219,10 @@ export class AgentInstructionsListComponent {
     /** "Extract Text from Storage": pick a text file from storage and read it. */
     onExtractFromStorage(): void {
         this.dialog
-            .open<ExtractTextFromStorageDialogResult | undefined>(ExtractTextFromStorageDialogComponent)
+            .open<ExtractTextFromStorageDialogResult | undefined>(
+                ExtractTextFromStorageDialogComponent,
+                dialogShellConfig()
+            )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((result) => {
                 if (result) this.readStorageFile(result.item);

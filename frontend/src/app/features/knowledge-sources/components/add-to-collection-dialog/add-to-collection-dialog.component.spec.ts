@@ -3,6 +3,12 @@ import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of, Subject } from 'rxjs';
 
+import {
+    clickBackdrop,
+    createFakeDialogRef,
+    FakeDialogRef,
+    pressEscape,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { CollectionStatus, GetCollectionRequest } from '../../models/collection.model';
 import { ImportFromStorageResponse } from '../../models/document.model';
 import { CollectionsStorageService } from '../../services/collections-storage.service';
@@ -29,7 +35,7 @@ describe('AddToCollectionDialogComponent', () => {
     let fixture: ComponentFixture<AddToCollectionDialogComponent>;
     /** The template-facing API is `protected` (§18); tests drive it the way the template does. */
     let component: { selectCollection(value: unknown): void; onSubmit(): void };
-    let dialogRef: { close: ReturnType<typeof vi.fn>; disableClose: boolean | undefined };
+    let dialogRef: FakeDialogRef;
     let pendingImport: Subject<ImportFromStorageResponse | null>;
     let documentsStorage: { importFromStorage: ReturnType<typeof vi.fn> };
 
@@ -43,7 +49,8 @@ describe('AddToCollectionDialogComponent', () => {
                 disconnect(): void {}
             }
         );
-        dialogRef = { close: vi.fn(), disableClose: undefined };
+        // As opened from the files page: Esc and the backdrop close the dialog.
+        dialogRef = createFakeDialogRef();
         pendingImport = new Subject();
         documentsStorage = { importFromStorage: vi.fn(() => pendingImport) };
 
@@ -83,4 +90,47 @@ describe('AddToCollectionDialogComponent', () => {
         expect(documentsStorage.importFromStorage).toHaveBeenCalledWith(3, data.items);
         expect(dialogRef.close).toHaveBeenCalledWith(response);
     });
+
+    // A dialog closed mid-import would drop the outcome, so ✕, Esc and the backdrop wait for it.
+    it('cannot be closed by its close button, Esc or the backdrop while importing, then closes with the response', () => {
+        const response: ImportFromStorageResponse = { message: 'ok', documents: [], skipped: [] };
+        startImport();
+
+        closeButton().click();
+        pressEscape(dialogRef);
+        clickBackdrop(dialogRef);
+        expect(dialogRef.close).not.toHaveBeenCalled();
+
+        pendingImport.next(response);
+        pendingImport.complete();
+        expect(dialogRef.close.mock.calls).toEqual([[response]]);
+    });
+
+    // On failure the storage service has already shown the error; the user may retry or leave.
+    it('stays open after a failed import, and its close button, Esc and the backdrop close it again', () => {
+        startImport();
+
+        pendingImport.next(null);
+        pendingImport.complete();
+        fixture.detectChanges();
+
+        expect(dialogRef.close).not.toHaveBeenCalled();
+        pressEscape(dialogRef);
+        clickBackdrop(dialogRef);
+        closeButton().click();
+        expect(dialogRef.close).toHaveBeenCalledTimes(3);
+    });
+
+    function startImport(): void {
+        component.selectCollection(3);
+        component.onSubmit();
+        fixture.detectChanges();
+    }
+
+    /** The native button inside the shell's close icon button; a click on the host does not reach it. */
+    function closeButton(): HTMLButtonElement {
+        return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+            '[data-test="dialog-shell-close-button"] button'
+        )!;
+    }
 });

@@ -315,17 +315,20 @@ def compared_values(model, serializer_class, data: dict, field_names) -> dict:
     return values
 
 
-def attach_tool_labels(instance, id_mapper: IDMapper, label_ids: list) -> None:
-    """Attach previously-exported tool labels to a freshly-imported tool instance.
+def attach_labels(instance, id_mapper: IDMapper, label_ids: list, scope: str) -> None:
+    """Attach previously-exported labels of `scope` to a freshly-imported instance.
 
-    Same lookup as ``GraphStrategy._set_labels`` (import_export/strategies/graph.py)
-    but scoped to ``Label.Scope.TOOL`` instead of ``Scope.FLOW`` — shared between
-    ``PythonCodeToolStrategy`` and ``McpToolStrategy`` since both need identical
-    logic.
+    The ids map to labels the LabelStrategy matched or created in the importing org.
+    An id with no Label entry in the file, or a label of another scope, is left off:
+    both only come from a crafted file.
     """
-    new_label_ids = [id_mapper.get(EntityType.LABEL, old_id) for old_id in label_ids]
+    new_label_ids = [
+        new_id
+        for old_id in label_ids
+        if (new_id := id_mapper.get_or_none(EntityType.LABEL, old_id)) is not None
+    ]
     if new_label_ids:
-        instance.labels.add(*Label.objects.filter(id__in=new_label_ids, scope=Label.Scope.TOOL))
+        instance.labels.add(*Label.objects.filter(id__in=new_label_ids, scope=scope))
 
 
 def python_code_venv_ids(*python_codes, org_id: int | None = None) -> set[int]:

@@ -238,7 +238,23 @@ atomically via `GETDEL`, passed as `?ticket=` on the stream URL. Redis stores on
 returns a `TicketHolder(user, api_key_org_id)`: a ticket issued with a USER key carries the
 key's org, and every stream must refuse a row of any other org as `not_found`.
 
-Throttling (`rbac/throttles.py`; `NotifyEmailThrottle` lives in `tables/throttles.py`) — every
+An open stream repeats its opening access check every `ACCESS_RECHECK_INTERVAL_SECONDS`
+(60 s, `tables/services/session_access.py`) against the user's current row, so a user who is
+deactivated, removed from the org or loses the permission stops receiving within about a
+minute. Only access is re-checked, never whether the run may start. An SSE stream
+(`SSEMixin`) calls the view's `recheck_access()` before its next frame, pings included, and
+on a refusal ends without another frame. Its default runs `authorize()` again; a view whose
+`authorize()` also admits the run overrides it. The Flow Assistant stream does: its re-check
+repeats only the conversation lookup (ownership and FLOWS READ in the conversation's org), and
+reply admission (spend limit, active organization, plugin suspension) is checked only when the
+reply starts, so a reply in progress is never cut for a user who still has access. The
+co-editing WebSocket re-checks on a timer and closes with the code `connect()` would use
+(`4401`, `4404`, `4403`), and with `1011` when the re-check itself fails (for example, the
+database is unreachable). Because the re-check repeats the opening check, a flow or session
+moved to the recycle bin closes its open streams the same way. The chat inbox stream is not a
+Django stream and does not re-check: it is bounded by `CHAT_STREAM_MAX_LIFETIME` instead (`docs/chat/configuration.md`).
+
+Throttling (`rbac/throttles.py`) — every
 anonymous credential-adjacent endpoint is covered. Exceeding any bucket returns `429` with
 `Retry-After`; where a view lists two throttles, a request must pass both.
 
@@ -251,7 +267,6 @@ anonymous credential-adjacent endpoint is covered. Exceeding any bucket returns 
 | `PasswordResetRequestIpThrottle` | password-reset request | `ip` | 20/hour |
 | `PasswordResetConfirmThrottle` | password-reset confirm | `ip` | 10/hour |
 | `TokenRefreshThrottle` | token refresh | `ip` | 30/min |
-| `NotifyEmailThrottle` | notify/email | authenticated user id | 10/hour |
 
 The `ip|email` buckets limit what one address can do to one account without one user's attempts
 using up the allowance of everyone behind the same NAT. They never stop an address that names a

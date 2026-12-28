@@ -1,3 +1,4 @@
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import {
     afterNextRender,
     afterRenderEffect,
@@ -46,6 +47,7 @@ const AT_END_CLASS = 'cdt-tree-detail__body--at-end';
     selector: 'app-cdt-decision-tree-detail',
     imports: [
         AppSvgIconComponent,
+        CdkScrollable,
         CopyButtonComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,

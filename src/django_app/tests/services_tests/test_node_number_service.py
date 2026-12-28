@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import pytest
 from django.db import connection
 
-from tables.models import AgentNode, Crew, CrewNode, DecisionTableNode, Graph
+from tables.models import AgentNode, DecisionTableNode, Graph
 from tables.services.node_number_service import NodeNumberService, source_order_key
 
 
@@ -74,20 +74,6 @@ def test_supplied_number_below_counter_does_not_lower_it(graph):
     AgentNode.objects.create(graph=graph, node_name="Copied", node_number=2)
     graph.refresh_from_db()
     assert graph.node_number_seq == 5
-
-
-@pytest.mark.django_db
-def test_rewind_stops_at_the_highest_number_a_surviving_crew_node_holds(graph):
-    CrewNode.objects.create(
-        graph=graph, node_name="legacy", crew=Crew.objects.create(org=graph.org, name="c"), node_number=4
-    )
-    NodeNumberService().reserve(graph.id, 5)
-
-    NodeNumberService().rewind_to_surviving_nodes(graph.id)
-
-    graph.refresh_from_db()
-    assert graph.node_number_seq == 4
-    assert AgentNode.objects.create(graph=graph, node_name="B").node_number == 5
 
 
 @pytest.mark.django_db

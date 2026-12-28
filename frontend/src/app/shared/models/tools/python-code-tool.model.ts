@@ -24,9 +24,9 @@ export interface GetPythonCodeToolRequest extends AuthorshipFields {
     args_schema: ArgsSchema;
     built_in: boolean;
     variables?: unknown[];
-    use_storage?: boolean;
-    is_favorite: boolean;
     labels: number[];
+    /** The built-in labels on a built-in tool (empty on a custom tool); read-only, never sent back in `labels`. */
+    built_in_labels: number[];
     created_at: string;
     updated_at: string;
 }
@@ -37,7 +37,6 @@ export interface CreatePythonCodeToolRequest {
     description: string;
     labels?: number[];
     args_schema: ArgsSchema;
-    use_storage?: boolean;
 }
 
 export interface UpdatePythonCodeToolRequest {
@@ -47,14 +46,12 @@ export interface UpdatePythonCodeToolRequest {
     description: string;
     labels?: number[];
     args_schema: ArgsSchema; // Now an object rather than a JSON string
-    use_storage?: boolean;
 }
 
 export interface PatchPythonCodeToolRequest {
     name?: string;
     description?: string;
     labels?: number[];
-    use_storage?: boolean;
 }
 
 /**
@@ -86,6 +83,5 @@ export interface CreatePythonCodeToolPayload {
     name: string;
     description: string;
     variables: unknown[];
-    use_storage?: boolean;
     python_code: CreatePythonCodeBody;
 }

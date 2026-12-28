@@ -1,18 +1,12 @@
-<div
-    class="dialog-container"
+<app-dialog-shell
+    dialogTitle="Additional Settings"
     (appEnterSubmit)="save()"
     [appEnterSubmitDisabled]="saveBlockedByVoice()"
 >
-    <div class="header">
-        <h2 class="dialog-title">Additional Settings</h2>
-        <app-icon-button
-            icon="x"
-            ariaLabel="Close dialog"
-            (onClick)="dialogRef.close()"
-        />
-    </div>
-
-    <div class="tabs">
+    <div
+        dialogBodyHeader
+        class="tabs"
+    >
         @for (tab of tabs; track tab.id) {
             <!-- The dialog opens on its first tab, so the keyboard starts at the tab row. -->
             <app-tab-button
@@ -29,7 +23,7 @@
         }
     </div>
 
-    <div class="scrollable-content">
+    <div class="tab-panels">
         <app-execution-tab
             class="tab-content"
             [class.visible-tab]="activeTab() === TabId.EXECUTION"
@@ -53,19 +47,19 @@
         }
     </div>
 
-    <div class="actions">
-        <app-button
-            type="outline-primary"
-            (click)="dialogRef.close()"
-        >
-            Cancel
-        </app-button>
-        <app-button
-            type="primary"
-            [disabled]="form.invalid || saveBlockedByVoice()"
-            (click)="save()"
-        >
-            Save changes
-        </app-button>
-    </div>
-</div>
+    <app-button
+        dialogFooter="cancel"
+        type="outline-primary"
+        (click)="dialogRef.close()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogFooter
+        type="primary"
+        [disabled]="form.invalid || saveBlockedByVoice()"
+        (click)="save()"
+    >
+        Save changes
+    </app-button>
+</app-dialog-shell>

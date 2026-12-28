@@ -10,9 +10,10 @@ tool run does. Only the sandbox (`sandbox_intake`) and the storage server's acco
 import pytest
 
 from rbac.models import Organization
-from tables.models import Graph, PythonCode, PythonCodeTool
+from tables.models import Graph, PythonCode
 from tables.models.graph_models import PythonNode, WebhookTriggerNode
 from tables.services.run_python_code_service import RunPythonCodeService
+from tools.models import PythonCodeTool
 
 
 @pytest.fixture

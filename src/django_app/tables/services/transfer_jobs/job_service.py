@@ -63,7 +63,7 @@ class TransferJobService:
 
         Args:
             validated_data: The data the `export-jobs` action built the job from
-                (`ExportJobActionMixin.export_job_data`), with `ids` of distinct items;
+                (`ExportJobActionMixin.export_job_data`), with the ids of distinct items;
                 `definition.selected_items` must find every one for `user` and `org_id`.
             api_key: The API key the request authenticated with, if any; never client input.
 
@@ -73,7 +73,7 @@ class TransferJobService:
         """
         request = definition.build_request(validated_data)
         selected = definition.selected_items(user=user, org_id=org_id, request=request)
-        if selected.count() != len(request["ids"]):
+        if selected.count() != definition.item_count(request):
             raise ExportEntitiesNotFoundError()
         display_name = definition.display_name(selected, request)
 

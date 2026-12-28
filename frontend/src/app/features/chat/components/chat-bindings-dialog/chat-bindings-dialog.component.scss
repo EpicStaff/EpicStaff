@@ -2,63 +2,19 @@
 @use '../../../../../styles/touch';
 
 .bindings-dialog {
-    background-color: var(--color-background-body);
-    border-radius: 0.75rem;
-    width: 640px;
-    max-width: 100%;
-    max-height: 90vh;
-    display: flex;
-    flex-direction: column;
-    color: var(--color-text-primary);
-
-    // Fixed like the agent additional settings dialog, so switching tabs does not resize it.
-    &--editing {
-        height: min(720px, 90vh);
-    }
-
-    &__header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 1.5rem 2.5rem 1.25rem;
-        border-bottom: 1px solid var(--color-divider-subtle);
-    }
-
-    &__title {
-        font-size: var(--text-h3-size);
-        font-weight: var(--text-h3-weight);
-        line-height: var(--text-h3-line-height);
-    }
-
-    &__icon-btn {
-        display: inline-flex;
-        background: none;
-        border: 0;
-        padding: 0;
-        cursor: pointer;
-        color: var(--color-text-secondary);
-
-        &:is(:hover, :focus-visible) {
-            color: var(--color-text-primary);
-        }
-    }
-
+    // The shell's body scrolls the form.
     &__form {
         display: flex;
         flex-direction: column;
         gap: 16px;
-        padding: 24px;
-        overflow-y: auto;
-        flex: 1;
-        min-height: 0;
     }
 
-    // Same tab strip as the agent additional settings dialog.
+    // Same tab strip as the agent additional settings dialog, above the body: it stays while the form scrolls.
     &__tabs {
         display: flex;
+        flex-shrink: 0;
         align-items: center;
         gap: 1rem;
-        padding: 0 24px;
         border-bottom: 1px solid var(--color-divider-subtle);
 
         // The shared tab button sets its own font, so the agent settings strip's look is applied on its button.
@@ -118,22 +74,6 @@
         color: var(--color-error);
         padding: 12px;
         border-radius: 4px;
-    }
-
-    &__secret {
-        padding: 24px;
-    }
-
-    // Rotate key sits apart from Cancel / Save, on the left.
-    &__rotate {
-        margin-right: auto;
-    }
-
-    &__actions {
-        display: flex;
-        justify-content: flex-end;
-        gap: 12px;
-        padding: 20px 24px;
     }
 }
 
@@ -212,25 +152,15 @@
 }
 
 // Phones: a sheet from the bottom edge (see `ChatBindingActionsService`), the screen's width, rounded on top only, the
-// form scrolling inside it and the actions clear of the home indicator.
+// form scrolling inside it and the buttons clear of the home indicator.
 @include bp.phone {
     .bindings-dialog {
-        width: 100%;
         max-height: calc(100dvh - 24px);
-        border-radius: 0.75rem 0.75rem 0 0;
-
-        &--editing {
-            height: calc(100dvh - 24px);
-        }
-
-        &__header,
-        &__form,
-        &__secret {
-            padding: 16px;
-        }
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        border-bottom: none;
+        border-radius: var(--radius-xl) var(--radius-xl) 0 0;
 
         &__tabs {
-            padding: 0 16px;
             overflow-x: auto;
         }
 
@@ -241,11 +171,6 @@
         &__tab > app-input-number,
         &__tab > .bindings-dialog__field--stepper > app-input-number {
             max-width: none;
-        }
-
-        &__actions {
-            flex-wrap: wrap;
-            padding: 12px 16px max(12px, env(safe-area-inset-bottom, 0px));
         }
     }
 

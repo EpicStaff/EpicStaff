@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
-import { ButtonComponent, LabelDropdownComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent, LabelDropdownComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
 import { extractFieldErrorMessages } from '@shared/utils';
 import { Subscription } from 'rxjs';
@@ -30,22 +30,30 @@ interface FlowRenameData {
 
 @Component({
     selector: 'app-flow-rename-dialog',
-    imports: [FormsModule, ButtonComponent, LabelDropdownComponent, EnterSubmitDirective, MatTooltip],
+    imports: [
+        FormsModule,
+        ButtonComponent,
+        DialogShellComponent,
+        LabelDropdownComponent,
+        EnterSubmitDirective,
+        MatTooltip,
+    ],
     changeDetection: ChangeDetectionStrategy.OnPush,
     template: `
-        <div
-            class="dialog-container"
+        <app-dialog-shell
             data-test="flow-rename-dialog"
+            [dialogTitle]="data.title || 'Edit Flow'"
+            [closeDisabled]="isSubmitting"
             (appEnterSubmit)="save()"
             [appEnterSubmitDisabled]="isSubmitting || !newName || !newName.trim().length"
         >
-            <h2 class="dialog-title">{{ data.title || 'Edit Flow' }}</h2>
             <div class="dialog-content">
                 <div class="form-group">
                     <label for="flowName">Flow Name</label>
                     <input
                         type="text"
                         id="flowName"
+                        cdkFocusInitial
                         data-test="flow-rename-name-input"
                         matTooltip="Flow Name"
                         class="form-control"
@@ -91,49 +99,32 @@ interface FlowRenameData {
             @if (errorMessage) {
                 <div class="error-message-block">{{ errorMessage }}</div>
             }
-            <div class="dialog-actions">
-                <app-button
-                    type="ghost"
-                    (click)="cancel()"
-                    [disabled]="isSubmitting"
-                    >Cancel</app-button
-                >
-                <app-button
-                    type="primary"
-                    data-test="flow-rename-save-button"
-                    [disabled]="isSubmitting || !newName || !newName.trim().length"
-                    (click)="save()"
-                    >Save</app-button
-                >
-            </div>
-        </div>
+
+            <app-button
+                dialogFooter="cancel"
+                type="outline-primary"
+                (click)="cancel()"
+                [disabled]="isSubmitting"
+                >Cancel</app-button
+            >
+            <app-button
+                dialogFooter
+                type="primary"
+                data-test="flow-rename-save-button"
+                [disabled]="isSubmitting || !newName || !newName.trim().length"
+                (click)="save()"
+                >Save</app-button
+            >
+        </app-dialog-shell>
     `,
     styles: [
         `
             @use '../../../../../styles/validation-message';
 
-            .dialog-container {
-                background: var(--color-sidenav-background);
-                border-radius: 12px;
-                padding: 1.5rem;
-                width: 500px;
-                max-width: 100%;
-            }
-
-            .dialog-title {
-                margin-top: 0;
-                margin-bottom: 1.5rem;
-                color: var(--color-text-primary);
-                font-size: var(--text-h3-size);
-                font-weight: var(--text-h3-weight);
-            }
-
             .dialog-content {
-                margin-bottom: 1.5rem;
-            }
-
-            .form-group {
-                margin-bottom: 1rem;
+                display: flex;
+                flex-direction: column;
+                gap: 1rem;
             }
 
             label {
@@ -166,12 +157,6 @@ interface FlowRenameData {
                 border-color: var(--accent-color);
             }
 
-            .dialog-actions {
-                display: flex;
-                justify-content: flex-end;
-                gap: 0.75rem;
-            }
-
             .field-error {
                 @include validation-message.item;
                 margin-top: 0.5rem;
@@ -181,7 +166,6 @@ interface FlowRenameData {
                 padding: 0.5rem 0.75rem;
                 color: var(--color-error);
                 font-size: 0.75rem;
-                margin-top: 4px;
             }
         `,
     ],

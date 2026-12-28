@@ -1,4 +1,4 @@
-import { FocusableOption, FocusKeyManager } from '@angular/cdk/a11y';
+import { _IdGenerator, FocusableOption, FocusKeyManager } from '@angular/cdk/a11y';
 import { CdkConnectedOverlay, CdkOverlayOrigin, ConnectedPosition } from '@angular/cdk/overlay';
 import { CommonModule } from '@angular/common';
 import {
@@ -18,9 +18,11 @@ import {
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { getLabelColorOption, LABEL_COLOR_OPTIONS, LabelColor, LabelColorOption } from '@shared/models';
 
+import { LinkOverlayToModalDialogDirective } from '../../directives/link-overlay-to-modal-dialog.directive';
+
 @Component({
     selector: 'app-label-color-picker',
-    imports: [CommonModule, CdkConnectedOverlay, CdkOverlayOrigin, MatTooltipModule],
+    imports: [CommonModule, CdkConnectedOverlay, CdkOverlayOrigin, LinkOverlayToModalDialogDirective, MatTooltipModule],
     templateUrl: './label-color-picker.component.html',
     styleUrls: ['./label-color-picker.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -34,6 +36,7 @@ export class LabelColorPickerComponent implements OnChanges {
 
     readonly isOpen = signal<boolean>(false);
     readonly colorOptions = LABEL_COLOR_OPTIONS;
+    protected readonly listId = inject(_IdGenerator).getId('label-color-list-');
     /** Below the trigger, centered; above it when there is no room below. */
     readonly positions: ConnectedPosition[] = [
         { originX: 'center', originY: 'bottom', overlayX: 'center', overlayY: 'top', offsetY: 4 },

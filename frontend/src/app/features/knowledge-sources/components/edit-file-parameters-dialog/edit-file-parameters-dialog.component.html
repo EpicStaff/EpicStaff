@@ -1,58 +1,54 @@
-<div class="dialog">
-    <div class="dialog__header">
-        <span class="dialog__header-title"> Editing File Parameters </span>
-
-        <div class="dialog__actions">
-            <div class="dialog__actions-switcher">
-                <!-- aria-disabled, not disabled: reaching the first file must not drop the focus out of the dialog. -->
-                <button
-                    type="button"
-                    class="dialog__action"
-                    aria-label="Previous file"
-                    matTooltip="Previous file"
-                    [attr.aria-disabled]="isPrevDisabled() || null"
-                    [class.dialog__action--disabled]="isPrevDisabled()"
-                    (click)="prevDocument()"
-                >
-                    <app-svg-icon
-                        icon="arrow-left"
-                        size="1.5rem"
-                    />
-                </button>
-                <span>
-                    {{ document().file_name }}
-                </span>
-                <button
-                    type="button"
-                    class="dialog__action"
-                    aria-label="Next file"
-                    matTooltip="Next file"
-                    [attr.aria-disabled]="isNextDisabled() || null"
-                    [class.dialog__action--disabled]="isNextDisabled()"
-                    (click)="nextDocument()"
-                >
-                    <app-svg-icon
-                        icon="arrow-right"
-                        size="1.5rem"
-                    />
-                </button>
-            </div>
-            <button
-                type="button"
-                class="dialog__action"
-                aria-label="Close"
-                matTooltip="Close"
-                (click)="onClose()"
-            >
-                <app-svg-icon
-                    icon="x"
-                    size="1.5rem"
-                />
-            </button>
-        </div>
+<app-dialog-shell
+    dialogTitle="Editing File Parameters"
+    size="large"
+    bodyLayout="fill"
+    [closeOnBackdrop]="false"
+    [closeResult]="selectedDocumentId()"
+    [beforeClose]="keepUnsavedParameters"
+>
+    <div
+        dialogHeaderActions
+        class="dialog__actions-switcher"
+    >
+        <!-- aria-disabled, not disabled: reaching the first file must not drop the focus out of the dialog. -->
+        <button
+            type="button"
+            class="dialog__action"
+            aria-label="Previous file"
+            matTooltip="Previous file"
+            [attr.aria-disabled]="isPrevDisabled() || null"
+            [class.dialog__action--disabled]="isPrevDisabled()"
+            (click)="prevDocument()"
+        >
+            <app-svg-icon
+                icon="arrow-left"
+                size="1.5rem"
+            />
+        </button>
+        <span>
+            {{ document().file_name }}
+        </span>
+        <button
+            type="button"
+            class="dialog__action"
+            aria-label="Next file"
+            matTooltip="Next file"
+            [attr.aria-disabled]="isNextDisabled() || null"
+            [class.dialog__action--disabled]="isNextDisabled()"
+            (click)="nextDocument()"
+        >
+            <app-svg-icon
+                icon="arrow-right"
+                size="1.5rem"
+            />
+        </button>
     </div>
 
-    <div class="dialog__content">
+    <!-- cdkScrollable: the parameter pickers follow the panes when they scroll. -->
+    <div
+        class="dialog__content"
+        cdkScrollable
+    >
         <div class="dialog__chunk-preview">
             <app-document-chunks-section
                 #chunksSection
@@ -82,4 +78,4 @@
             class="dialog__document-config"
         />
     </div>
-</div>
+</app-dialog-shell>

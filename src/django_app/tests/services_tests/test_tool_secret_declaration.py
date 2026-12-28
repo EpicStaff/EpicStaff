@@ -7,10 +7,11 @@ because a configured tool goes through a different converter method.
 
 import pytest
 
-from tables.models import PythonCode, PythonCodeTool, PythonCodeToolConfig
+from tables.models import PythonCode
 from rbac.models import Organization
 from tables.services.converter_service import ConverterService
 from tables.services.secrets import UndeclaredSecretError, secret_service
+from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 DECLARING_CODE = 'def main(**kwargs):\n    return get_secret("TOOL_KEY")\n'
 

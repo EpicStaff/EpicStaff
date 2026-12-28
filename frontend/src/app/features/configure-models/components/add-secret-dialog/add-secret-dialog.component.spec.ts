@@ -4,9 +4,14 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Secret } from '@shared/models';
 import { SecretsStorageService } from '@shared/services';
-import { Subject } from 'rxjs';
 
 import { ConfigService } from '../../../../services/config';
+import {
+    clickBackdrop,
+    createFakeDialogRef,
+    FakeDialogRef,
+    pressEscape,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { AddSecretDialogComponent, AddSecretDialogData } from './add-secret-dialog.component';
 
 const API_URL = 'http://api/';
@@ -22,15 +27,14 @@ class ResizeObserverStub {
 beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
 afterEach(() => vi.unstubAllGlobals());
 
-const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>(), disableClose: false };
+let dialogRef: FakeDialogRef;
 
 function render(data?: AddSecretDialogData): {
     fixture: ComponentFixture<AddSecretDialogComponent>;
     http: HttpTestingController;
 } {
-    dialogRef.close.mockReset();
     // As opened from the secrets page: Esc and the backdrop close the dialog.
-    dialogRef.disableClose = false;
+    dialogRef = createFakeDialogRef();
     TestBed.configureTestingModule({
         imports: [AddSecretDialogComponent],
         providers: [
@@ -151,7 +155,9 @@ describe('AddSecretDialogComponent', () => {
         type(fixture, 'textarea', 'not-a-valid-token');
         clickButton(fixture, 'Save');
 
-        expect(dialogRef.disableClose).toBe(true);
+        pressEscape(dialogRef);
+        clickBackdrop(dialogRef);
+        expect(dialogRef.close).not.toHaveBeenCalled();
         http.expectOne({ method: 'PUT', url: `${SECRETS_URL}7/value/` }).flush(
             {
                 type: 'client_error',
@@ -169,6 +175,7 @@ describe('AddSecretDialogComponent', () => {
         fixture.detectChanges();
 
         expect(dialogRef.close).not.toHaveBeenCalled();
-        expect(dialogRef.disableClose).toBe(false);
+        pressEscape(dialogRef);
+        expect(dialogRef.close).toHaveBeenCalledOnce();
     });
 });

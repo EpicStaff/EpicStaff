@@ -1,4 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { Overlay, OverlayPositionBuilder, OverlayRef } from '@angular/cdk/overlay';
 import { TemplatePortal } from '@angular/cdk/portal';
 import { NgTemplateOutlet, UpperCasePipe } from '@angular/common';
@@ -17,6 +17,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
+import { linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
@@ -91,6 +92,7 @@ export class GroupedPickerComponent<TItem extends GroupedPickerItem = GroupedPic
 
     protected readonly searchQuery = signal('');
     protected readonly isOpen = signal(false);
+    protected readonly panelId = inject(_IdGenerator).getId('grouped-picker-panel-');
     protected readonly expandedGroups = signal<ReadonlySet<string | number>>(new Set());
 
     protected readonly selectedEntry = computed(() => {
@@ -186,6 +188,7 @@ export class GroupedPickerComponent<TItem extends GroupedPickerItem = GroupedPic
                 backdropClass: 'transparent-backdrop',
                 width: trigger.nativeElement.offsetWidth,
             });
+            linkOverlayToModalDialog(this.overlayRef, trigger.nativeElement);
 
             this.overlayRef
                 .backdropClick()

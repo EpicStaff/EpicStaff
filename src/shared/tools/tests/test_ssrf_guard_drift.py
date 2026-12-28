@@ -11,11 +11,10 @@ catalog.
 
 This test parses every known copy with `ast` and compares a normalized dump
 of the `_ssrf_guard` function body -- normalized by blanking out string
-literals, since two copies (`notification_tool`, and historically
-`web_fetch_tool` itself) intentionally use tool-specific wording in their
-error messages ("fetch" vs. "notify a webhook", dash-style, etc.). What must
-NOT drift is the actual security logic: the allowed schemes, the resolution
-step, and the full set of `ipaddress` properties checked. If someone edits
+literals, so a failure there means the logic changed, not just the wording
+of an error message. What must NOT drift is the actual security logic: the
+allowed schemes, the resolution step, and the full set of `ipaddress`
+properties checked. If someone edits
 the control flow of one copy (adds/removes/reorders a check, changes the
 scheme allowlist, swaps `or` for `and`, etc.) without updating the rest, this
 test fails and names the offending file.
@@ -29,13 +28,7 @@ TOOLS_ROOT = Path(__file__).resolve().parent.parent
 # Every sandbox tool that carries its own copy of `_ssrf_guard`.
 SSRF_GUARD_COPIES = [
     "web_fetch_tool",
-    "notification_tool",
-    "crewai_scrape_website_tool",
     "crewai_scrape_element_from_website_tool",
-    "crewai_jina_scraper_website_tool",
-    "crewai_website_search_tool",
-    "crewai_txt_search_tool_tool",
-    "crewai_xml_search_tool",
     "crewai_github_search_tool",
 ]
 
@@ -46,9 +39,8 @@ WITHOUT_CONNECT_TIME_RESOLUTION = ["crewai_github_search_tool"]
 
 class _BlankStringConstants(ast.NodeTransformer):
     """Replace every string-literal constant with a placeholder so that
-    tool-specific wording ("fetch" vs "notify", dash style, etc.) doesn't
-    register as drift, while any change to the actual control flow,
-    comparisons, or the set of ipaddress properties checked still does."""
+    error-message wording doesn't register as drift, while any change to the
+    actual control flow, comparisons, or the set of ipaddress properties checked still does."""
 
     def visit_Constant(self, node: ast.Constant) -> ast.Constant:
         if isinstance(node.value, str):
@@ -73,9 +65,8 @@ def _normalized_ssrf_guard_dump(tool_dir_name: str) -> str:
 
     function_def = function_defs[0]
     body = function_def.body
-    # Some copies (e.g. notification_tool) keep an explanatory docstring;
-    # others (per this change) use a comment above `def` instead, which
-    # `ast` never sees. Docstring presence/absence is documentation, not
+    # A copy may explain itself in a docstring or in a comment above `def`,
+    # which `ast` never sees. Docstring presence/absence is documentation, not
     # security logic, so drop a leading docstring statement before comparing.
     if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) \
             and isinstance(body[0].value.value, str):
@@ -117,13 +108,10 @@ class TestSsrfGuardDrift:
             "change to every copy listed in SSRF_GUARD_COPIES."
         )
 
-    def test_new_scraper_tool_copies_are_byte_identical_to_canonical(self):
-        """The 4 web-scraping catalog tools were freshly guarded and had no
-        pre-existing wording to preserve, so -- unlike `notification_tool`,
-        which predates this test and keeps its own wording -- their copies
-        should be verbatim, byte-for-byte identical to `web_fetch_tool`'s
-        `_ssrf_guard`, including error message text. This gives the tightest
-        possible drift detection for the 4 files this change touched."""
+    def test_ssrf_guard_byte_identical_across_all_copies(self):
+        """No copy needs tool-specific wording, so each must be byte-for-byte
+        identical to `web_fetch_tool`'s `_ssrf_guard`, including error
+        message text."""
         import inspect
 
         from conftest import load_tool_main
@@ -132,16 +120,7 @@ class TestSsrfGuardDrift:
             load_tool_main("web_fetch_tool")._ssrf_guard
         )
 
-        byte_identical_copies = [
-            "crewai_scrape_website_tool",
-            "crewai_scrape_element_from_website_tool",
-            "crewai_website_search_tool",
-            "crewai_jina_scraper_website_tool",
-            "crewai_txt_search_tool_tool",
-            "crewai_xml_search_tool",
-            "crewai_github_search_tool",
-        ]
-        for tool_dir_name in byte_identical_copies:
+        for tool_dir_name in SSRF_GUARD_COPIES:
             module = load_tool_main(tool_dir_name)
             source = inspect.getsource(module._ssrf_guard)
             assert source == canonical_source, (
@@ -149,46 +128,10 @@ class TestSsrfGuardDrift:
                 f"identical to web_fetch_tool's."
             )
 
-    def test_guarded_get_byte_identical_across_scraper_tools(self):
-        """`_guarded_get` performs the redirect-walking GET that the 4
-        scraping tools use instead of a bare `requests.get(...)` (which
-        follows redirects unguarded by default). It's copied inline into
-        each tool for the same standalone-source reason as `_ssrf_guard`,
-        and — unlike `_ssrf_guard`, which predates some of these tools and
-        keeps tool-specific wording in a couple of copies — all 4 copies of
-        `_guarded_get` were introduced together with no legacy wording to
-        preserve, so they must be verbatim, byte-for-byte identical."""
-        import inspect
-
-        from conftest import load_tool_main
-
-        byte_identical_copies = [
-            "crewai_scrape_website_tool",
-            "crewai_scrape_element_from_website_tool",
-            "crewai_website_search_tool",
-            "crewai_jina_scraper_website_tool",
-            "crewai_txt_search_tool_tool",
-            "crewai_xml_search_tool",
-        ]
-
-        canonical_name = byte_identical_copies[0]
-        canonical_source = inspect.getsource(
-            load_tool_main(canonical_name)._guarded_get
-        )
-
-        for tool_dir_name in byte_identical_copies:
-            module = load_tool_main(tool_dir_name)
-            source = inspect.getsource(module._guarded_get)
-            assert source == canonical_source, (
-                f"{tool_dir_name}/main.py's `_guarded_get` is not byte-"
-                f"identical to {canonical_name}'s."
-            )
-
     def test_connect_time_check_byte_identical_across_all_copies(self):
         """`_is_internal_address` and `_public_only_resolution` re-run the
         address check when the HTTP client connects, closing the DNS
-        rebinding gap `_ssrf_guard` alone leaves. They carry no tool-specific
-        wording, so every copy -- `notification_tool` included -- must match
+        rebinding gap `_ssrf_guard` alone leaves. Every copy must match
         `web_fetch_tool`'s byte for byte."""
         import inspect
 

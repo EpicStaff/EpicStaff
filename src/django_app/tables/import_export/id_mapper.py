@@ -17,8 +17,8 @@ class EntityMapping:
 class IDMapper:
     def __init__(self):
         self._mappings: dict[str, dict[int, EntityMapping]] = defaultdict(dict)
-        # The file's entries an import left out because their feature is switched off
-        # (`preparation.leave_out_disabled_entities`), in file order.
+        # The file's entries an import left out, as unsupported or switched off, with
+        # their reason (`preparation.leave_out_skipped_entities`), in file order.
         self.skipped: list[dict] = []
 
     def map(

@@ -1,11 +1,10 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { NgComponentOutlet } from '@angular/common';
 import { Component, inject, InputSignalWithTransform, Type } from '@angular/core';
-import { MatTooltipModule } from '@angular/material/tooltip';
 import { AuthorshipFields } from '@shared/models';
 
-import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { AuthorshipDetailsComponent } from '../authorship-details/authorship-details.component';
+import { DialogShellComponent } from '../dialog-shell/dialog-shell.component';
 
 /** Authorship of any authored resource; `created_at` is null when the backend never recorded it. */
 export interface AuthorshipDetailsSource extends AuthorshipFields {
@@ -36,8 +35,6 @@ export interface AuthorshipDetailsExtraContent<C = unknown> {
 export interface AuthorshipDetailsDialogData extends AuthorshipDetailsSource {
     /** Dialog heading, e.g. "Configuration Details" or "Tool Details". */
     title: string;
-    /** Id of the heading element; the dialog is `aria-labelledby` it, so it must be unique per open dialog. */
-    titleId: string;
     extraContent?: AuthorshipDetailsExtraContent;
 }
 
@@ -47,7 +44,7 @@ export interface AuthorshipDetailsDialogData extends AuthorshipDetailsSource {
  */
 @Component({
     selector: 'app-authorship-details-dialog',
-    imports: [AppSvgIconComponent, MatTooltipModule, AuthorshipDetailsComponent, NgComponentOutlet],
+    imports: [DialogShellComponent, AuthorshipDetailsComponent, NgComponentOutlet],
     templateUrl: './authorship-details-dialog.component.html',
     styleUrls: ['./authorship-details-dialog.component.scss'],
 })
@@ -55,10 +52,4 @@ export class AuthorshipDetailsDialogComponent {
     protected readonly data = inject<AuthorshipDetailsDialogData>(DIALOG_DATA);
     /** Already type-checked against the component by {@link AuthorshipDetailsExtraContent}; erased for the outlet. */
     protected readonly extraContentInputs: Record<string, unknown> | undefined = this.data.extraContent?.inputs;
-
-    private readonly dialogRef = inject(DialogRef<void>);
-
-    protected close(): void {
-        this.dialogRef.close();
-    }
 }

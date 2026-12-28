@@ -31,7 +31,7 @@ import {
 } from '@shared/components';
 import { OverflowBadgeDirective, OverflowItemDirective, OverflowItemsDirective } from '@shared/directives';
 import { ActionCode, FullMembership, ResourceCode, UserRole } from '@shared/models';
-import { roleDisplayName } from '@shared/utils';
+import { linkOverlayToModalDialog, roleDisplayName } from '@shared/utils';
 import { catchError, concat, EMPTY, map, Observable, of, toArray } from 'rxjs';
 
 import { PermissionsService } from '../../../../../services/auth/permissions.service';
@@ -320,6 +320,7 @@ export class OrgMembersEditorComponent implements OnInit, OnDestroy {
             backdropClass: 'transparent-backdrop',
             minWidth: 200,
         });
+        linkOverlayToModalDialog(this.overflowOverlayRef, origin);
 
         this.overflowOverlayRef
             .backdropClick()

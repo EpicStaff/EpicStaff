@@ -10,6 +10,10 @@ from tables.exceptions import (
 )
 from tables.models import Graph, Session
 
+# How often an open stream (SSE or the co-editing WebSocket) repeats the access check it
+# passed when it opened, so a user who loses access stops receiving within about this long.
+ACCESS_RECHECK_INTERVAL_SECONDS = 60
+
 
 def get_accessible_session(
     user,

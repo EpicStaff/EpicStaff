@@ -9,6 +9,7 @@ import { LABELS_STORE } from '@shared/services';
 import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../../buttons/button/button.component';
 import { CheckboxComponent } from '../../checkbox/checkbox.component';
+import { DialogShellComponent } from '../../dialog-shell/dialog-shell.component';
 
 export type IncludeExcludeTab = 'primary' | 'labels';
 
@@ -64,6 +65,7 @@ interface FlatLabelNode {
         ButtonComponent,
         AppSvgIconComponent,
         CheckboxComponent,
+        DialogShellComponent,
         EnterSubmitDirective,
         MatTooltipModule,
         TooltipOnOverflowDirective,

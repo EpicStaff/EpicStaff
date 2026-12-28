@@ -6,12 +6,12 @@ declares how it reaches the org.
 
 from dataclasses import dataclass
 
-from tables.models import PythonCodeTool
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     PythonNode,
     WebhookTriggerNode,
 )
+from tools.models import PythonCodeTool
 
 NODE_TYPE_PYTHON = "python"
 NODE_TYPE_WEBHOOK_TRIGGER = "webhook-trigger"

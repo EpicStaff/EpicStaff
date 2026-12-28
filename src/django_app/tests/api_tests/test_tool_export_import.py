@@ -4,8 +4,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from tables.models.label_models import Label
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
@@ -13,6 +12,7 @@ from tables.models import TransferJob
 from tables.services.secrets import secret_service
 from tests.transfer_job_helpers import FinishedExport, export_via_job
 from tests.error_envelope import error_text
+from tools.models import McpTool, PythonCodeTool
 
 
 # ---- fixtures ----
@@ -324,6 +324,20 @@ def test_import_recreates_the_tool_with_its_labels_when_asked(
 
 @pytest.mark.django_db
 @EACH_KIND
+def test_import_ignores_a_label_id_the_file_does_not_carry(request, client_a, org_a, kind):
+    tool = request.getfixturevalue(kind.fixture)
+    payload = kind.export(client_a, tool).envelope
+    payload[kind.export_key][0]["labels"].append(999999)
+
+    resp = kind.import_json(client_a, payload, import_labels="true")
+
+    assert resp.status_code == 200, resp.data
+    new_tool = kind.model.objects.filter(org=org_a).exclude(id=tool.id).latest("id")
+    assert set(new_tool.labels.values_list("name", flat=True)) == {"Billing"}
+
+
+@pytest.mark.django_db
+@EACH_KIND
 def test_import_ignores_a_stale_created_by_reference(request, client_a, kind):
     """`created_by` is server-managed: a payload naming a user that no longer exists
     must be ignored on import, not validated into a 400 ("Invalid pk")."""
@@ -432,3 +446,208 @@ def test_import_stores_a_python_tool_description_without_control_characters_and_
     assert resp.status_code == 200, resp.data
     imported = PythonCodeTool.objects.filter(org=org_a).exclude(id=python_tool_a.id).latest("id")
     assert imported.description == "Line one[31m" + "x" * 1012
+
+
+# ---- python and MCP tools together, and any tools file through one import ----
+
+
+TOOLS_URL = "/api/tools/"
+
+
+def _export_mixed(client, python_tools=(), mcp_tools=()) -> FinishedExport:
+    exported = export_via_job(
+        client,
+        f"{TOOLS_URL}export-jobs/",
+        {
+            "python_code_tools": [tool.id for tool in python_tools],
+            "mcp_tools": [tool.id for tool in mcp_tools],
+        },
+    )
+    assert exported.job.status == TransferJob.Status.COMPLETED, exported.job.error
+    return exported
+
+
+def _send_file(client, url, content: bytes, filename="tools.zip", **fields):
+    return client.post(url, {"file": _as_upload(content, filename), **fields}, format="multipart")
+
+
+def _tool_names(org) -> dict[str, list[str]]:
+    return {
+        kind.name: sorted(kind.model.objects.filter(org=org).values_list("name", flat=True))
+        for kind in TOOL_KINDS
+    }
+
+
+def _client_with(django_user_model, org, permissions) -> APIClient:
+    role = Role.objects.create(name="Limited", org=org, is_built_in=False)
+    RolePermission.objects.create(
+        role=role, resource_type=ResourceType.TOOLS, permissions=int(permissions)
+    )
+    user = django_user_model.objects.create_user(
+        email="limited@example.com", password="StrongPass123!"
+    )
+    OrganizationUser.objects.create(user=user, org=org, role=role)
+    client = APIClient()
+    client.force_authenticate(user=user)
+    client.credentials(HTTP_X_ORGANIZATION_ID=str(org.id))
+    return client
+
+
+@pytest.mark.django_db
+def test_a_mixed_export_holds_both_kinds_and_their_shared_label_once(
+    client_a, org_a, tool_label_a, python_tool_a, builtin_python_tool
+):
+    # The same number in both lists names two different tools.
+    mcp_tool = McpTool.objects.create(
+        id=python_tool_a.id,
+        name="McpToolA",
+        transport="https://example.com/mcp",
+        tool_name="do_thing",
+        org=org_a,
+    )
+    mcp_tool.labels.add(tool_label_a)
+
+    exported = _export_mixed(client_a, [python_tool_a, builtin_python_tool], [mcp_tool])
+
+    assert set(exported.members) == {"export.json"}
+    envelope = exported.envelope
+    assert envelope["main_entity"] == "Tools"
+    assert {tool["name"] for tool in envelope["PythonCodeTool"]} == {"PyToolA", "BuiltInPyTool"}
+    assert [tool["name"] for tool in envelope["MCPTool"]] == ["McpToolA"]
+    assert [label["name"] for label in envelope["Label"]] == ["Billing"]
+
+
+@pytest.mark.django_db
+@EACH_KIND
+@pytest.mark.parametrize("other", ["other-org", "missing"])
+def test_a_mixed_export_with_an_id_outside_the_org_is_not_found(
+    client_a, org_b, python_tool_a, mcp_tool_a, kind, other
+):
+    body = {"python_code_tools": [python_tool_a.id], "mcp_tools": [mcp_tool_a.id]}
+    ids_of_kind = body["python_code_tools" if kind.name == "python" else "mcp_tools"]
+    ids_of_kind.append(kind.make_foreign(org_b).id if other == "other-org" else 999999999)
+
+    response = client_a.post(f"{TOOLS_URL}export-jobs/", body, format="json")
+
+    assert response.status_code == 404
+    assert response.json()["errors"][0]["code"] == "export_entities_not_found"
+    assert not TransferJob.objects.exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("fields", "labels"),
+    [({}, {"Billing"}), ({"import_labels": "false"}, set())],
+    ids=["labels-by-default", "no-labels"],
+)
+def test_each_import_of_a_mixed_file_into_another_org_makes_new_tools(
+    client_a, client_b, org_b, python_tool_a, mcp_tool_a, fields, labels
+):
+    exported = _export_mixed(client_a, [python_tool_a], [mcp_tool_a])
+
+    first = _send_file(client_b, f"{TOOLS_URL}import/", exported.archive, **fields)
+
+    assert first.status_code == 200, first.data
+    assert _tool_names(org_b) == {"python": ["PyToolA"], "mcp": ["McpToolA"]}
+    assert set(Label.objects.filter(org=org_b).values_list("name", flat=True)) == labels
+    python_tool, mcp_tool = PythonCodeTool.objects.get(org=org_b), McpTool.objects.get(org=org_b)
+    assert python_tool.python_code.code == "def main(): return 1"
+    assert mcp_tool.transport == "https://example.com/mcp"
+    for tool in (python_tool, mcp_tool):
+        assert set(tool.labels.values_list("name", flat=True)) == labels
+
+    second = _send_file(client_b, f"{TOOLS_URL}import/", exported.archive, **fields)
+
+    assert second.status_code == 200, second.data
+    assert {name: len(tools) for name, tools in _tool_names(org_b).items()} == {
+        "python": 2,
+        "mcp": 2,
+    }
+
+
+@pytest.mark.django_db
+@EACH_KIND
+@pytest.mark.parametrize("file_kind", ["zip", "json"])
+def test_a_single_kind_export_imports_through_the_tools_import(
+    request, client_a, client_b, org_b, kind, file_kind
+):
+    tool = request.getfixturevalue(kind.fixture)
+    exported = kind.export(client_a, tool)
+    content = exported.archive if file_kind == "zip" else exported.members["export.json"]
+
+    response = _send_file(client_b, f"{TOOLS_URL}import/", content, f"tool.{file_kind}")
+
+    assert response.status_code == 200, response.data
+    assert _tool_names(org_b) == {"python": [], "mcp": [], kind.name: [tool.name]}
+
+
+@pytest.mark.django_db
+def test_inspecting_a_mixed_file_lists_both_kinds_and_creates_nothing(
+    client_a, client_b, org_b, python_tool_a, mcp_tool_a
+):
+    exported = _export_mixed(client_a, [python_tool_a], [mcp_tool_a])
+
+    response = _send_file(client_b, f"{TOOLS_URL}import/inspect/", exported.archive)
+
+    assert response.status_code == 200, response.data
+    assert {(item["kind"], item["name"]) for item in response.json()["review_items"]} == {
+        ("python_code_tool", "PyToolA"),
+        ("mcp_tool", "McpToolA"),
+    }
+    assert _tool_names(org_b) == {"python": [], "mcp": []}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("action", ["import/", "import/inspect/"])
+@pytest.mark.parametrize("main_entity", ["Flow", "AgentDefinition"])
+def test_a_file_of_another_entity_is_no_tools_export(
+    client_a, org_a, python_tool_a, action, main_entity
+):
+    # A flow or agent export carries the tools it uses; they must not be imported from it.
+    envelope = {
+        **TOOL_KINDS[0].export(client_a, python_tool_a).envelope,
+        "main_entity": main_entity,
+        main_entity: [],
+    }
+
+    response = _send_file(
+        client_a, f"{TOOLS_URL}{action}", json.dumps(envelope).encode(), "export.json"
+    )
+
+    assert response.status_code == 400
+    assert error_text(response.json()) == "This file contains no tools export."
+    assert _tool_names(org_a) == {"python": ["PyToolA"], "mcp": []}
+
+
+@pytest.mark.django_db
+@EACH_KIND
+@pytest.mark.parametrize("action", ["import/", "import/inspect/"])
+def test_the_single_kind_endpoints_refuse_a_mixed_file(
+    client_a, client_b, org_b, python_tool_a, mcp_tool_a, kind, action
+):
+    exported = _export_mixed(client_a, [python_tool_a], [mcp_tool_a])
+
+    response = _send_file(client_b, f"{kind.url}{action}", exported.archive)
+
+    assert response.status_code == 400
+    assert _tool_names(org_b) == {"python": [], "mcp": []}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("action", ["import/", "import/inspect/"])
+@pytest.mark.parametrize(
+    ("permissions", "status"),
+    [
+        pytest.param(Permission.CREATE, 200, id="create"),
+        pytest.param(Permission.READ | Permission.UPDATE | Permission.EXPORT, 403, id="no-create"),
+    ],
+)
+def test_tools_import_and_inspect_need_the_create_right(
+    client_a, django_user_model, org_b, python_tool_a, mcp_tool_a, action, permissions, status
+):
+    exported = _export_mixed(client_a, [python_tool_a], [mcp_tool_a])
+    client = _client_with(django_user_model, org_b, permissions)
+
+    response = _send_file(client, f"{TOOLS_URL}{action}", exported.archive)
+
+    assert response.status_code == status, response.data

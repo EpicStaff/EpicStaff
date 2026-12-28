@@ -47,7 +47,8 @@ import { ToastService } from '../../../../services/notifications';
 import { InputNumberComponent } from '../../app-input-number/input-number.component';
 import { ValidationErrorsComponent } from '../../app-validation-errors/validation-errors.component';
 import { BinnedSecretNoteComponent } from '../../binned-secret-note/binned-secret-note.component';
-import { ButtonComponent, IconButtonComponent } from '../../buttons';
+import { ButtonComponent } from '../../buttons';
+import { DialogShellComponent } from '../../dialog-shell/dialog-shell.component';
 import { ErrorBannerComponent } from '../../error-banner/error-banner.component';
 import { CustomInputComponent } from '../../form-input/form-input.component';
 import { HintMessageComponent } from '../../hint-message/hint-message.component';
@@ -144,10 +145,10 @@ function favoriteKey(provider: string, model: string): string {
         BinnedSecretNoteComponent,
         ButtonComponent,
         CustomInputComponent,
+        DialogShellComponent,
         EnterSubmitDirective,
         ErrorBannerComponent,
         HintMessageComponent,
-        IconButtonComponent,
         InputNumberComponent,
         IssuesPanelComponent,
         KeyValueListComponent,

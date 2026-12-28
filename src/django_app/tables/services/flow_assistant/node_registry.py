@@ -21,7 +21,6 @@ from tables.models.graph_models import (
     AgentNode,
     AudioTranscriptionNode,
     ClassificationDecisionTableNode,
-    CrewNode,
     DecisionTableNode,
     EndNode,
     FileExtractorNode,
@@ -54,16 +53,12 @@ class NodeTypeSpec:
         `.only()`), "property" when it's a Python @property computed off the
         instance (StartNode, EndNode — passing "node_name" to `.only()` for
         those raises FieldDoesNotExist).
-    deprecated: True for types that new flows cannot create but existing
-        graphs may still contain (currently only CrewNode, superseded by
-        AgentNode/TaskNode).
     """
 
     label: str
     model: type
     related_name: str
     node_name_source: NodeNameSource = "column"
-    deprecated: bool = False
 
     def only_fields(self) -> list[str]:
         """Columns to pass to `.only()` for a lightweight index/listing query."""
@@ -100,15 +95,11 @@ FLOW_ASSISTANT_NODE_TYPES: tuple[NodeTypeSpec, ...] = (
     NodeTypeSpec("agent", AgentNode, "agent_node_list"),
     NodeTypeSpec("task", TaskNode, "task_node_list"),
     NodeTypeSpec("schedule_trigger", ScheduleTriggerNode, "schedule_trigger_node_list"),
-    # DEPRECATED: CrewNode only exists in legacy graphs pre-dating
-    # AgentNode/TaskNode. New flows cannot create one, but the assistant
-    # must still be able to describe existing ones.
-    NodeTypeSpec("crew", CrewNode, "crew_node_list", deprecated=True),
 )
 
 # Reverse lookup used by get_node() to map a model instance (found via
 # BaseGlobalNode.find_globally) back to its spec in one dict lookup, without
-# rebuilding a 15-table index. Also acts as the allowlist that keeps
+# rebuilding a 14-table index. Also acts as the allowlist that keeps
 # find_globally from resolving node types the Flow Assistant doesn't know
 # about — e.g. GraphNote (a canvas sticky note, not an executable step) is a
 # BaseGlobalNode subclass too, but since it's absent from

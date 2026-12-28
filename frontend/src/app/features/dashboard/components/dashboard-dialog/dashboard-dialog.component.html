@@ -1,50 +1,31 @@
-<div
-    class="dashboard-dialog"
-    role="dialog"
-    [attr.aria-labelledby]="titleId"
+<app-dialog-shell
+    size="large"
+    bodyLayout="fill"
+    [dialogTitle]="title()"
+    [subtitle]="description() || undefined"
 >
-    <header class="dashboard-dialog__header">
-        <div>
-            <h2
-                class="dashboard-dialog__title"
-                [id]="titleId"
-            >
-                @if (canGoBack()) {
-                    <button
-                        type="button"
-                        class="dashboard-dialog__back"
-                        aria-label="Back"
-                        matTooltip="Back"
-                        (click)="back.emit()"
-                    >
-                        <i
-                            class="ti ti-arrow-left"
-                            aria-hidden="true"
-                        ></i>
-                    </button>
-                }
-                {{ title() }}
-                @if (count() !== null) {
-                    <span class="dashboard-dialog__count">{{ count() }}</span>
-                }
-            </h2>
-            @if (description()) {
-                <p class="dashboard-dialog__desc">{{ description() }}</p>
-            }
-        </div>
+    @if (canGoBack()) {
         <button
+            dialogTitleStart
             type="button"
-            class="dashboard-dialog__close"
-            aria-label="Close"
-            matTooltip="Close"
-            (click)="close()"
+            class="dashboard-dialog__back"
+            aria-label="Back"
+            matTooltip="Back"
+            (click)="back.emit()"
         >
-            <app-svg-icon
-                icon="x"
-                size="16px"
-            />
+            <i
+                class="ti ti-arrow-left"
+                aria-hidden="true"
+            ></i>
         </button>
-    </header>
+    }
+    @if (count() !== null) {
+        <span
+            dialogTitleEnd
+            class="dashboard-dialog__count"
+            >{{ count() }}</span
+        >
+    }
 
     <div class="dashboard-dialog__body">
         <ng-content />
@@ -59,4 +40,4 @@
             </div>
         }
     </div>
-</div>
+</app-dialog-shell>

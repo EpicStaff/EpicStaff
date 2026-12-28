@@ -21,11 +21,13 @@
         <span>{{ label() }}</span>
     </button>
     <button
+        #chevron
         type="button"
         class="adb__chevron"
         [disabled]="disabled() || loading()"
         aria-label="More options"
         [attr.aria-expanded]="isOpen()"
+        [attr.aria-controls]="isOpen() ? panelId : null"
         matTooltip="More options"
         (click)="toggle($event)"
     >
@@ -38,6 +40,7 @@
 
 <ng-template
     cdkConnectedOverlay
+    appLinkToModalDialog
     [cdkConnectedOverlayOrigin]="origin"
     [cdkConnectedOverlayOpen]="isOpen()"
     [cdkConnectedOverlayWidth]="panelWidth()"
@@ -51,13 +54,22 @@
             offsetY: 6,
         },
     ]"
-    (overlayOutsideClick)="close()"
+    [cdkConnectedOverlayHasBackdrop]="true"
+    cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+    (backdropClick)="onBackdropClick()"
+    (overlayKeydown)="onPanelKeydown($event)"
+    (attach)="focusFirstItem()"
     (detach)="close()"
 >
+    <!--
+        Takes the focus when it opens; Tab cycles inside. A pick, Escape or a click on the backdrop around it closes it
+        and hands the focus back to the chevron.
+    -->
     <div
         class="action-dropdown-panel__inner"
+        #popupList
         cdkTrapFocus
-        [cdkTrapFocusAutoCapture]="true"
+        [attr.id]="panelId"
     >
         @for (item of items(); track item.value) {
             <button

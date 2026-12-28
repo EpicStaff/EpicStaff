@@ -13,12 +13,11 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
     CopyFieldComponent,
     CustomInputComponent,
+    DialogShellComponent,
     InputNumberComponent,
     SelectComponent,
     SelectItem,
@@ -39,16 +38,15 @@ import { ToastService } from '../../../../services/notifications';
     styleUrls: ['./create-api-key-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
-        AppSvgIconComponent,
         ButtonComponent,
         CopyFieldComponent,
         CustomInputComponent,
+        DialogShellComponent,
         EnterSubmitDirective,
         InputNumberComponent,
         ReactiveFormsModule,
         SelectComponent,
         ValidationErrorsComponent,
-        MatTooltip,
     ],
 })
 export class CreateApiKeyDialogComponent {

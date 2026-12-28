@@ -12,6 +12,7 @@ export function adminUsersToAggregated(users: AdminCreateUserResponse[]): Aggreg
         avatarUrl: u.avatar_url,
         isSuperadmin: u.is_superadmin,
         isActive: u.is_active,
+        lastLogin: u.last_login,
         memberships: u.memberships,
     }));
 }
@@ -38,6 +39,7 @@ export function aggregateMembershipsByUser(rows: AdminMembershipRow[]): Aggregat
                 avatarUrl: row.user.avatar_url,
                 isSuperadmin: row.user.is_superadmin,
                 isActive: row.user.is_active,
+                lastLogin: row.user.last_login,
                 memberships: [membership],
             });
         }

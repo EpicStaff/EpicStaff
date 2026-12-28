@@ -1,36 +1,29 @@
+<!-- The shell is the dialog's frame; the issues panel hangs off its right edge, outside it (see the stylesheet). -->
 <div class="dialog-wrapper">
-    <div
-        class="dialog"
+    <app-dialog-shell
+        [dialogTitle]="data.action === 'create' ? 'Create Channel' : 'Edit Channel'"
+        [closeOnBackdrop]="false"
         (appEnterSubmit)="onSubmit()"
         [appEnterSubmitDisabled]="form.invalid || isSubmitting()"
     >
-        <div class="dialog__header">
-            <h2 class="dialog__title">
-                {{ data.action === 'create' ? 'Create Channel' : 'Edit Channel' }}
-            </h2>
-            <div class="dialog__header-actions">
-                @if (issues().length > 0) {
-                    <app-button
-                        iconSize="0.75rem"
-                        type="secondary"
-                        mod="small"
-                        leftIcon="exclamation-circle"
-                        [attr.aria-expanded]="isIssuesPanelOpen()"
-                        [attr.aria-label]="
-                            issues().length + ' issues. ' + (isIssuesPanelOpen() ? 'Hide' : 'Show') + ' issues panel'
-                        "
-                        (click)="toggleIssuesPanel()"
-                    >
-                        Show Issues
-                    </app-button>
-                }
-            </div>
-        </div>
+        @if (issues().length > 0) {
+            <app-button
+                dialogHeaderActions
+                iconSize="0.75rem"
+                type="secondary"
+                mod="small"
+                leftIcon="exclamation-circle"
+                [attr.aria-expanded]="isIssuesPanelOpen()"
+                [attr.aria-label]="
+                    issues().length + ' issues. ' + (isIssuesPanelOpen() ? 'Hide' : 'Show') + ' issues panel'
+                "
+                (click)="toggleIssuesPanel()"
+            >
+                Show Issues
+            </app-button>
+        }
 
-        <app-error-banner
-            class="dialog__banner"
-            [message]="errorMessage()"
-        />
+        <app-error-banner [message]="errorMessage()" />
 
         <form
             class="dialog__body"
@@ -42,6 +35,7 @@
                         label="Channel Name"
                         formControlName="name"
                         [required]="true"
+                        [autofocus]="true"
                         placeholder="e.g. Support Line"
                     />
                 </div>
@@ -120,25 +114,25 @@
             </section>
         </form>
 
-        <div class="dialog__footer">
-            <app-button
-                type="outline-primary"
-                (click)="onCancel()"
-                >Cancel</app-button
-            >
-            <app-button
-                type="primary"
-                (click)="onSubmit()"
-                [disabled]="form.invalid || isSubmitting()"
-            >
-                @if (isSubmitting()) {
-                    {{ data.action === 'create' ? 'Creating…' : 'Saving…' }}
-                } @else {
-                    {{ data.action === 'create' ? 'Create' : 'Save' }}
-                }
-            </app-button>
-        </div>
-    </div>
+        <app-button
+            dialogFooter="cancel"
+            type="outline-primary"
+            (click)="onCancel()"
+            >Cancel</app-button
+        >
+        <app-button
+            dialogFooter
+            type="primary"
+            (click)="onSubmit()"
+            [disabled]="form.invalid || isSubmitting()"
+        >
+            @if (isSubmitting()) {
+                {{ data.action === 'create' ? 'Creating…' : 'Saving…' }}
+            } @else {
+                {{ data.action === 'create' ? 'Create' : 'Save' }}
+            }
+        </app-button>
+    </app-dialog-shell>
 
     @if (isIssuesPanelOpen() && issues().length > 0) {
         <app-issues-panel

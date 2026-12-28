@@ -103,7 +103,7 @@ class GraphBulkSaveService:
     @transaction.atomic
     def save(self, graph: Graph, validated_input: dict, request=None) -> Graph:
         # Thread the request so node/edge serializers can org-scope their FK
-        # fields (e.g. CrewNode.crew_id, SubGraphNode.subgraph). Without it those
+        # fields (e.g. SubGraphNode.subgraph). Without it those
         # fields deny all pks rather than falling back to an unfiltered queryset.
         self._request = request
         expected_save_version = validated_input["save_version"]

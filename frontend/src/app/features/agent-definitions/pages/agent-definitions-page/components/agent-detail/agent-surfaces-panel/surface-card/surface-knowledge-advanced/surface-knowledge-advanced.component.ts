@@ -18,13 +18,12 @@ import { RagTabComponent, SelectComponent, SelectItem, TabButtonComponent } from
 import { DEFAULT_STEP_SIZE } from '@shared/constants';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { AgentSearchConfigs, GraphSearchMethod, NaiveRagSearchConfig } from '@shared/models';
-import { RAG_SUGGEST_API } from '@shared/services';
+import { RAG_SUGGEST_API, RagSuggestApiService } from '@shared/services';
 import { Subscription } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
 
 import { ToastService } from '../../../../../../../../../services/notifications';
 import { CollectionsApiService } from '../../../../../../../../knowledge-sources/services/collections-api.service';
-import { AgentsService } from '../../../../../../../../staff/services/staff.service';
 import { SurfaceKnowledge } from '../../../../../../../models/surface.model';
 import { SurfaceCollectionOption } from '../../../../../../../models/surface-card.model';
 
@@ -43,7 +42,7 @@ type RagKind = 'naive' | 'graph' | null;
     templateUrl: './surface-knowledge-advanced.component.html',
     styleUrls: ['./surface-knowledge-advanced.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-    providers: [{ provide: RAG_SUGGEST_API, useExisting: AgentsService }],
+    providers: [{ provide: RAG_SUGGEST_API, useExisting: RagSuggestApiService }],
 })
 export class SurfaceKnowledgeAdvancedComponent implements OnDestroy {
     protected readonly DEFAULT_STEP_SIZE = DEFAULT_STEP_SIZE;

@@ -7,10 +7,11 @@ Fixtures that take `client_as`, `admin_acme` or `acme` need the cross-org fixtur
 import pytest
 from rbac.models.enums import Permission, ResourceType
 from ai_models.models import LLMConfig
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tables.services.secrets import secret_service
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
 from tests.helpers import InlineExecutor
+from tools.models import PythonCodeTool
 from user_audit import background, recorder
 
 

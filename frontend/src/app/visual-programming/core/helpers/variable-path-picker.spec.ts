@@ -48,6 +48,32 @@ class RowsHostComponent {
     readonly picker = new VariablePathPicker(this.rows);
 }
 
+// The same rows inside a modal dialog, which hides from screen readers whatever it does not own.
+@Component({
+    template: `
+        <div
+            aria-modal="true"
+            data-test="dialog"
+        >
+            <input
+                class="row-value"
+                value="variables."
+                (focus)="picker.onFocus(0, $event)"
+                (input)="picker.onInput(0, $event)"
+                (keydown)="picker.onKeydown(0, $event)"
+                (blur)="picker.onBlur(0, $event)"
+            />
+        </div>
+    `,
+})
+class ModalRowsHostComponent {
+    readonly rows: VariablePathPickerRows = {
+        itemsFor: () => buildVariablePickerItems(STATE),
+        insert: (): void => {},
+    };
+    readonly picker = new VariablePathPicker(this.rows);
+}
+
 describe('buildVariablePickerItems', () => {
     it('lists every variable path, each parent first, tagged and indented by depth', () => {
         expect(buildVariablePickerItems(STATE)).toEqual([
@@ -203,5 +229,36 @@ describe('VariablePathPicker', () => {
         type(0, 'variables.pl|0');
 
         expect(listed()).toEqual(['variables.plan']);
+    });
+});
+
+describe('VariablePathPicker in a modal dialog', () => {
+    let fixture: ComponentFixture<ModalRowsHostComponent>;
+
+    beforeEach(() => {
+        fixture = TestBed.createComponent(ModalRowsHostComponent);
+        fixture.detectChanges();
+    });
+
+    afterEach(() => fixture.destroy());
+
+    function ownedIds(): string[] {
+        const dialog = (fixture.nativeElement as HTMLElement).querySelector('[data-test="dialog"]')!;
+        return (dialog.getAttribute('aria-owns') ?? '').split(' ').filter(Boolean);
+    }
+
+    it("puts the list's pane in the dialog's aria-owns while the list is open", () => {
+        const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('.row-value')!;
+        input.value = 'variables.pl';
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+        const pane = document.querySelector('app-var-picker-flat')!.closest('.cdk-overlay-pane')!;
+
+        expect(ownedIds()).toEqual([pane.id]);
+
+        document.querySelector<HTMLElement>('.vpf-item')!.click();
+        fixture.detectChanges();
+
+        expect(ownedIds()).toEqual([]);
     });
 });

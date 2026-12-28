@@ -1,8 +1,8 @@
 <div class="empty">
     <app-svg-icon
-        icon="agents"
+        [icon]="toolsOnly() ? 'tools' : 'agents'"
         size="48px"
         class="empty__icon"
     />
-    <span>Select a node to view details</span>
+    <span>Select a {{ toolsOnly() ? 'tool' : 'node' }} to view details</span>
 </div>

@@ -67,7 +67,7 @@ class AuditFilterPresetCopySerializer(serializers.Serializer):
 
 class AuditFilterPresetImportFileSerializer(serializers.Serializer):
     """The actual upload - the `.zip` an export job produced, or the `.json` of an
-    older export, attached as multipart/form-data (matches the Agent/Crew/Graph
+    older export, attached as multipart/form-data (matches the Graph
     import convention - see ImportRequestSerializer) rather than pasted as
     a raw JSON request body. Each preset in it is then validated by
     AuditFilterPresetEntitySerializer inside AuditFilterPresetStrategy."""

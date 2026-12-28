@@ -42,6 +42,7 @@ class UserResponseSerializer(serializers.ModelSerializer):
             "avatar_url",
             "is_superadmin",
             "is_active",
+            "last_login",
             "created_at",
             "updated_at",
             "memberships",

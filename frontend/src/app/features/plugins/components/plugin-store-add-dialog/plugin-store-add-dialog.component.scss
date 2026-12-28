@@ -1,7 +1,7 @@
 @use '../plugin-dialog' as plugin-dialog;
 @use '../plugin-store-table' as plugin-store-table;
 
-@include plugin-dialog.plugin-dialog(640px);
+@include plugin-dialog.plugin-refusal(dialog__error);
 
 .add__summary,
 .add__subtitle,

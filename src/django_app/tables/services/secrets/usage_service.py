@@ -191,12 +191,12 @@ class SecretUsageService:
 
     @staticmethod
     def _named_items(*, hits: list[UsageHit]) -> list[dict]:
-        """One item per distinct resource type and display name."""
+        """One item per distinct resource type and id; namesakes stay separate items."""
+        names = {(hit.resource_type, hit.resource_id): hit.resource_name for hit in hits}
         return [
-            {"name": name, "type": resource_type}
-            for resource_type, name in sorted(
-                {(hit.resource_type, hit.resource_name) for hit in hits},
-                key=lambda item: (item[1], item[0]),
+            {"id": resource_id, "name": name, "type": resource_type}
+            for (resource_type, resource_id), name in sorted(
+                names.items(), key=lambda item: (item[1], item[0][0], item[0][1])
             )
         ]
 

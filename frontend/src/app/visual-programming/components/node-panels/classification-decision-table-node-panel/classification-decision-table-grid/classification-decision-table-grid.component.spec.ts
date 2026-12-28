@@ -1,6 +1,8 @@
+import { Dialog, DialogConfig, DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { of } from 'rxjs';
 
 import { ConditionGroup } from '../../../../core/models/decision-table.model';
 import {
@@ -302,3 +304,21 @@ describe(
         });
     }
 );
+
+describe('ClassificationDecisionTableGridComponent group dialog', () => {
+    // The group dialog has no Esc of its own: an opener's disableClose would leave Esc doing nothing.
+    it('opens the edit group dialog without disableClose, and keeps the groups when it closes with nothing', () => {
+        TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+        const open = vi
+            .spyOn(TestBed.inject(Dialog), 'open')
+            .mockReturnValue({ closed: of(undefined) } as unknown as DialogRef<unknown, unknown>);
+        const grid = TestBed.createComponent(ClassificationDecisionTableGridComponent).componentInstance;
+        const sections = grid.sectionsState();
+
+        grid.openEditGroupDialog('billing', new MouseEvent('click'));
+
+        expect(open).toHaveBeenCalledOnce();
+        expect((open.mock.calls[0][1] as DialogConfig).disableClose).not.toBe(true);
+        expect(grid.sectionsState()).toBe(sections);
+    });
+});

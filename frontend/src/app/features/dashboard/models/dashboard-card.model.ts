@@ -9,4 +9,5 @@ export interface DashboardResourceCard {
     value: number;
     details: DashboardCardDetail[];
     link: string;
+    linkQueryParams?: Record<string, string>;
 }

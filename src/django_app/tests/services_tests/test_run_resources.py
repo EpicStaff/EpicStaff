@@ -133,7 +133,7 @@ class World:
 
     def python_tool(self):
         return self.make(
-            "tables.PythonCodeTool",
+            "tools.PythonCodeTool",
             name=self.name("tool"),
             description="tool",
             python_code=self.python_code(),
@@ -142,7 +142,7 @@ class World:
 
     def mcp_tool(self):
         return self.make(
-            "tables.McpTool",
+            "tools.McpTool",
             name=self.name("mcp"),
             transport="https://mcp.example.com/sse",
             tool_name="search",

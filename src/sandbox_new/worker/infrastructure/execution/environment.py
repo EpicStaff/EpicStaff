@@ -19,4 +19,8 @@ def build_base_env(python_executable: str | Path) -> dict[str, str]:
         "PYTHONUNBUFFERED": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PATH": os.pathsep.join([str(venv_bin), "/usr/local/bin", "/usr/bin", "/bin"]),
+        # Without it every `import litellm` in the child (a tool that uses LiteLLM) requests
+        # the model price list from raw.githubusercontent.com; with it LiteLLM reads the copy
+        # in its package. The worker image's ENV cannot set it: the child inherits nothing.
+        "LITELLM_LOCAL_MODEL_COST_MAP": "True",
     }

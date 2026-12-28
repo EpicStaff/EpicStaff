@@ -1,11 +1,16 @@
 import { DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { getDebugNode } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
-import type { Mock } from 'vitest';
+import { NgControl } from '@angular/forms';
 
 import { ConfigService } from '../../../../services/config';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { MarketListedKey, MarketSource } from '../../models/market.model';
 import { buildErrorBody, buildProblemListErrorBody } from '../../testing/plugin-error-fixtures';
 import {
@@ -39,7 +44,7 @@ describe('MarketSourceAddDialogComponent', () => {
     let fixture: ComponentFixture<MarketSourceAddDialogComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: { close: Mock<(result?: MarketSource) => void>; keydownEvents: Subject<KeyboardEvent> };
+    let dialogRef: FakeDialogRef<MarketSource>;
 
     function text(node: Element | null | undefined): string {
         return node?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -128,7 +133,7 @@ describe('MarketSourceAddDialogComponent', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [MarketSourceAddDialogComponent],
             providers: [
@@ -179,7 +184,7 @@ describe('MarketSourceAddDialogComponent', () => {
         expect(key).toContain('SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU');
         expect(key).toContain('Key id A1B2C3D4E5F60718');
         expect(key).toContain('Compare this fingerprint with the one the market publishes');
-        expect(text(element.querySelector('.dialog__body'))).not.toContain("you'll be asked to confirm");
+        expect(text(element.querySelector('.dialog-shell__body'))).not.toContain("you'll be asked to confirm");
         expect(tokenInput()).toBeNull();
         expect(element.querySelector('[role="alert"]')).toBeNull();
         expect(button('Add source')!.disabled).toBe(false);
@@ -428,17 +433,30 @@ describe('MarketSourceAddDialogComponent', () => {
             // afterEach: no preview was sent.
         });
 
-        it.each(['Cancel', 'Escape'])('drops the token when the dialog closes with %s', (how) => {
+        it('drops the token when the dialog closes with Cancel', () => {
             typeUrl('https://market.acme.example/');
             click('The market is private? Enter its read token');
             typeToken(TOKEN);
 
-            if (how === 'Cancel') click('Cancel');
-            else dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape' }));
+            click('Cancel');
             fixture.detectChanges();
 
             expect(dialogRef.close).toHaveBeenCalledWith(undefined);
             expect(tokenInput()!.value).toBe('');
+        });
+
+        // Esc closes through the dialog frame, not Cancel: the token goes when the closed dialog is destroyed.
+        it('drops the token once the dialog that Escape closed is destroyed', () => {
+            typeUrl('https://market.acme.example/');
+            click('The market is private? Enter its read token');
+            typeToken(TOKEN);
+            const token = getDebugNode(tokenInput())!.injector.get(NgControl).control!;
+
+            dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+            fixture.destroy();
+
+            expect(closeResults(dialogRef.close)).toEqual([undefined]);
+            expect(token.value ?? '').toBe('');
         });
 
         it('never shows the token as text', () => {

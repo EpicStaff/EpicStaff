@@ -3,11 +3,16 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { UnsavedChangesDialogService, UnsavedChangesResult } from '@shared/components';
-import { of, Subject } from 'rxjs';
+import { of } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { ModelPolicyProvider, OrganizationModelPolicy } from '../../models/model-policy.model';
 import { AllowedModelsEditorComponent, AllowedModelsEditorData } from './allowed-models-editor.component';
 
@@ -57,7 +62,7 @@ describe('AllowedModelsEditorComponent', () => {
     let fixture: ComponentFixture<AllowedModelsEditorComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: { close: Mock; keydownEvents: Subject<KeyboardEvent> };
+    let dialogRef: FakeDialogRef;
     let toast: { success: Mock; error: Mock };
     let unsavedChanges: { confirm: Mock };
 
@@ -65,7 +70,7 @@ describe('AllowedModelsEditorComponent', () => {
     function create(): void {
         vi.useFakeTimers();
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        dialogRef = createFakeDialogRef();
         toast = { success: vi.fn(), error: vi.fn() };
         unsavedChanges = { confirm: vi.fn() };
         const data: AllowedModelsEditorData = { organizationId: 7, organizationName: 'Acme' };
@@ -206,7 +211,7 @@ describe('AllowedModelsEditorComponent', () => {
     }
 
     function clickButton(label: string): void {
-        Array.from(element.querySelectorAll<HTMLButtonElement>('.header app-button button'))
+        Array.from(element.querySelectorAll<HTMLButtonElement>('header app-button button'))
             .find((button) => button.textContent?.trim() === label)!
             .click();
         settle();
@@ -505,7 +510,7 @@ describe('AllowedModelsEditorComponent', () => {
         clickButton('Save');
         clickButton('Save');
         clickButton('Cancel');
-        press(element.querySelector('.dialog')!, 'Escape');
+        press(element.querySelector('app-dialog-shell')!, 'Escape');
 
         expect(unsavedChanges.confirm).not.toHaveBeenCalled();
         expect(dialogRef.close).not.toHaveBeenCalled();
@@ -521,7 +526,7 @@ describe('AllowedModelsEditorComponent', () => {
         press(searchInput(), 'Enter');
         http.expectNone({ method: 'PATCH', url: POLICY_URL });
 
-        press(element.querySelector('.dialog')!, 'Enter');
+        press(element.querySelector('app-dialog-shell')!, 'Enter');
         expectPatch().flush(POLICY);
     });
 
@@ -551,25 +556,39 @@ describe('AllowedModelsEditorComponent', () => {
         clickButton('Cancel');
 
         expect(unsavedChanges.confirm).not.toHaveBeenCalled();
-        expect(dialogRef.close).toHaveBeenCalledWith();
+        expect(dialogRef.close).toHaveBeenCalledWith(undefined);
     });
 
-    it.each([
-        { answer: 'dont-save', closed: true },
-        { answer: 'cancel', closed: false },
-    ] satisfies { answer: UnsavedChangesResult; closed: boolean }[])(
-        'asks on Cancel after a change; $answer closes: $closed',
-        ({ answer, closed }) => {
-            render();
-            clickProviderBox('Anthropic');
-            unsavedChanges.confirm.mockReturnValue(of(answer));
+    // 'save' saves from the question itself (its onSave), then closes as saved; 'cancel' keeps the edits open.
+    it.each<{ trigger: string; dismiss: () => void; answer: UnsavedChangesResult; closedWith: unknown[] }>([
+        { trigger: 'Cancel', dismiss: () => clickButton('Cancel'), answer: 'save', closedWith: [true] },
+        { trigger: 'Cancel', dismiss: () => clickButton('Cancel'), answer: 'dont-save', closedWith: [undefined] },
+        { trigger: 'Cancel', dismiss: () => clickButton('Cancel'), answer: 'cancel', closedWith: [] },
+        {
+            trigger: 'Escape',
+            dismiss: () => press(element.querySelector('app-dialog-shell')!, 'Escape'),
+            answer: 'dont-save',
+            closedWith: [undefined],
+        },
+        {
+            trigger: 'a backdrop click',
+            dismiss: () => {
+                dialogRef.backdropClick.next(new MouseEvent('click'));
+                settle();
+            },
+            answer: 'dont-save',
+            closedWith: [undefined],
+        },
+    ])('asks on $trigger after a change; $answer closes with $closedWith', ({ dismiss, answer, closedWith }) => {
+        render();
+        clickProviderBox('Anthropic');
+        unsavedChanges.confirm.mockReturnValue(of(answer));
 
-            clickButton('Cancel');
+        dismiss();
 
-            expect(unsavedChanges.confirm).toHaveBeenCalledTimes(1);
-            expect(dialogRef.close.mock.calls.length > 0).toBe(closed);
-        }
-    );
+        expect(unsavedChanges.confirm).toHaveBeenCalledTimes(1);
+        expect(closeResults(dialogRef.close)).toEqual(closedWith);
+    });
 
     it('asks on Cancel when only the LLM switch changed, and closes without asking once it is pressed back', () => {
         render();
@@ -584,6 +603,6 @@ describe('AllowedModelsEditorComponent', () => {
         clickSwitch(LLM_SWITCH);
         clickButton('Cancel');
         expect(unsavedChanges.confirm).toHaveBeenCalledTimes(1);
-        expect(dialogRef.close).toHaveBeenCalledWith();
+        expect(dialogRef.close).toHaveBeenCalledWith(undefined);
     });
 });

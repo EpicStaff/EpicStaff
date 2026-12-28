@@ -27,6 +27,7 @@ import {
     dialogShellConfig,
     EditButtonComponent,
     FetchErrorStateComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectComponent,
@@ -310,11 +311,12 @@ export class SecretsSectionComponent implements OnInit {
     }
 
     public onOpenUsage(row: TableRow): void {
-        this.dialog.open(SecretUsageDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            data: { secretId: row['id'] as number, secretName: row['name'] as string },
-        });
+        this.dialog.open(
+            SecretUsageDialogComponent,
+            largeDialogShellConfig({
+                data: { secretId: row['id'] as number, secretName: row['name'] as string },
+            })
+        );
     }
 
     /** The deleted row's button, or the bulk Delete gone with the selection, had the focus: it goes to Add Secret. */

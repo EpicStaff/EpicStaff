@@ -3,7 +3,7 @@
     flex-direction: column;
     height: 100%;
     width: 100%;
-    padding: 2rem 0 0 2.5rem;
+    padding: 2rem 0 0 var(--space-4xl);
 
     &__title {
         display: flex;

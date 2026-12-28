@@ -1,0 +1,81 @@
+@use '../../detail-section';
+
+:host {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+// Full-width sections, laid out like the agent detail (agent-detail.component.scss).
+.tool-pane {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-gutter: stable;
+    color: var(--color-text-primary);
+
+    @include detail-section.styles;
+    @include detail-section.fields;
+}
+
+.save-error {
+    display: block;
+    margin: 1rem 3.125rem 0 1.875rem;
+}
+
+// Name | Tool Name; Transport; Auth | both timeouts. One column on narrow screens.
+.mcp-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+        'name tool-name'
+        'labels labels'
+        'transport transport'
+        'auth timeouts';
+    gap: 1rem;
+    align-items: start;
+
+    &__name {
+        grid-area: name;
+    }
+
+    &__tool-name {
+        grid-area: tool-name;
+    }
+
+    &__labels {
+        grid-area: labels;
+    }
+
+    &__transport {
+        grid-area: transport;
+    }
+
+    &__auth {
+        grid-area: auth;
+    }
+
+    &__timeouts {
+        grid-area: timeouts;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+    }
+
+    @media (max-width: 900px) {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas:
+            'name'
+            'labels'
+            'tool-name'
+            'transport'
+            'auth'
+            'timeouts';
+    }
+}

@@ -1,7 +1,7 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ButtonComponent } from '@shared/components';
+import { ButtonComponent, largeDialogShellConfig } from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { ImportedEntityStoragesService } from '@shared/services';
@@ -140,19 +140,20 @@ export class CollectionsImportComponent {
         fileData: ImportFileData,
         importFn: () => Observable<ImportResult | null>
     ): Observable<ImportResult | null> {
-        const reviewRef = this.dialog.open<ImportReviewDialogCloseResult>(ImportReviewDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            // On the dialog itself, not its first button: Enter imports from there.
-            autoFocus: 'dialog',
-            data: {
-                importResult: buildPreviewImportResult(fileData, {
-                    isRealtimeEnabled: this.configService.isRealtimeEnabled,
-                }),
-                reviewItems,
-                importFn,
-            },
-        });
+        const reviewRef = this.dialog.open<ImportReviewDialogCloseResult>(
+            ImportReviewDialogComponent,
+            largeDialogShellConfig({
+                // On the dialog itself, not its first button: Enter imports from there.
+                autoFocus: 'dialog',
+                data: {
+                    importResult: buildPreviewImportResult(fileData, {
+                        isRealtimeEnabled: this.configService.isRealtimeEnabled,
+                    }),
+                    reviewItems,
+                    importFn,
+                },
+            })
+        );
         // The dialog reports a failed import itself and stays open; a cancel imports nothing.
         return reviewRef.closed.pipe(
             switchMap((closeResult) =>
@@ -177,11 +178,12 @@ export class CollectionsImportComponent {
 
     private finishImport({ result, fileData }: CollectionImport): void {
         if (result) {
-            this.dialog.open(ImportResultDialogComponent, {
-                width: 'calc(100vw - 2rem)',
-                height: 'calc(100vh - 2rem)',
-                data: { importResult: enrichImportResult(result, fileData) },
-            });
+            this.dialog.open(
+                ImportResultDialogComponent,
+                largeDialogShellConfig({
+                    data: { importResult: enrichImportResult(result, fileData) },
+                })
+            );
             this.importedEntityStorages.invalidateImported(result);
         } else {
             this.toastService.warning(IMPORT_WITHOUT_SUMMARY_MESSAGE);

@@ -17,6 +17,7 @@ import { Router, RouterModule } from '@angular/router';
 // import { ToastService } from '../../../../../../services/notifications';
 import {
     AppSvgIconComponent,
+    dialogShellConfig,
     GraphSessionStatusBadgeComponent,
     Spinner2Component,
     StatusBadgeComponent,
@@ -180,20 +181,22 @@ export class FlowHeaderComponent {
 
     openRenameDialog(): void {
         if (!this.graph) return;
-        const dialogRef = this.dialog.open<GraphDto>(FlowRenameDialogComponent, {
-            data: {
-                flowName: this.graph.name,
-                flow: {
-                    id: this.graph.id,
-                    name: this.graph.name,
-                    description: this.graph.description || '',
-                    label_ids: this.graph.label_ids || [],
-                    save_version: this.graph.save_version,
+        const dialogRef = this.dialog.open<GraphDto>(
+            FlowRenameDialogComponent,
+            dialogShellConfig({
+                data: {
+                    flowName: this.graph.name,
+                    flow: {
+                        id: this.graph.id,
+                        name: this.graph.name,
+                        description: this.graph.description || '',
+                        label_ids: this.graph.label_ids || [],
+                        save_version: this.graph.save_version,
+                    },
                 },
-            },
-            width: '500px',
-            providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
-        });
+                providers: [{ provide: LABELS_STORE, useExisting: LabelsStorageService }],
+            })
+        );
 
         dialogRef.closed.subscribe((result) => {
             if (result && typeof result === 'object' && 'id' in result) {

@@ -13,9 +13,10 @@ from rbac.models.enums import Permission, ResourceType
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.strategies.surface import SurfaceStrategy
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tables.services.secrets.exceptions import SecretUseDeniedError
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool
 
 MARKER_SETTINGS = {"db_uri": "epicstaff_secret(prod_db)"}
 

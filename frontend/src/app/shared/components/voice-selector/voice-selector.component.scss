@@ -46,62 +46,59 @@
             }
         }
     }
+}
 
-    .dropdown-menu {
-        position: absolute;
-        top: calc(100% + 5px);
-        left: 0;
-        right: 0;
-        max-height: 250px;
-        overflow-y: auto;
-        background-color: var(--graphite-780);
-        border: 1px solid var(--white-alpha-20);
-        border-radius: 4px;
-        z-index: 10;
-        box-shadow: 0 4px 12px var(--black-alpha-50);
+// Rendered in an overlay pane, outside the selector, as wide as the trigger.
+.dropdown-menu {
+    width: 100%;
+    max-height: 250px;
+    overflow-y: auto;
+    background-color: var(--graphite-780);
+    border: 1px solid var(--white-alpha-20);
+    border-radius: 4px;
+    box-shadow: 0 4px 12px var(--black-alpha-50);
 
-        .dropdown-item {
-            display: flex;
-            width: 100%;
-            border: none;
-            background: transparent;
-            font-family: inherit;
-            text-align: left;
-            align-items: baseline;
-            gap: 8px;
-            padding: 10px 12px;
-            color: var(--gray-110);
-            font-size: 0.875rem;
-            cursor: pointer;
-            transition: background-color 0.2s ease;
+    .dropdown-item {
+        display: flex;
+        width: 100%;
+        border: none;
+        background: transparent;
+        font-family: inherit;
+        text-align: left;
+        align-items: baseline;
+        gap: 8px;
+        padding: 10px 12px;
+        color: var(--gray-110);
+        font-size: 0.875rem;
+        cursor: pointer;
+        transition: background-color 0.2s ease;
 
-            &:is(:hover, :focus-visible) {
-                background-color: var(--graphite-640);
+        &:is(:hover, :focus-visible) {
+            background-color: var(--graphite-640);
+        }
+
+        // Inside the scrolling menu, which clips anything drawn outside it.
+        &:focus-visible {
+            outline-offset: -2px;
+        }
+
+        &.selected {
+            background-color: var(--blue-450);
+            color: var(--white);
+            font-weight: 500;
+
+            .dropdown-item__desc {
+                color: var(--color-text-subtle);
             }
+        }
 
-            // Inside the scrolling menu, which clips anything drawn outside it.
-            &:focus-visible {
-                outline-offset: -2px;
-            }
+        &__name {
+            flex-shrink: 0;
+        }
 
-            &.selected {
-                background-color: var(--blue-450);
-                color: var(--white);
-                font-weight: 500;
-
-                .dropdown-item__desc {
-                    color: var(--color-text-subtle);
-                }
-            }
-
-            &__name {
-                flex-shrink: 0;
-            }
-
-            &__desc {
-                font-size: 0.75rem;
-                color: var(--white-alpha-40);
-            }
+        &__desc {
+            font-size: 0.75rem;
+            color: var(--white-alpha-40);
         }
     }
 }

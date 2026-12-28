@@ -18,7 +18,13 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, BlobPreviewComponent, ButtonComponent, canPreviewFilePart } from '@shared/components';
+import {
+    AppSvgIconComponent,
+    BlobPreviewComponent,
+    ButtonComponent,
+    canPreviewFilePart,
+    SidebarToggleButtonComponent,
+} from '@shared/components';
 import { HasPermissionDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { isFocusLost } from '@shared/utils';
@@ -46,6 +52,7 @@ function resolvePreviewMode(item: StorageItem | null): PreviewMode {
     imports: [
         CdkTrapFocus,
         AppSvgIconComponent,
+        SidebarToggleButtonComponent,
         BlobPreviewComponent,
         ButtonComponent,
         MatTooltipModule,
@@ -60,13 +67,12 @@ export class StoragePreviewComponent {
     selectedItems = input<StorageItem[]>([]);
     showSidebar = input(true);
     content = input<string | null>(null);
-    readOnly = input<boolean>(false);
     toggleSidebar = output<void>();
     contextAction = output<{ action: string; item: StorageItem; selectedItems?: StorageItem[] }>();
     breadcrumbClick = output<string>();
 
     private readonly kebabButton = viewChild<ElementRef<HTMLButtonElement>>('kebabButton');
-    private readonly toggleSidebarButton = viewChild.required<ElementRef<HTMLButtonElement>>('toggleSidebarButton');
+    private readonly sidebarToggle = viewChild(SidebarToggleButtonComponent);
 
     private destroyRef = inject(DestroyRef);
     private storageApiService = inject(StorageApiService);
@@ -164,7 +170,7 @@ export class StoragePreviewComponent {
         if (!lastFocused || lastFocused.isConnected) return;
         this.lastFocusedHeaderControl = null;
         if (!isFocusLost(this.document)) return;
-        this.toggleSidebarButton().nativeElement.focus();
+        this.sidebarToggle()?.focus();
     }
 
     private loadPreview(currentItem: StorageItem | null): Observable<Blob> {

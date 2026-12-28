@@ -15,9 +15,9 @@ from agents.models import (
     ToolMode,
 )
 from tables.models.graph_models import AgentNode, Graph, TaskNode
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
+from tools.models import McpTool, PythonCodeTool
 
 
 def python_usage_detail_url(tool_id) -> str:

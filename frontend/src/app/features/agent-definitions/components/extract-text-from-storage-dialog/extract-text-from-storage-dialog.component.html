@@ -1,96 +1,76 @@
-<div class="picker">
-    <div class="picker__header">
-        <h2 class="picker__title">Extract Text from Storage</h2>
-        <button
-            type="button"
-            class="picker__close"
-            aria-label="Cancel"
-            matTooltip="Cancel"
-            (click)="onCancel()"
-        >
-            <app-svg-icon
-                icon="x-fill"
-                size="16px"
-            />
-        </button>
+<app-dialog-shell dialogTitle="Extract Text from Storage">
+    <div class="picker__search">
+        <app-svg-icon
+            icon="search"
+            size="0.875rem"
+            class="picker__search-icon"
+        />
+        <input
+            class="picker__search-input"
+            type="text"
+            placeholder="Search folders, files..."
+            aria-label="Search folders, files"
+            cdkFocusInitial
+            [ngModel]="searchQuery()"
+            (ngModelChange)="searchQuery.set($event)"
+            [ngModelOptions]="{ standalone: true }"
+        />
     </div>
 
-    <div class="picker__toolbar">
-        <div class="picker__search">
-            <app-svg-icon
-                icon="search"
-                size="0.875rem"
-                class="picker__search-icon"
-            />
-            <input
-                class="picker__search-input"
-                type="text"
-                placeholder="Search folders, files..."
-                aria-label="Search folders, files"
-                cdkFocusInitial
-                [ngModel]="searchQuery()"
-                (ngModelChange)="searchQuery.set($event)"
-                [ngModelOptions]="{ standalone: true }"
-            />
-        </div>
-    </div>
-
-    <div class="picker__body">
-        <div class="picker__file-list">
-            @if (isLoadingRoot()) {
-                <div class="picker__state">Loading files...</div>
-            } @else if (visibleNodes().length === 0) {
-                <div class="picker__state">No text files found</div>
-            } @else {
-                <div class="picker__list-content">
-                    @for (node of visibleNodes(); track node.path) {
-                        <div
-                            class="picker__item"
-                            [style.padding-left.px]="8 + node.level * 20"
-                            (click)="onNodeClick(node)"
-                        >
-                            @if (node.type === 'folder' && (node.hasChildren || node.isExpanded)) {
-                                <!-- The name expands the folder from the keyboard, so the chevron is mouse-only. -->
-                                <button
-                                    type="button"
-                                    tabindex="-1"
-                                    class="picker__chevron"
-                                    [class.picker__chevron--open]="node.isExpanded"
-                                    [attr.aria-label]="node.isExpanded ? 'Collapse' : 'Expand'"
-                                    [matTooltip]="node.isExpanded ? 'Collapse' : 'Expand'"
-                                    (click)="toggleExpand($event, node)"
-                                >
-                                    <app-svg-icon
-                                        icon="expand"
-                                        size="0.5rem"
-                                    />
-                                </button>
-                            } @else {
-                                <span class="picker__chevron-gap"></span>
-                            }
-
-                            <app-svg-icon
-                                class="picker__file-icon"
-                                [icon]="getFileIcon(node)"
-                                size="13px"
-                            />
-
-                            <!-- The row's action for the keyboard; its click reaches the row's handler. -->
+    <div class="picker__file-list">
+        @if (isLoadingRoot()) {
+            <div class="picker__state">Loading files...</div>
+        } @else if (visibleNodes().length === 0) {
+            <div class="picker__state">No text files found</div>
+        } @else {
+            <div class="picker__list-content">
+                @for (node of visibleNodes(); track node.path) {
+                    <div
+                        class="picker__item"
+                        [style.padding-left.px]="8 + node.level * 20"
+                        (click)="onNodeClick(node)"
+                    >
+                        @if (node.type === 'folder' && (node.hasChildren || node.isExpanded)) {
+                            <!-- The name expands the folder from the keyboard, so the chevron is mouse-only. -->
                             <button
                                 type="button"
-                                class="picker__item-name"
-                                [attr.aria-expanded]="node.type === 'folder' ? node.isExpanded : null"
+                                tabindex="-1"
+                                class="picker__chevron"
+                                [class.picker__chevron--open]="node.isExpanded"
+                                [attr.aria-label]="node.isExpanded ? 'Collapse' : 'Expand'"
+                                [matTooltip]="node.isExpanded ? 'Collapse' : 'Expand'"
+                                (click)="toggleExpand($event, node)"
                             >
-                                {{ node.name }}
+                                <app-svg-icon
+                                    icon="expand"
+                                    size="0.5rem"
+                                />
                             </button>
+                        } @else {
+                            <span class="picker__chevron-gap"></span>
+                        }
 
-                            @if (node.isLoading) {
-                                <span class="picker__node-spinner">...</span>
-                            }
-                        </div>
-                    }
-                </div>
-            }
-        </div>
+                        <app-svg-icon
+                            class="picker__file-icon"
+                            [icon]="getFileIcon(node)"
+                            size="13px"
+                        />
+
+                        <!-- The row's action for the keyboard; its click reaches the row's handler. -->
+                        <button
+                            type="button"
+                            class="picker__item-name"
+                            [attr.aria-expanded]="node.type === 'folder' ? node.isExpanded : null"
+                        >
+                            {{ node.name }}
+                        </button>
+
+                        @if (node.isLoading) {
+                            <span class="picker__node-spinner">...</span>
+                        }
+                    </div>
+                }
+            </div>
+        }
     </div>
-</div>
+</app-dialog-shell>

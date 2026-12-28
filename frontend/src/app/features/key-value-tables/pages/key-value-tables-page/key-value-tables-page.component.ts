@@ -3,7 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, effect, inject, OnInit, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
-import { ConfirmationDialogService, ConfirmationResult } from '@shared/components';
+import { ConfirmationDialogService, ConfirmationResult, dialogShellConfig } from '@shared/components';
 import { STORAGE_SIDEBAR_WIDTH_KEY } from '@shared/constants';
 import { ResizableSidebarDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
@@ -105,7 +105,7 @@ export class KeyValueTablesPageComponent implements OnInit {
 
     onCreate(): void {
         this.dialog
-            .open<KeyValueTable | null>(KeyValueTableDialogComponent, { width: '480px' })
+            .open<KeyValueTable | null>(KeyValueTableDialogComponent, dialogShellConfig())
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((table) => {
                 if (!table) return;
@@ -118,10 +118,10 @@ export class KeyValueTablesPageComponent implements OnInit {
 
     onRename(table: KeyValueTable): void {
         this.dialog
-            .open<KeyValueTable | null, KeyValueTableDialogData>(KeyValueTableDialogComponent, {
-                width: '480px',
-                data: { table },
-            })
+            .open<KeyValueTable | null, KeyValueTableDialogData>(
+                KeyValueTableDialogComponent,
+                dialogShellConfig({ data: { table } })
+            )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((renamed) => {
                 if (renamed) this.keyValueTablesStorage.triggerRefresh();

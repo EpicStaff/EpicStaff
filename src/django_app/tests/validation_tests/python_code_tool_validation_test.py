@@ -1,10 +1,8 @@
 import pytest
 
 from tables.exceptions import PythonCodeToolConfigSerializerError
-from tables.models.python_models import PythonCodeTool
-from tables.validators.python_code_tool_config_validator import (
-    PythonCodeToolConfigValidator,
-)
+from tools.models import PythonCodeTool
+from tools.validators.python_code_tool_config_validator import PythonCodeToolConfigValidator
 
 # Nothing below queries the ORM. But tests/conftest.py has an autouse
 # `heal_builtin_roles` fixture that queries the Role table before every db test, and

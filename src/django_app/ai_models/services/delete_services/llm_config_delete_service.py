@@ -43,10 +43,8 @@ class LLMConfigDeleteService(BaseDeleteService):
     LLM_CONFIGS holds the decision model configs linked to the config: deleting it clears
     their link. A flow that reaches the config only through one of them is not in FLOWS.
 
-    Deliberately not counted: `TemplateAgent.*`, the `DefaultModels` row itself
-    and the global `DefaultCrewConfig` / `DefaultAgentConfig` singleton fields --
-    they have no ViewSet or resource type to check the caller's visibility
-    against.
+    Deliberately not counted: the `DefaultModels` row itself, which has no
+    ViewSet or resource type to check the caller's visibility against.
 
     Flow nodes that run an agent (`AgentNode` / `TaskNode`) need no FLOWS source
     of their own: they reach an LLM config through `AgentDefinition.llm_config`,

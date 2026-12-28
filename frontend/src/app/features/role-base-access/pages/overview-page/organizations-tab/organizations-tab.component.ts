@@ -20,7 +20,9 @@ import {
     ButtonComponent,
     ConfirmationDialogService,
     DeleteButtonComponent,
+    dialogShellConfig,
     EditButtonComponent,
+    largeDialogShellConfig,
     LoadingSpinnerComponent,
     SearchComponent,
     SelectItem,
@@ -42,7 +44,6 @@ import { ToastService } from '../../../../../services/notifications';
 import { SystemInfoService } from '../../../../about/services/system-info.service';
 import { AdminsCellComponent } from '../../../components/admins-cell/admins-cell.component';
 import {
-    ALLOWED_MODELS_VIEW_DIALOG_TITLE_ID,
     AllowedModelsViewDialogComponent,
     AllowedModelsViewDialogData,
 } from '../../../components/allowed-models-view-dialog/allowed-models-view-dialog.component';
@@ -185,32 +186,29 @@ export class OrganizationsTabComponent {
 
     onCreateOrganization(): void {
         if (!this.isSuperadmin) return;
-        const ref = this.dialog.open(CreateOrganizationDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-        });
+        const ref = this.dialog.open(CreateOrganizationDialogComponent, largeDialogShellConfig());
         this.refreshOnClose(ref);
     }
 
     onEditOrganization(row: TableRow): void {
         const org = this.organizations().find((o) => o.id === row['id']);
         if (!org) return;
-        const ref = this.dialog.open(CreateOrganizationDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            disableClose: true,
-            data: org,
-        });
+        const ref = this.dialog.open(
+            CreateOrganizationDialogComponent,
+            largeDialogShellConfig({
+                data: org,
+            })
+        );
         this.refreshOnClose(ref);
     }
 
     onViewAllowedModels(row: TableRow): void {
-        this.dialog.open<void, AllowedModelsViewDialogData>(AllowedModelsViewDialogComponent, {
-            width: '560px',
-            ariaLabelledBy: ALLOWED_MODELS_VIEW_DIALOG_TITLE_ID,
-            data: { organizationId: row['id'] as number, organizationName: row['name'] as string },
-        });
+        this.dialog.open<void, AllowedModelsViewDialogData>(
+            AllowedModelsViewDialogComponent,
+            dialogShellConfig({
+                data: { organizationId: row['id'] as number, organizationName: row['name'] as string },
+            })
+        );
     }
 
     private refreshOnClose(ref: DialogRef<unknown, CreateOrganizationDialogComponent>): void {

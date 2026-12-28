@@ -1,0 +1,237 @@
+// The collapsible sections of the Agents page detail panes (agent detail, tool panes): full-width bands between
+// divider lines, a 40px header row with the chevron in a gutter column, the title, and actions on the right.
+$section-gutter: 22px;
+
+@mixin styles {
+    .section {
+        min-width: 0;
+        flex-shrink: 0;
+        overflow: hidden;
+        padding: 1rem 3.125rem 1.25rem 1.875rem;
+        box-shadow: inset 0 1px 0 var(--color-divider-subtle);
+
+        &:last-of-type {
+            box-shadow:
+                inset 0 1px 0 var(--color-divider-subtle),
+                inset 0 -1px 0 var(--color-divider-subtle);
+        }
+    }
+
+    .section__header-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+
+        .section__header {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+    }
+
+    .section__settings {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        width: var(--control-height-sm);
+        height: var(--control-height-sm);
+        padding: 0;
+        background: transparent;
+        border: 1px solid var(--accent-color);
+        border-radius: var(--radius-sm);
+        color: var(--accent-color);
+        cursor: pointer;
+
+        &:is(:hover, :focus-visible) {
+            background: var(--color-ghost-btn-hover);
+        }
+    }
+
+    .section__header {
+        display: grid;
+        grid-template-columns: $section-gutter minmax(0, 1fr);
+        align-items: center;
+        width: 100%;
+        min-width: 0;
+        max-width: 100%;
+        height: 40px;
+        min-height: 40px;
+        padding: 0;
+        overflow: hidden;
+        background: transparent;
+        border: none;
+        color: var(--color-text-primary);
+        cursor: pointer;
+        text-align: left;
+    }
+
+    .section__chevron {
+        color: var(--color-text-primary);
+        transform: rotate(-90deg);
+        transition: transform 0.15s ease;
+        justify-self: start;
+
+        &--open {
+            transform: rotate(0deg);
+        }
+    }
+
+    .section__title {
+        min-width: 0;
+        flex: 1 1 auto;
+        font-size: var(--text-h4-size);
+        font-weight: var(--text-h4-weight);
+        color: var(--color-text-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    // A note after the title, in the title's own size: only its colour sets it apart.
+    .section__title-hint {
+        margin-left: 0.25rem;
+        color: var(--color-text-secondary);
+        white-space: nowrap;
+    }
+
+    .section__body {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        padding: 1rem 0 0 0;
+
+        &[hidden] {
+            display: none;
+        }
+
+        &--placeholder {
+            padding: 0.75rem 1rem 1.5rem $section-gutter;
+            color: var(--color-text-secondary);
+            opacity: 0.7;
+            font-size: 0.85rem;
+        }
+    }
+}
+
+// A field label of the detail panes (Figma): small body text in the full primary colour, 8px above its field.
+@mixin field-label {
+    color: var(--color-text-primary);
+    font-size: var(--text-body-small-size);
+    font-weight: var(--text-body-small-weight);
+    line-height: var(--text-body-small-line-height);
+}
+
+// Field label, input and error styles of the detail panes (the agent detail's).
+@mixin fields {
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+
+        &--stack {
+            flex-direction: row;
+            align-items: flex-end;
+            gap: 1rem;
+
+            > .field {
+                flex: 1 1 0;
+            }
+        }
+
+        &__error {
+            font-size: 0.75rem;
+            color: var(--color-error);
+        }
+    }
+
+    .label {
+        @include field-label;
+
+        .required {
+            color: var(--accent-color);
+            margin-left: 2px;
+        }
+
+        &--with-help {
+            display: flex;
+            align-items: center;
+            gap: 0.375rem;
+        }
+    }
+
+    // A label that shows and hides its field: the section header's chevron before the label text.
+    .label-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.375rem;
+        padding: 0;
+        background: transparent;
+        border: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+
+        &__chevron {
+            transform: rotate(-90deg);
+            transition: transform 0.15s ease;
+
+            &--open {
+                transform: rotate(0deg);
+            }
+        }
+    }
+
+    // A field shown as plain text where it cannot be edited (a built-in tool's name and description).
+    .field__value {
+        margin: 0;
+        font-size: var(--text-body-size);
+        color: var(--color-text-primary);
+        // Keeps the text's own line breaks.
+        white-space: pre-line;
+        word-break: break-word;
+    }
+
+    .text-input,
+    .text-area {
+        width: 100%;
+        padding: 0.5rem 0.75rem;
+        background-color: var(--color-background-body);
+        border: 1px solid var(--color-divider-subtle);
+        border-radius: var(--radius-lg);
+        color: var(--color-text-primary);
+        font-size: 0.875rem;
+        font-family: inherit;
+        box-sizing: border-box;
+
+        &:focus {
+            outline: none;
+            border-color: var(--accent-color);
+        }
+
+        &::placeholder {
+            color: var(--color-text-secondary);
+        }
+    }
+
+    // Shared field components paint --color-input-background; here they take the text inputs' background.
+    app-select,
+    app-node-secrets-field,
+    app-execution-timeout-field {
+        --color-input-background: var(--color-background-body);
+    }
+
+    // Shared field components draw their own labels and corners; here they take the panes' (not globally: the flow
+    // editor and dialogs keep theirs).
+    app-select ::ng-deep .tooltip-label,
+    app-node-secrets-field ::ng-deep .secrets-field label,
+    app-execution-timeout-field ::ng-deep .tooltip-label {
+        @include field-label;
+    }
+
+    app-select ::ng-deep .selector__btn,
+    app-node-secrets-field ::ng-deep .secrets-trigger,
+    app-execution-timeout-field ::ng-deep .execution-timeout__control {
+        border-radius: var(--radius-lg);
+    }
+}

@@ -1,73 +1,60 @@
 <div class="filter">
-    <div class="filter__body">
-        <div class="filter__list">
-            @for (section of sections; track section.id) {
-                <button
-                    type="button"
-                    class="filter__item"
-                    [class.filter__item--locked]="section.locked"
-                    role="checkbox"
-                    [attr.aria-checked]="isChecked(section.id)"
-                    [attr.aria-disabled]="section.locked || null"
-                    [matTooltip]="section.locked ? 'Always shown' : ''"
-                    (click)="toggle(section)"
+    <div
+        class="filter__list"
+        cdkDropList
+        cdkDropListLockAxis="y"
+        [cdkDropListData]="sections()"
+        [cdkDropListSortPredicate]="canDropAt"
+        (cdkDropListDropped)="onDrop($event)"
+    >
+        @for (section of sections(); track section.id; let index = $index) {
+            <button
+                #row
+                type="button"
+                class="filter__item"
+                [class.filter__item--locked]="section.locked"
+                role="checkbox"
+                cdkDrag
+                [cdkDragData]="section"
+                [cdkDragDisabled]="!!section.locked"
+                [attr.data-section-id]="section.id"
+                [attr.aria-checked]="isChecked(section.id)"
+                [attr.aria-disabled]="section.locked || null"
+                [attr.aria-keyshortcuts]="section.locked ? null : 'Alt+ArrowUp Alt+ArrowDown'"
+                [matTooltip]="section.locked ? 'Always shown, always first' : ''"
+                (click)="toggle(section)"
+                (keydown)="onRowKeydown($event, section, index)"
+            >
+                @if (section.locked) {
+                    <span class="filter__grip"></span>
+                } @else {
+                    <app-svg-icon
+                        class="filter__grip"
+                        icon="drag-handle"
+                        size="12px"
+                    />
+                }
+                <span
+                    class="filter__checkbox"
+                    [class.filter__checkbox--checked]="isChecked(section.id)"
+                    [class.filter__checkbox--disabled]="section.locked"
                 >
-                    <span
-                        class="filter__checkbox"
-                        [class.filter__checkbox--checked]="isChecked(section.id)"
-                        [class.filter__checkbox--disabled]="section.locked"
-                    >
-                        @if (isChecked(section.id)) {
-                            <app-svg-icon
-                                icon="check"
-                                size="10px"
-                            />
-                        }
-                    </span>
-                    <span class="filter__label">{{ section.filterLabel }}</span>
-                    @if (section.locked) {
+                    @if (isChecked(section.id)) {
                         <app-svg-icon
-                            class="filter__lock"
-                            icon="lock"
-                            size="12px"
+                            icon="check"
+                            size="10px"
                         />
                     }
-                </button>
-            } @empty {
-                <div class="filter__empty">No items</div>
-            }
-        </div>
-    </div>
-
-    <div
-        class="filter__footer"
-        [class.filter__footer--hide-clear]="footerStage() >= 1"
-        [class.filter__footer--collapse-save]="footerStage() >= 2"
-        #footer
-    >
-        <app-button
-            class="filter__btn filter__btn--clear"
-            type="outline-primary"
-            [disabled]="!canClear"
-            (click)="onClearFilter()"
-        >
-            Clear filter
-        </app-button>
-        <span class="filter__footer-spacer"></span>
-        <app-button
-            class="filter__btn"
-            type="outline-primary"
-            (click)="onCancel()"
-        >
-            Cancel
-        </app-button>
-        <app-button
-            class="filter__btn filter__btn--save"
-            type="primary"
-            (click)="onSave()"
-        >
-            <span class="word">Save</span>
-            <span class="word word--secondary">Changes</span>
-        </app-button>
+                </span>
+                <span class="filter__label">{{ section.filterLabel }}</span>
+                @if (section.locked) {
+                    <app-svg-icon
+                        class="filter__lock"
+                        icon="lock"
+                        size="12px"
+                    />
+                }
+            </button>
+        }
     </div>
 </div>

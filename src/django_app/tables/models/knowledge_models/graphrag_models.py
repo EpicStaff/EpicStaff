@@ -3,8 +3,14 @@ from django.db import models
 from django.db.models import PositiveIntegerField
 
 from ..base_models import SoftDeleteFields, soft_delete_consistency_constraint
-from ..crew_models import Agent
 from .collection_models import BaseRagType, DocumentMetadata
+
+
+class GraphRagSearchMethod(models.TextChoices):
+    BASIC = "basic", "Basic Search"
+    LOCAL = "local", "Local Search"
+    GLOBAL = "global", "Global Search"
+    DRIFT = "drift", "Drift Search"
 
 
 class GraphRag(SoftDeleteFields, models.Model):
@@ -57,13 +63,6 @@ class GraphRag(SoftDeleteFields, models.Model):
         help_text="Index configuration for this GraphRag",
     )
 
-    agents = models.ManyToManyField(
-        Agent,
-        through="AgentGraphRag",
-        related_name="graph_rags",
-        blank=True,
-        help_text="Agents that have access to this GraphRag",
-    )
     rag_status = models.CharField(
         max_length=20,
         choices=GraphRagStatus.choices,
@@ -123,62 +122,6 @@ class GraphRag(SoftDeleteFields, models.Model):
             self.rag_status = new_status
             return True
         return False
-
-
-class AgentGraphRag(SoftDeleteFields, models.Model):
-    """
-    Link table connecting Agents to GraphRag implementations.
-
-    Purpose:
-    - Enables ManyToMany relationship without modifying Agent model
-    - Allows adding future RAG types (HybridRag, etc) independently
-
-    Current Restriction:
-    - agent field has unique=True: temporarily enforces ONE GraphRag per Agent
-    - Remove unique=True later to allow multiple GraphRag per Agent
-
-    Design Pattern:
-    - Relationship defined on GraphRag model, not Agent
-    - Agent accesses via reverse relation: agent.graph_rags.all()
-    - Keeps Agent model clean and unchanged when adding new RAG types
-    """
-
-    soft_delete_reference_fields = ("graph_rag",)
-
-    class SearchMethod(models.TextChoices):
-        BASIC = "basic", "Basic Search"
-        LOCAL = "local", "Local Search"
-        GLOBAL = "global", "Global Search"
-        DRIFT = "drift", "Drift Search"
-
-    agent = models.ForeignKey(
-        Agent,
-        on_delete=models.CASCADE,
-        unique=True,  # TEMPORARY: Remove to allow multiple GraphRag per Agent
-        related_name="agent_graph_rags",
-    )
-    graph_rag = models.ForeignKey(GraphRag, on_delete=models.CASCADE, related_name="agent_links")
-    search_method = models.CharField(
-        max_length=10,
-        choices=SearchMethod.choices,
-        default=SearchMethod.BASIC,
-        help_text="Active search method: basic or local",
-    )
-
-    class Meta:
-        db_table = "agent_graph_rag"
-        default_manager_name = "objects"
-        base_manager_name = "all_objects"
-        constraints = [soft_delete_consistency_constraint()]
-
-    @classmethod
-    def check(cls, **kwargs):
-        """
-        Suppress W342 warning about ForeignKey(unique=True).
-        This is intentional: currently 1-to-1, future Many-to-Many.
-        """
-        errors = super().check(**kwargs)
-        return [error for error in errors if error.id != "fields.W342"]
 
 
 class GraphRagDocument(SoftDeleteFields, models.Model):
@@ -346,26 +289,6 @@ class GraphRagBasicSearchConfigBase(models.Model):
         abstract = True
 
 
-class GraphRagBasicSearchConfig(GraphRagBasicSearchConfigBase):
-    """
-    The default configuration section for Basic Search.
-    Linked to Agent via OneToOneField (same pattern as NaiveRagSearchConfig).
-    """
-
-    agent = models.OneToOneField(
-        Agent,
-        on_delete=models.CASCADE,
-        related_name="graph_basic_search_config",
-        help_text="Agent this basic search configuration belongs to",
-    )
-
-    class Meta:
-        db_table = "graph_rag_basic_search_config"
-
-    def __str__(self):
-        return f"GraphRagBasicSearchConfig({self.pk})"
-
-
 class GraphRagLocalSearchConfigBase(models.Model):
     prompt = models.TextField(
         null=True,
@@ -410,26 +333,6 @@ class GraphRagLocalSearchConfigBase(models.Model):
 
     class Meta:
         abstract = True
-
-
-class GraphRagLocalSearchConfig(GraphRagLocalSearchConfigBase):
-    """
-    The default configuration section for Local Search.
-    Linked to Agent via OneToOneField (same pattern as NaiveRagSearchConfig).
-    """
-
-    agent = models.OneToOneField(
-        Agent,
-        on_delete=models.CASCADE,
-        related_name="graph_local_search_config",
-        help_text="Agent this local search configuration belongs to",
-    )
-
-    class Meta:
-        db_table = "graph_rag_local_search_config"
-
-    def __str__(self):
-        return f"GraphRagLocalSearchConfig({self.pk})"
 
 
 class KnowledgeNodeGraphRagBasicSearchConfig(GraphRagBasicSearchConfigBase, SoftDeleteFields):
@@ -526,30 +429,6 @@ class GraphRagGlobalSearchConfigBase(models.Model):
 
     class Meta:
         abstract = True
-
-
-class GraphRagGlobalSearchConfig(GraphRagGlobalSearchConfigBase):
-    """
-    The default configuration section for Global Search.
-    Linked to Agent via OneToOneField (same pattern as NaiveRagSearchConfig).
-
-    Global Search runs a map-reduce over community reports: the map step
-    answers the query against each community report batch, and the reduce
-    step aggregates those partial answers into the final response.
-    """
-
-    agent = models.OneToOneField(
-        Agent,
-        on_delete=models.CASCADE,
-        related_name="graph_global_search_config",
-        help_text="Agent this global search configuration belongs to",
-    )
-
-    class Meta:
-        db_table = "graph_rag_global_search_config"
-
-    def __str__(self):
-        return f"GraphRagGlobalSearchConfig({self.pk})"
 
 
 class KnowledgeNodeGraphRagGlobalSearchConfig(GraphRagGlobalSearchConfigBase, SoftDeleteFields):
@@ -674,32 +553,6 @@ class GraphRagDriftSearchConfigBase(models.Model):
 
     class Meta:
         abstract = True
-
-
-class GraphRagDriftSearchConfig(GraphRagDriftSearchConfigBase):
-    """
-    The default configuration section for DRIFT Search.
-    Linked to Agent via OneToOneField (same pattern as NaiveRagSearchConfig).
-
-    DRIFT (Dynamic Reasoning and Inference with Flexible Traversal) starts
-    from a primer over community reports to seed follow-up questions, then
-    iteratively runs local searches to a bounded depth before a final reduce
-    step. The local_search_* fields configure the local searches spawned
-    during traversal.
-    """
-
-    agent = models.OneToOneField(
-        Agent,
-        on_delete=models.CASCADE,
-        related_name="graph_drift_search_config",
-        help_text="Agent this drift search configuration belongs to",
-    )
-
-    class Meta:
-        db_table = "graph_rag_drift_search_config"
-
-    def __str__(self):
-        return f"GraphRagDriftSearchConfig({self.pk})"
 
 
 class KnowledgeNodeGraphRagDriftSearchConfig(GraphRagDriftSearchConfigBase, SoftDeleteFields):

@@ -28,13 +28,13 @@ from tables.graph_versioning.services import GraphVersioningService
 from tables.models import Graph, Secret
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
 from tables.models.graph_models import PythonNode, StartNode, TelegramTriggerNode
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tables.models.webhook_models import WebhookTrigger, WebhookTriggerAuth, WebhookTriggerAuthKind
 from tables.services.secrets import SecretUseDeniedError, secret_service, secret_use_checks
 from realtime.services import secret_use as realtime_secret_use
 from tables.services.secrets.request_actor import actor_from_request
 from tables.services.secrets.secret_resolver import _MARKER_FIELD_SUFFIXES
+from tools.models import McpTool, PythonCodeTool
 
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.plugins_tests.conftest import GATEWAY_SECRET, service_account_client

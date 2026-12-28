@@ -18,9 +18,10 @@ from tables.import_export.export_format_strategies import ArchiveExportFormatStr
 from tables.import_export.permissions import ExportAccessPolicy
 from tables.import_export.registry import entity_registry
 from tables.import_export.services.export_service import ExportService
-from tables.models import PythonCode, PythonCodeTool
+from tables.models import PythonCode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.import_export_tests.venv_fakes import upstream_library, upstream_venv, upstream_wheel
+from tools.models import PythonCodeTool
 
 
 class PermissionsWithout:

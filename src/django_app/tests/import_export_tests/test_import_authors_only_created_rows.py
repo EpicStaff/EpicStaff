@@ -48,8 +48,7 @@ from ai_models.models import (
 )
 from tables.models.audit_filter_preset_models import AuditFilterPreset
 from tables.models.label_models import Label
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool, PythonCodeToolConfig
+from tables.models.python_models import PythonCode
 from realtime.models import (
     ElevenLabsRealtimeConfig,
     GeminiRealtimeConfig,
@@ -57,6 +56,7 @@ from realtime.models import (
 )
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
 
 NODE_ENTITY_TYPES = frozenset(NODE_TYPE_TO_ENTITY_TYPE.values())
 # A knowledge collection imports only from an archive, which these round trips do not

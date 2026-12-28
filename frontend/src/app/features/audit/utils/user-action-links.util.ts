@@ -136,8 +136,8 @@ const PAGE_BY_ID = new Map<string, (id: string) => PageLink>([
     ['agent', (id) => ({ url: `/agents?agentId=${id}`, guard: readable(ResourceCode.Agents) })],
     ['surface', (id) => ({ url: `/agents?surfaceId=${id}`, guard: readable(ResourceCode.Agents) })],
     ['desk', (id) => ({ url: `/chat-bindings/${id}`, guard: chatPage })],
-    ['custom tool', (id) => ({ url: `/tools/custom?toolId=${id}`, guard: readable(ResourceCode.Tools) })],
-    ['MCP tool', (id) => ({ url: `/tools/mcp?toolId=${id}`, guard: readable(ResourceCode.Tools) })],
+    ['custom tool', (id) => ({ url: `/agents?toolKind=custom&toolId=${id}`, guard: readable(ResourceCode.Tools) })],
+    ['MCP tool', (id) => ({ url: `/agents?toolKind=mcp&toolId=${id}`, guard: readable(ResourceCode.Tools) })],
     ['knowledge collection', (id) => ({ url: collectionUrl(id), guard: readable(ResourceCode.KnowledgeSources) })],
     [
         'key-value table',

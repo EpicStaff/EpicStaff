@@ -27,6 +27,7 @@ export * from './humanize-error-message.util';
 export * from './import-preview.util';
 export * from './json-parser.util';
 export * from './list-navigation.util';
+export * from './modal-dialog-owns-overlay.util';
 export * from './navigation.util';
 export * from './picked-secrets.util';
 export * from './pluralize.util';

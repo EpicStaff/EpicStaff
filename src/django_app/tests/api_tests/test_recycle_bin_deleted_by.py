@@ -15,8 +15,7 @@ from rbac.authorship.policy import has_author_field
 from rbac.governance.authorship import AuthorshipReleaseService
 from rbac.governance.memberships import MembershipManagementService
 from rbac.models import OrganizationUser, ResourceLastEdit
-from tables.models import Graph, PythonCode, PythonCodeTool, StorageFile
-from tables.models.mcp_models import McpTool
+from tables.models import Graph, PythonCode, StorageFile
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from tables.services.recycle_bin.purge_service import PurgeService
 from tables.services.storage_service.manager import StorageManager
@@ -24,6 +23,7 @@ from tests.api_tests.recycle_bin_cases import AGENTS_URL, CASES, FLOWS_URL, SURF
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 from tests.user_summary_helpers import expected_user_summary
+from tools.models import McpTool, PythonCodeTool
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("retention_seven_days")]
 

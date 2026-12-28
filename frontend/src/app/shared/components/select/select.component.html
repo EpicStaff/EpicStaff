@@ -45,6 +45,7 @@
                 [class.selector__btn--toolbar]="appearance() === 'toolbar'"
                 [class.selector__btn--icon-only]="showsOnlyIcon()"
                 [attr.aria-expanded]="open()"
+                [attr.aria-controls]="open() ? dropdownId : null"
                 [matTooltip]="triggerTooltip()"
                 (click)="toggle()"
             >
@@ -117,6 +118,7 @@
     <div
         class="selector__dropdown"
         cdkTrapFocus
+        [attr.id]="dropdownId"
         [cdkTrapFocusAutoCapture]="true"
         [attr.data-tour]="dropdownDataAnchor()"
         [class.selector__dropdown--boxed]="variant() === 'boxed'"

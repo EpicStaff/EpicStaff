@@ -30,7 +30,7 @@ SPECTACULAR_SETTINGS = {
         "StorageItemTypeEnum": ["file", "folder"],
         "DocumentFileTypeEnum": "tables.models.knowledge_models.collection_models.DocumentMetadata.DocumentFileType",
         "GraphRagInputFileTypeEnum": "tables.models.knowledge_models.graphrag_models.GraphRagInputFileType",
-        "SearchMethodEnum": "tables.models.knowledge_models.graphrag_models.AgentGraphRag.SearchMethod",
+        "SearchMethodEnum": "tables.models.knowledge_models.graphrag_models.GraphRagSearchMethod",
         "GraphSearchMethodEnum": "tables.serializers.search_config_serializers.GRAPH_SEARCH_METHODS",
         "ToolModeEnum": "agents.models.surface_models.ToolMode",
     },

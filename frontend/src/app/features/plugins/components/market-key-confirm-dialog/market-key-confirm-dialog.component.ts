@@ -2,9 +2,8 @@ import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { DatePipe } from '@angular/common';
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
-import { filter, finalize } from 'rxjs';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
+import { finalize } from 'rxjs';
 
 import { MarketProposedKey, MarketSource } from '../../models/market.model';
 import { MarketSourcesApiService } from '../../services/market-sources-api.service';
@@ -21,9 +20,6 @@ export interface MarketKeyConfirmDialogData {
  * list.
  */
 export type MarketKeyConfirmDialogResult = { outcome: 'confirmed'; source: MarketSource } | { outcome: 'stale' };
-
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const MARKET_KEY_CONFIRM_DIALOG_TITLE_ID = 'market-key-confirm-dialog-title';
 
 /** What the dialog says for a 409 `market_key_changed` that carries no server message of its own. */
 export const MARKET_KEY_NO_LONGER_PROPOSED =
@@ -44,7 +40,7 @@ export const MARKET_KEY_NO_LONGER_PROPOSED =
  */
 @Component({
     selector: 'app-market-key-confirm-dialog',
-    imports: [MatTooltip, AppSvgIconComponent, ButtonComponent, DatePipe],
+    imports: [ButtonComponent, DatePipe, DialogShellComponent],
     templateUrl: './market-key-confirm-dialog.component.html',
     styleUrl: './market-key-confirm-dialog.component.scss',
 })
@@ -56,22 +52,13 @@ export class MarketKeyConfirmDialogComponent {
     protected readonly canConfirm = computed(() => !this.isBusy() && !this.isStale());
 
     protected readonly data = inject<MarketKeyConfirmDialogData>(DIALOG_DATA);
-    protected readonly titleId = MARKET_KEY_CONFIRM_DIALOG_TITLE_ID;
+    protected readonly title = `Confirm the new key of ${this.data.source.name}`;
     /** The pinned key that endorsed the proposal; its fingerprint is `null` when the source no longer pins it. */
     protected readonly endorsement = endorsementOf(this.data.source, this.data.key);
 
     private readonly dialogRef = inject<DialogRef<MarketKeyConfirmDialogResult>>(DialogRef);
     private readonly api = inject(MarketSourcesApiService);
     private readonly destroyRef = inject(DestroyRef);
-
-    constructor() {
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape'),
-                takeUntilDestroyed()
-            )
-            .subscribe(() => this.close());
-    }
 
     protected confirmKey(): void {
         if (!this.canConfirm()) return;

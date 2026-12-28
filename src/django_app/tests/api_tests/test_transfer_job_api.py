@@ -334,17 +334,37 @@ def test_only_a_completed_export_can_be_downloaded(client_in, exporter, acme, ba
     assert response.json()["errors"][0]["code"] == "job_not_ready"
 
 
-def test_download_needs_export_rights_at_download_time(client_in, exporter, acme, backend):
-    job = _job(exporter, acme, status=TransferJob.Status.COMPLETED, archive_key="k")
-    from rbac.models.role import RolePermission
+@pytest.mark.parametrize(
+    ("main_entity", "resource_type"),
+    [
+        pytest.param(TransferJob.MainEntity.FLOW, ResourceType.FLOWS, id="flows"),
+        pytest.param(TransferJob.MainEntity.TOOLS, ResourceType.TOOLS, id="mixed tools"),
+    ],
+)
+def test_download_needs_export_rights_at_download_time(
+    client_in, custom_role_user, acme, backend, main_entity, resource_type
+):
+    export_right = Permission.READ | Permission.EXPORT
+    user = custom_role_user(
+        acme,
+        "downloader@example.com",
+        {ResourceType.FLOWS: export_right, ResourceType.TOOLS: export_right},
+    )
+    job = _job(user, acme, main_entity=main_entity, status=TransferJob.Status.COMPLETED)
+    job.archive_key = TransferArchiveStore(backend=backend).upload_file(
+        job.id, "export.zip", io.BytesIO(b"zip")
+    )
+    job.save(update_fields=["archive_key"])
+    url = reverse("transfer-jobs-download", args=[job.id])
+    allowed = client_in(user, acme).get(url)
 
+    # Only this export's own right goes; the other resource keeps its one.
     RolePermission.objects.filter(
-        role__organization_users__user=exporter, resource_type=ResourceType.FLOWS
+        role__organization_users__user=user, resource_type=resource_type
     ).update(permissions=int(Permission.READ))
+    refused = client_in(user, acme).get(url)
 
-    response = client_in(exporter, acme).get(reverse("transfer-jobs-download", args=[job.id]))
-
-    assert response.status_code == 403
+    assert (allowed.status_code, refused.status_code) == (200, 403)
 
 
 def test_a_missing_archive_is_not_found(client_in, exporter, acme, backend):

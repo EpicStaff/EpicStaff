@@ -1,8 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, LoadingSpinnerComponent } from '@shared/components';
+import { DialogShellComponent, LoadingSpinnerComponent } from '@shared/components';
 import { finalize } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
@@ -17,9 +16,6 @@ export type PluginReviewDialogData = { review: PackageReview } | { packageId: nu
 
 export type PluginReviewDialogResult = { kind: 'approved'; plugin: PluginDetail } | { kind: 'rejected' };
 
-/** The dialog's title element; pass it as `ariaLabelledBy` when opening the dialog. */
-export const PLUGIN_REVIEW_DIALOG_TITLE_ID = 'plugin-review-dialog-title';
-
 /**
  * A package's review with Approve and Reject: after an upload, for a plugin still waiting for approval, or for a new
  * version of an installed plugin ("Upgrade to <version>"). An approval refused because the review is outdated (the
@@ -28,7 +24,7 @@ export const PLUGIN_REVIEW_DIALOG_TITLE_ID = 'plugin-review-dialog-title';
  */
 @Component({
     selector: 'app-plugin-review-dialog',
-    imports: [MatTooltip, AppSvgIconComponent, LoadingSpinnerComponent, PluginReviewPanelComponent],
+    imports: [LoadingSpinnerComponent, PluginReviewPanelComponent, DialogShellComponent],
     templateUrl: './plugin-review-dialog.component.html',
     styleUrl: './plugin-review-dialog.component.scss',
 })
@@ -38,8 +34,6 @@ export class PluginReviewDialogComponent implements OnInit {
     protected readonly error = signal<PluginErrorView | null>(null);
     /** The market listed the version as a beta one when its install began. */
     protected readonly isBeta = computed(() => this.review()?.market_channel === 'beta');
-
-    protected readonly titleId = PLUGIN_REVIEW_DIALOG_TITLE_ID;
 
     private readonly data = inject<PluginReviewDialogData>(DIALOG_DATA);
     private readonly dialogRef = inject<DialogRef<PluginReviewDialogResult>>(DialogRef);
@@ -53,10 +47,6 @@ export class PluginReviewDialogComponent implements OnInit {
             return;
         }
         this.loadReview(this.data.packageId);
-    }
-
-    protected close(): void {
-        this.dialogRef.close();
     }
 
     protected approve(review: PackageReview, request: PluginApproveRequest): void {

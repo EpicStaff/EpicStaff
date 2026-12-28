@@ -1,5 +1,7 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
+import { _IdGenerator, CdkTrapFocus } from '@angular/cdk/a11y';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { hasModifierKey } from '@angular/cdk/keycodes';
+import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
 import {
     afterNextRender,
     ChangeDetectionStrategy,
@@ -16,8 +18,8 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent } from '@shared/components';
-import { EnterSubmitDirective } from '@shared/directives';
+import { AppSvgIconComponent, ButtonComponent, DialogShellComponent } from '@shared/components';
+import { EnterSubmitDirective, LinkOverlayToModalDialogDirective } from '@shared/directives';
 
 import { StorageItem } from '../../models/storage.models';
 import { StorageApiService } from '../../services/storage-api.service';
@@ -31,9 +33,24 @@ export interface CopyToDialogResult {
     toPath: string;
 }
 
+/** The folder list opens under the selector, 4px below it. */
+const DROPDOWN_POSITIONS: ConnectedPosition[] = [
+    { originX: 'start', originY: 'bottom', overlayX: 'start', overlayY: 'top', offsetY: 4 },
+];
+
 @Component({
     selector: 'app-copy-to-dialog',
-    imports: [FormsModule, CdkTrapFocus, AppSvgIconComponent, MatTooltipModule, EnterSubmitDirective],
+    imports: [
+        FormsModule,
+        CdkTrapFocus,
+        OverlayModule,
+        AppSvgIconComponent,
+        ButtonComponent,
+        DialogShellComponent,
+        MatTooltipModule,
+        EnterSubmitDirective,
+        LinkOverlayToModalDialogDirective,
+    ],
     templateUrl: './copy-to-dialog.component.html',
     styleUrls: ['./copy-to-dialog.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -54,6 +71,10 @@ export class CopyToDialogComponent {
     readonly isLoadingRoot = signal(true);
     readonly dropdownOpen = signal(false);
     readonly dropdownMaxHeight = signal(400);
+    /** The list is as wide as the selector it opens from. */
+    readonly dropdownWidth = signal(0);
+    readonly dropdownPositions = DROPDOWN_POSITIONS;
+    protected readonly listId = inject(_IdGenerator).getId('copy-to-folder-list-');
 
     private readonly allNodes = signal<StorageFolderNode[]>([]);
 
@@ -92,6 +113,7 @@ export class CopyToDialogComponent {
         if (opening && selector) {
             const rect = selector.getBoundingClientRect();
             this.dropdownMaxHeight.set(Math.max(120, window.innerHeight - rect.bottom - 12));
+            this.dropdownWidth.set(rect.width);
         }
         this.dropdownOpen.update((v) => !v);
         if (opening) {
@@ -99,11 +121,13 @@ export class CopyToDialogComponent {
         }
     }
 
-    /** Closes only the folder list: the dialog's own Escape handling never sees the key. */
-    onFolderListEscape(event: Event): void {
-        if (!this.dropdownOpen()) return;
+    /**
+     * Escape closes only the folder list: while the list is open its overlay is the topmost one, so the dialog's own
+     * Escape handling never sees the key.
+     */
+    onFolderListKeydown(event: KeyboardEvent): void {
+        if (event.key !== 'Escape' || hasModifierKey(event)) return;
         event.preventDefault();
-        event.stopPropagation();
         this.dropdownOpen.set(false);
         this.selectorElRef()?.nativeElement.focus();
     }

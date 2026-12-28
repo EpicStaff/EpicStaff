@@ -5,7 +5,8 @@ import pytest
 from agents.exceptions import SurfaceValidationError
 from agents.validators.surface_validator import SurfaceValidator, agent_tool_name
 from rbac.models import Organization
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
+from tools.models import PythonCodeTool
 
 
 def _variable(name, input_type="user_input", required=True, default_value=None):

@@ -5,11 +5,10 @@ import { Component } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { Subject } from 'rxjs';
-import type { Mock } from 'vitest';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { PluginStoreOrganization } from '../../models/plugin-store.model';
 import { buildErrorBody } from '../../testing/plugin-error-fixtures';
 import { buildStoreInstalledRelease, buildStoreOrganization } from '../../testing/plugin-store-fixtures';
@@ -37,7 +36,7 @@ describe('PluginStoreAddDialogComponent', () => {
     let fixture: ComponentFixture<PluginStoreAddDialogComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: { close: Mock<(result?: PluginStoreOrganization) => void>; keydownEvents: Subject<KeyboardEvent> };
+    let dialogRef: FakeDialogRef<PluginStoreOrganization>;
     let canEditRoles: boolean;
 
     function render(overrides: Partial<PluginStoreAddDialogData> = {}): void {
@@ -85,7 +84,7 @@ describe('PluginStoreAddDialogComponent', () => {
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         canEditRoles = false;
-        dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+        dialogRef = createFakeDialogRef();
         TestBed.configureTestingModule({
             imports: [PluginStoreAddDialogComponent],
             providers: [
@@ -114,7 +113,7 @@ describe('PluginStoreAddDialogComponent', () => {
     it('says which version the organization gets and what it may do there', () => {
         render();
 
-        expect(text(element.querySelector('.dialog__title'))).toBe('Add Weather to Acme');
+        expect(text(element.querySelector('h2.dialog-shell__title'))).toBe('Add Weather to Acme');
         expect(text(element.querySelector('.add__summary'))).toBe(
             'Acme gets Weather 1.2.0, the version this EpicStaff runs. Here is what it may do there.'
         );
@@ -182,7 +181,7 @@ describe('PluginStoreAddDialogComponent', () => {
         ['resume', 'Add Weather back to Acme', 'Add back', RESUME_URL],
     ])('%s: confirms, and closes with the plugin as the organization has it now', (kind, title, label, url) => {
         render({ kind });
-        expect(text(element.querySelector('.dialog__title'))).toBe(title);
+        expect(text(element.querySelector('h2.dialog-shell__title'))).toBe(title);
 
         button(label)!.click();
         fixture.detectChanges();
@@ -219,8 +218,14 @@ describe('PluginStoreAddDialogComponent', () => {
         expect(button('Add to organization')!.disabled).toBe(false);
     });
 
-    it('closes without a request on Cancel and Escape, but not while the request is under way', () => {
+    it('closes without a request on Cancel and Escape, but not on a backdrop click nor while the request is under way', () => {
         render();
+
+        // A stray click next to the dialog keeps what was typed.
+        dialogRef.backdropClick.next(new MouseEvent('click'));
+        // Otherwise the CDK would close it on the backdrop by itself.
+        expect(dialogRef.disableClose).toBe(true);
+        expect(dialogRef.close).not.toHaveBeenCalled();
 
         button('Cancel')!.click();
         dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape' }));

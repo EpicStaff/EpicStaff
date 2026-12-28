@@ -142,7 +142,10 @@ AUDIT_FILTER_PRESET_IMPORT = {
     "responses": {
         200: OpenApiResponse(
             response=OpenApiTypes.OBJECT,
-            description="Import summary, keyed by entity type.",
+            description=(
+                "Import summary, keyed by entity type, plus `skipped`: the file's entries left out "
+                "(`{entity_type, entity_id, name, reason}`), empty for a preset file."
+            ),
             examples=[
                 OpenApiExample(
                     "Imported",

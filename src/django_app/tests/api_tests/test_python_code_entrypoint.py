@@ -9,8 +9,9 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from tables.models import PythonCode, PythonCodeTool
+from tables.models import PythonCode
 from tests.python_code_slots import PYTHON_CODE_SLOT_IDS, PYTHON_CODE_SLOTS, PythonCodeSlot
+from tools.models import PythonCodeTool
 
 CODE = "def main(**kwargs): return 1"
 

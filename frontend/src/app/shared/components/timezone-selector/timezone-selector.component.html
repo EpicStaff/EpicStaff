@@ -5,6 +5,7 @@
     aria-haspopup="listbox"
     [attr.aria-labelledby]="ariaLabelledby()"
     [attr.aria-expanded]="open()"
+    [attr.aria-controls]="open() ? listId : null"
     [disabled]="isDisabled()"
     [class.tz-selector__btn--open]="open()"
     [class.tz-selector__btn--placeholder]="!selectedOption() && !selectedValue()"

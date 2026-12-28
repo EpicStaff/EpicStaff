@@ -188,7 +188,7 @@ class BinPresentation:
 
 # Backend node model -> frontend NodeType value
 # (frontend/src/app/shared/models/node/node-type.ts). Only models with a
-# node_name column: start, end and notes have no name, CrewNode no frontend type.
+# node_name column: start, end and notes have no name.
 FLOW_BIN_NODE_TYPES: dict[type[Model], str] = {
     AgentNode: "agent",
     TaskNode: "task",

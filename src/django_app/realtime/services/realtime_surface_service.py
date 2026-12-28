@@ -38,8 +38,8 @@ from storage_credentials.resource_names import org_storage_prefix
 from tables.models.graph_models import StorageFile
 from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.models.knowledge_models.naive_rag_models import NaiveRag
-from tables.models.python_models import PythonCodeTool
 from tables.services.rag_lookup_service import RagLookupService
+from tools.models import PythonCodeTool
 
 if TYPE_CHECKING:
     from tables.services.converter_service import ConverterService
@@ -171,9 +171,7 @@ class RealtimeSurfaceService:
             python_tool = python_tools_by_id.get(connection.python_tool)
             if python_tool is None:
                 continue
-            # A storage tool with no attached files is kept (not dropped, not an
-            # error): no storage account is minted for the chat, and the realtime
-            # service tells the model the tool has no files when it is called.
+            # With no granted files the tool is kept and simply runs without storage.
             tools.append(
                 self.converter_service.convert_tool_to_base_tool_pydantic(
                     python_tool,

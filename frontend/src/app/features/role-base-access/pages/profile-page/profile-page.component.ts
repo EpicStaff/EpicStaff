@@ -3,7 +3,13 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterOutlet } from '@angular/router';
-import { ButtonComponent, RouteTab, RouteTabsComponent, UserAvatarComponent } from '@shared/components';
+import {
+    ButtonComponent,
+    dialogShellConfig,
+    RouteTab,
+    RouteTabsComponent,
+    UserAvatarComponent,
+} from '@shared/components';
 import { HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { extractServerMessage } from '@shared/utils';
 import { EMPTY } from 'rxjs';
@@ -63,7 +69,7 @@ export class ProfilePageComponent implements OnInit {
 
     onPasswordChange(): void {
         this.dialog
-            .open<boolean>(PasswordChangeDialogComponent, { width: '560px' })
+            .open<boolean>(PasswordChangeDialogComponent, dialogShellConfig())
             .closed.pipe(
                 filter((changed) => changed === true),
                 // The server revokes every API key on a password change; reload so the tab stops showing them as active.
@@ -91,9 +97,9 @@ export class ProfilePageComponent implements OnInit {
     onProfileEdit(): void {
         const user = this.user();
         if (!user) return;
-        this.dialog.open(ProfileEditDialogComponent, {
-            width: '560px',
-            data: { name: user.display_name, avatarUrl: user.avatar_url },
-        });
+        this.dialog.open(
+            ProfileEditDialogComponent,
+            dialogShellConfig({ data: { name: user.display_name, avatarUrl: user.avatar_url } })
+        );
     }
 }

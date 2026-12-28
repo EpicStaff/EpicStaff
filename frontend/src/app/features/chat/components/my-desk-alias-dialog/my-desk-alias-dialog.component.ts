@@ -3,17 +3,13 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
-import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { extractApiErrors, extractErrorCode, extractHttpErrorMessage } from '@shared/utils';
 
 import { ChatBinding, ChatMyAliasResult } from '../../models/chat.model';
 import { ChatApiService } from '../../services/chat-api.service';
 import { ChatMyAliasesStorageService } from '../../services/chat-my-aliases-storage.service';
 import { isSamePublicName, normalizePublicName, publicNameError, validationReason } from '../../utils/public-name.util';
-
-/** The dialog's title, which names it for screen readers (the opener passes it as `ariaLabelledBy`). */
-export const MY_DESK_ALIAS_TITLE_ID = 'my-desk-alias-dialog-title';
 
 export interface MyDeskAliasDialogData {
     binding: ChatBinding;
@@ -45,7 +41,7 @@ let nextDialogId = 0;
  */
 @Component({
     selector: 'app-my-desk-alias-dialog',
-    imports: [ReactiveFormsModule, MatTooltip, AppSvgIconComponent, ButtonComponent],
+    imports: [ReactiveFormsModule, ButtonComponent, DialogShellComponent],
     templateUrl: './my-desk-alias-dialog.component.html',
     styleUrl: './my-desk-alias-dialog.component.scss',
 })
@@ -59,7 +55,6 @@ export class MyDeskAliasDialogComponent {
     protected readonly refusal = signal<string | null>(null);
 
     protected readonly binding = inject<MyDeskAliasDialogData>(DIALOG_DATA).binding;
-    protected readonly titleId = MY_DESK_ALIAS_TITLE_ID;
     protected readonly inputId = `my-desk-alias-${nextDialogId}`;
     protected readonly hintId = `my-desk-alias-hint-${nextDialogId}`;
     protected readonly errorId = `my-desk-alias-error-${nextDialogId++}`;

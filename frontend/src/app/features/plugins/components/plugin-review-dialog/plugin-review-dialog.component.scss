@@ -1,7 +1,7 @@
 @use '../plugin-dialog' as plugin-dialog;
 @use '../plugin-notice' as plugin-notice;
 
-@include plugin-dialog.plugin-dialog(760px);
+@include plugin-dialog.plugin-refusal(dialog__error);
 
 .dialog__beta {
     @include plugin-notice.plugin-warning-box;

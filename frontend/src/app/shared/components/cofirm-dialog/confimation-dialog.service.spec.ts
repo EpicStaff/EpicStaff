@@ -36,6 +36,14 @@ describe('ConfirmationDialogService', () => {
         expect(answer).toBe(expected);
     });
 
+    it('opens every confirmation with the shared 560px size and no panel class of its own', () => {
+        service().confirm({ title: 'Sure?', message: 'Sure?' }).subscribe();
+
+        const config = open.mock.calls[0][1];
+        expect(config.width).toBe('560px');
+        expect(config.panelClass).toBeUndefined();
+    });
+
     it('escapes the item name in the recycle-bin prompt, truncating it before escaping', () => {
         service().confirmMoveToRecycleBin('<b>x</b>', 7).subscribe();
         service()

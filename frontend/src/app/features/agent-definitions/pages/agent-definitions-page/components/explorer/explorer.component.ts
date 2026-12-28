@@ -3,34 +3,47 @@ import {
     afterRenderEffect,
     ChangeDetectionStrategy,
     Component,
+    computed,
+    DestroyRef,
     ElementRef,
     HostBinding,
     inject,
     output,
     Signal,
     signal,
-    viewChild,
 } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, SectionHeaderComponent } from '@shared/components';
+import { AppSvgIconComponent, SectionHeaderComponent, SidebarToggleButtonComponent } from '@shared/components';
 import { DragHoverDirective, ResizableSectionDirective, ResizableSidebarDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { SectionHeightService, SidebarWidthService } from '@shared/services';
 
 import { PermissionsService } from '../../../../../../services/auth/permissions.service';
-import { StorageItem } from '../../../../../files/models/storage.models';
-import { StorageDragService } from '../../../../../files/services/storage-drag.service';
-import { ExplorerSectionId } from '../../../../models/explorer.model';
+import { CREATE_AGENT_TOUR_ANCHORS } from '../../../../../create-agent-tour/create-agent-tour-anchors';
+import { CreateCustomToolTourActions } from '../../../../../create-tool-tour/create-tool-tour-actions.service';
+import { CREATE_TOOL_TOUR_ANCHORS } from '../../../../../create-tool-tour/create-tool-tour-anchors';
+import { ExplorerFilterComponent } from '../../../../components/labels/explorer-filter.component';
+import { EXPLORER_SECTIONS, ExplorerSectionId } from '../../../../models/explorer.model';
 import { BranchTreeNode } from '../../../../models/tree-node.model';
 import { AgentsPageStore } from '../../../../services/agents-page-store.service';
+import { ExplorerToolsStore } from '../../../../services/explorer-tools-store.service';
 import { SurfaceDragService } from '../../../../services/surface-drag.service';
 import { AgentsSectionComponent } from './agents-section/agents-section.component';
 import { BranchesFilterComponent } from './branches-filter/branches-filter.component';
 import { ExplorerContextMenuComponent } from './explorer-context-menu/explorer-context-menu.component';
 import { ExplorerMenuItem, ExplorerMenuPosition } from './explorer-context-menu/explorer-menu.model';
-import { agentsSectionMenuItems, groupMenuItems, menuPositionFromClick } from './explorer-menu.util';
-import { StorageSectionComponent } from './storage-section/storage-section.component';
+import {
+    agentsSectionMenuItems,
+    deleteSelectedMenuItem,
+    menuPositionFromClick,
+    sectionLabelsMenuItem,
+    toolsSectionAddMenuItems,
+    toolsSectionMenuItems,
+} from './explorer-menu.util';
 import { SurfacesSectionComponent } from './surfaces-section/surfaces-section.component';
+import { ToolsFilterComponent } from './tools-section/tools-filter/tools-filter.component';
+import { ToolsSectionComponent } from './tools-section/tools-section.component';
+import { ToolsSortComponent } from './tools-section/tools-sort/tools-sort.component';
 
 const SIDEBAR_STORAGE_KEY = 'agents';
 /**
@@ -52,12 +65,16 @@ import { TreeSearchComponent } from './tree-search/tree-search.component';
         CdkTrapFocus,
         MatTooltip,
         AppSvgIconComponent,
+        SidebarToggleButtonComponent,
         TreeSearchComponent,
         SectionHeaderComponent,
         BranchesFilterComponent,
         AgentsSectionComponent,
         SurfacesSectionComponent,
-        StorageSectionComponent,
+        ToolsSectionComponent,
+        ToolsFilterComponent,
+        ToolsSortComponent,
+        ExplorerFilterComponent,
         ExplorerContextMenuComponent,
         DragHoverDirective,
         ResizableSectionDirective,
@@ -69,19 +86,23 @@ import { TreeSearchComponent } from './tree-search/tree-search.component';
 })
 export class ExplorerComponent {
     protected readonly store: AgentsPageStore = inject(AgentsPageStore);
-    private readonly storageDrag = inject(StorageDragService);
+    protected readonly tourAnchors = CREATE_AGENT_TOUR_ANCHORS;
+    protected readonly toolTourAnchors = CREATE_TOOL_TOUR_ANCHORS;
+    private readonly tools = inject(ExplorerToolsStore);
     private readonly surfaceDrag = inject(SurfaceDragService);
     private readonly permissions = inject(PermissionsService);
     private readonly el = inject(ElementRef<HTMLElement>);
     private readonly sidebarWidthService = inject(SidebarWidthService);
     private readonly sectionHeightService = inject(SectionHeightService);
-    private readonly sectionOrder: ExplorerSectionId[] = ['agents', 'surfaces', 'storage'];
-    private readonly optionalOrder: ExplorerSectionId[] = ['surfaces', 'storage'];
+    private readonly toolTourActions = inject(CreateCustomToolTourActions);
+    private readonly destroyRef = inject(DestroyRef);
     private readonly sectionHeightSignals = new Map<ExplorerSectionId, Signal<number | null>>();
 
     protected readonly sidebarStorageKey = SIDEBAR_STORAGE_KEY;
     /** Same floor as the fill body's CSS min-height, so a manual drag can't cut a tree row off either. */
     protected readonly sectionMinHeight = FILL_BODY_MIN_HEIGHT;
+    /** No fixed cap: `sectionMaxHeightFn` bounds a drag by the space the other sections leave. */
+    protected readonly sectionMaxHeightCap = Number.MAX_SAFE_INTEGER;
     protected readonly sidebarWidth = this.sidebarWidthService.getWidth(SIDEBAR_STORAGE_KEY);
 
     @HostBinding('style.width.px')
@@ -100,8 +121,8 @@ export class ExplorerComponent {
     }
 
     /**
-     * Re-clamps agents/surfaces' stored heights once more per render, after the DOM has fully
-     * settled from whatever just changed (e.g. Storage's fill role flipping on expand/collapse).
+     * Re-clamps the sections' stored heights once more per render, after the DOM has fully
+     * settled from whatever just changed (e.g. Tools' fill role flipping on expand/collapse).
      * `sectionHeight()` below also clamps live during the same change-detection pass that flips
      * a fill role, but at that point an earlier-evaluated sibling in the template can still read
      * a later one's pre-update DOM state — producing a wrong value for one frame that visibly
@@ -111,16 +132,17 @@ export class ExplorerComponent {
      */
     constructor() {
         afterRenderEffect({
-            earlyRead: () => ({
-                agents: this.sectionHeight('agents'),
-                surfaces: this.sectionHeight('surfaces'),
-            }),
-            write: (result) => {
-                const { agents, surfaces } = result();
-                this.applyCorrectedHeight('agents', agents);
-                this.applyCorrectedHeight('surfaces', surfaces);
+            earlyRead: () => this.store.sectionOrder().map((id) => [id, this.sectionHeight(id)] as const),
+            write: (heights) => {
+                for (const [id, height] of heights()) this.applyCorrectedHeight(id, height);
             },
         });
+        this.destroyRef.onDestroy(
+            this.toolTourActions.register({
+                revealToolsSection: () => this.store.revealSection('tools'),
+                closeExplorerMenu: () => this.closeMenu(),
+            })
+        );
     }
 
     private applyCorrectedHeight(sectionId: ExplorerSectionId, corrected: number | null): void {
@@ -133,16 +155,23 @@ export class ExplorerComponent {
         );
     }
 
-    readonly storageSection = viewChild(StorageSectionComponent);
-
     readonly selectNode = output<BranchTreeNode>();
-    readonly selectStorageItem = output<StorageItem>();
     readonly addInSection = output<ExplorerSectionId>();
     readonly close = output<void>();
     readonly treeMenuAction = output<ExplorerTreeMenuEvent>();
     readonly attachSharedSurface = output<ExplorerTreeAttachSurfaceEvent>();
 
     readonly filterOpen = signal<boolean>(false);
+
+    /** Who may edit agents may create, edit and delete agent labels from the filter; the same for shared surfaces. */
+    protected readonly canEditAgentLabels = computed<boolean>(() => {
+        this.permissions.active();
+        return this.permissions.can(ResourceCode.Agents, ActionCode.Update);
+    });
+    protected readonly canEditSurfaceLabels = computed<boolean>(() => {
+        this.permissions.active();
+        return this.permissions.can(ResourceCode.Surfaces, ActionCode.Update);
+    });
 
     readonly menuOpen = signal<boolean>(false);
     readonly menuPosition = signal<ExplorerMenuPosition>({ x: 0, y: 0 });
@@ -154,19 +183,14 @@ export class ExplorerComponent {
         this.filterOpen.update((v) => !v);
     }
 
-    onFilterSave(ids: Set<ExplorerSectionId>): void {
-        this.store.setVisibleSections(ids);
+    closeFilter(): void {
         this.filterOpen.set(false);
     }
 
-    onFilterCancel(): void {
-        this.filterOpen.set(false);
-    }
-
-    /** Escape cancels the filter like its Cancel button; its focus trap returns the focus to the Branches button. */
+    /** Escape closes the filter; its focus trap returns the focus to the Sections button. */
     onFilterEscape(event: Event): void {
         event.stopPropagation();
-        this.onFilterCancel();
+        this.closeFilter();
     }
 
     onSearchChange(q: string): void {
@@ -177,14 +201,10 @@ export class ExplorerComponent {
         this.selectNode.emit(node);
     }
 
-    /** Spring-load a collapsed section while a storage item or shared surface is dragged over its header. */
+    /** Spring-load a collapsed section while a shared surface is dragged over its header. */
     onSectionDragHover(id: ExplorerSectionId): void {
-        if (!this.storageDrag.isDragging() && !this.surfaceDrag.isDragging()) return;
+        if (!this.surfaceDrag.isDragging()) return;
         if (!this.store.isSectionExpanded(id)) this.store.toggleSection(id);
-    }
-
-    onStorageSelect(item: StorageItem): void {
-        this.selectStorageItem.emit(item);
     }
 
     onTreeMenuAction(event: ExplorerTreeMenuEvent): void {
@@ -195,11 +215,9 @@ export class ExplorerComponent {
         this.attachSharedSurface.emit(event);
     }
 
-    /** Opens the menu with the group items for its subject ahead of the subject's own items. */
+    /** Opens the menu with the items the user may pick. */
     onTreeMenuOpen(event: ExplorerTreeMenuOpenEvent): void {
-        const items = [...groupMenuItems(event.node, this.store.groups()), ...event.items].filter((item) =>
-            this.permissions.can(item.resource, item.action)
-        );
+        const items = event.items.filter((item) => this.permissions.can(item.resource, item.action));
         if (items.length === 0) return;
         this.menuTarget = { node: event.node, trigger: event.trigger };
         this.menuItems.set(items);
@@ -210,7 +228,34 @@ export class ExplorerComponent {
     onAgentsSectionMenu(event: MouseEvent): void {
         this.onTreeMenuOpen({
             node: { kind: 'section-header', section: 'agents' },
-            items: agentsSectionMenuItems(),
+            items: agentsSectionMenuItems(this.store.actionAgentIds().length),
+            position: menuPositionFromClick(event),
+            trigger: event.currentTarget as HTMLElement,
+        });
+    }
+
+    /** The Shared Surfaces or Tools header's ⋮: "Labels…", "Delete selected" and, for tools, the list actions. */
+    onSectionMenu(section: 'surfaces' | 'tools', event: MouseEvent): void {
+        const count = section === 'tools' ? this.tools.actionTools().length : this.store.actionSurfaceIds().length;
+        this.onTreeMenuOpen({
+            node: { kind: 'section-header', section },
+            items:
+                section === 'tools'
+                    ? toolsSectionMenuItems(count, this.tools.hasExportableTools())
+                    : [
+                          sectionLabelsMenuItem(ResourceCode.Surfaces, count),
+                          deleteSelectedMenuItem(ResourceCode.Surfaces, count),
+                      ],
+            position: menuPositionFromClick(event),
+            trigger: event.currentTarget as HTMLElement,
+        });
+    }
+
+    /** The Tools header's "+": which kind of tool to create. */
+    onToolsAdd(event: MouseEvent): void {
+        this.onTreeMenuOpen({
+            node: { kind: 'section-header', section: 'tools' },
+            items: toolsSectionAddMenuItems(),
             position: menuPositionFromClick(event),
             trigger: event.currentTarget as HTMLElement,
         });
@@ -221,7 +266,8 @@ export class ExplorerComponent {
         // Off the item first: a dialog the action opens returns the focus to what had it, and the item goes away.
         target?.trigger.focus();
         this.closeMenu();
-        if (target) this.treeMenuAction.emit({ ...target, action });
+        if (!target) return;
+        this.treeMenuAction.emit({ ...target, action });
     }
 
     /** Focus goes back to the ⋮ first, so an action that moves focus elsewhere (rename, a dialog) still wins. */
@@ -232,29 +278,7 @@ export class ExplorerComponent {
     }
 
     onAdd(section: ExplorerSectionId): void {
-        if (section === 'storage') {
-            this.withStorageSection((s) => s.openCreateFolder());
-            return;
-        }
         this.addInSection.emit(section);
-    }
-
-    onStorageMenu(event: MouseEvent): void {
-        this.withStorageSection((s) => s.openMoreMenu(event));
-    }
-
-    private withStorageSection(action: (section: StorageSectionComponent) => void): void {
-        this.ensureExpanded('storage');
-        const existing = this.storageSection();
-        if (existing) {
-            action(existing);
-            return;
-        }
-        this.store.activateStorage();
-        setTimeout(() => {
-            const section = this.storageSection();
-            if (section) action(section);
-        });
     }
 
     onClose(): void {
@@ -266,13 +290,17 @@ export class ExplorerComponent {
      * its handle. Re-clamped against the current layout on every read (not just live drags) —
      * a section can flip from filling to fixed-height when a later section expands and claims
      * the fill role, and a height stored under a roomier layout would otherwise push whatever
-     * now needs its own floor (e.g. a freshly-opened Storage) off the bottom of the container.
+     * now needs its own floor (e.g. a freshly-opened Tools section) off the bottom of the container.
      */
     sectionHeight(sectionId: ExplorerSectionId): number | null {
         if (this.shouldFillBody(sectionId)) return null;
         const stored = this.sectionHeightSignal(sectionId)();
         if (stored == null) return null;
         return Math.min(stored, this.computeMaxHeight(sectionId, this.sectionMinHeight));
+    }
+
+    sectionLabel(sectionId: ExplorerSectionId): string {
+        return EXPLORER_SECTIONS.find((section) => section.id === sectionId)?.headerLabel ?? '';
     }
 
     sectionHeightKey(sectionId: ExplorerSectionId): string {
@@ -287,58 +315,55 @@ export class ExplorerComponent {
     }
 
     /**
-     * Caps how far a section can grow when dragged, so it can't squeeze any sibling below a
-     * usable floor. The last section in `sectionOrder` is reserved even while collapsed: it
-     * always becomes the filling section once it's opened, and a drag made while it's closed
-     * must still leave it room — otherwise reopening it clips it against the container (it
-     * can't get more space back from siblings that already claimed it).
+     * Caps how far a section can grow when dragged: the space left once the sections above keep their height, the
+     * collapsed ones their header, and the expanded ones below their header plus a floor of three rows (or their
+     * content, if shorter). Those below give up their height to the dragged one, down to that floor.
      */
     sectionMaxHeightFn(sectionId: ExplorerSectionId, target: HTMLElement): () => number {
         return () => this.computeMaxHeight(sectionId, target.getBoundingClientRect().height);
     }
 
     /**
-     * How tall `sectionId` can be without squeezing a sibling below its usable floor — the same
-     * budget `sectionMaxHeightFn` enforces live during a drag, also used to re-clamp a stored
-     * height outside of a drag (see `sectionHeight`). `floor` is the smallest result allowed:
-     * a live drag passes the section's current height (never shrink below where the pointer
-     * already dragged it to); a static re-clamp passes `sectionMinHeight` instead, so a stale
-     * stored value can shrink all the way down to fit.
+     * How tall `sectionId` can be without pushing a header off the explorer or squeezing an expanded section below
+     * it under its floor — the budget `sectionMaxHeightFn` enforces live during a drag, also used to re-clamp a
+     * stored height outside of a drag (see `sectionHeight`). `floor` is the smallest result allowed: a live drag
+     * passes the section's current height (never shrink below where the pointer already dragged it to); a static
+     * re-clamp passes `sectionMinHeight` instead, so a stale stored value can shrink all the way down to fit.
      */
     private computeMaxHeight(sectionId: ExplorerSectionId, floor: number): number {
+        // Closed, the explorer is slid shut (SidebarSlideComponent): no cap, so nothing measured while it is shut can
+        // clamp the stored heights. Read first, so opening it again re-runs every clamp against the real layout.
+        if (!this.store.showSidebar()) return Number.POSITIVE_INFINITY;
         const container = this.el.nativeElement.querySelector('.explorer__sections') as HTMLElement | null;
         if (!container) return Number.POSITIVE_INFINITY;
 
+        const order = this.store.sectionOrder();
+        const index = order.indexOf(sectionId);
         let reserved = 0;
-        for (const id of this.sectionOrder) {
+        for (const id of order) {
             if (id === sectionId || !this.store.isSectionVisible(id)) continue;
             const sectionEl = this.el.nativeElement.querySelector(`[data-section-id="${id}"]`) as HTMLElement | null;
             if (!sectionEl) continue;
+            // Measured from the header, not the whole section: when toggling this id is what triggered the
+            // recompute, its body can still render its old height for one frame (Angular's [hidden] update races).
+            const headerHeight =
+                (sectionEl.firstElementChild as HTMLElement | null)?.getBoundingClientRect().height ?? 0;
 
             if (!this.store.isSectionExpanded(id)) {
-                // Collapsed: reserve just the header. Measuring the whole section here would race
-                // Angular's own [hidden] update on its body when toggling *this* id is what triggered
-                // the recompute — the body briefly still renders its old (expanded) height, over- or
-                // under-reserving for one frame and producing a visible jump/settle in a sibling.
-                const headerHeight =
-                    (sectionEl.firstElementChild as HTMLElement | null)?.getBoundingClientRect().height ?? 0;
-                reserved += this.isLastInSectionOrder(id) ? headerHeight + FILL_BODY_MIN_HEIGHT : headerHeight;
-            } else if (this.shouldFillBody(id)) {
-                // Currently absorbing leftover space — only its guaranteed floor must survive.
-                const headerHeight =
-                    (sectionEl.firstElementChild as HTMLElement | null)?.getBoundingClientRect().height ?? 0;
-                reserved += headerHeight + FILL_BODY_MIN_HEIGHT;
-            } else {
+                reserved += headerHeight;
+            } else if (order.indexOf(id) < index) {
+                // Above: keeps its height.
                 reserved += sectionEl.getBoundingClientRect().height;
+            } else {
+                // Below: gives way down to three rows, or its whole content if that is shorter.
+                const body = sectionEl.querySelector('.explorer__section-body') as HTMLElement | null;
+                const contentHeight = body?.scrollHeight ?? FILL_BODY_MIN_HEIGHT;
+                reserved += headerHeight + Math.min(FILL_BODY_MIN_HEIGHT, contentHeight);
             }
         }
 
         const containerHeight = container.getBoundingClientRect().height;
         return Math.round(Math.max(floor, containerHeight - reserved));
-    }
-
-    private isLastInSectionOrder(sectionId: ExplorerSectionId): boolean {
-        return this.sectionOrder[this.sectionOrder.length - 1] === sectionId;
     }
 
     private sectionHeightSignal(sectionId: ExplorerSectionId): Signal<number | null> {
@@ -350,47 +375,40 @@ export class ExplorerComponent {
         return sig;
     }
 
+    /**
+     * The lowest expanded section absorbs the leftover height and scrolls, but only when no visible section sits
+     * below it: otherwise it would push those headers to the bottom. Upper ones size to content so rows are never
+     * painted under the next header.
+     */
     shouldFillBody(sectionId: ExplorerSectionId): boolean {
-        if (!this.store.isSectionExpanded(sectionId)) return false;
-        // Only the lowest expanded section absorbs leftover height and scrolls.
-        // Upper ones size to content so rows are never painted under the next header.
-        return this.lastExpandedVisibleSection() === sectionId;
+        return this.isLowestExpanded(sectionId) && !this.hasVisibleSectionBelow(sectionId);
     }
 
-    isBottomSection(sectionId: ExplorerSectionId): boolean {
-        const idx = this.optionalVisibleOrder().indexOf(sectionId);
-        if (idx < 0) return false;
-        const lastExpandedIdx = this.lastExpandedOptionalIndex();
-        if (lastExpandedIdx < 0) return true;
-        return idx > lastExpandedIdx;
+    /**
+     * The lowest expanded section with collapsed sections below it sizes to its content, capped by the space left
+     * (its body scrolls), so the headers below follow right under it and the empty space stays at the bottom.
+     */
+    shouldShrinkBody(sectionId: ExplorerSectionId): boolean {
+        return this.isLowestExpanded(sectionId) && this.hasVisibleSectionBelow(sectionId);
     }
 
-    isBottomAnchor(sectionId: ExplorerSectionId): boolean {
-        if (!this.isBottomSection(sectionId)) return false;
-        return this.optionalVisibleOrder().find((id) => this.isBottomSection(id)) === sectionId;
+    private isLowestExpanded(sectionId: ExplorerSectionId): boolean {
+        return this.store.isSectionExpanded(sectionId) && this.lastExpandedVisibleSection() === sectionId;
+    }
+
+    private hasVisibleSectionBelow(sectionId: ExplorerSectionId): boolean {
+        const order = this.store.sectionOrder();
+        return order.slice(order.indexOf(sectionId) + 1).some((id) => this.store.isSectionVisible(id));
     }
 
     private lastExpandedVisibleSection(): ExplorerSectionId | null {
         let last: ExplorerSectionId | null = null;
-        for (const id of this.sectionOrder) {
+        for (const id of this.store.sectionOrder()) {
             if (this.store.isSectionVisible(id) && this.store.isSectionExpanded(id)) {
                 last = id;
             }
         }
         return last;
-    }
-
-    private optionalVisibleOrder(): ExplorerSectionId[] {
-        return this.optionalOrder.filter((id) => this.store.isSectionVisible(id));
-    }
-
-    private lastExpandedOptionalIndex(): number {
-        const visible = this.optionalVisibleOrder();
-        let lastExpandedIdx = -1;
-        for (let i = 0; i < visible.length; i++) {
-            if (this.store.isSectionExpanded(visible[i])) lastExpandedIdx = i;
-        }
-        return lastExpandedIdx;
     }
 
     protected readonly ResourceCode = ResourceCode;

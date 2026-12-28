@@ -41,7 +41,6 @@ export interface ListPreferences {
     readonly page_size: number | null;
     /** The filter preset each list opens with, per organization. Only the user's own presets (and shared audit ones). */
     readonly flow_preset_id: OrgKeyedId;
-    readonly tool_preset_id: OrgKeyedId;
     readonly audit_sessions_preset_id: OrgKeyedId;
     readonly audit_user_actions_preset_id: OrgKeyedId;
 }
@@ -78,7 +77,6 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
     lists: {
         page_size: null,
         flow_preset_id: {},
-        tool_preset_id: {},
         audit_sessions_preset_id: {},
         audit_user_actions_preset_id: {},
     },

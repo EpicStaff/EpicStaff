@@ -1,9 +1,10 @@
-import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { DIALOG_DATA } from '@angular/cdk/dialog';
 import { TestBed } from '@angular/core/testing';
 import { ConfirmationDialogService } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
+import { provideFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { StorageGraph, StorageItemInfo } from '../../models/storage.models';
 import { StorageApiService } from '../../services/storage-api.service';
 import { StorageDetailsDialogComponent } from './storage-details-dialog.component';
@@ -20,7 +21,17 @@ const USED_IN: StorageGraph[] = [
     { id: 2, name: 'Support' },
 ];
 
+// jsdom has no ResizeObserver; the overflow tooltip on the dialog title only needs it to exist.
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
 describe('StorageDetailsDialogComponent used in flows', () => {
+    beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+    afterEach(() => vi.unstubAllGlobals());
+
     it('hides the flows the item is used in from a user who cannot read flows', () => {
         const canAllButReadFlows = (resource: ResourceCode, action: ActionCode): boolean =>
             !(resource === ResourceCode.Flows && action === ActionCode.Read);
@@ -28,7 +39,7 @@ describe('StorageDetailsDialogComponent used in flows', () => {
             providers: [
                 { provide: PermissionsService, useValue: { can: canAllButReadFlows } },
                 { provide: DIALOG_DATA, useValue: { ...FILE, usedIn: [{ id: 1, name: 'Sales' }] } },
-                { provide: DialogRef, useValue: { close: vi.fn() } },
+                provideFakeDialogRef(),
                 { provide: StorageApiService, useValue: {} },
                 { provide: ConfirmationDialogService, useValue: {} },
             ],
@@ -62,7 +73,7 @@ describe('StorageDetailsDialogComponent used in flows', () => {
                 providers: [
                     { provide: PermissionsService, useValue: { can } },
                     { provide: DIALOG_DATA, useValue: { ...FILE, usedIn: USED_IN } },
-                    { provide: DialogRef, useValue: { close: vi.fn() } },
+                    provideFakeDialogRef(),
                     { provide: StorageApiService, useValue: {} },
                     { provide: ConfirmationDialogService, useValue: {} },
                 ],

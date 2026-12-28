@@ -85,13 +85,13 @@ def test_with_realtime_off_a_role_written_back_keeps_its_voice_grant(client_as, 
 def test_with_realtime_off_a_secret_a_voice_config_uses_stays_in_use(client_as, admin_acme, acme):
     def secret_used_by_a_voice_config(name):
         secret = secret_service.create(text="sk-voice", org=acme, name=name)
-        OpenAIRealtimeConfig.objects.create(
+        config = OpenAIRealtimeConfig.objects.create(
             org=acme, custom_name=f"{name} voice", api_key_secret=secret
         )
-        return secret
+        return secret, config
 
-    while_on = secret_used_by_a_voice_config("VOICE_KEY_ON")
-    while_off = secret_used_by_a_voice_config("VOICE_KEY_OFF")
+    while_on, _ = secret_used_by_a_voice_config("VOICE_KEY_ON")
+    while_off, config_off = secret_used_by_a_voice_config("VOICE_KEY_OFF")
     client = client_as(admin_acme)
     client.credentials(HTTP_X_ORGANIZATION_ID=str(acme.id))
 
@@ -105,5 +105,7 @@ def test_with_realtime_off_a_secret_a_voice_config_uses_stays_in_use(client_as, 
     used_by = [
         item for category in usage_while_off.data["categories"] for item in category["items"]
     ]
-    assert used_by == [{"name": "VOICE_KEY_OFF voice", "type": "openai_realtime_config"}]
+    assert used_by == [
+        {"id": config_off.pk, "name": "VOICE_KEY_OFF voice", "type": "openai_realtime_config"}
+    ]
     assert deleted_while_off.status_code == deleted_while_on.status_code

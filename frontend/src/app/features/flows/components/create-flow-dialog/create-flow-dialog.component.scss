@@ -1,140 +1,92 @@
-.dialog-container {
-    background: var(--color-sidenav-background);
-    border-radius: 12px;
-    padding: 1.5rem;
-    width: 500px;
-    max-width: 100%;
-    color: var(--color-text-primary);
+.create-flow-form {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
 
-    .dialog-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: 1.5rem;
+    .form-group {
+        position: relative;
 
-        .dialog-title {
-            margin: 0;
-            font-size: var(--text-h3-size);
-            font-weight: var(--text-h3-weight);
-            color: var(--color-text-primary);
-        }
-
-        .close-button {
-            background: none;
-            border: none;
+        label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-size: 0.875rem;
             color: var(--color-text-secondary);
-            cursor: pointer;
-            width: var(--control-height-sm);
-            height: var(--control-height-sm);
-            padding: 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: var(--radius-sm);
-            margin-left: 10px;
 
-            &:is(:hover, :focus-visible) {
-                background-color: var(--white-alpha-10);
-                color: var(--color-text-primary);
+            .required {
+                color: var(--color-required-asterisk);
+                margin-left: 2px;
             }
         }
-    }
 
-    .dialog-content {
-        margin-bottom: 1.5rem;
+        .form-control {
+            width: 100%;
+            padding: 0.525rem;
+            background-color: var(--color-input-background);
+            border: 1px solid var(--color-input-border);
+            border-radius: var(--radius-lg);
+            color: var(--color-text-primary);
+            font-size: 0.875rem;
+            transition: border-color 0.2s;
+            resize: vertical;
 
-        .form-group {
-            margin-bottom: 1rem;
-            position: relative;
-
-            label {
-                display: block;
-                margin-bottom: 0.5rem;
-                font-size: 0.875rem;
-                color: var(--color-text-secondary);
-
-                .required {
-                    color: var(--color-required-asterisk);
-                    margin-left: 2px;
-                }
+            &:focus {
+                outline: none;
+                border-color: var(--accent-color);
             }
 
-            .form-control {
-                width: 100%;
-                padding: 0.525rem;
+            &::placeholder {
+                color: var(--color-input-text-placeholder);
+            }
+        }
+
+        &.name-with-icon {
+            .input-with-icon {
+                display: flex;
+                align-items: center;
                 background-color: var(--color-input-background);
+                height: var(--control-height-md);
+                box-sizing: border-box;
                 border: 1px solid var(--color-input-border);
                 border-radius: var(--radius-lg);
-                color: var(--color-text-primary);
-                font-size: 0.875rem;
-                transition: border-color 0.2s;
-                resize: vertical;
+                padding: 0 0.125rem 0 0.35rem;
 
-                &:focus {
-                    outline: none;
+                &:focus-within {
                     border-color: var(--accent-color);
                 }
 
-                &::placeholder {
-                    color: var(--color-input-text-placeholder);
-                }
-            }
-
-            &.name-with-icon {
-                .input-with-icon {
-                    display: flex;
-                    align-items: center;
-                    background-color: var(--color-input-background);
-                    height: var(--control-height-md);
+                input {
+                    background-color: transparent;
+                    border: none;
+                    box-shadow: none;
+                    flex: 1;
+                    height: 100%;
                     box-sizing: border-box;
-                    border: 1px solid var(--color-input-border);
-                    border-radius: var(--radius-lg);
-                    padding: 0 0.125rem 0 0.35rem;
+                    padding-block: 0;
+                    padding-inline: 0.875rem;
+                    color: var(--color-text-primary);
 
-                    &:focus-within {
-                        border-color: var(--accent-color);
-                    }
-
-                    input {
-                        background-color: transparent;
+                    &:focus {
                         border: none;
                         box-shadow: none;
-                        flex: 1;
-                        height: 100%;
-                        box-sizing: border-box;
-                        padding-block: 0;
-                        padding-inline: 0.875rem;
-                        color: var(--color-text-primary);
+                        background-color: transparent;
+                        outline: none;
+                    }
 
-                        &:focus {
-                            border: none;
-                            box-shadow: none;
-                            background-color: transparent;
-                            outline: none;
-                        }
+                    &::placeholder {
+                        color: var(--color-input-text-placeholder);
+                    }
 
-                        &::placeholder {
-                            color: var(--color-input-text-placeholder);
-                        }
-
-                        &:-webkit-autofill,
-                        &:-webkit-autofill:hover,
-                        &:-webkit-autofill:focus {
-                            -webkit-text-fill-color: var(--color-text-primary);
-                            -webkit-box-shadow: 0 0 0 1000px var(--color-input-background) inset;
-                            box-shadow: 0 0 0 1000px var(--color-input-background) inset;
-                            transition: background-color 999999s ease-in-out 0s;
-                        }
+                    &:-webkit-autofill,
+                    &:-webkit-autofill:hover,
+                    &:-webkit-autofill:focus {
+                        -webkit-text-fill-color: var(--color-text-primary);
+                        -webkit-box-shadow: 0 0 0 1000px var(--color-input-background) inset;
+                        box-shadow: 0 0 0 1000px var(--color-input-background) inset;
+                        transition: background-color 999999s ease-in-out 0s;
                     }
                 }
             }
         }
-    }
-
-    .dialog-footer {
-        display: flex;
-        justify-content: flex-end;
-        gap: 0.75rem;
     }
 }
 

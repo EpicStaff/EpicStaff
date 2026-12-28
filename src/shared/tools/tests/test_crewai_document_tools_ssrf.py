@@ -1,29 +1,17 @@
-"""The txt, xml and github search tools fetch an agent-supplied URL, so each must
-refuse internal addresses and never follow a redirect into one.
+"""The github search tool clones an agent-supplied URL, so it must refuse internal
+addresses and never follow a redirect into one.
 
-Each tool carries its own copy of the guard (kept in sync by
-test_ssrf_guard_drift.py); this file checks the copies through each main().
+The tool carries its own copy of the guard (kept in sync by
+test_ssrf_guard_drift.py); this file checks that copy through main().
 """
 
 import socket
 import subprocess
 
 import pytest
-from conftest import FakeResponse, load_tool_main, make_fake_requests_get
+from conftest import load_tool_main
 
 INTERNAL_HOST = "internal.example"
-DOCUMENT_URL = "http://example.com/document"
-
-FETCHING_TOOLS = {
-    "crewai_txt_search_tool_tool": lambda module, url: module.main(txt=url, search_query="needle"),
-    "crewai_xml_search_tool": lambda module, url: module.main(search_query="needle", xml=url),
-}
-EACH_FETCHING_TOOL = pytest.mark.parametrize("tool_dir_name", list(FETCHING_TOOLS))
-
-DOCUMENT_BODIES = {
-    "crewai_txt_search_tool_tool": "first line\nneedle in a line\n",
-    "crewai_xml_search_tool": "<root><item>needle in a line</item></root>",
-}
 
 UNSAFE_URLS = pytest.mark.parametrize(
     "url",
@@ -47,70 +35,6 @@ def internal_host_resolves_to_private_address(monkeypatch):
         return real_getaddrinfo(host, *args, **kwargs)
 
     monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
-
-
-@EACH_FETCHING_TOOL
-@UNSAFE_URLS
-def test_internal_url_is_refused_before_any_request(tool_dir_name, url, monkeypatch):
-    module = load_tool_main(tool_dir_name)
-    requested = []
-
-    def recording_get(requested_url, **kwargs):
-        requested.append(requested_url)
-        return FakeResponse(text="internal-only response")
-
-    monkeypatch.setattr(module.requests, "get", recording_get)
-
-    result = FETCHING_TOOLS[tool_dir_name](module, url)
-
-    assert result.startswith("Error:")
-    assert "private/internal address" in result
-    assert "internal-only response" not in result
-    assert requested == []
-
-
-@EACH_FETCHING_TOOL
-@pytest.mark.parametrize("target", ["http://169.254.169.254/", f"http://{INTERNAL_HOST}/"], ids=["metadata", "private-host"])
-def test_redirect_to_internal_address_is_not_followed(tool_dir_name, target, monkeypatch):
-    module = load_tool_main(tool_dir_name)
-    requested = []
-    redirect_only = make_fake_requests_get(
-        {DOCUMENT_URL: FakeResponse(status_code=302, headers={"location": target})}
-    )
-
-    def recording_get(requested_url, **kwargs):
-        requested.append(requested_url)
-        return redirect_only(requested_url, **kwargs)
-
-    monkeypatch.setattr(module.requests, "get", recording_get)
-
-    result = FETCHING_TOOLS[tool_dir_name](module, DOCUMENT_URL)
-
-    assert result == f"Redirects to {target} — call again with that URL"
-    assert requested == [DOCUMENT_URL]
-
-
-@EACH_FETCHING_TOOL
-def test_same_host_redirect_is_followed_and_searched(tool_dir_name, monkeypatch):
-    module = load_tool_main(tool_dir_name)
-    monkeypatch.setattr(module.requests, "get", make_fake_requests_get({
-        DOCUMENT_URL: FakeResponse(status_code=301, headers={"location": "/moved"}),
-        "http://example.com/moved": FakeResponse(text=DOCUMENT_BODIES[tool_dir_name]),
-    }))
-
-    assert "needle in a line" in FETCHING_TOOLS[tool_dir_name](module, DOCUMENT_URL)
-
-
-@EACH_FETCHING_TOOL
-def test_http_error_status_is_reported_as_an_error(tool_dir_name, monkeypatch):
-    module = load_tool_main(tool_dir_name)
-    monkeypatch.setattr(module.requests, "get", make_fake_requests_get({
-        DOCUMENT_URL: FakeResponse(status_code=404),
-    }))
-
-    result = FETCHING_TOOLS[tool_dir_name](module, DOCUMENT_URL)
-
-    assert result.startswith("Error:") and "404" in result
 
 
 @UNSAFE_URLS

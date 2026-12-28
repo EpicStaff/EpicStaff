@@ -18,13 +18,11 @@ import { extractHttpErrorMessage, isClientError, showTelegramRegistrationWarning
 
 import { ToastService } from '../../../services/notifications';
 import { WebhookTriggerService } from '../../services/webhook-trigger/webhook-trigger.service';
-import { ButtonComponent, IconButtonComponent } from '../buttons';
+import { ButtonComponent } from '../buttons';
+import { DialogShellComponent } from '../dialog-shell/dialog-shell.component';
 import { ErrorBannerComponent } from '../error-banner/error-banner.component';
 import { Issue, IssuesPanelComponent } from '../issues-panel';
 import { WebhookTriggerFieldComponent } from '../webhook-trigger-field/webhook-trigger-field.component';
-
-/** The id of the dialog's heading, which names the dialog (`ariaLabelledBy`). Only one such dialog is open at a time. */
-export const WEBHOOK_TRIGGER_DIALOG_TITLE_ID = 'webhook-trigger-dialog-title';
 
 export interface WebhookTriggerDialogData {
     trigger: WebhookTriggerModel | null;
@@ -39,7 +37,7 @@ export interface WebhookTriggerDialogData {
     imports: [
         ReactiveFormsModule,
         ButtonComponent,
-        IconButtonComponent,
+        DialogShellComponent,
         ErrorBannerComponent,
         IssuesPanelComponent,
         WebhookTriggerFieldComponent,
@@ -59,8 +57,6 @@ export class WebhookTriggerDialogComponent implements OnInit {
 
     data: WebhookTriggerDialogData = inject(DIALOG_DATA);
     protected readonly isReadonly = this.data.readonly ?? false;
-
-    protected readonly titleId = WEBHOOK_TRIGGER_DIALOG_TITLE_ID;
 
     isSubmitting = signal(false);
     errorMessage = signal<string | null>(null);

@@ -33,9 +33,7 @@ from tables.models import (
     AgentNode,
     ClassificationDecisionTableNode,
     Graph,
-    McpTool,
     PythonCode,
-    PythonCodeTool,
     StartNode,
     SubGraphNode,
     TaskNode,
@@ -45,6 +43,7 @@ from tables.models.label_models import Label
 from tests.helpers import data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.transfer_job_helpers import FinishedExport, export_via_job
+from tools.models import McpTool, PythonCodeTool
 
 READ_AND_EXPORT = int(Permission.READ | Permission.EXPORT)
 READ_ONLY = int(Permission.READ)

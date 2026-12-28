@@ -6,6 +6,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import {
     AppSvgIconComponent,
     ButtonComponent,
+    DialogShellComponent,
     DragDropAreaComponent,
     FileUploaderComponent,
     HelpTooltipComponent,
@@ -72,6 +73,7 @@ export interface VersionRow {
         MatTooltipModule,
         AppSvgIconComponent,
         ButtonComponent,
+        DialogShellComponent,
         DragDropAreaComponent,
         FileUploaderComponent,
         HelpTooltipComponent,
@@ -98,6 +100,8 @@ export class CustomLibraryDialogComponent {
     /** Files chosen in this dialog, in the order they were chosen. */
     readonly chosenFiles = signal<File[]>([]);
     readonly isSaving = signal(false);
+    /** What closing without a save tells the list behind: `'changed'` once anything reached the backend. */
+    protected readonly dismissResult = signal<CustomLibraryDialogResult>(null);
 
     readonly keptWheels = computed(() => this.wheels().filter((wheel) => !this.removedWheelIds().has(wheel.id)));
 
@@ -157,8 +161,6 @@ export class CustomLibraryDialogComponent {
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
 
-    // Whether anything reached the backend, so the list behind the dialog knows to reload.
-    private changed = false;
     private pollSubscription: Subscription | null = null;
 
     private readonly dialogRef = inject<DialogRef<CustomLibraryDialogResult>>(DialogRef);
@@ -220,7 +222,7 @@ export class CustomLibraryDialogComponent {
     }
 
     cancel(): void {
-        this.dialogRef.close(this.changed ? 'changed' : null);
+        this.dialogRef.close(this.dismissResult());
     }
 
     private create(files: File[]): void {
@@ -230,7 +232,7 @@ export class CustomLibraryDialogComponent {
             .pipe(
                 switchMap((library) => {
                     this.library.set(library);
-                    this.changed = true;
+                    this.dismissResult.set('changed');
                     this.forget([first]);
                     // `toArray`, so the chain answers once however many files it uploaded.
                     return this.uploadEach(library, rest).pipe(
@@ -253,12 +255,12 @@ export class CustomLibraryDialogComponent {
             .pipe(toArray(), takeUntilDestroyed(this.destroyRef))
             .subscribe({
                 next: () => {
-                    this.changed = true;
+                    this.dismissResult.set('changed');
                     this.removedWheelIds.set(new Set<number>());
                     this.settle(library);
                 },
                 error: (error: HttpErrorResponse) => {
-                    this.changed = true;
+                    this.dismissResult.set('changed');
                     this.reportFailure(error);
                 },
             });
@@ -339,7 +341,7 @@ export class CustomLibraryDialogComponent {
             .getCustomLibrary(library.id)
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((refreshed) => {
-                if (refreshed.name !== null) this.changed = true;
+                if (refreshed.name !== null) this.dismissResult.set('changed');
                 this.library.set(refreshed);
             });
     }

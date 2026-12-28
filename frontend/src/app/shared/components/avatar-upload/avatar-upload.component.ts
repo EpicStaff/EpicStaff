@@ -6,6 +6,7 @@ import { take } from 'rxjs';
 import { ToastService } from '../../../services/notifications';
 import { FileSizePipe } from '../../pipes/file-size.pipe';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
+import { dialogShellConfig } from '../dialog-shell/dialog-shell.config';
 import { FileUploaderComponent } from '../file-uploader/file-uploader.component';
 import { UserAvatarComponent } from '../user-avatar/user-avatar.component';
 import { ImageCropperDialogComponent } from './image-cropper-dialog/image-cropper-dialog.component';
@@ -42,7 +43,7 @@ export class AvatarUploadComponent {
         if (!file) return;
 
         this.dialog
-            .open<File | null>(ImageCropperDialogComponent, { data: { file } })
+            .open<File | null>(ImageCropperDialogComponent, dialogShellConfig({ data: { file } }))
             .closed.pipe(take(1))
             .subscribe((croppedFile) => {
                 if (croppedFile) {

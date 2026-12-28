@@ -29,11 +29,6 @@
       "description": "Name of the Atlas vector index.",
       "default": "vector_index"
     },
-    "text_key": {
-      "type": "string",
-      "description": "MongoDB field containing text for each document.",
-      "default": "text"
-    },
     "embedding_key": {
       "type": "string",
       "description": "MongoDB field containing embeddings.",
@@ -41,7 +36,7 @@
     },
     "dimensions": {
       "type": "number",
-      "description": "Number of dimensions in the embedding vector.",
+      "description": "Number of dimensions in the embedding vector. Used only with the text-embedding-3 models.",
       "default": 1536
     },
     "embedding_model": {

@@ -8,9 +8,9 @@ from tables.models.graph_models import (
     StartNode,
     TaskNode,
 )
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization
+from tools.models import McpTool, PythonCodeTool
 
 
 @pytest.fixture

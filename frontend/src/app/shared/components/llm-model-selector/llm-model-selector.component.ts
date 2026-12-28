@@ -1,8 +1,10 @@
 import { CdkTrapFocus } from '@angular/cdk/a11y';
 import { Dialog } from '@angular/cdk/dialog';
+import { hasModifierKey } from '@angular/cdk/keycodes';
 import { ConnectedPosition, OverlayModule } from '@angular/cdk/overlay';
-import { NgTemplateOutlet } from '@angular/common';
+import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
 import {
+    afterNextRender,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -10,17 +12,23 @@ import {
     ElementRef,
     forwardRef,
     inject,
+    Injector,
     Input,
     input,
     OnDestroy,
     OnInit,
     output,
     signal,
+    viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ControlValueAccessor, FormsModule, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
-import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
+import {
+    HasPermissionDirective,
+    LinkOverlayToModalDialogDirective,
+    TooltipOnOverflowDirective,
+} from '@shared/directives';
 import {
     ActionCode,
     defaultConfigDetail,
@@ -38,11 +46,12 @@ import {
     FullEmbeddingConfigService,
     FullLLMConfigService,
 } from '@shared/services';
-import { getProviderIconPath, providerDisplayName } from '@shared/utils';
+import { getProviderIconPath, isFocusWithinOrLost, providerDisplayName } from '@shared/utils';
 import { catchError, EMPTY, finalize, Observable } from 'rxjs';
 
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons/button/button.component';
+import { dialogShellConfig } from '../dialog-shell/dialog-shell.config';
 import { ModelConfigDialogComponent, ModelConfigDialogData } from '../llm-dialogs';
 import {
     getConfigReviewText,
@@ -71,6 +80,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
         ButtonComponent,
         LlmModelItemComponent,
         HasPermissionDirective,
+        LinkOverlayToModalDialogDirective,
         MatTooltip,
         TooltipOnOverflowDirective,
         NgTemplateOutlet,
@@ -95,6 +105,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 </div>
             } @else {
                 <button
+                    #triggerButton
                     type="button"
                     #trigger="cdkOverlayOrigin"
                     cdkOverlayOrigin
@@ -104,6 +115,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                     [class.open]="isDropdownOpen()"
                     [disabled]="isLoading"
                     [attr.aria-expanded]="isDropdownOpen()"
+                    [attr.aria-controls]="isDropdownOpen() ? listId : null"
                     [attr.id]="triggerLabelledBy() ? triggerId : null"
                     [attr.aria-labelledby]="triggerLabelledBy()"
                     matTooltipClass="multiline-tooltip"
@@ -137,6 +149,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 <!-- Dropdown Menu (rendered in an overlay so no parent overflow clips it) -->
                 <ng-template
                     cdkConnectedOverlay
+                    appLinkToModalDialog
                     [cdkConnectedOverlayOrigin]="trigger"
                     [cdkConnectedOverlayOpen]="isDropdownOpen()"
                     [cdkConnectedOverlayWidth]="overlayWidth()"
@@ -145,13 +158,22 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                     [cdkConnectedOverlayFlexibleDimensions]="true"
                     [cdkConnectedOverlayPush]="true"
                     [cdkConnectedOverlayViewportMargin]="8"
-                    (overlayOutsideClick)="onOverlayOutsideClick($event)"
+                    [cdkConnectedOverlayHasBackdrop]="true"
+                    cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+                    (backdropClick)="onBackdropClick()"
+                    (overlayKeydown)="onPanelKeydown($event)"
+                    (attach)="focusPanel()"
                     (detach)="closeDropdown()"
                 >
+                    <!--
+                        Takes the focus when it opens; Tab cycles inside. A pick, Escape or a click on the backdrop
+                        around it closes it and hands the focus back to the trigger.
+                    -->
                     <div
                         class="dropdown-menu"
+                        #popupList
                         cdkTrapFocus
-                        [cdkTrapFocusAutoCapture]="true"
+                        [attr.id]="listId"
                     >
                         <!-- Search Input -->
                         <div class="search-container">
@@ -638,6 +660,11 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     /** The new value: a config id, `USE_DEFAULT_CONFIG`, or null once cleared. */
     readonly modelSelected = output<LlmConfigSelection>();
 
+    // Absent in readonly mode, which draws no trigger and opens no list.
+    private readonly triggerButton = viewChild<ElementRef<HTMLButtonElement>>('triggerButton');
+    private readonly panelFocusTrap = viewChild(CdkTrapFocus);
+    private readonly popupList = viewChild<ElementRef<HTMLElement>>('popupList');
+
     private readonly fullLLMConfigService = inject(FullLLMConfigService);
     private readonly fullEmbeddingConfigService = inject(FullEmbeddingConfigService);
     private readonly fullDecisionConfigService = inject(FullDecisionConfigService);
@@ -645,6 +672,8 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     private readonly dropdownManager = inject(DropdownManagerService);
     private readonly dialog = inject(Dialog);
     private readonly elementRef = inject<ElementRef<HTMLElement>>(ElementRef);
+    private readonly injector = inject(Injector);
+    private readonly document = inject(DOCUMENT);
 
     public readonly searchTerm = signal('');
     public readonly selectedConfigId = signal<LlmConfigSelection>(null);
@@ -745,6 +774,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     private readonly dropdownId: string;
     protected readonly defaultHintId: string;
     protected readonly triggerId: string;
+    protected readonly listId: string;
     protected readonly triggerLabelledBy = computed<string | null>(() => {
         const labelId = this.ariaLabelledby();
         return labelId ? `${labelId} ${this.triggerId}` : null;
@@ -759,6 +789,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.dropdownId = `llm-selector-${Math.random().toString(36).slice(2, 11)}`;
         this.defaultHintId = `${this.dropdownId}-default-hint`;
         this.triggerId = `${this.dropdownId}-trigger`;
+        this.listId = `${this.dropdownId}-list`;
     }
 
     ngOnInit(): void {
@@ -816,10 +847,9 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.dropdownManager.openDropdown(this.dropdownId);
     }
 
-    onOverlayOutsideClick(event: MouseEvent): void {
-        const container = this.elementRef.nativeElement.querySelector('.llm-selector-container');
-        if (container && container.contains(event.target as Node)) return;
-        this.closeDropdown();
+    /** A click outside lands on the backdrop, which takes the focus to the page; it goes back to the trigger. */
+    onBackdropClick(): void {
+        this.closeToTrigger();
     }
 
     closeDropdown(): void {
@@ -830,12 +860,23 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.dropdownManager.closeDropdown(this.dropdownId);
     }
 
+    /** Runs once the list is in the overlay; the focus trap inside it exists only after that render. */
+    focusPanel(): void {
+        afterNextRender(() => this.panelFocusTrap()?.focusTrap.focusInitialElement(), { injector: this.injector });
+    }
+
+    /** The CDK closes the list on Escape itself; the focus is inside it then and would fall to the page. */
+    onPanelKeydown(event: KeyboardEvent): void {
+        if (event.key !== 'Escape' || hasModifierKey(event)) return;
+        this.returnFocusToTrigger();
+    }
+
     deselectConfig(): void {
         this.selectedConfigId.set(null);
         this.onChange(null);
         this.onTouched();
         this.modelSelected.emit(null);
-        this.closeDropdown();
+        this.closeToTrigger();
     }
 
     selectConfig(config: ModelSelectorConfig): void {
@@ -843,7 +884,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.onChange(config.id);
         this.onTouched();
         this.modelSelected.emit(config.id);
-        this.closeDropdown();
+        this.closeToTrigger();
     }
 
     selectDefault(): void {
@@ -853,7 +894,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
         this.onChange(USE_DEFAULT_CONFIG);
         this.onTouched();
         this.modelSelected.emit(USE_DEFAULT_CONFIG);
-        this.closeDropdown();
+        this.closeToTrigger();
     }
 
     getProviderIcon(config: ModelSelectorConfig): string {
@@ -870,7 +911,7 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
     onCreateLlm(): void {
         const kind = this.kind();
         const data: ModelConfigDialogData = { kind };
-        this.dialog.open(ModelConfigDialogComponent, { autoFocus: false, data });
+        this.dialog.open(ModelConfigDialogComponent, dialogShellConfig({ autoFocus: false, data }));
     }
 
     // ControlValueAccessor implementation
@@ -888,6 +929,18 @@ export class LlmModelSelectorComponent implements OnInit, OnDestroy, ControlValu
 
     setDisabledState(isDisabled: boolean): void {
         void isDisabled;
+    }
+
+    private closeToTrigger(): void {
+        this.returnFocusToTrigger();
+        this.closeDropdown();
+    }
+
+    /** Only when the focus is inside the list or already fell to the page; focus the user put elsewhere stays. */
+    private returnFocusToTrigger(): void {
+        if (isFocusWithinOrLost(this.document, this.popupList()?.nativeElement)) {
+            this.triggerButton()?.nativeElement.focus();
+        }
     }
 
     private loadConfigs(): Observable<unknown> {

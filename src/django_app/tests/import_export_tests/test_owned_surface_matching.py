@@ -15,8 +15,9 @@ from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.registry import entity_registry
 from tables.import_export.utils import nest_owned_surface_entries
-from tables.models import McpTool, PythonCode, PythonCodeTool
+from tables.models import PythonCode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
+from tools.models import McpTool, PythonCodeTool
 
 
 @pytest.fixture

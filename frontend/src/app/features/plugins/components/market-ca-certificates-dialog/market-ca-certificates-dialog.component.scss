@@ -1,6 +1,6 @@
 @use '../plugin-dialog' as plugin-dialog;
 
-@include plugin-dialog.plugin-dialog(560px);
+@include plugin-dialog.plugin-refusal(dialog__error);
 
 .ca-certificates__lead {
     margin: 0;

@@ -22,6 +22,16 @@ function open(data: UnsavedChangesDialogData): { overlay: HTMLElement; results: 
     return { overlay: TestBed.inject(OverlayContainer).getContainerElement(), results };
 }
 
+/** jsdom has no ResizeObserver, which the dialog's buttons use to collapse their labels. */
+class ResizeObserverStub {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+}
+
+beforeEach(() => vi.stubGlobal('ResizeObserver', ResizeObserverStub));
+afterEach(() => vi.unstubAllGlobals());
+
 function pressEnter(overlay: HTMLElement): void {
     // The newest dialog, in case a closed one is still detaching.
     const container = [...overlay.querySelectorAll<HTMLElement>('.dialog-container')].at(-1)!;

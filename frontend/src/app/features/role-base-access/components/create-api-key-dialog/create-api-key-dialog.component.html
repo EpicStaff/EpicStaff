@@ -1,104 +1,90 @@
-<div
-    class="dialog"
+<app-dialog-shell
     data-test="api-key-dialog"
+    [dialogTitle]="step() === 'pending' ? 'Create API key' : 'API key created'"
     (appEnterSubmit)="onEnterSubmit()"
     [appEnterSubmitDisabled]="isEnterSubmitDisabled()"
 >
-    <div class="header">
-        <span class="title">{{ step() === 'pending' ? 'Create API key' : 'API key created' }}</span>
-        <button
-            class="close"
-            type="button"
-            aria-label="Close"
-            matTooltip="Close"
-            (click)="onClose()"
+    @if (step() === 'pending') {
+        <form
+            class="form"
+            [formGroup]="form"
         >
-            <app-svg-icon
-                icon="x"
-                size="18px"
-            />
-        </button>
-    </div>
-
-    <div class="body">
-        @if (step() === 'pending') {
-            <form
-                class="form"
-                [formGroup]="form"
-            >
-                <div>
-                    <!-- The dialog opens with the focus here, its first field. -->
-                    <app-custom-input
-                        [autofocus]="true"
-                        data-test="api-key-dialog-name-input"
-                        formControlName="name"
-                        label="Name"
-                        placeholder="e.g. Deploy Bot"
-                        [required]="true"
-                    />
-                    <app-validation-errors [control]="form.get('name')!" />
-                </div>
-
-                <app-select
-                    [selectedValue]="defaultExpirationValue"
-                    label="Expiration"
-                    placeholder="Enter value..."
-                    [items]="expirationSelectItems"
-                    (changed)="onExpirationChange($event)"
+            <div>
+                <!-- The dialog opens with the focus here, its first field. -->
+                <app-custom-input
+                    [autofocus]="true"
+                    data-test="api-key-dialog-name-input"
+                    formControlName="name"
+                    label="Name"
+                    placeholder="e.g. Deploy Bot"
+                    [required]="true"
                 />
-
-                @if (showStepper()) {
-                    <app-input-number
-                        formControlName="expires_in_days"
-                        label="Number of days"
-                        placeholder="Enter value..."
-                        [stepSize]="10"
-                        [min]="1"
-                        [max]="3650"
-                    />
-                    <app-validation-errors [control]="form.get('expires_in_days')!" />
-                }
-            </form>
-        } @else {
-            <!-- Not a Tab stop: it takes the focus from the Create API key button, which this step removes. -->
-            <div
-                #createdStep
-                class="created-step"
-                tabindex="-1"
-            >
-                <app-copy-field
-                    data-test="api-key-dialog-key"
-                    label="Your new API key"
-                    [value]="apiKey"
-                    infoType="warning"
-                    info="This is the only time the API key is shown. Store it securely — you won't be able to see it again."
-                />
+                <app-validation-errors [control]="form.get('name')!" />
             </div>
-        }
-    </div>
 
-    <div class="footer">
-        @if (step() === 'pending') {
-            <app-button
-                type="outline-primary"
-                (click)="onClose()"
-                >Cancel
-            </app-button>
-            <app-button
-                type="primary"
-                data-test="api-key-dialog-create-button"
-                [disabled]="form.invalid || orgId() === null"
-                [ariaDisabled]="loading()"
-                (click)="onCreate()"
-                >Create API key
-            </app-button>
-        } @else {
-            <app-button
-                type="primary"
-                data-test="api-key-dialog-done-button"
-                (click)="onClose()"
-                >Done
-            </app-button>
-        }
-    </div>
-</div>
+            <app-select
+                [selectedValue]="defaultExpirationValue"
+                label="Expiration"
+                placeholder="Enter value..."
+                [items]="expirationSelectItems"
+                (changed)="onExpirationChange($event)"
+            />
+
+            @if (showStepper()) {
+                <app-input-number
+                    formControlName="expires_in_days"
+                    label="Number of days"
+                    placeholder="Enter value..."
+                    [stepSize]="10"
+                    [min]="1"
+                    [max]="3650"
+                />
+                <app-validation-errors [control]="form.get('expires_in_days')!" />
+            }
+        </form>
+    } @else {
+        <!-- Not a Tab stop: it takes the focus from the Create API key button, which this step removes. -->
+        <div
+            #createdStep
+            class="created-step"
+            tabindex="-1"
+        >
+            <app-copy-field
+                data-test="api-key-dialog-key"
+                label="Your new API key"
+                [value]="apiKey"
+                infoType="warning"
+                info="This is the only time the API key is shown. Store it securely — you won't be able to see it again."
+            />
+        </div>
+    }
+
+    <!-- One element per block: the shell picks its footer buttons by their own attribute. -->
+    @if (step() === 'pending') {
+        <app-button
+            dialogFooter="cancel"
+            type="outline-primary"
+            (click)="onClose()"
+            >Cancel
+        </app-button>
+    }
+    @if (step() === 'pending') {
+        <app-button
+            dialogFooter
+            type="primary"
+            data-test="api-key-dialog-create-button"
+            [disabled]="form.invalid || orgId() === null"
+            [ariaDisabled]="loading()"
+            (click)="onCreate()"
+            >Create API key
+        </app-button>
+    } @else {
+        <app-button
+            dialogFooter
+            type="primary"
+            data-test="api-key-dialog-done-button"
+            (click)="onClose()"
+            >Done
+        </app-button>
+    }
+</app-dialog-shell>

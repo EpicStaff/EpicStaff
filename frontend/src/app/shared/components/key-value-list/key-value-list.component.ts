@@ -25,6 +25,7 @@ import {
 } from '@angular/forms';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { SecretsStorageService } from '@shared/services';
+import { linkOverlayToModalDialog } from '@shared/utils';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
@@ -82,6 +83,7 @@ export class KeyValueListComponent implements OnInit, ControlValueAccessor, Vali
     private readonly viewContainerRef = inject(ViewContainerRef);
 
     readonly instanceId = nextInstanceId++;
+    protected readonly suggestionsId = `kv-list-${this.instanceId}-suggestions`;
 
     label = input<string>('');
     tooltipText = input<string>('');
@@ -204,6 +206,11 @@ export class KeyValueListComponent implements OnInit, ControlValueAccessor, Vali
         return !this.addLabel() && index === this.items().length - 1 && this.isBlank(this.items()[index]);
     }
 
+    /** The secret suggestions are open under the value field of this row. */
+    isSuggestingFor(index: number): boolean {
+        return this.activeTarget() === index;
+    }
+
     errorId(index: number): string {
         return `kv-list-${this.instanceId}-error-${index}`;
     }
@@ -271,6 +278,7 @@ export class KeyValueListComponent implements OnInit, ControlValueAccessor, Vali
             hasBackdrop: false,
             width: anchor.offsetWidth,
         });
+        linkOverlayToModalDialog(this.overlayRef, anchor);
 
         this.overlayRef
             .outsidePointerEvents()
