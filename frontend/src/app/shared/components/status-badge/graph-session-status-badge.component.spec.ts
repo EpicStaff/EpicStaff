@@ -28,8 +28,8 @@ describe('GraphSessionStatusBadgeComponent', () => {
     it.each<[string, string, string, string | null]>([
         [GraphSessionStatus.RUNNING, 'Running', 'info', '#icon-player-play'],
         [GraphSessionStatus.ERROR, 'Error', 'error', '#icon-alert-triangle'],
-        [GraphSessionStatus.ENDED, 'Completed', 'accent', '#icon-check'],
-        [GraphSessionStatus.WAITING_FOR_USER, 'Waiting for User', 'orange', '#icon-hourglass'],
+        [GraphSessionStatus.ENDED, 'Completed', 'success', '#icon-check'],
+        [GraphSessionStatus.WAITING_FOR_USER, 'Waiting', 'orange', '#icon-hourglass'],
         [GraphSessionStatus.PENDING, 'Pending', 'warning', '#icon-loader'],
         [GraphSessionStatus.EXPIRED, 'Expired', 'neutral', '#icon-expired'],
         // A stopped run draws a stop square instead of an icon.

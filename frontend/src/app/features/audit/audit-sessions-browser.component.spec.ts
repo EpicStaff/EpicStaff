@@ -361,12 +361,16 @@ describe('AuditSessionsBrowserComponent list preferences', () => {
 });
 
 describe('AuditSessionsBrowserComponent session status', () => {
-    const sessionEvent = (id: string, status: AuditSessionEvent['status']): AuditSessionEvent => ({
+    const sessionEvent = (
+        id: string,
+        status: AuditSessionEvent['status'],
+        kind: AuditSessionEvent['kind'] = 'session'
+    ): AuditSessionEvent => ({
         id,
         parent_id: '',
         session_id: 11,
         session_message_id: null,
-        kind: 'session',
+        kind,
         status,
         name: 'Billing',
         flow_name: 'Billing',
@@ -402,7 +406,7 @@ describe('AuditSessionsBrowserComponent session status', () => {
         localStorage.clear();
     });
 
-    it('shows a completed session as accent, a failed one as error, one without a status yet as running and an unknown one as neutral', () => {
+    it('paints each status row by kind and state', () => {
         signIn(ALICE_ID);
         const { fixture, http } = openPage();
         http.expectOne(SEARCH_URL).flush({
@@ -412,6 +416,8 @@ describe('AuditSessionsBrowserComponent session status', () => {
                 sessionEvent('live', null),
                 // A status from a newer auditor: the row still renders, plain.
                 sessionEvent('newer', 'cancelled' as AuditSessionEvent['status']),
+                sessionEvent('node-done', 'completed', 'node'),
+                sessionEvent('event-done', 'completed', 'event'),
             ],
             next_cursor: null,
             partial: false,
@@ -432,10 +438,12 @@ describe('AuditSessionsBrowserComponent session status', () => {
             ];
         });
         expect(statuses).toEqual([
-            ['Completed', 'status-badge--accent'],
+            ['Completed', 'status-badge--success'],
             ['Failed', 'status-badge--error'],
             ['Running', 'status-badge--info'],
             ['Cancelled', 'status-badge--neutral'],
+            ['Completed', 'status-badge--accent'],
+            ['Completed', 'status-badge--accent'],
         ]);
     });
 });

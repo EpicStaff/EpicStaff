@@ -1,5 +1,7 @@
 import { signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 
 import { PhoneLayoutService } from '../../../../core/services/phone-layout.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
@@ -15,6 +17,9 @@ class ResizeObserverStub {
     unobserve(): void {}
     disconnect(): void {}
 }
+
+const MESSAGE_AT = '2026-10-12T14:24:00.000000Z';
+const HANDOFF_AT = '2026-10-12T14:20:00.000000Z';
 
 const SUPPORT_DESK: Partial<ChatBinding> = { name: 'Support desk', style: 'support' };
 
@@ -100,6 +105,40 @@ describe('ChatThreadHeaderComponent', () => {
 
         expect(writeText).toHaveBeenCalledWith(copied);
     });
+
+    it.each([
+        {
+            case: 'taken by an operator',
+            overrides: {
+                mode: 'human',
+                handoff_at: HANDOFF_AT,
+                assigned_operator_id: 7,
+                assigned_operator_name: 'Mike',
+                last_message_at: MESSAGE_AT,
+            },
+            name: 'In progress',
+            note: 'Taken by Mike',
+            tabindex: '0',
+        },
+        // Nothing to say in a tooltip, so nothing to focus.
+        { case: 'held by nobody', overrides: { last_message_at: MESSAGE_AT }, name: 'Bot', note: '', tabindex: null },
+    ] as const)(
+        'announces the section of a conversation $case on the avatar',
+        ({ overrides, name, note, tabindex }) => {
+            fixture = TestBed.createComponent(ChatThreadHeaderComponent);
+            fixture.componentRef.setInput('binding', SUPPORT_DESK);
+            fixture.componentRef.setInput('conversation', conversation(overrides));
+            fixture.detectChanges();
+
+            const marker = fixture.debugElement.query(By.css('.thread-header__section-badge'));
+            const tooltip = marker.injector.get(MatTooltip);
+            const element = marker.nativeElement as HTMLElement;
+            expect(element.getAttribute('role')).toBe('img');
+            expect(element.getAttribute('aria-label')).toBe(name);
+            expect(element.getAttribute('tabindex')).toBe(tabindex);
+            expect(tooltip.disabled ? '' : tooltip.message).toBe(note);
+        }
+    );
 
     it.each([
         { case: 'the bot', overrides: {}, label: 'Bot', tone: 'neutral' },

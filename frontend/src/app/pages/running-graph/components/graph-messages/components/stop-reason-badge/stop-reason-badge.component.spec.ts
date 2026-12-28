@@ -11,7 +11,7 @@ describe('StopReasonBadgeComponent', () => {
     }
 
     it.each([
-        ['completed', 'Completed', 'accent'],
+        ['completed', 'Completed', 'success'],
         ['schema_satisfied', 'Output matches schema', 'accent'],
         ['max_iter_reached', 'Max iterations reached', 'warning'],
         ['timeout', 'Timed out', 'error'],

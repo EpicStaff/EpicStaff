@@ -112,6 +112,28 @@ describe('StatusBadgeComponent', () => {
         expect(labelTooltip(renderHost((host) => host.truncate.set(false)))).toBeNull();
     });
 
+    describe('as a marker', () => {
+        function renderBadge(variant: 'marker' | 'chip'): HTMLElement {
+            const fixture = TestBed.createComponent(StatusBadgeComponent);
+            fixture.componentRef.setInput('label', 'In progress');
+            fixture.componentRef.setInput('icon', 'headset-outline');
+            fixture.componentRef.setInput('variant', variant);
+            fixture.detectChanges();
+            return fixture.nativeElement as HTMLElement;
+        }
+
+        it.each([
+            // A marker sits on something else (an avatar): its label is only its accessible name.
+            ['marker', 'img', 'In progress'],
+            ['chip', null, null],
+        ] as const)('a %s badge has role %s and accessible name %s', (variant, role, name) => {
+            const host = renderBadge(variant);
+
+            expect(host.getAttribute('role')).toBe(role);
+            expect(host.getAttribute('aria-label')).toBe(name);
+        });
+    });
+
     it('leaves the hint to the host when the host has a tooltip of its own', () => {
         const fixture = TestBed.createComponent(StatusBadgeWithOwnTooltipComponent);
         fixture.detectChanges();
