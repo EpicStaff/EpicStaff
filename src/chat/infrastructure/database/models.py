@@ -547,9 +547,7 @@ class DeliveryRow(Base):
     # its first claim. A lease that ran out (a dead worker) no longer counts as in flight.
     leased_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    # A database default unlike the service's other columns: what every row written before it
-    # had, and what a container still running the previous release writes during an upgrade.
-    parts_sent: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    parts_sent: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class DeliveryBackoffRow(Base):
