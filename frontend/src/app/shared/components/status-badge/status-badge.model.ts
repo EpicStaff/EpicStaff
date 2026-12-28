@@ -18,5 +18,6 @@ export const STATUS_BADGE_TONE_COLORS: Readonly<Record<StatusBadgeTone, string>>
 /**
  * `chip`: 28px, the status colour's 8% tint behind its text.
  * `text`: 20px, the coloured text alone, for places where a filled chip is too heavy.
+ * `marker`: a 14px disc with the icon alone, on a corner of something (an avatar); the label is its accessible name.
  */
-export type StatusBadgeVariant = 'chip' | 'text';
+export type StatusBadgeVariant = 'chip' | 'text' | 'marker';

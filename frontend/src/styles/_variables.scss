@@ -308,7 +308,6 @@
     --amber-alpha-12: rgba(245, 166, 35, 0.12);
     --amber-alpha-15: rgba(245, 166, 35, 0.15);
     --amber-alpha-18: rgba(245, 166, 35, 0.18);
-    --amber-alpha-20: rgba(245, 166, 35, 0.2);
     --amber-alpha-30: rgba(245, 166, 35, 0.3);
     --amber-alpha-40: rgba(245, 166, 35, 0.4);
     --amber-alpha-60: rgba(245, 166, 35, 0.6);
@@ -633,7 +632,7 @@
     --color-trigger-schedule: var(--orange-500);
     --color-trigger-webhook: var(--green-500);
     --color-trigger-telegram: var(--sky-500);
-    --color-session-end: #8a7fd8;
+    --color-session-end: var(--green-500);
     --color-session-error: #d4733a;
     --color-session-stop: var(--gray-600);
     --color-session-expired: var(--slate-400);

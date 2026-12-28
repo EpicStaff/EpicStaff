@@ -9,7 +9,8 @@ import { StatusBadgeTone, StatusBadgeVariant } from './status-badge.model';
 
 /**
  * The one status chip of the app: a short label in its status colour, on an 8% tint of it (`chip`) or alone
- * (`text`). Its leading mark is the `icon`, else a `dot`, else whatever is projected (a spinning icon, a stop square).
+ * (`text`); or its icon alone on a small disc (`marker`). Its leading mark is the `icon`, else a `dot`, else whatever
+ * is projected (a spinning icon, a stop square).
  */
 @Component({
     selector: 'app-status-badge',
@@ -24,6 +25,8 @@ import { StatusBadgeTone, StatusBadgeVariant } from './status-badge.model';
     styleUrl: './status-badge.component.scss',
     host: {
         '[class.status-badge-host--truncate]': 'truncate()',
+        '[attr.role]': "isMarker() ? 'img' : null",
+        '[attr.aria-label]': 'isMarker() ? label() : null',
     },
 })
 export class StatusBadgeComponent {
@@ -47,6 +50,8 @@ export class StatusBadgeComponent {
     /** A 1px line in the status colour around the chip, for a chip that is a link (the flow that started a run). */
     readonly outlined = input(false);
 
+    protected readonly isMarker = computed(() => this.variant() === 'marker');
+    protected readonly iconSize = computed(() => (this.isMarker() ? '8px' : '14px'));
     protected readonly hasOverflowTooltip = computed(() => this.truncate() && !this.hostTooltip);
     protected readonly badgeClasses = computed(
         () =>

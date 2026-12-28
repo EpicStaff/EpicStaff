@@ -9,7 +9,7 @@ interface StopReasonView {
 }
 
 const STOP_REASONS: Record<FinishStopReason, StopReasonView> = {
-    completed: { label: 'Completed', tone: 'accent' },
+    completed: { label: 'Completed', tone: 'success' },
     schema_satisfied: { label: 'Output matches schema', tone: 'accent' },
     max_iter_reached: { label: 'Max iterations reached', tone: 'warning' },
     max_tool_calls_reached: { label: 'Max tool calls reached', tone: 'warning' },

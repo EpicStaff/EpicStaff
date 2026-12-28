@@ -46,11 +46,18 @@
                     class="thread-header__avatar"
                     [conversation]="conversation()"
                 />
-                @if (section(); as conversationSection) {
-                    <app-conversation-section-badge
-                        [section]="conversationSection"
-                        [holder]="holderLabel()"
-                        [isAnnounced]="true"
+                <!-- Focusable only when it has the tooltip, as the wait chip. -->
+                @if (sectionBadge(); as badge) {
+                    <app-status-badge
+                        class="thread-header__section-badge"
+                        variant="marker"
+                        matTooltipPosition="above"
+                        [label]="badge.label"
+                        [tone]="badge.tone"
+                        [icon]="badge.icon"
+                        [matTooltip]="badge.takenByNote"
+                        [matTooltipDisabled]="!badge.takenByNote"
+                        [attr.tabindex]="badge.takenByNote ? 0 : null"
                     />
                 }
             </span>

@@ -41,9 +41,9 @@
             transition: all 0.3s ease;
 
             &.reconnecting {
-                background-color: var(--color-warning-background);
-                color: var(--color-warning);
-                border: 1px solid var(--amber-alpha-20);
+                background-color: var(--color-status-waiting-background);
+                color: var(--color-status-waiting);
+                border: 1px solid color-mix(in srgb, var(--color-status-waiting) 20%, transparent);
             }
 
             &.disconnected {

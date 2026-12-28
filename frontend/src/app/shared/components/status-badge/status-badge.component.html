@@ -19,7 +19,7 @@
     @if (icon(); as iconName) {
         <app-svg-icon
             [icon]="iconName"
-            size="14px"
+            [size]="iconSize()"
             aria-hidden="true"
         />
     } @else if (dot()) {

@@ -203,7 +203,7 @@
                                     </td>
                                     <td>
                                         @if (row.sessionStatus ?? row.event.status; as status) {
-                                            @let badge = statusBadge(status);
+                                            @let badge = statusBadge(status, row.event.kind === 'session');
                                             <app-status-badge
                                                 variant="text"
                                                 [label]="status | titlecase"

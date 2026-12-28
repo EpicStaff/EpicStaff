@@ -9,24 +9,27 @@ import {
     signal,
 } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, GRAPH_SESSION_STATUS_VIEWS, GraphSessionStatusBadgeComponent } from '@shared/components';
+import { AppSvgIconComponent, GRAPH_SESSION_STATUS_VIEWS, STATUS_BADGE_TONE_COLORS } from '@shared/components';
 import { ClickOutsideDirective } from '@shared/directives';
 import { GraphSessionStatus } from '@shared/models';
 
 interface StatusOption {
     value: string;
     label: string;
-    /** Shown as the same badge the sessions table uses; `null` for "All". */
-    status: GraphSessionStatus | null;
+    /** The status colour of the option's mark; `null` for "All", which has no mark. */
+    color: string | null;
+    /** `null` with a colour: a stopped run's square. */
+    icon: string | null;
 }
 
 function statusOption(status: GraphSessionStatus): StatusOption {
-    return { value: status, label: GRAPH_SESSION_STATUS_VIEWS[status].shortLabel, status };
+    const view = GRAPH_SESSION_STATUS_VIEWS[status];
+    return { value: status, label: view.shortLabel, color: STATUS_BADGE_TONE_COLORS[view.tone], icon: view.icon };
 }
 
 @Component({
     selector: 'app-flow-session-status-filter-dropdown',
-    imports: [CdkTrapFocus, ClickOutsideDirective, AppSvgIconComponent, GraphSessionStatusBadgeComponent, MatTooltip],
+    imports: [CdkTrapFocus, ClickOutsideDirective, AppSvgIconComponent, MatTooltip],
     template: `
         <div
             class="status-filter-dropdown-custom"
@@ -77,14 +80,23 @@ function statusOption(status: GraphSessionStatus): StatusOption {
                                 [attr.aria-checked]="selectedValues().includes(option.value)"
                                 (click)="toggleStatus(option.value, $event)"
                             >
-                                @if (option.status; as status) {
-                                    <app-graph-session-status-badge
-                                        [status]="status"
-                                        [short]="true"
-                                    />
-                                } @else {
-                                    <span>{{ option.label }}</span>
+                                @if (option.color; as color) {
+                                    <span
+                                        class="status-mark"
+                                        aria-hidden="true"
+                                        [style.color]="color"
+                                    >
+                                        @if (option.icon; as icon) {
+                                            <app-svg-icon
+                                                [icon]="icon"
+                                                size="14px"
+                                            ></app-svg-icon>
+                                        } @else {
+                                            <span class="stop-square"></span>
+                                        }
+                                    </span>
                                 }
+                                <span>{{ option.label }}</span>
                                 @if (selectedValues().includes(option.value)) {
                                     <span class="checkmark">&#10003;</span>
                                 }
@@ -104,7 +116,7 @@ export class FlowSessionStatusFilterDropdownComponent {
     public open = false;
 
     public options: StatusOption[] = [
-        { value: 'all', label: 'All', status: null },
+        { value: 'all', label: 'All', color: null, icon: null },
         statusOption(GraphSessionStatus.RUNNING),
         statusOption(GraphSessionStatus.ERROR),
         statusOption(GraphSessionStatus.ENDED),

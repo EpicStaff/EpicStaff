@@ -19,9 +19,16 @@
             class="conversation-row__avatar"
             [conversation]="conversation()"
         />
-        <app-conversation-section-badge
-            [section]="section()"
-            [holder]="holder()"
+        <app-status-badge
+            class="conversation-row__section-badge"
+            variant="marker"
+            aria-hidden="true"
+            matTooltipPosition="above"
+            [label]="sectionBadge().label"
+            [tone]="sectionBadge().tone"
+            [icon]="sectionBadge().icon"
+            [matTooltip]="sectionBadge().takenByNote"
+            [matTooltipDisabled]="!sectionBadge().takenByNote"
         />
     </span>
     <span class="conversation-row__body">

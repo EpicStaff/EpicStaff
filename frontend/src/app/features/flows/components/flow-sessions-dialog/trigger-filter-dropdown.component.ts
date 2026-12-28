@@ -10,7 +10,7 @@ import {
     SimpleChanges,
 } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, CheckboxComponent, StatusBadgeComponent } from '@shared/components';
+import { AppSvgIconComponent, CheckboxComponent, STATUS_BADGE_TONE_COLORS } from '@shared/components';
 import { ClickOutsideDirective } from '@shared/directives';
 
 import { TriggerType } from '../../services/flows-sessions.service';
@@ -27,14 +27,7 @@ const ALL_TRIGGER_TYPES: TriggerType[] = [
 
 @Component({
     selector: 'app-trigger-filter-dropdown',
-    imports: [
-        CdkTrapFocus,
-        ClickOutsideDirective,
-        CheckboxComponent,
-        AppSvgIconComponent,
-        StatusBadgeComponent,
-        MatTooltip,
-    ],
+    imports: [CdkTrapFocus, ClickOutsideDirective, CheckboxComponent, AppSvgIconComponent, MatTooltip],
     changeDetection: ChangeDetectionStrategy.OnPush,
     styles: [
         `
@@ -96,11 +89,15 @@ const ALL_TRIGGER_TYPES: TriggerType[] = [
                                     [checked]="isChecked(type)"
                                     [ariaLabel]="getLabel(type)"
                                 ></app-checkbox>
-                                <app-status-badge
-                                    [label]="getLabel(type)"
-                                    [tone]="getDisplay(type).tone"
-                                    [icon]="getDisplay(type).icon"
-                                />
+                                @if (getDisplay(type).icon; as icon) {
+                                    <app-svg-icon
+                                        aria-hidden="true"
+                                        size="14px"
+                                        [icon]="icon"
+                                        [style.color]="getColor(type)"
+                                    ></app-svg-icon>
+                                }
+                                <span>{{ getLabel(type) }}</span>
                             </li>
                         }
                     </ul>
@@ -161,9 +158,13 @@ export class TriggerFilterDropdownComponent implements OnChanges {
         return getTriggerDisplay(type).label;
     }
 
-    /** Each option shows as the same chip the sessions table uses for that trigger. */
     public getDisplay(type: TriggerType): TriggerDisplay {
         return getTriggerDisplay(type);
+    }
+
+    /** The colour of that trigger's chip in the sessions table. */
+    public getColor(type: TriggerType): string {
+        return STATUS_BADGE_TONE_COLORS[getTriggerDisplay(type).tone];
     }
 
     public isChecked(type: TriggerType): boolean {

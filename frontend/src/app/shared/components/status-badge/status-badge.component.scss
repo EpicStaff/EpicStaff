@@ -30,6 +30,19 @@
     background: none;
 }
 
+// Opaque, so what it sits on never shows through; its ring, in the colour of what is around it, cuts it out.
+.status-badge--marker {
+    --status-badge-marker-backdrop: var(--status-badge-marker-ring, var(--color-background-body));
+
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border: 1px solid var(--status-badge-marker-backdrop);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--status-badge-color) 8%, var(--status-badge-marker-backdrop));
+}
+
 // The tint is the status colour at 8%.
 .status-badge--success {
     --status-badge-color: var(--color-ks-status-new);
@@ -101,6 +114,7 @@
     padding: 0 7px;
 }
 
-.status-badge--icon-only .status-badge__label {
+.status-badge--icon-only .status-badge__label,
+.status-badge--marker .status-badge__label {
     display: none;
 }

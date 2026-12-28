@@ -23,11 +23,11 @@ import { isClosed } from '../../utils/conversation-close.util';
 import { holderName } from '../../utils/conversation-holder.util';
 import { deskRulesOf, visitorName, waitDuration } from '../../utils/conversation-row.util';
 import { sectionOfConversation } from '../../utils/conversation-section.util';
+import { sectionMarker } from '../../utils/conversation-section-icon.util';
 import { isWaitingForPerson, isWaitOverdue, WAIT_OVERDUE_NOTE, WAIT_TICK_MS } from '../../utils/conversation-wait.util';
 import { ChatActionMenuComponent, ChatActionMenuItem } from '../chat-action-menu/chat-action-menu.component';
 import { ChatUsageRingComponent } from '../chat-usage-ring/chat-usage-ring.component';
 import { ConversationAvatarComponent } from '../conversation-avatar/conversation-avatar.component';
-import { ConversationSectionBadgeComponent } from '../conversation-section-badge/conversation-section-badge.component';
 
 /** The ⋯ menu's actions: the conversation's own, and Copy Visitor ID (the header's own, as it changes nothing). */
 type ThreadMenuAction = ConversationAction | 'copy-visitor-id';
@@ -66,7 +66,6 @@ interface ThreadWait {
         ChatActionMenuComponent,
         ChatUsageRingComponent,
         ConversationAvatarComponent,
-        ConversationSectionBadgeComponent,
         StatusBadgeComponent,
     ],
     templateUrl: './chat-thread-header.component.html',
@@ -108,6 +107,10 @@ export class ChatThreadHeaderComponent {
      * The section the list shows the conversation in, for the badge on the avatar; null (no badge) when it is in none.
      */
     readonly section = computed(() => sectionOfConversation(this.conversation()));
+    protected readonly sectionBadge = computed(() => {
+        const section = this.section();
+        return section ? sectionMarker(section, this.holderLabel()) : null;
+    });
     /**
      * Why the visitor was handed to a person, while that still matters: not back with the bot, not closed. A line under
      * the row on phones; in the wait chip's tooltip on desktop.

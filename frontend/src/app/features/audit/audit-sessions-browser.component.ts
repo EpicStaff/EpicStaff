@@ -128,6 +128,9 @@ const AUDIT_STATUS_BADGES: Readonly<Record<AuditSessionRowStatus, AuditStatusBad
     running: { tone: 'info', icon: null },
 };
 
+// Green is the session's own "done": a completed node or event stays purple.
+const COMPLETED_SESSION_BADGE: AuditStatusBadge = { tone: 'success', icon: 'check' };
+
 /** A status the app does not know yet (a newer backend): shown, plain, rather than breaking the row. */
 const UNKNOWN_AUDIT_STATUS_BADGE: AuditStatusBadge = { tone: 'neutral', icon: null };
 
@@ -619,7 +622,10 @@ export class AuditSessionsBrowserComponent implements OnInit {
         this.focusAfterRender(() => this.valueViewer()?.focus());
     }
 
-    protected statusBadge(status: AuditSessionRowStatus): AuditStatusBadge {
+    protected statusBadge(status: AuditSessionRowStatus, isSession: boolean): AuditStatusBadge {
+        if (isSession && status === 'completed') {
+            return COMPLETED_SESSION_BADGE;
+        }
         return AUDIT_STATUS_BADGES[status] ?? UNKNOWN_AUDIT_STATUS_BADGE;
     }
 

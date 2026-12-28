@@ -15,7 +15,7 @@ export interface GraphSessionStatusView {
 export const GRAPH_SESSION_STATUS_VIEWS: Readonly<Record<GraphSessionStatus, GraphSessionStatusView>> = {
     [GraphSessionStatus.RUNNING]: { label: 'Running', shortLabel: 'Running', tone: 'info', icon: 'player-play' },
     [GraphSessionStatus.ERROR]: { label: 'Error', shortLabel: 'Error', tone: 'error', icon: 'alert-triangle' },
-    [GraphSessionStatus.ENDED]: { label: 'Completed', shortLabel: 'Completed', tone: 'accent', icon: 'check' },
+    [GraphSessionStatus.ENDED]: { label: 'Completed', shortLabel: 'Completed', tone: 'success', icon: 'check' },
     [GraphSessionStatus.WAITING_FOR_USER]: {
         label: 'Waiting',
         shortLabel: 'Waiting',

@@ -318,8 +318,8 @@
     }
 }
 
-// What happened to the conversation, centred in the thread: amber text on its 8% tint, as the status chips paint a
-// warning (4px 8px, 8px apart); one line of 12px text makes it 24px tall. Not a chip: a long reason wraps rather than
+// What happened to the conversation, centred in the thread: orange text on its 8% tint, as the status chips paint a
+// wait (4px 8px, 8px apart); one line of 12px text makes it 24px tall. Not a chip: a long reason wraps rather than
 // leaving the thread.
 .thread-event {
     display: inline-flex;
@@ -330,8 +330,8 @@
     box-sizing: border-box;
     padding: 4px 8px;
     border-radius: var(--radius-sm);
-    background: var(--color-warning-background);
-    color: var(--color-warning);
+    background: var(--color-status-waiting-background);
+    color: var(--color-status-waiting);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
     line-height: var(--text-body-small-line-height);

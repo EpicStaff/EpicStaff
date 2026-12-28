@@ -75,13 +75,15 @@
     padding: 6px 18px 6px 14px;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     border: none;
     background: transparent;
     font: inherit;
     text-align: left;
     cursor: pointer;
-    font-size: 1em;
+    font-size: var(--text-body-size);
+    font-weight: var(--text-body-weight);
+    line-height: var(--text-body-line-height);
     color: var(--color-text-primary);
     transition:
         background 0.15s,
@@ -91,6 +93,20 @@
     &:focus-visible {
         outline-offset: -2px;
     }
+}
+.status-mark {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+}
+.stop-square {
+    width: 10px;
+    height: 10px;
+    border-radius: 1px;
+    background: currentColor;
 }
 .dropdown-menu .status-option.selected {
     background: var(--blue-alpha-10);
