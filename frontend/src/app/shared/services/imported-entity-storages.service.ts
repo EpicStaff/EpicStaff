@@ -4,6 +4,7 @@ import { importEntityResult, ImportResult } from '../../core/models/import-resul
 import { AppStorageService } from './app-storage.service';
 import { EmbeddingConfigStorageService } from './embeddings/embedding-config-storage.service';
 import { EmbeddingModelsStorageService } from './embeddings/embedding-models-storage.service';
+import { DecisionConfigStorageService } from './llms/decision-config-storage.service';
 import { LlmConfigStorageService } from './llms/llm-config-storage.service';
 import { LlmModelsStorageService } from './llms/llm-models-storage.service';
 import { LlmProvidersStorageService } from './llms/llm-providers-storage.service';
@@ -21,12 +22,20 @@ export class ImportedEntityStoragesService {
         LLMConfig: [inject(LlmConfigStorageService)],
         EmbeddingModel: [inject(EmbeddingModelsStorageService), inject(LlmProvidersStorageService)],
         EmbeddingConfig: [inject(EmbeddingConfigStorageService)],
+        DecisionConfig: [inject(DecisionConfigStorageService)],
     };
 
-    invalidateImported(result: ImportResult): void {
-        const storages = Object.entries(this.storagesByEntityType)
-            .filter(([entityType]) => (importEntityResult(result, entityType)?.total ?? 0) > 0)
-            .flatMap(([, entityStorages]) => entityStorages);
+    /**
+     * Clears the storages of every entity type the import brought rows into and returns them, so a caller that
+     * keeps one of those lists on screen (the flow editor keeps the LLM and decision configs) knows to load it again.
+     */
+    invalidateImported(result: ImportResult): ReadonlySet<StorageService> {
+        const storages = new Set(
+            Object.entries(this.storagesByEntityType)
+                .filter(([entityType]) => (importEntityResult(result, entityType)?.total ?? 0) > 0)
+                .flatMap(([, entityStorages]) => entityStorages)
+        );
         this.appStorage.invalidate(storages);
+        return storages;
     }
 }
