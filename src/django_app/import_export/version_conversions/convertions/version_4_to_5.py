@@ -1,9 +1,9 @@
 from loguru import logger
 from packaging.requirements import InvalidRequirement, Requirement
+from utils.naming import ensure_unique_slug
 
 from import_export.constants import VENV_NAME_MAX_LENGTH, VENV_NAME_REFUSED_CHARACTERS
 from import_export.enums import EntityType
-from utils.naming import ensure_unique_slug
 from import_export.utils import exported_nodes
 from import_export.version_conversions.base import VersionConverter
 

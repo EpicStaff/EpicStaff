@@ -17,7 +17,6 @@ from typing import BinaryIO, Literal, Self
 from django.conf import settings
 from rest_framework.exceptions import ValidationError
 from src.shared.epicstaff_storage.path_safety import sanitize_storage_path
-
 from tables.services.storage_service.archive_unpacking.extraction_guard import (
     ArchiveExtractionGuard,
     GuardedMemberReader,

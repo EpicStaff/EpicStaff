@@ -1,4 +1,5 @@
 from django.core.management.base import BaseCommand
+
 from import_export.transfer_jobs.consumer import LANE_CONSUMERS
 from import_export.transfer_jobs.export_definitions import TransferLane
 

@@ -20,9 +20,10 @@ from src.shared.redis_streams import (
     TRANSFER_JOB_SWEEP_REQUESTED_AT_FIELD,
 )
 from tables.services.stream_request_consumer import StreamRequestConsumer
+from utils.logger import logger
+
 from import_export.transfer_jobs.export_definitions import TransferLane
 from import_export.transfer_jobs.runner import TransferJobRunner, sweep_transfer_jobs
-from utils.logger import logger
 
 
 class TransferJobConsumer(StreamRequestConsumer):

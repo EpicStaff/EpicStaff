@@ -7,8 +7,9 @@ from src.shared.redis_streams import (
     TRANSFER_JOB_STREAM,
     TRANSFER_JOB_STREAM_MAXLEN,
 )
-from import_export.models import TransferJob
 from tables.services.redis_service import RedisService
+
+from import_export.models import TransferJob
 from import_export.transfer_jobs.export_definitions import TransferLane, export_definition
 
 LANE_STREAMS = {

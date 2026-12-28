@@ -11,6 +11,7 @@ from import_export.export_tabular_projections._csv_helpers import _neutralize_fo
 from import_export.export_tabular_projections.base import TabularProjection
 from import_export.registry import entity_registry
 
+
 class ArchiveExportFormatStrategy:
     """Write an export as a zip archive: `export.json` plus the files it names.
 
