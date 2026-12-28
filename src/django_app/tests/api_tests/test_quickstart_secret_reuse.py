@@ -21,6 +21,7 @@ from ai_models.models import (
     Provider,
     DecisionConfig,
 )
+from ai_models.services.catalog_model_resolver import CatalogModelResolver
 from realtime.models import OpenAIRealtimeConfig
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
@@ -268,6 +269,108 @@ def test_quickstart_uses_the_org_s_own_model_when_no_built_in_and_sends_to_the_p
     config = config_class.objects.get(custom_name="quickstart_openai")
     assert (config.model_id, config.connection) == (own_model.id, {})
     assert model_class.objects.filter(name=model_name).count() == 1
+
+
+def _change_row_after_resolving(monkeypatch, own_model, *, changed_tries):
+    """Make a concurrent rename land between `resolve` and the row lock on the first tries.
+
+    The rename swaps the bare and the provider-prefixed name, two forms of the same catalog
+    model, so the next try finds the row again. Returns the resolves of the row's kind; the
+    first one is the policy check before the transaction and is left alone.
+    """
+    model_class, bare_name = type(own_model), own_model.name
+    resolve = CatalogModelResolver.resolve
+    resolves = []
+
+    def resolve_then_rename(self, *args, **kwargs):
+        resolved = resolve(self, *args, **kwargs)
+        if isinstance(resolved, model_class):
+            resolves.append(resolved.pk)
+            if 1 < len(resolves) <= 1 + changed_tries:
+                other_name = f"openai/{bare_name}" if resolved.name == bare_name else bare_name
+                model_class.objects.filter(pk=own_model.pk).update(name=other_name)
+        return resolved
+
+    monkeypatch.setattr(CatalogModelResolver, "resolve", resolve_then_rename)
+    return resolves
+
+
+def _give_up_saving_new_row(monkeypatch, model_class):
+    """Make `save_if_new` give up on every new row of the kind; returns the kind's resolves."""
+    resolve, save_if_new = CatalogModelResolver.resolve, CatalogModelResolver.save_if_new
+    resolves = []
+
+    def counting_resolve(self, *args, **kwargs):
+        resolved = resolve(self, *args, **kwargs)
+        if isinstance(resolved, model_class):
+            resolves.append(resolved.pk)
+        return resolved
+
+    def give_up(self, model):
+        if isinstance(model, model_class) and model.pk is None:
+            raise model_class.DoesNotExist("changed twice while it was being saved")
+        return save_if_new(self, model)
+
+    monkeypatch.setattr(CatalogModelResolver, "resolve", counting_resolve)
+    monkeypatch.setattr(CatalogModelResolver, "save_if_new", give_up)
+    return resolves
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("has_own_row", [True, False], ids=["own-row-changes", "new-row-not-saved"])
+@pytest.mark.parametrize("model_class, provider_field, model_name, config_class", MODEL_KINDS)
+def test_quickstart_refuses_with_a_conflict_when_its_model_changes_on_every_try(
+    client_a, org, quickstart_url, monkeypatch,
+    model_class, provider_field, model_name, config_class, has_own_row,
+):
+    provider = Provider.objects.create(name="openai")
+    _seed_built_in_models_except(provider, model_class)
+    if has_own_row:
+        own_model = model_class.objects.create(
+            name=model_name, org=org, is_custom=True, **{provider_field: provider}
+        )
+        resolves = _change_row_after_resolving(monkeypatch, own_model, changed_tries=1000)
+    else:
+        resolves = _give_up_saving_new_row(monkeypatch, model_class)
+    models_before = list(model_class.objects.values_list("pk", "name"))
+
+    resp = client_a.post(
+        quickstart_url, {"provider": "openai", "api_key": "sk-cold-start"}, format="json"
+    )
+
+    assert resp.status_code == 409, resp.content
+    assert error_codes(resp.data) == ["quickstart_conflict"]
+    assert error_text(resp.data) == (
+        f"The model '{model_name}' was changed while quickstart was running. Try again."
+    )
+    # The policy check resolves once before the transaction, then three tries.
+    assert len(resolves) == 1 + 3
+    assert list(model_class.objects.values_list("pk", "name")) == models_before
+    for created_class in (Secret, LLMConfig, EmbeddingConfig, OpenAIRealtimeConfig, DecisionConfig):
+        assert not created_class.objects.filter(org=org).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("model_class, provider_field, model_name, config_class", MODEL_KINDS)
+def test_quickstart_succeeds_when_its_model_stops_changing_on_the_third_try(
+    client_a, org, quickstart_url, monkeypatch,
+    model_class, provider_field, model_name, config_class,
+):
+    provider = Provider.objects.create(name="openai")
+    _seed_built_in_models_except(provider, model_class)
+    own_model = model_class.objects.create(
+        name=model_name, org=org, is_custom=True, **{provider_field: provider}
+    )
+    resolves = _change_row_after_resolving(monkeypatch, own_model, changed_tries=2)
+
+    resp = client_a.post(
+        quickstart_url, {"provider": "openai", "api_key": "sk-cold-start"}, format="json"
+    )
+
+    assert resp.status_code == 200, resp.content
+    assert len(resolves) == 1 + 3
+    model = config_class.objects.get(custom_name="quickstart_openai").model
+    assert (model.pk, model.name) == (own_model.pk, model_name)
 
 
 def _openai_decision_model(name, *, recommended):

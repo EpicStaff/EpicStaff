@@ -40,6 +40,7 @@ from tables.clients.errors import ClientResourceNotFoundError
 from tables.exceptions import (
     CodeRunTargetNotFoundError,
     InvalidChunkParametersException,
+    QuickstartConflictError,
     QuickstartFailedError,
     QuickstartNotFoundError,
     QuickstartRefusedError,
@@ -692,6 +693,8 @@ class QuickstartView(APIView):
             # server failure, and its message is already the generic one.
             if result.get("unexpected", False):
                 raise QuickstartFailedError(result["error"])
+            if result.get("conflict", False):
+                raise QuickstartConflictError(result["error"])
             raise QuickstartRefusedError(result["error"])
 
         config_name = result["config_name"]
