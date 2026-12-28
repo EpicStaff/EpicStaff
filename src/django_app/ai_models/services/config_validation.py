@@ -7,13 +7,13 @@ from datetime import UTC, datetime
 
 from jsonschema import Draft202012Validator
 from tables.exceptions import ConfigValidationError
-from tables.models import Secret
 from tables.services.secrets.secret_resolver import extract_secret_marker_names
 
 from ai_models.domain.schemas import ConfigSchemaFactory
 from ai_models.domain.specs import ModelKind
 from ai_models.domain.value_types import ValueTypeRegistry
 from ai_models.repository import CatalogRepository
+from ai_models.services.missing_secrets import MissingSecretLookup
 
 _UNKNOWN_KEY = "Not supported for this provider and model."
 _REQUIRED = "This field is required."
@@ -94,7 +94,11 @@ class ConfigValidationService:
         parameter_errors = _errors(
             self._schemas.parameters_schema(kind, provider, model_name), parameters
         )
-        connection_errors = self._connection_errors(kind, provider, connection, org_id)
+        connection_errors = self._connection_errors(kind, provider, connection)
+        if isinstance(connection_errors, dict):
+            secret_values = self.secret_connection_values(kind, provider, connection)
+            for field, messages in MissingSecretLookup().messages(secret_values, org_id).items():
+                connection_errors.setdefault(field, []).extend(messages)
         if stored_connection is not None and isinstance(connection_errors, dict):
             declared = self._schemas.connection_schema(kind, provider)["properties"]
             connection_errors = {
@@ -118,22 +122,22 @@ class ConfigValidationService:
         provider: str,
         parameters: object,
         connection: object,
-        org_id: int,
     ) -> None:
         """Refuse what no imported config may store, whatever export version it came from.
 
         Both parts must be objects, and each connection field present follows the rules of
-        `validate`, secret markers included. Required connection fields are not asked for,
-        since export files older than these fields cannot hold them, and settings are not
-        checked: an import keeps what `drop_unsupported` leaves as it is, and a config it
-        does not fit shows "needs review". Run it after `drop_unsupported` and
+        `validate`, except that a secret marker may name a secret the organization does not
+        have. Required connection fields are not asked for, since export files older than
+        these fields cannot hold them, and settings are not checked: an import keeps what
+        `drop_unsupported` leaves as it is. A config with a missing secret, or with settings
+        its model does not take, shows "needs review". Run it after `drop_unsupported` and
         `drop_undeclared_connection_fields`, or an undeclared field is refused.
 
         Raises:
             ConfigValidationError: Shaped as in `validate`.
         """
         parameter_errors = {} if isinstance(parameters, dict) else [_NOT_AN_OBJECT]
-        connection_errors = self._connection_errors(kind, provider, connection, org_id)
+        connection_errors = self._connection_errors(kind, provider, connection)
         if isinstance(connection_errors, dict):
             connection_errors = {
                 name: messages for name, messages in connection_errors.items() if name in connection
@@ -207,19 +211,26 @@ class ConfigValidationService:
     def connection_problems(self, kind: ModelKind, provider: str, connection: object) -> list[str]:
         """Return one `name: reason` line per problem of a stored `connection`; empty when it fits.
 
-        Checks what `validate` checks, except that a marker in a secret field names a secret.
+        Checks what `validate` checks, except that a marker in a secret field names a secret
+        (`config_review.missing_secret_reasons`).
         """
         connection_schema = self._schemas.connection_schema(kind, provider)
         problems = _reason_lines(_connection_field_errors(kind, connection_schema, connection))
         if isinstance(connection, dict):
             # The run drops such a value instead of resolving it (`connection_arguments`).
-            secret_fields = _secret_fields(connection_schema)
             problems.extend(
-                f"{name}: {_MARKER_OUTSIDE_SECRET_FIELD}"
-                for name, value in connection.items()
-                if name not in secret_fields and extract_secret_marker_names({name: value})
+                _reason_lines(
+                    _misplaced_marker_errors(connection, _secret_fields(connection_schema))
+                )
             )
         return problems
+
+    def secret_connection_values(self, kind: ModelKind, provider: str, connection: object) -> dict:
+        """Return the part of `connection` in the provider's secret fields; empty when it is no object."""
+        if not isinstance(connection, dict):
+            return {}
+        secret_fields = _secret_fields(self._schemas.connection_schema(kind, provider))
+        return {name: value for name, value in connection.items() if name in secret_fields}
 
     def parameter_problems(
         self, kind: ModelKind, provider: str, model_name: str, parameters: object
@@ -283,13 +294,13 @@ class ConfigValidationService:
         return {name: value for name, value in connection.items() if name in declared}
 
     def _connection_errors(
-        self, kind: ModelKind, provider: str, connection: object, org_id: int
+        self, kind: ModelKind, provider: str, connection: object
     ) -> dict[str, list[str]] | list[str]:
         schema = self._schemas.connection_schema(kind, provider)
         errors = _connection_field_errors(kind, schema, connection)
         if isinstance(errors, dict):
-            for field, messages in _marker_errors(
-                connection, _secret_fields(schema), org_id
+            for field, messages in _misplaced_marker_errors(
+                connection, _secret_fields(schema)
             ).items():
                 errors.setdefault(field, []).extend(messages)
         return errors
@@ -362,35 +373,14 @@ def _secret_fields(connection_schema: dict) -> set[str]:
     }
 
 
-def _marker_errors(connection: dict, secret_fields: set[str], org_id: int) -> dict[str, list[str]]:
-    """Return the errors of the `epicstaff_secret(<name>)` markers in `connection`, per field.
+def _misplaced_marker_errors(connection: dict, secret_fields: set[str]) -> dict[str, list[str]]:
+    """Return an error for each field of `connection` holding a marker outside a secret field.
 
-    The run resolves a marker wherever it sits in `connection`, so one outside a secret
-    field would put the secret's value into an endpoint or a plain argument. A marker in a
-    secret field must name a secret of `org_id`.
+    The run resolves a marker wherever it sits in `connection`, so such a marker would put
+    the secret's value into an endpoint or a plain argument.
     """
-    # Parsed per field, so each error names the field holding the marker.
-    names_by_field = {
-        field: extract_secret_marker_names({field: value}) for field, value in connection.items()
-    }
-    errors = {
+    return {
         field: [_MARKER_OUTSIDE_SECRET_FIELD]
-        for field, names in names_by_field.items()
-        if names and field not in secret_fields
+        for field, value in connection.items()
+        if field not in secret_fields and extract_secret_marker_names({field: value})
     }
-    secret_names_by_field = {
-        field: names for field, names in names_by_field.items() if names and field in secret_fields
-    }
-    if not secret_names_by_field:
-        return errors
-    # The secret resolver's lookup: the org's own, non-binned secrets by name. Nothing is
-    # decrypted, so a value that cannot be decrypted is a run-time error, as today.
-    existing = set(
-        Secret.objects.filter(
-            org_id=org_id, name__in=set().union(*secret_names_by_field.values())
-        ).values_list("name", flat=True)
-    )
-    for field, names in secret_names_by_field.items():
-        if names - existing:
-            errors[field] = [f"No secret named '{name}'." for name in sorted(names - existing)]
-    return errors

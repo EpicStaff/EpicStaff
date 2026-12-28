@@ -4,8 +4,9 @@ Settings a model of the catalog does not take and connection fields the provider
 declare are dropped, values are kept as they are (a config that no longer fits shows "needs
 review"), and required connection fields are not demanded, since older export files cannot
 hold them. For a model the catalog does not know every setting is kept, and the unsupported
-ones block a run until a user edits the config. Secrets are as strict as on any write: a marker sits only in a secret field and
-names a secret of the importing organization. Re-importing a file reuses the config whose
+ones block a run until a user edits the config. A secret field takes only a marker and a
+marker sits only in a secret field, as on any write, but the secret it names may be missing:
+the config is imported as it is and shows "needs review". Re-importing a file reuses the config whose
 fitted `parameters` and `connection` are equal to the file's.
 """
 
@@ -324,27 +325,45 @@ def test_a_marker_resolves_against_the_importing_organization(
 
 
 @pytest.mark.parametrize(
-    "secret_org_name, connection, refused_field",
+    "connection, refused_field",
     [
-        (
-            "beta",
-            {"aws_access_key_id": AWS_KEY_MARKER, "aws_region_name": "eu-west-1"},
-            "aws_access_key_id",
-        ),
-        ("acme", {"aws_region_name": AWS_KEY_MARKER}, "aws_region_name"),
-        (None, {"aws_access_key_id": "AKIAEXAMPLE"}, "aws_access_key_id"),
+        ({"aws_region_name": AWS_KEY_MARKER}, "aws_region_name"),
+        ({"aws_access_key_id": "AKIAEXAMPLE"}, "aws_access_key_id"),
     ],
-    ids=["secret-of-another-org", "marker-outside-secret-field", "plaintext-in-secret-field"],
+    ids=["marker-outside-secret-field", "plaintext-in-secret-field"],
 )
 def test_a_bad_secret_reference_is_refused_and_nothing_is_written(
-    bedrock_model, acme, beta, admin_acme, secret_org_name, connection, refused_field
+    bedrock_model, acme, admin_acme, connection, refused_field
 ):
-    if secret_org_name:
-        org = {"acme": acme, "beta": beta}[secret_org_name]
-        secret_service.create(text="AKIA", org=org, name="AWS_KEY")
+    secret_service.create(text="AKIA", org=acme, name="AWS_KEY")
 
     with pytest.raises(ConfigValidationError) as refusal:
         _import_llm_config(_entry(bedrock_model, connection=connection), bedrock_model, acme, admin_acme)
 
     assert list(refusal.value.detail["connection"]) == [refused_field]
     assert not LLMConfig.objects.filter(org=acme).exists()
+
+
+@pytest.mark.parametrize("kind", [ModelKind.LLM, ModelKind.EMBEDDING], ids=["llm", "embedding"])
+@pytest.mark.parametrize(
+    "marked",
+    [
+        {"connection": {"aws_access_key_id": AWS_KEY_MARKER, "aws_region_name": "eu-west-1"}},
+        {"extra_headers": {"Authorization": f"Bearer {AWS_KEY_MARKER}", "X-Trace": "plain"}},
+    ],
+    ids=["connection", "extra-headers"],
+)
+@pytest.mark.parametrize("in_another_org", [False, True], ids=["no-secret", "secret-of-another-org"])
+def test_a_config_whose_marker_names_a_missing_secret_is_imported_as_it_is(
+    acme, beta, admin_acme, kind, marked, in_another_org
+):
+    if in_another_org:
+        secret_service.create(text="AKIA-beta", org=beta, name="AWS_KEY")
+    model = _unknown_model(kind, "bedrock", acme)
+
+    config = _import_config(kind, _entry(model, **marked), model, acme, admin_acme)
+
+    config.refresh_from_db()
+    assert config.org_id == acme.id
+    [(field, stored)] = marked.items()
+    assert getattr(config, field) == stored

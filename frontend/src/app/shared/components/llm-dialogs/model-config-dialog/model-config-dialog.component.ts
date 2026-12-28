@@ -881,8 +881,9 @@ export class ModelConfigDialogComponent implements OnInit {
     }
 
     /**
-     * The form no longer holds the stored LLM or embedding config's model, which every review reason of such a config
-     * is about. Never true for a decision model config: its reasons can be about the key, which a switch keeps.
+     * The form no longer holds the stored LLM or embedding config's model, which the review reasons of such a config
+     * are about, except a missing secret: a saved config that still names one is marked again. Never true for a
+     * decision model config: its reasons can be about the key, which a switch keeps.
      */
     private isOtherModelChosen(): boolean {
         const { provider, model_name } = this.form.getRawValue();

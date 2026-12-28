@@ -202,7 +202,6 @@ class BaseCatalogConfigStrategy(BaseConfigStrategy):
             provider,
             data["parameters"],
             data["connection"],
-            kwargs.get("org_id"),
         )
         return super().create_entity(data, id_mapper, **kwargs)
 
@@ -337,7 +336,7 @@ class DecisionConfigStrategy(BaseCustomNamedConfigStrategy):
     def create_entity(self, data: dict, id_mapper: IDMapper, **kwargs):
         data = self._fitted(data, id_mapper)
         ConfigValidationService().validate_import(
-            ModelKind.DECISION, data["provider"], {}, data["connection"], kwargs.get("org_id")
+            ModelKind.DECISION, data["provider"], {}, data["connection"]
         )
         return super().create_entity(data, id_mapper, **kwargs)
 
