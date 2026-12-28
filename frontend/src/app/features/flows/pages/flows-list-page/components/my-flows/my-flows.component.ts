@@ -10,6 +10,7 @@ import {
     ElementRef,
     inject,
     signal,
+    untracked,
     viewChild,
     viewChildren,
 } from '@angular/core';
@@ -104,13 +105,15 @@ export class MyFlowsComponent implements AfterViewChecked {
     constructor(private flowApiService: FlowsApiService) {
         effect(() => {
             const filter = this.labelsStorage.activeLabelFilter();
-            this.flowsService.getFlows(true, filter).subscribe({
-                next: () => {},
-                error: (err: HttpErrorResponse) => {
-                    console.error('Error loading flows', err);
-                    this.error.set('Failed to load flows. Please try again later.');
-                },
-            });
+            untracked(() =>
+                this.flowsService.getFlows(true, filter).subscribe({
+                    next: () => {},
+                    error: (err: HttpErrorResponse) => {
+                        console.error('Error loading flows', err);
+                        this.error.set('Failed to load flows. Please try again later.');
+                    },
+                })
+            );
         });
 
         effect(() => {
