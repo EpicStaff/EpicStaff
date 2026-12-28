@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { NodeType } from '@shared/models';
 
+import { HumanApprovalNodeData } from '../core/models/human-approval-node.model';
 import { NodeModel } from '../core/models/node.model';
 import { FlowService } from './flow.service';
 import { SavedFlowStateService } from './saved-flow-state.service';
@@ -47,5 +48,21 @@ describe('SavedFlowStateService — unsaved changes', () => {
         undoRedo.onRedo();
 
         expect(savedFlowState.hasUnsavedChanges()).toBe(false);
+    });
+
+    it('is not dirty when only the server answer about active approvers differs, but is when the approvers do', () => {
+        const approval = (data: Partial<HumanApprovalNodeData>) =>
+            ({ ...node('approval', 13), type: NodeType.HUMAN_APPROVAL, data }) as unknown as NodeModel;
+        flowService.setFlow({
+            nodes: [approval({ approver_user_ids: [7], has_active_approvers: true })],
+            connections: [],
+        });
+        savedFlowState.setSavedFlow(flowService.getFlowState());
+
+        flowService.updateNode(approval({ approver_user_ids: [7], has_active_approvers: false }));
+        expect(savedFlowState.hasUnsavedChanges()).toBe(false);
+
+        flowService.updateNode(approval({ approver_user_ids: [8], has_active_approvers: false }));
+        expect(savedFlowState.hasUnsavedChanges()).toBe(true);
     });
 });

@@ -3,12 +3,19 @@ import { deepEqual } from '@shared/utils';
 
 import { SurfacePythonTool } from '../../../features/agent-definitions/models/surface.model';
 import { GraphDto } from '../../../features/flows/models/graph.model';
+import { hasSameApprovers } from '../../core/helpers/human-approval-approvers.util';
 import { AgentNode, AgentNodeTaskUi } from '../../core/models/agent-node.model';
 import { PromptConfig } from '../../core/models/classification-decision-table.model';
 import { GetClassificationDecisionTableNodeRequest } from '../../core/models/classification-decision-table-node.model';
 import { ConditionGroup } from '../../core/models/decision-table.model';
 import { FlowModel } from '../../core/models/flow.model';
-import { AgentNodeModel, ClassificationDecisionTableNodeModel, TaskNodeModel } from '../../core/models/node.model';
+import { GetHumanApprovalNodeRequest } from '../../core/models/human-approval-node.model';
+import {
+    AgentNodeModel,
+    ClassificationDecisionTableNodeModel,
+    HumanApprovalNodeModel,
+    TaskNodeModel,
+} from '../../core/models/node.model';
 import { NodeDiffByType } from './types';
 
 /** The backend id an id-less task at `index` was given, if any. */
@@ -19,9 +26,9 @@ type AgentTaskIdLookup = (node: AgentNodeModel, backendId: number | null) => Age
 
 /**
  * Patches the flow that was SENT with what the save response assigned: node ids,
- * agent task ids, edges and the schedule-trigger fields. Agent task ids are matched
- * by position, which only the sent flow can do — the response lists a node's tasks
- * in the order they were sent.
+ * agent task ids, edges, the schedule-trigger fields and whether approvers are active.
+ * Agent task ids are matched by position, which only the sent flow can do — the
+ * response lists a node's tasks in the order they were sent.
  */
 export function patchFlowStateWithBackendIds(
     sentFlow: FlowModel,
@@ -245,6 +252,15 @@ function connectionContent(connection: SurfacePythonTool): unknown {
     };
 }
 
+/** The node with the server's `has_active_approvers`, unless its approvers changed since the save was sent. */
+function refreshActiveApprovers(
+    node: HumanApprovalNodeModel,
+    saved: GetHumanApprovalNodeRequest
+): HumanApprovalNodeModel {
+    if (!hasSameApprovers(node.data.approver_user_ids, saved.approver_user_ids)) return node;
+    return { ...node, data: { ...node.data, has_active_approvers: saved.has_active_approvers } };
+}
+
 function patchWithBackendIds(
     currentFlow: FlowModel,
     previousFlow: FlowModel,
@@ -256,6 +272,10 @@ function patchWithBackendIds(
     const staleStorageFilesByNodeId = buildStaleStorageFilesByNodeId(nodeDiff, uiToBackendId, responseGraph);
     const responseConnectionsByBackendId = buildResponseConnectionsByBackendId(responseGraph);
     const numberByBackendId = buildNodeNumberByBackendId(responseGraph);
+
+    const humanApprovalNodeByBackendId = new Map(
+        (responseGraph.human_approval_node_list ?? []).map((node) => [node.id, node])
+    );
 
     const scheduleDataByBackendId = new Map<
         number,
@@ -295,6 +315,11 @@ function patchWithBackendIds(
             const backendId = mappedBackendId ?? patched.backendId;
             const savedConnections = backendId != null ? responseConnectionsByBackendId.get(backendId) : undefined;
             if (savedConnections) patched = fillConnectionIds(patched, savedConnections);
+        }
+
+        if (patched.type === NodeType.HUMAN_APPROVAL && patched.backendId != null) {
+            const savedNode = humanApprovalNodeByBackendId.get(patched.backendId);
+            if (savedNode) patched = refreshActiveApprovers(patched, savedNode);
         }
 
         if (patched.type === NodeType.SCHEDULE_TRIGGER) {

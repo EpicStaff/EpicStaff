@@ -558,6 +558,8 @@ describe('human approval approvers projection', () => {
     const MIA = { id: 5, name: 'Mia Member', email: 'mia@example.com' };
     const ZOE = { id: 6, name: 'Zoe Admin', email: 'zoe@example.com' };
     const LIAM = { id: 9, name: 'Liam Lee', email: 'liam@example.com' };
+    /** Only the live node carries it, so it must never read as a change against a version. */
+    const LIVE_ONLY = { has_active_approvers: false };
 
     /**
      * The live node as the graph GET sends it: the approvers' names and emails only to a reader who may view members,
@@ -569,6 +571,7 @@ describe('human approval approvers projection', () => {
             human_approval_node_list: [
                 {
                     ...liveHumanApproval,
+                    ...LIVE_ONLY,
                     approver_user_ids: approvers.map((approver) => approver.id),
                     approvers: canViewMembers ? approvers : [],
                 },

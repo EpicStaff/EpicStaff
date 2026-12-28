@@ -97,13 +97,16 @@ class SessionRunPublisher:
     ) -> PreparedRun:
         """Build the `SessionData` of `session` and issue its storage accounts.
 
-        `session.graph` must be loaded with its `org`: issuing storage accounts reads it.
+        With `resume`, the build does not refuse Human approval nodes without active
+        approvers. `session.graph` must be loaded with its `org`: issuing storage accounts
+        reads it.
         """
         session_data = self._build_session_data(
             session=session,
             start_node=start_node,
             token_budget=token_budget,
             run_type=run_type,
+            is_resume=resume is not None,
         )
         session_data.resume = resume
 

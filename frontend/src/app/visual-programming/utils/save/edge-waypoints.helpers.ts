@@ -1,7 +1,9 @@
 import { IPoint } from '@foblex/2d';
+import { NodeType } from '@shared/models';
 
 import { ConnectionModel } from '../../core/models/connection.model';
 import { FlowModel } from '../../core/models/flow.model';
+import { NodeModel } from '../../core/models/node.model';
 
 export function hasPersistedWaypoints(conn: ConnectionModel): boolean {
     return conn.userAdjustedWaypoints === true && (conn.waypoints?.length ?? 0) > 0;
@@ -19,12 +21,12 @@ export function waypointsToPersist(conn: ConnectionModel): IPoint[] {
 }
 
 /**
- * Strips `waypoints` from non-user-adjusted connections, mirroring `hasPersistedWaypoints`:
- * those waypoints are router-computed and never saved, so they must not count as unsaved changes.
+ * Strips what is never saved, so it must not count as unsaved changes: `waypoints` of non-user-adjusted
+ * connections (router-computed, mirroring `hasPersistedWaypoints`) and the server's `has_active_approvers`.
  */
 export function toDirtyComparableFlowState(flow: FlowModel): FlowModel {
     return {
-        nodes: flow.nodes,
+        nodes: flow.nodes.map(withoutActiveApprovers),
         connections: flow.connections.map((conn) => {
             if (conn.userAdjustedWaypoints === true) return conn;
             const rest: ConnectionModel = { ...conn };
@@ -32,6 +34,11 @@ export function toDirtyComparableFlowState(flow: FlowModel): FlowModel {
             return rest;
         }),
     };
+}
+
+function withoutActiveApprovers(node: NodeModel): NodeModel {
+    if (node.type !== NodeType.HUMAN_APPROVAL) return node;
+    return { ...node, data: { ...node.data, has_active_approvers: undefined } };
 }
 
 export function waypointsChanged(prev: IPoint[] | undefined, curr: IPoint[] | undefined): boolean {

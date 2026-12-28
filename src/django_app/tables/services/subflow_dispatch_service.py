@@ -7,6 +7,7 @@ from rbac.models.enums import Permission, ResourceType
 from tables.exceptions import (
     ConfigNeedsReviewError,
     GraphEntryPointException,
+    HumanApprovalNodeRunValidationError,
     SubGraphValidationError,
 )
 from tables.models import Session, SubGraphNode
@@ -42,6 +43,7 @@ class DispatchError(StrEnum):
     CONFIG_NEEDS_REVIEW = "a config the subflow uses needs review"
     UNDECLARED_SECRET = "the subflow reads a secret its code does not declare"
     INVALID_SUBFLOW = "subflow is not valid"
+    NO_ACTIVE_APPROVERS = "a Human approval node in the subflow has no active approvers"
     NOT_STARTED = "subflow could not be started"
 
 
@@ -52,6 +54,7 @@ _ERROR_BY_RUN_FAILURE: tuple[tuple[type[Exception], DispatchError], ...] = (
     (ConfigNeedsReviewError, DispatchError.CONFIG_NEEDS_REVIEW),
     (UndeclaredSecretError, DispatchError.UNDECLARED_SECRET),
     (SubGraphValidationError, DispatchError.INVALID_SUBFLOW),
+    (HumanApprovalNodeRunValidationError, DispatchError.NO_ACTIVE_APPROVERS),
 )
 
 

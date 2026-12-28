@@ -23,6 +23,11 @@ export interface HumanApprovalNodeData {
     approver_user_ids: number[];
     /** Display only, never saved: the listed members' names, so a reader without the member list sees them. */
     approvers: ListedApprover[];
+    /**
+     * Read-only, never saved: whether a listed member is still active in the organization. Unknown (`undefined`) in a
+     * version, and after the approvers changed until the next save.
+     */
+    has_active_approvers?: boolean;
     response_type: HumanApprovalResponseType;
     /** The Choices options in the author's order; `[]` for the other forms. */
     choices: string[];

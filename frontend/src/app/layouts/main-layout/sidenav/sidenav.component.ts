@@ -57,7 +57,6 @@ import { ActiveOrgService } from '../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../services/auth/permissions.service';
 import { ProfileService } from '../../../services/auth/profile.service';
 import { ConfigService } from '../../../services/config';
-import { EasterEggTriggerService } from '../../../services/easter-egg-trigger.service';
 import { RoleDisplayNamePipe } from '../../../shared/pipes/role-display-name.pipe';
 import { isMainSidenavExpanded } from '../main-sidenav-width';
 import { HelpMenuComponent } from './help-menu/help-menu.component';
@@ -220,7 +219,6 @@ export class LeftSidebarComponent {
 
     private currentUserService = inject(ProfileService);
     private destroyRef = inject(DestroyRef);
-    private readonly easterEggTrigger = inject(EasterEggTriggerService);
 
     public readonly topNavItems: NavItem[];
     public bottomNavItems: NavItem[];
@@ -433,10 +431,6 @@ export class LeftSidebarComponent {
                     this.configService.isRealtimeEnabled
                 ).length > 0,
         };
-    }
-
-    public onLogoClick(): void {
-        this.easterEggTrigger.registerLogoClick();
     }
 
     public closeUserMenu(): void {
