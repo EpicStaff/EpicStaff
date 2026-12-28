@@ -365,10 +365,19 @@ export class LeftSidebarComponent {
             {
                 id: 'flows',
                 routeLink: 'flows',
-                activePaths: ['/flows', '/sessions', '/graph'],
+                activePaths: ['/flows', '/sessions', '/approvals', '/graph'],
                 icon: 'flows',
                 label: 'Flows',
                 isPermitted: () => this.permissionService.can(ResourceCode.Flows, ActionCode.Read),
+            },
+            {
+                // Listed approvers need no flow permission; with it, the Flows page links to Approvals instead.
+                id: 'approvals',
+                routeLink: 'approvals',
+                activePaths: ['/approvals'],
+                icon: 'list-check',
+                label: 'Approvals',
+                isPermitted: () => !this.permissionService.can(ResourceCode.Flows, ActionCode.Read),
             },
             {
                 id: 'chats',

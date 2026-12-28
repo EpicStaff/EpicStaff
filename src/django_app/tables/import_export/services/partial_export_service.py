@@ -31,6 +31,7 @@ LIST_KEY_TO_ENTITY_TYPE: dict[str, EntityType] = {
     "knowledge_node_list": EntityType.KNOWLEDGE_NODE,
     "agent_node_list": EntityType.AGENT_NODE,
     "task_node_list": EntityType.TASK_NODE,
+    "human_approval_node_list": EntityType.HUMAN_APPROVAL_NODE,
 }
 
 

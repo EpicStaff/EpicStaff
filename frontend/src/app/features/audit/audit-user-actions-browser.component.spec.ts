@@ -265,6 +265,30 @@ describe('AuditUserActionsBrowserComponent', () => {
         expect(save.request.body.filter_body.match_scope).toBeUndefined();
     });
 
+    it.each([
+        // a timed-out approval is recorded with no user and no API key
+        { actor_email: '', actor_api_key_name: null, shown: 'System' },
+        { actor_email: 'ann@example.com', actor_api_key_name: null, shown: 'ann@example.com' },
+        {
+            actor_email: 'ann@example.com',
+            actor_api_key_name: 'Deploy bot',
+            shown: 'ann@example.com via API key Deploy bot',
+        },
+        { actor_email: '', actor_api_key_name: 'Deploy bot', shown: 'via API key Deploy bot' },
+    ])('shows "$shown" as the user of an action by $actor_email / $actor_api_key_name', async (actor) => {
+        const { fixture, http, root } = setup();
+        flushSearch(http, [
+            { ...renamedFlow, actor_email: actor.actor_email, actor_api_key_name: actor.actor_api_key_name },
+        ]);
+        await render(fixture);
+
+        const userColumn = Array.from(root.querySelectorAll('thead th')).findIndex(
+            (header) => header.textContent?.trim() === 'User'
+        );
+        const userCell = root.querySelectorAll('tbody tr td')[userColumn];
+        expect(userCell.textContent?.replace(/\s+/g, ' ').trim()).toBe(actor.shown);
+    });
+
     it('offers no export without the user audit export permission', async () => {
         const { fixture, http, root } = setup(false);
         flushSearch(http, [renamedFlow]);

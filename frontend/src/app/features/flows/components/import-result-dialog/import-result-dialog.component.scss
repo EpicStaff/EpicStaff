@@ -71,6 +71,12 @@
         color: var(--accent-color);
     }
 
+    .import-warnings {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+    }
+
     .summary-section {
         display: flex;
         flex-direction: column;

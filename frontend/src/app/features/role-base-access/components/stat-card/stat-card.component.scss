@@ -19,14 +19,14 @@
 }
 
 .stat-label {
-    font-size: 0.6875rem;
+    font-size: var(--text-body-small-large-size);
     color: var(--color-text-secondary);
-    font-weight: 500;
+    font-weight: var(--text-body-small-large-weight);
 }
 
 .stat-value {
-    font-size: 1.625rem;
-    font-weight: 500;
+    font-size: var(--text-h1-hero-size);
+    font-weight: var(--text-h1-hero-weight);
     color: var(--color-text-primary);
     line-height: 1.1;
 }

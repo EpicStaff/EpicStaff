@@ -25,6 +25,7 @@ from tables.import_export.registry import EntityRegistry
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 
 # Node entity types that belong to a graph — handled via recreate_graph_children.
@@ -84,9 +85,9 @@ class PartialImportService:
         Args:
             graph: Graph the nodes are prepared for. Nodes are validated against it
                 and numbered from its counter, but not added to it.
-            effective_permissions: `None` means a trusted internal caller: both
+            effective_permissions: `None` means a trusted internal caller: the
                 permission checks (CREATE on new dependencies, and USE for trigger
-                nodes) are skipped.
+                nodes and for approvers) are skipped.
             serializer_context: Context for the read serializers rendering
                 `content`, normally the view's serializer context.
             archive: The uploaded `.zip`, open, when the file is one; strategies read
@@ -119,6 +120,10 @@ class PartialImportService:
             nodes_data
         ):
             trigger_node_access.assert_may_recreate(effective_permissions)
+        # The pasted nodes are saved later by the flow save, but a paste that brings
+        # approvers is refused here, so the editor never shows nodes it cannot save.
+        if effective_permissions is not None:
+            approver_change_access.assert_may_paste(effective_permissions, nodes_data)
 
         # Venvs are created in the sandbox service, which the transaction does not
         # cover; a rollback has to undo them by hand.

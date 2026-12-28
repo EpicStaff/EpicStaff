@@ -724,6 +724,10 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
         this.router.navigate(['/sessions']);
     }
 
+    public navigateToApprovals() {
+        this.router.navigate(['/approvals']);
+    }
+
     protected readonly ResourceCode = ResourceCode;
     protected readonly ActionCode = ActionCode;
     protected readonly tourAnchors = CREATE_FLOW_TOUR_ANCHORS;

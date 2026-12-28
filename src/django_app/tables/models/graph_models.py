@@ -12,6 +12,7 @@ from rbac.models.org_scoped import OrgScopedModel
 from src.shared.models.decision_models import DECISION_PROMPT_KIND, LLM_PROMPT_KIND
 
 from tables.exceptions import GraphSaveVersionConflictError
+from tables.models.approval_models import ApprovalResponseType
 from tables.models.base_models import (
     ActiveManager,
     BaseGlobalNode,
@@ -504,6 +505,104 @@ class DecisionTableNode(
                         "next_error_node_id": f"Error node with ID '{self.next_error_node_id}' not found."
                     }
                 )
+
+
+class HumanApprovalNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFields):
+    """A node that pauses the session until a listed approver decides.
+
+    Like a decision table, it stores its routes as node ids on its own row rather than as
+    `Edge` rows: an edge has no port, and crew follows every edge of a node.
+    """
+
+    ROUTE_FIELDS = (
+        "approved_next_node_id",
+        "rejected_next_node_id",
+        "answered_next_node_id",
+        "timeout_next_node_id",
+    )
+    _OUTCOME_ROUTE_FIELDS_BY_FORM = {
+        ApprovalResponseType.BOOLEAN: ("approved_next_node_id", "rejected_next_node_id"),
+        ApprovalResponseType.CHOICES: ("answered_next_node_id",),
+        ApprovalResponseType.TEXT: ("answered_next_node_id",),
+    }
+
+    graph = models.ForeignKey(
+        "Graph", on_delete=models.CASCADE, related_name="human_approval_node_list"
+    )
+    message = models.TextField(blank=True, default="")
+    approver_users = models.ManyToManyField("tables.User", blank=True, related_name="+")
+    response_type = models.CharField(
+        max_length=16, choices=ApprovalResponseType.choices, default=ApprovalResponseType.BOOLEAN
+    )
+    choices = models.JSONField(default=list, blank=True)
+    allow_multiple_choices = models.BooleanField(default=False)
+    allow_other_answer = models.BooleanField(default=False)
+    timeout_enabled = models.BooleanField(default=False)
+    timeout_seconds = models.PositiveIntegerField(null=True, blank=True, default=None)
+    approved_next_node_id = models.BigIntegerField(null=True, default=None)
+    rejected_next_node_id = models.BigIntegerField(null=True, default=None)
+    answered_next_node_id = models.BigIntegerField(null=True, default=None)
+    timeout_next_node_id = models.BigIntegerField(null=True, default=None)
+
+    @classmethod
+    def route_fields_of_form(cls, response_type: str, timeout_enabled: bool) -> tuple[str, ...]:
+        """The route fields a node of this form follows; any form has Timeout while it is on."""
+        outcome_routes = cls._OUTCOME_ROUTE_FIELDS_BY_FORM[response_type]
+        return (*outcome_routes, "timeout_next_node_id") if timeout_enabled else outcome_routes
+
+    @staticmethod
+    def choice_settings_of_form(
+        response_type: str,
+        *,
+        choices: list[str] | None,
+        allow_multiple_choices: bool | None,
+        allow_other_answer: bool | None,
+    ) -> dict:
+        """The choice settings a node of this form stores; empty unless it is a Choices form."""
+        if response_type == ApprovalResponseType.CHOICES:
+            return {
+                "choices": choices or [],
+                "allow_multiple_choices": bool(allow_multiple_choices),
+                "allow_other_answer": bool(allow_other_answer),
+            }
+        return {"choices": [], "allow_multiple_choices": False, "allow_other_answer": False}
+
+    class Meta:
+        default_manager_name = "objects"
+        base_manager_name = "all_objects"
+        constraints = [
+            soft_delete_consistency_constraint(),
+            node_uuid_unique_constraint(),
+        ]
+
+    def generate_hash(self):
+        excluded_fields = [
+            "id",
+            "uuid",
+            "created_at",
+            "updated_at",
+            "metadata",
+            "created_by",
+            "node_number",
+        ]
+        data = {
+            f.name: str(getattr(self, f.name))
+            for f in self._meta.fields
+            if f.name not in excluded_fields
+        }
+        data["approver_users"] = sorted(user.pk for user in self.approver_users.all())
+        data_string = json.dumps(data, sort_keys=True, default=str).encode("utf-8")
+        return hashlib.sha256(data_string).hexdigest()
+
+    def clean(self):
+        super().clean()
+        for field_name in self.ROUTE_FIELDS:
+            node_id = getattr(self, field_name)
+            if not node_id:
+                continue
+            target = BaseGlobalNode.find_globally(node_id)
+            if not target or target.graph_id != self.graph_id:
+                raise ValidationError({field_name: f"Next node with ID '{node_id}' not found."})
 
 
 class ConditionGroup(ContentHashMixin, SoftDeleteFields):

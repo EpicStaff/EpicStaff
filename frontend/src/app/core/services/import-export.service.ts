@@ -28,6 +28,7 @@ export interface PartialExportRequest {
     edge_list: number[];
     knowledge_node_list: number[];
     key_value_node_list: number[];
+    human_approval_node_list: number[];
 }
 
 @Injectable({

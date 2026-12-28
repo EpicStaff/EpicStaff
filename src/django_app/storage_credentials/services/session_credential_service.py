@@ -21,7 +21,7 @@ the file index (`_reconcile_granted_folders`).
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -74,6 +74,12 @@ class SessionStorageCredentials:
     default: StorageCredentials | None = None
     by_grant: dict[str, StorageCredentials] = field(default_factory=dict)
     default_failure: str | None = None
+
+    @property
+    def access_keys(self) -> set[str]:
+        """The access key of every account, each once."""
+        accounts = [*self.by_grant.values(), *([self.default] if self.default else [])]
+        return {account.access_key for account in accounts}
 
 
 @dataclass(frozen=True)
@@ -515,7 +521,9 @@ class SessionCredentialService:
             # connection pool leaks when the event loop exits.
             await gateway.close()
 
-    def revoke_for_session(self, session_id: int) -> None:
+    def revoke_for_session(
+        self, session_id: int, *, account_ids: Collection[int] | None = None
+    ) -> None:
         """Revoke the temporary storage account issued for a graph session.
 
         Best-effort: a session reaching a terminal status must not be held up by
@@ -529,9 +537,32 @@ class SessionCredentialService:
 
         Args:
             session_id: Session whose account should be revoked.
+            account_ids: Only these `TemporaryStorageAccount` rows of the session; None
+                means all of them. A paused session keeps the accounts a resume issued
+                after the pause.
         """
+        owner_filter: dict = {"session_id": session_id}
+        if account_ids is not None:
+            owner_filter["pk__in"] = list(account_ids)
         self._revoke_and_delete(
-            owner_filter={"session_id": session_id},
+            owner_filter=owner_filter,
+            org_id_path="session__graph__org_id",
+            owner_label=f"session {session_id}",
+        )
+
+    def revoke_issued_session_accounts(
+        self, session_id: int, accounts: SessionStorageCredentials
+    ) -> None:
+        """Revoke the accounts one `issue_session_accounts` call returned, and no other.
+
+        For a run that never reached crew: an earlier attempt of the same session may
+        still be running with its own accounts. Best-effort, like `revoke_for_session`.
+        """
+        access_keys = accounts.access_keys
+        if not access_keys:
+            return
+        self._revoke_and_delete(
+            owner_filter={"session_id": session_id, "access_key__in": sorted(access_keys)},
             org_id_path="session__graph__org_id",
             owner_label=f"session {session_id}",
         )

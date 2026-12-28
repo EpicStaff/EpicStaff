@@ -1,6 +1,7 @@
 import { NodeType } from '@shared/models';
 
 import { ClassificationDecisionTableNodeModel, DecisionTableNodeModel, NodeModel } from '../models/node.model';
+import { HumanApprovalRouteSettings, humanApprovalRoutesFor } from '../rules/human-approval-ports/human-approval-ports';
 
 // DT row height matches the default node height, for the same reason as CDT below: each
 // row lines up with a same-sized node placed opposite it, producing a straight connection line.
@@ -68,6 +69,15 @@ export function getClassificationTableVisualHeight(
 
 export const TABLE_NODE_WIDTH = 330;
 
+// A Human approval node is drawn like a DT: a header, then one row per output with its port on the row's right edge.
+export const HUMAN_APPROVAL_HEADER_HEIGHT = DT_HEADER_HEIGHT;
+export const HUMAN_APPROVAL_ROW_HEIGHT = DT_ROW_HEIGHT;
+export const HUMAN_APPROVAL_INPUT_PORT_CENTER_Y_OFFSET = DT_INPUT_PORT_CENTER_Y_OFFSET;
+
+export function getHumanApprovalNodeHeight(settings: HumanApprovalRouteSettings): number {
+    return HUMAN_APPROVAL_HEADER_HEIGHT + HUMAN_APPROVAL_ROW_HEIGHT * humanApprovalRoutesFor(settings).length;
+}
+
 function isPositiveFinite(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
@@ -108,6 +118,12 @@ export function getDefaultNodeSize(type: NodeType, data?: unknown): { width: num
         case NodeType.SCHEDULE_TRIGGER:
             return { width: 330, height: 60 };
 
+        case NodeType.HUMAN_APPROVAL:
+            return {
+                width: TABLE_NODE_WIDTH,
+                height: getHumanApprovalNodeHeight((data as HumanApprovalRouteSettings | undefined) ?? {}),
+            };
+
         default:
             return { width: 330, height: 60 };
     }
@@ -136,6 +152,10 @@ export function normalizeTableNodeSize(node: NodeModel): NodeModel {
                 height: getClassificationTableVisualHeight(tableData?.condition_groups ?? []),
             },
         };
+    }
+
+    if (node.type === NodeType.HUMAN_APPROVAL) {
+        return { ...node, size: getDefaultNodeSize(NodeType.HUMAN_APPROVAL, node.data) };
     }
 
     return node;

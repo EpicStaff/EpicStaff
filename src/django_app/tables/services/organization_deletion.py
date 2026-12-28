@@ -72,6 +72,7 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.KeyValueNode",
         "tables.TaskNode",
         "tables.AgentNode",
+        "tables.HumanApprovalNode",
         "tables.Edge",
         "tables.GraphOrganization",
         "tables.GraphOrganizationUser",
@@ -97,6 +98,10 @@ TABLES_EXCLUDED_RESOURCE_LABELS: frozenset[str] = frozenset(
         "tables.SessionTrigger",
         "tables.SessionPrincipal",
         "tables.SessionCallback",
+        "tables.SessionCallbackNotice",
+        "tables.SessionCheckpoint",
+        "tables.ApprovalRequest",
+        "tables.ApprovalRecipient",
         # A run's storage credentials; also reached through a Python code result or a
         # voice chat, both run detail as well.
         "storage_credentials.TemporaryStorageAccount",

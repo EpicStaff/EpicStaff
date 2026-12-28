@@ -75,7 +75,7 @@ import { DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.co
 import { InputMapComponent } from '../../input-map/input-map.component';
 import { inputMapFromRows } from '../../input-map/input-map-rows';
 import { MissingReferenceNoteComponent } from '../../missing-reference-note/missing-reference-note.component';
-import { getValidInputPairs, initializeInputMap } from '../node-panel-form.utils';
+import { getInputMapKeys, initializeInputMap } from '../node-panel-form.utils';
 import { surfaceFieldChange } from '../shared/diff/surface-field-change';
 import { InputsYouCanUseComponent } from '../shared/inputs-you-can-use/inputs-you-can-use.component';
 import {
@@ -200,9 +200,7 @@ export class AgentNodePanelComponent extends BaseSidePanel<AgentNodeModel> {
     public readonly inputMapKeys = computed<string[]>(() => {
         this.dirtyCheckTick();
         if (!this.form) return [];
-        return getValidInputPairs(this.inputMapPairs)
-            .map((control) => ((control.value as { key?: string }).key ?? '').trim())
-            .filter((key): key is string => key.length > 0);
+        return getInputMapKeys(this.inputMapPairs);
     });
 
     /** Whether the node currently has a task-local (`inline_surface`) surface. There is at

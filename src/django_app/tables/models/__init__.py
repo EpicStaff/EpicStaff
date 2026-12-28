@@ -1,3 +1,9 @@
+from .approval_models import (
+    ApprovalRecipient,
+    ApprovalRequest,
+    ApprovalResponseType,
+    SessionCheckpoint,
+)
 from .audit_filter_preset_models import AuditFilterPreset
 from .base_models import (
     AbstractDefaultFillableModel,
@@ -44,6 +50,7 @@ from .graph_models import (
     GraphSessionMessage,
     GraphStorageFile,
     GraphVersion,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -71,7 +78,7 @@ from .python_models import (
     PythonCodeResult,
 )
 from .secret_models import Secret
-from .session_callback_models import SessionCallback
+from .session_callback_models import SessionCallback, SessionCallbackNotice
 from .session_models import (
     Session,
     SessionTrigger,
@@ -95,6 +102,9 @@ __all__ = [
     "ActiveManager",
     "AgentNode",
     "AgentNodeTask",
+    "ApprovalRecipient",
+    "ApprovalRequest",
+    "ApprovalResponseType",
     "AudioTranscriptionNode",
     "AuditFilterPreset",
     "BaseGlobalNode",
@@ -130,6 +140,7 @@ __all__ = [
     "GraphStorageFile",
     "GraphTag",
     "GraphVersion",
+    "HumanApprovalNode",
     "KeyValueNode",
     "KeyValueTable",
     "KeyValueTableEntry",
@@ -146,6 +157,8 @@ __all__ = [
     "Secret",
     "Session",
     "SessionCallback",
+    "SessionCallbackNotice",
+    "SessionCheckpoint",
     "SessionStorageFile",
     "SessionTrigger",
     "SessionWarningMessage",

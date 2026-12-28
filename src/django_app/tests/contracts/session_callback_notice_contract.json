@@ -1,0 +1,13 @@
+{
+  "secret": "0123456789abcdef0123456789abcdef",
+  "timestamp": "1760000000",
+  "payload": {
+    "session_id": 17,
+    "status": "wait_for_user",
+    "sequence": 2,
+    "changed_at": "2026-10-09T12:00:00+00:00",
+    "expires_at": "2026-10-09T13:00:00+00:00"
+  },
+  "body": "{\"changed_at\":\"2026-10-09T12:00:00+00:00\",\"expires_at\":\"2026-10-09T13:00:00+00:00\",\"sequence\":2,\"session_id\":17,\"status\":\"wait_for_user\"}",
+  "signature": "sha256=1156ceab2a09ff76fc8b5b132f3df053812473c1246411e31bcc79020cf6151e"
+}

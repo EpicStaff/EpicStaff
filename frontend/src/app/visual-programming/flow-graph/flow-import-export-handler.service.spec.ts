@@ -64,6 +64,7 @@ describe('FlowImportExportService', () => {
                 node('python-1', NodeType.PYTHON, 11),
                 node('table-1', NodeType.CLASSIFICATION_TABLE, 12),
                 node('table-2', NodeType.CLASSIFICATION_TABLE, 13),
+                node('human-1', NodeType.HUMAN_APPROVAL, 14),
             ],
             connections: [],
         });
@@ -92,10 +93,11 @@ describe('FlowImportExportService', () => {
     });
 
     it('sends the backend ids of the exported nodes, grouped by node type', () => {
-        selectedNodeIds.set(['python-1']);
+        selectedNodeIds.set(['python-1', 'human-1']);
         service.onExportSelectedAsJson(FLOW_ID, false);
         const selectedBody = httpMock.expectOne(PARTIAL_EXPORT_JOBS_URL).request.body as Record<string, number[]>;
         expect(selectedBody['python_node_list']).toEqual([11]);
+        expect(selectedBody['human_approval_node_list']).toEqual([14]);
         expect(selectedBody['classification_decision_table_node_list']).toEqual([]);
 
         // The whole flow leaves Start and End out.

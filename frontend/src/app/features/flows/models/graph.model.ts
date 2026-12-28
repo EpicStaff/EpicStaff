@@ -10,6 +10,7 @@ import { EndNode } from '../../../visual-programming/core/models/end-node.model'
 import { GetFileExtractorNodeRequest } from '../../../visual-programming/core/models/file-extractor.model';
 import { FlowModel } from '../../../visual-programming/core/models/flow.model';
 import { GraphNote } from '../../../visual-programming/core/models/graph-note.model';
+import { GetHumanApprovalNodeRequest } from '../../../visual-programming/core/models/human-approval-node.model';
 import { GetKeyValueNodeRequest } from '../../../visual-programming/core/models/key-value-node.model';
 import { GetKnowledgeRetrieverNodeRequest } from '../../../visual-programming/core/models/knowledge-retriever-node.model';
 import { PythonNode } from '../../../visual-programming/core/models/python-node.model';
@@ -82,6 +83,8 @@ export interface GraphDto extends GetGraphLightRequest {
     schedule_trigger_node_list: GetScheduleTriggerNodeRequest[];
     knowledge_node_list: GetKnowledgeRetrieverNodeRequest[];
     key_value_node_list: GetKeyValueNodeRequest[];
+    /** Optional: a graph saved before this node type existed, and fixtures built for one, do not carry it. */
+    human_approval_node_list?: GetHumanApprovalNodeRequest[];
 }
 
 /** A graph's nodes and edges, in the shape `GET graphs/{id}/` returns them. */

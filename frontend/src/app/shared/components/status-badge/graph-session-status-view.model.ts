@@ -17,7 +17,7 @@ export const GRAPH_SESSION_STATUS_VIEWS: Readonly<Record<GraphSessionStatus, Gra
     [GraphSessionStatus.ERROR]: { label: 'Error', shortLabel: 'Error', tone: 'error', icon: 'alert-triangle' },
     [GraphSessionStatus.ENDED]: { label: 'Completed', shortLabel: 'Completed', tone: 'accent', icon: 'check' },
     [GraphSessionStatus.WAITING_FOR_USER]: {
-        label: 'Waiting for User',
+        label: 'Waiting',
         shortLabel: 'Waiting',
         tone: 'orange',
         icon: 'hourglass',

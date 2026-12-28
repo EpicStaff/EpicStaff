@@ -18,6 +18,7 @@ import { Edge } from '../../../visual-programming/core/models/edge.model';
 import { EndNode } from '../../../visual-programming/core/models/end-node.model';
 import { GetFileExtractorNodeRequest } from '../../../visual-programming/core/models/file-extractor.model';
 import { GraphNote } from '../../../visual-programming/core/models/graph-note.model';
+import { GetHumanApprovalNodeRequest } from '../../../visual-programming/core/models/human-approval-node.model';
 import { GetKeyValueNodeRequest } from '../../../visual-programming/core/models/key-value-node.model';
 import { StartNode } from '../../../visual-programming/core/models/start-node.model';
 import { SubGraphNode } from '../../../visual-programming/core/models/subgraph-node.model';
@@ -51,7 +52,8 @@ export type SnapshotNodeType =
     | 'DecisionTableNode'
     | 'ClassificationDecisionTableNode'
     | 'KnowledgeNode'
-    | 'KeyValueNode';
+    | 'KeyValueNode'
+    | 'HumanApprovalNode';
 
 type ExcludedExportFields = 'graph' | 'created_at' | 'updated_at' | keyof AuthorshipFields;
 
@@ -209,6 +211,18 @@ export type SnapshotKeyValueNode = SnapshotNodeOf<'KeyValueNode', GetKeyValueNod
     key_value_table_name: string | null;
 };
 
+/**
+ * The export keeps member approvers as emails, not ids, because user ids differ between organizations (they map
+ * back by email on import).
+ */
+export type SnapshotHumanApprovalNode = SnapshotNodeOf<
+    'HumanApprovalNode',
+    Omit<GetHumanApprovalNodeRequest, 'approver_user_ids' | 'approvers'>
+> & {
+    /** `null` entries: the caller may not view members, so only the count is sent. */
+    approver_member_emails?: (string | null)[];
+};
+
 /** One exported node row, discriminated on `node_type`. */
 export type SnapshotNode =
     | SnapshotStartNode
@@ -226,7 +240,8 @@ export type SnapshotNode =
     | SnapshotDecisionTableNode
     | SnapshotClassificationDecisionTableNode
     | SnapshotKnowledgeNode
-    | SnapshotKeyValueNode;
+    | SnapshotKeyValueNode
+    | SnapshotHumanApprovalNode;
 
 export type SnapshotEdge = Omit<Edge, ExcludedExportFields>;
 

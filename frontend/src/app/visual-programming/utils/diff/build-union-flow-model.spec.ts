@@ -14,6 +14,7 @@ import {
     liveDecisionTable,
     liveEnd,
     liveGraph,
+    liveHumanApproval,
     livePython,
     liveStart,
     liveTask,
@@ -64,6 +65,7 @@ function unionOf(
             versionWarningReferences,
             versionKeyValueTableNames: new Map(),
             executionTimeoutLimits: TEST_EXECUTION_TIMEOUT_LIMITS,
+            canViewMembers: true,
         })
     );
 }
@@ -191,6 +193,42 @@ describe('buildUnionFlowModel', () => {
                 expect([...swapped.diffState.currentOnlyRoutePortIds]).toEqual([]);
             }
         );
+
+        it('gives a Human approval node whose form changed from Boolean to Text the outputs of both forms', () => {
+            const targets = { end_node_list: [liveEnd], task_node_list: [liveTask], agent_node_list: [liveAgent] };
+            const booleanNode = { ...liveHumanApproval, approved_next_node_id: ID.end };
+            const textNode = {
+                ...liveHumanApproval,
+                response_type: 'text',
+                choices: [],
+                allow_multiple_choices: false,
+                approved_next_node_id: null,
+                rejected_next_node_id: null,
+                answered_next_node_id: ID.task,
+            };
+            const model = unionOf(
+                load({ ...targets, human_approval_node_list: [booleanNode] } as Partial<GraphDto>),
+                load({ ...targets, human_approval_node_list: [textNode] } as Partial<GraphDto>)
+            );
+
+            const human = nodeOf(model, UUID.humanApproval);
+            const outputRoles = (human.ports ?? [])
+                .filter((port) => port.port_type === 'output')
+                .map((port) => port.role)
+                .sort();
+            expect(outputRoles).toEqual([
+                'human-approval-answered',
+                'human-approval-approved',
+                'human-approval-rejected',
+            ]);
+            // The canvas side's Answered route still attaches, as one a restore removes.
+            const answeredRoute = model.flow.connections.find(
+                (connection) => connection.sourcePortId === `${human.id}_human-approval-answered`
+            );
+            expect(answeredRoute).toBeDefined();
+            expect(nameOf(model, answeredRoute!.targetNodeId)).toBe('Task');
+            expect(model.diffState.connections.get(answeredRoute!.id)).toBe('deleted');
+        });
 
         it('marks no port of a table only the version has: the node itself is added', () => {
             const model = unionOf(load({ decision_table_node_list: [liveDecisionTable] }), load({}));

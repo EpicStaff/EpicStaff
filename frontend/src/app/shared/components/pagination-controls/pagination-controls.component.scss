@@ -88,3 +88,35 @@
     font-weight: var(--text-body-medium-weight);
     line-height: 1;
 }
+
+// Small: 32px squares that grow with the digits, the height of the small steppers and buttons next to them.
+.pagination--sm {
+    gap: var(--space-md);
+
+    .page-btn {
+        min-width: 32px;
+        height: 32px;
+        padding: 0 var(--space-sm);
+        font-size: var(--text-body-medium-size);
+        font-weight: var(--text-body-medium-weight);
+        line-height: 1;
+
+        &.active {
+            color: var(--color-text-primary);
+        }
+
+        &.nav {
+            width: 32px;
+            padding: 0;
+            justify-content: center;
+        }
+    }
+
+    .dots {
+        min-width: 0;
+        height: 32px;
+        padding: 0 var(--space-sm);
+        font-size: var(--text-body-medium-size);
+        font-weight: var(--text-body-medium-weight);
+    }
+}

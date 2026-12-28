@@ -26,7 +26,7 @@ import {
 } from '@shared/components';
 import { HasPermissionDirective, HideInlineSubtitleOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
-import { escapeHtml, extractHttpErrorMessage, takeQueryParams } from '@shared/utils';
+import { escapeHtml, extractHttpErrorMessage, pluralize, takeQueryParams } from '@shared/utils';
 import {
     catchError,
     debounceTime,
@@ -160,6 +160,9 @@ export class VenvsListPageComponent implements OnInit {
             .filter((venv) => this.selectedIds().has(venv.id))
             .map((venv) => venv.id)
     );
+    readonly exportSelectedVenvsLabel = computed(
+        () => `Export ${pluralize(this.selectedVenvIds().length, 'virtual environment', 'virtual environments')}`
+    );
     readonly allSelected = computed(
         () => this.venvs().length > 0 && this.selectedVenvIds().length === this.venvs().length
     );
@@ -214,6 +217,10 @@ export class VenvsListPageComponent implements OnInit {
     // Present only while its tab is active, which is also the only time the create button it
     // answers is on screen. The header reads its export selection.
     protected readonly customLibrariesPage = viewChild(CustomLibrariesListPageComponent);
+    protected readonly exportSelectedLibrariesLabel = computed(() => {
+        const selectedCount = this.customLibrariesPage()?.selectedLibraryIds().length ?? 0;
+        return `Export ${pluralize(selectedCount, 'custom library', 'custom libraries')}`;
+    });
 
     private readonly venvsApi = inject(VenvsApiService);
     private readonly listSortMemory = inject(ListSortMemoryService);

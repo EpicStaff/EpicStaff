@@ -19,7 +19,8 @@ import {
     imports: [NgClass],
 })
 export class TabButtonComponent implements AfterViewInit {
-    @Input() mod: 'sm' | 'md' = 'md';
+    // `bar`: a 40px tab that fills a toolbar band, so the active underline sits on the band's bottom border.
+    @Input() mod: 'sm' | 'md' | 'bar' = 'md';
     @Input() active: boolean = false;
     @Input() disabled: boolean = false;
     readonly describedBy = input<string | null>(null);

@@ -541,6 +541,10 @@
     right: calc(var(--node-panel-width) + 2rem);
 }
 
+.editor-wrapper.panel-expanded .issues-panel-slot {
+    right: 1rem;
+}
+
 .unused-nodes-bar-slot {
     position: absolute;
     bottom: 1rem;
@@ -703,7 +707,7 @@ app-nodes-search {
 }
 
 .issues-btn {
-    color: var(--success-color);
+    color: var(--fog-alpha-16);
     font-size: 1.25rem;
 
     &.has-issues {

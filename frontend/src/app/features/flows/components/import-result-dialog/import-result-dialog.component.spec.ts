@@ -143,4 +143,19 @@ describe('ImportResultDialogComponent', () => {
             expect(text(host, '[data-test="import-result-unsupported"]')).toBe(unsupportedLine);
         }
     );
+
+    it.each([
+        { reported: 'no warnings', warnings: undefined, shown: [] },
+        { reported: 'an empty list', warnings: [], shown: [] },
+        {
+            reported: 'two warnings',
+            warnings: ['Approvers of "Sign-off" were removed.', 'Approvers of "Legal" were removed.'],
+            shown: ['Approvers of "Sign-off" were removed.', 'Approvers of "Legal" were removed.'],
+        },
+    ])('shows each warning the server reports as its own note when it reports $reported', ({ warnings, shown }) => {
+        const host = render({ warnings });
+
+        const notes = Array.from(host.querySelectorAll('app-warning-note'), (note) => note.textContent?.trim());
+        expect(notes).toEqual(shown);
+    });
 });

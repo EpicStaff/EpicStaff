@@ -86,7 +86,11 @@ MANAGER_GRANTS = ServiceRoleGrants(
         TableGrant("tables_sessionwarningmessage", (SELECT, DELETE)),
         TableGrant("tables_sessionprincipal", (SELECT, DELETE)),
         TableGrant("tables_sessioncallback", (SELECT, DELETE)),
+        TableGrant("tables_sessioncallbacknotice", (SELECT, DELETE)),
         TableGrant("tables_sessionstoragefile", (SELECT, DELETE)),
+        TableGrant("tables_sessioncheckpoint", (SELECT, DELETE)),
+        TableGrant("tables_approvalrecipient", (SELECT, DELETE)),
+        TableGrant("tables_approvalrequest", (SELECT, DELETE)),
         # Retention also clears the links to a deleted parent or dispatch root session.
         TableGrant(
             "tables_sessiontrigger",

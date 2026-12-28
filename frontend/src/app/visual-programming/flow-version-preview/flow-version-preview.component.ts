@@ -14,7 +14,7 @@ import {
 } from '@angular/core';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AppSvgIconComponent, dialogShellConfig, RadioButtonComponent, SpinnerComponent } from '@shared/components';
-import { NodeType } from '@shared/models';
+import { ActionCode, NodeType, ResourceCode } from '@shared/models';
 import { ExecutionTimeoutLimitsStorageService } from '@shared/services';
 import { filter, fromEvent } from 'rxjs';
 
@@ -25,6 +25,7 @@ import {
 import { GetGraphLightRequest, GraphVersionDto, RestoreWarning } from '../../features/flows/models/graph.model';
 import { SnapshotNodeAuthorship } from '../../features/flows/models/graph-version-preview.model';
 import { FlowsApiService } from '../../features/flows/services/flows-api.service';
+import { PermissionsService } from '../../services/auth/permissions.service';
 import { ToastService } from '../../services/notifications';
 import { isEditableTarget } from '../core/keymap/key-chord.util';
 import { FlowModel } from '../core/models/flow.model';
@@ -167,6 +168,7 @@ export class FlowVersionPreviewComponent {
                 versionWarningReferences: versionSide.warningReferences,
                 versionKeyValueTableNames: versionSide.keyValueTableNames,
                 executionTimeoutLimits: this.executionTimeoutLimits.limits(),
+                canViewMembers: this.permissions.can(ResourceCode.Memberships, ActionCode.Read),
             });
             const union = buildUnionFlowModel(diff);
             const snapshotIdToCanvasId = new Map<number, string>();
@@ -274,6 +276,7 @@ export class FlowVersionPreviewComponent {
     private readonly sidePanelService = inject(SidePanelService);
     private readonly nodeAuthorshipStore = inject(VersionPreviewNodeAuthorshipStore);
     private readonly executionTimeoutLimits = inject(ExecutionTimeoutLimitsStorageService);
+    private readonly permissions = inject(PermissionsService);
 
     constructor() {
         fromEvent<KeyboardEvent>(inject(DOCUMENT), 'keydown', { capture: true })

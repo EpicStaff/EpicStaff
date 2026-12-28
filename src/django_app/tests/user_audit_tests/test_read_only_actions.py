@@ -200,6 +200,8 @@ HOOK_RECORDED_ROUTES = frozenset(
         "POST api/auth/password-reset/confirm/",
         # Records the chat service's desk changes itself, under the user who made them.
         "POST api/internal/user-actions/",
+        # ApprovalDecisionService records the decision (approved / rejected) on the request.
+        "POST api/approval-requests/<request_id>/decide/",
         # CrossOrgAdminViewSet routes, generic actions included: the request has no checked
         # org, so the fallback never records them. Their governance services record each
         # change in the org it belongs to, a user's in each org the user belongs to. The

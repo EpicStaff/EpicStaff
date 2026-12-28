@@ -136,6 +136,7 @@ TABLES_RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowChildren("tables.Edge", "graph"),
     FollowChildren("tables.DecisionTableNode", "graph"),
     FollowChildren("tables.ScheduleTriggerNode", "graph"),
+    FollowChildren("tables.HumanApprovalNode", "graph"),
     # Nodes.
     FollowField("tables.SubGraphNode", "subgraph"),
     FollowField("tables.PythonNode", "python_code"),

@@ -354,7 +354,7 @@ def test_empty_query_streams_the_fact_without_searching():
 
 
 @pytest.mark.parametrize(
-    ("service_error", "logged_text"),
+    ("service_error", "logged_text", "streamed_cause"),
     [
         (
             ClientBadGatewayError(
@@ -362,6 +362,8 @@ def test_empty_query_streams_the_fact_without_searching():
                 response=knowledge_response(502),
             ),
             "knowledge-internal:8001",
+            " Knowledge search failed: the knowledge service could not run the search, "
+            "for example because the embedding model failed.",
         ),
         (
             ClientValidationError(
@@ -369,18 +371,26 @@ def test_empty_query_streams_the_fact_without_searching():
                 response=knowledge_response(400),
             ),
             "knowledge-internal:8001",
+            "",
         ),
         (
             ClientConnectionError("Knowledge service is unreachable at knowledge-internal:8001."),
             "knowledge-internal:8001",
+            " Knowledge search failed: the knowledge service is unavailable, busy "
+            "or did not answer in time.",
         ),
         # KnowledgeSearchService turns a client timeout into its own TimeoutError text.
-        (ClientTimeoutError("knowledge-internal:8001 timed out"), "Knowledge search timeout"),
+        (
+            ClientTimeoutError("knowledge-internal:8001 timed out"),
+            "Knowledge search timeout",
+            " Knowledge search failed: the knowledge service is unavailable, busy "
+            "or did not answer in time.",
+        ),
     ],
     ids=["5xx", "4xx", "unreachable", "timeout"],
 )
 def test_failed_search_streams_the_fact_and_logs_the_service_text(
-    captured_logs, service_error, logged_text
+    captured_logs, service_error, logged_text, streamed_cause
 ):
     class FailingKnowledgeClient(FakeKnowledgeClient):
         async def search_with_usage(self, **kwargs):
@@ -391,6 +401,7 @@ def test_failed_search_streams_the_fact_and_logs_the_service_text(
 
     assert run_node(node) == [
         'Knowledge Retriever node "Search docs #1" couldn\'t search its collection.'
+        + streamed_cause
     ]
     assert any(logged_text in record for record in captured_logs)
 
@@ -419,7 +430,7 @@ class FailingKnowledgeClient(FakeKnowledgeClient):
         raise self.error
 
 
-@pytest.mark.parametrize(
+failures_with_a_cause = pytest.mark.parametrize(
     ("error", "cause"),
     [
         (
@@ -446,6 +457,9 @@ class FailingKnowledgeClient(FakeKnowledgeClient):
     ],
     ids=["server-error", "unreachable", "timeout", "busy", "rag-not-ready"],
 )
+
+
+@failures_with_a_cause
 def test_failed_search_with_continue_on_search_error_outputs_a_note_and_reports_its_cause(
     error, cause
 ):
@@ -504,6 +518,35 @@ def test_failed_search_fails_the_node(continue_on_search_error, error):
         asyncio.run(node.execute(state={}, writer=writer, execution_order=1, input_={}))
 
     writer.assert_not_called()
+
+
+def failed_search_message(error: Exception) -> str:
+    """Run a node that stops on a failed search and return the text of the error it raises."""
+    writer = MagicMock()
+    node = make_node(make_service(FailingKnowledgeClient(error)), continue_on_search_error=False)
+
+    with pytest.raises(KnowledgeSearchError) as raised:
+        asyncio.run(node.execute(state={}, writer=writer, execution_order=1, input_={}))
+
+    writer.assert_not_called()
+    return str(raised.value)
+
+
+@failures_with_a_cause
+def test_failed_search_without_continue_on_search_error_names_its_cause(error, cause):
+    message = failed_search_message(error)
+
+    assert re.search(
+        rf"couldn't search its collection\. Knowledge search failed: {cause}\.$", message
+    ), message
+    assert "sk-raw-secret" not in message
+
+
+def test_failed_search_without_a_known_cause_names_none():
+    message = failed_search_message(status_error(ClientNotFoundError, 404))
+
+    assert message.endswith("couldn't search its collection.")
+    assert "sk-raw-secret" not in message
 
 
 def test_continue_on_search_error_does_not_skip_a_bad_rag_id():

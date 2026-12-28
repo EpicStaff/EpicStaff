@@ -328,6 +328,7 @@ class World:
             "tables.Condition", condition_group=group, condition_name="c", condition="True"
         )
         self.make("tables.ScheduleTriggerNode", graph=graph, node_name=self.name("schedule"))
+        self.make("tables.HumanApprovalNode", graph=graph, node_name=self.name("approval"))
 
     def voice_channel(self):
         """A voice channel with Twilio settings."""

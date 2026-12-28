@@ -2,6 +2,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .approval import ResumeData
 from .graph_nodes import GraphData, SubGraphData
 from .storage_scope import StorageCredentials
 
@@ -20,6 +21,8 @@ class SessionData(BaseModel):
     run_type: str = ""
     # Per-run token hard stop from the run-session API; None falls back to crew's CREW_TOKEN_BUDGET.
     token_budget: int | None = Field(default=None, gt=0)
+    # Set only when the session continues after a Human approval decision.
+    resume: ResumeData | None = None
 
     audit_retention_days: int
 

@@ -67,14 +67,16 @@ export interface ImportResult {
     MCPTool?: EntityTypeResult<MCPToolImportResultItem>;
     /** Not an entity type: read the entity types through {@link importEntityResults} / {@link importEntityResult}. */
     skipped?: SkippedImportEntry[];
-    [entityType: string]: EntityTypeResult | SkippedImportEntry[] | undefined;
+    /** Not an entity type: what the import changed or dropped on the way (e.g. an approver who is not a member here), in words. */
+    warnings?: string[];
+    [entityType: string]: EntityTypeResult | SkippedImportEntry[] | string[] | undefined;
 }
 
 function isEntityTypeResult(value: ImportResult[string]): value is EntityTypeResult {
     return value !== undefined && !Array.isArray(value);
 }
 
-/** The per-entity-type summaries of an import result, without the keys that are not entity types (`skipped`). */
+/** The per-entity-type summaries of an import result, without the keys that are not entity types (`skipped`, `warnings`). */
 export function importEntityResults(result: ImportResult): [string, EntityTypeResult][] {
     return Object.entries(result).filter((entry): entry is [string, EntityTypeResult] => isEntityTypeResult(entry[1]));
 }

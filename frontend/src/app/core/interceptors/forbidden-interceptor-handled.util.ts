@@ -34,6 +34,12 @@ const BUSINESS_RULE_FORBIDDEN_CODES = new Set<string>([
     // A copy of a built-in tool that declares libraries, without Venvs:Create: the copy gets a venv of its own.
     // The duplicate's own error handling shows it.
     'built_in_tool_copy_requires_venv_create_permission',
+    // A flow save, import, paste, version restore, copy, new flow from a version or Recycle Bin restore that adds or
+    // changes a Human approval node's approvers without Flows:Use; the flow save handler or
+    // UsePermissionRefusalService shows it.
+    'approvers_need_run_permission',
+    // The same, with Flows:Use but without Members:Read; shown the same way.
+    'approvers_need_member_view_permission',
 ]);
 
 /**

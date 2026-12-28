@@ -1,7 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { ConfirmationDialogService } from '@shared/components';
 import { BulkDeleteResponse } from '@shared/models';
+import { of } from 'rxjs';
 
 import { ConfigService } from '../../../services/config';
 import { GetGraphLightRequest } from '../models/graph.model';
@@ -74,6 +76,52 @@ describe('FlowsStorageService bulk delete', () => {
         expect(service.flows()[0].subflows).toEqual([]);
         expect(service.selectedFlowIds()).toEqual([]);
         expect(service.getCurrentFilter().includedFlowIds).toEqual([2]);
+    });
+
+    function confirmStops() {
+        return vi
+            .spyOn(TestBed.inject(ConfirmationDialogService), 'confirmWithOptions')
+            .mockReturnValue(of({ confirmed: true, checked: false }));
+    }
+
+    it('asks up front when the bin passes the waiting sessions its dry run reported, then bins stopping them', () => {
+        const confirmWithOptions = confirmStops();
+
+        service.bulkDelete([1, 3], { 1: 2, 3: 3 }).subscribe();
+
+        expect(confirmWithOptions).toHaveBeenCalledOnce();
+        expect(confirmWithOptions.mock.calls[0][0]).toMatchObject({
+            message: '5 sessions of the selected flows are waiting for approval. Continuing stops them.',
+        });
+        const request = expectBulkDelete();
+        expect(request.request.body).toEqual({ ids: [1, 3] });
+        expect(request.request.params.get('stop_waiting_sessions')).toBe('true');
+        request.flush(bulkDeleteResponse({ deleted_ids: [1, 3] }));
+    });
+
+    it.each([
+        ['the count the refusal gives', { count: 4 }, '4 sessions of the selected flows are waiting for approval.'],
+        ['no number when the refusal gives none', {}, 'Sessions of the selected flows are waiting for approval.'],
+    ])('without known counts, sends the delete and asks only when it is refused, saying %s', (_case, context, text) => {
+        const confirmWithOptions = confirmStops();
+
+        service.bulkDelete([1, 3]).subscribe();
+
+        expect(confirmWithOptions).not.toHaveBeenCalled();
+        const first = expectBulkDelete();
+        expect(first.request.params.has('stop_waiting_sessions')).toBe(false);
+        first.flush(
+            {
+                type: 'client_error',
+                errors: [{ code: 'waiting_sessions_exist', detail: 'Sessions are waiting.', attr: null, context }],
+            },
+            { status: 409, statusText: 'Conflict' }
+        );
+        expect(confirmWithOptions).toHaveBeenCalledOnce();
+        expect(confirmWithOptions.mock.calls[0][0].message).toContain(text);
+        const retry = expectBulkDelete();
+        expect(retry.request.params.get('stop_waiting_sessions')).toBe('true');
+        retry.flush(bulkDeleteResponse({ deleted_ids: [1, 3] }));
     });
 
     it('clears the include filter once every flow in it is deleted', () => {

@@ -1,0 +1,19 @@
+<span
+    class="badge text-body-small"
+    [class]="'badge--' + tone()"
+>
+    <span
+        class="badge__icon"
+        aria-hidden="true"
+    >
+        @if (icon(); as icon) {
+            <app-svg-icon
+                [icon]="icon.icon"
+                [size]="icon.size"
+            />
+        } @else {
+            <span class="badge__stop-square"></span>
+        }
+    </span>
+    <span class="badge__label">{{ label() }}</span>
+</span>

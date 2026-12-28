@@ -159,7 +159,8 @@ def test_webhook_trigger_is_created_edited_taken_offline_and_deleted_from_settin
     )
 
     renamed_card.hover()
-    renamed_card.get_by_test_id("webhook-trigger-card-delete-button").click()
+    renamed_card.get_by_test_id("webhook-trigger-card-menu-button").click()
+    page.get_by_test_id("webhook-trigger-card-delete-button").click()
     page.get_by_test_id("confirm-dialog").get_by_test_id("confirm-dialog-confirm-button").locator("button").click()
     expect(renamed_card).to_have_count(0)
     poll(

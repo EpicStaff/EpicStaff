@@ -81,6 +81,17 @@ class RefusedTemplatePlaceholderError(PublicError):
     code = RefusedPlaceholderError.code
 
 
+class SessionPauseError(Exception):
+    """A session can't pause, or can't resume from its checkpoint.
+
+    `reason` is safe to show and goes to `Session.status_data.reason` of the `error` status.
+    """
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
 class StopSession(Exception):  # noqa: N818
     def __init__(self, *args, status: str | None = None, reason: str | None = None):
         self.status = status

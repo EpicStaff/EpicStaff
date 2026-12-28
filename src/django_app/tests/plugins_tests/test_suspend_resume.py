@@ -193,7 +193,31 @@ def test_once_committed_the_running_sessions_of_affected_flows_are_stopped(
     with django_capture_on_commit_callbacks(execute=True):
         PluginSuspensionService().suspend("weather", grant.pk, superadmin)
 
-    assert sorted(stopped_sessions) == sorted([running.pk, waiting.pk, pending.pk])
+    # Crew does not hold a session that waits for approval: Django stops it itself.
+    assert sorted(stopped_sessions) == sorted([running.pk, pending.pk])
+    waiting.refresh_from_db()
+    assert waiting.status == Session.SessionStatus.STOP
+
+
+def test_stopping_more_sessions_takes_no_more_queries(grant, superadmin, acme, stopped_sessions):
+    from django.test.utils import CaptureQueriesContext
+
+    forecast = flow(acme, "Weather forecast")
+    own(forecast, grant)
+    # The stopper is called directly; its commit hook is not run.
+    PluginSuspensionService().suspend("weather", grant.pk, superadmin)
+    stopper = SuspendedRunStopper()
+
+    Session.objects.create(graph=forecast, status=Session.SessionStatus.RUN)
+    with CaptureQueriesContext(connection) as one_session:
+        stopper.stop_in_organizations([acme.pk])
+    for _ in range(3):
+        Session.objects.create(graph=forecast, status=Session.SessionStatus.RUN)
+    with CaptureQueriesContext(connection) as four_sessions:
+        stopper.stop_in_organizations([acme.pk])
+
+    assert len(stopped_sessions) == 1 + 4
+    assert len(four_sessions.captured_queries) == len(one_session.captured_queries)
 
 
 def test_a_session_that_cannot_be_stopped_does_not_keep_the_others_running(

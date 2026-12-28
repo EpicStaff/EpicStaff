@@ -1,0 +1,234 @@
+<div
+    class="request"
+    [class.request--closed]="!isPending()"
+>
+    <div class="request__question">
+        <div class="request__top">
+            <div class="request__title">
+                <span
+                    class="request__node text-body-medium"
+                    appTooltipOnOverflow
+                    [matTooltip]="request().node_name"
+                    >{{ request().node_name }}</span
+                >
+                <span class="request__form text-body-small">{{ formLabel() }}</span>
+            </div>
+            <div class="request__cluster">
+                @if (timeLeft()) {
+                    <app-approval-status-badge
+                        data-testid="approval-time-left"
+                        tone="waiting"
+                        [label]="timeLeft()"
+                        [matTooltip]="'Times out ' + (request().expires_at | userDate: DATE_TIME_FORMAT_24H)"
+                    />
+                } @else if (outcome(); as outcome) {
+                    <app-approval-status-badge
+                        [tone]="outcome.tone"
+                        [label]="outcome.label"
+                    />
+                }
+                @if (request().can_open_session) {
+                    <app-button
+                        type="outline-primary"
+                        mod="small"
+                        rightIcon="arrow-up-right"
+                        iconSize="16px"
+                        (click)="openSession()"
+                        >Open session</app-button
+                    >
+                }
+            </div>
+        </div>
+        <p class="request__message text-body">{{ request().message }}</p>
+    </div>
+
+    <div class="request__side">
+        @if (isPending()) {
+            @switch (request().response_type) {
+                @case ('boolean') {
+                    <textarea
+                        class="request__field request__field--comment text-body"
+                        placeholder="Comment on your decision (optional)"
+                        aria-label="Comment"
+                        [formControl]="comment"
+                    ></textarea>
+                    <div class="request__actions">
+                        <app-button
+                            type="outline-primary"
+                            leftIcon="x"
+                            iconSize="16px"
+                            [ariaDisabled]="deciding()"
+                            (click)="decide('rejected')"
+                            >Reject</app-button
+                        >
+                        <app-button
+                            type="primary"
+                            leftIcon="check"
+                            iconSize="16px"
+                            [ariaDisabled]="deciding()"
+                            (click)="decide('approved')"
+                            >Approve</app-button
+                        >
+                    </div>
+                }
+                @case ('choices') {
+                    <fieldset
+                        class="request__choices"
+                        [formGroup]="otherForm"
+                        [appServerErrors]="otherForm"
+                        [errorsRef]="otherErrorsRef"
+                    >
+                        <legend class="request__legend">{{ formLabel() }}</legend>
+                        @for (option of request().choices; track option) {
+                            <label
+                                class="option-chip text-body"
+                                [class.option-chip--chosen]="isChosen(option)"
+                            >
+                                <input
+                                    class="option-chip__input"
+                                    [type]="request().allow_multiple_choices ? 'checkbox' : 'radio'"
+                                    [name]="'approval-answer-' + request().id"
+                                    [checked]="isChosen(option)"
+                                    (change)="pickChoice(option)"
+                                />
+                                @if (request().allow_multiple_choices) {
+                                    <span
+                                        class="option-chip__mark"
+                                        aria-hidden="true"
+                                    >
+                                        @if (isChosen(option)) {
+                                            <app-svg-icon
+                                                icon="check"
+                                                size="12px"
+                                            />
+                                        }
+                                    </span>
+                                }
+                                <span class="option-chip__text">{{ option }}</span>
+                            </label>
+                        }
+                        @if (request().allow_other_answer) {
+                            <label
+                                class="option-chip text-body"
+                                [class.option-chip--chosen]="otherPicked()"
+                            >
+                                <input
+                                    class="option-chip__input"
+                                    data-testid="approval-other-option"
+                                    [type]="request().allow_multiple_choices ? 'checkbox' : 'radio'"
+                                    [name]="'approval-answer-' + request().id"
+                                    [checked]="otherPicked()"
+                                    (change)="pickOther()"
+                                />
+                                @if (request().allow_multiple_choices) {
+                                    <span
+                                        class="option-chip__mark"
+                                        aria-hidden="true"
+                                    >
+                                        @if (otherPicked()) {
+                                            <app-svg-icon
+                                                icon="check"
+                                                size="12px"
+                                            />
+                                        }
+                                    </span>
+                                }
+                                <span class="option-chip__text">Other</span>
+                            </label>
+                            @if (otherPicked()) {
+                                <div
+                                    class="request__other"
+                                    data-testid="approval-other-input"
+                                >
+                                    <input
+                                        class="request__field request__field--line text-body"
+                                        type="text"
+                                        placeholder="Your answer"
+                                        aria-label="Your answer"
+                                        formControlName="other_answer"
+                                        [maxlength]="OTHER_ANSWER_MAX_LENGTH"
+                                    />
+                                    <app-validation-errors [control]="otherForm.controls.other_answer" />
+                                </div>
+                            }
+                        }
+                    </fieldset>
+                    <div class="request__actions">
+                        <app-button
+                            type="primary"
+                            [disabled]="!hasAnswer()"
+                            [tooltip]="submitHint()"
+                            [ariaDisabled]="deciding()"
+                            (click)="submitAnswer()"
+                            >Submit answer</app-button
+                        >
+                    </div>
+                }
+                @case ('text') {
+                    <textarea
+                        class="request__field request__field--reply text-body"
+                        placeholder="Type the message the flow will use..."
+                        aria-label="Answer"
+                        [formControl]="answerText"
+                    ></textarea>
+                    <div class="request__actions request__actions--spread">
+                        <span
+                            class="request__counter text-body"
+                            [class.request__counter--over]="answerLength() > TEXT_ANSWER_MAX_LENGTH"
+                            >{{ answerLengthLabel() }} / {{ maxLengthLabel }}</span
+                        >
+                        <app-button
+                            type="primary"
+                            [disabled]="!hasAnswer()"
+                            [tooltip]="submitHint()"
+                            [ariaDisabled]="deciding()"
+                            (click)="submitAnswer()"
+                            >Submit answer</app-button
+                        >
+                    </div>
+                }
+            }
+        } @else {
+            @if (endedWithoutAnswer()) {
+                <p class="request__no-answer text-body-small-large">No answer</p>
+            } @else {
+                @if (chosenAnswers().length > 0) {
+                    <div class="result result--chips">
+                        <span class="result__label text-body-small-large">Answer</span>
+                        <div class="result__chips">
+                            @for (answer of chosenAnswers(); track answer) {
+                                <span class="result__chip text-body-small">{{ answer }}</span>
+                            }
+                        </div>
+                    </div>
+                }
+                @if (replyText()) {
+                    <div class="result">
+                        <span class="result__label text-body-small-large">Reply</span>
+                        <p class="result__value text-body">{{ replyText() }}</p>
+                    </div>
+                }
+                @if (request().decision_comment) {
+                    <div class="result">
+                        <span class="result__label text-body-small-large">Comment</span>
+                        <p class="result__value text-body">{{ request().decision_comment }}</p>
+                    </div>
+                }
+                @if (decidedBy(); as decidedBy) {
+                    <div class="request__decider text-body-small">
+                        <app-user-avatar [name]="decidedBy" />
+                        <span>{{ decidedBy }}</span>
+                        @if (request().decided_at; as decidedAt) {
+                            <span aria-hidden="true">·</span>
+                            <time
+                                [attr.datetime]="decidedAt"
+                                [matTooltip]="decidedAt | userDate: DATE_TIME_FORMAT_24H"
+                                >{{ decidedAgo() }}</time
+                            >
+                        }
+                    </div>
+                }
+            }
+        }
+    </div>
+</div>
