@@ -36,6 +36,8 @@ class ResizeObserverStub {
             [closeOnBackdrop]="closeOnBackdrop()"
         >
             <p>Form</p>
+            <div dialogFooter="cancel"><button type="button">Cancel</button></div>
+            <div dialogFooter><button type="button">Save</button></div>
         </app-dialog-shell>
     `,
 })
@@ -275,6 +277,30 @@ describe('DialogShellComponent', () => {
             const fixture = render(null);
 
             expect(() => closeButton(fixture)!.click()).not.toThrow();
+        });
+    });
+
+    // Losing the focus on mousedown can show a field error, which moves the button away before mouseup: no click.
+    // A dialog with `beforeClose` compares its values when asked, and some fields commit theirs on blur.
+    describe('focus on mousedown', () => {
+        const CLOSE = '[data-test="dialog-shell-close-button"] button';
+        const CANCEL = '[dialogFooter="cancel"] button';
+        const SAVE = '[dialogFooter=""] button';
+
+        it.each<[string, string, string, DialogShellBeforeClose | undefined, boolean]>([
+            ['keeps', 'the close button', CLOSE, undefined, true],
+            ['keeps', 'Cancel', CANCEL, undefined, true],
+            ['releases', 'another footer button', SAVE, undefined, false],
+            ['releases', 'the close button with beforeClose', CLOSE, () => true, false],
+            ['releases', 'Cancel with beforeClose', CANCEL, () => true, false],
+        ])('%s the focus on %s', (_outcome, _target, selector, beforeClose, keepsFocus) => {
+            const fixture = render(fakeDialogRef());
+            setBeforeClose(fixture, beforeClose);
+            const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+
+            (fixture.nativeElement as HTMLElement).querySelector(selector)!.dispatchEvent(event);
+
+            expect(event.defaultPrevented).toBe(keepsFocus);
         });
     });
 

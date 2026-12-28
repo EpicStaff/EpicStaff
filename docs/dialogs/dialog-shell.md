@@ -55,6 +55,8 @@ An element inside `@if` or `@for` reaches its slot only when it's the block's on
 
 `closeOnBackdrop` set to `false` makes the shell ignore clicks outside the dialog, while Esc and ✕ still close it. Use it for a form that a stray click mustn't lose.
 
+Mark the footer's Cancel button `dialogFooter="cancel"`. Pressing it or ✕ then keeps the focus in the current field, so a validation error doesn't appear and move the button before the click lands. A dialog with `beforeClose` is left out, because some fields commit their value when they lose the focus.
+
 A Cancel or Close button calls the shell's `close()`, so it goes the same way:
 
 ```html
