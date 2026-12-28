@@ -1,15 +1,22 @@
 @use '../../../../../styles/breadcrumb-page';
+@use '../../../../../styles/header-layout' as header;
 
 .global-sessions-wrapper {
     @include breadcrumb-page.page();
 }
 
+// Minus the page's 24px top padding, so the line under it meets the one under the sidebar logo.
 .global-sessions-header {
     @include breadcrumb-page.header();
+    height: calc(#{header.$page-header-height} - 24px);
 }
 
 .flows-prefix {
     @include breadcrumb-page.breadcrumb();
+
+    h1 {
+        font-size: inherit;
+    }
 }
 
 .global-sessions-content {
