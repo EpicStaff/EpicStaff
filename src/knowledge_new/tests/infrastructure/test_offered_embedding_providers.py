@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from domain.enums import EmbeddingPurpose
 from domain.errors import EmbeddingError
 from domain.models import EmbeddingConfig
 from infrastructure.naive.embedders import build_embedder
@@ -94,7 +95,7 @@ def no_network(monkeypatch):
 async def _embed_and_capture(embedder) -> BaseException | None:
     """The error behind the embedder's failure, or `None` if it embedded."""
     try:
-        await embedder.embed("hi")
+        await embedder.embed("hi", EmbeddingPurpose.DOCUMENT)
     except EmbeddingError as failure:
         return failure.__cause__
     return None

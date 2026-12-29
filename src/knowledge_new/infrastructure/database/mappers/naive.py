@@ -1,3 +1,4 @@
+from domain.enums import DocumentStatusEnum
 from domain.models import (
     ChunkingConfig,
     Document,
@@ -97,7 +98,7 @@ def naive_rag_update_values(rag: Rag) -> dict:
 
 def document_update_values(document: Document) -> dict:
     config = document.last_indexing_config
-    return {
+    values = {
         "status": document.status,
         "indexed_chunk_strategy": config.chunk_strategy if config else None,
         "indexed_chunk_size": config.chunk_size if config else None,
@@ -107,6 +108,10 @@ def document_update_values(document: Document) -> dict:
         "error_message": stored_error_message(document),
         "processed_at": document.processed_at,
     }
+    # Only a finished index is up to date: a cancelled or failed run keeps the reasons.
+    if document.status == DocumentStatusEnum.COMPLETED:
+        values["outdated_reasons"] = {}
+    return values
 
 
 def preview_chunk_to_orm(document_id: int, chunk: PreviewChunk, index: int) -> NaiveRagPreviewChunk:

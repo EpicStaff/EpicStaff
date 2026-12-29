@@ -7,7 +7,12 @@ from application.orchestrators.indexing.base import AbstractIndexOrchestrator
 from application.ports import AbstractEmbedder
 from application.sealed_secrets import open_sealed_secrets
 from common.utils import utcnow
-from domain.enums import DocumentStatusEnum, IndexStatusEnum, KnowledgeErrorCode
+from domain.enums import (
+    DocumentStatusEnum,
+    EmbeddingPurpose,
+    IndexStatusEnum,
+    KnowledgeErrorCode,
+)
 from domain.errors import (
     ChunksNotIndexedError,
     ContentStorageUnavailableError,
@@ -92,7 +97,7 @@ class NaiveIndexOrchestrator(AbstractIndexOrchestrator):
                 # TODO: embed batch of chunks instead of one per time.
                 indexed_chunks = []
                 for preview_chunk in document.preview_chunks:
-                    embedding = await embedder.embed(preview_chunk.text)
+                    embedding = await embedder.embed(preview_chunk.text, EmbeddingPurpose.DOCUMENT)
                     usage.embedding_tokens += embedding.tokens
                     indexed_chunks.append(
                         IndexedChunk(**preview_chunk.model_dump(), vector=embedding.vector)

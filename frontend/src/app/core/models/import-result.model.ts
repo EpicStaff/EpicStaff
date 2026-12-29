@@ -45,11 +45,12 @@ export interface EntityTypeResult<T extends ImportResultItem = ImportResultItem>
 }
 
 /** Why the import left a file entry out. */
-export type SkippedImportReason = 'disabled' | 'unsupported';
+export type SkippedImportReason = 'disabled' | 'unsupported' | 'provider_unavailable';
 
 /**
  * A file entry the import left out: `disabled` when its feature is off on this server (voice configs without voice),
- * `unsupported` when the server no longer imports that kind of entry (legacy CrewAI-era entities).
+ * `unsupported` when the server no longer imports that kind of entry (legacy CrewAI-era entities),
+ * `provider_unavailable` when the server does not have the provider of the model, or of the config's model.
  */
 export interface SkippedImportEntry {
     entity_type: string;
@@ -57,6 +58,8 @@ export interface SkippedImportEntry {
     entity_id: number | string | null;
     name: string | null;
     reason: SkippedImportReason;
+    /** Only with `provider_unavailable`; null when the file names no provider. */
+    provider_name?: string | null;
 }
 
 export interface ImportResult {

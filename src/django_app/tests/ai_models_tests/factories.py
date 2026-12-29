@@ -391,3 +391,14 @@ def patch_decision_models(monkeypatch, provider: str, *models: ModelSpec) -> Non
         replace(catalog, models={**catalog.models, ModelKind.DECISION: decisions})
     )
     monkeypatch.setattr(CatalogRepository, "default", classmethod(lambda cls: repository))
+
+
+def patch_connection_field(monkeypatch, provider: str, connection_field: ConnectionFieldSpec) -> None:
+    """Serve the committed catalog with `connection_field` added to `provider`'s."""
+    catalog = Catalog.from_json(_CATALOG_PATH.read_text())
+    spec = catalog.providers[provider]
+    extended = replace(spec, connection_fields=(*spec.connection_fields, connection_field))
+    repository = CatalogRepository(
+        replace(catalog, providers={**catalog.providers, provider: extended})
+    )
+    monkeypatch.setattr(CatalogRepository, "default", classmethod(lambda cls: repository))

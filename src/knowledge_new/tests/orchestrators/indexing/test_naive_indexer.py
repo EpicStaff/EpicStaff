@@ -225,6 +225,32 @@ async def test_new_document_is_chunked_embedded_and_saved(embedding_api):
     assert rag.indexing_document_ids == set()
 
 
+@pytest.mark.parametrize(
+    ("provider", "embedding_parameters", "expected"),
+    [
+        ("cohere", {}, {"input_type": "search_document"}),
+        ("gemini", {"task_type": "semantic_similarity"}, {"task_type": "SEMANTIC_SIMILARITY"}),
+        ("gemini", {}, {}),
+    ],
+    ids=["cohere", "gemini-keeps-its-task-type", "gemini-without-a-task-type"],
+)
+async def test_chunks_are_embedded_as_documents(
+    embedding_api, provider, embedding_parameters, expected
+):
+    repo = FakeNaiveRagRepo(
+        documents=[_document()],
+        rag=_new_rag(),
+        embedding_config=EmbeddingConfig(provider=provider, model="embed-model"),
+    )
+
+    await _index(repo, 7, embedding_parameters=embedding_parameters)
+
+    assert _embedded_texts(embedding_api) == ["alpha", "beta"]
+    for call in embedding_api.await_args_list:
+        sent = {k: v for k, v in call.kwargs.items() if k in ("input_type", "task_type")}
+        assert sent == expected
+
+
 async def test_an_indexed_document_remembers_the_content_it_was_indexed_from(embedding_api):
     document = _document(content_hash="a" * 64)
     repo = FakeNaiveRagRepo(documents=[document], rag=_new_rag())

@@ -76,6 +76,19 @@ export class DialogShellComponent {
         this.requestClose();
     }
 
+    /**
+     * Without this, pressing a closing button blurs the focused field, its error appears, the dialog grows and the
+     * button moves from under the pointer before the click lands. Not with `beforeClose`: it may compare values that
+     * some fields commit on blur.
+     */
+    protected keepFieldFocused(event: MouseEvent): void {
+        if (!this.beforeClose()) event.preventDefault();
+    }
+
+    protected onFooterMousedown(event: MouseEvent): void {
+        if ((event.target as Element).closest('[dialogFooter="cancel"]')) this.keepFieldFocused(event);
+    }
+
     /** For a dialog that removes the focused control (e.g. Retry while loading) and must keep the focus inside. */
     focusCloseButton(): void {
         this.closeButton()?.focus();

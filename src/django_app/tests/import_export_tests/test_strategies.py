@@ -949,25 +949,25 @@ def _llm_model_payload(name, **extra):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    "target_org_fixture, keeps_name",
-    [("org_b_ie", True), ("org_a_ie", False)],
+    "target_org_fixture, reused",
+    [("org_b_ie", False), ("org_a_ie", True)],
     ids=["other-org-owns-the-name", "same-org-owns-the-name"],
 )
-def test_llm_model_import_renames_only_around_a_name_in_the_target_org(
-    request, org_a_ie, target_org_fixture, keeps_name
+def test_llm_model_import_keeps_the_name_and_reuses_only_the_target_org_s_model(
+    request, org_a_ie, target_org_fixture, reused
 ):
     provider = Provider.objects.create(name="openai")
-    LLMModel.objects.create(
+    existing = LLMModel.objects.create(
         name="shared-name", llm_provider=provider, is_custom=True, org=org_a_ie
     )
     target_org = request.getfixturevalue(target_org_fixture)
 
-    created = LLMModelStrategy().create_entity(
-        _llm_model_payload("shared-name"), IDMapper(), org_id=target_org.id
+    imported = LLMModelStrategy().import_entity(
+        _llm_model_payload("shared-name", is_custom=True), IDMapper(), org_id=target_org.id
     )
 
-    assert (created.name == "shared-name") is keeps_name
-    assert created.org_id == target_org.id
+    assert (imported == existing) is reused
+    assert (imported.name, imported.org_id) == ("shared-name", target_org.id)
 
 
 @pytest.mark.django_db
@@ -1194,7 +1194,7 @@ PROVIDER_MODEL_CASES = {
     [(None, True), ("acme", True), ("beta", False)],
     ids=["built-in", "custom-of-importing-org", "custom-of-another-org"],
 )
-def test_provider_model_reuses_its_own_export_only_while_compared_fields_match(
+def test_provider_model_reuse_of_its_own_export(
     request,
     entity_type,
     create_model,
@@ -1216,7 +1216,15 @@ def test_provider_model_reuses_its_own_export_only_while_compared_fields_match(
     entry = dict(strategy.export_entity(model))
 
     assert strategy.find_existing(entry, IDMapper(), org_id=acme.id) == (model if reused else None)
-    assert strategy.find_existing({**entry, **compared_change}, IDMapper(), org_id=acme.id) is None
+    # An organization has one model per name and provider, so its own LLM or embedding
+    # model is reused whatever else the file says about it.
+    reused_when_changed = owning_org_fixture == "acme" and entity_type in (
+        EntityType.LLM_MODEL,
+        EntityType.EMBEDDING_MODEL,
+    )
+    assert strategy.find_existing(
+        {**entry, **compared_change}, IDMapper(), org_id=acme.id
+    ) == (model if reused_when_changed else None)
 
 
 def _a_different_value(value):
@@ -1256,6 +1264,8 @@ EXPORT_PARITY_CASES = {
             {"id", "tags"},
         )
         for case_id, (entity_type, create_model, _) in PROVIDER_MODEL_CASES.items()
+        # An organization's LLM and embedding models are matched by name and provider alone.
+        if entity_type not in (EntityType.LLM_MODEL, EntityType.EMBEDDING_MODEL)
     },
 }
 
