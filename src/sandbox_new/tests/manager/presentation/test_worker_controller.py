@@ -10,11 +10,13 @@ slots, which intake counts free worker slots from.
 """
 
 import asyncio
+import time
 
 import pytest
 from common.contracts import ExecutionJobMessage
 from common.failure_codes import SandboxFailureCode
 from litestar import status_codes
+from prometheus_client import REGISTRY
 
 from manager.presentation.rest.worker_controller import WorkerController
 
@@ -155,6 +157,27 @@ def test_a_pushed_result_settles_the_assignment_and_lands_on_the_result_queue(
     assert registry.release_assignments_not_from("boot-2") == []
 
 
+def _durations_observed() -> float:
+    return REGISTRY.get_sample_value("epicstaff_sandbox_execution_duration_seconds_count") or 0
+
+
+def test_a_pushed_result_times_the_execution(client, registry):
+    registry.reserve("exec-1")
+    registry.mark_queued("exec-1")
+    registry.mark_assigned("exec-1", boot_id="boot-1")
+    before = _durations_observed()
+
+    client.post(
+        "/worker/results", json={"execution_id": "exec-1", "ran": True}, headers=PULL_HEADERS
+    )
+    client.post(
+        "/worker/results", json={"execution_id": "exec-1", "ran": True}, headers=PULL_HEADERS
+    )
+
+    # The duplicate is dropped untimed.
+    assert _durations_observed() == before + 1
+
+
 def test_a_result_for_an_unassigned_execution_is_dropped(client, result_queue):
     response = client.post(
         "/worker/results",
@@ -257,6 +280,12 @@ def test_a_heartbeat_does_not_touch_other_boots_assignments(client, registry, cl
     assert failure_sink.failures == []
 
 
+def test_a_heartbeat_reports_the_guaranteed_slots_to_prometheus(client):
+    client.post("/worker/heartbeat", json=beat(), headers=PULL_HEADERS)
+
+    assert REGISTRY.get_sample_value("epicstaff_sandbox_worker_guaranteed_slots") == 16
+
+
 def test_a_heartbeat_records_the_guaranteed_slots(client, worker_contact):
     assert worker_contact.guaranteed_slots is None
 
@@ -337,3 +366,73 @@ async def test_a_boot_superseded_while_waiting_is_not_handed_the_job(
     assert response.status_code == status_codes.HTTP_204_NO_CONTENT
     assert job_queue.qsize() == 1
     assert registry.release_assignments_not_from("boot-2") == []
+
+
+def _queue_wait(sample: str) -> float:
+    return REGISTRY.get_sample_value(f"epicstaff_sandbox_queue_wait_seconds_{sample}") or 0
+
+
+def test_a_handed_out_job_adds_the_time_it_waited_in_the_queue(client, job_queue, registry):
+    registry.reserve("exec-1")
+    registry.mark_queued("exec-1")
+    job_queue.put_nowait(JOB.model_copy(update={"queued_at": time.time() - 0.2}))
+    count_before, sum_before = _queue_wait("count"), _queue_wait("sum")
+
+    response = client.get("/worker/jobs", headers=PULL_HEADERS)
+
+    assert response.status_code == status_codes.HTTP_200_OK
+    assert _queue_wait("count") == count_before + 1
+    assert _queue_wait("sum") - sum_before >= 0.2
+
+
+def test_a_job_with_no_queue_time_adds_no_wait(client, job_queue, registry):
+    registry.reserve("exec-1")
+    registry.mark_queued("exec-1")
+    job_queue.put_nowait(JOB)
+    count_before = _queue_wait("count")
+
+    response = client.get("/worker/jobs", headers=PULL_HEADERS)
+
+    assert response.status_code == status_codes.HTTP_200_OK
+    assert _queue_wait("count") == count_before
+
+
+def test_an_empty_pull_adds_no_wait(client):
+    count_before = _queue_wait("count")
+
+    client.get("/worker/jobs", headers=PULL_HEADERS)
+
+    assert _queue_wait("count") == count_before
+
+
+def _worker_metric(name: str) -> float | None:
+    return REGISTRY.get_sample_value(f"epicstaff_sandbox_worker_{name}")
+
+
+def test_a_heartbeat_with_container_usage_puts_the_worker_on_the_managers_metrics(client):
+    usage = {
+        "container_cpu_seconds": 2.5,
+        "container_memory_bytes": 1048576,
+        "container_memory_limit_bytes": 2097152,
+        "started_at": 1798448606.5,
+    }
+
+    response = client.post("/worker/heartbeat", json={**beat(), **usage}, headers=PULL_HEADERS)
+
+    assert response.status_code == status_codes.HTTP_204_NO_CONTENT
+    assert _worker_metric("container_cpu_seconds_total") == 2.5
+    assert _worker_metric("container_memory_bytes") == 1048576
+    assert _worker_metric("container_memory_limit_bytes") == 2097152
+    assert _worker_metric("start_time_seconds") == 1798448606.5
+    assert time.time() - _worker_metric("last_heartbeat_timestamp_seconds") < 5
+
+
+def test_a_heartbeat_without_container_usage_is_accepted_and_reports_only_its_time(client):
+    response = client.post("/worker/heartbeat", json=beat(), headers=PULL_HEADERS)
+
+    assert response.status_code == status_codes.HTTP_204_NO_CONTENT
+    assert _worker_metric("container_cpu_seconds_total") is None
+    assert _worker_metric("container_memory_bytes") is None
+    assert _worker_metric("container_memory_limit_bytes") is None
+    assert _worker_metric("start_time_seconds") is None
+    assert time.time() - _worker_metric("last_heartbeat_timestamp_seconds") < 5

@@ -11,6 +11,9 @@ if not env.bool("RUN_IN_DOCKER", False):
 
 LOG_LEVEL = env.log_level("MANAGER_LOG_LEVEL")
 
+# Answers /metrics and /health; never published, and nginx does not proxy it.
+MONITORING_PORT = env.int("MANAGER_MONITORING_PORT")
+
 REDIS_HOST = env.str("REDIS_HOST")
 REDIS_PORT = env.int("REDIS_PORT")
 REDIS_USER = env.str("REDIS_USER")

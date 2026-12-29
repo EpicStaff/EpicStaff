@@ -9,6 +9,7 @@ from litestar.exceptions import ValidationException
 from litestar.params import Parameter
 from litestar.response import ServerSentEvent
 
+from presentation.monitoring.open_streams import counted_sse_stream
 from presentation.rest.request_context import bearer_token, client_ip, last_event_id, origin
 from presentation.rest.schemas import public as public_schemas
 
@@ -200,7 +201,9 @@ class PublicController(Controller):
             raise InvalidTokenError("Invalid or expired stream ticket.")
         await conversations.check_streamable(conversation_id)
         return ServerSentEvent(
-            await streams.conversation_stream(
-                conversation_id, last_event_id(request), client_ip(request)
+            counted_sse_stream(
+                await streams.conversation_stream(
+                    conversation_id, last_event_id(request), client_ip(request)
+                )
             )
         )

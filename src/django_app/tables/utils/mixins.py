@@ -12,6 +12,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection
 from django.http import JsonResponse, StreamingHttpResponse
 from django.views import View
+from monitoring.metrics import OPEN_STREAMS
 from rbac.exceptions import InvalidSseTicketError
 from rbac.identity.tickets import reload_active_user, sse_ticket_service
 from rest_framework.exceptions import APIException
@@ -211,6 +212,7 @@ class SSEMixin(View, ABC):
         start_periodic_malloc_trim()
         global _active_sse_count
         _active_sse_count += 1
+        OPEN_STREAMS.labels(kind="sse").inc()
         view_name = self.__class__.__name__
         _log_sse_state("OPEN", view_name)
 
@@ -265,6 +267,7 @@ class SSEMixin(View, ABC):
                     logger.warning(f"Error closing SSE pubsub: {e}")
 
             _active_sse_count -= 1
+            OPEN_STREAMS.labels(kind="sse").dec()
             _log_sse_state("CLOSE", view_name)
 
     async def release_database_connection(self) -> None:

@@ -9,8 +9,10 @@ import asyncio
 from collections.abc import Callable
 
 import pytest
+from prometheus_client import REGISTRY
 
 from common.contracts import ExecutionResultMessage
+from common.failure_codes import SandboxFailureCode
 from manager.application.registry import ExecutionRegistry
 from manager.domain.enums import ExecutionStatus
 from manager.presentation.result_consumer import ResultConsumer
@@ -120,3 +122,31 @@ async def test_whether_the_job_ran_reaches_the_drain_rate(registry, clock, ran, 
     clock.advance(2)
 
     assert registry.drain_rate() == drain_rate
+
+
+@pytest.mark.parametrize(
+    ("returncode", "failure_code", "outcome"),
+    [
+        (0, None, "ok"),
+        (1, None, "error"),
+        (1, SandboxFailureCode.TIMED_OUT.value, "timed_out"),
+        (1, SandboxFailureCode.VENV_FAILED.value, "failed"),
+    ],
+)
+async def test_a_finished_execution_counts_under_its_outcome(
+    registry, returncode, failure_code, outcome
+):
+    def finished() -> float:
+        labels = {"outcome": outcome}
+        return REGISTRY.get_sample_value("epicstaff_sandbox_executions_finished_total", labels) or 0
+
+    before = finished()
+    queue = queued(registry, "exec-1")
+    publisher = FakeResultPublisher()
+    queue.put_nowait(
+        ExecutionResultMessage(
+            execution_id="exec-1", returncode=returncode, failure_code=failure_code
+        )
+    )
+
+    await run_until(ResultConsumer(queue, publisher, registry), lambda: finished() == before + 1)

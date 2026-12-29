@@ -69,6 +69,47 @@ def drain_one_per_second(registry: ExecutionRegistry, clock) -> None:
     clock.advance(1)
 
 
+def test_every_refusal_is_reported_to_the_observer_with_its_reason(registry):
+    reasons = []
+    gate = IntakeGate(
+        registry,
+        lambda: None,
+        max_accepted=1,
+        max_held=1,
+        max_accepted_per_scope=300,
+        queue_timeout=QUEUE_TIMEOUT,
+        on_refusal=reasons.append,
+    )
+    queue(registry, 1)
+    hold(registry, 1)
+    reserve_caller(registry)
+
+    with pytest.raises(SandboxOverloadedError):
+        gate.check_capacity()
+    with pytest.raises(SandboxOverloadedError):
+        gate.admit("caller", scope=None, will_be_held=True)
+
+    assert reasons == ["cap", "held_cap"]
+
+
+def test_an_admitted_submission_reports_nothing_to_the_observer(registry):
+    reasons = []
+    gate = IntakeGate(
+        registry,
+        lambda: PLENTY_OF_SLOTS,
+        max_accepted=300,
+        max_held=100,
+        max_accepted_per_scope=300,
+        queue_timeout=QUEUE_TIMEOUT,
+        on_refusal=reasons.append,
+    )
+    reserve_caller(registry)
+
+    gate.admit("caller", scope=None, will_be_held=False)
+
+    assert reasons == []
+
+
 def queue(registry: ExecutionRegistry, count: int, *, prefix: str = "queued") -> None:
     for index in range(count):
         registry.reserve(f"{prefix}-{index}")
