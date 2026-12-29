@@ -101,11 +101,14 @@ class IndexedChunkingSettingsImportSerializer(serializers.Serializer):
 
 class NaiveRagExportSerializer(serializers.ModelSerializer):
     id = serializers.IntegerField(source="naive_rag_id")
+    # Files from releases that embedded Cohere documents as queries lack this marker. Only
+    # completed indexes travel, and those old ones are outdated, so it is always true here.
+    embedded_as_documents = serializers.ReadOnlyField(default=True)
     document_configs = serializers.SerializerMethodField()
 
     class Meta:
         model = NaiveRag
-        fields = ["id", "embedder", "rag_status", "document_configs"]
+        fields = ["id", "embedder", "rag_status", "embedded_as_documents", "document_configs"]
 
     def get_document_configs(self, naive_rag: NaiveRag) -> list[dict]:
         return NaiveRagDocumentConfigExportSerializer(

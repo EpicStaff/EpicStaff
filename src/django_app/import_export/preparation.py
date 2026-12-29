@@ -90,10 +90,10 @@ def leave_out_skipped_entities(
     skipped = []
     for entity_type, entries in export_data.items():
         if entity_type in UNSUPPORTED_ENTITY_TYPES:
-            skipped.extend(_skipped_entries(entity_type, entries, ImportSkipReason.UNSUPPORTED))
+            skipped.extend(skipped_entries(entity_type, entries, ImportSkipReason.UNSUPPORTED))
             continue
         if not registry.is_enabled(entity_type):
-            skipped.extend(_skipped_entries(entity_type, entries, ImportSkipReason.DISABLED))
+            skipped.extend(skipped_entries(entity_type, entries, ImportSkipReason.DISABLED))
             continue
         if entity_type == EntityType.GRAPH:
             entries, skipped_nodes = _without_unsupported_nodes(entries)
@@ -116,7 +116,7 @@ def _without_unsupported_nodes(graph_entries: list[dict]) -> tuple[list[dict], l
             node_type = node.get("node_type")
             # The file is untrusted: a node_type that isn't text cannot be an unsupported one.
             if isinstance(node_type, str) and node_type in UNSUPPORTED_ENTITY_TYPES:
-                skipped.extend(_skipped_entries(node_type, [node], ImportSkipReason.UNSUPPORTED))
+                skipped.extend(skipped_entries(node_type, [node], ImportSkipReason.UNSUPPORTED))
             else:
                 kept_nodes.append(node)
         if len(kept_nodes) == len(nodes):
@@ -126,7 +126,8 @@ def _without_unsupported_nodes(graph_entries: list[dict]) -> tuple[list[dict], l
     return kept_graphs, skipped
 
 
-def _skipped_entries(entity_type: str, entries: list[dict], reason: ImportSkipReason) -> list[dict]:
+def skipped_entries(entity_type: str, entries: list[dict], reason: ImportSkipReason) -> list[dict]:
+    """Return what an import reports for `entries` it leaves out, as `leave_out_skipped_entities` does."""
     return [
         {
             "entity_type": entity_type,

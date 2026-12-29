@@ -1,5 +1,6 @@
 import abc
 
+from domain.enums import EmbeddingPurpose
 from domain.errors import EmbedderRateLimitError, EmbeddingError
 from domain.models import Embedding, EmbeddingConfig
 from src.shared.spend import SpendLimitReached
@@ -12,11 +13,12 @@ class AbstractEmbedder(abc.ABC):
         self.api_key = api_key
         self.config = config
 
-    async def embed(self, text: str) -> Embedding:
+    async def embed(self, text: str, purpose: EmbeddingPurpose) -> Embedding:
         """Embed `text` into a vector, with the tokens the provider billed for it.
 
         Args:
             text: The text to embed.
+            purpose: Whether `text` is an indexed document or a search query.
 
         Raises:
             SpendLimitReached: The organisation's spend limit refuses the call.
@@ -25,7 +27,7 @@ class AbstractEmbedder(abc.ABC):
             EmbeddingError: Embedding failed for any other reason.
         """
         try:
-            return await self._embed(text)
+            return await self._embed(text, purpose)
         except (SpendLimitReached, EmbedderRateLimitError):
             # Each has its own code: a spend refusal stops the work, a rate limit gets its own text.
             raise
@@ -38,7 +40,7 @@ class AbstractEmbedder(abc.ABC):
             ) from e
 
     @abc.abstractmethod
-    async def _embed(self, text: str) -> Embedding:
+    async def _embed(self, text: str, purpose: EmbeddingPurpose) -> Embedding:
         """Return the embedding vector for `text` and the tokens it consumed.
 
         `embed` translates any error except `SpendLimitReached` and `EmbedderRateLimitError`

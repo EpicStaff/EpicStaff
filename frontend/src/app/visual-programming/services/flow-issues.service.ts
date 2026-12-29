@@ -31,6 +31,15 @@ const NO_AGENT_BADGE: NodeWarningBadge = {
     tooltip: 'This node has no agent assigned (the agent may have been deleted). Assign an agent to this node.',
 };
 
+const NO_APPROVERS_BADGE: NodeWarningBadge = {
+    kind: 'warning',
+    label: 'No approvers',
+    tooltip: 'Add at least one active approver in the node panel.',
+};
+
+/** Badges the Issues panel lists as errors: the run is refused. */
+const RUN_BLOCKING_BADGES = new Set<NodeWarningBadge>([NO_AGENT_BADGE, NO_APPROVERS_BADGE]);
+
 const RUN_CHECKED_NODE_TYPES = new Set<NodeType>([
     NodeType.FILE_EXTRACTOR,
     NodeType.AUDIO_TO_TEXT,
@@ -42,6 +51,8 @@ const RUN_CHECKED_REFUSALS = [
     "The End node's Output Map is broken",
     "of the End node isn't a flow variable",
 ];
+
+const NO_ACTIVE_APPROVERS_REFUSAL = '" has no active approvers';
 
 @Injectable({ providedIn: 'root' })
 export class FlowIssuesService {
@@ -60,10 +71,20 @@ export class FlowIssuesService {
     public readonly issues = computed<Issue[]>(() => {
         const runRefusal = this.runRefusal();
         const nodes = this.flowService.nodes();
-        const refusedNode = nodes.find((node) => runRefusal?.includes(`"${formatNodeLabel(node)}"`));
-        const refusedNodeCheckedLive = !!refusedNode && RUN_CHECKED_NODE_TYPES.has(refusedNode.type);
+        const refusedNodes = nodes.filter((node) => runRefusal?.includes(`"${formatNodeLabel(node)}"`));
+        const isSubflowRefusal = !!runRefusal?.includes(' in flow "');
+        const isApproversRefusal = !!runRefusal?.includes(NO_ACTIVE_APPROVERS_REFUSAL);
+        // Loaded with active approvers, so they left since and the node shows no "No approvers" of its own.
+        const nodeWhoseApproversLeft = isApproversRefusal
+            ? refusedNodes.find((node) => node.type === NodeType.HUMAN_APPROVAL && node.data.has_active_approvers)
+            : undefined;
+        const refusedNode = nodeWhoseApproversLeft ?? refusedNodes.at(0);
+        const refusedNodeCheckedLive =
+            !!refusedNode &&
+            (RUN_CHECKED_NODE_TYPES.has(refusedNode.type) ||
+                (isApproversRefusal && refusedNode.type === NodeType.HUMAN_APPROVAL && !nodeWhoseApproversLeft));
         const checkedLive =
-            !runRefusal?.includes(' in flow "') &&
+            !isSubflowRefusal &&
             (refusedNodeCheckedLive || RUN_CHECKED_REFUSALS.some((text) => runRefusal?.includes(text)));
         return [
             ...nodes.flatMap((node) => this.nodeIssues(node)),
@@ -74,7 +95,10 @@ export class FlowIssuesService {
                           type: 'error' as const,
                           title: "The flow can't run",
                           message: runRefusal,
-                          path: refusedNodeCheckedLive ? undefined : refusedNode?.id,
+                          path:
+                              refusedNodeCheckedLive || (isSubflowRefusal && isApproversRefusal)
+                                  ? undefined
+                                  : refusedNode?.id,
                       },
                   ]
                 : []),
@@ -91,6 +115,13 @@ export class FlowIssuesService {
             node.backendId != null &&
             node.data.agent_definition == null
         );
+    }
+
+    /** The server refuses to run a flow with such a node; it can still be saved. */
+    private hasNoApprovers(node: NodeModel): boolean {
+        if (node.type !== NodeType.HUMAN_APPROVAL) return false;
+        const { approver_user_ids: ids, approvers, has_active_approvers: hasActiveApprovers } = node.data;
+        return hasActiveApprovers === false || (!ids?.length && !approvers?.length);
     }
 
     /**
@@ -132,14 +163,7 @@ export class FlowIssuesService {
                 label: 'No table',
                 tooltip: this.isReadOnly() ? 'No table selected' : 'Select a table in the node panel',
             },
-            // Without approvers the run skips the pause; neither warning blocks a save.
-            node.type === NodeType.HUMAN_APPROVAL &&
-                (node.data.approver_user_ids?.length ?? 0) === 0 &&
-                (node.data.approvers?.length ?? 0) === 0 && {
-                    kind: 'warning',
-                    label: 'No approvers',
-                    tooltip: 'Add at least one approver in the node panel.',
-                },
+            this.hasNoApprovers(node) && NO_APPROVERS_BADGE,
             node.type === NodeType.HUMAN_APPROVAL &&
                 !node.data.message?.trim() && {
                     kind: 'warning',
@@ -224,7 +248,10 @@ export class FlowIssuesService {
         const minTimeoutSeconds = this.executionTimeoutLimits.limits().minSeconds;
         const issues: (Pick<Issue, 'type' | 'title' | 'message'> | false)[] = [
             ...this.nodeWarnings(node).map((badge) => ({
-                type: badge.kind === 'blocked' || badge === NO_AGENT_BADGE ? ('error' as const) : ('warning' as const),
+                type:
+                    badge.kind === 'blocked' || RUN_BLOCKING_BADGES.has(badge)
+                        ? ('error' as const)
+                        : ('warning' as const),
                 title: badge.label,
                 message: badge.tooltip,
             })),

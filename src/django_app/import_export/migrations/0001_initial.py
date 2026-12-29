@@ -12,7 +12,7 @@ class Migration(migrations.Migration):
 
     dependencies = [
         # The table exists from here; this migration only takes it over in state.
-        ('tables', '0337_move_knowledge_models_to_knowledge_app'),
+        ('tables', '0338_move_knowledge_models_to_knowledge_app'),
         ('rbac', '0020_organizationconfig_retention_timezone'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

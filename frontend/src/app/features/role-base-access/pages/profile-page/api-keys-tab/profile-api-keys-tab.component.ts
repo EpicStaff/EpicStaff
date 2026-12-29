@@ -11,6 +11,7 @@ import {
     ConfirmationDialogService,
     DeleteButtonComponent,
     dialogShellConfig,
+    StatusBadgeComponent,
     StopButtonComponent,
     TableRow,
 } from '@shared/components';
@@ -24,9 +25,9 @@ import { ActiveOrgService } from '../../../../../services/auth/active-org.servic
 import { ProfileService } from '../../../../../services/auth/profile.service';
 import { ToastService } from '../../../../../services/notifications';
 import { CreateApiKeyDialogComponent } from '../../../components/create-api-key-dialog/create-api-key-dialog.component';
-import { StatusBadgeComponent } from '../../../components/status-badge/status-badge.component';
 import { ProfileApiKeysStorageService } from '../../../services/profile-api-keys-storage.service';
 import {
+    accessStatusTone,
     API_KEY_STATUS_ORDER,
     apiKeyExpiresLabel,
     apiKeyExpiryUrgency,
@@ -192,4 +193,5 @@ export class ProfileApiKeysTabComponent implements OnInit {
     protected readonly ApiKeyStatus = ApiKeyStatus;
     protected readonly statusLabel = apiKeyStatusLabel;
     protected readonly statusIcon = apiKeyStatusIcon;
+    protected readonly statusTone = accessStatusTone;
 }

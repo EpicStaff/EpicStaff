@@ -20,8 +20,9 @@ class IDMapper:
     def __init__(self):
         self._mappings: dict[str, dict[int, EntityMapping]] = defaultdict(dict)
         self._warnings: list[str] = []
-        # The file's entries an import left out, as unsupported or switched off, with
-        # their reason (`preparation.leave_out_skipped_entities`), in file order.
+        # The file's entries an import left out, with their reason: the unsupported and
+        # switched-off ones (`preparation.leave_out_skipped_entities`), then the ones the
+        # import exclusions of the owner apps leave out (`hooks.register_import_exclusion`).
         self.skipped: list[dict] = []
 
     def add_warning(self, warning: str) -> None:

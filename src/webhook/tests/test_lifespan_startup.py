@@ -2,11 +2,13 @@ from unittest.mock import MagicMock
 
 import httpx
 from loguru import logger
+from monitoring_probe import status_of
 from redis.exceptions import ConnectionError as RedisConnectionError
 from src.shared.models import WebhookTriggerAuthData, WebhookTriggerConfigData
 from transport_secrets import seal
 from trigger_sets import serve
 
+from app.core.settings import settings
 from app.main import create_app, lifespan
 from app.services.redis_service import get_redis_service
 
@@ -63,7 +65,7 @@ async def test_the_routes_use_the_registry_and_listener_startup_created(
         httpx.AsyncClient(transport=transport, base_url="http://webhook") as http_client,
     ):
         before_sync = await http_client.post(f"/webhooks/{TRIGGER_ID}/hook", json={"a": 1})
-        health = await http_client.get("/")
+        health_status = await status_of(settings.WEBHOOK_MONITORING_PORT, "/health")
         serve(
             app.state.trigger_registry,
             WebhookTriggerConfigData(
@@ -82,6 +84,6 @@ async def test_the_routes_use_the_registry_and_listener_startup_created(
         )
 
     assert before_sync.status_code == 503
-    assert health.status_code == 200
+    assert health_status == 200
     # 401, not 404 or 503: the request reached the trigger the startup's registry serves.
     assert after_sync.status_code == 401

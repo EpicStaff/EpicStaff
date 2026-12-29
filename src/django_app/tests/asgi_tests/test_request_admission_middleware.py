@@ -17,6 +17,7 @@ from django.http import HttpResponse, StreamingHttpResponse
 from django.test import RequestFactory
 from django.urls import path
 from django.views.decorators.csrf import csrf_exempt
+from prometheus_client import REGISTRY
 
 from django_app import asgi
 from django_app.admission import RequestAdmissionMiddleware
@@ -78,6 +79,8 @@ urlpatterns = [
     path("crash/", crash),
     path("stream/", stream),
     path("ht/", answer_ok),
+    path("health", answer_ok),
+    path("metrics", answer_ok),
 ]
 
 
@@ -379,7 +382,9 @@ def test_a_client_disconnecting_while_waiting_leaves_the_capacity_at_the_cap(bui
     ("method", "path", "headers"),
     [
         # The compose healthcheck: liveness must not depend on load.
-        pytest.param("GET", "/ht/", [], id="health check"),
+        pytest.param("GET", "/health", [], id="health check"),
+        # Prometheus scrapes every worker every few seconds: a scrape must not wait behind load.
+        pytest.param("GET", "/metrics", [], id="metrics scrape"),
         pytest.param(
             "OPTIONS",
             "/ok/",
@@ -401,6 +406,92 @@ def test_exempt_requests_are_answered_while_every_slot_is_taken(
         return answered
 
     assert _status(_run(scenario())) == 200
+
+
+def test_the_removed_health_path_waits_for_a_slot_like_any_request(build_handler):
+    async def scenario():
+        handler = build_handler(max_concurrent_requests=1, timeout=0.05)
+        held = await _hold_every_slot(handler, 1)
+        answered = await _request(handler, "/ht/")
+        await _release(held)
+        return answered
+
+    assert _status(_run(scenario())) == 503
+
+
+def _metric(name: str) -> float:
+    return REGISTRY.get_sample_value(name)
+
+
+def test_the_slot_metric_reports_the_cap(build_handler):
+    build_handler(max_concurrent_requests=3, timeout=5)
+
+    assert _metric("epicstaff_django_request_slots") == 3
+
+
+def test_the_slot_metrics_follow_requests_that_run_and_requests_that_wait(build_handler):
+    async def scenario():
+        handler = build_handler(max_concurrent_requests=1, timeout=5)
+        held = await _hold_every_slot(handler, 1)
+        waiting = asyncio.create_task(_request(handler, "/held/"))
+        await _until(lambda: _metric("epicstaff_django_request_slots_waiting") == 1)
+        while_full = (
+            _metric("epicstaff_django_request_slots_in_use"),
+            _metric("epicstaff_django_request_slots_waiting"),
+        )
+        await _release([*held, waiting])
+        return while_full
+
+    while_full = _run(scenario())
+
+    assert while_full == (1, 1)
+    assert _metric("epicstaff_django_request_slots_in_use") == 0
+    assert _metric("epicstaff_django_request_slots_waiting") == 0
+
+
+def test_a_refused_request_is_counted_and_no_longer_waits(build_handler):
+    refused_before = _metric("epicstaff_django_requests_refused_total")
+
+    async def scenario():
+        handler = build_handler(max_concurrent_requests=1, timeout=0.05)
+        held = await _hold_every_slot(handler, 1)
+        refused = await _request(handler, "/held/")
+        await _release(held)
+        return refused
+
+    refused = _run(scenario())
+
+    assert _status(refused) == 503
+    assert _metric("epicstaff_django_requests_refused_total") == refused_before + 1
+    assert _metric("epicstaff_django_request_slots_waiting") == 0
+    assert _metric("epicstaff_django_request_slots_in_use") == 0
+
+
+def test_a_crashing_view_no_longer_counts_as_holding_a_slot(build_handler):
+    async def scenario():
+        handler = build_handler(max_concurrent_requests=1, timeout=0.05)
+        return await _request(handler, "/crash/")
+
+    assert _status(_run(scenario())) == 500
+    assert _metric("epicstaff_django_request_slots_in_use") == 0
+
+
+def test_an_exempt_request_takes_no_slot_in_the_metrics(build_handler):
+    refused_before = _metric("epicstaff_django_requests_refused_total")
+
+    async def scenario():
+        handler = build_handler(max_concurrent_requests=1, timeout=0.05)
+        held = await _hold_every_slot(handler, 1)
+        answered = await _request(handler, "/metrics")
+        in_use = _metric("epicstaff_django_request_slots_in_use")
+        await _release(held)
+        return answered, in_use
+
+    answered, in_use = _run(scenario())
+
+    assert _status(answered) == 200
+    assert in_use == 1
+    assert _metric("epicstaff_django_requests_refused_total") == refused_before
 
 
 @pytest.fixture

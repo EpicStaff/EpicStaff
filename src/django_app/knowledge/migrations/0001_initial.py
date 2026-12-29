@@ -17,7 +17,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ('ai_models', '0019_decisionconfig_catalog_providers'),
         # The tables exist from here; this migration only takes them over in state.
-        ('tables', '0336_session_time_to_live_used'),
+        ('tables', '0337_outdate_cohere_naive_rags'),
         ('rbac', '0020_organizationconfig_retention_timezone'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

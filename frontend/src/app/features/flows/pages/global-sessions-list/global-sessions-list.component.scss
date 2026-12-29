@@ -1,15 +1,22 @@
 @use '../../../../../styles/breadcrumb-page';
+@use '../../../../../styles/header-layout' as header;
 
 .global-sessions-wrapper {
     @include breadcrumb-page.page();
 }
 
+// Minus the page's 24px top padding, so the line under it meets the one under the sidebar logo.
 .global-sessions-header {
     @include breadcrumb-page.header();
+    height: calc(#{header.$page-header-height} - 24px);
 }
 
 .flows-prefix {
     @include breadcrumb-page.breadcrumb();
+
+    h1 {
+        font-size: inherit;
+    }
 }
 
 .global-sessions-content {
@@ -263,17 +270,6 @@
         align-items: center;
         gap: 8px;
         flex-shrink: 0;
-    }
-
-    .preview-session-id-badge {
-        font-size: var(--text-body-small-large-size);
-        font-weight: var(--text-body-small-large-weight);
-        color: var(--accent-color);
-        background: color-mix(in srgb, var(--accent-color) 12%, transparent);
-        border: 1px solid color-mix(in srgb, var(--accent-color) 30%, transparent);
-        padding: 2px 8px;
-        border-radius: 4px;
-        white-space: nowrap;
     }
 
     .preview-open-btn {

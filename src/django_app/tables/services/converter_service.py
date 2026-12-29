@@ -985,7 +985,7 @@ class ConverterService(metaclass=SingletonMeta):
 
         Args:
             has_approvers: Whether an approver of the node is still an active member of the
-                flow's organization; without one crew runs past the node without pausing.
+                flow's organization; without one crew fails the session at the node.
         """
         return HumanApprovalNodeData(
             id=human_approval_node.id,

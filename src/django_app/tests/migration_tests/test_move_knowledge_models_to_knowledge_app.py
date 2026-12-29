@@ -1,6 +1,6 @@
 """The knowledge models move from tables to the knowledge app without touching a row.
 
-knowledge 0001, tables 0337 and the matching agents migration change migration state only:
+knowledge 0001, tables 0338 and the matching agents migration change migration state only:
 the tables keep their names, so every id and every foreign key stays as it is. knowledge 0002
 relabels the content types in place, so last-edit records and the recycle bin's "Deleted by"
 line, which point at a content type id, still find their rows. Migrating back reverses the
@@ -21,7 +21,7 @@ from tables.services.recycle_bin.authorship import (
 )
 
 BEFORE = [
-    ("tables", "0336_session_time_to_live_used"),
+    ("tables", "0337_outdate_cohere_naive_rags"),
     ("knowledge", None),
 ]
 MOVE_CONTENT_TYPES = ("knowledge", "0002_move_content_types_from_tables")

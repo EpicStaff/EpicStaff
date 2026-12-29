@@ -5,7 +5,12 @@ from django.db import transaction
 from import_export.archive import ImportArchive
 from import_export.constants import DEPENDENCY_ORDER, NODE_ENTITY_TYPES, NODE_MAPPING_KEY
 from import_export.enums import EntityType
-from import_export.hooks import ImportGuardContext, run_import_guards, run_import_pre_transforms
+from import_export.hooks import (
+    ImportGuardContext,
+    run_import_exclusions,
+    run_import_guards,
+    run_import_pre_transforms,
+)
 from import_export.id_mapper import IDMapper
 from import_export.import_context import ImportContext
 from import_export.preparation import (
@@ -52,7 +57,8 @@ class PartialImportResult:
 
     `id_mapper` maps the file's dependency ids to the rows used in the active org; its
     `skipped` lists the file's unsupported entries (legacy nodes among them) and
-    switched-off ones, which are not in `content`.
+    switched-off ones, which are not in `content`, and the models whose provider this
+    server lacks with the configs on them.
     `content` holds the file's nodes and the edges between them in the shape of
     `GET /graphs/{id}/` (every `GraphSerializer` node list plus `edge_list`). None of
     it exists in the database: the client adds it to the canvas, and the flow save
@@ -121,12 +127,13 @@ class PartialImportService:
             prepare_import_data(export_data, organization_id=org_id), organization_id=org_id
         )
         export_data, skipped = leave_out_skipped_entities(export_data, self.registry)
+        export_data, excluded = run_import_exclusions(export_data)
         nodes_data = pasted_node_entries(export_data)
         if not nodes_data:
             raise ValidationError({"detail": "No nodes found in the import file."})
 
         id_mapper = IDMapper()
-        id_mapper.skipped = skipped
+        id_mapper.skipped = [*skipped, *excluded]
         # Refused here, before the transaction opens, so nothing is written: a pasted
         # trigger node needs flows:USE, pasted approvers need the approver change access.
         run_import_guards(

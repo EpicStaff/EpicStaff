@@ -16,6 +16,7 @@ from import_export.hooks import (
     ImportGuardContext,
     ImportGuardStage,
     composite_entity_types,
+    run_import_exclusions,
     run_import_guards,
     run_import_pre_transforms,
 )
@@ -53,8 +54,9 @@ class ImportService:
         before anything is written, on the file as uploaded and on the prepared file.
         `strategy_kwargs` reach every strategy's `import_entity` as keyword arguments.
 
-        Entries of an unsupported or switched-off entity type are not created; the
-        returned IDMapper's `skipped` lists them.
+        Entries of an unsupported or switched-off entity type are not created, nor are
+        models whose provider this server lacks and the configs on them; the returned
+        IDMapper's `skipped` lists them.
 
         Each main entity the file creates is recorded as a `created` user action by name
         (`updated` for one written over an existing row); dependencies it pulls in and
@@ -76,7 +78,9 @@ class ImportService:
         export_data = run_import_pre_transforms(
             prepare_import_data(export_data, organization_id=org_id), organization_id=org_id
         )
-        export_data, id_mapper.skipped = leave_out_skipped_entities(export_data, self.registry)
+        export_data, skipped = leave_out_skipped_entities(export_data, self.registry)
+        export_data, excluded = run_import_exclusions(export_data)
+        id_mapper.skipped = [*skipped, *excluded]
         # Refused here, before the transaction opens, so nothing is written.
         self._run_import_guards(export_data, "after_prepare", org_id, user, effective_permissions)
         created_resources: list[LastEditTrackedModel] = []

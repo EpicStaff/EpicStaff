@@ -5,6 +5,7 @@ import re
 import tempfile
 from collections import Counter, defaultdict
 
+from ai_models.models import EmbeddingConfig
 from django.db.models import Case, Count, IntegerField, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -94,6 +95,11 @@ _CONFIG_INDEXED_FIELDS = (
 # the overlap of an indexed config records the same.
 _DOCUMENT_CONFIG_CHANGED = ("document_config_changed", "Document config was changed.")
 _INDEX_CONFIG_CHANGED = ("index_config_changed", "Index config was changed.")
+# The reason tables migration 0337 records on the Cohere indexes already in the database.
+_EMBEDDING_INPUT_TYPE_CHANGED = (
+    "embedding_input_type_changed",
+    "Cohere documents are now embedded as documents, not as queries. Re-index to improve search.",
+)
 # Graph document statuses that describe index data which travelled; any other value
 # in a file means nothing is indexed.
 _INDEXED_GRAPH_DOCUMENT_STATUSES = frozenset(
@@ -171,6 +177,13 @@ def _ensure_line_size(line: bytes, name: str) -> None:
 def _is_non_negative_int(value) -> bool:
     # bool is an int subclass; the columns this checks are positive integers.
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_cohere_embedder(embedder: EmbeddingConfig | None) -> bool:
+    if embedder is None or embedder.model is None:
+        return False
+    provider = embedder.model.embedding_provider
+    return provider is not None and provider.name.lower() == "cohere"
 
 
 def _valid_chunking_settings(
@@ -604,6 +617,9 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
             raise ValidationError(
                 "Could not prepare the collection's documents.", code="import_failed"
             )
+        embedded_as_queries = entry.get(
+            "embedded_as_documents"
+        ) is not True and _is_cohere_embedder(naive_rag.embedder)
         # One embedder made every vector of the RAG, so they all share one length.
         vector_length = None
         filled = {}
@@ -624,12 +640,17 @@ class SourceCollectionStrategy(EntityImportExportStrategy):
                 # Absent from files exported before it was recorded: the edit of such a
                 # document then outdates the index for good, as it did before.
                 config.indexed_content_hash = config_entry.get("indexed_content_hash")
+                outdated_reasons = []
                 if overlap_clamped:
                     # The chunks were made with the overlap in the file, not the clamped
                     # one; marked the way an API edit of the settings marks the config.
+                    outdated_reasons.append(_DOCUMENT_CONFIG_CHANGED)
+                if embedded_as_queries:
+                    outdated_reasons.append(_EMBEDDING_INPUT_TYPE_CHANGED)
+                for reason in outdated_reasons:
                     config.status = NaiveRagDocumentConfig.NaiveRagDocumentStatus.OUTDATED
-                    config.add_outdated_reason(*_DOCUMENT_CONFIG_CHANGED)
-                    naive_rag.add_outdated_reason(*_DOCUMENT_CONFIG_CHANGED)
+                    config.add_outdated_reason(*reason)
+                    naive_rag.add_outdated_reason(*reason)
                 vector_length = self._create_chunks(
                     config, archive, config_entry["chunks_path"], vector_length
                 )

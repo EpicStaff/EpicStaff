@@ -17,7 +17,7 @@ class HumanApprovalNodeStrategy(EntityImportExportStrategy):
 
     A member approver with no active member of the same email in the flow's organization
     is dropped, and the import answer warns about it. A node left without approvers is
-    still imported and does not pause at run time. Its routes are remapped by
+    still imported, but the flow cannot run until it has one. Its routes are remapped by
     `GraphStrategy.recreate_graph_children`.
     """
 

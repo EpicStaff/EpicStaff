@@ -81,20 +81,26 @@ ASSIGNMENT_LINE = re.compile(
 
 class Feature(NamedTuple):
     label: str
-    flag: str
+    flag: str | None  # None: the compose profile alone turns the feature on
     profile: str
     services: tuple[str, ...]
     settings: tuple[str, ...]  # tuned only while the feature is on
 
+    @property
+    def key(self) -> str:
+        """The name of the feature in the wizard's answers: its flag, or its profile without one."""
+        return self.flag or self.profile
 
-# A feature is on only when its flag is true AND its compose profile is active; the wizard
-# writes both together so they cannot drift apart.
+
+# A feature with a flag is on only when its flag is true AND its compose profile is active; the
+# wizard writes both together so they cannot drift apart. A feature without a flag is on while
+# its profile is.
 FEATURES = (
     Feature(
         "Conversations",
         "CHAT_ENABLED",
         "chat",
-        ("chat", "chatdb"),
+        ("chat", "chatdb", "chatdb_exporter"),
         ("CHAT_WORKERS", "CHAT_MEMORY", "CHAT_LOG_LEVEL"),
     ),
     # Both audit switches share the auditor stack: its profile is on when either is.
@@ -102,21 +108,37 @@ FEATURES = (
         "Session audit trail",
         "SESSION_AUDIT_TRAIL_ENABLED",
         "auditor",
-        ("auditor", "opensearch"),
+        ("auditor", "opensearch", "opensearch_exporter"),
         ("AUDITOR_LOG_LEVEL",),
     ),
     Feature(
         "User audit trail",
         "USER_AUDIT_TRAIL_ENABLED",
         "auditor",
-        ("auditor", "opensearch"),
+        ("auditor", "opensearch", "opensearch_exporter"),
         ("AUDITOR_LOG_LEVEL",),
     ),
     Feature(
         "Plugins", "PLUGINS_ENABLED", "plugins", ("es_plugins", "plugins_db", "plugins_egress"), ()
     ),
     Feature("Voice", "REALTIME_ENABLED", "realtime", ("realtime",), ("REALTIME_LOG_LEVEL",)),
+    Feature(
+        "Monitoring",
+        None,
+        "monitoring",
+        (
+            "prometheus",
+            "grafana",
+            "crewdb_exporter",
+            "redis_exporter",
+            "chatdb_exporter",
+            "opensearch_exporter",
+            "node_exporter",
+        ),
+        (),
+    ),
 )
+MONITORING = "monitoring"
 # Default none in every target: django_app, nginx, es_plugins and plugins_db refuse none while
 # plugins are on, so the wizard generates them even for local files.
 PLUGIN_SECRETS = (
@@ -146,6 +168,10 @@ GENERATED_SECRETS = (
     "SECRETS_ENCRYPTION_KEY",
     "SECRETS_TRANSPORT_KEY",
     "CHAT_INTERNAL_API_KEY",
+    "GRAFANA_ADMIN_PASSWORD",
+    "MONITORING_DB_PASSWORD",
+    "REDIS_MONITORING_PASSWORD",
+    "OPENSEARCH_MONITORING_PASSWORD",
     *PLUGIN_SECRETS,
 )
 PRODUCTION_USERNAMES = {
@@ -258,7 +284,7 @@ WORKER_MEMORY = {
 FIXED_LIMITS = {
     "epicstaff-nginx": (128, 256, None),
     "frontend": (64, 64, None),
-    "storage": (256, 512, None),
+    "storage": (512, 512, None),
     "storage-init": (64, 64, None),
     "volume-permissions": (64, 64, None),
     "webhook": (128, 128, None),
@@ -268,7 +294,17 @@ FIXED_LIMITS = {
     "auditor": (512, 256, "auditor"),
     "chatdb": (512, 512, "chat"),
     "plugins_egress": (256, 128, "plugins"),
+    "prometheus": (512, 128, "monitoring"),
+    "grafana": (768, 512, "monitoring"),
+    "crewdb_exporter": (128, 64, "monitoring"),
+    "redis_exporter": (64, 64, "monitoring"),
+    "node_exporter": (48, 32, "monitoring"),
+    "chatdb_exporter": (128, 64, "monitoring"),
+    "opensearch_exporter": (64, 64, "monitoring"),
 }
+# storage's limit leaves room for the metrics RustFS sends while the monitoring profile is on;
+# without them it needs this much, and the memory fit counts only this much.
+STORAGE_WITHOUT_METRICS_MB = 256
 # They get limits but are left out of the total: they exit after startup.
 ONE_SHOT_SERVICES = ("storage-init", "volume-permissions")
 MEMORY_ROUNDING_MB = 64
@@ -338,6 +374,13 @@ TEMPLATE_SUFFIX = re.compile(r"(?:[a-z0-9-]*[a-z0-9])?")
 # The affix of the suggested flat template, {id}-app.<EpicStaff's parent domain>.
 SUGGESTED_TEMPLATE_SUFFIX = "-app"
 # The local host the plugin development guide uses: bare localhost is refused with plugins on.
+# The Grafana sign-in. Both values go into `.env` as they are and compose reads them there, where
+# `$` starts a variable and ` #` a comment: only characters that survive that are allowed.
+GRAFANA_USER_PATTERN = re.compile(r"[A-Za-z0-9._@-]{1,64}")
+GRAFANA_PASSWORD_PATTERN = re.compile(r"[A-Za-z0-9._@+=!%^*,:-]{8,128}")
+GRAFANA_RESET_COMMAND = (
+    "docker compose exec grafana grafana cli admin reset-admin-password <password>"
+)
 LOCAL_PLUGINS_HOST = {
     "NGINX_SERVER_NAME": "epicstaff.localhost",
     "DJANGO_FRONTEND_BASE_URL": "http://epicstaff.localhost",
@@ -399,6 +442,13 @@ def parse_profiles(value: str) -> list[str]:
     return [profile for profile in profiles if profile and profile.lower() != "none"]
 
 
+def flag_is_on(feature: Feature, values: dict[str, str], profile_on: bool) -> bool:
+    """Whether the flag of `feature` is true in `values`; a feature without a flag follows its profile."""
+    if feature.flag is None:
+        return profile_on
+    return values.get(feature.flag, "").strip().lower() in Env.BOOLEAN_TRUE_VALUES
+
+
 def feature_values(enabled: dict[str, bool], current_profiles: str, local: bool) -> dict[str, str]:
     """Flag values plus the matching COMPOSE_PROFILES, keeping profiles the wizard does not own."""
     owned = {feature.profile for feature in FEATURES} | {"dev"}
@@ -406,9 +456,13 @@ def feature_values(enabled: dict[str, bool], current_profiles: str, local: bool)
     if local:
         profiles.append("dev")
     for feature in FEATURES:
-        if enabled[feature.flag] and feature.profile not in profiles:
+        if enabled[feature.key] and feature.profile not in profiles:
             profiles.append(feature.profile)
-    values = {feature.flag: "true" if enabled[feature.flag] else "false" for feature in FEATURES}
+    values = {
+        feature.flag: "true" if enabled[feature.key] else "false"
+        for feature in FEATURES
+        if feature.flag
+    }
     values["COMPOSE_PROFILES"] = ",".join(profiles) or "none"
     return values
 
@@ -605,7 +659,11 @@ def production_required(schema: dict) -> list[str]:
 
 def production_coverage_gaps(schema: dict) -> list[str]:
     """Production-required variables the wizard neither generates, asks for nor fills."""
-    covered = set(GENERATED_SECRETS) | set(RETENTION_DAYS) | {feature.flag for feature in FEATURES}
+    covered = (
+        set(GENERATED_SECRETS)
+        | set(RETENTION_DAYS)
+        | {feature.flag for feature in FEATURES if feature.flag}
+    )
     covered |= production_values("https://host", "nginx-tls", "v1").keys()
     return [name for name in production_required(schema) if name not in covered]
 
@@ -906,11 +964,60 @@ class Screen:
 
 def ask_features(screen: Screen, current: dict[str, bool]) -> dict[str, bool]:
     return {
-        feature.flag: screen.ask_yes_no(
-            feature.label, f"Enable {feature.label.lower()}?", current[feature.flag]
+        feature.key: screen.ask_yes_no(
+            feature.label, f"Enable {feature.label.lower()}?", current[feature.key]
         )
         for feature in FEATURES
     }
+
+
+def validate_grafana_user(user: str) -> str:
+    if not GRAFANA_USER_PATTERN.fullmatch(user):
+        raise ValueError("Use 1 to 64 letters, digits and the characters . _ @ -.")
+    return user
+
+
+def validate_grafana_password(password: str) -> str:
+    if not GRAFANA_PASSWORD_PATTERN.fullmatch(password):
+        raise ValueError("Use 8 to 128 letters, digits and the characters . _ @ + = ! % ^ * , : -.")
+    return password
+
+
+def ask_grafana_sign_in(screen: Screen, user: str, password: str) -> dict[str, str]:
+    """Show the Grafana sign-in and let the operator change it; Enter keeps each value.
+
+    Returns only the values that changed.
+    """
+    new_user = screen.ask(
+        "Grafana user", "Grafana admin user", validate=validate_grafana_user, default=user
+    )
+    new_password = screen.ask(
+        "Grafana password",
+        "Grafana admin password",
+        validate=validate_grafana_password,
+        default=password,
+    )
+    changed = {}
+    if new_user != user:
+        changed["GRAFANA_ADMIN_USER"] = new_user
+    if new_password != password:
+        changed["GRAFANA_ADMIN_PASSWORD"] = new_password
+    return changed
+
+
+def grafana_sign_in_steps(values: dict[str, str]) -> list[str]:
+    """How to open Grafana, with the sign-in the file holds."""
+    port = values.get("GRAFANA_PORT", "3000")
+    return [
+        f"Grafana: http://localhost:{port}",
+        (
+            f"  user {values.get('GRAFANA_ADMIN_USER', 'admin')}, "
+            f"password {values.get('GRAFANA_ADMIN_PASSWORD', '')}"
+        ),
+        "Grafana takes them on its first start only (a new grafana_data volume).",
+        "To change the password of a Grafana that already ran:",
+        f"  cd src && {GRAFANA_RESET_COMMAND}",
+    ]
 
 
 def ask_plugins_host_template(screen: Screen, public_url: str) -> str:
@@ -994,7 +1101,7 @@ def ask_production_values(
 
 
 def ask_production_features(screen: Screen, public_url: str) -> tuple[dict[str, bool], str | None]:
-    enabled = ask_features(screen, {feature.flag: False for feature in FEATURES})
+    enabled = ask_features(screen, {feature.key: False for feature in FEATURES})
     enabled["PLUGINS_ENABLED"] = enabled["PLUGINS_ENABLED"] and plugins_allowed(screen, public_url)
     plugins_host_template = (
         ask_plugins_host_template(screen, public_url) if enabled["PLUGINS_ENABLED"] else None
@@ -1131,6 +1238,7 @@ def fit_memory_limits(ram_mb: int, profiles: list[str], values: dict[str, str]) 
         )
         + sum(int(value[:-1]) for value in worker_values.values())
         + (_plugins_memory_mb(values) if "plugins" in profiles else 0)
+        - (0 if active(MONITORING) else FIXED_LIMITS["storage"][0] - STORAGE_WITHOUT_METRICS_MB)
     )
     reserve = memory_reserve_mb(ram_mb)
     budget = ram_mb - reserve - fixed
@@ -1171,7 +1279,7 @@ def fit_memory_limits(ram_mb: int, profiles: list[str], values: dict[str, str]) 
 
 
 def enabled_profiles(enabled: dict[str, bool]) -> list[str]:
-    return [feature.profile for feature in FEATURES if enabled[feature.flag]]
+    return [feature.profile for feature in FEATURES if enabled[feature.key]]
 
 
 def confirm_memory_fit(screen: Screen, fit: MemoryFit) -> bool:
@@ -1240,9 +1348,9 @@ def advanced_values(
         for name in target_defaults(schema, "prod"):
             if name.endswith("_LOG_LEVEL"):
                 values[name] = log_level
-    kept = {name for feature in FEATURES if enabled[feature.flag] for name in feature.settings}
+    kept = {name for feature in FEATURES if enabled[feature.key] for name in feature.settings}
     for feature in FEATURES:
-        if not enabled[feature.flag]:
+        if not enabled[feature.key]:
             for name in set(feature.settings) - kept:
                 values.pop(name, None)
     return values
@@ -1345,7 +1453,8 @@ def create_env_file(
         enabled = ask_features(
             screen,
             {
-                feature.flag: str(defaults[feature.flag]).lower() in Env.BOOLEAN_TRUE_VALUES
+                feature.key: bool(feature.flag)
+                and str(defaults[feature.flag]).lower() in Env.BOOLEAN_TRUE_VALUES
                 for feature in FEATURES
             },
         )
@@ -1356,6 +1465,13 @@ def create_env_file(
         overrides |= {name: generate_secret(name) for name in GENERATED_SECRETS}
     overrides |= feature_values(enabled, "none", local=target == "dev")
     overrides |= carried
+    if enabled[MONITORING]:
+        defaults = target_defaults(schema, target)
+        user, password = (
+            str(overrides.get(name) or defaults[name])
+            for name in ("GRAFANA_ADMIN_USER", "GRAFANA_ADMIN_PASSWORD")
+        )
+        overrides |= ask_grafana_sign_in(screen, user, password)
     screen.draw()
     if env_file.exists():
         # The old file may hold the only copy of the credentials the volumes were created with.
@@ -1394,6 +1510,9 @@ def create_env_file(
     elif enabled["PLUGINS_ENABLED"]:
         url = LOCAL_PLUGINS_HOST["DJANGO_FRONTEND_BASE_URL"]
         print_panel("Next steps", [f"Open EpicStaff at {url}: plugins need a .localhost host."])
+    if enabled[MONITORING]:
+        written = read_env_values(env_file.read_text(encoding="utf-8"))
+        print_panel("Monitoring", grafana_sign_in_steps(written))
 
 
 def change_features(screen: Screen, env_file: Path, target: Literal["prod", "dev"]) -> None:
@@ -1401,11 +1520,11 @@ def change_features(screen: Screen, env_file: Path, target: Literal["prod", "dev
     profiles = parse_profiles(old.get("COMPOSE_PROFILES", ""))
     current, was_on = {}, {}
     for feature in FEATURES:
-        flag_on = old.get(feature.flag, "").strip().lower() in Env.BOOLEAN_TRUE_VALUES
         profile_on = feature.profile in profiles
+        flag_on = flag_is_on(feature, old, profile_on)
         # A profile shared by two flags stays on while either flag is on.
         sibling_on = any(
-            old.get(other.flag, "").strip().lower() in Env.BOOLEAN_TRUE_VALUES
+            flag_is_on(other, old, profile_on)
             for other in FEATURES
             if other.profile == feature.profile and other is not feature
         )
@@ -1415,8 +1534,8 @@ def change_features(screen: Screen, env_file: Path, target: Literal["prod", "dev
                 f"{'on' if flag_on else 'off'} but the {feature.profile} profile is "
                 f"{'on' if profile_on else 'off'}."
             )
-        current[feature.flag] = flag_on and profile_on
-        was_on[feature.flag] = flag_on or profile_on
+        current[feature.key] = flag_on and profile_on
+        was_on[feature.key] = flag_on or profile_on
     # Dev runs mostly on Docker Desktop, where the host RAM is not what Docker gets.
     memory_mb = detect_memory_mb() if target == "prod" else None
     if target == "prod" and memory_mb is None:
@@ -1436,19 +1555,27 @@ def change_features(screen: Screen, env_file: Path, target: Literal["prod", "dev
         del screen.notes[notes_before_features:]
     values = feature_values(enabled, old.get("COMPOSE_PROFILES", ""), local=target == "dev")
     values |= plugin_values
+    monitoring_turned_on = enabled[MONITORING] and not was_on[MONITORING]
+    if monitoring_turned_on:
+        user = old.get("GRAFANA_ADMIN_USER") or "admin"
+        values |= ask_grafana_sign_in(screen, user, old.get("GRAFANA_ADMIN_PASSWORD", ""))
+        # A file older than the variable has no line for it, and compose requires it.
+        values.setdefault("GRAFANA_ADMIN_USER", user)
     screen.draw()
     rewrite_env_values(env_file, values)
     print(f"{style('✓', GREEN)} Updated {style(str(env_file), BOLD)}")
     commands = ["cd src", "docker compose up -d"]
     for feature in FEATURES:
         profile_still_on = any(
-            enabled[other.flag] for other in FEATURES if other.profile == feature.profile
+            enabled[other.key] for other in FEATURES if other.profile == feature.profile
         )
         stop = f"docker compose stop {' '.join(feature.services)}"
-        if was_on[feature.flag] and not profile_still_on and stop not in commands:
+        if was_on[feature.key] and not profile_still_on and stop not in commands:
             # `up -d` leaves containers of a deactivated profile running.
             commands.append(stop)
     print_panel("Apply it with", commands)
+    if monitoring_turned_on:
+        print_panel("Monitoring", grafana_sign_in_steps(old | values))
 
 
 def ask_changed_features(
@@ -1481,7 +1608,7 @@ def tune_settings(
     old = read_env_values(env_file.read_bytes().decode("utf-8-sig"))
     profiles = parse_profiles(old.get("COMPOSE_PROFILES", ""))
     enabled = {
-        feature.flag: old.get(feature.flag, "").strip().lower() in Env.BOOLEAN_TRUE_VALUES
+        feature.key: flag_is_on(feature, old, feature.profile in profiles)
         and feature.profile in profiles
         for feature in FEATURES
     }

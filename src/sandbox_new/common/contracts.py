@@ -32,10 +32,20 @@ class WorkerHeartbeatMessage(Schema):
     whatever its load -- not the number free right now. The manager subtracts its own
     count of executions in flight, which it keeps current, so a burst is admitted at
     once up to this total without waiting for the next beat.
+
+    The `container_*` numbers are what the worker's container uses, for monitoring: the
+    worker opens no port, so the manager reports them. One is absent when the worker
+    could not read it, and the limit also when the container has none. `started_at` is
+    when this worker run started, as a Unix time, for the same reason: a new one is a
+    restart.
     """
 
     execution_ids: list[str] = Field(default_factory=list)
     guaranteed_slots: int = Field(ge=0)
+    container_cpu_seconds: float | None = Field(default=None, ge=0)
+    container_memory_bytes: int | None = Field(default=None, ge=0)
+    container_memory_limit_bytes: int | None = Field(default=None, ge=0)
+    started_at: float | None = Field(default=None, ge=0)
 
 
 class StorageCredentialsMessage(Schema):

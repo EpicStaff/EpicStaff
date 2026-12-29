@@ -1,6 +1,6 @@
 import { Component, computed, DestroyRef, ElementRef, inject, input, linkedSignal, viewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { AppSvgIconComponent, ButtonComponent, StatusBadgeComponent, StatusBadgeTone } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { copyWithFeedback, tickingNow } from '@shared/utils';
@@ -23,17 +23,24 @@ import { isClosed } from '../../utils/conversation-close.util';
 import { holderName } from '../../utils/conversation-holder.util';
 import { deskRulesOf, visitorName, waitDuration } from '../../utils/conversation-row.util';
 import { sectionOfConversation } from '../../utils/conversation-section.util';
+import { sectionMarker } from '../../utils/conversation-section-icon.util';
 import { isWaitingForPerson, isWaitOverdue, WAIT_OVERDUE_NOTE, WAIT_TICK_MS } from '../../utils/conversation-wait.util';
 import { ChatActionMenuComponent, ChatActionMenuItem } from '../chat-action-menu/chat-action-menu.component';
 import { ChatUsageRingComponent } from '../chat-usage-ring/chat-usage-ring.component';
 import { ConversationAvatarComponent } from '../conversation-avatar/conversation-avatar.component';
-import { ConversationSectionBadgeComponent } from '../conversation-section-badge/conversation-section-badge.component';
 
 /** The ⋯ menu's actions: the conversation's own, and Copy Visitor ID (the header's own, as it changes nothing). */
 type ThreadMenuAction = ConversationAction | 'copy-visitor-id';
 
 // How long the copy icon shows its check after the conversation id was copied.
 const ID_COPIED_CONFIRMATION_MS = 2000;
+
+// The phone's mode chip: the bot is neutral, a visitor awaiting a person needs one, a person on it is in progress.
+const CHAT_MODE_TONES: Record<ChatMode, StatusBadgeTone> = {
+    bot: 'neutral',
+    awaiting_human: 'orange',
+    human: 'info',
+};
 
 /** The wait chip after the visitor's name: how long they have waited, and whether past the desk's response time. */
 interface ThreadWait {
@@ -59,7 +66,7 @@ interface ThreadWait {
         ChatActionMenuComponent,
         ChatUsageRingComponent,
         ConversationAvatarComponent,
-        ConversationSectionBadgeComponent,
+        StatusBadgeComponent,
     ],
     templateUrl: './chat-thread-header.component.html',
     styleUrl: './chat-thread-header.component.scss',
@@ -79,6 +86,12 @@ export class ChatThreadHeaderComponent {
 
     readonly canUse = computed(() => this.permissionsService.can(ResourceCode.Chats, ActionCode.Use));
     readonly isClosed = computed(() => isClosed(this.conversation()));
+    /** Phones: the mode's status chip; Closed replaces the mode, whatever it was. */
+    readonly modeBadge = computed((): { label: string; tone: StatusBadgeTone } =>
+        this.isClosed()
+            ? { label: 'Closed', tone: 'neutral' }
+            : { label: CHAT_MODE_LABELS[this.conversation().mode], tone: CHAT_MODE_TONES[this.conversation().mode] }
+    );
     /** The thread's Back on phones, named after the list it returns to. */
     readonly backText = computed(() => this.listTitle() || 'Back');
     readonly backLabel = computed(() => {
@@ -94,6 +107,10 @@ export class ChatThreadHeaderComponent {
      * The section the list shows the conversation in, for the badge on the avatar; null (no badge) when it is in none.
      */
     readonly section = computed(() => sectionOfConversation(this.conversation()));
+    protected readonly sectionBadge = computed(() => {
+        const section = this.section();
+        return section ? sectionMarker(section, this.holderLabel()) : null;
+    });
     /**
      * Why the visitor was handed to a person, while that still matters: not back with the bot, not closed. A line under
      * the row on phones; in the wait chip's tooltip on desktop.
@@ -200,10 +217,6 @@ export class ChatThreadHeaderComponent {
     focusBack(): void {
         // Without scrolling: a pane still sliding in may be past the edge, and the browser would scroll to it.
         this.threadBack()?.nativeElement.focus({ preventScroll: true });
-    }
-
-    protected modeLabel(mode: ChatMode): string {
-        return CHAT_MODE_LABELS[mode];
     }
 
     /** A signed visitor's id from the desk's backend, else their visitor number on this desk. */

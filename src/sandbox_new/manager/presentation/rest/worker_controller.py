@@ -17,6 +17,7 @@ worker-loss sweeper.
 """
 
 import asyncio
+import time
 
 from common.contracts import ExecutionJobMessage, ExecutionResultMessage, WorkerHeartbeatMessage
 from litestar import Controller, Response, get, post, status_codes
@@ -27,6 +28,8 @@ from manager.application.ports import AbstractJobFailureSink
 from manager.application.registry import ExecutionRegistry
 from manager.application.worker_contact import WorkerContact
 from manager.application.worker_loss import fail_lost_jobs
+from manager.presentation.monitoring.metrics import SANDBOX_EXECUTION_DURATION, SANDBOX_QUEUE_WAIT
+from manager.presentation.monitoring.worker_metrics import record_worker_heartbeat
 from manager.presentation.rest.guards import verify_internal_token
 
 __all__ = ["LONG_POLL_SECONDS", "WorkerController"]
@@ -95,6 +98,9 @@ class WorkerController(Controller):
             session_id=job.session_id,
             reply_to_crew_channel=job.reply_to_crew_channel,
         )
+        if job.queued_at is not None:
+            # Wall clock, the one `queued_at` is stamped with; never negative after a clock step.
+            SANDBOX_QUEUE_WAIT.observe(max(0.0, time.time() - job.queued_at))
         return Response(content=job, status_code=status_codes.HTTP_200_OK)
 
     @post("/results", status_code=status_codes.HTTP_202_ACCEPTED)
@@ -117,12 +123,14 @@ class WorkerController(Controller):
             NotAuthorizedException: No valid internal token, rendered as 401.
         """
         worker_contact.record_seen(boot_id)
-        if not execution_registry.settle_assignment(data.execution_id):
+        run_seconds = execution_registry.assignment_age(data.execution_id)
+        if run_seconds is None or not execution_registry.settle_assignment(data.execution_id):
             logger.warning(
                 "Dropped a result for execution {}: it is not assigned (late or duplicate)",
                 data.execution_id,
             )
             return
+        SANDBOX_EXECUTION_DURATION.observe(run_seconds)
         await result_queue.put(data)
 
     @post("/heartbeat", status_code=status_codes.HTTP_204_NO_CONTENT)
@@ -148,6 +156,7 @@ class WorkerController(Controller):
         """
         worker_contact.record_seen(boot_id)
         worker_contact.record_guaranteed_slots(data.guaranteed_slots)
+        record_worker_heartbeat(data)
         lost = execution_registry.release_unreported_assignments(
             boot_id,
             set(data.execution_ids),

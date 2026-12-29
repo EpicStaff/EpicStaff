@@ -31,7 +31,7 @@
 
     &.tour-read-only {
         .dialog-header,
-        > main {
+        > .panel-body {
             pointer-events: none;
         }
     }
@@ -261,7 +261,7 @@ header.dialog-header--compact {
     padding: 0 1rem;
 }
 
-main {
+.panel-body {
     flex: 1;
     overflow-y: auto;
     min-height: 0;

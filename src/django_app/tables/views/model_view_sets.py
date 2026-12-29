@@ -471,8 +471,8 @@ class GraphViewSet(
                 Prefetch("graph_note_list", queryset=GraphNote.objects.all()),
                 Prefetch(
                     "human_approval_node_list",
-                    # Annotated with org membership, so `approvers` lists the active
-                    # members without a query per node.
+                    # Annotated with org membership, so `approvers` and
+                    # `has_active_approvers` need no query per node.
                     queryset=HumanApprovalNode.objects.prefetch_related(
                         Prefetch(
                             "approver_users",

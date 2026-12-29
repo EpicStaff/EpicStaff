@@ -113,6 +113,8 @@ def test_entry_points_only_at_files_that_travel(strategy, collection, embedding_
 
     [naive_entry] = entry["naive_rags"]
     assert (naive_entry["id"], naive_entry["embedder"]) == (naive.naive_rag_id, embedding_config.id)
+    # Tells the import that the vectors are not from a release that embedded them as queries.
+    assert naive_entry["embedded_as_documents"] is True
     assert [
         (config["id"], config["document"], config["chunks_path"])
         for config in naive_entry["document_configs"]

@@ -1,0 +1,256 @@
+# One set of series for each compose service, whatever reports it. The dashboards read the
+# containers through these alone, so a service that reports in another way needs a branch here, not a dashboard change.
+#
+# Each rule is a chain of `or` branches, the special cases first and the general one last: `or`
+# keeps a service from the first branch that has it, so a special case replaces the general one
+# for its service and needs no exclusion there.
+#
+# - An EpicStaff service, crewdb and chatdb (through their exporter) and both nginx containers
+#   report the EpicStaff container metrics: the general branch.
+# - sandbox_worker opens no port (it runs user code): it sends its container numbers and the
+#   start of its run with its heartbeat, and the sandbox manager reports them under their own
+#   names.
+# - redis and opensearch have an exporter that reports the server's own figures.
+# - storage (RustFS) is not scraped: it sends its metrics every 30 s, so it has no `up` and no
+#   service label.
+groups:
+  - name: epicstaff_containers
+    interval: 15s
+    rules:
+      # 1 while the container answers.
+      - record: epicstaff:container_up
+        expr: |
+          # redis: its exporter answers also while Redis is down.
+          min by (service) (redis_up)
+          or
+          # opensearch: the same; 1 while the exporter's last request to it succeeded.
+          min by (service) (elasticsearch_scrape_success{collector="cluster-info"})
+          or
+          # sandbox_worker beats every 10 s: not answering after a minute of silence.
+          max by (service) (
+            label_replace(
+              (time() - epicstaff_sandbox_worker_last_heartbeat_timestamp_seconds) < bool 60,
+              "service", "sandbox_worker", "", ""
+            )
+          )
+          or
+          # storage: answering while a sample arrived in the last 90 s. vector(0) keeps its
+          # row when none ever arrived: the container runs in every installation.
+          label_replace(
+            max(time() - timestamp(rustfs_memory_cgroup_current_bytes) < bool 90) or vector(0),
+            "service", "storage", "", ""
+          )
+          or
+          # Every process of the service answers its scrape.
+          min by (service) (up{job="epicstaff"})
+
+      # 2 while the container answers and its service reports itself healthy, 1 while it
+      # answers and reports itself unhealthy, 0 while it does not answer. A container that
+      # does not report its health (a third-party one) counts as healthy while it answers.
+      - record: epicstaff:container_status
+        expr: |
+          epicstaff:container_up
+          * (1 + (min by (service) (epicstaff_service_healthy{job="epicstaff"}) or epicstaff:container_up))
+
+      - record: epicstaff:container_cpu_cores
+        expr: |
+          max by (service) (
+            rate(redis_cpu_sys_seconds_total[2m]) + rate(redis_cpu_user_seconds_total[2m])
+          )
+          or
+          max by (service) (rate(elasticsearch_process_cpu_seconds_total[2m]))
+          or
+          max by (service) (
+            label_replace(
+              rate(epicstaff_sandbox_worker_container_cpu_seconds_total[2m]),
+              "service", "sandbox_worker", "", ""
+            )
+          )
+          or
+          # RustFS reports its CPU as a percentage of one core; its CPU time counter stays at zero.
+          label_replace(max(rustfs_process_cpu_percent) / 100, "service", "storage", "", "")
+          or
+          # Every process of a container reports the same container numbers: max keeps one.
+          max by (service) (rate(epicstaff_container_cpu_seconds_total[2m]))
+
+      # CPU limit of the container, in cores. A container without a CPU limit has no series.
+      # crewdb, redis and opensearch: their exporters report the server, not the container, so
+      # render-static-rules.sh writes the limit compose gives them; it counts while the
+      # container runs.
+      - record: epicstaff:container_cpu_limit_cores
+        expr: |
+          max by (service) (epicstaff_container_cpu_limit_cores)
+          or
+          (max by (service) (epicstaff:configured_cpu_limit_cores) and on (service) epicstaff:container_up)
+
+      # The most CPU the container can use, in cores: its limit, or every core of the machine
+      # when it has none. The share of CPU a dashboard shows is taken of this.
+      - record: epicstaff:container_cpu_ceiling_cores
+        expr: |
+          epicstaff:container_cpu_limit_cores
+          or
+          (epicstaff:container_up * 0 + on () group_left () epicstaff:machine_cpu_cores)
+
+      - record: epicstaff:container_memory_bytes
+        expr: |
+          max by (service) (redis_memory_used_rss_bytes)
+          or
+          # What OpenSearch reports as the memory of its operating system is the container's.
+          max by (service) (elasticsearch_os_mem_used_bytes)
+          or
+          max by (service) (
+            label_replace(
+              epicstaff_sandbox_worker_container_memory_bytes, "service", "sandbox_worker", "", ""
+            )
+          )
+          or
+          label_replace(max(rustfs_memory_cgroup_current_bytes), "service", "storage", "", "")
+          or
+          max by (service) (epicstaff_container_memory_bytes)
+
+      - record: epicstaff:container_memory_limit_bytes
+        expr: |
+          # redis: Redis reports its server, not its container. render-static-rules.sh writes
+          # the limit compose gives the container.
+          max by (service) (epicstaff:configured_memory_limit_bytes)
+          or
+          max by (service) (elasticsearch_os_mem_used_bytes + elasticsearch_os_mem_free_bytes)
+          or
+          max by (service) (
+            label_replace(
+              epicstaff_sandbox_worker_container_memory_limit_bytes,
+              "service", "sandbox_worker", "", ""
+            )
+          )
+          or
+          label_replace(max(rustfs_memory_cgroup_limit_bytes), "service", "storage", "", "")
+          or
+          max by (service) (epicstaff_container_memory_limit_bytes)
+
+      # When the container last started, as a Unix time. For a service with several worker
+      # processes it is the start of the one that started last.
+      - record: epicstaff:container_start_time_seconds
+        expr: |
+          max by (service) (pg_postmaster_start_time_seconds)
+          or
+          max by (service) (redis_start_time_seconds)
+          or
+          # opensearch reports how long it has run: the start is that long before the scrape.
+          max by (service) (
+            timestamp(elasticsearch_jvm_uptime_seconds) - elasticsearch_jvm_uptime_seconds
+          )
+          or
+          label_replace(max(rustfs_system_process_start_time_seconds), "service", "storage", "", "")
+          or
+          label_replace(
+            max(epicstaff_sandbox_worker_start_time_seconds), "service", "sandbox_worker", "", ""
+          )
+          or
+          max by (service) (process_start_time_seconds{job="epicstaff"})
+
+      # How long the container has run, in seconds. It starts again from 0 when the container
+      # restarts, so resets() of it over a dashboard's time range counts the restarts of that
+      # range. opensearch reports its uptime itself: the start time above is computed from it at
+      # every scrape and moves by a fraction of a second, which changes() would count as restarts.
+      - record: epicstaff:container_uptime_seconds
+        expr: |
+          min by (service) (elasticsearch_jvm_uptime_seconds)
+          or
+          time() - epicstaff:container_start_time_seconds
+
+      # The monitoring containers: Prometheus, Grafana and the metrics exporters. One series for
+      # each, with the compose service in the `service` label. They are third-party images that
+      # report about their process, not about their container:
+      # - the memory and the CPU are those of the main process, lower than what Docker shows
+      #   for the container (no file cache, no child process);
+      # - the SQL exporters (crewdb_exporter, chatdb_exporter) report their process on a page
+      #   of its own, scraped by the sql_exporter job;
+      # - an exporter is scraped under the service it watches, so its own name is taken from
+      #   its host.
+      - record: epicstaff:monitoring_container_up
+        expr: |
+          max by (service) (up{job="monitoring"})
+          or
+          max by (service) (
+            label_replace(up{instance=~".+_exporter:.+"}, "service", "$1", "instance", "(.+):.+")
+          )
+
+      - record: epicstaff:monitoring_container_memory_bytes
+        expr: |
+          max by (service) (process_resident_memory_bytes{job="monitoring"})
+          or
+          max by (service) (
+            label_replace(
+              process_resident_memory_bytes{instance=~".+_exporter:.+"},
+              "service", "$1", "instance", "(.+):.+"
+            )
+          )
+
+      - record: epicstaff:monitoring_container_cpu_cores
+        expr: |
+          max by (service) (rate(process_cpu_seconds_total{job="monitoring"}[2m]))
+          or
+          max by (service) (
+            label_replace(
+              rate(process_cpu_seconds_total{instance=~".+_exporter:.+"}[2m]),
+              "service", "$1", "instance", "(.+):.+"
+            )
+          )
+
+      - record: epicstaff:monitoring_container_start_time_seconds
+        expr: |
+          max by (service) (process_start_time_seconds{job="monitoring"})
+          or
+          max by (service) (
+            label_replace(
+              process_start_time_seconds{instance=~".+_exporter:.+"},
+              "service", "$1", "instance", "(.+):.+"
+            )
+          )
+
+      # How long the container has run; resets() of it counts its restarts.
+      - record: epicstaff:monitoring_container_uptime_seconds
+        expr: time() - epicstaff:monitoring_container_start_time_seconds
+
+      # None of them can read the limit of its container, so the limits are written here: the
+      # mem_limit of each service in src/docker-compose.yaml, in MiB.
+      # src/monitoring/tests/check_monitoring_limits.py fails when the two differ. A container
+      # that is not running has no row.
+      - record: epicstaff:monitoring_container_memory_limit_bytes
+        expr: |
+          (
+            label_replace(vector(512 * 1024 * 1024), "service", "prometheus", "", "")
+            or
+            label_replace(vector(768 * 1024 * 1024), "service", "grafana", "", "")
+            or
+            label_replace(vector(128 * 1024 * 1024), "service", "crewdb_exporter", "", "")
+            or
+            label_replace(vector(128 * 1024 * 1024), "service", "chatdb_exporter", "", "")
+            or
+            label_replace(vector(64 * 1024 * 1024), "service", "redis_exporter", "", "")
+            or
+            label_replace(vector(64 * 1024 * 1024), "service", "opensearch_exporter", "", "")
+            or
+            label_replace(vector(48 * 1024 * 1024), "service", "node_exporter", "", "")
+          )
+          and on (service) epicstaff:monitoring_container_up
+
+      # The monitoring containers together.
+      - record: epicstaff:monitoring_memory_bytes
+        expr: sum(epicstaff:monitoring_container_memory_bytes)
+
+      - record: epicstaff:monitoring_cpu_cores
+        expr: sum(epicstaff:monitoring_container_cpu_cores)
+
+  # The machine, from node_exporter: the memory available to new work (MemAvailable: free
+  # memory and the cache the kernel can drop), and the disk Docker keeps its data on, through
+  # the empty volume node_exporter mounts at /docker-disk.
+  - name: epicstaff_machine
+    interval: 15s
+    rules:
+      - record: epicstaff:machine_memory_available_bytes
+        expr: max(node_memory_MemAvailable_bytes)
+      - record: epicstaff:machine_disk_free_bytes
+        expr: max(node_filesystem_avail_bytes{mountpoint="/docker-disk"})
+      - record: epicstaff:machine_disk_size_bytes
+        expr: max(node_filesystem_size_bytes{mountpoint="/docker-disk"})

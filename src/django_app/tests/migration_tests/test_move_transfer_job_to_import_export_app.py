@@ -1,6 +1,6 @@
 """TransferJob moves from tables to the import_export app without touching a row.
 
-import_export 0001 and tables 0338 change migration state only: the table keeps its name,
+import_export 0001 and tables 0339 change migration state only: the table keeps its name,
 so every job, its archive key and its expiry stay as they are. import_export 0002 relabels
 the content type in place, so the permission rows and generic references that point at
 its id still find it. Migrating back reverses the relabel.
@@ -14,7 +14,7 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
 BEFORE = [
-    ("tables", "0337_move_knowledge_models_to_knowledge_app"),
+    ("tables", "0338_move_knowledge_models_to_knowledge_app"),
     ("import_export", None),
 ]
 MOVE_CONTENT_TYPES = ("import_export", "0002_move_content_types_from_tables")

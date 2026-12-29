@@ -62,7 +62,7 @@ def move_content_types_back_to_tables(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [
         ("import_export", "0001_initial"),
-        ("tables", "0338_move_transfer_job_to_import_export_app"),
+        ("tables", "0339_move_transfer_job_to_import_export_app"),
         ("contenttypes", "0002_remove_content_type_name"),
         # The models that hold a foreign key to a content type.
         ("auth", "0012_alter_user_first_name_max_length"),

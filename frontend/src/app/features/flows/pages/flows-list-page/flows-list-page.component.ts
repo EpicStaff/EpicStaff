@@ -46,6 +46,7 @@ import {
     LABELS_STORE,
     SidebarWidthOptions,
     SidebarWidthService,
+    SkippedImportToastService,
 } from '@shared/services';
 import {
     buildPreviewImportResult,
@@ -59,7 +60,7 @@ import {
     pluralize,
     readExportEnvelope,
 } from '@shared/utils';
-import { EMPTY, forkJoin, from, Observable, of, Subject } from 'rxjs';
+import { EMPTY, from, Observable, of, Subject } from 'rxjs';
 import {
     catchError,
     debounceTime,
@@ -168,6 +169,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     private importFlowSettings = inject(ImportFlowSettingsService);
     private destroyRef = inject(DestroyRef);
     private importedEntityStorages = inject(ImportedEntityStoragesService);
+    private skippedImportToast = inject(SkippedImportToastService);
     private bulkDeleteService = inject(BulkDeleteService);
     private configService = inject(ConfigService);
     private recycleBinSettings = inject(RecycleBinSettingsService);
@@ -333,10 +335,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
             this.cdr.markForCheck();
             if (!this.hasFilter()) this.applyDefaultPreset();
 
-            forkJoin({
-                flows: this.flowStorageService.getFlows(),
-                labels: this.labelsStorage.loadLabels(),
-            }).subscribe(({ labels }) => {
+            this.labelsStorage.loadLabels().subscribe((labels) => {
                 const knownLabelIds = new Set(labels.map((l) => l.id));
 
                 const validatedLabelIds =
@@ -636,6 +635,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
                 })
             );
             this.importedEntityStorages.invalidateImported(result);
+            this.skippedImportToast.warnAboutSkipped(result);
         } else {
             this.toastService.warning(IMPORT_WITHOUT_SUMMARY_MESSAGE);
         }

@@ -26,6 +26,8 @@ from domain.errors import (
     UnsupportedError,
 )
 from domain.models import EmbeddingConfig, GraphPricingConfig, SearchUsage
+from graphrag_llm.config import ModelConfig
+from graphrag_llm.embedding import create_embedding
 from infrastructure.graphrag import usage_metrics
 from src.shared.models.knowledge_new import (
     GraphBasicSearchConfig,
@@ -347,6 +349,67 @@ async def test_request_connection_and_settings_reach_both_graphrag_models(
     assert completion_model.call_args["aws_region_name"] == "eu-west-1"
     assert embedding_model.call_args["dimensions"] == 256
     assert completion_model.call_args["temperature"] == 0.1
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "embedding_parameters", "expected"),
+    [
+        ("cohere", "embed-english-v3.0", {}, {"input_type": "search_query"}),
+        (
+            "gemini",
+            "gemini-embedding-001",
+            {"task_type": "retrieval_document"},
+            {"task_type": "RETRIEVAL_QUERY"},
+        ),
+        ("gemini", "gemini-embedding-001", {}, {"task_type": "RETRIEVAL_QUERY"}),
+        (
+            "google_ai",
+            "gemini/gemini-embedding-001",
+            {"task_type": "retrieval_document"},
+            {"task_type": "RETRIEVAL_QUERY"},
+        ),
+        # Google's docs: task_type cannot be used with gemini-embedding-2.
+        ("gemini", "gemini/gemini-embedding-2", {}, {}),
+        (
+            "gemini",
+            "gemini/gemini-embedding-2-preview",
+            {"task_type": "semantic_similarity"},
+            {"task_type": "SEMANTIC_SIMILARITY"},
+        ),
+    ],
+    ids=[
+        "cohere",
+        "gemini",
+        "gemini-without-a-task-type",
+        "gemini-alias",
+        "gemini-2-without-a-task-type",
+        "gemini-2-keeps-its-task-type",
+    ],
+)
+async def test_the_query_is_embedded_as_a_query(
+    output_directory,
+    index_tables,
+    searcher,
+    graphrag_embedding_api,
+    provider,
+    model,
+    embedding_parameters,
+    expected,
+):
+    embedding_model = ModelConfig(model_provider=provider, model=model, api_key="set-by-request")
+    repo = FakeGraphRagRepo(output_directory, embedding_model=embedding_model)
+    calls = searcher(GraphSearchMethodEnum.BASIC)
+
+    await GraphSearchOrchestrator(FakeUoW(repo), CRYPTOGRAPHER).execute(
+        _request(GraphBasicSearchConfig(), embedding_parameters=embedding_parameters)
+    )
+
+    # graphrag's searchers embed the query this way, through the config they are given.
+    searched_with = calls[0]["config"].embedding_models["default_embedding_model"]
+    await create_embedding(searched_with).embedding_async(input=["what is the meaning?"])
+    request = graphrag_embedding_api.await_args.kwargs
+    sent = {k: v for k, v in request.items() if k in ("input_type", "task_type")}
+    assert sent == expected
 
 
 async def test_the_main_secret_arguments_name_the_keys_both_graphrag_models_send(

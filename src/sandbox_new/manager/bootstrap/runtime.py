@@ -26,6 +26,7 @@ from common.runner import Runner, supervise
 from foundation.utils.litestar import lifespan
 from litestar import Litestar
 from loguru import logger
+from prometheus_client import REGISTRY
 from redis.asyncio import Redis
 
 from manager import settings
@@ -42,6 +43,10 @@ from manager.infrastructure.transport.redis_result_publisher import RedisResultP
 from manager.infrastructure.transport.scope_fair_job_queue import ScopeFairJobQueue
 from manager.presentation.held_job_releaser import HeldJobReleaser
 from manager.presentation.intake_sampler import IntakeSampler
+from manager.presentation.monitoring.intake_collector import (
+    IntakeCollector,
+    count_intake_refusal,
+)
 from manager.presentation.result_consumer import ResultConsumer
 from manager.presentation.venv_update_checker import VenvUpdateChecker
 from manager.presentation.worker_loss_sweeper import WorkerLossSweeper
@@ -63,7 +68,13 @@ async def start_runtime(app: Litestar) -> None:
         max_held=settings.MAX_HELD_EXECUTIONS,
         max_accepted_per_scope=settings.MAX_ACCEPTED_EXECUTIONS_PER_ORGANIZATION,
         queue_timeout=settings.QUEUE_TIMEOUT,
+        on_refusal=count_intake_refusal,
     )
+    # Unregistered at shutdown: the registry is one for the process and refuses a second
+    # collector of the same metrics, which a restart of the runtime in one process would add.
+    intake_collector = IntakeCollector(registry)
+    REGISTRY.register(intake_collector)
+    app.state.intake_collector = intake_collector
     dispatcher = QueueJobDispatcher(job_queue)
     failure_sink = QueueJobFailureSink(result_queue)
     # The cryptographer is left to the caller: it comes from the dependency providers.
@@ -148,6 +159,10 @@ async def stop_runtime(app: Litestar) -> None:
     # A runner that already died is why we are shutting down; its supervisor logged it,
     # so its exception must not abort the rest of this shutdown.
     await asyncio.gather(*tasks, return_exceptions=True)
+
+    intake_collector: IntakeCollector | None = getattr(app.state, "intake_collector", None)
+    if intake_collector is not None:
+        REGISTRY.unregister(intake_collector)
 
     redis: Redis | None = getattr(app.state, "runtime_redis", None)
     if redis is not None:

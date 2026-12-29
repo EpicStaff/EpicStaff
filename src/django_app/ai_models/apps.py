@@ -27,9 +27,13 @@ class AIModelsConfig(AppConfig):
 
     @staticmethod
     def _register_import_export() -> None:
-        """Register the import/export strategies of the models, configs and their tags."""
+        """Register the import/export strategies and import exclusion of the models and configs."""
+        from import_export.hooks import register_import_exclusion
         from import_export.registry import entity_registry
 
+        from ai_models.import_export.provider_availability import (
+            leave_out_models_of_missing_providers,
+        )
         from ai_models.import_export.review_projectors import (
             register_ai_models_review_projectors,
         )
@@ -43,4 +47,5 @@ class AIModelsConfig(AppConfig):
         entity_registry.register(tags.LLMConfigTagStrategy())
         entity_registry.register(tags.LLMModelTagStrategy())
         entity_registry.register(tags.EmbeddingModelTagStrategy())
+        register_import_exclusion(leave_out_models_of_missing_providers)
         register_ai_models_review_projectors()

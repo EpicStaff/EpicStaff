@@ -25,7 +25,7 @@ from import_export.registry import entity_registry
 from import_export.services.export_service import ExportService
 from import_export.services.import_service import ImportService
 from knowledge.import_export.strategies import source_collection as strategy_module
-from ai_models.models import EmbeddingConfig, LLMConfig
+from ai_models.models import EmbeddingConfig, LLMConfig, Provider
 from knowledge.models import (
     GraphRag,
     GraphRagDocument,
@@ -41,6 +41,7 @@ from tests.import_export_tests.knowledge_builders import (
     make_chunk,
     make_config,
     make_document,
+    make_embedder,
     make_graph_rag,
     make_naive_rag,
 )
@@ -74,9 +75,12 @@ def target_org(db):
 
 @pytest.fixture
 def archive_of(tmp_path):
-    """Export a collection into an archive; `members=False` leaves its files out."""
+    """Export a collection into an archive; `members=False` leaves its files out.
 
-    def _archive(collection, *, members: bool = True) -> str:
+    `edit_naive_rag` changes each naive RAG entry, to write what an earlier release did.
+    """
+
+    def _archive(collection, *, members: bool = True, edit_naive_rag=None) -> str:
         export_data = (
             ExportService(entity_registry)
             .export_entities(
@@ -86,6 +90,10 @@ def archive_of(tmp_path):
             )
             .data
         )
+        if edit_naive_rag is not None:
+            for entry in export_data[EntityType.SOURCE_COLLECTION]:
+                for naive_rag in entry["naive_rags"]:
+                    edit_naive_rag(naive_rag)
         with ExportArchiveWriter() as writer:
             writer.write_envelope(export_data)
             if members:
@@ -200,6 +208,24 @@ def test_naive_collection_arrives_in_the_other_org_with_its_chunks_and_vectors(
 
 
 @pytest.mark.django_db
+def test_naive_collection_is_restored_without_an_embedder_whose_provider_is_missing(
+    collection, embedding_config, target_org, archive_of
+):
+    _naive_collection(collection, embedding_config)
+    path = archive_of(collection)
+    # The file names "openai", which no provider row of this server is called any more.
+    Provider.objects.filter(name="openai").update(name="renamed-provider")
+
+    id_mapper = _import(path, target_org)
+
+    imported = _imported(id_mapper, collection)
+    naive_rag = NaiveRag.objects.get(base_rag_type__source_collection=imported)
+    assert naive_rag.embedder_id is None
+    assert imported.documents.count() == 2
+    assert not EmbeddingConfig.objects.filter(org=target_org).exists()
+
+
+@pytest.mark.django_db
 def test_imported_collection_is_authored_by_the_importing_user(
     collection, target_org, archive_of, django_user_model
 ):
@@ -211,6 +237,132 @@ def test_imported_collection_is_authored_by_the_importing_user(
     id_mapper = _import(archive_of(collection), target_org, user=importer)
 
     assert _imported(id_mapper, collection).created_by_id == importer.id
+
+
+# --- vectors an earlier release embedded as queries ---------------------------------------
+
+INPUT_TYPE_CHANGED = "embedding_input_type_changed"
+
+
+def _marker(value):
+    return lambda naive_rag: naive_rag.update(embedded_as_documents=value)
+
+
+def _drop_marker(naive_rag):
+    naive_rag.pop("embedded_as_documents", None)
+
+
+def _drop_marker_and_raise_overlap(naive_rag):
+    _drop_marker(naive_rag)
+    # Over half the chunk size of 400, as releases before that rule accepted.
+    naive_rag["document_configs"][0]["chunk_overlap"] = 300
+
+
+def _imported_naive_state(id_mapper, collection):
+    """The RAG's (status, reason codes), and the same of each document config by file name."""
+    naive_rag = NaiveRag.objects.get(
+        base_rag_type__source_collection=_imported(id_mapper, collection)
+    )
+    documents = {
+        config.document.file_name: (config.status, set(config.outdated_reasons))
+        for config in naive_rag.naive_rag_configs.select_related("document")
+    }
+    return (naive_rag.rag_status, set(naive_rag.outdated_reasons)), documents
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("provider_name", "edit_naive_rag", "reasons"),
+    [
+        pytest.param("cohere", _drop_marker, {INPUT_TYPE_CHANGED}, id="no marker"),
+        pytest.param("Cohere", _drop_marker, {INPUT_TYPE_CHANGED}, id="provider in other case"),
+        pytest.param("cohere", _marker(False), {INPUT_TYPE_CHANGED}, id="marker false"),
+        pytest.param("cohere", _marker("true"), {INPUT_TYPE_CHANGED}, id="marker not a boolean"),
+        pytest.param("cohere", _marker(1), {INPUT_TYPE_CHANGED}, id="marker a number"),
+        pytest.param(
+            "cohere",
+            _drop_marker_and_raise_overlap,
+            {INPUT_TYPE_CHANGED, "document_config_changed"},
+            id="overlap clamped too",
+        ),
+    ],
+)
+def test_a_cohere_index_from_an_earlier_release_arrives_outdated_with_its_chunks(
+    collection, default_org, target_org, archive_of, provider_name, edit_naive_rag, reasons
+):
+    _naive_collection(collection, make_embedder(default_org, provider_name))
+
+    id_mapper = _import(archive_of(collection, edit_naive_rag=edit_naive_rag), target_org)
+
+    rag, documents = _imported_naive_state(id_mapper, collection)
+    assert rag == (NaiveRag.NaiveRagStatus.OUTDATED, reasons)
+    assert documents == {
+        "policy.txt": (NaiveRagDocumentConfig.NaiveRagDocumentStatus.OUTDATED, reasons),
+        # Its chunks did not travel, so there is no old vector to replace.
+        "notes.txt": (NEW_CONFIG, set()),
+    }
+    # The old vectors still answer searches until the collection is indexed again.
+    chunks = NaiveRagChunk.objects.filter(
+        naive_rag_document_config__document__source_collection=_imported(id_mapper, collection)
+    )
+    assert chunks.count() == 2
+    assert list(chunks.get(chunk_index=0).embedding.vector) == [0.25, -1.0, 2.5]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("provider_name", "edit_naive_rag"),
+    [
+        pytest.param("cohere", None, id="cohere, exported by this release"),
+        pytest.param("openai", _drop_marker, id="other provider, earlier release"),
+    ],
+)
+def test_an_index_embedded_as_documents_arrives_completed(
+    collection, default_org, target_org, archive_of, provider_name, edit_naive_rag
+):
+    _naive_collection(collection, make_embedder(default_org, provider_name))
+
+    id_mapper = _import(archive_of(collection, edit_naive_rag=edit_naive_rag), target_org)
+
+    rag, documents = _imported_naive_state(id_mapper, collection)
+    assert rag == (NaiveRag.NaiveRagStatus.COMPLETED, set())
+    assert documents == {"policy.txt": (COMPLETED_CONFIG, set()), "notes.txt": (NEW_CONFIG, set())}
+
+
+@pytest.mark.django_db
+def test_a_cohere_graph_index_arrives_completed(
+    collection, default_org, target_org, archive_of, knowledge_service
+):
+    # GraphRAG always embedded its documents as documents, and its entry has no marker.
+    graph = make_graph_rag(
+        collection,
+        status=GraphRag.GraphRagStatus.COMPLETED,
+        embedder=make_embedder(default_org, "cohere"),
+    )
+    GraphRagDocument.objects.create(
+        graph_rag=graph,
+        document=make_document(collection, "a.txt", b"a"),
+        status=GraphRagDocument.Status.COMPLETED,
+    )
+    knowledge_service.respond_with(
+        httpx.Response(200, content=GRAPH_TAR),
+        httpx.Response(NO_CONTENT),
+        httpx.Response(NO_CONTENT),
+    )
+
+    id_mapper = _import(archive_of(collection), target_org)
+
+    imported = GraphRag.objects.get(
+        base_rag_type__source_collection=_imported(id_mapper, collection)
+    )
+    assert imported.embedder.model.embedding_provider.name == "cohere"
+    assert (imported.rag_status, imported.outdated_reasons) == (
+        GraphRag.GraphRagStatus.COMPLETED,
+        {},
+    )
+    assert [link.status for link in imported.graph_rag_documents.all()] == [
+        GraphRagDocument.Status.COMPLETED
+    ]
 
 
 # --- graph collections --------------------------------------------------------------------

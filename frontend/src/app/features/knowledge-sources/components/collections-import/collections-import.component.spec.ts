@@ -54,6 +54,15 @@ const IMPORT_SUMMARY: ImportResult = {
     },
 };
 
+/** What the server reports for a config on a provider it does not have. */
+const LEFT_OUT = {
+    entity_type: 'LLMConfig',
+    entity_id: 4,
+    name: 'My Claude',
+    reason: 'provider_unavailable',
+    provider_name: 'xyz',
+};
+
 function transferJob(overrides: Partial<TransferJob>): TransferJob {
     return {
         id: 'job-1',
@@ -74,6 +83,7 @@ let httpMock: HttpTestingController;
 let fixture: ComponentFixture<CollectionsImportComponent>;
 let dialogOpen: ReturnType<typeof vi.fn>;
 let toastError: ReturnType<typeof vi.fn>;
+let toastWarning: ReturnType<typeof vi.fn>;
 
 // jsdom has no ResizeObserver; the button's collapse-on-overflow only needs it to exist.
 class ResizeObserverStub {
@@ -90,6 +100,7 @@ function renderImport(
     vi.stubGlobal('ResizeObserver', ResizeObserverStub);
     dialogOpen = vi.fn(() => ({ closed: EMPTY }));
     toastError = vi.fn();
+    toastWarning = vi.fn();
     const can = (resource: ResourceCode, action: ActionCode): boolean =>
         resource === ResourceCode.KnowledgeSources && granted.includes(action);
 
@@ -107,7 +118,7 @@ function renderImport(
                 },
             },
             { provide: Dialog, useValue: { open: dialogOpen } },
-            { provide: ToastService, useValue: { error: toastError, warning: vi.fn(), success: vi.fn() } },
+            { provide: ToastService, useValue: { error: toastError, warning: toastWarning, success: vi.fn() } },
         ],
     });
     httpMock = TestBed.inject(HttpTestingController);
@@ -214,6 +225,25 @@ describe('CollectionsImportComponent', () => {
         httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
         expect(storedCollectionNames()).toEqual(['Imported handbook', 'Manuals']);
         expect(toastError).not.toHaveBeenCalled();
+    });
+
+    it('warns once about what the import left out, next to its result', async () => {
+        renderImport([MANUALS]);
+
+        await startArchiveImport();
+        await finishImportJob({
+            ...transferJob({ kind: 'import', status: 'completed' }),
+            result: { ...IMPORT_SUMMARY, skipped: [LEFT_OUT] },
+        } as unknown as TransferJob);
+
+        expect(dialogOpen).toHaveBeenCalledWith(ImportResultDialogComponent, expect.anything());
+        httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+        expect(toastWarning).toHaveBeenCalledExactlyOnceWith(
+            expect.stringContaining('"My Claude"'),
+            15000,
+            'bottom-right',
+            { fullText: true }
+        );
     });
 
     it('imports nothing when the code review is cancelled', async () => {

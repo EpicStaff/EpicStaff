@@ -194,6 +194,20 @@ class KnowledgeNodeRunValidationError(CustomAPIExeption):
         )
 
 
+class HumanApprovalNodeRunValidationError(CustomAPIExeption):
+    """Raised on run for Human approval nodes that nobody could decide."""
+
+    status_code = 400
+
+    def __init__(self, *, node_labels: list[str], flow_name: str | None):
+        super().__init__(
+            detail=" ".join(
+                _in_flow(f'Human approval node "{node_label}" has no active approvers', flow_name)
+                for node_label in node_labels
+            )
+        )
+
+
 class InvalidTaskOrderError(CustomAPIExeption):
     status_code = 409
     default_detail = "A task cannot be placed before its context dependency. Please reorder the tasks or delete context."
@@ -435,6 +449,13 @@ class QuickstartRefusedError(CustomAPIExeption):
 
     status_code = 400
     default_code = "quickstart_refused"
+
+
+class QuickstartConflictError(CustomAPIExeption):
+    """Other requests kept changing quickstart's model; nothing was created and a new try may succeed."""
+
+    status_code = 409
+    default_code = "quickstart_conflict"
 
 
 class QuickstartFailedError(CustomAPIExeption):

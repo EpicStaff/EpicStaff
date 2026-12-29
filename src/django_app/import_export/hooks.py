@@ -63,11 +63,13 @@ class CompositeMainEntity:
 
 ImportGuard = Callable[[ImportGuardContext], None]
 ImportPreTransform = Callable[..., dict]
+ImportExclusion = Callable[[dict], tuple[dict, list[dict]]]
 ExportPostProcessor = Callable[..., dict]
 ExportExclusion = Callable[..., str | None]
 
 _IMPORT_GUARDS: list[ImportGuard] = []
 _IMPORT_PRE_TRANSFORMS: list[ImportPreTransform] = []
+_IMPORT_EXCLUSIONS: list[ImportExclusion] = []
 _EXPORT_POST_PROCESSORS: list[ExportPostProcessor] = []
 _EXPORT_EXCLUSIONS: list[ExportExclusion] = []
 _COMPOSITE_MAIN_ENTITIES: dict[str, CompositeMainEntity] = {}
@@ -113,6 +115,27 @@ def run_import_pre_transforms(export_data: dict, *, organization_id: int | None)
     for transform in _IMPORT_PRE_TRANSFORMS:
         export_data = transform(export_data, organization_id=organization_id)
     return export_data
+
+
+def register_import_exclusion(exclude: ImportExclusion) -> None:
+    """Make both import services leave out the entries `exclude` splits off.
+
+    `exclude(export_data) -> (kept, skipped)` returns the prepared file without those
+    entries, and one skipped entry per entry left out (see `preparation.skipped_entries`),
+    and leaves its input unmodified. It runs after `leave_out_skipped_entities` and before
+    anything is written. The import review does not run it: the review lists the file's
+    entries by position, which removing some would shift.
+    """
+    _append_once(_IMPORT_EXCLUSIONS, exclude, "an import exclusion")
+
+
+def run_import_exclusions(export_data: dict) -> tuple[dict, list[dict]]:
+    """Return `export_data` without what every import exclusion leaves out, and those entries."""
+    skipped = []
+    for exclude in _IMPORT_EXCLUSIONS:
+        export_data, newly_skipped = exclude(export_data)
+        skipped.extend(newly_skipped)
+    return export_data, skipped
 
 
 def register_export_post_processor(processor: ExportPostProcessor) -> None:

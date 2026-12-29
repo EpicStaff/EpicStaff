@@ -144,6 +144,23 @@ QUICKSTART_POST = {
             ],
         ),
         401: UNAUTHORIZED_401_RESPONSE,
+        409: OpenApiResponse(
+            response=OpenApiTypes.STR,
+            description=(
+                "Other requests kept changing the provider's model; nothing is created. Try again."
+            ),
+            examples=[
+                OpenApiExample(
+                    "Model changed",
+                    value=error_example(
+                        "quickstart_conflict",
+                        "The model 'gpt-6-luna' was changed while quickstart was running. Try again.",
+                        status_code=409,
+                    ),
+                    response_only=True,
+                ),
+            ],
+        ),
         500: OpenApiResponse(
             response=OpenApiTypes.STR,
             description="Unexpected quickstart failure; nothing is created",

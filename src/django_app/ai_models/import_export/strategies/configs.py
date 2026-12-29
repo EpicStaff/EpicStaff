@@ -3,21 +3,16 @@ from copy import deepcopy
 from django.db.models import Field, Q
 from import_export.enums import EntityType
 from import_export.id_mapper import IDMapper
-from import_export.strategies.base import EntityImportExportStrategy
 from import_export.utils import create_filters
 from rbac.authorship import resolve_author
 from rbac.models.enums import ResourceType
 from rest_framework.exceptions import ValidationError
 from src.shared.decision_models.base import LLM_PROVIDER
-from tables.services.secrets import SecretUseDeniedError
-from tables.services.secrets.exceptions import ModelEndpointNotSettableError
 from tables.services.secrets.secret_use_checks import (
-    SecretUseCheck,
     check_decision_config_write,
     check_embedding_config_write,
     check_llm_config_write,
 )
-from tables.services.secrets.secret_use_service import SecretActor
 from utils.naming import ensure_unique_identifier
 
 from ai_models.domain.specs import ModelKind
@@ -26,36 +21,14 @@ from ai_models.import_export.serializers.configs import (
     EmbeddingConfigImportSerializer,
     LLMConfigImportSerializer,
 )
+from ai_models.import_export.strategies.secret_use_checked import SecretUseCheckedStrategy
 from ai_models.models import DecisionConfig, EmbeddingConfig, LLMConfig
 from ai_models.repository import CatalogRepository
 from ai_models.services.config_validation import ConfigValidationService
 from ai_models.services.decision_config_review import DecisionConfigReviewService
 
 
-class _SecretUseCheckedStrategy(EntityImportExportStrategy):
-    """A config strategy whose `create_entity` gates what it stores like an API write."""
-
-    # The API write path's Secret Use check of this config type, run on every config the
-    # import creates; None for a type whose import carries no secret and no endpoint.
-    secret_use_check: SecretUseCheck | None = None
-
-    def _check_secret_use(self, data: dict, *, user, org_id: int | None) -> None:
-        if self.secret_use_check is None:
-            return
-        # Import has no request to read the actor from. Without a user there is no
-        # one to hold secrets:USE, so a config with markers is denied.
-        actor = SecretActor(user=user, org_id=org_id) if user is not None else None
-        try:
-            # Import always creates the config, so every marker and endpoint in it is new.
-            self.secret_use_check(actor, None, data)
-        except (SecretUseDeniedError, ModelEndpointNotSettableError) as denial:
-            # Raised as a validation error, like every other rejection in this
-            # strategy, so a caller handling the strategy's errors sees one kind.
-            # It leaves the import's transaction, rolling it back.
-            raise ValidationError(denial.field_errors()) from denial
-
-
-class BaseConfigStrategy(_SecretUseCheckedStrategy):
+class BaseConfigStrategy(SecretUseCheckedStrategy):
     entity_type: EntityType
     resource_type = ResourceType.LLM_CONFIGS
     model_entity_type: EntityType
@@ -210,8 +183,10 @@ class BaseCatalogConfigStrategy(BaseConfigStrategy):
 
     The file's values are fitted to the config's model before they are stored: settings
     the model does not take and connection fields its provider does not declare are
-    dropped, and values are kept as they are. So a file from an older catalog, or an older
-    export version, imports, and a second import of it reuses the config.
+    dropped, and values are kept as they are. A model the catalog does not know keeps every
+    setting, and its config shows "needs review" for the unsupported ones. So a file from
+    an older catalog, or an older export version, imports, and a second import of it reuses
+    the config.
     """
 
     model_kind: ModelKind
@@ -231,7 +206,6 @@ class BaseCatalogConfigStrategy(BaseConfigStrategy):
             provider,
             data["parameters"],
             data["connection"],
-            kwargs.get("org_id"),
         )
         return super().create_entity(data, id_mapper, **kwargs)
 
@@ -290,7 +264,7 @@ class EmbeddingConfigStrategy(BaseCatalogConfigStrategy):
     secret_use_check = staticmethod(check_embedding_config_write)
 
 
-class BaseCustomNamedConfigStrategy(_SecretUseCheckedStrategy):
+class BaseCustomNamedConfigStrategy(SecretUseCheckedStrategy):
     """A config owned by one organization, named by `custom_name`, with no model row.
 
     Subclasses set `entity_type`, `config_model` and `serializer_class`. An import reuses
@@ -368,7 +342,7 @@ class DecisionConfigStrategy(BaseCustomNamedConfigStrategy):
     def create_entity(self, data: dict, id_mapper: IDMapper, **kwargs):
         data = self._fitted(data, id_mapper)
         ConfigValidationService().validate_import(
-            ModelKind.DECISION, data["provider"], {}, data["connection"], kwargs.get("org_id")
+            ModelKind.DECISION, data["provider"], {}, data["connection"]
         )
         return super().create_entity(data, id_mapper, **kwargs)
 

@@ -6,6 +6,7 @@ import {
     DecisionConfigStorageService,
     ImportedEntityStoragesService,
     LlmConfigStorageService,
+    SkippedImportToastService,
     StorageService,
 } from '@shared/services';
 import { httpFailureReason } from '@shared/utils';
@@ -43,6 +44,7 @@ export class FlowImportExportService {
     private readonly validatedConfigStorages: ReadonlyArray<StorageService & { getAllConfigs(): Observable<unknown> }> =
         [inject(LlmConfigStorageService), inject(DecisionConfigStorageService)];
     private readonly toastService = inject(ToastService);
+    private readonly skippedImportToast = inject(SkippedImportToastService);
     private readonly destroyRef = inject(DestroyRef);
 
     // ── Export: selected as JSON ────────────────────────────────────
@@ -245,6 +247,7 @@ export class FlowImportExportService {
                     this.refreshImportedDependencies(response.summary);
                     if (onImported(response.content)) {
                         this.toastService.success('Import successful', 3000, 'bottom-right');
+                        this.skippedImportToast.warnAboutSkipped(response);
                     } else {
                         this.toastService.warning(
                             'Import discarded: the editor was busy. Try again.',

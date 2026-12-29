@@ -11,6 +11,7 @@ import json
 import pytest
 from rest_framework import status
 
+from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from tables.models import Graph
 from tests.custom_role_fixtures import *  # noqa: F401,F403
@@ -206,7 +207,7 @@ def test_invalid_node_settings_refuse_the_save_and_write_nothing(
 @pytest.mark.parametrize(
     ("message", "with_approver"),
     [
-        # A node without approvers runs past without pausing, so it is a valid node to save.
+        # Only a run needs an active approver; an unfinished node can be saved.
         pytest.param("", True, id="empty-message"),
         pytest.param(MESSAGE, False, id="no-approvers"),
         pytest.param("", False, id="empty-message-and-no-approvers"),
@@ -620,8 +621,6 @@ def test_an_approver_change_with_flows_update_use_and_member_view_is_saved(
 def test_the_graph_lists_the_active_member_approvers_with_their_names(
     editor, flow, acme, admin_acme, member_only, role_member, django_user_model
 ):
-    from rbac.models import OrganizationUser
-
     admin_acme.display_name = "  Zoe Admin  "
     admin_acme.save(update_fields=["display_name"])
     member_only.display_name = "   "
@@ -667,3 +666,60 @@ def test_a_reader_without_member_view_gets_the_approver_ids_but_no_names_or_emai
 
     assert node["approvers"] == []
     assert sorted(node["approver_user_ids"]) == sorted(stored_node["approver_user_ids"])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("listed", "expected_on_save", "expected"),
+    [
+        pytest.param([], False, False, id="none-listed"),
+        # Everyone is active when the node is saved; two leave afterwards.
+        pytest.param(["left", "deactivated"], True, False, id="none-still-active"),
+        pytest.param(["left", "deactivated", "active"], True, True, id="one-still-active"),
+    ],
+)
+def test_the_graph_tells_every_reader_whether_a_node_has_an_active_approver(
+    editor,
+    flow,
+    acme,
+    role_member,
+    django_user_model,
+    custom_role_member,
+    listed,
+    expected_on_save,
+    expected,
+):
+    members = {
+        name: add_member(django_user_model, acme, role_member, f"{name}@acme.example", name)
+        for name in ("active", "left", "deactivated")
+    }
+    response = save_flow(
+        editor,
+        flow,
+        human_approval_node_list=[
+            human_node_payload(
+                flow,
+                approver_user_ids=[members[name].id for name in listed],
+                # Read-only: a sent value is ignored.
+                has_active_approvers=not expected_on_save,
+            )
+        ],
+    )
+    assert response.status_code == status.HTTP_200_OK, response.content
+    # The editor refreshes its warning from the save response.
+    (saved_node,) = response.data["human_approval_node_list"]
+    assert saved_node["has_active_approvers"] is expected_on_save
+    OrganizationUser.objects.filter(user=members["left"], org=acme).delete()
+    members["deactivated"].is_active = False
+    members["deactivated"].save(update_fields=["is_active"])
+    without_member_view = custom_role_member(
+        acme, {ResourceType.FLOWS: Permission.READ}, "flow-reader-no-member-view"
+    )
+
+    (node,) = stored_human_nodes(editor, flow)
+    (limited_node,) = stored_human_nodes(org_client(without_member_view, acme), flow)
+
+    assert node["has_active_approvers"] is expected
+    assert limited_node["has_active_approvers"] is expected
+    assert limited_node["approvers"] == []
+    assert "@acme.example" not in json.dumps(limited_node, default=str)

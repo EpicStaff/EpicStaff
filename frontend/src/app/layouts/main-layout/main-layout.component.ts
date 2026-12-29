@@ -167,12 +167,12 @@ const TABBED_ROUTES: Record<string, string[]> = {
             ></div>
         }
 
-        <div
+        <main
             class="main-content"
             [attr.inert]="isSidenavDrawerOpen() ? '' : null"
         >
             <router-outlet></router-outlet>
-        </div>
+        </main>
     `,
 })
 export class MainLayoutComponent implements OnInit {

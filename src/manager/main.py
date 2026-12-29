@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 import settings
 from db.config import AsyncSessionLocal
+from foundation.utils.monitoring.server import start_monitoring_server
 from helpers.chat_retention_client import ChatRetentionClient
 from helpers.logger import logger
 from repositories.approval_repository import ApprovalRepository
@@ -123,6 +124,8 @@ async def main():
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop_event.set)
 
+    monitoring_task = start_monitoring_server(settings.MONITORING_PORT)
+
     db_connected = await test_database_connection()
     if not db_connected:
         logger.error("Failed to connect to database during startup")
@@ -164,6 +167,8 @@ async def main():
         logger.error(f"Error during initialization: {e}")
 
     await stop_event.wait()
+    if monitoring_task:
+        monitoring_task.cancel()
     await shutdown()
 
 

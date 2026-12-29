@@ -15,7 +15,6 @@ ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS")
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 INSTALLED_APPS = [
-    "health_check",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
@@ -54,6 +53,7 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "plugins.gateway.origin_policy_middleware.PluginOriginPolicyMiddleware",
     "corsheaders.middleware.CorsMiddleware",
+    "monitoring.middleware.RequestMetricsMiddleware",
     "django_app.admission.RequestAdmissionMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -195,6 +195,10 @@ def read_request_admission(environment: Env) -> tuple[int, float | None]:
 MAX_CONCURRENT_REQUESTS, REQUEST_ADMISSION_TIMEOUT = read_request_admission(env)
 
 MALLOC_TRIM_INTERVAL = env.time("DJANGO_MALLOC_TRIM_INTERVAL")
+
+# Where django_jobs answers /metrics and /health (the serve_monitoring command). The web
+# servers answer both on their own ports and do not use it.
+DJANGO_JOBS_MONITORING_PORT = env.int("DJANGO_JOBS_MONITORING_PORT")
 
 
 def read_recycle_bin_retention_days(environment: Env) -> int:

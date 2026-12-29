@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 import uuid
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command, Interrupt
 from loguru import logger
 from models.graph_models import GraphMessage
+from monitoring.metrics import SESSION_DURATION, SESSIONS_FINISHED, SESSIONS_IN_PROGRESS
 from services.agent_task_service import AgentTaskService
 from services.graph.checkpoint_transfer import (
     LANGGRAPH_VERSION,
@@ -175,6 +177,11 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
         # node streams its card right before its exception ends the run, so a session that
         # fails with one set needs no second error item.
         node_error: dict | None = None
+        # The status this run ends with, for the metrics. A failure inside an end path below
+        # leaves it at error. A run that pauses ends too: its resume is a run of its own.
+        final_status = "error"
+        started_at = time.monotonic()
+        SESSIONS_IN_PROGRESS.inc()
         try:
             audit_context = SessionAuditContext.from_session_data(session_data)
             register_session_audit_context(session_id, audit_context)
@@ -321,6 +328,7 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                         pending_interrupt=pending_interrupts[0],
                         remembered_outputs_store=session_graph_builder.remembered_outputs_store,
                     )
+                    final_status = "wait_for_user"
                     return
 
             end_node_result = session_graph_builder.end_node_result
@@ -368,8 +376,10 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 status="end",
                 reason=None,
             )
+            final_status = "end"
 
         except asyncio.CancelledError:
+            final_status = "cancelled"
             logger.log(
                 BENCH_LEVEL,
                 "bench {checkpoint}",
@@ -419,6 +429,7 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                     )
                 )
         except StopSession as e:
+            final_status = stop_event.status
             logger.log(
                 BENCH_LEVEL,
                 "bench {checkpoint}",
@@ -495,6 +506,9 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
             # The end paths above read the context first. Clearing here, and only
             # here, also covers an error raised inside one of those handlers.
             clear_session_audit_context(session_id)
+            SESSIONS_IN_PROGRESS.dec()
+            SESSIONS_FINISHED.labels(status=final_status).inc()
+            SESSION_DURATION.observe(time.monotonic() - started_at)
 
     @staticmethod
     async def _assert_resumable(graph, run_config: dict) -> None:
