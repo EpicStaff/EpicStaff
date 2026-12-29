@@ -6,6 +6,8 @@
         collapseOnOverflowTarget=".status-badge__label"
         collapseOnOverflowClass="status-badge--icon-only"
         collapseOnOverflowRequireSelector="app-svg-icon, .status-badge-mark"
+        appTooltipWhenCollapsed
+        [matTooltip]="collapsedTooltip()"
     >
         <ng-container [ngTemplateOutlet]="content" />
     </span>

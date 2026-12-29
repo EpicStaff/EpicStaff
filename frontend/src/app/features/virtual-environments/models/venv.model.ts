@@ -17,7 +17,7 @@ export const VENV_LIBRARY_SPECIFICATION_PATTERN =
     /^\s*(===|==|!=|~=|>=|<=|>|<)\s*[0-9A-Za-z][0-9A-Za-z.*+!_-]*(\s*,\s*(===|==|!=|~=|>=|<=|>|<)\s*[0-9A-Za-z][0-9A-Za-z.*+!_-]*)*\s*$/;
 
 // The sandbox_new venv lifecycle, mirrored from the service's VenvStatus enum.
-export type VenvStatus = 'declared' | 'processing' | 'completed' | 'failed';
+export type VenvStatus = 'declared' | 'waiting' | 'processing' | 'completed' | 'failed';
 
 export interface VenvStatusView {
     label: string;
@@ -44,6 +44,12 @@ export const VENV_STATUS_VIEWS: Record<VenvStatus, VenvStatusView> = {
         icon: 'edit-pencil',
         tone: 'neutral',
     },
+    // Its build waits for a custom library it uses to finish building.
+    waiting: {
+        label: 'Waiting',
+        icon: 'hourglass',
+        tone: 'orange',
+    },
     completed: {
         label: 'Ready',
         icon: 'check',
@@ -51,9 +57,21 @@ export const VENV_STATUS_VIEWS: Record<VenvStatus, VenvStatusView> = {
     },
 };
 
+/** A status the app does not know yet (a newer sandbox service). */
+export const UNKNOWN_VENV_STATUS_VIEW: VenvStatusView = {
+    label: 'Unknown',
+    icon: 'help-circle',
+    tone: 'neutral',
+};
+
+/** The view of a status as the server sent it, which may be one this app does not know yet. */
+export function venvStatusView(status: VenvStatus): VenvStatusView {
+    return VENV_STATUS_VIEWS[status] ?? UNKNOWN_VENV_STATUS_VIEW;
+}
+
 /** The statuses a venv is in while its build is still ahead of it or under way. Code that
  *  runs in it waits for the build to finish rather than failing. */
-export const BUILDING_STATUSES: ReadonlySet<VenvStatus> = new Set<VenvStatus>(['declared', 'processing']);
+export const BUILDING_STATUSES: ReadonlySet<VenvStatus> = new Set<VenvStatus>(['declared', 'waiting', 'processing']);
 
 // `version` is the installed version: the user may pin it, and a successful build writes back
 // what it installed. `specification` is the specifier set the version is validated against, and

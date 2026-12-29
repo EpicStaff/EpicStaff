@@ -77,12 +77,14 @@
                 }}</span>
             </span>
             <span class="session-meta-divider">/</span>
-            <span class="session-meta-item">
+            <span class="session-meta-item session-meta-item--chip">
                 <span class="session-meta-item__label">TRIGGER:</span>
                 @if (startedByLink; as startedBy) {
                     <a
                         class="trigger-link"
                         [routerLink]="startedBy.route"
+                        [matTooltip]="startedBy.text"
+                        appTooltipOnOverflow=".status-badge__label"
                     >
                         <app-status-badge
                             [label]="startedBy.text"
@@ -90,6 +92,7 @@
                             [icon]="triggerDisplay.icon"
                             [outlined]="true"
                             [truncate]="true"
+                            [overflowTooltip]="false"
                         />
                     </a>
                 } @else {

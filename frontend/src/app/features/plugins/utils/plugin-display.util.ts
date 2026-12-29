@@ -153,7 +153,7 @@ export function pluginMarketUpdateBadge(update: PluginMarketUpdate): { label: st
     if (stable) return automaticStableBadge(update, stable);
     const available = `${update.channel === 'beta' ? 'Beta update' : 'Update'} available · ${update.version}`;
     const outcome = update.automatic?.outcome;
-    if (outcome === 'held') return { label: `${available} — needs review`, tone: 'warning' };
+    if (outcome === 'held') return { label: `${available} — needs review`, tone: 'orange' };
     if (outcome === 'failed') return { label: `Automatic update to ${update.version} failed`, tone: 'error' };
     if (update.will_install_automatically) {
         return { label: `${available} — installs automatically on a coming sync`, tone: 'success' };
@@ -172,7 +172,7 @@ function automaticStableBadge(
 ): { label: string; tone: StatusBadgeTone } {
     const alongside = `${pluginMarketPreReleaseLabel(update)} ${update.version} available`;
     const outcome = stable.automatic?.outcome;
-    if (outcome === 'held') return { label: `Update ${stable.version} needs review · ${alongside}`, tone: 'warning' };
+    if (outcome === 'held') return { label: `Update ${stable.version} needs review · ${alongside}`, tone: 'orange' };
     if (outcome === 'failed') {
         return { label: `Automatic update to ${stable.version} failed · ${alongside}`, tone: 'error' };
     }

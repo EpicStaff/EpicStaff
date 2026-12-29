@@ -4,6 +4,7 @@ import { MatTooltip } from '@angular/material/tooltip';
 
 import { CollapseOnOverflowDirective } from '../../directives/collapse-on-overflow.directive';
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
+import { TooltipWhenCollapsedDirective } from '../../directives/tooltip-when-collapsed.directive';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { StatusBadgeTone, StatusBadgeVariant } from './status-badge.model';
 
@@ -20,6 +21,7 @@ import { StatusBadgeTone, StatusBadgeVariant } from './status-badge.model';
         CollapseOnOverflowDirective,
         MatTooltip,
         TooltipOnOverflowDirective,
+        TooltipWhenCollapsedDirective,
     ],
     templateUrl: './status-badge.component.html',
     styleUrl: './status-badge.component.scss',
@@ -38,7 +40,8 @@ export class StatusBadgeComponent {
     readonly dot = input(false);
     /**
      * Hides the label, keeping the icon, when the badge has no room (a header that narrows). A projected mark counts
-     * as the icon when it carries the `status-badge-mark` class.
+     * as the icon when it carries the `status-badge-mark` class. The hidden label stays the accessible name and shows
+     * in a tooltip, unless the badge's host has a tooltip of its own.
      */
     readonly collapseOnOverflow = input(false);
     /**
@@ -47,12 +50,17 @@ export class StatusBadgeComponent {
      * A cut label shows whole in a tooltip, unless the badge's host has a tooltip of its own.
      */
     readonly truncate = input(false);
+    /** Off when what wraps the badge (a link) shows the cut label in its own tooltip, so the hint can take focus. */
+    readonly overflowTooltip = input(true);
     /** A 1px line in the status colour around the chip, for a chip that is a link (the flow that started a run). */
     readonly outlined = input(false);
 
     protected readonly isMarker = computed(() => this.variant() === 'marker');
     protected readonly iconSize = computed(() => (this.isMarker() ? '8px' : '14px'));
-    protected readonly hasOverflowTooltip = computed(() => this.truncate() && !this.hostTooltip);
+    protected readonly hasOverflowTooltip = computed(
+        () => this.truncate() && this.overflowTooltip() && !this.hostTooltip
+    );
+    protected readonly collapsedTooltip = computed(() => (this.hostTooltip ? '' : this.label()));
     protected readonly badgeClasses = computed(
         () =>
             `status-badge status-badge--${this.tone()} status-badge--${this.variant()}` +

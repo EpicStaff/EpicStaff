@@ -49,13 +49,13 @@ interface SaveStatusView {
 }
 
 const SAVE_STATUS_VIEWS: Readonly<Record<FlowSaveStatus, SaveStatusView>> = {
-    saved: { label: 'Saved', tone: 'accent', icon: 'checkmark-filled', tooltip: 'All changes saved' },
+    saved: { label: 'Saved', tone: 'accent', icon: 'check', tooltip: 'All changes saved' },
     saving: { label: 'Saving…', tone: 'info', icon: null, tooltip: 'Saving changes' },
-    unsaved: { label: 'Unsaved changes', tone: 'neutral', icon: 'timer-zero', tooltip: 'Unsaved changes' },
+    unsaved: { label: 'Unsaved changes', tone: 'neutral', icon: 'circle', tooltip: 'Unsaved changes' },
     reconnecting: {
         label: 'Reconnecting…',
         tone: 'neutral',
-        icon: 'reconnecting',
+        icon: 'refresh',
         tooltip: 'Reconnecting to the server. Changes by other editors will show up once the connection is back.',
     },
     'connection-lost': {

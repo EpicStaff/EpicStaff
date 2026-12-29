@@ -217,6 +217,10 @@ table {
         min-width: 0;
         border-radius: var(--radius-sm);
         text-decoration: none;
+
+        &:is(:hover, :focus-visible) app-status-badge {
+            text-decoration: underline;
+        }
     }
 
     .flow-link-td {

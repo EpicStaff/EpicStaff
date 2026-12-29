@@ -30,7 +30,7 @@
                 @for (chip of chips(); track chip.label) {
                     <app-status-badge
                         [label]="chip.label"
-                        [tone]="chip.neutral ? 'neutral' : 'accent'"
+                        [tone]="chip.tone"
                     />
                 }
             </span>

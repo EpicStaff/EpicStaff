@@ -5,6 +5,7 @@ import {
     CopyButtonComponent,
     JsonViewerComponent,
     StatusBadgeComponent,
+    StatusBadgeTone,
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { KEY_VALUE_MODE_COLORS } from '@shared/models';
@@ -19,7 +20,7 @@ import {
 
 interface KeyValueChip {
     label: string;
-    neutral: boolean;
+    tone: StatusBadgeTone;
 }
 
 // A table key or a `variables.…` state path; the template colours each kind.
@@ -110,14 +111,14 @@ export class KeyValueMessageComponent {
         switch (data.mode) {
             case 'read': {
                 const found = data.entries.filter((entry) => entry.found === true).length;
-                return withSecondary({ label: `${found} found`, neutral: false }, total - found, 'not found');
+                return withSecondary({ label: `${found} found`, tone: 'accent' }, total - found, 'not found');
             }
             case 'write': {
                 const created = data.entries.filter((entry) => entry.created === true).length;
-                return withSecondary({ label: `${created} created`, neutral: false }, total - created, 'updated');
+                return withSecondary({ label: `${created} created`, tone: 'success' }, total - created, 'updated');
             }
             case 'delete':
-                return [{ label: `${data.deleted_count ?? 0} of ${total}`, neutral: true }];
+                return [{ label: `${data.deleted_count ?? 0} of ${total}`, tone: 'neutral' }];
         }
     });
 
@@ -212,5 +213,7 @@ function countKeys(count: number): string {
 }
 
 function withSecondary(primary: KeyValueChip, secondaryCount: number, secondaryLabel: string): KeyValueChip[] {
-    return secondaryCount > 0 ? [primary, { label: `${secondaryCount} ${secondaryLabel}`, neutral: true }] : [primary];
+    return secondaryCount > 0
+        ? [primary, { label: `${secondaryCount} ${secondaryLabel}`, tone: 'neutral' }]
+        : [primary];
 }

@@ -1,18 +1,13 @@
 import { StatusBadgeTone } from '@shared/components';
 import { ApiKeyStatus } from '@shared/models';
 
-/** A user's status in the users table. */
-export type UserAccessStatus = 'online' | 'invited' | 'offline';
-/** An organization's status in the organizations table. */
-export type OrganizationAccessStatus = 'active' | 'deactivated';
+/** A user's or an organization's status in its table. */
+export type ActivationStatus = 'active' | 'deactivated';
 /** The statuses the access tables show: a user's, an organization's or an API key's. */
-export type AccessStatus = UserAccessStatus | OrganizationAccessStatus | `${ApiKeyStatus}`;
+export type AccessStatus = ActivationStatus | `${ApiKeyStatus}`;
 
 const ACCESS_STATUS_TONES: Readonly<Record<AccessStatus, StatusBadgeTone>> = {
-    online: 'success',
     active: 'success',
-    invited: 'warning',
-    offline: 'neutral',
     deactivated: 'neutral',
     expired: 'neutral',
     revoked: 'neutral',

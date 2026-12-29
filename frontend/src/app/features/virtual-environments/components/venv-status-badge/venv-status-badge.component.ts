@@ -2,7 +2,7 @@ import { Component, computed, input } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { AppSvgIconComponent, StatusBadgeComponent } from '@shared/components';
 
-import { VENV_STATUS_VIEWS, VenvStatus, VenvStatusView } from '../../models/venv.model';
+import { VenvStatus, VenvStatusView, venvStatusView } from '../../models/venv.model';
 
 /** A venv's or a custom library's build status: the shared status chip, with a failed build's error in its tooltip. */
 @Component({
@@ -33,5 +33,5 @@ export class VenvStatusBadgeComponent {
     readonly status = input.required<VenvStatus>();
     readonly error = input<string | null>(null);
 
-    protected readonly view = computed<VenvStatusView>(() => VENV_STATUS_VIEWS[this.status()]);
+    protected readonly view = computed<VenvStatusView>(() => venvStatusView(this.status()));
 }

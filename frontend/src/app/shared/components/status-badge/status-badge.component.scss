@@ -1,3 +1,5 @@
+@use '../../../../styles/a11y-mixins';
+
 :host {
     display: inline-flex;
     max-width: 100%;
@@ -16,6 +18,10 @@
     color: var(--status-badge-color);
     white-space: nowrap;
     flex-shrink: 0;
+    position: relative;
+    transition:
+        color 0.18s,
+        background-color 0.18s;
 }
 
 .status-badge--chip {
@@ -114,7 +120,11 @@
     padding: 0 7px;
 }
 
-.status-badge--icon-only .status-badge__label,
+// Still read out: a collapsed badge's label is its only name.
+.status-badge--icon-only .status-badge__label {
+    @include a11y-mixins.visually-hidden;
+}
+
 .status-badge--marker .status-badge__label {
     display: none;
 }

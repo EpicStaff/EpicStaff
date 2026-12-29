@@ -26,7 +26,7 @@ import {
     StopButtonComponent,
 } from '@shared/components';
 import { DATE_FORMAT, TIME_FORMAT_24H } from '@shared/constants';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, DateRangeFilter, GraphSessionStatus, isTerminalSessionStatus, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
 import { GraphMessagesComponent } from 'src/app/pages/running-graph/components/graph-messages/graph-messages.component';
@@ -75,6 +75,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
         DurationFilterDropdownComponent,
         HasPermissionDirective,
         MatTooltipModule,
+        TooltipOnOverflowDirective,
         DatePickerDropdownComponent,
         TriggerFilterDropdownComponent,
         FlowSessionTypeFilterDropdownComponent,
@@ -239,6 +240,8 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                         <a
                                             class="trigger-link"
                                             [href]="getStartedByHref(startedBy)"
+                                            [matTooltip]="startedBy.text"
+                                            appTooltipOnOverflow=".status-badge__label"
                                             (click)="onStartedByClick($event, startedBy)"
                                         >
                                             <app-status-badge
@@ -247,6 +250,7 @@ import { TriggerFilterDropdownComponent } from './trigger-filter-dropdown.compon
                                                 [icon]="getTriggerChip(session.trigger).icon"
                                                 [outlined]="true"
                                                 [truncate]="true"
+                                                [overflowTooltip]="false"
                                             />
                                         </a>
                                     } @else {

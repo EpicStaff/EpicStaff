@@ -224,6 +224,11 @@
     }
 }
 
+// A chip's baseline is its icon's bottom edge, so it is centred on the line instead.
+.session-meta-item--chip {
+    align-items: center;
+}
+
 .session-meta-divider {
     color: var(--gray-500);
     flex-shrink: 0;
@@ -236,6 +241,10 @@
     min-width: 0;
     border-radius: var(--radius-sm);
     text-decoration: none;
+
+    &:is(:hover, :focus-visible) app-status-badge {
+        text-decoration: underline;
+    }
 }
 
 @media (max-width: 1100px) {

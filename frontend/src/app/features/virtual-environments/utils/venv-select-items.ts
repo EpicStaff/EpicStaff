@@ -1,6 +1,6 @@
 import { SelectItem, STATUS_BADGE_TONE_COLORS } from '@shared/components';
 
-import { Venv, VENV_STATUS_VIEWS } from '../models/venv.model';
+import { Venv, venvStatusView } from '../models/venv.model';
 
 /** The headings the venv pickers split their options under. One definition, so the two
  *  pickers cannot drift apart in wording. */
@@ -29,7 +29,7 @@ function librarySummary(venv: Venv): string | undefined {
 export function toVenvSelectItems(venvs: Venv[]): SelectItem[] {
     const toItem = (venv: Venv): SelectItem => {
         // A ready venv is the usual case, so the picker names only the statuses worth a second look.
-        const statusView = venv.status === 'completed' ? null : VENV_STATUS_VIEWS[venv.status];
+        const statusView = venv.status === 'completed' ? null : venvStatusView(venv.status);
         return {
             name: venv.name,
             value: venv.id,
