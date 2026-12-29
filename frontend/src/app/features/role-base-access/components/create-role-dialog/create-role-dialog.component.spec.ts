@@ -1116,6 +1116,106 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         });
     });
 
+    describe('keeping the top cells steady while the items reload', () => {
+        type CellReading = [checked: boolean, indeterminate: boolean];
+
+        /** [checked, indeterminate] of the Flows View, Edit and Export cells. The flash is the indeterminate box. */
+        function flowTopCells(): CellReading[] {
+            return [0, 1, 2].map((column) => {
+                const box = cellBox(ResourceCode.Flows, column);
+                return [box.checked, box.indeterminate];
+            });
+        }
+
+        /** Answers the first page of every flat kind and the files root one request at a time, reading the Flows top
+         *  cells after each answer. */
+        function answerEachAndRead(
+            itemsUrl: string,
+            flows: RoleEntityPermissionRow[],
+            flowsSummary: OwnRuleSummary,
+            filesSummary: OwnRuleSummary
+        ): CellReading[][] {
+            const readings: CellReading[][] = [];
+            for (const kind of FLAT_KINDS) {
+                const results = kind === 'flow' ? flows : [];
+                http.expectOne(
+                    (candidate) => candidate.url === itemsUrl && candidate.params.get('entity_kind') === kind
+                ).flush({
+                    count: results.length,
+                    next: null,
+                    previous: null,
+                    results,
+                    own_rule_summary: kind === 'flow' ? flowsSummary : NO_RULES,
+                });
+                settle();
+                readings.push(flowTopCells());
+            }
+            http.expectOne((candidate) => candidate.url === `${itemsUrl}files/`).flush({
+                results: [],
+                own_rule_summary: filesSummary,
+                more_matches: false,
+            });
+            settle();
+            readings.push(flowTopCells());
+            return readings;
+        }
+
+        /** The readings of a cell that are neither its state before the trigger nor its settled state. */
+        function readingsInBetween(
+            readings: CellReading[][],
+            before: CellReading[],
+            settled: CellReading[]
+        ): { reading: number; column: number; cell: CellReading }[] {
+            const same = (left: CellReading, right: CellReading): boolean =>
+                left[0] === right[0] && left[1] === right[1];
+            return readings.flatMap((cells, reading) =>
+                cells
+                    .map((cell, column) => ({ reading, column, cell }))
+                    .filter(({ cell, column }) => !same(cell, before[column]) && !same(cell, settled[column]))
+            );
+        }
+
+        const NONE: CellReading = [false, false];
+
+        it("keeps each Flows top cell at its state before or its settled state while the chosen organization's items load", () => {
+            renderCreating();
+            const before = flowTopCells();
+            expect(before).toEqual([NONE, NONE, NONE]);
+
+            chooseOrganization(ORG_B.id);
+            const readings = [
+                flowTopCells(),
+                ...answerEachAndRead(
+                    ORGANIZATION_ITEMS_URL,
+                    [flowRow(5, 'Refunds', 'default_actions', [])],
+                    NO_RULES,
+                    NO_RULES
+                ),
+            ];
+
+            const settled: CellReading[] = [NONE, NONE, NONE];
+            expect(readings.at(-1)).toEqual(settled);
+            expect(readingsInBetween(readings, before, settled)).toEqual([]);
+        });
+
+        it('keeps each Flows top cell at its state before or its settled state while the created role loads its items', () => {
+            renderCreating();
+            settle();
+            const before = flowTopCells();
+            expect(before).toEqual([NONE, NONE, NONE]);
+
+            clickPrimary();
+            http.expectOne(ROLES_URL).flush(role());
+            settle();
+            const readings = [flowTopCells(), ...answerEachAndRead(ITEMS_URL, FLOWS, FLOWS_SUMMARY, FILES_SUMMARY)];
+
+            // Every flow holds View, Billing alone holds Edit, no flow holds Export.
+            const settled: CellReading[] = [[true, false], [false, true], NONE];
+            expect(readings.at(-1)).toEqual(settled);
+            expect(readingsInBetween(readings, before, settled)).toEqual([]);
+        });
+    });
+
     it('shows a type whose items failed to load as "some" everywhere, and its list says so with Retry, which loads them', () => {
         render({ role: EDITED_ROLE });
         answerItemLoad('flow');

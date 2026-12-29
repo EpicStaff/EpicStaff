@@ -65,26 +65,37 @@ export class RoleAccessRowsLoader {
      * Starts on a role or an organization, after `draft.load` (or `draft.clearItems`): loads the first page of every
      * kind and the files root into the draft. Completes when each of them has answered or failed; a kind that failed
      * stays unknown to the draft (its top cells show "some" until a top click makes an action known) and is asked
-     * again by the view that shows it, which shows the failure. Null: no organization is chosen for a role being
-     * created, which has no rule on any item, so nothing is loaded.
+     * again by the view that shows it, which shows the failure. Until it completes the draft holds the top states shown
+     * before (`holdTopStates`). Null: no organization is chosen for a role being created, which has no rule on any
+     * item, so nothing is loaded.
      */
     openRole(source: RoleAccessRowsSource | null): Observable<void> {
         this.sourceChanges.next();
         this.currentSource.set(source);
         this.firstEntityPages = new Map();
         this.rootFolder = null;
+        this.draft.holdTopStates();
         if (!source) {
             for (const kind of [...FLAT_ENTITY_KINDS_OF_RESOURCE.values()].flat()) {
                 this.draft.setOwnRuleSummary(kind, NO_OWN_RULES);
             }
             this.draft.setOwnRuleSummary('file', NO_OWN_RULES);
+            this.draft.releaseTopStates();
             return of(undefined);
         }
         const firstLoads: Observable<unknown>[] = [
             ...[...FLAT_ENTITY_KINDS_OF_RESOURCE.values()].flat().map((kind) => this.loadEntityPage(kind, 1, '')),
             this.loadFolder(ROOT_PATH),
         ];
-        return forkJoin(firstLoads.map((load) => load.pipe(catchError(() => of(null))))).pipe(map(() => undefined));
+        return forkJoin(firstLoads.map((load) => load.pipe(catchError(() => of(null))))).pipe(
+            map(() => undefined),
+            // On completion only: an opening replaced by another leaves the held top states to that one.
+            tap({
+                complete: () => {
+                    if (this.currentSource() === source) this.draft.releaseTopStates();
+                },
+            })
+        );
     }
 
     /** One page of the items of a kind, found by the search when it is not empty. */

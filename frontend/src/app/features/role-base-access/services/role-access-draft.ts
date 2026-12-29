@@ -1,4 +1,4 @@
-import { computed, Injectable, signal } from '@angular/core';
+import { computed, Injectable, signal, untracked } from '@angular/core';
 import {
     ActionCode,
     EntityKind,
@@ -37,6 +37,8 @@ export interface RoleAccessDraftResource {
 }
 
 type DraftRow = RoleEntityPermissionRow | RoleFileEntityPermissionRow;
+/** The top state of every action, by resource type code. */
+type TopStates = ReadonlyMap<string, ReadonlyMap<ActionCode, TopState>>;
 type ActionSet = ReadonlySet<ActionCode>;
 type DraftPayload = Pick<
     UpdateRoleRequest,
@@ -116,6 +118,9 @@ export class RoleAccessDraft {
     private readonly summaries = signal<ReadonlyMap<EntityKind, OwnRuleSummary>>(new Map());
     private readonly rows = signal<ReadonlyMap<EntityKind, ReadonlyMap<number, DraftRow>>>(new Map());
     private readonly operations = signal<readonly DraftOperation[]>([]);
+    /** While the items of another role or organization load, the top states as shown before they were reset; null when
+     *  the top states come from the items as loaded. */
+    private readonly heldTopStates = signal<TopStates | null>(null);
 
     private readonly resourceOfKind = computed(
         () =>
@@ -177,22 +182,39 @@ export class RoleAccessDraft {
         }
         return states;
     });
+    /** The top states shown when the items were last reset, for `holdTopStates`. */
+    private topStatesAtReset: TopStates | null = null;
 
     /** Start from the saved state; drops every unsaved change and every loaded row. */
     load(resources: readonly RoleAccessDraftResource[], saved: readonly RolePermission[]): void {
+        this.recordTopStatesAtReset();
         const savedState = new Map(saved.map((entry) => [entry.resource_type, new Set(entry.actions)]));
         this.resources.set(new Map(resources.map((resource) => [resource.code, resource])));
         this.saved.set(savedState);
         this.current.set(savedState);
-        this.clearItems();
+        this.dropItems();
     }
 
     /** Drops every loaded row and summary and every unsaved change of single items (top clicks included), keeping the
      *  future permissions as edited: the items of another organization are loaded next. */
     clearItems(): void {
-        this.summaries.set(new Map());
-        this.rows.set(new Map());
-        this.operations.set([]);
+        this.recordTopStatesAtReset();
+        this.dropItems();
+    }
+
+    /** Called by `RoleAccessRowsLoader` when it starts loading the items after `load` or `clearItems`: until
+     *  `releaseTopStates`, the top cells keep what they showed before the reset, so no cell shows the "some" of a kind
+     *  not loaded yet. Nothing is held when nothing was shown before (the first load). */
+    holdTopStates(): void {
+        const shown = this.topStatesAtReset;
+        this.topStatesAtReset = null;
+        if (shown && shown.size > 0) this.heldTopStates.set(shown);
+    }
+
+    /** Called by `RoleAccessRowsLoader` once the items it started loading are in: the top cells show them (a kind that
+     *  failed to load: "some"). */
+    releaseTopStates(): void {
+        this.heldTopStates.set(null);
     }
 
     /** Called by `RoleAccessRowsLoader`, the one code that loads rows and summaries; until a kind has a summary its
@@ -243,6 +265,8 @@ export class RoleAccessDraft {
      * item of the type can hold: the future permissions alone.
      */
     topState(resourceCode: string, action: ActionCode): TopState {
+        const held = this.heldTopStates();
+        if (held) return held.get(resourceCode)?.get(action) ?? 'none';
         return (
             this.topStates().get(resourceCode)?.get(action) ??
             topStateOf(this.defaultActions(resourceCode).has(action), [])
@@ -322,6 +346,17 @@ export class RoleAccessDraft {
             ...(given.length > 0 ? { give_actions_everywhere: given } : {}),
             ...(removed.length > 0 ? { remove_actions_everywhere: removed } : {}),
         };
+    }
+
+    /** What the top cells show now, held or from the items: a reset during a load keeps the state shown before it. */
+    private recordTopStatesAtReset(): void {
+        this.topStatesAtReset = untracked(() => this.heldTopStates() ?? this.topStates());
+    }
+
+    private dropItems(): void {
+        this.summaries.set(new Map());
+        this.rows.set(new Map());
+        this.operations.set([]);
     }
 
     private addOperations(...operations: DraftOperation[]): void {
