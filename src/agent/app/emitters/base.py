@@ -110,9 +110,10 @@ class Emitter(ABC):
         """
         return
 
-    async def on_llm_request(self, messages: list[dict], llm_call: int) -> None:
-        """Optional hook: the loop is about to send ``messages`` to the LLM for the
-        first time, in LLM call ``llm_call``.
+    async def on_llm_request(
+        self, messages: list[dict], llm_call: int, llm: LLMData, settings: dict
+    ) -> None:
+        """Optional hook: the loop is about to send LLM call ``llm_call`` to ``llm``.
 
         ``llm_call`` is ``AgentContext.llm_call_count``: it numbers the LLM calls of
         one context from 1, across every ``AgentLoop.run`` on it (the structured
@@ -120,14 +121,19 @@ class Emitter(ABC):
         task, unlike the loop's iteration count. ``on_llm_reply`` gets the same
         number for the reply to this call.
 
-        Called before each LLM call with only the prompt messages added since the
-        previous call (the system prompt, attachments and task prompt on the first;
-        corrective and finalize prompts later), never the assistant or tool messages
-        ``on_llm_reply`` and ``on_tool_result`` already report. A fallback retry of
-        the same call adds nothing and keeps its number. Default is a no-op;
-        ``RedisStreamToolEventEmitter`` publishes a masked ``agent.llm_request``
-        envelope for the session audit. Must not raise; must not change
-        ``messages``, which the LLM still gets.
+        Called before each LLM call. ``messages`` holds only the prompt messages added
+        since the previous call (the system prompt, attachments and task prompt on the
+        first; corrective and finalize prompts later), never the assistant or tool
+        messages ``on_llm_reply`` and ``on_tool_result`` already report, so it is empty
+        after a tool result. A fallback retry of the same call is reported too: with the
+        same number, the fallback as ``llm`` and no messages.
+
+        ``settings`` are the parameters this call is sent with, without the connection,
+        extra headers and token prices. They are not masked yet.
+
+        Default is a no-op; ``RedisStreamToolEventEmitter`` publishes a masked
+        ``agent.llm_request`` envelope for the session audit. Must not raise; must not
+        change ``messages`` or ``settings``, which the LLM still gets.
         """
         return
 
