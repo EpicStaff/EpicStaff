@@ -1,27 +1,37 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse
+from rest_framework import serializers
 from tables.serializers.naive_rag_serializers import (
     ChunkingConfigSerializer,
     ChunkingResponseSerializer,
     ChunkPreviewResponseSerializer,
     DocumentConfigBulkUpdateSerializer,
+    DocumentConfigListSerializer,
 )
 from tables.serializers.serializers import ProcessRagIndexingSerializer
 from tables.swagger_schemas.common_schemas import (
     INTERNAL_SERVER_ERROR_500_RESPONSE,
+    PAGE_PARAMETERS,
     UNAUTHORIZED_401_RESPONSE,
     error_example,
+    paged_object_serializer,
 )
 from tables.swagger_schemas.embedding_change_schemas import (
     EMBEDDING_INDEXING_IN_PROGRESS_409_RESPONSE,
 )
 
 NAIVE_RAG_DOCUMENT_CONFIGS_GET = {
-    "summary": "List all document configs for a NaiveRag.",
-    "description": "List all document configs for a NaiveRag.\n\nURL: GET /api/naive-rag/{naive_rag_id}/document-configs/",
+    "summary": "List the document configs of a NaiveRag.",
+    "description": "List the document configs of a NaiveRag by file name, one page at a time.\n\nURL: GET /api/naive-rag/{naive_rag_id}/document-configs/",
+    "parameters": PAGE_PARAMETERS,
     "responses": {
         200: OpenApiResponse(
-            response=OpenApiTypes.STR,
+            response=paged_object_serializer(
+                "NaiveRagDocumentConfigsPage",
+                naive_rag_id=serializers.IntegerField(),
+                total_configs=serializers.IntegerField(help_text="Configs on all pages."),
+                configs=DocumentConfigListSerializer(many=True),
+            ),
             description="Document configs retrieved successfully.",
             examples=[
                 OpenApiExample(
@@ -29,6 +39,8 @@ NAIVE_RAG_DOCUMENT_CONFIGS_GET = {
                     value={
                         "naive_rag_id": 1,
                         "total_configs": 2,
+                        "next": None,
+                        "previous": None,
                         "configs": [
                             {
                                 "naive_rag_document_id": 1,

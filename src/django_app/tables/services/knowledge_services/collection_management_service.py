@@ -502,6 +502,23 @@ class CollectionManagementService:
         )
 
     @staticmethod
+    def brief_rag_configurations_prefetch():
+        """Prefetch chain for the ``rag_id``/``rag_type``/``status`` summary of many collections.
+
+        Leaves out the RAGs' JSON and array columns, which a list of collections does not show.
+        """
+        return (
+            Prefetch(
+                "rag_types__naive_rags",
+                queryset=NaiveRag.objects.only("base_rag_type", "rag_status"),
+            ),
+            Prefetch(
+                "rag_types__graph_rags",
+                queryset=GraphRag.objects.only("base_rag_type", "rag_status"),
+            ),
+        )
+
+    @staticmethod
     def get_rag_configurations(collection_id: int) -> list[dict[str, Any]]:
         """
         Get all RAG configurations for a collection.

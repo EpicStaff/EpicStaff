@@ -1,6 +1,12 @@
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiExample, OpenApiResponse
+from drf_spectacular.utils import (
+    OpenApiExample,
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema_serializer,
+)
 from foundation.schemas import INTERNAL_ERROR_DETAIL, UNKNOWN_ERROR_CODE, ErrorDetailSchema
+from rest_framework import serializers
 from utils.exception_handler import render_error
 
 from tables.exceptions import (
@@ -30,6 +36,30 @@ def errors_example(*items: tuple[str, str, str | None], status_code: int = 400) 
         status_code,
         [ErrorDetailSchema(code=code, detail=detail, attr=attr) for code, detail, attr in items],
     )
+
+
+PAGE_PARAMETERS = [
+    OpenApiParameter(
+        name="limit",
+        type=int,
+        description="Rows per page: 50 when left out, cut to 1000 when larger.",
+    ),
+    OpenApiParameter(name="offset", type=int, description="Rows to skip before the page."),
+]
+
+
+def paged_object_serializer(name: str, **fields: serializers.Field) -> serializers.Serializer:
+    """Return the schema of a list that answers an object of its own with the page's links in it.
+
+    For the routes that do not answer the paginator's `{count, next, previous, results}`.
+    """
+    links = {
+        link: serializers.URLField(allow_null=True, help_text=f"The {link} page, if there is one.")
+        for link in ("next", "previous")
+    }
+    serializer_class = type(name, (serializers.Serializer,), {**fields, **links})
+    # Without `many=False` the schema of a `list` action is wrapped in the paginator's object.
+    return extend_schema_serializer(many=False)(serializer_class)()
 
 
 UNAUTHORIZED_401_RESPONSE = OpenApiResponse(

@@ -32,6 +32,7 @@ from tables.services.knowledge_services.graph_rag_service import GraphRagService
 from tables.swagger_schemas.common_schemas import INTERNAL_SERVER_ERROR_500_RESPONSE
 from tables.swagger_schemas.knowledge_schemas.graph_rag_schemas import (
     GRAPH_INDEX_READ_RESPONSES,
+    GRAPH_RAG_DOCUMENTS_LIST_GET,
 )
 
 # ORM path from a GraphRag up to the owning collection's org.
@@ -306,20 +307,23 @@ class GraphRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
             status=status.HTTP_200_OK,
         )
 
+    @extend_schema(**GRAPH_RAG_DOCUMENTS_LIST_GET)
     @action(detail=True, methods=["get"], url_path="documents/list")
     def list_documents(self, request, pk=None):
         """
-        List all documents in GraphRag.
+        List the documents in GraphRag, one page at a time.
 
         URL: GET /graph-rag/{id}/documents/list/
         """
         self._assert_graph_rag_in_active_org(pk)
-        documents = GraphRagService.get_documents_for_graph_rag(int(pk))
-        serializer = GraphRagDocumentListSerializer(documents, many=True)
+        page = self.paginate_queryset(GraphRagService.get_documents_for_graph_rag(int(pk)))
+        serializer = GraphRagDocumentListSerializer(page, many=True)
         return Response(
             {
                 "graph_rag_id": pk,
-                "total_documents": len(documents),
+                "total_documents": self.paginator.count,
+                "next": self.paginator.get_next_link(),
+                "previous": self.paginator.get_previous_link(),
                 "documents": serializer.data,
             }
         )

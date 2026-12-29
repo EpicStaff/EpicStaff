@@ -1,5 +1,6 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse
+from rest_framework import serializers
 from tables.exceptions import (
     NothingToImportException,
     StorageImportLimitExceededException,
@@ -15,13 +16,21 @@ from tables.serializers.knowledge_serializers import (
 )
 from tables.swagger_schemas.common_schemas import (
     INTERNAL_SERVER_ERROR_500_RESPONSE,
+    PAGE_PARAMETERS,
     UNAUTHORIZED_401_RESPONSE,
     error_example,
+    paged_object_serializer,
 )
 
 DOCUMENTS_LIST_GET = {
     "summary": "List all documents or filter by collection ID",
-    "description": "List all documents or filter by collection ID",
+    "description": "List all documents or filter by collection ID, one page at a time.",
+    "parameters": [
+        *PAGE_PARAMETERS,
+        OpenApiParameter(
+            name="collection_id", type=int, description="Only the documents of this collection."
+        ),
+    ],
     "responses": {
         200: DocumentListSerializer(many=True),
         400: OpenApiResponse(
@@ -566,11 +575,18 @@ DOCUMENTS_IMPORT_FROM_STORAGE_POST = {
 }
 
 COLLECTION_DOCUMENTS_LIST_GET = {
-    "summary": "List all documents or filter by collection ID",
-    "description": "List all documents or filter by collection ID.\n\nURL: GET /source-collection/{id}/documents",
+    "summary": "List the documents of a collection",
+    "description": "List the documents of a collection, one page at a time.\n\nURL: GET /source-collections/{id}/documents/",
+    "parameters": PAGE_PARAMETERS,
     "responses": {
         200: OpenApiResponse(
-            response=OpenApiTypes.STR,
+            response=paged_object_serializer(
+                "CollectionDocumentsPage",
+                collection_id=serializers.IntegerField(),
+                collection_name=serializers.CharField(),
+                document_count=serializers.IntegerField(help_text="Documents on all pages."),
+                documents=DocumentListSerializer(many=True),
+            ),
             description="Documents listed successfully.",
             examples=[
                 OpenApiExample(
@@ -579,6 +595,8 @@ COLLECTION_DOCUMENTS_LIST_GET = {
                         "collection_id": 3,
                         "collection_name": "Research Papers",
                         "document_count": 2,
+                        "next": None,
+                        "previous": None,
                         "documents": [
                             {
                                 "document_id": 1,

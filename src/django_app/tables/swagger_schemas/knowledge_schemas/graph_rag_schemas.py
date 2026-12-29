@@ -1,5 +1,28 @@
 from drf_spectacular.utils import OpenApiResponse
+from rest_framework import serializers
 from tables.clients.errors import KnowledgeGraphNotIndexedError
+from tables.serializers.graph_rag_serializers import GraphRagDocumentListSerializer
+from tables.swagger_schemas.common_schemas import (
+    INTERNAL_SERVER_ERROR_500_RESPONSE,
+    PAGE_PARAMETERS,
+    UNAUTHORIZED_401_RESPONSE,
+    paged_object_serializer,
+)
+
+GRAPH_RAG_DOCUMENTS_LIST_GET = {
+    "parameters": PAGE_PARAMETERS,
+    "responses": {
+        200: paged_object_serializer(
+            "GraphRagDocumentsPage",
+            graph_rag_id=serializers.IntegerField(),
+            total_documents=serializers.IntegerField(help_text="Documents on all pages."),
+            documents=GraphRagDocumentListSerializer(many=True),
+        ),
+        401: UNAUTHORIZED_401_RESPONSE,
+        404: OpenApiResponse(description="GraphRag not found"),
+        500: INTERNAL_SERVER_ERROR_500_RESPONSE,
+    },
+}
 
 # Upstream errors reach the browser through utils/exception_handler.py as
 # the error envelope {type, errors: [{code, detail, attr, context}]}.

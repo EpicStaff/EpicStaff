@@ -8,13 +8,15 @@ from tables.serializers.knowledge_serializers import (
 from tables.serializers.utils.bulk_ids import BULK_DELETE_MAX_IDS
 from tables.swagger_schemas.common_schemas import (
     INTERNAL_SERVER_ERROR_500_RESPONSE,
+    PAGE_PARAMETERS,
     UNAUTHORIZED_401_RESPONSE,
     error_example,
 )
 
 SOURCE_COLLECTIONS_GET = {
     "summary": "List all source collections.",
-    "description": "List all source collections for the user.\n\nURL: GET /source-collections/",
+    "description": "List the source collections of the organization, one page at a time.\n\nURL: GET /source-collections/",
+    "parameters": PAGE_PARAMETERS,
     "responses": {
         200: SourceCollectionListSerializer(many=True),
         401: UNAUTHORIZED_401_RESPONSE,
