@@ -31,6 +31,8 @@
                     [resetMenuOpen]="view.resetMenuOpen"
                     (cellToggle)="onCellToggle(view, $event.action, $event.on)"
                     (resetClick)="onReset(view, $event)"
+                    [nameClickable]="view.isFolder"
+                    (nameClick)="toggleFolder(view)"
                 >
                     <span
                         class="item-name"

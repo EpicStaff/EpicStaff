@@ -1,7 +1,11 @@
 <div class="row-select">
     <ng-content select="[rowSelect]" />
 </div>
-<div class="row-name">
+<div
+    class="row-name"
+    [class.clickable]="nameClickable()"
+    (click)="onNameClick($event)"
+>
     <ng-content />
 </div>
 @for (cell of cells(); track cell.action) {

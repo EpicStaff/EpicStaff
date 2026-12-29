@@ -49,10 +49,15 @@ export class RoleAccessRowComponent {
     readonly resetLabel = input('');
     /** Not null: the reset icon opens a menu (a folder with rules inside), open or not. */
     readonly resetMenuOpen = input<boolean | null>(null);
+    /** The name cell answers a mouse click with `nameClick` and shows the pointer (a folder that opens on a click). */
+    readonly nameClickable = input(false);
 
     readonly cellToggle = output<{ action: ActionCode; on: boolean }>();
     /** The reset icon was clicked. The owner decides what happens (a reset at once, or the folder menu). */
     readonly resetClick = output<HTMLElement>();
+    /** A mouse click in a clickable name cell outside its own controls (the owner's buttons there keep their own
+     *  click). A shortcut only: the name cell is no tab stop, so the owner keeps a keyboard control for the same action. */
+    readonly nameClick = output<void>();
 
     /**
      * The box keeps showing the cell's state until the owner's change comes back through `cells`: a click on a "-"
@@ -61,5 +66,11 @@ export class RoleAccessRowComponent {
     protected onToggle(cell: RoleAccessCell, box: CheckboxComponent, on: boolean): void {
         box.checked.set(cell.state === 'on');
         this.cellToggle.emit({ action: cell.action, on });
+    }
+
+    protected onNameClick(event: MouseEvent): void {
+        if (!this.nameClickable()) return;
+        if (event.target instanceof Element && event.target.closest('button, a, input')) return;
+        this.nameClick.emit();
     }
 }

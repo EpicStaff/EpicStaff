@@ -40,6 +40,10 @@
     height: 100%;
     overflow: hidden;
     white-space: nowrap;
+
+    &.clickable {
+        cursor: pointer;
+    }
 }
 
 .action-cell,
