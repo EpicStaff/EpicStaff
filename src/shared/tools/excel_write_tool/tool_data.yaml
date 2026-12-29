@@ -1,0 +1,7 @@
+tool-data:
+  name: "Excel Write Tool"
+  description: "Write rows to an Excel workbook (.xlsx) in storage. Makes the file or the sheet when it does not exist. Read an existing file with Excel Read Tool first. Params: file_path, rows (both required); sheet (default: the first one); start_cell - where to write (default: add the rows after the last filled row); overwrite (default false) - set true to replace filled cells; else such a write is refused; allow_formulas (default false) - set true to write text that starts with = as a formula; else it stays text. Cells are converted: 1200 becomes a number, 2026-12-28 a date. Put ' before codes and numbers that must stay text, such as 1.10. Formulas are calculated only when the file is opened in Excel, not by this tool. The first row of a new sheet becomes a bold, frozen header. Images, charts, styles and other sheets stay, but custom chart formatting, the size of note boxes and the read-only recommendation can be lost. A workbook with content this tool can't keep is refused and left unchanged."
+  args-schema: "args_schema.json"
+  code-file: "main.py"
+  entrypoint: "main"
+  labels: ["Office/Excel", "Offline"]

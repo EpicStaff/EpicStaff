@@ -5,9 +5,11 @@ requirement flags and returns what to confine. The matrices below are the policy
 change to any of them should be a deliberate, reviewed change.
 """
 
+import sys
 from pathlib import Path
 
 import pytest
+from common import landlock
 
 from worker.domain.enums import (
     FilesystemIsolationPolicy,
@@ -20,6 +22,8 @@ from worker.domain.services import (
     decide_network_policy,
     decide_signal_isolation_policy,
 )
+from worker.infrastructure.execution.steps import LaunchStep
+from tests.builders import make_context, make_isolation_plan
 
 STORAGE_PORT = 9000
 
@@ -167,3 +171,33 @@ def test_the_jail_does_not_grant_sensitive_system_paths(tmp_path, forbidden):
     jail = build_test_jail(tmp_path)
 
     assert forbidden not in (*jail.read_write, *jail.read_only, *jail.read_exec)
+
+
+@pytest.mark.skipif(
+    not Path("/etc/mime.types").is_file(), reason="Python reads the file only where it exists"
+)
+async def test_code_in_the_jail_can_load_pythons_mime_types(tmp_path):
+    """Runs real code under the real launcher; openpyxl does the same when it is imported."""
+    landlock_abi = landlock.abi_version()
+    if landlock_abi < 1:
+        pytest.skip("this kernel has no Landlock, so there is no jail to run in")
+    # The real interpreter, because the jail lets code reach the venv but not what its links
+    # point to outside the system directories.
+    python = Path(sys.executable).resolve()
+    code_path = tmp_path / "code.py"
+    code_path.write_text("import mimetypes\nmimetypes.init()\nprint('loaded')\n")
+    for name in ("home", "tmp"):
+        (tmp_path / name).mkdir()
+    context = make_context(
+        python_executable=python,
+        code_path=code_path,
+        work_dir=tmp_path,
+        isolation=make_isolation_plan(
+            landlock_abi=landlock_abi,
+            jail=build_jail(exec_dir=tmp_path, venv_path=python.parents[1]),
+        ),
+    )
+
+    await LaunchStep(default_timeout=30, min_timeout=0, max_timeout=None)(context)
+
+    assert (context.stdout.strip(), context.stderr, context.returncode) == ("loaded", "", 0)

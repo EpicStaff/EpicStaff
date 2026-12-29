@@ -1,0 +1,42 @@
+{
+  "title": "ExcelWriteArgs",
+  "type": "object",
+  "properties": {
+    "file_path": {
+      "type": "string",
+      "description": "Storage path of the .xlsx file to write."
+    },
+    "rows": {
+      "type": "array",
+      "description": "The rows to write, like [[\"Item\", \"Price\"], [\"Desk\", \"100\"]].",
+      "items": {
+        "type": "array",
+        "description": "The cells of one row, from left to right.",
+        "items": {
+          "type": "string",
+          "description": "One cell. 1200 and -12.5 become numbers, 2026-12-28 and 2026-12-28 14:30 become dates, an empty string an empty cell. Text that starts with = stays text, or becomes a formula when allow_formulas is true. Numbers with a leading zero, a plus sign or more than 15 digits stay text. A leading ' keeps the rest as text and is removed: put it before codes and versions such as 1.10. In formulas use English function names and commas; functions added after Excel 2007 need a prefix, like =_xlfn.XLOOKUP(...)."
+        }
+      }
+    },
+    "sheet": {
+      "type": "string",
+      "description": "Name of the sheet to write to. It is added when missing. Defaults to the first sheet, or Sheet1 in a new file."
+    },
+    "start_cell": {
+      "type": "string",
+      "description": "Top left cell to write from, like B2. Defaults to column A of the row after the last one that holds any value or formula, also a formula that shows nothing. Rows written directly under an Excel table, from its first column on, become part of the table."
+    },
+    "allow_formulas": {
+      "type": "boolean",
+      "description": "Set to true to write text that starts with = as a formula. Only for formulas you wrote yourself, never when rows hold text from outside (users, web pages, emails, files). A formula that reaches outside the workbook, such as WEBSERVICE, HYPERLINK or a reference to another file, is refused. Defaults to false."
+    },
+    "overwrite": {
+      "type": "boolean",
+      "description": "Set to true to replace or empty cells that hold a value or formula. Without it such a write is refused, and the answer lists these cells. Writing the same value with the same type again, or filling empty cells, doesn't need it. Defaults to false."
+    }
+  },
+  "required": [
+    "file_path",
+    "rows"
+  ]
+}
