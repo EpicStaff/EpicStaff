@@ -109,7 +109,7 @@
         position: relative;
 
         &:nth-child(even) {
-            background-color: var(--color-ks-transparent-black-28);
+            background-color: var(--color-transparent-black);
         }
 
         // The name button checks the item, so the row shows its keyboard focus; drawn inside, as the scrolling list

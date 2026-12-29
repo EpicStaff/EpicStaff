@@ -34,7 +34,7 @@
     cursor: pointer;
 
     &--disabled {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         cursor: not-allowed;
     }
 }

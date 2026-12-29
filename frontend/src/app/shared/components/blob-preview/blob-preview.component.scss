@@ -43,7 +43,7 @@
         overflow: auto;
         padding: 28px 24px 24px;
         box-sizing: border-box;
-        background: var(--color-ks-transparent-black-60);
+        background: var(--color-background-tertiary);
 
         &--pdf {
             overflow: hidden;
@@ -54,7 +54,7 @@
     &__notice {
         margin: 0 0 12px;
         font-size: 12px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__loading {

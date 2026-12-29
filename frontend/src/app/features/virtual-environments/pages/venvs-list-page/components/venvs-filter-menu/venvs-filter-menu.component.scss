@@ -35,7 +35,7 @@
         align-items: center;
         gap: 0.375rem;
         font-size: 0.875rem;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__item {
@@ -51,20 +51,20 @@
         cursor: pointer;
         font-size: 0.875rem;
         border-radius: var(--radius-lg);
-        border: 1px solid var(--color-ks-transparent-text-20);
-        background-color: var(--color-ks-line);
-        color: var(--color-ks-text);
+        border: 1px solid var(--color-white-tertiary);
+        background-color: var(--color-line);
+        color: var(--color-text-primary);
         transition:
             border-color 0.2s ease,
             background-color 0.2s ease;
 
         &:is(:hover, :focus-within) {
-            background: var(--color-ks-hover-row);
+            background: var(--color-hover-row);
         }
 
         &--selected {
             border-color: var(--accent-color);
-            background: var(--color-ks-transparent-purple);
+            background: var(--color-transparent-purple);
         }
     }
 

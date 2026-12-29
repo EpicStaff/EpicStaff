@@ -47,7 +47,7 @@
     height: 40px;
     padding: 0 16px 0 12px;
     border: none;
-    background-color: var(--color-ks-line);
+    background-color: var(--color-line);
     color: var(--text);
     cursor: pointer;
     text-align: left;
@@ -133,7 +133,7 @@
     padding: 8px 8px 8px 16px;
 
     &:hover {
-        background: var(--color-ks-hover-row);
+        background: var(--color-hover-row);
     }
 
     .resource-info {

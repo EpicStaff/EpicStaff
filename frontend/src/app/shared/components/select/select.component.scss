@@ -78,7 +78,7 @@
         }
 
         &--invalid {
-            border-color: var(--color-ks-status-failed);
+            border-color: var(--color-red);
         }
 
         &--transparent {
@@ -261,7 +261,7 @@
     }
 
     &__dropdown--boxed &__search {
-        background-color: var(--color-ks-line);
+        background-color: var(--color-line);
     }
 
     // Toolbar look (a list-page toolbar filter): the same panel and rows as the bulk-select menu beside it
@@ -302,7 +302,7 @@
 
     &__subtitle {
         font-size: 0.75rem;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -417,7 +417,7 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         font-size: 0.75rem;
     }
 
@@ -429,7 +429,7 @@
 
     &__group-label {
         padding: 0.5rem 0.25rem 0.25rem;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         font-size: 0.75rem;
     }
 
@@ -470,7 +470,7 @@
             font-size: 0.875rem;
             border-radius: var(--radius-lg);
             border: 1px solid var(--color-divider-subtle);
-            background-color: var(--color-ks-line);
+            background-color: var(--color-line);
             transition: border-color 0.15s ease;
         }
 
@@ -478,7 +478,7 @@
             cursor: pointer;
 
             &:is(:hover, :focus-visible) {
-                background: var(--color-ks-hover-row);
+                background: var(--color-hover-row);
             }
 
             // Inside the scrolling list, which clips anything drawn outside it.
@@ -544,7 +544,7 @@
         border: none;
         border-radius: var(--radius-sm);
         background: transparent;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         cursor: pointer;
         transform: translateY(-50%);
 

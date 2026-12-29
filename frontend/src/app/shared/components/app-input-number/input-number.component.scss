@@ -22,11 +22,11 @@
         }
 
         &--invalid {
-            border-color: var(--color-ks-status-failed);
+            border-color: var(--color-red);
         }
 
         &--warning {
-            border-color: var(--color-ks-status-warning);
+            border-color: var(--color-yellow);
         }
 
         &--disabled {
@@ -45,8 +45,8 @@
         aspect-ratio: 1;
         padding: 0;
         border: none;
-        background: var(--color-ks-line);
-        color: var(--color-ks-text);
+        background: var(--color-line);
+        color: var(--color-text-primary);
         cursor: pointer;
 
         // At the bound the button stays focusable (aria-disabled), so stepping up to the max keeps the focus.
@@ -57,7 +57,7 @@
         }
 
         &:is(:hover, :focus-visible):not(:disabled, [aria-disabled='true']) {
-            background-color: var(--color-ks-button-activated);
+            background-color: var(--color-purple-primary);
         }
 
         // The wrapper clips (overflow: hidden): the ring is drawn inside.
@@ -113,10 +113,10 @@
     font-size: 0.75rem;
 
     &--error {
-        color: var(--color-ks-status-failed);
+        color: var(--color-red);
     }
 
     &--warning {
-        color: var(--color-ks-status-warning);
+        color: var(--color-yellow);
     }
 }
