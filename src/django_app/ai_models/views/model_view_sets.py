@@ -6,6 +6,11 @@ from django.db.models.deletion import RestrictedError
 from django_filters import rest_framework as filters
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.utils import extend_schema, extend_schema_view
+from knowledge.services.embedding_change_service import EmbeddingChangeService
+from knowledge.swagger_schemas.embedding_change_schemas import (
+    EMBEDDING_CONFIG_UPDATE,
+    EMBEDDING_MODEL_UPDATE,
+)
 from rbac.access.action_map import DEFAULT_ACTION_MAP
 from rbac.access.gates import HasOrgPermission
 from rbac.authorship import authorship_prefetches
@@ -21,7 +26,6 @@ from rest_framework.exceptions import ValidationError as FieldValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 from tables.exceptions import InUseRestrictedError
-from tables.services.knowledge_services.embedding_change_service import EmbeddingChangeService
 from tables.services.secrets.secret_use_checks import (
     check_decision_config_write,
     check_embedding_config_write,
@@ -33,10 +37,6 @@ from tables.swagger_schemas.bulk_delete_schemas import (
     DECISION_CONFIG_BULK_DELETE_POST,
     EMBEDDING_CONFIG_BULK_DELETE_POST,
     LLM_CONFIG_BULK_DELETE_POST,
-)
-from tables.swagger_schemas.embedding_change_schemas import (
-    EMBEDDING_CONFIG_UPDATE,
-    EMBEDDING_MODEL_UPDATE,
 )
 from tables.views.mixins import BulkDeleteActionMixin
 from tables.views.secret_use import SecretUseCheckedViewSetMixin

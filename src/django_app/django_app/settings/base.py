@@ -21,7 +21,13 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rbac",
+    # Before "tables": the apps after it register their strategies and export jobs
+    # with the import/export framework from their `ready()`.
+    "import_export",
     "tables",
+    # After "tables": an organization delete purges the organization's storage (tables)
+    # before it deletes the knowledge collections, as it did before knowledge had an app.
+    "knowledge",
     "tools",
     "dashboard",
     "ai_models",

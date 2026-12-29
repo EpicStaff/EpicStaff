@@ -31,13 +31,11 @@ from storage_credentials.services.session_credential_service import (
     session_credential_service,
 )
 from tables.models.graph_models import AgentNode, Graph, KnowledgeNode, TaskNode
-from tables.models.knowledge_models.collection_models import BaseRagType, SourceCollection
-from tables.models.knowledge_models.graphrag_models import GraphRag
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
+from knowledge.models.collection_models import BaseRagType, SourceCollection
+from knowledge.models.graphrag_models import GraphRag
+from knowledge.models.naive_rag_models import NaiveRag
 from tables.models.session_models import SessionWarningMessage
-from tables.services.outdated_knowledge_warning_service import (
-    OutdatedKnowledgeWarningService,
-)
+from knowledge.services.outdated_knowledge_warning_service import OutdatedKnowledgeWarningService
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.trigger_spec import TriggerSpec
 from tests.fixtures import embedding_config, embedding_model, openai_provider  # noqa: F401

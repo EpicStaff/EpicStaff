@@ -13,11 +13,12 @@ from rest_framework.exceptions import PermissionDenied
 from rbac.authorship import record_last_edit
 from rbac.identity.api_keys.principals import SystemServicePrincipal
 from rbac.models import ResourceLastEdit
-from tables.import_export.enums import EntityType, NodeType
-from tables.import_export.registry import entity_registry
-from tables.import_export.schemas import ImportSettings
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
+from import_export.enums import EntityType
+from tables.node_types import NodeType
+from import_export.registry import entity_registry
+from import_export.schemas import ImportSettings
+from import_export.services.export_service import ExportService
+from import_export.services.import_service import ImportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,

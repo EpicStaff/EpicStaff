@@ -7,13 +7,14 @@ Used by both ``AgentNodeStrategy`` and ``TaskNodeStrategy`` to avoid
 duplicating the recreation logic across the two node types.
 """
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.serializers.inline_surface import (
+from agents.import_export.serializers.inline_surface import (
     create_python_tool_connections,
     remap_python_tool_connections,
 )
-from tables.import_export.serializers.surface_knowledge import create_knowledge
+from agents.import_export.serializers.surface_knowledge import create_knowledge
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+
 from tables.models import AgentNode, AgentNodeTask
 
 

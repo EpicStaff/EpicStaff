@@ -1,9 +1,8 @@
 from collections.abc import Mapping
 from typing import Any
 
+from import_export.constants import NODE_ENTITY_TYPES
 from rest_framework.exceptions import ValidationError
-
-from tables.import_export.constants import NODE_ENTITY_TYPES
 
 
 def assert_no_top_level_node_lists(export_data: Mapping[str, Any]) -> None:

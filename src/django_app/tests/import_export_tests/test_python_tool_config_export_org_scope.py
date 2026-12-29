@@ -11,7 +11,7 @@ import json
 import pytest
 
 from agents.models import AgentDefinition, Surface, SurfacePythonTool, ToolMode
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 from tables.models import AgentNode, Graph, StartNode
 from tables.models.python_models import PythonCode
 from tools.models import PythonCodeTool, PythonCodeToolConfig

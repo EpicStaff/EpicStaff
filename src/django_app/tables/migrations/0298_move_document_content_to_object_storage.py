@@ -19,7 +19,7 @@ import hashlib
 
 from django.db import migrations
 from loguru import logger
-from tables.services.knowledge_services import document_content_storage
+from knowledge.services import document_content_storage
 
 _BATCH_SIZE = 100
 

@@ -8,7 +8,7 @@ from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     Graph,
 )
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 
 

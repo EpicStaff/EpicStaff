@@ -18,10 +18,7 @@ from agents.serializers.agent_definition_serializers import AgentDefinitionReadS
 from agents.serializers.surface_serializers import SurfaceReadSerializer, SurfaceWriteSerializer
 from agents.validators.surface_validator import SurfaceValidator
 from tables.models.graph_models import StorageFile
-from tables.models.knowledge_models.collection_models import (
-    BaseRagType,
-    SourceCollection,
-)
+from knowledge.models.collection_models import BaseRagType, SourceCollection
 from tables.models.python_models import PythonCode
 from rbac.models import Organization
 from tools.models import McpTool, PythonCodeTool

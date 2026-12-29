@@ -36,6 +36,7 @@ A template field crew starts rendering goes into both.
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
 
+from import_export.enums import EntityType
 from rest_framework.exceptions import ValidationError
 from src.shared.flow_templates import PlaceholderKind, inspect_template
 from src.shared.models.decision_models import DECISION_PROMPT_KIND
@@ -45,7 +46,7 @@ from src.shared.state_path import (
     state_path_refusal,
 )
 
-from tables.import_export.enums import EntityType, NodeType
+from tables.node_types import NodeType
 
 # A field's value -> the author-facing reasons crew refuses it; empty when it does not.
 RefusalCheck = Callable[[Any], list[str]]

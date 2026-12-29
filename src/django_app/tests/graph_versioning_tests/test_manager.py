@@ -3,7 +3,7 @@
 import pytest
 
 from tables.import_export.strategies.graph import GRAPH_CHILD_RELATIONS, GraphStrategy
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 from tables.models import (
     AgentNode,
     ClassificationDecisionTableNode,

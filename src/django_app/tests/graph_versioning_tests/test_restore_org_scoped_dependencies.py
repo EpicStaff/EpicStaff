@@ -13,7 +13,7 @@ from agents.models import AgentDefinition, InlineSurface, InlineSurfaceMcpTool, 
 from ai_models.models import DecisionConfig, LLMConfig
 from proxies.sandbox.models import SandboxVenvBinding
 from tables.graph_versioning.constants import _DEPENDENCY_MODELS
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 from tables.models import (
     AgentNode,
     Graph,

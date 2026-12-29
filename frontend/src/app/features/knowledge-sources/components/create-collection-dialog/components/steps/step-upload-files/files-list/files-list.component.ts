@@ -31,6 +31,7 @@ import { filter, switchMap } from 'rxjs';
 
 import { FileSizePipe } from '../../../../../../../../shared/pipes/file-size.pipe';
 import { CREATE_KNOWLEDGE_TOUR_ANCHORS } from '../../../../../../../create-knowledge-tour/create-knowledge-tour-anchors';
+import { isValidListDocument } from '../../../../../../helpers/is-valid-list-document.util';
 import { DisplayedListDocument } from '../../../../../../models/document.model';
 import { DocumentsStorageService } from '../../../../../../services/documents-storage.service';
 
@@ -66,7 +67,9 @@ export class FilesListComponent {
 
     private readonly removeButtons = viewChildren<ElementRef<HTMLButtonElement>>('removeButton');
 
-    hasInvalidFiles = computed(() => this.documents().some((d) => !d.isValidType || !d.isValidSize));
+    hasInvalidFiles = computed(() => this.documents().some((d) => !isValidListDocument(d)));
+
+    protected readonly isValidListDocument = isValidListDocument;
 
     onFileSelect(event: Event): void {
         const input = event.target as HTMLInputElement;

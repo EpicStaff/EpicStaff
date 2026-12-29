@@ -1,10 +1,8 @@
+from agents.import_export.import_job_routes import AGENT_DEFINITION_IMPORT_JOBS_PATH
+from import_export.views.transfer_import_upload_view import IMPORT_JOB_ROUTES, ImportJobRoute
+from knowledge.import_export.import_job_routes import COLLECTION_IMPORT_JOBS_PATH
+from tables.import_export.import_job_routes import FLOW_IMPORT_JOBS_PATH
 from tables.views.storage_upload_stream_view import UPLOAD_STREAM_PATH
-from tables.views.transfer_import_upload_view import (
-    AGENT_DEFINITION_IMPORT_JOBS_ROUTE,
-    COLLECTION_IMPORT_JOBS_ROUTE,
-    FLOW_IMPORT_JOBS_ROUTE,
-    ImportJobRoute,
-)
 
 from django_app.spectacular_schema import ORG_HEADER_SCHEME
 
@@ -359,11 +357,11 @@ def _import_job_responses(permission: str) -> dict:
 def add_import_job_upload_postprocessing_hook(result, generator, request, public, **kwargs):
     """Add the import-job uploads to the schema; they are raw ASGI, which the generator misses."""
     paths = result.setdefault("paths", {})
-    paths[FLOW_IMPORT_JOBS_ROUTE.path] = {
+    paths[FLOW_IMPORT_JOBS_PATH] = {
         "post": {
             "operationId": "graphs_import_jobs_create",
             "security": [{"BearerAuth": [], ORG_HEADER_SCHEME: []}, {"ApiKeyAuth": []}],
-            "description": _import_job_description(FLOW_IMPORT_JOBS_ROUTE),
+            "description": _import_job_description(IMPORT_JOB_ROUTES[FLOW_IMPORT_JOBS_PATH]),
             "parameters": [
                 _FILE_NAME_PARAMETER,
                 {
@@ -395,21 +393,23 @@ def add_import_job_upload_postprocessing_hook(result, generator, request, public
             "responses": _import_job_responses("FLOWS:CREATE"),
         }
     }
-    paths[COLLECTION_IMPORT_JOBS_ROUTE.path] = {
+    paths[COLLECTION_IMPORT_JOBS_PATH] = {
         "post": {
             "operationId": "source_collections_import_jobs_create",
             "security": [{"BearerAuth": [], ORG_HEADER_SCHEME: []}, {"ApiKeyAuth": []}],
-            "description": _import_job_description(COLLECTION_IMPORT_JOBS_ROUTE),
+            "description": _import_job_description(IMPORT_JOB_ROUTES[COLLECTION_IMPORT_JOBS_PATH]),
             "parameters": [_FILE_NAME_PARAMETER],
             "requestBody": _ZIP_BODY,
             "responses": _import_job_responses("KNOWLEDGE_SOURCES:CREATE"),
         }
     }
-    paths[AGENT_DEFINITION_IMPORT_JOBS_ROUTE.path] = {
+    paths[AGENT_DEFINITION_IMPORT_JOBS_PATH] = {
         "post": {
             "operationId": "agent_definitions_import_jobs_create",
             "security": [{"BearerAuth": [], ORG_HEADER_SCHEME: []}, {"ApiKeyAuth": []}],
-            "description": _import_job_description(AGENT_DEFINITION_IMPORT_JOBS_ROUTE),
+            "description": _import_job_description(
+                IMPORT_JOB_ROUTES[AGENT_DEFINITION_IMPORT_JOBS_PATH]
+            ),
             "parameters": [
                 _FILE_NAME_PARAMETER,
                 {

@@ -8,11 +8,11 @@ import re
 
 import pytest
 
-from tables.import_export.serializers.configs import BaseConfigImportSerializer
+from ai_models.import_export.serializers.configs import BaseConfigImportSerializer
 from tables.import_export.serializers.graph import (
     TelegramTriggerNodeImportSerializer as NestedTelegramImportSerializer,
 )
-from tables.import_export.serializers.mcp_tools import McpToolImportSerializer
+from tools.import_export.serializers.mcp_tools import McpToolImportSerializer
 from tables.import_export.serializers.telegram_trigger_node import (
     TelegramTriggerNodeImportSerializer,
 )
@@ -93,9 +93,7 @@ def test_python_code_export_omits_the_secret_declaration():
     """Secret is not an import/export entity, so its PKs are meaningless in another
     org. The declaration must not travel at all — only the code, which carries the
     names as get_secret() literals because it is user code."""
-    from tables.import_export.serializers.python_tools import (
-        PythonCodeImportSerializer,
-    )
+    from tables.import_export.serializers.python_code import PythonCodeImportSerializer
     from tables.models import PythonCode
 
     python_code = PythonCode.objects.create(

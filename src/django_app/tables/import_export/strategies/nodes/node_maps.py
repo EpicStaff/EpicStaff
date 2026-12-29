@@ -13,7 +13,9 @@ This module only maps each node type to:
 * the EntityType used to resolve the node's strategy from the registry.
 """
 
-from tables.import_export.enums import EntityType, NodeType
+from import_export.enums import EntityType
+
+from tables.node_types import NodeType
 
 # NodeType -> reverse-relation accessor on the Graph model.
 NODE_RELATIONS: dict[str, str] = {

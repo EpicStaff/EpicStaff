@@ -18,9 +18,9 @@ import pytest
 
 from agents.models import AgentDefinition
 from ai_models.models import LLMConfig
-from tables.import_export.enums import EntityType
-from tables.import_export.schemas import ImportSettings
-from tables.services.import_export_service import ViewSetImportExportService
+from import_export.enums import EntityType
+from import_export.schemas import ImportSettings
+from import_export.services.import_export_service import ViewSetImportExportService
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import beta, superadmin  # noqa: F401
 

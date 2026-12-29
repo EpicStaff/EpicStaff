@@ -5,7 +5,7 @@ Adapted from tests/api_tests/knowledge_tests/conftest.py.
 
 import pytest
 
-from tables.models.knowledge_models import (
+from knowledge.models import (
     SourceCollection,
     DocumentMetadata,
     DocumentContent,
@@ -17,8 +17,8 @@ from tables.models.knowledge_models import (
     GraphRagIndexConfig,
 )
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
-from tables.services.knowledge_services.graph_rag_service import GraphRagService
-from tables.constants.knowledge_constants import (
+from knowledge.services.graph_rag_service import GraphRagService
+from knowledge.constants import (
     GRAPHRAG_DEFAULT_INPUT_FILE_TYPE,
     GRAPHRAG_DEFAULT_CHUNK_SIZE,
     GRAPHRAG_DEFAULT_CHUNK_OVERLAP,

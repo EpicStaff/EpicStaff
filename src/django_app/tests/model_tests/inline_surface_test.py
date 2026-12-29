@@ -20,10 +20,7 @@ from agents.models import (
     ToolMode,
 )
 from tables.models.graph_models import Graph, StorageFile, TaskNode
-from tables.models.knowledge_models.collection_models import (
-    BaseRagType,
-    SourceCollection,
-)
+from knowledge.models.collection_models import BaseRagType, SourceCollection
 from tables.models.python_models import PythonCode
 from rbac.models import Organization
 from tools.models import McpTool, PythonCodeTool

@@ -8,7 +8,6 @@ from agents.services.surface_content_service import (
     INLINE_SURFACE_CONTENT,
 )
 from rbac.authorship import resolve_author
-from tables.import_export.enums import NodeType
 from tables.models import Graph
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES
 from tables.models.graph_models import (
@@ -36,7 +35,8 @@ from tables.models.graph_models import (
     TelegramTriggerNodeField,
     WebhookTriggerNode,
 )
-from tables.models.knowledge_models import KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS
+from tables.models.knowledge_node_search_config_models import KNOWLEDGE_NODE_SEARCH_CONFIG_MODELS
+from tables.node_types import NodeType
 from tables.services.copy_services.helpers import copy_python_code, get_base_node_fields
 from tables.services.copy_services.inline_surface_copy_helpers import (
     copy_agent_node_tasks,

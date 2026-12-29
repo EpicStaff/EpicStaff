@@ -6,6 +6,7 @@ from ai_models.default_model_config import DefaultModelRole, UsesDefaultModelCon
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import models
 from django.db.models import F
+from knowledge.enums import GraphRagSearchMethod, RagType
 from loguru import logger
 from rbac.models.last_edit import LastEditTrackedModel
 from rbac.models.org_scoped import OrgScopedModel
@@ -28,8 +29,6 @@ from tables.models.base_models import (
     node_uuid_unique_constraint,
     soft_delete_consistency_constraint,
 )
-from tables.models.knowledge_models.collection_models import BaseRagType
-from tables.models.knowledge_models.graphrag_models import GraphRagSearchMethod
 from tables.models.label_models import Label
 
 
@@ -219,13 +218,13 @@ class PythonNode(
 class KnowledgeNode(GraphAuthorModel, BaseNode, NodeIdentityMixin, SoftDeleteFields):
     graph = models.ForeignKey("Graph", on_delete=models.CASCADE, related_name="knowledge_node_list")
     source_collection = models.ForeignKey(
-        "SourceCollection", on_delete=models.SET_NULL, null=True, blank=True
+        "knowledge.SourceCollection", on_delete=models.SET_NULL, null=True, blank=True
     )
     # RAG addressed the same way as the agent path and the knowledge service:
     # a type name ("naive"/"graph") plus the impl id surfaced by /available-rags.
     rag_type = models.CharField(
         max_length=30,
-        choices=BaseRagType.RagType.choices,
+        choices=RagType.choices,
         null=True,
         blank=True,
         default=None,

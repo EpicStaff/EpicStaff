@@ -28,9 +28,9 @@ from agents.models import (
     SurfacePythonTool,
     ToolMode,
 )
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
-from tables.import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
+from import_export.services.import_service import ImportService
+from import_export.registry import entity_registry
 from tools.models import PythonCodeTool
 
 

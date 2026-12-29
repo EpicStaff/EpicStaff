@@ -4,10 +4,10 @@ import pytest
 
 from agents.models import AgentDefaultSurface, AgentDefinition, Surface, SurfacePlace, SurfacePythonTool, ToolMode
 from rbac.models.enums import Permission, ResourceType
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
-from tables.models import TransferJob
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
+from import_export.models import TransferJob
 from tables.models.label_models import Label
 from tables.models.python_models import PythonCode
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
