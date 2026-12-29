@@ -1,12 +1,6 @@
 @let hasSource = rowsLoader.source() !== null;
 @if (hasSource) {
-    <app-role-items-toolbar
-        [readonly]="readonly()"
-        [resetDisabled]="!hasOwnRules() || resettingAll()"
-        [resetAllHelp]="texts().resetAllHelp"
-        [(searchTerm)]="searchTerm"
-        (resetAll)="resetAll()"
-    />
+    <app-role-items-toolbar [(searchTerm)]="searchTerm" />
 }
 <!-- The row for future items: first under the toolbar, never filtered by the search. -->
 <ng-content />

@@ -421,18 +421,92 @@ describe('PermissionsTableComponent per-item rules', () => {
             );
         });
 
-        it('offers "Reset all" with a "?" that says it reaches only the flows the admin can see', () => {
+        it('resets it with "Reset all" in the row for future items', () => {
             openFlows();
 
-            const toolbar = element().querySelector<HTMLElement>('.row-expansion app-role-items-toolbar')!;
-            const buttonTexts = Array.from(toolbar.querySelectorAll('button')).map((button) =>
-                button.textContent?.trim()
+            const resetAll = defaultActionsRow().querySelector<HTMLButtonElement>('button[aria-label="Reset all"]');
+            expect(resetAll).not.toBeNull();
+            click(resetAll!);
+
+            expect(draft.payload().entity_permission_changes).toEqual([
+                { entity_kind: 'flow', entity_id: 2, actions: null },
+            ]);
+        });
+    });
+
+    describe('"Reset all"', () => {
+        const HOVERS = {
+            flows:
+                'Reset all: Sets every flow you can see back to the future flow permissions ' +
+                'and removes the permissions set on single flows.',
+            files:
+                'Reset all: Sets every file and folder you can see back to what it inherits ' +
+                'and removes the permissions set on single files and folders.',
+        };
+
+        /** Role 7 with View on every type and no item of its own; opens the type with its items loaded. */
+        function open(code: 'flows' | 'files'): void {
+            draft.load(
+                roleAccessResources(ENTITY_CATALOG),
+                ENTITY_CATALOG.resource_types.map((type) => ({ resource_type: type.code, actions: [ActionCode.Read] }))
             );
-            expect(buttonTexts).toContain('Reset all');
-            expect(hoversIn(toolbar)).toContain(
-                'Sets every flow you can see back to the future flow permissions ' +
-                    'and removes the permissions set on single flows.'
+            loader.openRole({ roleId: 7, orgId: null }).subscribe();
+            const answerLoads = (): void => {
+                for (const request of http.match(() => true)) {
+                    request.flush(
+                        request.request.params.get('entity_kind') === null
+                            ? { results: [], own_rule_summary: NO_RULES, more_matches: false }
+                            : { count: 0, next: null, previous: null, results: [], own_rule_summary: NO_RULES }
+                    );
+                }
+                fixture.detectChanges();
+            };
+            answerLoads();
+            expand(code);
+            answerLoads();
+        }
+
+        /** Every "Reset all" of the open type, by its accessible name or its visible text. */
+        const resetAllButtons = (): HTMLButtonElement[] =>
+            Array.from(element().querySelectorAll<HTMLButtonElement>('.row-expansion button')).filter(
+                (button) =>
+                    button.getAttribute('aria-label') === 'Reset all' || button.textContent?.trim() === 'Reset all'
             );
+
+        it.each(['flows', 'files'] as const)(
+            'is one icon in the row for future items of %s, explained on hover while there is nothing to reset, with no "?" beside it',
+            (code) => {
+                open(code);
+
+                const buttons = resetAllButtons();
+                expect(buttons.length).toBe(1);
+                const [button] = buttons;
+                expect(defaultActionsRow().contains(button)).toBe(true);
+                expect({ disabled: button.disabled, text: button.textContent?.trim() }).toEqual({
+                    disabled: true,
+                    text: '',
+                });
+                // A disabled button gets no pointer events: the hover sits on an element that is not disabled.
+                const hover = fixture.debugElement
+                    .queryAll(By.directive(MatTooltip))
+                    .find((tooltipHost) => tooltipHost.injector.get(MatTooltip).message === HOVERS[code]);
+                expect(hover).toBeDefined();
+                const hoverHost = hover!.nativeElement as HTMLElement;
+                expect({
+                    inRow: defaultActionsRow().contains(hoverHost),
+                    hostDisabled: hoverHost.matches(':disabled'),
+                    tooltipDisabled: hover!.injector.get(MatTooltip).disabled,
+                }).toEqual({ inRow: true, hostDisabled: false, tooltipDisabled: false });
+                expect(element().querySelector('[aria-label="Reset all help"]')).toBeNull();
+            }
+        );
+
+        it.each(['flows', 'files'] as const)('is not in the read-only table (%s)', (code) => {
+            host.readonly.set(true);
+            open(code);
+
+            expect(defaultActionsRow()).not.toBeNull();
+            expect(resetAllButtons()).toEqual([]);
         });
     });
 

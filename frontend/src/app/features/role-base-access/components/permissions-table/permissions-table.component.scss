@@ -151,6 +151,12 @@ app-role-access-row:focus-visible {
     @include row-highlight.on-hover;
 }
 
+// "Reset all" ends the name cell of the row for future items.
+.reset-all {
+    flex: none;
+    margin-left: auto;
+}
+
 .resource-info {
     display: flex;
     flex-direction: column;

@@ -84,12 +84,23 @@ function item(
     };
 }
 
-/** Stands in for the permissions table, which projects the Default Actions row of files into the tree. */
+/** Stands in for the permissions table, which projects the Default Actions row of files, with its "Reset all", into the tree. */
 @Component({
     imports: [RoleFileEntityPermissionsTreeComponent],
     template: `
-        <app-role-file-entity-permissions-tree [actions]="actions">
-            <div class="default-actions-stand-in">Future file and folder permissions</div>
+        <app-role-file-entity-permissions-tree
+            #items
+            [actions]="actions"
+        >
+            <div class="default-actions-stand-in">
+                Future file and folder permissions
+                <button
+                    type="button"
+                    aria-label="Reset all"
+                    [disabled]="items.resetAllDisabled()"
+                    (click)="items.resetAll()"
+                ></button>
+            </div>
         </app-role-file-entity-permissions-tree>
     `,
 })
@@ -209,6 +220,45 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
 
         expect(rowElement('plan.csv')).toBeTruthy();
         // http.verify() in afterEach: no second call for hr/.
+    });
+
+    describe('a click on a row', () => {
+        const OWN_FOLDER = item({ entity_id: 1, path: 'hr/', source: 'own', actions: [Read, Update] });
+        const FILE = item({ entity_id: 3, path: 'a.csv' });
+
+        it('opens a folder on a click on its name and closes it on a click in its name cell; the chevron follows and stays focusable', () => {
+            render();
+            answer(expectFolderCall(''), [OWN_FOLDER, FILE]);
+
+            click(rowElement('hr').querySelector('.name-text'));
+            answer(expectFolderCall('hr/'), [item({ entity_id: 2, path: 'hr/plan.csv' })]);
+
+            expect(rowElement('plan.csv')).toBeTruthy();
+            const chevron = button('Close hr');
+            expect(chevron?.getAttribute('aria-expanded')).toBe('true');
+            chevron.focus();
+            expect(document.activeElement).toBe(chevron);
+
+            // The empty space of the name cell, after the name and its tags, counts too.
+            click(rowElement('hr').querySelector('.row-name'));
+
+            expect(() => rowElement('plan.csv')).toThrow();
+            expect(button('Open hr')?.getAttribute('aria-expanded')).toBe('false');
+        });
+
+        it.each([
+            { case: 'a permission checkbox of a folder', target: () => box('hr', 'View') },
+            { case: 'the reset icon of a folder', target: () => resetIcon('hr') },
+            { case: 'the name of a file', target: () => rowElement('a.csv').querySelector('.name-text') },
+        ])('does not open or close anything on a click on $case', ({ target }) => {
+            render();
+            answer(expectFolderCall(''), [OWN_FOLDER, FILE]);
+
+            click(target());
+
+            expect(http.match((candidate) => candidate.url === FILES_URL)).toEqual([]);
+            expect(button('Open hr')).not.toBeNull();
+        });
     });
 
     it('labels an item by the folder it inherits from, and follows an unsaved change of that folder', () => {
@@ -391,7 +441,7 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
         });
     });
 
-    it('"Reset all" in the items toolbar resets every top-level folder with the rules inside and every own top-level file', () => {
+    it('"Reset all" resets every top-level folder with the rules inside and every own top-level file', () => {
         render();
         answer(expectFolderCall(''), [
             item({ entity_id: 1, path: 'hr/', own_rules_inside: 2 }),
@@ -400,11 +450,7 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
             item({ entity_id: 4, path: 'b.csv' }),
         ]);
 
-        click(
-            Array.from(
-                fixture.nativeElement.querySelectorAll('app-role-items-toolbar button') as NodeListOf<HTMLElement>
-            ).find((candidate) => candidate.textContent?.trim() === 'Reset all') ?? null
-        );
+        click(fixture.nativeElement.querySelector('button[aria-label="Reset all"]'));
 
         expect(changes()).toEqual([
             { entity_kind: 'file', entity_id: 1, actions: null, include_inside: true },
@@ -510,7 +556,11 @@ describe('RoleFileEntityPermissionsTreeComponent', () => {
             search('plan');
             answerSearch(expectSearchCall('plan'), PLAN_MATCHES, true);
 
-            expect(fixture.nativeElement.textContent).toContain(LIMIT_NOTE);
+            // The only note under the search: "Reset all" explains itself on its own hover.
+            const notes = Array.from(
+                fixture.nativeElement.querySelectorAll('app-role-items-toolbar p') as NodeListOf<HTMLElement>
+            ).map((note) => note.textContent?.trim());
+            expect(notes).toEqual([LIMIT_NOTE]);
         });
 
         it('shows the tree as it was once the search is cleared, with the ticks made on search rows, each saved once', () => {

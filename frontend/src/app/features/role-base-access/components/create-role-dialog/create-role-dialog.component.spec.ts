@@ -710,6 +710,10 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         )!;
     }
 
+    function resetAllButton(): HTMLButtonElement {
+        return element.querySelector<HTMLButtonElement>('app-permissions-table button[aria-label="Reset all"]')!;
+    }
+
     /** Clicks the expand button of a type: opens its rules on single items, or closes them. */
     function toggleItems(code: ResourceCode): void {
         element.querySelector<HTMLButtonElement>(`[data-resource-code="${code}"] .expand-button`)!.click();
@@ -1473,7 +1477,7 @@ describe('CreateRoleDialogComponent rules on single items', () => {
         labelledBox('Payroll: Edit').click();
         settle();
 
-        tableButton('Reset all').click();
+        resetAllButton().click();
         settle();
         const isResetAllPage = (candidate: { params: { get(name: string): string | null } }): boolean =>
             candidate.params.get('page_size') === '200';
@@ -1553,7 +1557,7 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             const flowsEdit = cellBox(ResourceCode.Flows, 1);
             expect({
                 edit: [flowsEdit.checked, flowsEdit.indeterminate],
-                resetAllDisabled: tableButton('Reset all').disabled,
+                resetAllDisabled: resetAllButton().disabled,
             }).toEqual({ edit: [false, false], resetAllDisabled: true });
         });
 

@@ -3,12 +3,8 @@
     <app-role-items-toolbar
         searchPlaceholder="Search files and folders..."
         searchAriaLabel="Search files and folders"
-        [readonly]="readonly()"
-        [resetDisabled]="!hasResettableRows()"
         [notes]="notes()"
-        [resetAllHelp]="resetAllHelp"
         [(searchTerm)]="searchTerm"
-        (resetAll)="resetAll()"
     />
 }
 <!-- The row for future items: first under the toolbar, never filtered by the search. -->

@@ -82,7 +82,7 @@ export class RoleEntityPermissionsListComponent {
 
     protected readonly searchTerm = signal('');
     /** Every item of the list's kinds is being loaded for "Reset all". */
-    protected readonly resettingAll = signal(false);
+    private readonly resettingAll = signal(false);
     private readonly groups = signal<EntityGroup[]>([]);
     private readonly appliedSearch = appliedSearchTerm(this.searchTerm);
     /** The kinds by value, so a caller passing a new array with the same kinds does not reload the list. */
@@ -99,23 +99,18 @@ export class RoleEntityPermissionsListComponent {
             rows: group.rows.map((row) => this.toRowView(group.kind, row)),
         }))
     );
-    /** The texts that name the items of the type: "flow", "Reset all" and "Item-specific" hovers. */
+    /** The texts that name the items of the type: "flow" and the "Item-specific" hover. */
     protected readonly texts = computed(() => {
-        const { one, many } = ITEM_NOUNS_OF_RESOURCE[resourceOfEntityKind(this.stableEntityKinds()[0])] ?? {
-            one: 'item',
-            many: 'items',
-        };
+        const one = ITEM_NOUNS_OF_RESOURCE[resourceOfEntityKind(this.stableEntityKinds()[0])]?.one ?? 'item';
         return {
             future: `the future ${one} permissions`,
-            resetAllHelp:
-                `Sets every ${one} you can see back to the future ${one} permissions ` +
-                `and removes the permissions set on single ${many}.`,
             itemSpecificHelp: `This ${one} has its own permissions, different from the future ${one} permissions.`,
         };
     });
-    /** "Reset all" has something to reset: an own rule on any item of the kinds, loaded or not, whatever the search. */
-    protected readonly hasOwnRules = computed(() =>
-        this.stableEntityKinds().some((kind) => this.draft.hasOwnRules(kind))
+    /** "Reset all" (in the row for future items) has nothing to reset: no own rule on any item of the kinds, loaded
+     *  or not, whatever the search; or it is already loading every item. */
+    readonly resetAllDisabled = computed(
+        () => this.resettingAll() || !this.stableEntityKinds().some((kind) => this.draft.hasOwnRules(kind))
     );
 
     private readonly reloadOnQueryChange = effect(() => {
@@ -166,8 +161,8 @@ export class RoleEntityPermissionsListComponent {
     /** Every item of the list's kinds, the pages not loaded yet and the ones outside the search included: those are
      *  loaded into the draft first, since the save names each item it resets. A failed load resets nothing and shows
      *  under its group, with Retry. Another role or organization opened meanwhile stops the loads (the loader owns
-     *  that), and nothing is reset. */
-    protected resetAll(): void {
+     *  that), and nothing is reset. Called by "Reset all" in the row for future items. */
+    resetAll(): void {
         if (this.resettingAll()) return;
         const kinds = this.stableEntityKinds();
         const resetKinds = (): void => kinds.forEach((kind) => this.draft.resetAll(kind));

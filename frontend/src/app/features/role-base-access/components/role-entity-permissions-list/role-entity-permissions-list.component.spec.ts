@@ -100,15 +100,24 @@ function page(
     return { count: results.length, next, previous: null, results, own_rule_summary: summary };
 }
 
-/** Stands in for the permissions table, which projects the type's Default Actions row into the list. */
+/** Stands in for the permissions table, which projects the type's Default Actions row, with its "Reset all", into the list. */
 @Component({
     imports: [RoleEntityPermissionsListComponent],
     template: `
         <app-role-entity-permissions-list
+            #items
             [entityKinds]="kinds()"
             [actions]="actions()"
         >
-            <div class="default-actions-stand-in">Future flow permissions</div>
+            <div class="default-actions-stand-in">
+                Future flow permissions
+                <button
+                    type="button"
+                    aria-label="Reset all"
+                    [disabled]="items.resetAllDisabled()"
+                    (click)="items.resetAll()"
+                ></button>
+            </div>
         </app-role-entity-permissions-list>
     `,
 })
@@ -250,9 +259,7 @@ describe('RoleEntityPermissionsListComponent', () => {
     }
 
     function resetAllButton(): HTMLButtonElement {
-        return Array.from(element().querySelectorAll<HTMLButtonElement>('button')).find(
-            (button) => button.textContent?.trim() === 'Reset all'
-        )!;
+        return element().querySelector<HTMLButtonElement>('button[aria-label="Reset all"]')!;
     }
 
     function changes() {

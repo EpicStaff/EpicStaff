@@ -81,10 +81,6 @@ type TreeLine =
 
 const ROOT_PATH = '';
 const INDENT_PX = 20;
-const RESET_ALL_HELP =
-    'Sets every file and folder you can see back to what it inherits and removes the permissions set on single ' +
-    'files and folders.';
-const RESET_ALL_NOTE = '"Reset all" does not change the permissions of items you don\'t have access to.';
 const MORE_MATCHES_NOTE = 'Showing the first 50 matches. Refine the search to see more.';
 
 /** Under the reset icon, right edges aligned (the icon ends the row); above it when there is no room below. */
@@ -172,13 +168,10 @@ export class RoleFileEntityPermissionsTreeComponent {
             .map((row) => this.toRowView(row, 0))
             .filter((view) => view.resettable)
     );
-    protected readonly hasResettableRows = computed(() => this.resettableTopLevel().length > 0);
-    protected readonly notes = computed(() => [
-        ...(this.readonly() ? [] : [RESET_ALL_NOTE]),
-        ...(this.search()?.moreMatches ? [MORE_MATCHES_NOTE] : []),
-    ]);
+    /** "Reset all" (in the row for future items) has nothing to reset. */
+    readonly resetAllDisabled = computed(() => this.resettableTopLevel().length === 0);
+    protected readonly notes = computed(() => (this.search()?.moreMatches ? [MORE_MATCHES_NOTE] : []));
     protected readonly resetMenuPositions = RESET_MENU_POSITIONS;
-    protected readonly resetAllHelp = RESET_ALL_HELP;
 
     private readonly reloadOnRoleChange = effect(() => {
         const hasSource = this.rowsLoader.source() !== null;
@@ -263,9 +256,10 @@ export class RoleFileEntityPermissionsTreeComponent {
 
     /**
      * "Reset all": every top-level folder with the rules inside it, and every own top-level file. The save reaches
-     * only the items the admin can view; the rules of the others stay.
+     * only the items the admin can view; the rules of the others stay. Called by "Reset all" in the row for future
+     * items.
      */
-    protected resetAll(): void {
+    resetAll(): void {
         for (const view of this.resettableTopLevel()) {
             this.draft.resetItem('file', view.row.entity_id, view.isFolder);
         }

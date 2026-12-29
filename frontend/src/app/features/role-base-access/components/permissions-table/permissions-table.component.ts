@@ -598,6 +598,22 @@ export class PermissionsTableComponent {
         return `What this role gets on a future ${one}. Changing it does not change existing ${many}.`;
     }
 
+    /** The hover of "Reset all" in the row for future items. */
+    protected resetAllHelp(row: PermissionMatrixRow): string {
+        // Inside a folder an item follows the folder, so a reset file or folder gets what it inherits.
+        if (row.code === ResourceCode.Files) {
+            return (
+                'Reset all: Sets every file and folder you can see back to what it inherits ' +
+                'and removes the permissions set on single files and folders.'
+            );
+        }
+        const { one, many } = this.itemNouns(row);
+        return (
+            `Reset all: Sets every ${one} you can see back to the future ${one} permissions ` +
+            `and removes the permissions set on single ${many}.`
+        );
+    }
+
     private cell(
         row: PermissionMatrixRow,
         action: CatalogAction,

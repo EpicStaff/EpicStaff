@@ -253,23 +253,25 @@
                                     <div class="row-expansion">
                                         @if (flatEntityKinds.get(resource.code); as kinds) {
                                             <app-role-entity-permissions-list
+                                                #items
                                                 [entityKinds]="kinds"
                                                 [actions]="resource.entityActions"
                                                 [readonly]="readonly()"
                                             >
                                                 <ng-container
                                                     [ngTemplateOutlet]="defaultActionsRow"
-                                                    [ngTemplateOutletContext]="{ $implicit: resource }"
+                                                    [ngTemplateOutletContext]="{ $implicit: resource, items: items }"
                                                 />
                                             </app-role-entity-permissions-list>
                                         } @else if (resource.code === filesResource) {
                                             <app-role-file-entity-permissions-tree
+                                                #items
                                                 [actions]="resource.entityActions"
                                                 [readonly]="readonly()"
                                             >
                                                 <ng-container
                                                     [ngTemplateOutlet]="defaultActionsRow"
-                                                    [ngTemplateOutletContext]="{ $implicit: resource }"
+                                                    [ngTemplateOutletContext]="{ $implicit: resource, items: items }"
                                                 />
                                             </app-role-file-entity-permissions-tree>
                                         }
@@ -285,10 +287,11 @@
 </div>
 
 <!-- What a new item of the type gets: the first row of the type's expansion, under its toolbar (projected into the
-     list or the tree). -->
+     list or the tree). It ends with "Reset all" of the type's items, which the list or the tree (`items`) carries out. -->
 <ng-template
     #defaultActionsRow
     let-resource
+    let-items="items"
 >
     <app-role-access-row
         class="default-actions-row"
@@ -303,5 +306,19 @@
             [ariaLabel]="futurePermissionsLabel(resource) + ' help'"
             [text]="defaultActionsHelp(resource)"
         />
+        @if (!readonly()) {
+            <!-- The hover sits on the host, so it still shows while the button is disabled. -->
+            <app-button
+                class="reset-all"
+                type="ghost"
+                mod="small"
+                leftIcon="refresh"
+                ariaLabel="Reset all"
+                [iconOnly]="true"
+                [matTooltip]="resetAllHelp(resource)"
+                [disabled]="items.resetAllDisabled()"
+                (click)="items.resetAll()"
+            />
+        }
     </app-role-access-row>
 </ng-template>
