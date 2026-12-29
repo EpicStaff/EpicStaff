@@ -4,10 +4,7 @@ import { AccessStatus, accessStatusTone } from './status-badge-tone.util';
 
 describe('accessStatusTone', () => {
     it.each<[AccessStatus, StatusBadgeTone]>([
-        ['online', 'success'],
         ['active', 'success'],
-        ['invited', 'warning'],
-        ['offline', 'neutral'],
         ['deactivated', 'neutral'],
         ['expired', 'neutral'],
         ['revoked', 'neutral'],

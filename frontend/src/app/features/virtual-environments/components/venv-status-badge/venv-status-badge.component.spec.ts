@@ -18,6 +18,7 @@ describe('VenvStatusBadgeComponent', () => {
 
     it.each<[VenvStatus, string, string]>([
         ['declared', 'Queued', 'neutral'],
+        ['waiting', 'Waiting', 'orange'],
         ['processing', 'Building', 'info'],
         ['failed', 'Failed', 'error'],
         ['completed', 'Ready', 'accent'],
@@ -26,6 +27,14 @@ describe('VenvStatusBadgeComponent', () => {
 
         expect(badge.querySelector('.status-badge__label')?.textContent?.trim()).toBe(label);
         expect(badge.classList).toContain(`status-badge--${tone}`);
+    });
+
+    it('shows a status the app does not know yet as Unknown instead of failing to render', () => {
+        // A newer sandbox service can send a status this build has never heard of.
+        const badge = render('hibernating' as VenvStatus).querySelector('.status-badge')!;
+
+        expect(badge.querySelector('.status-badge__label')?.textContent?.trim()).toBe('Unknown');
+        expect(badge.classList).toContain('status-badge--neutral');
     });
 
     it.each([

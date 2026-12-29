@@ -2,11 +2,12 @@ import { Dialog } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 import { provideRouter, RouterLink } from '@angular/router';
 import { StatusBadgeComponent } from '@shared/components';
-import { HasPermissionDirective } from '@shared/directives';
+import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 import { UserDatePipe } from '@shared/pipes';
 import { EMPTY, of } from 'rxjs';
@@ -22,7 +23,7 @@ import { MemoryService } from '../memory-sidebar/service/memory.service';
 import { RunningGraphHeaderComponent } from './run-graph-header.component';
 
 // The trigger shows through the real status badge, so its label and link render; the header's other children stay stubs.
-const TRIGGER_TEST_IMPORTS = [UserDatePipe, RouterLink, MatTooltip, StatusBadgeComponent];
+const TRIGGER_TEST_IMPORTS = [UserDatePipe, RouterLink, MatTooltip, TooltipOnOverflowDirective, StatusBadgeComponent];
 
 /** The TRIGGER item of the session meta row. */
 function triggerItem(host: HTMLElement): HTMLElement {
@@ -100,7 +101,12 @@ describe('RunningGraphHeaderComponent dispatched trigger', () => {
     });
 
     beforeEach(stubResizeObserver);
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    let fixture: ComponentFixture<RunningGraphHeaderComponent>;
 
     function renderTrigger(trigger: SessionTrigger): HTMLElement {
         const dispatchedSession: GraphSessionLight = {
@@ -134,7 +140,7 @@ describe('RunningGraphHeaderComponent dispatched trigger', () => {
         TestBed.overrideComponent(RunningGraphHeaderComponent, {
             set: { imports: TRIGGER_TEST_IMPORTS, schemas: [CUSTOM_ELEMENTS_SCHEMA] },
         });
-        const fixture = TestBed.createComponent(RunningGraphHeaderComponent);
+        fixture = TestBed.createComponent(RunningGraphHeaderComponent);
         fixture.componentRef.setInput('graphId', 3);
         fixture.componentRef.setInput('sessionId', '5');
         fixture.detectChanges();
@@ -148,6 +154,20 @@ describe('RunningGraphHeaderComponent dispatched trigger', () => {
         const label = link?.querySelector('.status-badge__label')?.textContent ?? '';
         expect(label).toContain('Parent flow');
         expect(label).toContain('#12');
+    });
+
+    it('shows a cut flow name in a tooltip on the link itself, which a keyboard can reach', async () => {
+        vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(200);
+        vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100);
+        renderTrigger(dispatched(7, 'Parent flow'));
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+        const link = fixture.debugElement.query(By.css('a.trigger-link'));
+        const linkTooltip = link.injector.get(MatTooltip, null, { self: true });
+        expect(linkTooltip?.message).toContain('Parent flow');
+        expect(linkTooltip?.disabled).toBe(false);
+        const label = link.query(By.css('.status-badge__label'));
+        expect(label.injector.get(MatTooltip, null, { self: true })).toBeNull();
     });
 
     it.each([

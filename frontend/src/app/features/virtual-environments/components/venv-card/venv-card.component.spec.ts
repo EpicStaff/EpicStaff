@@ -201,6 +201,11 @@ describe('VenvCardComponent updates and selection', () => {
     it.each([
         { case: 'the libraries are locked', venv: { ...UPDATABLE, libs_lock: 'Locked by a grant.' }, canEdit: true },
         { case: 'the venv is building', venv: { ...UPDATABLE, status: 'processing' as const }, canEdit: true },
+        {
+            case: 'the venv waits for a custom library to build',
+            venv: { ...UPDATABLE, status: 'waiting' as const },
+            canEdit: true,
+        },
         { case: 'I may not edit it', venv: UPDATABLE, canEdit: false },
     ])('lists the updates but updates nothing on click when $case', ({ venv, canEdit }) => {
         const fixture = render(venv, { canEdit });

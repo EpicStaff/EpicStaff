@@ -23,10 +23,14 @@ describe('toVenvSelectItems', () => {
     });
 
     it('names a venv status in the picker only when it is not ready', () => {
-        const tips = toVenvSelectItems([venv(1, 'a', false, 'processing'), venv(2, 'b', false, 'completed')]).map(
-            (item) => item.tip
-        );
+        const tips = toVenvSelectItems([
+            venv(1, 'a', false, 'processing'),
+            venv(2, 'b', false, 'completed'),
+            venv(3, 'c', false, 'waiting'),
+            // A status from a newer sandbox service than this build knows.
+            venv(4, 'd', false, 'hibernating' as VenvStatus),
+        ]).map((item) => item.tip);
 
-        expect(tips).toEqual(['Building', undefined]);
+        expect(tips).toEqual(['Building', undefined, 'Waiting', 'Unknown']);
     });
 });

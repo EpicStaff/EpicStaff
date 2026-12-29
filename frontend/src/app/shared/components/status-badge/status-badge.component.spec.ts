@@ -15,6 +15,7 @@ type ProjectedMark = 'none' | 'status-mark' | 'plain';
             [icon]="icon()"
             [collapseOnOverflow]="collapseOnOverflow()"
             [truncate]="truncate()"
+            [overflowTooltip]="overflowTooltip()"
         >
             @if (projected() === 'status-mark') {
                 <span class="status-badge-mark"></span>
@@ -28,6 +29,7 @@ class StatusBadgeHostComponent {
     readonly icon = signal<string | null>(null);
     readonly collapseOnOverflow = signal(false);
     readonly truncate = signal(false);
+    readonly overflowTooltip = signal(true);
     readonly projected = signal<ProjectedMark>('none');
 }
 
@@ -41,6 +43,17 @@ class StatusBadgeHostComponent {
     />`,
 })
 class StatusBadgeWithOwnTooltipComponent {}
+
+@Component({
+    imports: [StatusBadgeComponent, MatTooltip],
+    template: `<app-status-badge
+        label="Waiting for User"
+        icon="play"
+        matTooltip="All changes saved"
+        [collapseOnOverflow]="true"
+    />`,
+})
+class CollapsingStatusBadgeWithOwnTooltipComponent {}
 
 describe('StatusBadgeComponent', () => {
     // jsdom has no ResizeObserver for the collapsing badge and the overflow tooltip to watch widths with.
@@ -110,6 +123,55 @@ describe('StatusBadgeComponent', () => {
 
     it('gives the label no tooltip of its own when the badge does not truncate', () => {
         expect(labelTooltip(renderHost((host) => host.truncate.set(false)))).toBeNull();
+    });
+
+    it('gives a cut label no tooltip of its own when what wraps the badge shows it instead', () => {
+        const fixture = renderHost((host) => {
+            host.truncate.set(true);
+            host.overflowTooltip.set(false);
+        });
+
+        expect(labelTooltip(fixture)).toBeNull();
+    });
+
+    describe('collapsed to its icon', () => {
+        function badgeTooltip(fixture: ComponentFixture<unknown>): MatTooltip | null {
+            return fixture.debugElement.query(By.css('.status-badge')).injector.get(MatTooltip, null, { self: true });
+        }
+
+        function overflowLabel(): void {
+            // jsdom has no layout: a label taller than its box reads as overflowing.
+            vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(40);
+            vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(20);
+        }
+
+        it.each([
+            ['shows its label in a tooltip while collapsed', true, false],
+            ['has its tooltip off while not collapsed', false, true],
+        ])('a collapsible badge %s', async (_case, overflowing, tooltipDisabled) => {
+            if (overflowing) overflowLabel();
+            const fixture = renderHost((host) => {
+                host.icon.set('play');
+                host.collapseOnOverflow.set(true);
+            });
+            await nextFrame();
+
+            const badge = (fixture.nativeElement as HTMLElement).querySelector('.status-badge')!;
+            expect(badge.classList.contains('status-badge--icon-only')).toBe(overflowing);
+            expect(badgeTooltip(fixture)?.message).toBe('Waiting for User');
+            expect(badgeTooltip(fixture)?.disabled).toBe(tooltipDisabled);
+        });
+
+        it('leaves the hint to the host when the host has a tooltip of its own', async () => {
+            overflowLabel();
+            const fixture = TestBed.createComponent(CollapsingStatusBadgeWithOwnTooltipComponent);
+            fixture.detectChanges();
+            await nextFrame();
+
+            const badge = (fixture.nativeElement as HTMLElement).querySelector('.status-badge')!;
+            expect(badge.classList.contains('status-badge--icon-only')).toBe(true);
+            expect(badgeTooltip(fixture)?.message ?? '').toBe('');
+        });
     });
 
     describe('as a marker', () => {
