@@ -26,7 +26,7 @@
     color: var(--color-text-primary);
 
     &::placeholder {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &:focus-visible {

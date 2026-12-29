@@ -213,7 +213,7 @@
     &__size-hint {
         flex-shrink: 0;
         margin: 0;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
     }
@@ -577,7 +577,7 @@
         padding: 0 8px;
 
         &:nth-child(even) {
-            background-color: var(--color-ks-transparent-black-28);
+            background-color: var(--color-transparent-black);
         }
     }
 

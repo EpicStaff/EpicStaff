@@ -41,7 +41,7 @@
     flex-direction: column;
     width: 160px;
     max-height: 320px;
-    background-color: var(--color-ks-background);
+    background-color: var(--color-background-primary);
     border: 1px solid var(--graphite-750);
     border-radius: 8px;
     box-shadow: var(--shadow-raised);
@@ -79,7 +79,7 @@
         cursor: pointer;
 
         &:hover {
-            background-color: var(--color-ks-hover-row);
+            background-color: var(--color-hover-row);
         }
     }
 }

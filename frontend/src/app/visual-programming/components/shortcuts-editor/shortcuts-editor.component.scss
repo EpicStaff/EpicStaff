@@ -172,7 +172,7 @@
 }
 
 .shortcuts__row--alt {
-    background: var(--color-ks-transparent-black-28);
+    background: var(--color-transparent-black);
 }
 
 .shortcuts__label {
@@ -183,7 +183,7 @@
 }
 
 .shortcuts__label--muted {
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .shortcuts__keys {
@@ -195,7 +195,7 @@
 .shortcuts__or {
     font-weight: var(--text-caption-weight);
     font-size: var(--text-caption-size);
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .shortcuts__key {
@@ -229,7 +229,7 @@
 .shortcuts__not-set {
     font-weight: var(--text-body-small-weight);
     font-size: var(--text-body-small-size);
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .shortcuts__row--custom {

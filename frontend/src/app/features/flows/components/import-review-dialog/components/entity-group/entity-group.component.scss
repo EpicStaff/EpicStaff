@@ -19,7 +19,7 @@
         box-shadow 0.3s ease;
 
     &.highlighted {
-        background-color: var(--color-ks-transparent-purple);
+        background-color: var(--color-transparent-purple);
         box-shadow: 0 0 8px 1px color-mix(in srgb, var(--accent-color) 25%, transparent);
     }
 

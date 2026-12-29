@@ -57,10 +57,10 @@
         height: 8px;
         margin-right: 8px;
         border-radius: 50%;
-        background: var(--color-ks-status-new);
+        background: var(--color-green);
 
         &--offline {
-            background: var(--color-ks-status-failed);
+            background: var(--color-red);
         }
     }
 

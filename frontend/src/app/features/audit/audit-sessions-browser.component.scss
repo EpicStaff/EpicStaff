@@ -94,7 +94,7 @@
     gap: 6px;
     height: var(--control-height-sm);
     padding: 0 12px;
-    border: 1px solid var(--color-ks-line);
+    border: 1px solid var(--color-line);
     border-radius: var(--radius-sm);
     background-color: transparent;
     color: var(--color-text-primary);
@@ -136,7 +136,7 @@
 
 .audit-browser__notice {
     margin: 0 20px 8px;
-    color: var(--color-ks-status-warning);
+    color: var(--color-yellow);
 }
 
 .audit-browser__table-wrap {
@@ -349,11 +349,11 @@
 }
 
 .audit-row--node {
-    background-color: var(--color-ks-transparent-black-28);
+    background-color: var(--color-transparent-black);
 }
 
 .audit-row--event {
-    background-color: var(--color-ks-transparent-black-60);
+    background-color: var(--color-background-tertiary);
 }
 
 .audit-browser__footer {

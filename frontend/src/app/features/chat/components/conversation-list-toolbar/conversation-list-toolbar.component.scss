@@ -88,8 +88,7 @@
 // Pressed, it keeps the accent border.
 .conversation-list-toolbar__mine {
     gap: 8px;
-    // Figma's Line is #2B2D30; the nearest token is --color-ks-line (#2c2c2e).
-    border-color: var(--color-ks-line);
+    border-color: var(--color-line);
     color: var(--color-text-primary);
 
     &.conversation-list-toolbar__button--pressed {

@@ -246,7 +246,7 @@ import { ToastAction, ToastMessage, ToastPosition, ToastService } from '../toast
                 flex-shrink: 0;
 
                 &:hover {
-                    background: var(--color-ks-hover-row);
+                    background: var(--color-hover-row);
                     color: #e0e0e0;
                 }
             }

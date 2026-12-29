@@ -61,7 +61,7 @@
     height: 60px;
     flex-shrink: 0;
     border-bottom: 4px solid var(--color-divider-subtle);
-    background: var(--color-ks-background);
+    background: var(--color-background-primary);
 
     .action-col {
         height: 100%;
@@ -138,7 +138,7 @@
 
     &.bulk {
         height: 28px;
-        background: var(--color-ks-background);
+        background: var(--color-background-primary);
     }
 
     // Drawn inside: the table scrolls and would clip it.
@@ -221,7 +221,7 @@
         position: sticky;
         top: 60px;
         z-index: 1;
-        background: var(--color-ks-background);
+        background: var(--color-background-primary);
     }
 
     .icon {

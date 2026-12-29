@@ -505,7 +505,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 flex: 1;
                 min-width: 0;
                 height: var(--control-height-md);
-                background-color: var(--color-ks-line);
+                background-color: var(--color-line);
                 border: 1px solid var(--color-input-border);
                 border-radius: var(--radius-lg);
                 padding: 0 0.75rem;
@@ -581,7 +581,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 padding: 0.25rem 1rem;
                 border: 1px solid var(--color-divider-subtle);
                 border-radius: var(--radius-lg);
-                background-color: var(--color-ks-line);
+                background-color: var(--color-line);
                 color: var(--color-text-primary);
                 font-size: var(--text-body-size);
                 font-weight: var(--text-body-weight);
@@ -596,7 +596,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
             }
 
             .default-option__button:is(:hover, :focus-visible):not(:disabled) {
-                background-color: var(--color-ks-hover-row);
+                background-color: var(--color-hover-row);
             }
 
             .default-option__button.selected {

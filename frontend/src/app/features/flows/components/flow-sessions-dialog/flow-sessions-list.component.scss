@@ -65,7 +65,7 @@
 
     // the shared input-number frames itself with the generic input border; keep the red border of an out-of-range value
     ::ng-deep .input__wrapper:not(.input__wrapper--invalid) {
-        border-color: var(--color-ks-line);
+        border-color: var(--color-line);
     }
 }
 

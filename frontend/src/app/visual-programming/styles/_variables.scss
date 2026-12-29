@@ -19,7 +19,7 @@
 
     // "Highlight unused nodes" flow setting
     --vp-unused-node-opacity: 0.6;
-    --vp-unused-minimap-node-outline-color: var(--color-ks-transparent-text-60);
+    --vp-unused-minimap-node-outline-color: var(--color-text-secondary);
 
     // nodes
     --agent-node-accent-color: #8e5cd9;
@@ -28,7 +28,7 @@
     --project-node-accent-color: #5672cd;
     --python-node-accent-color: #ffcf3f;
     --default-node-accent-color: #9f6a00;
-    --schedule-trigger-node-accent-color: var(--color-ks-status-processing);
+    --schedule-trigger-node-accent-color: var(--color-orange);
 
     // connections
     --db-text-1: rgba(60, 60, 67);
@@ -76,7 +76,7 @@
         --project-node-accent-color: #5672cd;
         --python-node-accent-color: #ffcf3f;
         --default-node-accent-color: #9f6a00;
-        --schedule-trigger-node-accent-color: var(--color-ks-status-processing);
+        --schedule-trigger-node-accent-color: var(--color-orange);
 
         // connections
         --db-text-1: rgba(60, 60, 67);

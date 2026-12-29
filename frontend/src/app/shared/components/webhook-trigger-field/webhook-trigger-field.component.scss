@@ -53,7 +53,7 @@
 // Match app-select (app-tooltip) labels to the app-custom-input labels.
 // Anchored to app-select to outrank the tooltip component's own .tooltip-label rule.
 :host ::ng-deep app-select .tooltip-label {
-    color: var(--color-ks-text);
+    color: var(--color-text-primary);
     font-weight: 400;
 }
 

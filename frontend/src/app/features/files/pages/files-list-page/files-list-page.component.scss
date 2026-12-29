@@ -98,7 +98,7 @@
         // A storage drag is live and this tab can be opened by resting on it (spring-loaded tab).
         .tab-drop-available {
             display: inline-flex;
-            background-color: color-mix(in srgb, var(--color-ks-hover-row) 50%, transparent);
+            background-color: color-mix(in srgb, var(--color-hover-row) 50%, transparent);
         }
 
         // The drag is over the tab, about to open it. The ring is an inset box-shadow, not an

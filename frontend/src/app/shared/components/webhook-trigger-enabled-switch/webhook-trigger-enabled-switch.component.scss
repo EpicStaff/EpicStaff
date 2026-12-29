@@ -13,7 +13,7 @@
     &__label {
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         white-space: nowrap;
     }
 
@@ -21,7 +21,7 @@
         display: inline-flex;
         flex-shrink: 0;
         // The shared off track blends into the trigger card's and the node panel's surface (only the knob shows).
-        --color-ks-toggle-track: var(--fog-alpha-20);
+        --toggle-switch-track: var(--fog-alpha-20);
 
         // An inline toggle sits on the text baseline and leaves a gap under it, which
         // pushes the switch above the centre of the row and its label.

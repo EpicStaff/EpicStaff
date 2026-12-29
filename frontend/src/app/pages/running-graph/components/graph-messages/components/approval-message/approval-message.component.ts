@@ -127,11 +127,11 @@ const OUTCOME_ICONS: Record<ApprovalOutcome, string> = {
             }
 
             .outcome-icon--approved {
-                color: var(--color-ks-status-new);
+                color: var(--color-green);
             }
 
             .outcome-icon--rejected {
-                color: var(--color-ks-status-failed);
+                color: var(--color-red);
             }
 
             .outcome-icon--answered {
@@ -139,7 +139,7 @@ const OUTCOME_ICONS: Record<ApprovalOutcome, string> = {
             }
 
             .outcome-icon--timeout {
-                color: var(--color-ks-status-warning);
+                color: var(--color-yellow);
             }
 
             // Under the title, in line with it; keeps the line breaks the flow or the approver wrote.

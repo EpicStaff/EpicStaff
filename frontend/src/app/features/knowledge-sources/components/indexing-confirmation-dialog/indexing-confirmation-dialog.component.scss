@@ -1,11 +1,11 @@
 // The title icon the shell shows: a warning, as on the shared confirmation dialog.
 .indexing-dialog {
-    --dialog-shell-icon-color: var(--color-ks-status-warning);
+    --dialog-shell-icon-color: var(--color-yellow);
 }
 
 .intro {
     margin: 0;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     overflow-wrap: anywhere;
 
     strong {
@@ -42,7 +42,7 @@
     }
 
     &__label {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__value {
@@ -55,7 +55,7 @@
         align-items: center;
         gap: 4px;
         margin: 0;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }
 
@@ -97,7 +97,7 @@
 
 .estimate-message {
     margin: 0;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .attention {
@@ -106,16 +106,16 @@
     gap: 4px;
     // The shared confirmation dialog's caution block: a curved bar, no fill.
     padding: 8px 12px;
-    border-left: 3px solid var(--color-ks-status-warning);
+    border-left: 3px solid var(--color-yellow);
     border-radius: 10px;
 
     &__title {
-        color: var(--color-ks-status-warning);
+        color: var(--color-yellow);
     }
 
     &__text {
         margin: 0;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
 
         strong {
             color: var(--color-text-primary);
@@ -158,7 +158,7 @@
 
     &__count {
         margin-left: auto;
-        color: var(--color-ks-status-warning);
+        color: var(--color-yellow);
         font-variant-numeric: tabular-nums;
     }
 
@@ -167,7 +167,7 @@
         margin: 0;
         padding: 4px 12px;
         overflow-y: auto;
-        border-left: 3px solid var(--color-ks-status-warning);
+        border-left: 3px solid var(--color-yellow);
         border-radius: 10px;
         list-style: none;
     }

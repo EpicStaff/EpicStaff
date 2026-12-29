@@ -177,7 +177,7 @@
         text-overflow: ellipsis;
 
         &:is(:hover, :focus-visible) {
-            background: var(--color-ks-hover-row);
+            background: var(--color-hover-row);
         }
 
         // Inside the scrolling list, which clips anything drawn outside it.

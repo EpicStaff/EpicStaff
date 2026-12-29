@@ -196,7 +196,7 @@
         color: var(--color-text-primary);
 
         &:is(:hover, :focus-visible):not(&--selected):not(&--empty):not(&--past) {
-            background: var(--color-ks-transparent-black-72);
+            background: var(--color-background-tertiary);
         }
 
         &--today:not(&--selected) {

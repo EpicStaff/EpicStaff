@@ -31,7 +31,7 @@
         display: flex;
         flex-wrap: wrap;
         column-gap: 24px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__value {
@@ -45,6 +45,6 @@
     }
 
     &__hint {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }

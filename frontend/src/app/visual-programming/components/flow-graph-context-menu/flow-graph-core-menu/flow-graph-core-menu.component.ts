@@ -105,7 +105,7 @@ const MAC_KEY_GAP = '\u2009';
         `
             .menu-group__title {
                 padding: 12px 16px 4px;
-                color: var(--color-ks-transparent-text-60);
+                color: var(--color-text-secondary);
                 font-size: var(--text-body-small-large-size);
                 font-weight: var(--text-body-small-large-weight);
                 text-transform: uppercase;
@@ -185,7 +185,7 @@ const MAC_KEY_GAP = '\u2009';
             .key-hint {
                 flex-shrink: 0;
                 white-space: nowrap;
-                color: var(--color-ks-transparent-text-60);
+                color: var(--color-text-secondary);
                 font-size: var(--text-body-small-size);
                 font-weight: var(--text-body-small-weight);
                 transition: color 0.2s ease;
@@ -213,7 +213,7 @@ const MAC_KEY_GAP = '\u2009';
                 border-radius: var(--radius-sm);
                 border: none;
                 background: transparent;
-                color: var(--color-ks-transparent-text-60);
+                color: var(--color-text-secondary);
                 cursor: pointer;
                 font-size: 1rem;
                 transition:

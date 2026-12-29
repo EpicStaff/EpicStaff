@@ -65,7 +65,7 @@ table {
     td {
         padding: 0 16px 0 0;
         text-align: left;
-        border-bottom: 1px solid var(--color-ks-line);
+        border-bottom: 1px solid var(--color-line);
 
         &:first-child {
             padding-left: 16px;
@@ -99,7 +99,7 @@ table {
     }
 
     td.col-type {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
     }
@@ -273,7 +273,7 @@ table {
     }
 
     .cell-date__time {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     .actions-container {
