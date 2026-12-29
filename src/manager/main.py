@@ -4,9 +4,9 @@ from zoneinfo import ZoneInfo
 
 import settings
 from db.config import AsyncSessionLocal
+from foundation.utils.monitoring.server import start_monitoring_server
 from helpers.chat_retention_client import ChatRetentionClient
 from helpers.logger import logger
-from monitoring.server import start_monitoring_server
 from repositories.approval_repository import ApprovalRepository
 from repositories.retention_repository import RetentionRepository
 from repositories.session_repository import SessionRepository
