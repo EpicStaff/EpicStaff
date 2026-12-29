@@ -10,6 +10,7 @@ import { FlowService } from '../../../services/flow.service';
 import { createFlowConnection } from '../../connection.factory';
 import { getInputPortRole } from '../../node-port-roles';
 import { buildUuidToBackendIdMap, getConnectionDiff, getNodeDiff } from '../../save/diff';
+import { patchFlowStateWithBackendIds, patchLiveFlowWithBackendIds } from '../../save/patch';
 import { buildBulkSavePayload } from '../../save/payload';
 import { LIVE_AUTHORSHIP, livePython } from '../../testing/live-graph.fixture';
 import { buildImportedFlowModel } from '../build-flow-model-from-graph-dto';
@@ -214,5 +215,73 @@ describe('Human approval node routes', () => {
         );
         expect(saved['approved_next_node_id'] ?? null).toBeNull();
         expect(saved['rejected_next_node_id'] ?? null).toBeNull();
+    });
+});
+
+describe('Human approval node active approvers', () => {
+    /** `flow` with `data` put over the data of its Human approval node. */
+    function withHumanData(flow: FlowModel, data: Record<string, unknown>): FlowModel {
+        return {
+            ...flow,
+            nodes: flow.nodes.map((node) =>
+                node.backendId === HUMAN_ID
+                    ? ({ ...node, data: { ...(node as HumanApprovalNodeModel).data, ...data } } as NodeModel)
+                    : node
+            ),
+        };
+    }
+
+    it('is no change to save on its own, and is not sent with another change', () => {
+        const loaded = withHumanData(mapGraphDtoToFlowModel(graph), { has_active_approvers: true });
+        const approversLeft = withHumanData(loaded, { has_active_approvers: false });
+
+        expect(savePayload(loaded, approversLeft)['human_approval_node_list']).toEqual([]);
+
+        const edited = withHumanData(approversLeft, { message: 'Refund it?' });
+        const [saved] = savePayload(loaded, edited)['human_approval_node_list'] as Record<string, unknown>[];
+        expect(saved['message']).toBe('Refund it?');
+        expect(saved).not.toHaveProperty('has_active_approvers');
+    });
+
+    /**
+     * What the node says about its approvers in the saved baseline and on the canvas, once a save of `sent` is
+     * answered with "member 7 is not active". `live` is the canvas at that moment.
+     */
+    function afterSave(previous: FlowModel, sent: FlowModel, live: FlowModel = sent): unknown[] {
+        const response = {
+            ...graph,
+            human_approval_node_list: [{ ...humanApproval, has_active_approvers: false }],
+        } as unknown as GraphDto;
+        const nodeDiff = getNodeDiff(previous, sent);
+        const baseline = patchFlowStateWithBackendIds(sent, previous, nodeDiff, response);
+        const canvas = patchLiveFlowWithBackendIds(live, baseline, previous, nodeDiff, response);
+        return [baseline, canvas].map(
+            (flow) => (byBackendId(flow, HUMAN_ID) as HumanApprovalNodeModel).data.has_active_approvers
+        );
+    }
+
+    it('is taken from the save response for a node the save created', () => {
+        const loaded = mapGraphDtoToFlowModel(graph);
+
+        expect(afterSave(withoutNode(loaded, HUMAN_ID), asUnsaved(loaded, [HUMAN_ID]))).toEqual([false, false]);
+    });
+
+    it('is taken from the save response for a node that was not part of the save', () => {
+        const loaded = withHumanData(mapGraphDtoToFlowModel(graph), { has_active_approvers: true });
+        const sent = {
+            ...loaded,
+            nodes: loaded.nodes.map((node) =>
+                node.backendId === PAY_OUT_ID ? { ...node, node_name: 'Pay out now' } : node
+            ),
+        };
+
+        expect(afterSave(loaded, sent)).toEqual([false, false]);
+    });
+
+    it('stays unknown on the canvas when the approvers changed while the save was running', () => {
+        const sent = withHumanData(mapGraphDtoToFlowModel(graph), { has_active_approvers: true });
+        const live = withHumanData(sent, { approver_user_ids: [8], has_active_approvers: undefined });
+
+        expect(afterSave(sent, sent, live)).toEqual([false, undefined]);
     });
 });

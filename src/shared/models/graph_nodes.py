@@ -291,10 +291,9 @@ class HumanApprovalNodeData(BaseModel):
 
     The routes are runtime node names, or None for END. The approvers are not sent: crew
     only pauses, and Django notifies them. `id` is the Django node id; crew sends it back
-    as the pause request's `node_id`. Without approvers (`has_approvers` False: none listed,
-    or none still an active member) crew does not pause: the node outputs status `skipped`
-    with no answer and takes the Approved route, or the Answered route of a Choices or
-    Text form.
+    as the pause request's `node_id`. `has_approvers` is False when no listed approver is
+    still an active member. Django refuses to start such a flow, so only a resumed session
+    carries it: crew fails the session at that node, unless it is the one that paused.
     """
 
     id: int

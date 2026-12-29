@@ -56,6 +56,10 @@
         padding-bottom: 8px;
     }
 
+    &__no-limit--hidden {
+        visibility: hidden;
+    }
+
     &__usage {
         display: flex;
         flex-direction: column;

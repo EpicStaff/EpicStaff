@@ -8,8 +8,8 @@ export const DIALOG_SHELL_MAX_HEIGHT = 'calc(100vh - 80px)';
 export const DIALOG_SHELL_MAX_WIDTH = 'calc(100vw - 32px)';
 
 /** The height is repeated in dialog-shell.component.scss. */
-export const LARGE_DIALOG_SHELL_WIDTH = 'calc(100vw - 80px)';
-export const LARGE_DIALOG_SHELL_HEIGHT = 'calc(100vh - 80px)';
+export const LARGE_DIALOG_SHELL_WIDTH = 'calc(100vw - 40px)';
+export const LARGE_DIALOG_SHELL_HEIGHT = 'calc(100vh - 40px)';
 
 export type DialogShellOpenConfig = Required<
     Pick<DialogConfig, 'width' | 'maxWidth' | 'maxHeight' | 'ariaModal' | 'ariaLabelledBy'>

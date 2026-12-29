@@ -21,6 +21,7 @@ import { Subscription } from 'rxjs';
 import { FlowsApiService } from '../../../../features/flows/services/flows-api.service';
 import { IfFlowEditableDirective } from '../../../core/directives/if-flow-editable.directive';
 import { generatePortsForNode } from '../../../core/helpers/helpers';
+import { hasSameApprovers } from '../../../core/helpers/human-approval-approvers.util';
 import {
     formatWaitSeconds,
     HUMAN_APPROVAL_WAIT_MAX_SECONDS,
@@ -39,6 +40,7 @@ import {
 import { HumanApprovalNodeModel } from '../../../core/models/node.model';
 import { BaseSidePanel } from '../../../core/models/node-panel.abstract';
 import { NODE_PANEL_DIFF } from '../../../core/providers/node-panel-diff.token';
+import { SavedFlowStateService } from '../../../services/saved-flow-state.service';
 import { fieldChangeFor, mapFieldRowChanges, showsFieldMarks } from '../../../utils/diff';
 import { DiffFieldMarkChange, DiffFieldMarkComponent } from '../../diff-field-mark/diff-field-mark.component';
 import { InputMapComponent } from '../../input-map/input-map.component';
@@ -239,6 +241,7 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
 
     private readonly panelDiff = inject(NODE_PANEL_DIFF);
     private readonly flowsApi = inject(FlowsApiService);
+    private readonly savedFlowState = inject(SavedFlowStateService);
     /** Every member a search returned while the panel is open, to name the members picked from an earlier search. */
     private readonly seenCandidates = new Map<number, ApproverCandidate>();
     private searchQuery = '';
@@ -398,6 +401,7 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
             message: value.message ?? '',
             approver_user_ids: [...this.pickedIds()],
             approvers: this.savedApprovers(),
+            has_active_approvers: this.knownActiveApprovers(),
             response_type: responseType,
             choices: isChoices ? filledChoices(value.choices ?? []) : [],
             allow_multiple_choices: isChoices && value.allow_multiple_choices === true,
@@ -421,6 +425,23 @@ export class HumanApprovalNodePanelComponent extends BaseSidePanel<HumanApproval
         const byId = new Map(this.listedApprovers().map((approver) => [approver.id, approver]));
         const listed = this.pickedIds().flatMap((id) => byId.get(id) ?? []);
         return [...listed, ...this.listedApprovers().filter((approver) => approver.id === null)];
+    }
+
+    /**
+     * What the server said about the picked approvers; `undefined` for a set it has not judged yet. Going back to the
+     * saved approvers leaves nothing to save, so no save would bring the answer again: it is taken from the saved node.
+     */
+    private knownActiveApprovers(): boolean | undefined {
+        const node = this.node();
+        for (const known of [node, this.savedFlowState.savedNode(node.id)]) {
+            if (
+                known?.type === NodeType.HUMAN_APPROVAL &&
+                hasSameApprovers(known.data.approver_user_ids ?? [], this.pickedIds())
+            ) {
+                return known.data.has_active_approvers;
+            }
+        }
+        return undefined;
     }
 
     private loadCandidates(): void {

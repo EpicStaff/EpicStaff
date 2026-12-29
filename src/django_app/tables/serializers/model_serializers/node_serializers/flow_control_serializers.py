@@ -212,6 +212,11 @@ class HumanApprovalNodeSerializer(
         "READ on memberships, who still gets `approver_user_ids`. Read-only: writes use "
         "`approver_user_ids`."
     )
+    has_active_approvers = serializers.SerializerMethodField(
+        help_text="Whether a listed approver is an active member of the flow's organization; "
+        "a flow with a node that has none cannot run. The same for every caller, also one "
+        "without READ on memberships."
+    )
     # Option text is checked by HumanApprovalNodeValidator, with the codes the editor shows.
     choices = StrippedStringListField(default=list)
     # The range is checked by HumanApprovalNodeValidator, and only while the timeout is on.
@@ -234,6 +239,7 @@ class HumanApprovalNodeSerializer(
             "message",
             "approver_user_ids",
             "approvers",
+            "has_active_approvers",
             "response_type",
             "choices",
             "allow_multiple_choices",
@@ -301,23 +307,25 @@ class HumanApprovalNodeSerializer(
         for field_name in HumanApprovalNode.ROUTE_FIELDS:
             attrs[field_name] = current(field_name) if field_name in form_routes else None
 
+    def to_representation(self, node: HumanApprovalNode) -> dict:
+        # Read by two fields; a node loaded without the graph view's annotated prefetch
+        # needs queries for it, so it is worked out once per node.
+        self._active_approvers = OrgApproverDirectory(node.graph.org_id).active_members_among(
+            node.approver_users.all()
+        )
+        return super().to_representation(node)
+
     @extend_schema_field(HumanApprovalApproverSerializer(many=True))
     def get_approvers(self, node: HumanApprovalNode) -> list[dict]:
         if not self._can_view_members():
             return []
-        users = sorted(node.approver_users.all(), key=lambda user: user.pk)
-        if users and OrgApproverDirectory.is_active_member(users[0]) is None:
-            # Not loaded through the graph view's annotated prefetch: one query per node.
-            active_ids = OrgApproverDirectory(node.graph.org_id).active_member_ids(
-                user.pk for user in users
-            )
-            users = [user for user in users if user.pk in active_ids]
-        else:
-            users = [user for user in users if OrgApproverDirectory.is_active_member(user)]
         return [
             {"id": user.pk, "name": member_display_name(user), "email": user.email}
-            for user in users
+            for user in self._active_approvers
         ]
+
+    def get_has_active_approvers(self, node: HumanApprovalNode) -> bool:
+        return bool(self._active_approvers)
 
     def _can_view_members(self) -> bool:
         # No request (internal use): nobody to show the members to. Resolved once per

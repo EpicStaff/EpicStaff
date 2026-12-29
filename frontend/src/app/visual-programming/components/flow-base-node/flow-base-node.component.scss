@@ -154,6 +154,40 @@
                 @include mixins.node-title-with-number;
                 flex: 1 1 auto;
                 min-width: 0;
+
+                // The number shares the caption's line, so the column keeps its height and needs no lift.
+                &.has-node-number.has-key-value-caption {
+                    transform: none;
+                }
+
+                &.has-node-number.is-number-pinned .node-meta-line .node-number-line {
+                    max-width: 4rem;
+                    margin-right: 6px;
+                }
+
+                .node-meta-line {
+                    display: flex;
+                    align-items: baseline;
+                    min-width: 0;
+
+                    // Collapsed while hidden, so the caption starts at the left edge until the number shows.
+                    .node-number-line {
+                        position: static;
+                        flex: none;
+                        max-width: 0;
+                        margin-right: 0;
+                        overflow: hidden;
+                        transition:
+                            opacity mixins.$node-actions-fade-duration ease mixins.$node-actions-hide-delay,
+                            visibility 0s linear (mixins.$node-actions-hide-delay + mixins.$node-actions-fade-duration),
+                            max-width mixins.$node-actions-fade-duration ease mixins.$node-actions-hide-delay,
+                            margin-right mixins.$node-actions-fade-duration ease mixins.$node-actions-hide-delay;
+                    }
+
+                    .key-value-caption {
+                        min-width: 0;
+                    }
+                }
             }
 
             .title {
@@ -350,6 +384,15 @@
         // As deep as the rule that hides the number, so :hover wins.
         .interactive-node-body .header .title-column.has-node-number {
             @include mixins.node-title-with-number-shown;
+        }
+
+        .interactive-node-body .header .title-column.has-node-number.has-key-value-caption {
+            transform: none;
+        }
+
+        .interactive-node-body .header .title-column.has-node-number .node-meta-line .node-number-line {
+            max-width: 4rem;
+            margin-right: 6px;
         }
 
         .interactive-node-body .header .node-badge--until-hover {

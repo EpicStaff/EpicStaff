@@ -11,6 +11,7 @@ from tables.models import (
     Edge,
     EndNode,
     Graph,
+    HumanApprovalNode,
     SessionCallback,
     StartNode,
     SubGraphNode,
@@ -434,11 +435,21 @@ def _flow_that_runs_itself_inline(acme) -> Graph:
     return flow
 
 
+def _flow_whose_human_node_lost_its_approvers(acme) -> Graph:
+    flow = _runnable_flow(acme, "Approval child")
+    HumanApprovalNode.objects.create(graph=flow, node_name="Approve", message="Approve?")
+    return flow
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     ("make_child_flow", "error"),
     [
         (_flow_that_runs_itself_inline, "subflow is not valid"),
+        (
+            _flow_whose_human_node_lost_its_approvers,
+            "a Human approval node in the subflow has no active approvers",
+        ),
     ],
 )
 def test_invalid_child_flow_reports_its_failed_session(

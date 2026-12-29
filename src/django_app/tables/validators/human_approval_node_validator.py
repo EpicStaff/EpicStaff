@@ -1,6 +1,10 @@
+from collections.abc import Iterable
+
 from rest_framework import serializers
 from rest_framework.exceptions import ErrorDetail
+from utils.graph_utils import node_label
 
+from tables.exceptions import HumanApprovalNodeRunValidationError
 from tables.models import Graph, HumanApprovalNode, SubGraphNode
 from tables.models.base_models import BaseGlobalNode
 from tables.services.approvals.approver_directory import OrgApproverDirectory
@@ -18,11 +22,11 @@ INLINE_SUBFLOW_REFUSAL_MESSAGE = "A Human approval node cannot run inside an inl
 
 
 class HumanApprovalNodeValidator:
-    """Checks the settings a Human approval node is saved with.
+    """Checks the settings a Human approval node is saved with, and that it can run.
 
-    Every problem is reported under the field it belongs to, with the code the editor
-    shows it by; an approver id that repeats another is dropped silently. A node may be
-    saved without approvers or a message: without approvers it does not pause at run time.
+    Every problem in the settings is reported under the field it belongs to, with the code
+    the editor shows it by; an approver id that repeats another is dropped silently. A node
+    may be saved without approvers or a message; only a run needs an active approver.
     """
 
     def validate(
@@ -91,6 +95,35 @@ class HumanApprovalNodeValidator:
         if errors:
             raise serializers.ValidationError(errors)
         return user_ids
+
+    def validate_runnable(
+        self,
+        nodes: Iterable[HumanApprovalNode],
+        *,
+        active_approver_ids: set[int],
+        flow_name: str | None = None,
+    ) -> None:
+        """Refuse a run when a node has no active approver, naming every such node.
+
+        Args:
+            active_approver_ids: The listed approvers who are active members of the
+                flow's organization.
+            flow_name: Names a subflow in the error; None for the flow the user ran.
+
+        Raises:
+            HumanApprovalNodeRunValidationError: Nobody could decide at one of the nodes.
+        """
+        node_labels = [
+            node_label(node_name=node.node_name, node_number=node.node_number)
+            for node in nodes
+            if not self.has_active_approver(node, active_approver_ids)
+        ]
+        if node_labels:
+            raise HumanApprovalNodeRunValidationError(node_labels=node_labels, flow_name=flow_name)
+
+    @staticmethod
+    def has_active_approver(node: HumanApprovalNode, active_approver_ids: set[int]) -> bool:
+        return any(user.pk in active_approver_ids for user in node.approver_users.all())
 
     @staticmethod
     def _choice_error(choices: list[str]) -> ErrorDetail | None:
