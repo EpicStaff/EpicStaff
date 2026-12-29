@@ -99,30 +99,46 @@ def test_a_config_under_another_rag_id_is_404(auth_client, naive_rag_document_co
     assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
-def test_preview_pages_through_this_configs_chunks(auth_client, naive_rag_document_config, chunks):
+@pytest.mark.parametrize("offset", [0, 1], ids=["first-page", "later-page"])
+def test_preview_pages_through_this_configs_chunks(auth_client, naive_rag_document_config, chunks, offset):
     response = auth_client.get(
-        _url("naive-rag-chunks-preview", naive_rag_document_config), {"limit": 2, "offset": 1}
+        _url("naive-rag-chunks-preview", naive_rag_document_config), {"limit": 2, "offset": offset}
     )
 
     assert response.status_code == status.HTTP_200_OK
     assert response.data["total_chunks"] == len(TEXTS)
-    assert (response.data["limit"], response.data["offset"]) == (2, 1)
-    assert [chunk["text"] for chunk in response.data["chunks"]] == TEXTS[1:3]
+    assert (response.data["limit"], response.data["offset"]) == (2, offset)
+    assert [chunk["text"] for chunk in response.data["chunks"]] == TEXTS[offset : offset + 2]
 
 
 @pytest.mark.parametrize(
     ("params", "attr"),
-    [({"limit": "ten"}, "limit"), ({"offset": "one"}, "offset")],
-    ids=["limit-not-integer", "offset-not-integer"],
+    [
+        ({"limit": "ten"}, "limit"),
+        ({"offset": "one"}, "offset"),
+        ({"limit": -1}, "limit"),
+        ({"offset": -1}, "offset"),
+        # Past Postgres's bigint OFFSET, and past the 32-bit cap.
+        ({"offset": "99999999999999999999"}, "offset"),
+        ({"limit": 2147483648}, "limit"),
+    ],
+    ids=[
+        "limit-not-integer",
+        "offset-not-integer",
+        "limit-negative",
+        "offset-negative",
+        "offset-beyond-bigint",
+        "limit-above-int32",
+    ],
 )
-def test_a_preview_page_param_that_is_not_an_integer_is_400_on_that_param(
-    auth_client, naive_rag_document_config, params, attr
+def test_a_preview_page_param_that_is_not_a_non_negative_integer_is_400_on_that_param(
+    auth_client, naive_rag_document_config, chunks, params, attr
 ):
     response = auth_client.get(_url("naive-rag-chunks-preview", naive_rag_document_config), params)
 
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert error_codes(response.json()) == ["invalid"]
-    assert attr_details(response.json()) == [{"attr": attr, "detail": "A valid integer is required."}]
+    assert [item["attr"] for item in attr_details(response.json())] == [attr]
 
 
 def test_preview_of_a_config_under_another_rag_id_is_404(auth_client, naive_rag_document_config):

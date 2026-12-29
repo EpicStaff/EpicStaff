@@ -83,11 +83,27 @@ _DOC_CONFIG_ORG_PATH = "naive_rag__base_rag_type__source_collection__org_id"
 _CHUNK_ORG_PATH = "naive_rag_document_config__naive_rag__base_rag_type__source_collection__org_id"
 
 
+# The largest offset or limit accepted: a 32-bit integer, so offset + limit stays far
+# inside Postgres's bigint OFFSET/LIMIT instead of failing the query as out of range.
+_MAX_INTEGER_QUERY_PARAM = 2**31 - 1
+
+
 def _integer_query_param(request, name: str, default: int) -> int:
+    """Return the integer query param `name` (0 to 2**31 - 1), or `default` when it is absent."""
     try:
-        return int(request.query_params.get(name, default))
+        value = int(request.query_params.get(name, default))
     except ValueError as error:
         raise ValidationError({name: ["A valid integer is required."]}, code="invalid") from error
+    if value < 0:
+        raise ValidationError(
+            {name: ["Ensure this value is greater than or equal to 0."]}, code="invalid"
+        )
+    if value > _MAX_INTEGER_QUERY_PARAM:
+        raise ValidationError(
+            {name: [f"Ensure this value is less than or equal to {_MAX_INTEGER_QUERY_PARAM}."]},
+            code="invalid",
+        )
+    return value
 
 
 class NaiveRagViewSet(OrgScopedServiceViewSetMixin, viewsets.GenericViewSet):
