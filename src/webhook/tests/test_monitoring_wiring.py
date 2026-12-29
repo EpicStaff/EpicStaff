@@ -5,7 +5,7 @@ from prometheus_client import REGISTRY
 
 from app.core.settings import settings
 from app.main import lifespan
-from app.monitoring.server import claim_port
+from foundation.utils.monitoring.server import claim_port
 from app.services import trigger_config_listener as trigger_config_listener_module
 
 

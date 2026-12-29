@@ -14,14 +14,14 @@ from foundation.schemas import (
     ErrorDetailSchema,
     ErrorResponseSchema,
 )
+from foundation.utils.monitoring.http_metrics import RequestMetricsMiddleware
+from foundation.utils.monitoring.server import start_monitoring_server
 from loguru import logger
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.controllers import webhook_routes
 from app.core.settings import settings
-from app.monitoring.http_metrics import RequestMetricsMiddleware
-from app.monitoring.server import start_monitoring_server
 from app.services.redis_service import close_redis_connection, get_redis_service
 from app.services.sender_check import TrustedProxyResolver
 from app.services.trigger_config_listener import TriggerConfigListener
