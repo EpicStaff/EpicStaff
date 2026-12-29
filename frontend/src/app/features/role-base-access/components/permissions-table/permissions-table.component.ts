@@ -1,7 +1,7 @@
 import { _IdGenerator } from '@angular/cdk/a11y';
-import { CdkScrollable } from '@angular/cdk/scrolling';
 import { NgTemplateOutlet } from '@angular/common';
 import {
+    afterRenderEffect,
     ChangeDetectionStrategy,
     Component,
     computed,
@@ -10,6 +10,7 @@ import {
     input,
     output,
     signal,
+    untracked,
     viewChildren,
 } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -55,7 +56,6 @@ const CELL_STATES: Record<TopState, RoleAccessCellState> = { all: 'on', some: 's
         SearchComponent,
         CheckboxComponent,
         ButtonComponent,
-        CdkScrollable,
         MatTooltipModule,
         NgTemplateOutlet,
         HelpTooltipComponent,
@@ -371,6 +371,15 @@ export class PermissionsTableComponent {
         () => `24px minmax(280px, 1fr) repeat(${this.catalog().actions.length}, 100px) 40px`
     );
 
+    /** A new refusal brings its first row, in table order, into view; the rows shown later do not move the page. */
+    private readonly firstRowErrorReveal = afterRenderEffect(() => {
+        const errors = this.rowErrors();
+        if (errors.size === 0) return;
+        untracked(this.resourceRows)
+            .find((row) => errors.has(row.nativeElement.dataset['resourceCode'] ?? ''))
+            ?.nativeElement.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    });
+
     protected readonly flatEntityKinds = FLAT_ENTITY_KINDS_OF_RESOURCE;
     protected readonly filesResource: string = ResourceCode.Files;
 
@@ -665,8 +674,7 @@ export class PermissionsTableComponent {
         requestAnimationFrame(() => {
             if (requestId !== this.scrollRequestId) return;
             const el = host.querySelector<HTMLElement>(`[data-resource-code="${resourceCode}"]`);
-            const container = host.querySelector<HTMLElement>('.perm-table');
-            if (!el || !container) return;
+            if (!el) return;
             let lastTop = el.getBoundingClientRect().top;
             let stableFrames = 0;
             const step = (): void => {
@@ -677,21 +685,14 @@ export class PermissionsTableComponent {
                 if (stableFrames >= 3 || performance.now() >= deadline) {
                     // The row takes the focus, so the keyboard goes on from the row the warning is on.
                     el.focus({ preventScroll: true });
-                    this.scrollRowUnderStickyHeader(container, el);
+                    // The scrolling dialog body stops it below the sticky column headers (its scroll-padding-top).
+                    el.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
                     return;
                 }
                 requestAnimationFrame(step);
             };
             requestAnimationFrame(step);
         });
-    }
-
-    private scrollRowUnderStickyHeader(container: HTMLElement, el: HTMLElement): void {
-        const headers = container.querySelector<HTMLElement>('.perm-headers');
-        const stickyOffset = (headers?.getBoundingClientRect().height ?? 0) + 8;
-        const currentOffset =
-            el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
-        container.scrollTo({ top: Math.max(0, currentOffset - stickyOffset), behavior: 'smooth' });
     }
 
     private itemNouns(row: PermissionMatrixRow): ItemNouns {

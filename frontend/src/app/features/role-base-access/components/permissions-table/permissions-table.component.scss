@@ -3,8 +3,6 @@
 :host {
     display: flex;
     flex-direction: column;
-    flex: 1;
-    min-height: 0;
 }
 
 .perm-toolbar {
@@ -39,20 +37,15 @@
     gap: 12px;
 }
 
+// No scroll of its own: the dialog body scrolls (`permissions-table-scroller`), so the column headers stick to its
+// top. As wide as its widest group, so a narrow dialog scrolls sideways instead of cutting columns off; `clip` keeps
+// the rows inside the rounded frame and, unlike `hidden`, leaves the headers sticky.
 .perm-table {
-    min-height: 0;
-    overflow: auto;
-    // A control tabbed into view stops below what is sticky: the column headers (60px) and, in an open list of items,
-    // its Default Actions row (28px).
-    scroll-padding-top: 96px;
-    @include accordion.frame;
-    position: relative;
-}
-
-// Shared width so the headers and every group stretch to the widest group's width.
-.perm-table-content {
     width: max-content;
     min-width: 100%;
+    overflow: clip;
+    @include accordion.frame;
+    position: relative;
 }
 
 .perm-headers {

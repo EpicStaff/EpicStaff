@@ -14,44 +14,50 @@
         </app-button>
     }
 
-    <!-- ROLE IDENTITY -->
-    <div class="role-identity">
-        <app-user-avatar
-            [name]="role.name | roleDisplayName"
-            class="role-avatar"
-        />
-        <div class="role-info">
-            <span class="role-name">{{ role.name | roleDisplayName }}</span>
-            <span class="role-desc">{{ role.description }}</span>
-        </div>
-    </div>
-
-    <!-- PERMISSIONS (read-only) -->
-    <div class="content">
-        @if (extensionNotice(); as notice) {
-            <p
-                class="permission-notice permission-notice--error"
-                role="alert"
-            >
-                {{ notice }}
-            </p>
-        }
-        @if (entityRowsLoading()) {
-            <p
-                class="rule-hint"
-                role="status"
-            >
-                Loading items…
-            </p>
-        } @else if (catalog(); as cat) {
-            <app-permissions-table
-                [catalog]="cat"
-                [extensionGroups]="extensionRows.groups()"
-                [selectedPermissions]="matrixSelection()"
-                [readonly]="true"
-                [expandableRows]="showsItems"
-                (resourceExpand)="rowsLoader.refreshFirstPage($event)"
+    <!-- One page: the role's name scrolls away with the table; cdkScrollable: tooltips follow it. -->
+    <div
+        class="scroll-body"
+        cdkScrollable
+    >
+        <!-- ROLE IDENTITY -->
+        <div class="role-identity">
+            <app-user-avatar
+                [name]="role.name | roleDisplayName"
+                class="role-avatar"
             />
-        }
+            <div class="role-info">
+                <span class="role-name">{{ role.name | roleDisplayName }}</span>
+                <span class="role-desc">{{ role.description }}</span>
+            </div>
+        </div>
+
+        <!-- PERMISSIONS (read-only) -->
+        <div class="content">
+            @if (extensionNotice(); as notice) {
+                <p
+                    class="permission-notice permission-notice--error"
+                    role="alert"
+                >
+                    {{ notice }}
+                </p>
+            }
+            @if (entityRowsLoading()) {
+                <p
+                    class="rule-hint"
+                    role="status"
+                >
+                    Loading items…
+                </p>
+            } @else if (catalog(); as cat) {
+                <app-permissions-table
+                    [catalog]="cat"
+                    [extensionGroups]="extensionRows.groups()"
+                    [selectedPermissions]="matrixSelection()"
+                    [readonly]="true"
+                    [expandableRows]="showsItems"
+                    (resourceExpand)="rowsLoader.refreshFirstPage($event)"
+                />
+            }
+        </div>
     </div>
 </app-dialog-shell>

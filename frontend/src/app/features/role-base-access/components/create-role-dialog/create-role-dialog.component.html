@@ -32,103 +32,111 @@
         type="primary"
         data-test="role-dialog-save-button"
         [disabled]="!canSubmit()"
+        [tooltip]="missingFieldsHint()"
         (click)="onSubmit()"
     >
         {{ primaryButtonLabel() }}
     </app-button>
 
-    <form
-        class="subheader"
-        [formGroup]="form"
+    <!-- One page: the fields scroll away with the table; cdkScrollable: tooltips and picker lists follow it. -->
+    <div
+        class="scroll-body"
+        cdkScrollable
     >
-        @if (!isEditMode()) {
+        <form
+            class="subheader"
+            [formGroup]="form"
+        >
+            @if (!isEditMode()) {
+                <div class="control">
+                    <label class="label">Organization <span class="required">*</span></label>
+                    <!-- A new role's dialog opens with the focus here, its first field. -->
+                    <app-select
+                        [autofocus]="true"
+                        data-test="role-dialog-organization-select"
+                        placeholder="Select organization..."
+                        [items]="orgOptions()"
+                        [selectedValue]="targetOrgId()"
+                        (changed)="onTargetOrgChanged($event)"
+                    />
+                </div>
+            }
+
             <div class="control">
-                <label class="label">Organization <span class="required">*</span></label>
-                <!-- A new role's dialog opens with the focus here, its first field. -->
-                <app-select
-                    [autofocus]="true"
-                    data-test="role-dialog-organization-select"
-                    placeholder="Select organization..."
-                    [items]="orgOptions()"
-                    [selectedValue]="targetOrgId()"
-                    (changed)="onTargetOrgChanged($event)"
+                <label class="label">Role Name <span class="required">*</span></label>
+                <!-- The edit dialog opens with the focus here: the organization is fixed, so this is its first field. -->
+                <app-custom-input
+                    #nameInput
+                    [autofocus]="isEditMode()"
+                    data-test="role-dialog-name-input"
+                    placeholder="Enter the name..."
+                    ariaLabel="Role Name"
+                    formControlName="name"
                 />
             </div>
-        }
+            <app-validation-errors [control]="form.controls.name" />
 
-        <div class="control">
-            <label class="label">Role Name <span class="required">*</span></label>
-            <!-- The edit dialog opens with the focus here: the organization is fixed, so this is its first field. -->
-            <app-custom-input
-                [autofocus]="isEditMode()"
-                data-test="role-dialog-name-input"
-                placeholder="Enter the name..."
-                ariaLabel="Role Name"
-                formControlName="name"
-            />
-        </div>
-        <app-validation-errors [control]="form.controls.name" />
+            <div class="control">
+                <label class="label">Description</label>
+                <app-custom-input
+                    placeholder="Enter the description..."
+                    ariaLabel="Description"
+                    formControlName="description"
+                />
+            </div>
+            <app-validation-errors [control]="form.controls.description" />
+        </form>
 
-        <div class="control">
-            <label class="label">Description</label>
-            <app-custom-input
-                placeholder="Enter the description..."
-                ariaLabel="Description"
-                formControlName="description"
-            />
-        </div>
-        <app-validation-errors [control]="form.controls.description" />
-    </form>
-
-    <!-- CONTENT: permissions -->
-    <div class="content">
-        @if (extensionNotice(); as notice) {
-            <p
-                class="permission-notice permission-notice--error"
-                role="alert"
-            >
-                {{ notice }}
-            </p>
-        }
-        @if (saveRefusal(); as refusal) {
-            <p
-                class="permission-notice permission-notice--error"
-                role="alert"
-            >
-                {{ refusal }}
-            </p>
-        }
-        @if (leftOutNotice(); as notice) {
-            <p
-                class="permission-notice permission-notice--warning"
-                role="status"
-            >
-                {{ notice }}
-            </p>
-        }
-        @if (entityRowsLoading()) {
-            <p
-                class="rule-hint"
-                role="status"
-            >
-                Loading items…
-            </p>
-        }
-        @if (catalog(); as cat) {
-            <!-- Unticking before the items land would miss them in the list, so the table waits; it stays shown, with
+        <!-- CONTENT: permissions -->
+        <div class="content">
+            @if (extensionNotice(); as notice) {
+                <p
+                    class="permission-notice permission-notice--error"
+                    role="alert"
+                >
+                    {{ notice }}
+                </p>
+            }
+            @if (saveRefusal(); as refusal) {
+                <p
+                    class="permission-notice permission-notice--error"
+                    role="alert"
+                >
+                    {{ refusal }}
+                </p>
+            }
+            @if (leftOutNotice(); as notice) {
+                <p
+                    class="permission-notice permission-notice--warning"
+                    role="status"
+                >
+                    {{ notice }}
+                </p>
+            }
+            @if (entityRowsLoading()) {
+                <p
+                    class="rule-hint"
+                    role="status"
+                >
+                    Loading items…
+                </p>
+            }
+            @if (catalog(); as cat) {
+                <!-- Unticking before the items land would miss them in the list, so the table waits; it stays shown, with
                  the types open as they were. -->
-            <app-permissions-table
-                [attr.inert]="entityRowsLoading() ? '' : null"
-                [catalog]="cat"
-                [extensionGroups]="extensionRows.groups()"
-                [selectedPermissions]="matrixSelection()"
-                [disabledPermissions]="disabledPermissions()"
-                [rowErrors]="rowErrors()"
-                [expandableRows]="true"
-                (extensionCellsToggle)="extensionRows.setSelected($event.keys, $event.select)"
-                (extensionSelectionReplace)="extensionRows.replaceSelection($event)"
-                (resourceExpand)="rowsLoader.refreshFirstPage($event)"
-            />
-        }
+                <app-permissions-table
+                    [attr.inert]="entityRowsLoading() ? '' : null"
+                    [catalog]="cat"
+                    [extensionGroups]="extensionRows.groups()"
+                    [selectedPermissions]="matrixSelection()"
+                    [disabledPermissions]="disabledPermissions()"
+                    [rowErrors]="rowErrors()"
+                    [expandableRows]="true"
+                    (extensionCellsToggle)="extensionRows.setSelected($event.keys, $event.select)"
+                    (extensionSelectionReplace)="extensionRows.replaceSelection($event)"
+                    (resourceExpand)="rowsLoader.refreshFirstPage($event)"
+                />
+            }
+        </div>
     </div>
 </app-dialog-shell>

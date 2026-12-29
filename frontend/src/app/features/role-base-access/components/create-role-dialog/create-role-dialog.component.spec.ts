@@ -3,6 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
 import { By } from '@angular/platform-browser';
 import { SelectComponent } from '@shared/components';
 import {
@@ -1114,6 +1115,116 @@ describe('CreateRoleDialogComponent rules on single items', () => {
             }).toEqual({ rows, top });
             expect(toast.error).not.toHaveBeenCalled();
         });
+    });
+
+    describe('pointing at what blocks a save', () => {
+        // jsdom has no scrollIntoView.
+        let scrollIntoView: Mock;
+        beforeEach(() => {
+            scrollIntoView = vi.fn();
+            Element.prototype.scrollIntoView = scrollIntoView;
+        });
+        afterEach(() => delete (Element.prototype as Partial<Element>).scrollIntoView);
+
+        /** The hover of the primary button (app-button shows its `tooltip` input, also while disabled). */
+        function primaryHover(): string {
+            return fixture.debugElement
+                .query((found) => found.nativeElement === primaryButton())
+                .injector.get(MatTooltip).message;
+        }
+
+        function nameInput(): HTMLInputElement {
+            return element.querySelector<HTMLInputElement>('[data-test="role-dialog-name-input"] input')!;
+        }
+
+        function typeName(name: string): void {
+            nameInput().value = name;
+            nameInput().dispatchEvent(new Event('input'));
+            settle();
+        }
+
+        /** What the dialog shows between the Role Name input and the Description label. */
+        function textUnderRoleName(): string {
+            const descriptionLabel = Array.from(element.querySelectorAll('label')).find(
+                (label) => label.textContent?.trim() === 'Description'
+            )!;
+            const range = document.createRange();
+            range.setStartAfter(element.querySelector('[data-test="role-dialog-name-input"]')!);
+            range.setEndBefore(descriptionLabel);
+            return range.toString().trim();
+        }
+
+        it.each([
+            { organization: null, name: '', hover: 'Choose an organization and enter a role name.' },
+            { organization: null, name: 'Forecasters', hover: 'Choose an organization.' },
+            { organization: ORG_A.id, name: '', hover: 'Enter a role name.' },
+        ])(
+            'names what is missing in the hover of the disabled Create: organization $organization, name "$name"',
+            ({ organization, name, hover }) => {
+                render({});
+                if (organization !== null) {
+                    chooseOrganization(organization);
+                    answerOrganizationItemLoad(organization, []);
+                }
+                if (name) typeName(name);
+
+                expect({ disabled: primaryButton().disabled, hover: primaryHover() }).toEqual({
+                    disabled: true,
+                    hover,
+                });
+            }
+        );
+
+        it('shows a role name already used under Role Name and focuses it, without a toast', () => {
+            renderCreating();
+            settle();
+            primaryButton().focus();
+            clickPrimary();
+
+            http.expectOne({ method: 'POST', url: ROLES_URL }).flush(
+                errorEnvelope('role_name_conflict', 'A role with this name already exists in this organization.'),
+                { status: 400, statusText: 'Bad Request' }
+            );
+            settle();
+
+            expect({
+                errorUnderRoleName: textUnderRoleName() !== '',
+                focused: document.activeElement === nameInput(),
+                toast: toast.error.mock.calls.length,
+            }).toEqual({ errorUnderRoleName: true, focused: true, toast: 0 });
+        });
+
+        it('scrolls the first refused row of the table into view', () => {
+            changeAndSaveEditing();
+            // The files are named first in the refusal; the Flows row comes first in the table.
+            expectDryRun().flush(
+                entityRefusalEnvelope(
+                    'You cannot grant permissions you do not have in this organization.',
+                    {
+                        denied_entities: [
+                            { entity_type: 'file', id: 4, name: 'reports/', action: ActionCode.Update },
+                            { entity_type: 'flow', id: 1, name: 'Billing', action: ActionCode.Export },
+                        ],
+                    },
+                    'permission_escalation_denied'
+                ),
+                { status: 403, statusText: 'Forbidden' }
+            );
+            settle();
+
+            const flowsRow = element.querySelector(`[data-resource-code="${ResourceCode.Flows}"]`)!;
+            const flowsRowError = flowsRow.nextElementSibling;
+            expect(flowsRowError?.matches('.row-error')).toBe(true);
+            expect([flowsRow, flowsRowError]).toContain(scrollIntoView.mock.contexts[0]);
+        });
+
+        /** Ticks Export for every flow of the role being edited, then saves. */
+        function changeAndSaveEditing(): void {
+            renderEditing();
+            cellBox(ResourceCode.Flows, 2).click();
+            settle();
+            clickPrimary();
+        }
     });
 
     describe('keeping the top cells steady while the items reload', () => {

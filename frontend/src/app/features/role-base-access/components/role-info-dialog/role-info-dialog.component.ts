@@ -1,4 +1,5 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -40,6 +41,7 @@ import { PermissionsTableComponent } from '../permissions-table/permissions-tabl
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         ButtonComponent,
+        CdkScrollable,
         DialogShellComponent,
         PermissionsTableComponent,
         UserAvatarComponent,

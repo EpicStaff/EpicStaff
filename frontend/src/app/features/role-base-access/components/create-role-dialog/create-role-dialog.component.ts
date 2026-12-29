@@ -1,6 +1,16 @@
 import { Dialog, DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
+import {
+    ChangeDetectionStrategy,
+    Component,
+    computed,
+    DestroyRef,
+    inject,
+    OnInit,
+    signal,
+    viewChild,
+} from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import {
@@ -72,6 +82,7 @@ interface RoleFieldError {
 }
 
 const ESCALATION_FALLBACK = "You can't grant permissions you don't have in that organization.";
+const ROLE_NAME_CONFLICT = 'A role with this name already exists in the organization.';
 
 @Component({
     selector: 'app-create-role-dialog',
@@ -80,6 +91,7 @@ const ESCALATION_FALLBACK = "You can't grant permissions you don't have in that 
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [
         ButtonComponent,
+        CdkScrollable,
         CustomInputComponent,
         DialogShellComponent,
         EnterSubmitDirective,
@@ -91,6 +103,9 @@ const ESCALATION_FALLBACK = "You can't grant permissions you don't have in that 
     providers: [PermissionExtensionRowsService, RoleAccessDraft, RoleAccessRowsLoader],
 })
 export class CreateRoleDialogComponent implements OnInit {
+    /** Takes the focus when the server refuses the name. */
+    private readonly nameInput = viewChild.required<CustomInputComponent>('nameInput');
+
     private dialogRef = inject<DialogRef<CreateRoleDialogResult>>(DialogRef);
     private dialogData = inject<CreateRoleDialogData>(DIALOG_DATA, { optional: true });
     private permissionsService = inject(PermissionsService);
@@ -178,6 +193,20 @@ export class CreateRoleDialogComponent implements OnInit {
 
     private readonly formIsValid = toSignal(this.form.statusChanges.pipe(map(() => this.form.valid)), {
         initialValue: this.form.valid,
+    });
+
+    private readonly nameValue = toSignal(this.form.controls.name.valueChanges, {
+        initialValue: this.form.controls.name.value,
+    });
+
+    /** What a required field lacks, said in the hover of the disabled Create/Save; empty when none is missing. */
+    protected readonly missingFieldsHint = computed(() => {
+        const organizationMissing = !this.isEditMode() && this.targetOrgId() === null;
+        const nameMissing = this.nameValue().trim() === '';
+        if (organizationMissing && nameMissing) return 'Choose an organization and enter a role name.';
+        if (organizationMissing) return 'Choose an organization.';
+        if (nameMissing) return 'Enter a role name.';
+        return '';
     });
 
     readonly canSubmit = computed(() => {
@@ -478,7 +507,7 @@ export class CreateRoleDialogComponent implements OnInit {
     private handleError(err: HttpErrorResponse): void {
         const code = extractErrorCode(err);
         if (code === 'role_name_conflict') {
-            this.toast.error('A role with this name already exists in the organization.');
+            this.showNameConflict();
             return;
         }
         if (code === 'permission_escalation_denied') {
@@ -494,6 +523,14 @@ export class CreateRoleDialogComponent implements OnInit {
             return;
         }
         this.toast.error(extractServerMessage(err) ?? 'Failed to save role');
+    }
+
+    /** Under Role Name, which takes the focus (and so scrolls into view). */
+    private showNameConflict(): void {
+        const name = this.form.controls.name;
+        name.setErrors({ server: [ROLE_NAME_CONFLICT] });
+        name.markAsTouched();
+        this.nameInput().inputEl.nativeElement.focus();
     }
 
     /** The refused items under their rows; a refusal about no item, or about items the admin can't see, on top. */

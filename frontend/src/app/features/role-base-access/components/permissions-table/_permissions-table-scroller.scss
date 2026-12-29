@@ -1,0 +1,9 @@
+// The dialog body around a permissions table: it scrolls as one page (the fields above the table included), and the
+// table's column headers stick to its top. A control tabbed into view stops below what is sticky: the column headers
+// (60px) and, in an open list of items, its future permissions row (28px).
+@mixin permissions-table-scroller {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    scroll-padding-top: 96px;
+}

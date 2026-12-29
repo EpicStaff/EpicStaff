@@ -1,11 +1,15 @@
 @use '../permissions-table/permission-notice' as permission-notice;
+@use '../permissions-table/permissions-table-scroller' as scroller;
 
 @include permission-notice.permission-notice;
 @include permission-notice.rule-hint;
 
+.scroll-body {
+    @include scroller.permissions-table-scroller;
+}
+
 .role-identity {
     display: flex;
-    flex-shrink: 0;
     align-items: center;
     gap: 24px;
     padding: 24px var(--space-4xl) 0;
@@ -36,9 +40,6 @@
 }
 
 .content {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 12px;
