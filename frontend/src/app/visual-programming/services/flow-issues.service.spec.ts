@@ -138,13 +138,14 @@ describe('FlowIssuesService', () => {
         });
     });
 
-    // The issues panel lists the node header's warnings: a file the agent asks for that the flow gives nothing of.
+    // A file request the flow gives less of than asked runs anyway: a warning, on the node and in the issues panel.
     it.each([
-        { case: 'nothing given', givenActions: [], warnings: 1 },
-        { case: 'all given', givenActions: ['read', 'update'], warnings: 0 },
+        { case: 'nothing given', givenActions: [], warns: true },
+        { case: 'less given than asked', givenActions: ['read'], warns: true },
+        { case: 'all given', givenActions: ['read', 'update'], warns: false },
     ])(
-        'warns about a saved agent node whose surfaces ask for a file the flow does not give: $case',
-        ({ givenActions, warnings }) => {
+        'warns about a saved agent node whose surfaces ask for more file access than the flow gives: $case',
+        ({ givenActions, warns }) => {
             const FLOW_ID = 42;
             const agent = mapAgentNodeToModel({ ...liveAgent, agent_definition: 3 });
             TestBed.inject(FlowService).setFlow({ nodes: [agent], connections: [], storageFilePermissions: [] });
@@ -171,11 +172,25 @@ describe('FlowIssuesService', () => {
                     ],
                 });
 
+            const expected = warns ? [['warning', 'Missing file access']] : [];
+            expect(service.nodeWarnings(agent).map((badge) => [badge.kind, badge.label])).toEqual(expected);
             expect(
-                service.issues().filter((issue) => issue.type === 'warning' && issue.path === agent.id)
-            ).toHaveLength(warnings);
+                service
+                    .issues()
+                    .filter((issue) => issue.type === 'warning' && issue.path === agent.id)
+                    .map((issue) => [issue.type, issue.title])
+            ).toEqual(expected);
         }
     );
+
+    // A node the server refuses to run with shows an error badge, as the issues panel lists it.
+    it('shows "No agent" on a saved agent node whose agent is gone as an error', () => {
+        const agent = mapAgentNodeToModel(liveAgent);
+        TestBed.inject(FlowService).setFlow({ nodes: [agent], connections: [], storageFilePermissions: [] });
+
+        expect(service.nodeWarnings(agent).map((badge) => [badge.kind, badge.label])).toEqual([['error', 'No agent']]);
+        expect(service.issues().map((issue) => [issue.type, issue.title])).toContainEqual(['error', 'No agent']);
+    });
 
     describe('Human Approval node', () => {
         const NONE_LISTED = { approver_user_ids: [], approvers: [] };
@@ -197,7 +212,10 @@ describe('FlowIssuesService', () => {
             const node = approvalNode({ ...NONE_LISTED, message: '' });
             showNode(node);
 
-            expect(badgeLabels(node)).toEqual(['No approvers', 'No message']);
+            expect(service.nodeWarnings(node).map((badge) => [badge.kind, badge.label])).toEqual([
+                ['error', 'No approvers'],
+                ['warning', 'No message'],
+            ]);
             expect(listedIssues()).toEqual([
                 ['error', 'No approvers'],
                 ['warning', 'No message'],

@@ -20,7 +20,13 @@ import { WebhookTriggerStatesStorageService } from '../../services/webhook-trigg
 import { mapGraphDtoToFlowModel } from '../../utils/load/map-graph-dto-to-flow-model';
 import { mapAgentNodeToModel } from '../../utils/load/nodes/agent-node.mapper';
 import { mapSubGraphNodeToModel } from '../../utils/load/nodes/subgraph-node.mapper';
-import { LIVE_NODE_ID, LIVE_WEBHOOK_TRIGGER_ID, liveAgent, liveGraph } from '../../utils/testing/live-graph.fixture';
+import {
+    LIVE_NODE_ID,
+    LIVE_WEBHOOK_TRIGGER_ID,
+    liveAgent,
+    liveGraph,
+    liveSubgraph,
+} from '../../utils/testing/live-graph.fixture';
 import { FlowBaseNodeComponent } from './flow-base-node.component';
 
 /** The node reads webhook trigger states through services that need HttpClient; only trigger nodes send a request. */
@@ -231,15 +237,10 @@ describe('FlowBaseNodeComponent agent model warning', () => {
     });
 });
 
-describe('FlowBaseNodeComponent warning of files the flow does not give an agent', () => {
+describe('FlowBaseNodeComponent header badge colour', () => {
     const FLOW_ID = 42;
-    const MISSING_FILES_HOVER = 'Some files this agent asks for are not in the flow files.';
 
-    /**
-     * The saved agent node, after the editor loaded the summary of the saved flow: its surfaces ask View and Edit on
-     * `finance/`, and the flow gives `givenActions` of it.
-     */
-    function render(givenActions: string[]): HTMLElement {
+    beforeEach(() =>
         TestBed.configureTestingModule({
             providers: [
                 ...HTTP_PROVIDERS,
@@ -248,7 +249,11 @@ describe('FlowBaseNodeComponent warning of files the flow does not give an agent
                 { provide: LlmConfigStorageService, useValue: { isConfigsLoaded: signal(false), configs: signal([]) } },
                 { provide: KeyValueTablesStorageService, useValue: { tables: signal([]), loadTables: () => of([]) } },
             ],
-        });
+        })
+    );
+
+    /** The summary of the saved flow: the agent node's surfaces ask View and Edit on `finance/`, the flow gives View. */
+    function loadSummaryGivingLessThanAsked(): void {
         TestBed.inject(FlowFileAccessStore).load(FLOW_ID);
         TestBed.inject(HttpTestingController)
             .expectOne((request) => request.url.endsWith(`graphs/${FLOW_ID}/storage-access-summary/`))
@@ -265,30 +270,47 @@ describe('FlowBaseNodeComponent warning of files the flow does not give an agent
                                 storage_file: 14,
                                 reference_names: { storage_file: 'finance/' },
                                 requested_actions: ['read', 'update'],
-                                given_actions: givenActions,
+                                given_actions: ['read'],
                             },
                         ],
                     },
                 ],
             });
+    }
+
+    /** The tone class of the node's one header badge: `status-badge--error` is red, `status-badge--warning` yellow. */
+    function badgeTone(node: NodeModel): string | undefined {
         const fixture = TestBed.createComponent(FlowBaseNodeComponent);
-        fixture.componentRef.setInput('node', mapAgentNodeToModel({ ...liveAgent, agent_definition: 3 }));
+        fixture.componentRef.setInput('node', node);
         fixture.detectChanges();
-        return fixture.nativeElement;
+        const badges = fixture.nativeElement.querySelectorAll('.node-badge .status-badge');
+        expect(badges).toHaveLength(1);
+        return Array.from<string>(badges[0].classList).find((name) =>
+            ['status-badge--error', 'status-badge--warning'].includes(name)
+        );
     }
 
-    /** The hovers of the node's header badge: one warning's own, or every warning of a chip on its own line. */
-    function badgeHovers(host: HTMLElement): string {
-        return Array.from<HTMLElement>(host.querySelectorAll('.node-badge'))
-            .map((badge) => getDebugNode(badge)!.injector.get(MatTooltip).message)
-            .join('\n');
-    }
-
+    // Red when the run is refused, yellow when it runs anyway.
     it.each([
-        { case: 'nothing given', givenActions: [], warns: true },
-        { case: 'less given', givenActions: ['read'], warns: false },
-        { case: 'all given', givenActions: ['read', 'update'], warns: false },
-    ])('shows the badge only when the flow gives nothing of a request: $case', ({ givenActions, warns }) => {
-        expect(badgeHovers(render(givenActions)).includes(MISSING_FILES_HOVER)).toBe(warns);
+        {
+            case: 'a file request given less than asked',
+            node: () => {
+                loadSummaryGivingLessThanAsked();
+                return mapAgentNodeToModel({ ...liveAgent, agent_definition: 3 });
+            },
+            tone: 'status-badge--warning',
+        },
+        { case: 'No agent', node: () => mapAgentNodeToModel(liveAgent), tone: 'status-badge--error' },
+        {
+            case: 'Missing flow',
+            node: () =>
+                ({
+                    ...mapSubGraphNodeToModel({ ...liveSubgraph, subgraph: null, subgraph_detail: null }),
+                    isBlocked: true,
+                }) as NodeModel,
+            tone: 'status-badge--error',
+        },
+    ])('paints the badge for $case as $tone', ({ node, tone }) => {
+        expect(badgeTone(node())).toBe(tone);
     });
 });

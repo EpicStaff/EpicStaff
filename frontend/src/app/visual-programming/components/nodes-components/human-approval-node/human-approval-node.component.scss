@@ -19,4 +19,11 @@
         color: var(--red-405);
         border: 1px solid var(--red-400-alpha-60);
     }
+
+    // A warning (the run is not refused): yellow, as in the Issues panel.
+    .blocked-badge--warning {
+        background: color-mix(in srgb, var(--color-yellow) 15%, transparent);
+        color: var(--color-yellow);
+        border-color: color-mix(in srgb, var(--color-yellow) 60%, transparent);
+    }
 }

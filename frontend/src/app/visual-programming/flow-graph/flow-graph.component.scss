@@ -710,7 +710,12 @@ app-nodes-search {
     color: var(--fog-alpha-16);
     font-size: 1.25rem;
 
+    // Yellow while only warnings are listed, red once an error is.
     &.has-issues {
+        color: var(--color-warning);
+    }
+
+    &.has-errors {
         color: var(--color-error);
     }
 }
