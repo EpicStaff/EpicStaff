@@ -34,7 +34,7 @@
         }
 
         &--invalid {
-            border-color: var(--color-ks-status-failed);
+            border-color: var(--color-red);
         }
 
         &--placeholder .selector__text {
@@ -116,11 +116,11 @@
         }
 
         &:is(:hover, :focus-visible) {
-            background: var(--color-ks-hover-row);
+            background: var(--color-hover-row);
         }
 
         &--selected {
-            background: var(--color-ks-hover-row);
+            background: var(--color-hover-row);
         }
     }
 

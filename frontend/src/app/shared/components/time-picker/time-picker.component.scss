@@ -161,7 +161,7 @@
         }
 
         &:is(:hover, :focus-visible) {
-            background: var(--color-ks-transparent-black-72);
+            background: var(--color-background-tertiary);
         }
 
         // Inside the list, which clips anything drawn outside it.

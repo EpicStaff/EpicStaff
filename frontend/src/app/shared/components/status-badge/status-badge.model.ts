@@ -6,7 +6,7 @@ export type StatusBadgeTone = 'success' | 'error' | 'warning' | 'orange' | 'info
  * dot): the same tokens status-badge.component.scss paints the badge's text with.
  */
 export const STATUS_BADGE_TONE_COLORS: Readonly<Record<StatusBadgeTone, string>> = {
-    success: 'var(--color-ks-status-new)',
+    success: 'var(--color-green)',
     error: 'var(--color-status-error)',
     warning: 'var(--color-status-warning)',
     orange: 'var(--color-status-waiting)',

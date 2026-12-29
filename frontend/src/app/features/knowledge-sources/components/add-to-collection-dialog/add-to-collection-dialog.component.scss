@@ -14,13 +14,13 @@
 .hint {
     margin: 0;
     font-size: 0.75rem;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 
     &--warning {
-        color: var(--color-ks-status-warning);
+        color: var(--color-yellow);
     }
 
     &--error {
-        color: var(--color-ks-status-failed);
+        color: var(--color-red);
     }
 }

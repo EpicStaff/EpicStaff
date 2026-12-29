@@ -168,7 +168,7 @@
     }
 
     &__th-required {
-        color: var(--color-ks-status-failed, #dc2626);
+        color: var(--color-red);
         margin-left: 2px;
     }
 
@@ -221,7 +221,7 @@
         vertical-align: middle;
 
         &--invalid {
-            box-shadow: inset 0 0 0 1px var(--color-ks-status-failed, #dc2626);
+            box-shadow: inset 0 0 0 1px var(--color-red);
         }
 
         &:has(.dt__cell-input:focus, .selector__btn--open, .selector__btn:focus-visible) {
@@ -433,7 +433,7 @@
     padding: 8px 8px 8px 16px;
     margin-top: 8px;
     border-radius: 8px;
-    border-left: 2px solid var(--color-ks-status-failed);
+    border-left: 2px solid var(--color-red);
 
     &__list {
         flex: 1;
@@ -447,7 +447,7 @@
 
     &__msg {
         font-size: 0.75rem;
-        color: var(--color-ks-status-failed);
+        color: var(--color-red);
         line-height: 1.4;
     }
 }

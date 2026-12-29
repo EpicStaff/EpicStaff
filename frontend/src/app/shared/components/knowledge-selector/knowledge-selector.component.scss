@@ -45,7 +45,7 @@
             }
 
             &--invalid {
-                border-color: var(--color-ks-status-failed);
+                border-color: var(--color-red);
             }
 
             &--placeholder .selector__text {
@@ -170,7 +170,7 @@
         white-space: nowrap;
 
         &--muted {
-            color: var(--color-ks-transparent-text-20);
+            color: var(--color-white-tertiary);
         }
     }
 

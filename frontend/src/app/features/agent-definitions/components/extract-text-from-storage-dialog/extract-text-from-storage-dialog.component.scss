@@ -77,7 +77,7 @@
         width: max-content;
 
         &:nth-child(even) {
-            background-color: var(--color-ks-transparent-black-28);
+            background-color: var(--color-transparent-black);
         }
 
         &:is(:hover, :has(> .picker__item-name:focus-visible)) {

@@ -25,8 +25,7 @@
     height: var(--control-height-md);
     padding: 12px 8px;
     box-sizing: border-box;
-    // Figma's Line is #2B2D30; the nearest token is --color-ks-line (#2c2c2e).
-    border: 1px solid var(--color-ks-line);
+    border: 1px solid var(--color-line);
     background: transparent;
     color: var(--color-text-primary);
     font-size: var(--text-body-medium-size);

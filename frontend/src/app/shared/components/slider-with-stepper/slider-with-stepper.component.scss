@@ -54,13 +54,13 @@
         height: var(--control-height-sm);
         flex-shrink: 0;
         padding: 0;
-        background: var(--color-ks-line, #2b2d30);
+        background: var(--color-line);
         border: none;
         color: var(--color-text-primary, #d9d9de);
         cursor: pointer;
 
         &:is(:hover, :focus-visible):not(:disabled) {
-            background: var(--color-ks-hover-row, #3a3e48);
+            background: var(--color-hover-row);
         }
 
         // The controls clip anything drawn outside them.

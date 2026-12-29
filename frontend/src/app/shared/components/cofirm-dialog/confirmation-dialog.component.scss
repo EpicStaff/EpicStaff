@@ -1,6 +1,6 @@
 .dialog-message {
     font-size: 0.875rem;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     margin: 0;
     line-height: 1.5;
     word-wrap: break-word;
@@ -131,7 +131,7 @@
 }
 
 .breakdown-item-label {
-    color: var(--color-ks-transparent-text-80);
+    color: var(--color-text-primary);
     overflow-wrap: anywhere;
 }
 
@@ -158,13 +158,13 @@
 
 .dialog-container.warning .caution-block,
 .dialog-container.warning .breakdown-list {
-    border-left-color: var(--color-ks-status-warning);
+    border-left-color: var(--color-yellow);
 }
 .dialog-container.warning .breakdown-total {
-    color: var(--color-ks-status-warning);
+    color: var(--color-yellow);
 }
 .dialog-container.warning .caution-title {
-    color: var(--color-ks-status-warning);
+    color: var(--color-yellow);
 }
 .dialog-container.info .caution-block,
 .dialog-container.info .breakdown-list {
@@ -184,7 +184,7 @@
 
     // Same secondary colour as `.dialog-message`; <strong> stays white.
     .caution-message {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }
 
@@ -230,7 +230,7 @@
 .verification-label {
     font-size: var(--text-body-size);
     line-height: var(--text-body-line-height);
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     overflow-wrap: anywhere;
 
     strong {
@@ -260,7 +260,7 @@
     align-items: center;
     gap: 8px;
     font-size: var(--text-body-size);
-    color: var(--color-ks-transparent-text-80);
+    color: var(--color-text-primary);
     cursor: pointer;
     user-select: none;
 }
@@ -270,7 +270,7 @@
     --dialog-shell-icon-color: var(--color-error);
 }
 .dialog-container.warning {
-    --dialog-shell-icon-color: var(--color-ks-status-warning);
+    --dialog-shell-icon-color: var(--color-yellow);
 }
 .dialog-container.info {
     --dialog-shell-icon-color: var(--accent-color);

@@ -94,7 +94,7 @@
         border: none;
         border-radius: var(--radius-sm);
         background: transparent;
-        color: var(--color-ks-transparent-text-80);
+        color: var(--color-text-primary);
         cursor: pointer;
         opacity: 0;
         transition:
@@ -125,7 +125,7 @@
         color: var(--text-secondary-60);
 
         &.empty {
-            color: var(--color-ks-transparent-text-20);
+            color: var(--color-white-tertiary);
         }
     }
 

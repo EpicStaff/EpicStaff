@@ -21,7 +21,7 @@
 
 // The expanded content under a header.
 @mixin body {
-    background: var(--color-ks-transparent-black-28);
+    background: var(--color-transparent-black);
 }
 
 // On the header itself: a native button, or a row holding one.
@@ -32,7 +32,7 @@
     gap: 8px;
     padding: 4px 8px;
     width: 100%;
-    background: var(--color-ks-background);
+    background: var(--color-background-primary);
     border: none;
     border-bottom: 2px solid var(--color-divider-subtle);
     color: var(--color-text-primary);

@@ -88,7 +88,7 @@
         display: flex;
         align-items: center;
         gap: 4px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__content {
@@ -184,8 +184,7 @@
         height: var(--control-height-sm);
         padding: 0 8px;
         box-sizing: border-box;
-        // Figma's #2B2D30; the nearest semantic token is --color-ks-line (#2c2c2e).
-        border: 1px solid var(--color-ks-line);
+        border: 1px solid var(--color-line);
         border-radius: var(--radius-sm);
         background: transparent;
         color: var(--color-text-primary);
@@ -224,7 +223,7 @@
     }
 
     &__chip-icon {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     // Test conversations: the message's action payloads, open under its buttons, in a 714 × 280 frame, 4px below them.
@@ -235,8 +234,7 @@
         height: 280px;
         box-sizing: border-box;
         overflow: hidden;
-        // Figma's #2B2D30; the nearest semantic token is --color-ks-line (#2c2c2e).
-        border: 1px solid var(--color-ks-line);
+        border: 1px solid var(--color-line);
         border-radius: 10px;
     }
 
@@ -256,8 +254,7 @@
             min-height: 42px;
             padding: 12px;
             box-sizing: border-box;
-            // Figma's #2B2D30; the nearest semantic token is --color-ks-line (#2c2c2e).
-            background-color: var(--color-ks-line);
+            background-color: var(--color-line);
             color: var(--color-text-primary);
         }
 
@@ -340,7 +337,7 @@
     // An operator joined: the success colours.
     &--joined {
         background: var(--transparent-green-8);
-        color: var(--color-ks-status-new);
+        color: var(--color-green);
     }
 
     // Two in a row (queued, then joined) are 8px apart, not the thread's 12px.

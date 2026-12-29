@@ -18,7 +18,7 @@
         padding: 12px;
         // A host that stacks the list under another block sets this to square the shared edge.
         border-radius: var(--flow-node-list-radius, 8px);
-        background: var(--color-ks-transparent-black-28);
+        background: var(--color-transparent-black);
     }
 
     // Search on the left, the filter at its own width on the right. A host can narrow the search
@@ -101,7 +101,7 @@
         // --flow-node-list-row-hover: transparent.
         &:hover,
         &:has(> .flow-node-list__node-name:focus-visible) {
-            background: var(--flow-node-list-row-hover, var(--color-ks-hover-row));
+            background: var(--flow-node-list-row-hover, var(--color-hover-row));
         }
 
         // The name button does the row's action, so the row shows its keyboard focus; inside, as the list clips
@@ -151,7 +151,7 @@
         cursor: pointer;
 
         &:is(:hover, :focus-visible):not(:disabled) {
-            background: var(--color-ks-hover-row);
+            background: var(--color-hover-row);
         }
 
         &:disabled {

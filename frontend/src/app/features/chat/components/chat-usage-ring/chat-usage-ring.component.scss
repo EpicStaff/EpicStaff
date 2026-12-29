@@ -20,11 +20,11 @@
     --bar-color: var(--accent-color);
 
     &--warning {
-        --bar-color: var(--color-ks-status-warning);
+        --bar-color: var(--color-yellow);
     }
 
     &--full {
-        --bar-color: var(--color-ks-status-failed);
+        --bar-color: var(--color-red);
     }
 
     &:focus-visible {

@@ -537,7 +537,7 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     align-items: center;
     height: 28px;
     padding: 0 0 0 0.75rem;
-    background-color: var(--color-ks-transparent-black-28);
+    background-color: var(--color-transparent-black);
     box-shadow: inset 0 -1px 0 var(--graphite-750);
     cursor: default;
 
@@ -546,7 +546,7 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     }
 
     &:is(:hover, :focus-visible) {
-        background-color: color-mix(in srgb, var(--color-ks-transparent-black-28) 88%, var(--white));
+        background-color: color-mix(in srgb, var(--color-transparent-black) 88%, var(--white));
     }
 }
 
@@ -833,7 +833,7 @@ $remove-col: 28px;
     }
 
     &--file {
-        background-color: var(--color-ks-transparent-black-28);
+        background-color: var(--color-transparent-black);
         box-shadow: inset 0 -1px 0 var(--graphite-750);
 
         &:last-child {
@@ -841,7 +841,7 @@ $remove-col: 28px;
         }
 
         &:is(:hover, :focus-visible) {
-            background-color: color-mix(in srgb, var(--color-ks-transparent-black-28) 88%, var(--white));
+            background-color: color-mix(in srgb, var(--color-transparent-black) 88%, var(--white));
         }
     }
 }

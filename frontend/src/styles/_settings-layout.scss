@@ -50,12 +50,12 @@ $group-title-gap: 8px;
 // A button drawn as a shortcut key cap (the page's reset buttons, the shortcut editor's Clear): the key caps' outline
 // and a light icon or label. Disabled, only the icon or label dims, so the outline stays the key caps' one.
 @mixin key-cap-button {
-    border-color: var(--color-ks-line);
+    border-color: var(--color-line);
     color: var(--color-text-primary);
 
     &:disabled {
         opacity: 1;
-        color: var(--color-ks-transparent-text-20);
+        color: var(--color-white-tertiary);
     }
 }
 

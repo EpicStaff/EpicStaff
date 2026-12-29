@@ -55,8 +55,6 @@
     }
 
     .description-textarea {
-        --color-ks-text: var(--color-text-primary);
-
         ::ng-deep .textarea-field.disabled {
             opacity: 1;
         }
