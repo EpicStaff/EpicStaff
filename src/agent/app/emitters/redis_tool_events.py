@@ -5,9 +5,9 @@ RedisStreamToolEventEmitter: extends ``RedisStreamBatchEmitter`` with live
 published to the run's own result stream as they happen. The terminal
 ``agent.result`` payload is still owned by the parent.
 
-``agent.llm_request`` (the prompt messages sent to the model) and
-``agent.llm_reply`` (each model reply) are for the session audit trail only:
-crew writes them to the audit and never to the session messages.
+``agent.llm_request`` (each model call: its model, settings and new prompt
+messages) and ``agent.llm_reply`` (each model reply) are for the session audit
+trail only: crew writes them to the audit and never to the session messages.
 
 Live envelopes are best-effort: a publish failure is logged and swallowed so
 an auxiliary streaming failure never aborts the run.
@@ -179,6 +179,14 @@ class RedisStreamToolEventEmitter(RedisStreamBatchEmitter):
         except Exception:
             return f"<hidden: could not be serialized, {type(content).__name__}>"
         return _mask_sensitive_arguments(serialized, self._scrub_secrets)
+
+    def _masked_audit_settings(self, settings: dict) -> dict | str:
+        # Masking can fail on absurd input (a RecursionError on a string of deeply nested
+        # JSON); the audit hook must not raise, so hide the settings.
+        try:
+            return _scrub_string_values(redact(settings), self._scrub_secrets)
+        except Exception:
+            return "<hidden: could not be masked>"
 
     def _audit_message(self, message: dict) -> dict:
         # Masked before the cut, so a secret crossing it leaves no prefix. Tool-call
@@ -370,22 +378,29 @@ class RedisStreamToolEventEmitter(RedisStreamBatchEmitter):
             },
         )
 
-    async def on_llm_request(self, messages: list[dict], llm_call: int) -> None:
-        """Publish a live ``agent.llm_request`` envelope with the prompt messages.
+    async def on_llm_request(
+        self, messages: list[dict], llm_call: int, llm: LLMData, settings: dict
+    ) -> None:
+        """Publish a live ``agent.llm_request`` envelope: model, settings, new prompt messages.
 
         ``llm_call`` pairs the request with the ``agent.llm_reply`` that answers it.
+        ``settings`` are masked like ``on_tool_call``'s arguments. ``model`` is the
+        configured name, never litellm's call string, which can hold a deployment id.
         Each message's ``content`` is masked (the secrets this run registered, by
         value, then the ones named in the text; a list of content parts is first
         serialized to JSON text and masked by key as well) and then cut at
         ``AUDIT_MESSAGE_MAX_BYTES`` UTF-8 bytes, with ``truncated`` saying whether it
-        was. The LLM still gets the messages as they are. Leaves the token-usage
-        delta to the next tool or task event.
+        was. The LLM still gets the messages and settings as they are. Leaves the
+        token-usage delta to the next tool or task event.
         """
         await self._publish_live(
             "agent.llm_request",
             {
                 "task": self._current_task,
                 "llm_call": llm_call,
+                "provider": llm.provider,
+                "model": llm.config.model,
+                "settings": self._masked_audit_settings(settings),
                 "messages": [self._audit_message(message) for message in messages],
             },
         )
