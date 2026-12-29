@@ -146,8 +146,8 @@ class PartialImportService:
         # trigger node is live once saved into `graph`, and pasted approvers decide how it
         # runs, so each needs Run on that flow; only the collected node entries are
         # imported, so only they count. The pasted nodes are saved later by the flow save,
-        # but a paste it would refuse is refused now, so the editor never shows nodes it
-        # cannot save.
+        # but a paste that the flow save would refuse is refused now, so the editor never
+        # shows nodes that cannot be saved.
         run_import_guards(
             ImportGuardContext(
                 export_data=export_data,

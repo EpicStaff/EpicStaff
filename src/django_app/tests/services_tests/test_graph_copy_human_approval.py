@@ -18,10 +18,12 @@ from tables.graph_versioning.services import GraphVersioningService
 from tables.models import Graph, GraphVersion, HumanApprovalNode
 from tables.services.copy_services.graph_copy_service import GraphCopyService
 from tests.custom_role_fixtures import *  # noqa: F401,F403
+from tests.entity_permission_fixtures import give_rule, make_role
 from tests.human_approval_helpers import (
     OPTIONS,
     TEXT_FORM,
     add_human_node,
+    add_member,
     choices_form,
     flow_with_start,
     human_node_payload,
@@ -411,3 +413,40 @@ def test_bringing_back_a_flow_with_approvers_with_flows_use_keeps_the_approvers(
         assert result_id != flow_with_approvers.id
     result = Graph.objects.get(pk=result_id)
     assert _live_approver_ids(org_client(admin_acme, acme), result) == [member_only.id]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("flows_for_new_items", "success"),
+    [
+        # Run on the source flow comes only from the role's rule on it: the copy, a new
+        # flow, would hold approvers its maker may not run.
+        pytest.param(FLOWS_EDITOR, False, id="run-only-on-the-source-flow"),
+        pytest.param(FLOWS_EDITOR | Permission.USE, True, id="run-for-new-flows"),
+    ],
+)
+def test_copying_a_flow_with_approvers_needs_run_in_the_permissions_for_new_flows(
+    acme, admin_acme, member_only, flow_with_approvers, django_user_model, flows_for_new_items, success
+):
+    role = make_role(
+        acme,
+        "Refunds runner",
+        **{
+            ResourceType.FLOWS.value: int(flows_for_new_items),
+            ResourceType.MEMBERSHIPS.value: int(Permission.READ),
+        },
+    )
+    give_rule(role, flow_with_approvers, Permission.READ | Permission.UPDATE | Permission.USE)
+    copier = add_member(django_user_model, acme, role, "refunds.runner@acme.example", "Pat Runner")
+    before = _row_counts()
+
+    response = _copy(flow_with_approvers)(org_client(copier, acme))
+
+    if not success:
+        assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
+        assert response.data["errors"][0]["code"] == APPROVERS_DENIED_CODE
+        assert _row_counts() == before
+        return
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    copy = Graph.objects.get(pk=_new_flow_id(response))
+    assert _live_approver_ids(org_client(admin_acme, acme), copy) == [member_only.id]
