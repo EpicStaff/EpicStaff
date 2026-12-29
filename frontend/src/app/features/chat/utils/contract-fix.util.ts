@@ -1,5 +1,6 @@
 import { GraphDto } from '../../flows/models/graph.model';
 import { ChatContractMissing } from '../models/chat.model';
+import { nestedVariables } from './chat-contract.util';
 
 // What the chat service sends to a flow's start node on each run (`run_variables` in
 // src/chat/application/orchestrators/conversation.py) and reads from its end node (`parse_end_node_result`), with the
@@ -95,13 +96,4 @@ function withMissing(
 ): Record<string, unknown> | null {
     const missing = Object.entries(additions).filter(([key]) => !Object.hasOwn(current, key));
     return missing.length ? { ...current, ...Object.fromEntries(missing) } : null;
-}
-
-// The start node's `variables` is the Domain, normally `{ variables: {...}, persistent_variables: {...} }`; null when
-// it has no `variables` object (a flat Domain).
-function nestedVariables(domain: Record<string, unknown>): Record<string, unknown> | null {
-    const variables = domain['variables'];
-    return typeof variables === 'object' && variables !== null && !Array.isArray(variables)
-        ? (variables as Record<string, unknown>)
-        : null;
 }

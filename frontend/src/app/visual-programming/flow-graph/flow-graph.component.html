@@ -141,6 +141,7 @@
                     (portMouseenter)="hoveredNodeId.set(node.id)"
                     [class.is-dimmed]="hoverContext() !== null && !hoverContext()!.nodeIds.has(node.id)"
                     [class.is-unused]="unusedNodeIds().has(node.id)"
+                    [class.is-example-highlighted]="isHighlightedByExample(node)"
                     (fNodePositionChange)="onNodePositionChanged($event, node)"
                     (fNodeSizeChange)="onNodeSizeChanged($event, node)"
                     (editClicked)="onOpenNodePanel($event)"
@@ -309,6 +310,7 @@
         <div class="top-left-actions">
             <div class="top-left-actions__column">
                 <button
+                    #domainButton
                     type="button"
                     class="domain-button"
                     [attr.data-tour]="createFlowTourAnchors.domainButton"
@@ -410,20 +412,22 @@
                         ></app-svg-icon>
                     </button>
                 }
-                <button
-                    #settingsButton
-                    type="button"
-                    class="arrange-btn settings-icon-btn"
-                    data-hide-on-overflow
-                    [attr.data-tour]="createFlowTourAnchors.flowSettingsButton"
-                    [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
-                    (click)="openSettings()"
-                    aria-label="Flow settings"
-                    [matTooltip]="keymap.withShortcut('Flow settings', 'flow.settings')"
-                    matTooltipPosition="below"
-                >
-                    <i class="ti ti-settings"></i>
-                </button>
+                @if (!example) {
+                    <button
+                        #settingsButton
+                        type="button"
+                        class="arrange-btn settings-icon-btn"
+                        data-hide-on-overflow
+                        [attr.data-tour]="createFlowTourAnchors.flowSettingsButton"
+                        [attr.data-editor-chrome-lock]="isEditorChromeLocked() || null"
+                        (click)="openSettings()"
+                        aria-label="Flow settings"
+                        [matTooltip]="keymap.withShortcut('Flow settings', 'flow.settings')"
+                        matTooltipPosition="below"
+                    >
+                        <i class="ti ti-settings"></i>
+                    </button>
+                }
                 @if (!isPreview) {
                     @let issueCount = flowIssues.issues().length;
                     @let issuesLabel =
@@ -463,7 +467,7 @@
             class="unused-nodes-bar-slot"
             [nodes]="unusedNodesInCanvasOrder()"
             (nodeFocus)="onZoomInNode($event)"
-            (dismissed)="focusSettingsButton()"
+            (dismissed)="onUnusedNodesBarDismissed()"
         />
     }
 

@@ -120,18 +120,20 @@
                                         saveLabel="Save"
                                     ></app-multi-select>
                                 </app-diff-field-mark>
-                                <button
-                                    type="button"
-                                    class="view-summary-btn"
-                                    matTooltip="View combined surface summary"
-                                    (click)="onViewSummary()"
-                                >
-                                    <app-svg-icon
-                                        icon="sum"
-                                        size="12px"
-                                    />
-                                    View summary
-                                </button>
+                                @if (node().backendId !== null) {
+                                    <button
+                                        type="button"
+                                        class="view-summary-btn"
+                                        matTooltip="View combined surface summary"
+                                        (click)="onViewSummary()"
+                                    >
+                                        <app-svg-icon
+                                            icon="sum"
+                                            size="12px"
+                                        />
+                                        View summary
+                                    </button>
+                                }
                             </div>
                             <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />
                         </div>
@@ -422,18 +424,20 @@
                                     saveLabel="Save"
                                 ></app-multi-select>
                             </app-diff-field-mark>
-                            <button
-                                type="button"
-                                class="view-summary-btn"
-                                matTooltip="View combined surface summary"
-                                (click)="onViewSummary()"
-                            >
-                                <app-svg-icon
-                                    icon="sum"
-                                    size="12px"
-                                />
-                                View summary
-                            </button>
+                            @if (node().backendId !== null) {
+                                <button
+                                    type="button"
+                                    class="view-summary-btn"
+                                    matTooltip="View combined surface summary"
+                                    (click)="onViewSummary()"
+                                >
+                                    <app-svg-icon
+                                        icon="sum"
+                                        size="12px"
+                                    />
+                                    View summary
+                                </button>
+                            }
                         </div>
                         <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />
                     </div>

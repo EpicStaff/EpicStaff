@@ -288,9 +288,21 @@
         color: var(--color-text-secondary);
     }
 
-    &__extra-error {
+    // A draft over the desk's limit, or extra data the send refuses.
+    &__error {
         margin: 0;
         color: var(--color-error);
+    }
+
+    // At the far right, after the shortcut, which pushes both there.
+    &__counter {
+        margin: 0;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+
+        &--over {
+            color: var(--color-error);
+        }
     }
 
     // Always rendered, so screen readers announce what appears in it; empty, it takes no room.
@@ -335,5 +347,10 @@
     // A phone has no Shift key to hold.
     .composer__shortcut {
         display: none;
+    }
+
+    // With the shortcut gone, the counter pushes itself right.
+    .composer__counter {
+        margin-left: auto;
     }
 }

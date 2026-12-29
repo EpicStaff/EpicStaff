@@ -16,6 +16,7 @@ import {
     viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { MatTooltip } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
 import { AppSvgIconComponent, ButtonComponent, JsonEditorComponent, SpinnerComponent } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
@@ -28,6 +29,7 @@ import { PermissionsService } from '../../../../services/auth/permissions.servic
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { ToastService } from '../../../../services/notifications';
+import { ChatTextClampDirective } from '../../directives/chat-text-clamp.directive';
 import { ChatConversation, ChatOperatorMessage } from '../../models/chat.model';
 import { ChatMarkdownPipe } from '../../pipes/chat-markdown.pipe';
 import { CHAT_MESSAGES_PAGE_SIZE, ChatApiService } from '../../services/chat-api.service';
@@ -41,6 +43,13 @@ import { closedSummary, isClosed } from '../../utils/conversation-close.util';
 import { conversationTimeLabel, messageTime, operatorName } from '../../utils/conversation-row.util';
 import { microseconds, upsertMessage } from '../../utils/inbox-merge.util';
 import {
+    actionJsonHint,
+    latestBotReplyId,
+    MessageActionControl,
+    MessageActionGroup,
+    messageActionGroups,
+} from '../../utils/message-actions.util';
+import {
     ChatOperatorReplySent,
     ChatThreadComposerComponent,
 } from '../chat-thread-composer/chat-thread-composer.component';
@@ -48,6 +57,10 @@ import { ChatThreadHeaderComponent } from '../chat-thread-header/chat-thread-hea
 
 // The closed banner's time changes form at midnight only ("14:05", then "Oct 5, 14:05"): a minute is close enough.
 const CLOCK_TICK_MS = 60_000;
+// A pasted text can run to thousands of lines: a visitor message longer than this shows its first lines only.
+const VISITOR_MESSAGE_LINES = 10;
+
+let nextThreadId = 0;
 
 /** Something that happened to the conversation, shown as a line in the thread: queued (orange) or joined (green). */
 interface ThreadEvent {
@@ -75,9 +88,11 @@ interface PlacedThreadEvent extends ThreadEvent {
         AppSvgIconComponent,
         ButtonComponent,
         ChatMarkdownPipe,
+        ChatTextClampDirective,
         ChatThreadComposerComponent,
         ChatThreadHeaderComponent,
         JsonEditorComponent,
+        MatTooltip,
         SpinnerComponent,
     ],
     templateUrl: './chat-thread.component.html',
@@ -102,6 +117,8 @@ export class ChatThreadComponent {
     readonly hasOlderMessages = signal(false);
     /** Messages whose raw data is open. */
     protected readonly openRawIds = signal<ReadonlySet<string>>(new Set());
+    /** Long visitor messages shown in full. */
+    protected readonly expandedMessageIds = signal<ReadonlySet<string>>(new Set());
     readonly isLoadingOlder = signal(false);
     // The composer knows of a run its send just started before the stream does; none while closed (no composer).
     protected readonly isBotReplying = computed(() => this.composer()?.isProcessing() ?? false);
@@ -184,6 +201,43 @@ export class ChatThreadComponent {
             conversation.assigned_operator_id === me.id
         );
     });
+    /**
+     * The bot reply whose actions send now, as the visitor, through the composer: the newest one while nobody has
+     * written after it, on a test chat still with the bot, while the composer could send a visitor message; null when
+     * none does. No composer (closed, or no Chats Use) means none.
+     */
+    protected readonly sendableReplyId = computed(() => {
+        const canSend = this.conversation().mode === 'bot' && (this.composer()?.canSendAsVisitor() ?? false);
+        return canSend ? latestBotReplyId(this.messages()) : null;
+    });
+    /** Action links open on an open test chat only: a live chat's buttons are the visitor's, not the user's. */
+    protected readonly canOpenActionLinks = computed(() => this.conversation().is_test && !this.isClosed());
+    /**
+     * What each bot message's actions become under it, in the widget's groups, by message id; a message with none is
+     * left out. Built when the messages change, not on every render.
+     */
+    protected readonly actionGroupsByMessage = computed(() => {
+        const groupsByMessage = new Map<string, MessageActionGroup[]>();
+        for (const message of this.messages()) {
+            if (message.role !== 'assistant') continue;
+            const groups = messageActionGroups(message.actions);
+            if (groups.length) groupsByMessage.set(message.id, groups);
+        }
+        return groupsByMessage;
+    });
+    // A boolean of its own, so a conversation update that keeps it does not rebuild the hints below.
+    private readonly isTest = computed(() => this.conversation().is_test);
+    /** On a test chat, where Raw data shows, each action control's JSON hint, built once per control; none elsewhere. */
+    private readonly actionJsonHints = computed(() => {
+        const hints = new Map<MessageActionControl, string>();
+        if (!this.isTest()) return hints;
+        for (const groups of this.actionGroupsByMessage().values()) {
+            for (const control of groups.flatMap((group) => group.rows.flat())) {
+                hints.set(control, actionJsonHint(control.source));
+            }
+        }
+        return hints;
+    });
 
     /**
      * A close takes away what the user was on (the composer, Resolve, the ⋯ menu): once the conversation turns
@@ -237,11 +291,18 @@ export class ChatThreadComponent {
         this.chatInboxStream.readyEpoch();
         untracked(() => this.loadThread(id));
     });
-    // Not on a reconnect: the same messages stay on screen, open.
-    private readonly closeRawDataOnSelect = effect(() => {
+    // Raw data and long messages close on another conversation; not on a reconnect: the same messages stay on screen.
+    private readonly closeMessagesOnSelect = effect(() => {
         this.conversationId();
-        untracked(() => this.openRawIds.set(new Set()));
+        untracked(() => {
+            this.openRawIds.set(new Set());
+            this.expandedMessageIds.set(new Set());
+        });
     });
+
+    protected readonly visitorMessageLines = VISITOR_MESSAGE_LINES;
+    /** The hidden "Opens in a new tab" that describes every action link. */
+    protected readonly newTabHintId = `chat-thread-new-tab-hint-${nextThreadId++}`;
 
     protected readonly isActionPending = inject(ChatConversationActionsService).isPending;
     protected readonly isPhone = inject(PhoneLayoutService).isPhone;
@@ -387,14 +448,64 @@ export class ChatThreadComponent {
         return JSON.stringify(raw, null, 2);
     }
 
+    /**
+     * Why an action's control does nothing here, said on hover; null when it works: a link on an open test chat, a
+     * reply's send while it sends. `isSendableReply`: its message is the reply whose actions send now, as the template
+     * reads it.
+     */
+    protected actionBlockedReason(control: MessageActionControl, isSendableReply: boolean): string | null {
+        if (control.kind === 'inert') return 'Works in the website widget only';
+        const works = control.kind === 'link' ? this.canOpenActionLinks() : isSendableReply;
+        return works ? null : 'Works on the latest bot reply of an open test chat';
+    }
+
+    /**
+     * An action control's hint: on a test chat, where Raw data shows, the action as the bot sent it; then, a blank line
+     * below, why it is disabled. Null when there is neither.
+     */
+    protected actionTooltip(control: MessageActionControl, blockedReason: string | null): string | null {
+        const json = this.actionJsonHints().get(control) ?? null;
+        return json && blockedReason ? `${json}\n\n${blockedReason}` : (json ?? blockedReason);
+    }
+
+    /**
+     * The keyboard focus of an action control shows its hint, which is on the control's wrapper: a tooltip shows on
+     * its own host's focus only. A click's focus shows none, as `app-button` does: the pointer already shows it.
+     */
+    protected showActionHintOnKeyboardFocus(hint: MatTooltip, event: FocusEvent): void {
+        if (event.target instanceof Element && event.target.matches(':focus-visible')) hint.show();
+    }
+
+    /** A clicked action: what the widget would send for it, sent as the visitor. Links and inert controls send nothing. */
+    protected sendAction(control: MessageActionControl): void {
+        if (control.kind === 'send') this.composer()?.sendVisitorAction(control.text, control.action);
+    }
+
     /** Opens or closes a message's raw data, under its buttons. */
     toggleRaw(messageId: string): void {
-        this.openRawIds.update((ids) => {
-            const next = new Set(ids);
-            if (next.has(messageId)) next.delete(messageId);
-            else next.add(messageId);
-            return next;
-        });
+        this.openRawIds.update((ids) => toggledId(ids, messageId));
+    }
+
+    /**
+     * Shows a long visitor message in full, or its first lines again, without moving the thread around it: opening
+     * keeps the text's top where it was, so reading goes on below the fade; closing keeps the button under the pointer.
+     */
+    protected toggleExpanded(messageId: string, text: HTMLElement, button: HTMLElement): void {
+        const anchor = this.expandedMessageIds().has(messageId) ? button : text;
+        const anchorTop = anchor.getBoundingClientRect().top;
+        this.expandedMessageIds.update((ids) => toggledId(ids, messageId));
+        afterNextRender(
+            () => {
+                const scroller = this.threadScroller()?.nativeElement;
+                if (scroller) scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+            },
+            { injector: this.injector }
+        );
+    }
+
+    /** The id of a visitor message's text, which its Show more button controls. */
+    protected messageTextId(messageId: string): string {
+        return `chat-message-text-${messageId}`;
     }
 
     /** The id of a message's raw data panel, which its Raw data button controls. */
@@ -473,4 +584,12 @@ export class ChatThreadComponent {
         const rootBox = root.getBoundingClientRect();
         if (sentinelBox.bottom > rootBox.top && sentinelBox.top < rootBox.bottom) this.loadOlderMessages();
     }
+}
+
+/** The ids with `id` added, or taken out when it is there already. */
+function toggledId(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
+    const next = new Set(ids);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
 }

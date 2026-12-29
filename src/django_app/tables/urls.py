@@ -16,6 +16,7 @@ from tables.views.approval_views import (
     ApprovalRequestListView,
     ApproverCandidatesView,
 )
+from tables.views.example_flow_views import ExampleFlowLabelViewSet, ExampleFlowViewSet
 from tables.views.execution_timeout_limits_views import ExecutionTimeoutLimitsAPIView
 from tables.views.flow_assistant_views import (
     FlowAssistantAuditView,
@@ -127,6 +128,8 @@ collection_documents_viewset = CollectionDocumentsViewSet.as_view({"get": "list"
 
 # Graphs
 router.register(r"graphs", GraphViewSet, basename="graphs")
+router.register(r"example-flows", ExampleFlowViewSet, basename="example-flows")
+router.register(r"example-flow-labels", ExampleFlowLabelViewSet, basename="example-flow-labels")
 router.register(r"pythonnodes", PythonNodeViewSet)
 router.register(r"file-extractor-nodes", FileExtractorNodeViewSet)
 router.register(r"knowledge-nodes", KnowledgeNodeViewSet)

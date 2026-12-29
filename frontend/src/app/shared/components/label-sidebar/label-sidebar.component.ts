@@ -65,6 +65,8 @@ export class LabelSidebarComponent implements OnInit {
     readonly deleteMessage = input<((node: LabelTreeNode) => string) | null>(null);
     // Permission ResourceCode used to gate add/edit/delete buttons.
     readonly resourceCode = input<ResourceCode>(ResourceCode.Flows);
+    // Labels that nobody may change here (e.g. a catalog's): filtering only, no add/rename/delete and no dragging.
+    readonly readonly = input<boolean>(false);
 
     closeSidebar = output<void>();
     labelDeleted = output<number>();
@@ -122,7 +124,9 @@ export class LabelSidebarComponent implements OnInit {
     });
 
     readonly draggingLabelId = signal<number | null>(null);
-    readonly canDragLabel = computed<boolean>(() => this.permissions.can(this.resourceCode(), ActionCode.Update));
+    readonly canDragLabel = computed<boolean>(
+        () => !this.readonly() && this.permissions.can(this.resourceCode(), ActionCode.Update)
+    );
 
     ngOnInit(): void {
         this.labelsStorage.loadLabels().subscribe();

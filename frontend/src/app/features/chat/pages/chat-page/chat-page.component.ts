@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
     afterNextRender,
@@ -44,7 +45,7 @@ import {
     DeskStatusSelectComponent,
 } from '../../components/desk-status-select/desk-status-select.component';
 import { CONVERSATIONS_WIDTH_KEY, CONVERSATIONS_WIDTH_OPTIONS } from '../../constants/column-widths.constants';
-import { DESKS_ROUTE } from '../../constants/routes.constants';
+import { DESKS_ROUTE, START_TEST_CHAT_STATE } from '../../constants/routes.constants';
 import { ChatConversation } from '../../models/chat.model';
 import { ChatApiService } from '../../services/chat-api.service';
 import { ChatBindingActionsService } from '../../services/chat-binding-actions.service';
@@ -289,6 +290,23 @@ export class ChatPageComponent {
             }
         });
     });
+    /**
+     * Opened to try a flow (an example's "Save as flow and try in chat"): one test chat on the route's desk once that desk is
+     * known, as Create test chat starts it. The request leaves the history entry first, so neither a reload nor coming
+     * back to the entry starts another.
+     */
+    private readonly startRequestedTest = effect(() => {
+        if (!this.routeBinding() || !this.canBuildDesks()) return;
+        untracked(() => {
+            const state: unknown = this.location.getState();
+            if (typeof state !== 'object' || state === null) return;
+            const remaining: Record<string, unknown> = { ...state };
+            if (remaining[START_TEST_CHAT_STATE] !== true) return;
+            delete remaining[START_TEST_CHAT_STATE];
+            this.location.replaceState(this.location.path(true), '', remaining);
+            this.startTest();
+        });
+    });
     // The desk drawer returns the focus to the switcher shown now, whichever page shows it.
     private readonly registerDeskSwitcher = effect((onCleanup) => {
         const switcher = this.deskSwitcher()?.nativeElement;
@@ -309,6 +327,7 @@ export class ChatPageComponent {
     private readonly toastService = inject(ToastService);
     private readonly destroyRef = inject(DestroyRef);
     private readonly router = inject(Router);
+    private readonly location = inject(Location);
     private readonly activeOrgService = inject(ActiveOrgService);
     private readonly bindingActions = inject(ChatBindingActionsService);
     private readonly desksStorage = inject(ChatDesksStorageService);

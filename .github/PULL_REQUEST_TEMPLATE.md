@@ -8,3 +8,4 @@
 - [ ] My code follows the project's style and conventions.
 - [ ] I have tested my changes.
 - [ ] I have updated documentation where needed.
+- [ ] If this PR touches `example_flows/`: no example flow in `src/django_app/tables/example_flows/` has Python code that reads secrets or an agent that relies on surface links to storage files.

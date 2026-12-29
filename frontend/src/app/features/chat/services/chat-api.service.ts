@@ -7,7 +7,7 @@ import { SKIP_FORBIDDEN_RELOAD } from '../../../core/interceptors/skip-forbidden
 import { ConfigService } from '../../../services/config';
 import {
     ChatBinding,
-    ChatBindingInput,
+    ChatBindingCreate,
     ChatBindingLimits,
     ChatBindingPatch,
     ChatBindingWithSecret,
@@ -24,6 +24,7 @@ import {
     ChatSnippet,
     ChatTestConversation,
     ChatTicket,
+    ChatVisitorConversationState,
     ChatVisitorMessageExtras,
 } from '../models/chat.model';
 
@@ -74,7 +75,7 @@ export class ChatApiService {
     }
 
     /** A save whose flow fails the contract still succeeds: it returns the binding paused, with its errors. */
-    createBinding(body: ChatBindingInput): Observable<ChatBindingWithSecret> {
+    createBinding(body: ChatBindingCreate): Observable<ChatBindingWithSecret> {
         return this.http.post<ChatBindingWithSecret>(`${this.operatorUrl}bindings`, body);
     }
 
@@ -208,6 +209,14 @@ export class ChatApiService {
         return this.http.post<ChatSendResult>(
             `${this.publicUrl}conversations/${conversationId}/messages`,
             body,
+            this.asVisitor(visitorToken)
+        );
+    }
+
+    /** The conversation's state as the widget reads it on load, with the desk's limits on a visitor message. */
+    getVisitorConversation(conversationId: string, visitorToken: string): Observable<ChatVisitorConversationState> {
+        return this.http.get<ChatVisitorConversationState>(
+            `${this.publicUrl}conversations/${conversationId}`,
             this.asVisitor(visitorToken)
         );
     }

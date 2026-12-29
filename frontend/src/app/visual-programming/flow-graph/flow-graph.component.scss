@@ -334,8 +334,8 @@
     }
 
     // Declared before .is-dimmed so the hover dimming still wins on an unused node.
-    // Hover and selection bring back the normal look.
-    app-flow-base-node.is-unused:not(:hover, .f-selected) {
+    // Hover, selection and an example's highlight bring back the normal look.
+    app-flow-base-node.is-unused:not(:hover, .f-selected, .is-example-highlighted) {
         opacity: var(--vp-unused-node-opacity);
         transition: opacity 0.15s ease;
 
@@ -349,6 +349,12 @@
             outline: 2px dashed var(--color-divider-subtle);
             outline-offset: -2px;
         }
+    }
+
+    // A ring around the node, clear of its border: selection recolours the border, an unused node dashes it.
+    app-flow-base-node.is-example-highlighted {
+        outline: 2px solid var(--accent-color);
+        outline-offset: 4px;
     }
 
     app-flow-base-node.is-dimmed {

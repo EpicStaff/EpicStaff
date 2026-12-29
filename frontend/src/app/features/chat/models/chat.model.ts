@@ -97,6 +97,9 @@ export type ChatBindingInput = Pick<
 // PATCH body: only the keys that changed; the server applies `exclude_unset`.
 export type ChatBindingPatch = Partial<ChatBindingInput>;
 
+// POST body: a name and a flow at least; the server's defaults stand for every key left out.
+export type ChatBindingCreate = Pick<ChatBindingInput, 'name' | 'graph_id'> & ChatBindingPatch;
+
 // What a deployment caps: the token budgets and the inactivity durations.
 type ChatBindingCapped = Pick<
     ChatBinding,
@@ -292,6 +295,13 @@ export interface ChatVisitorMessageExtras {
 export interface ChatSendResult {
     message_id: string;
     state: ChatSendState;
+}
+
+// A conversation's state as its visitor reads it (public), typed only as far as it is read: the desk's limits on a
+// visitor message. `content` is counted in characters; `chat_extra_data` in bytes of compact UTF-8 JSON.
+export interface ChatVisitorConversationState {
+    max_message_length: number;
+    extra_data_max_bytes: number;
 }
 
 export interface ChatTicket {
