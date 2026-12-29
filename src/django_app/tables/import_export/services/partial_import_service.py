@@ -219,7 +219,9 @@ class PartialImportService:
 
         Each new row needs CREATE on its ResourceType, gets the active org, and existing
         rows of that org are reused; denials are raised once, inside the caller's atomic
-        block, so nothing persists. Returns the created rows that record their last edit.
+        block, so nothing persists. Virtual environments and custom libraries, which are
+        written to the sandbox, are refused at once by their strategies. Returns the created
+        rows that record their last edit.
         """
         dep_types = [
             et

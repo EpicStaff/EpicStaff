@@ -108,7 +108,7 @@ Partial import/export are actions on the `Graph` viewset and run under the same 
 | LLM / embedding / realtime configs & models | `LLM_CONFIGS` |
 | Python code tool, MCP tool | `TOOLS` |
 
-Missing permissions are collected across the whole file and raised once as a single `403 PermissionDenied` (`"Missing CREATE permission on: <resources>. No changes were made."`). Reused (already-existing) dependencies need no create permission. Superadmins bypass both the verb gate and the per-dependency checks.
+Missing permissions are collected across the whole file and raised once as a single `403 PermissionDenied` (`"Missing CREATE permission on: <resources>. No changes were made."`). Virtual environments and custom libraries are the exception: they are written to the sandbox, so a missing permission for one refuses the import at once, before that write, and the message names only it. Reused (already-existing) dependencies need no create permission. Superadmins bypass both the verb gate and the per-dependency checks.
 
 **Secret markers.** A new LLM or embedding config whose `extra_headers` carry an `epicstaff_secret(<name>)` marker also needs `secrets:USE`, because the marker makes runs send that secret. Without it the import is refused with a `400` whose `message` names `extra_headers`, and nothing is written. A reused config is never written, so it needs nothing.
 
