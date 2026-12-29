@@ -23,7 +23,7 @@ from app.services.export_job_service import ExportJobService
 from app.services.export_write_service import ExportWriteService
 from app.services.search_pipeline import SearchPipeline
 from src.shared.models import SessionAuditEvent
-from tests._auth import DEFAULT_CLAIMS
+from tests._auth import DEFAULT_CLAIMS, ORG_CREATED_AT
 from tests._fakes import InMemoryFakeRepository
 
 pytestmark = pytest.mark.asyncio
@@ -60,6 +60,7 @@ def export(job_service, tmp_path):
         await job_service.create_job(
             domain=SESSIONS.name, job_id=JOB_ID, org_id=DEFAULT_CLAIMS["org_id"],
             user_id=DEFAULT_CLAIMS["user_id"], ttl_seconds=3600, format=export_format,
+            org_created_at=ORG_CREATED_AT,
         )
         await ExportWriteService.run_export(
             JOB_ID,

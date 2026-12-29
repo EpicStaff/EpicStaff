@@ -9,6 +9,7 @@ import { PermissionsService } from '../../services/auth/permissions.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { memberOf, ORGANIZATION_A, PROFILE_URL } from '../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../services/config';
+import { ToastMessage, ToastService } from '../../services/notifications';
 import { AuditUserActionsBrowserComponent } from './audit-user-actions-browser.component';
 import { EMPTY_AUDIT_FILTER } from './models/audit-filter.models';
 import { AuditPreset } from './models/audit-preset.models';
@@ -333,6 +334,45 @@ describe('AuditUserActionsBrowserComponent', () => {
 
         const start = http.expectOne('/auditor/api/audit/user_actions/export');
         expect(start.request.body.time_zone).toBe('America/New_York');
+    });
+
+    it.each([
+        {
+            failure: "the server's reason",
+            status: 429,
+            body: {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'too_many_jobs',
+                        detail: 'Too many exports are running; wait for one to finish.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
+            shown: 'Too many exports are running; wait for one to finish.',
+        },
+        {
+            failure: 'its own message',
+            status: 502,
+            body: '<html><body>Bad Gateway</body></html>',
+            shown: expect.stringMatching(/failed to export/i),
+        },
+    ])('shows $failure when an export cannot start', async ({ status, body, shown }) => {
+        const { fixture, http, root } = setup();
+        flushSearch(http, [renamedFlow]);
+        await render(fixture);
+        let toasts: ToastMessage[] = [];
+        TestBed.inject(ToastService).toasts$.subscribe((current) => (toasts = current));
+
+        root.querySelector<HTMLButtonElement>('app-action-dropdown-button .adb__main')!.click();
+        http.expectOne({ method: 'POST', url: '/auditor/api/audit/user_actions/export' }).flush(body, {
+            status,
+            statusText: 'Failed',
+        });
+
+        expect(toasts.map(({ type, message }) => ({ type, message }))).toEqual([{ type: 'error', message: shown }]);
     });
 });
 

@@ -12,6 +12,7 @@ import { PermissionsService } from '../../services/auth/permissions.service';
 import { ProfileService } from '../../services/auth/profile.service';
 import { memberOf, ORGANIZATION_A } from '../../services/auth/testing/current-user-fixtures';
 import { ConfigService } from '../../services/config';
+import { ToastMessage, ToastService } from '../../services/notifications';
 import { AuditSessionsBrowserComponent } from './audit-sessions-browser.component';
 import { EMPTY_AUDIT_FILTER } from './models/audit-filter.models';
 import { AuditPreset } from './models/audit-preset.models';
@@ -226,6 +227,45 @@ describe('AuditSessionsBrowserComponent export', () => {
 
         const start = http.expectOne({ method: 'POST', url: EXPORT_URL });
         expect(start.request.body).toEqual(expect.objectContaining({ format: 'json', time_zone: written }));
+    });
+
+    it.each([
+        {
+            failure: "the server's reason",
+            status: 429,
+            body: {
+                type: 'client_error',
+                errors: [
+                    {
+                        code: 'too_many_jobs',
+                        detail: 'Too many exports are running; wait for one to finish.',
+                        attr: null,
+                        context: null,
+                    },
+                ],
+            },
+            shown: 'Too many exports are running; wait for one to finish.',
+        },
+        {
+            failure: 'its own message',
+            status: 502,
+            body: '<html><body>Bad Gateway</body></html>',
+            shown: expect.stringMatching(/failed to export/i),
+        },
+    ])('shows $failure when an export cannot start', ({ status, body, shown }) => {
+        signInWithDisplayTimezone(null);
+        const { fixture, http } = openPage();
+        http.expectOne(SEARCH_URL).flush({ items: [SESSION_EVENT], next_cursor: null, partial: false });
+        fixture.detectChanges();
+        let toasts: ToastMessage[] = [];
+        TestBed.inject(ToastService).toasts$.subscribe((current) => (toasts = current));
+
+        (fixture.nativeElement as HTMLElement)
+            .querySelector<HTMLButtonElement>('app-action-dropdown-button .adb__main')!
+            .click();
+        http.expectOne({ method: 'POST', url: EXPORT_URL }).flush(body, { status, statusText: 'Failed' });
+
+        expect(toasts.map(({ type, message }) => ({ type, message }))).toEqual([{ type: 'error', message: shown }]);
     });
 });
 

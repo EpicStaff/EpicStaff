@@ -607,7 +607,8 @@ export class AuditSessionsBrowserComponent implements OnInit {
                         downloadBlob(response.body, `audit_export_${Date.now()}.${format}`);
                     }
                 },
-                error: () => this.toastService.error('Failed to export audit records'),
+                error: (error: HttpErrorResponse) =>
+                    this.toastService.error(extractServerMessage(error) ?? 'Failed to export audit records'),
             });
     }
 
