@@ -1,23 +1,8 @@
 """The metrics this service reports on /metrics, beyond the process metrics of prometheus_client."""
 
-from prometheus_client import REGISTRY, Counter, Gauge, Histogram
-
-from manager.presentation.monitoring.container import ContainerCollector
+from prometheus_client import Counter, Histogram
 
 # Wire contract with src/monitoring/grafana: keep the names equal in every service.
-HTTP_REQUESTS = Counter(
-    "epicstaff_http_requests", "HTTP requests answered.", ["method", "status_code"]
-)
-HTTP_REQUEST_DURATION = Histogram(
-    "epicstaff_http_request_duration_seconds",
-    "Time from a request's arrival to the start of its response.",
-    ["method"],
-)
-HTTP_REQUESTS_IN_PROGRESS = Gauge(
-    "epicstaff_http_requests_in_progress",
-    "HTTP requests that arrived and have no response yet.",
-    ["method"],
-)
 SANDBOX_REFUSALS = Counter(
     "epicstaff_sandbox_refusals",
     "Executions the intake refused with 503, by reason.",
@@ -42,8 +27,3 @@ SANDBOX_EXECUTION_DURATION = Histogram(
     "Time from the worker taking an execution to its result arriving.",
     buckets=(0.1, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600),
 )
-SERVICE_HEALTHY = Gauge(
-    "epicstaff_service_healthy", "1 while the service reports itself healthy on /health, else 0."
-)
-
-REGISTRY.register(ContainerCollector())

@@ -4,7 +4,7 @@ from foundation.utils.litestar import lifespan
 from litestar import Litestar
 
 from manager.bootstrap import lifespans
-from manager.presentation.monitoring.server import claim_port
+from foundation.utils.monitoring.server import claim_port
 from tests.monitoring_probe import status_of
 
 

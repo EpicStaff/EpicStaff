@@ -5,6 +5,7 @@ from typing import cast
 from foundation.s3_file_storage import S3FileStorage
 from foundation.utils import task_scheduler
 from foundation.utils.litestar import lifespan
+from foundation.utils.monitoring.server import start_monitoring_server
 from litestar import Litestar
 from piccolo.engine import Engine, engine_finder
 
@@ -14,7 +15,6 @@ from manager.domain.enums import VenvStatus
 from manager.domain.models import SYSTEM_VENV_LIBS
 from manager.infrastructure.database.unit_of_work import PiccoloUnitOfWork
 from manager.infrastructure.providers import FileStorage, UVProvider
-from manager.presentation.monitoring.server import start_monitoring_server
 
 
 @lifespan.on_startup
