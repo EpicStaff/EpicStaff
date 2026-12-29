@@ -1,30 +1,8 @@
-<div class="flow-files-dialog">
-    <div class="flow-files-dialog__header">
-        <div class="flow-files-dialog__heading">
-            <h2
-                class="flow-files-dialog__title text-h4"
-                [id]="titleId"
-            >
-                Flow files
-            </h2>
-            <p class="flow-files-dialog__intro text-body-small">
-                Nodes of this flow can use only the files and folders listed here.
-            </p>
-        </div>
-        <button
-            type="button"
-            class="flow-files-dialog__close"
-            aria-label="Close"
-            matTooltip="Close"
-            (click)="dialogRef.close()"
-        >
-            <app-svg-icon
-                icon="x"
-                size="20px"
-            />
-        </button>
-    </div>
-
+<app-dialog-shell
+    size="large"
+    dialogTitle="Flow files"
+    subtitle="Nodes of this flow can use only the files and folders listed here."
+>
     <div class="flow-files-dialog__body">
         @if (accessNotes().length > 0) {
             <details class="access-notes">
@@ -95,7 +73,7 @@
             </details>
         }
     </div>
-</div>
+</app-dialog-shell>
 
 <ng-template
     #usage

@@ -1,64 +1,9 @@
 @use '../../../../styles/tooltip';
 
-.flow-files-dialog {
-    background: var(--color-sidenav-background);
-    border-radius: 10px;
-    width: 720px;
-    max-width: 100%;
-    color: var(--color-text-primary);
-    overflow: hidden;
-
-    &__header {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 16px;
-        padding: 16px 24px;
-        border-bottom: 1px solid var(--color-divider-regular);
-    }
-
-    &__heading {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-    }
-
-    &__title,
-    &__intro {
-        margin: 0;
-    }
-
-    &__intro {
-        color: var(--color-text-secondary);
-    }
-
-    &__close {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: var(--control-height-sm);
-        height: var(--control-height-sm);
-        padding: 0;
-        border: none;
-        border-radius: var(--radius-sm);
-        background: none;
-        color: var(--color-text-secondary);
-        cursor: pointer;
-
-        &:is(:hover, :focus-visible) {
-            background-color: var(--color-secondary-btn-background-hover);
-            color: var(--color-text-primary);
-        }
-    }
-
-    &__body {
-        display: flex;
-        flex-direction: column;
-        gap: 16px;
-        padding: 16px 24px 24px;
-        max-height: 70vh;
-        overflow-y: auto;
-    }
+.flow-files-dialog__body {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
 }
 
 .access-notes {

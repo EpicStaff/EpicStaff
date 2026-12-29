@@ -1,4 +1,3 @@
-import { DialogRef } from '@angular/cdk/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -7,6 +6,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { ActionCode, NodeType } from '@shared/models';
 
+import { provideFakeDialogRef } from '../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { FlowFileAction, FlowFilePermission } from '../../core/models/flow-files.model';
 import { NodeModel } from '../../core/models/node.model';
 import { FlowService } from '../../services/flow.service';
@@ -282,12 +282,7 @@ describe('FlowFilesDialogComponent', { timeout: DIALOG_TEST_TIMEOUT_MS }, () => 
     }: OpenOptions = {}): void {
         TestBed.configureTestingModule({
             imports: [FlowFilesDialogComponent],
-            providers: [
-                provideHttpClient(),
-                provideHttpClientTesting(),
-                provideRouter([]),
-                { provide: DialogRef, useValue: { close: vi.fn() } as unknown as DialogRef },
-            ],
+            providers: [provideHttpClient(), provideHttpClientTesting(), provideRouter([]), provideFakeDialogRef()],
         });
         http = TestBed.inject(HttpTestingController);
         overlay = TestBed.inject(OverlayContainer).getContainerElement();

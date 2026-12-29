@@ -1,13 +1,13 @@
-import { Dialog, DialogRef } from '@angular/cdk/dialog';
+import { Dialog } from '@angular/cdk/dialog';
 import { CdkConnectedOverlay, CdkOverlayOrigin, ConnectedPosition } from '@angular/cdk/overlay';
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltip } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
 import {
     AppSvgIconComponent,
     ConfirmationDialogData,
     ConfirmationDialogService,
+    DialogShellComponent,
     MachineFileAccessListComponent,
     MachineFileAccessRow,
     MachineFileTreeNode,
@@ -99,9 +99,6 @@ const USAGE_POSITIONS: ConnectedPosition[] = [
 
 const AGENT_AND_TASK_TYPES: ReadonlySet<NodeType> = new Set([NodeType.AGENT, NodeType.TASK]);
 
-/** The id of the dialog's title, which names the dialog (`ariaLabelledBy`). Only one Flow files dialog is open at a time. */
-export const FLOW_FILES_DIALOG_TITLE_ID = 'flow-files-dialog-title';
-
 /**
  * The flow's Flow files: the files and folders its nodes may use, each with List / View / Edit / Delete. Edits change
  * the unsaved flow (one undo step each); the flow page saves them. Giving needs the reader's action (on a saved row's
@@ -116,8 +113,8 @@ export const FLOW_FILES_DIALOG_TITLE_ID = 'flow-files-dialog-title';
         AppSvgIconComponent,
         CdkConnectedOverlay,
         CdkOverlayOrigin,
+        DialogShellComponent,
         MachineFileAccessListComponent,
-        MatTooltip,
         RouterLink,
     ],
     templateUrl: './flow-files-dialog.component.html',
@@ -278,10 +275,8 @@ export class FlowFilesDialogComponent {
         return this.storageTree().map(withHeldActions);
     });
 
-    protected readonly dialogRef = inject(DialogRef);
     protected readonly refusal = computed(() => this.previewFailure() ?? this.saveErrors.flowRefusal());
     protected readonly usagePositions = USAGE_POSITIONS;
-    protected readonly titleId = FLOW_FILES_DIALOG_TITLE_ID;
     protected readonly affectedByHiddenText = AFFECTED_BY_HIDDEN_TEXT;
 
     private readonly confirmation = inject(ConfirmationDialogService);
