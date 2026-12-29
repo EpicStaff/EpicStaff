@@ -18,6 +18,7 @@ from app.logging_utils import (
     summarize_validation_error,
 )
 from app.loop.agent_loop import DefaultAgentLoop
+from app.monitoring.server import start_monitoring_server
 from app.request_handler import RequestHandler
 from app.resources.resolver import AgentResolver
 from app.runners.deps import RunnerDependencies
@@ -279,6 +280,8 @@ async def main() -> None:
     except NotImplementedError:
         pass
 
+    monitoring_task = start_monitoring_server(settings.MONITORING_PORT)
+
     logger.info(
         "waiting for messages (consumer={}, max_concurrent_runs={})",
         consumer_name,
@@ -295,6 +298,8 @@ async def main() -> None:
         read_retry_max_delay_s=settings.AGENT_REDIS_READ_RETRY_MAX_DELAY,
     )
 
+    if monitoring_task:
+        monitoring_task.cancel()
     await loader.close()
     await spend_redis.aclose()
     await client.close()
