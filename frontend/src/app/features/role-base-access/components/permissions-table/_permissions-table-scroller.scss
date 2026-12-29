@@ -1,9 +1,20 @@
+// What sticks while the dialog body scrolls, top down: the table's column headers, then, in an open list of items, its
+// future permissions row right under them. The type row and the list's search scroll away with the items.
+$column-headers-height: 60px;
+$future-permissions-row-height: 28px;
+// Room left above a control that is scrolled into view below the sticky rows.
+$scroll-into-view-gap: 8px;
+
+// Each sticky row paints over the rows under it; the column headers over the future permissions row too, so that row
+// slides beneath them when the end of its list pushes it up.
+$future-permissions-row-layer: 1;
+$column-headers-layer: 2;
+
 // The dialog body around a permissions table: it scrolls as one page (the fields above the table included), and the
-// table's column headers stick to its top. A control tabbed into view stops below what is sticky: the column headers
-// (60px) and, in an open list of items, its future permissions row (28px).
+// table's column headers stick to its top. A control tabbed into view stops below what is sticky.
 @mixin permissions-table-scroller {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    scroll-padding-top: 96px;
+    scroll-padding-top: $column-headers-height + $future-permissions-row-height + $scroll-into-view-gap;
 }

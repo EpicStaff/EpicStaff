@@ -1,4 +1,5 @@
 @use '../../../../../styles/row-highlight';
+@use '../permissions-table/permissions-table-scroller' as scroller;
 
 // Fixed heights and a name cell that never wraps: nothing moves when a box, a tag or the reset icon changes.
 :host {
@@ -19,7 +20,7 @@
 
 // A parent may give the row its own opaque background (the sticky row for future items), still under the hover.
 :host([data-kind='default']) {
-    height: 28px;
+    height: scroller.$future-permissions-row-height;
     background: var(--role-access-row-default-background, var(--color-background-primary));
 }
 
