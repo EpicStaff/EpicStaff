@@ -18,7 +18,6 @@ from app.logging_utils import (
     summarize_validation_error,
 )
 from app.loop.agent_loop import DefaultAgentLoop
-from app.monitoring.server import start_monitoring_server
 from app.request_handler import RequestHandler
 from app.resources.resolver import AgentResolver
 from app.runners.deps import RunnerDependencies
@@ -28,6 +27,7 @@ from app.sandbox.client import SandboxClient
 from app.tools.mcp.client_factory import FastMCPClientFactory
 from app.tools.mcp.gateway import McpToolGateway
 from foundation.cryptographer import FernetRotatedCryptographer
+from foundation.utils.monitoring.server import start_monitoring_server
 from loguru import logger
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError

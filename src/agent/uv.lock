@@ -8,10 +8,9 @@ version = "1.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fastmcp" },
-    { name = "foundation", extra = ["cryptographer"] },
+    { name = "foundation", extra = ["cryptographer", "monitoring"] },
     { name = "jsonschema" },
     { name = "litellm" },
-    { name = "litestar" },
     { name = "loguru" },
     { name = "mcp" },
     { name = "prometheus-client" },
@@ -47,10 +46,9 @@ transitive-pins = [
 [package.metadata]
 requires-dist = [
     { name = "fastmcp", specifier = "==4.1.6" },
-    { name = "foundation", extras = ["cryptographer"], editable = "../foundation" },
+    { name = "foundation", extras = ["cryptographer", "monitoring"], editable = "../foundation" },
     { name = "jsonschema", specifier = "==4.26.0" },
     { name = "litellm", specifier = "==1.108.31" },
-    { name = "litestar", specifier = "==2.24.0" },
     { name = "loguru", specifier = "==0.7.3" },
     { name = "mcp", specifier = "==2.3.0" },
     { name = "prometheus-client", specifier = "==0.27.0" },
@@ -569,6 +567,11 @@ dependencies = [
 cryptographer = [
     { name = "cryptography" },
 ]
+monitoring = [
+    { name = "litestar" },
+    { name = "prometheus-client" },
+    { name = "uvicorn" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -579,11 +582,14 @@ requires-dist = [
     { name = "httpx", specifier = "==0.28.1" },
     { name = "idna", marker = "extra == 'transitive-pins'", specifier = "==3.18" },
     { name = "litestar", marker = "extra == 'litestar'", specifier = "==2.24.0" },
+    { name = "litestar", marker = "extra == 'monitoring'", specifier = "==2.24.0" },
     { name = "loguru", specifier = "==0.7.3" },
+    { name = "prometheus-client", marker = "extra == 'monitoring'", specifier = "==0.27.0" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "urllib3", marker = "extra == 'transitive-pins'", specifier = "==2.7.0" },
+    { name = "uvicorn", marker = "extra == 'monitoring'", specifier = "==0.52.3" },
 ]
-provides-extras = ["litestar", "s3-storage", "cryptographer", "transitive-pins"]
+provides-extras = ["litestar", "s3-storage", "cryptographer", "monitoring", "transitive-pins"]
 
 [package.metadata.requires-dev]
 dev = [

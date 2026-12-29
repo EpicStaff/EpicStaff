@@ -1,8 +1,6 @@
 """The metrics this service reports on /metrics, beyond the process metrics of prometheus_client."""
 
-from prometheus_client import REGISTRY, Counter, Gauge, Histogram
-
-from app.monitoring.container import ContainerCollector
+from prometheus_client import Counter, Histogram
 
 # Wire contract with src/monitoring/grafana: keep the names equal in every service.
 # A call is one request of the agent to its LLM; an attempt is one request sent to the
@@ -22,9 +20,3 @@ LLM_CALL_DURATION = Histogram(
     ["provider"],
     buckets=(0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300),
 )
-
-SERVICE_HEALTHY = Gauge(
-    "epicstaff_service_healthy", "1 while the service reports itself healthy on /health, else 0."
-)
-
-REGISTRY.register(ContainerCollector())
