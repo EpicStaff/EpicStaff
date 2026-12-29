@@ -26,6 +26,12 @@ cryptographer = [
     "cryptography==50.0.1",
 ]
 
+monitoring = [
+    "litestar==2.24.0",
+    "prometheus-client==0.27.0",
+    "uvicorn==0.52.3",
+]
+
 transitive-pins = [
     "certifi==2026.10.23",
     "idna==3.18",
