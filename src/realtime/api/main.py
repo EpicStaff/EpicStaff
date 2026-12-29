@@ -23,6 +23,8 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from foundation.cryptographer import FernetRotatedCryptographer
+from foundation.utils.monitoring.http_metrics import RequestMetricsMiddleware
+from foundation.utils.monitoring.server import start_monitoring_server
 from infrastructure.messaging.python_code_executor_service import (
     PythonCodeExecutorService,
 )
@@ -53,9 +55,7 @@ from utils.transport_secrets import SecretDecryptionError, decrypt_transport_sec
 from utils.twilio_signature import validate_twilio_signature
 
 from api.client_error_events import client_error_event
-from api.monitoring.http_metrics import RequestMetricsMiddleware
 from api.monitoring.metrics import OPEN_STREAMS
-from api.monitoring.server import start_monitoring_server
 
 # Uvicorn worker and reload subprocesses import this module directly and never run
 # run_server.main(), so logging must also be configured here.

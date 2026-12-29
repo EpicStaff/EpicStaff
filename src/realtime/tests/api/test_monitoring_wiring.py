@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from api import main
-from api.monitoring.server import claim_port
+from foundation.utils.monitoring.server import claim_port
 from core import config
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
