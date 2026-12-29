@@ -297,6 +297,7 @@
     --green-alpha-8: rgba(42, 186, 107, 0.08);
     --green-alpha-18: rgba(42, 186, 107, 0.18);
     --yellow-500: #ffcf00;
+    --yellow-alpha-8: rgba(255, 207, 0, 0.08);
     --yellow-alpha-30: rgba(255, 207, 0, 0.3);
     --amber-400: #e0a83a;
     --amber-450: #ffb400; // unsaved-changes-dialog warning icon
@@ -401,9 +402,11 @@
     --red-600-alpha-30: rgba(220, 91, 96, 0.3);
     --sky-500: #48cbff;
     --sky-950: #20282b; // chunk-preview "even" badge background
+    --sky-alpha-8: rgba(72, 203, 255, 0.08);
     --sky-alpha-12: rgba(72, 203, 255, 0.12);
     --teal-500: #00bfa5;
     --teal-460: #00ac98; // graph-messages breadcrumbs-search border/icon
+    --teal-460-alpha-8: rgba(0, 172, 152, 0.08);
     --teal-470: #4ec9b0; // classification-decision-table-node-panel var-token text (VS Code Dark+ "type" color)
     --teal-rgb: 0, 191, 165;
     --teal-alpha-8: rgba(0, 191, 165, 0.08);
@@ -530,13 +533,13 @@
     --color-transparent-purple: var(--purple-alpha-8);
     --color-purple: var(--purple-500); // the Completed status, except a finished session
     --color-blue: var(--sky-500);
-    --color-transparent-blue: rgba(72, 203, 255, 0.08);
-    --color-turquoise: #00ac98;
-    --color-transparent-turquoise: rgba(0, 172, 152, 0.08);
+    --color-transparent-blue: var(--sky-alpha-8);
+    --color-turquoise: var(--teal-460);
+    --color-transparent-turquoise: var(--teal-460-alpha-8);
     --color-green: var(--green-500);
     --color-transparent-green: var(--green-alpha-8);
     --color-yellow: var(--yellow-500);
-    --color-transparent-yellow: rgba(255, 207, 0, 0.08);
+    --color-transparent-yellow: var(--yellow-alpha-8);
     --color-orange: var(--orange-500);
     --color-transparent-orange: var(--orange-alpha-8);
     --color-red: var(--red-500);
@@ -563,7 +566,7 @@
     --color-table-row-hover: var(--color-hover-row); // the row under the pointer in a dashboard table
     --color-surface-card: var(--color-background-secondary);
     --color-dashboard-card-bg: var(--color-line); // dashboard KPI, resource and table cards
-    --color-chat-test-visitor-bubble: var(--fog-alpha-16); // the visitor's message in a test conversation
+    --color-chat-test-visitor-bubble: var(--color-white-tertiary); // the visitor's message in a test conversation
     --color-drag-drop-active: var(--black-alpha-28);
     // The ring of a conversation's section badge, on the corner of the visitor's avatar: the row's background, so it
     // cuts the badge out of the avatar. The badge's fill is its section's colour, faintly, over it.
