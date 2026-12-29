@@ -47,7 +47,6 @@ export interface PythonCodeToolReviewItem {
     description: string | null;
     python_code: ReviewPythonCode;
     variables: unknown[];
-    use_storage: boolean;
     /** The org secrets the tool's code reads, by name, sorted. */
     secret_names?: string[];
 }
@@ -186,6 +185,7 @@ const BACKEND_NODE_TYPE_MAP: Record<string, NodeType> = {
     DecisionTableNode: NodeType.TABLE,
     GraphNote: NodeType.NOTE,
     KeyValueNode: NodeType.KEY_VALUE,
+    HumanApprovalNode: NodeType.HUMAN_APPROVAL,
 };
 
 export function mapBackendNodeType(backendType: string): NodeType | null {

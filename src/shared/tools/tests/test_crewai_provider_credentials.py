@@ -4,7 +4,9 @@ Each credential is declared `"input_type": "user_input"` in args_schema.json, so
 the agent never sees it, and main() reads it from the module globals the
 sandbox seeds from the configuration. A value the agent passes as a stray
 kwarg is ignored, a missing one is reported as an error string, and a provider
-error never echoes the secret back to the agent.
+error never echoes the secret back to the agent. What the qdrant and scrapfly tools
+return, what the vision tool asks and what the mongodb tool embeds are covered here
+too, on the same fakes.
 
 The providers' SDKs are replaced by fakes that record the credentials they are
 built with. Several SDKs are not installed in the test environment (built-in tools
@@ -13,16 +15,14 @@ before the tool is loaded.
 """
 
 import json
-import socket
 import sys
 from dataclasses import dataclass
 from types import ModuleType, SimpleNamespace
 from typing import Callable
 
 import pytest
-import requests
 
-from conftest import TOOLS_ROOT, FakeResponse, load_tool_main
+from conftest import TOOLS_ROOT, load_tool_main
 
 SRC_DIR = TOOLS_ROOT.parent.parent
 if str(SRC_DIR) not in sys.path:
@@ -41,6 +41,10 @@ class ProviderCalls:
 
     def __init__(self):
         self.credentials: list[tuple] = []
+        self.chat_messages: list[dict] = []
+        self.embedding_requests: list[dict] = []
+        self.scrape_result: dict = {"content": "page content"}
+        self.qdrant_points = [SimpleNamespace(payload={"text": "found"}, score=0.9)]
         self.fail = False
 
     def record(self, *credentials):
@@ -65,27 +69,23 @@ def _fake_openai(monkeypatch, calls: ProviderCalls):
     def client(api_key):
         calls.record("openai", api_key)
         content = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="described"))])
-        image = SimpleNamespace(data=[SimpleNamespace(url="https://img/1.png", revised_prompt="a cube")])
         embedding = SimpleNamespace(data=[SimpleNamespace(embedding=[0.1, 0.2])])
+
+        def create_chat_completion(messages, **kwargs):
+            calls.chat_messages.extend(messages)
+            return calls.operation(content)
+
+        def create_embedding(**kwargs):
+            calls.embedding_requests.append(kwargs)
+            return calls.operation(embedding)
+
         return SimpleNamespace(
-            chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kwargs: calls.operation(content))),
-            images=SimpleNamespace(generate=lambda **kwargs: calls.operation(image)),
-            embeddings=SimpleNamespace(create=lambda **kwargs: calls.operation(embedding)),
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create_chat_completion)),
+            embeddings=SimpleNamespace(create=create_embedding),
         )
 
     monkeypatch.setattr(openai, "OpenAI", client)
     monkeypatch.setattr(openai, "Client", client)
-
-
-def _fake_jina(monkeypatch, calls: ProviderCalls):
-    # Every host resolves to a public address, so the SSRF guard passes offline.
-    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port: [(None, None, None, None, ("93.184.216.34", 0))])
-
-    def get(url, headers=None, timeout=None, allow_redirects=True):
-        calls.record("jina", headers["Authorization"])
-        return calls.operation(FakeResponse(text="markdown content"))
-
-    monkeypatch.setattr(requests, "get", get)
 
 
 def _fake_scrapfly(monkeypatch, calls: ProviderCalls):
@@ -94,7 +94,7 @@ def _fake_scrapfly(monkeypatch, calls: ProviderCalls):
             calls.record("scrapfly", key)
 
         def scrape(self, config):
-            return calls.operation(SimpleNamespace(scrape_result={"content": "page content"}))
+            return calls.operation(SimpleNamespace(scrape_result=calls.scrape_result))
 
     _module(monkeypatch, "scrapfly", ScrapflyClient=ScrapflyClient, ScrapeConfig=lambda url, **kwargs: url)
 
@@ -107,8 +107,8 @@ def _fake_qdrant(monkeypatch, calls: ProviderCalls):
             calls.record("qdrant", url, api_key)
 
         def query_points(self, **kwargs):
-            point = SimpleNamespace(payload={"text": "found"}, score=0.9)
-            return calls.operation([("points", [point])])
+            # The real client answers with a QueryResponse, whose hits are in `.points`.
+            return calls.operation(SimpleNamespace(points=calls.qdrant_points))
 
     _module(monkeypatch, "qdrant_client", QdrantClient=QdrantClient)
     _module(monkeypatch, "qdrant_client.http")
@@ -147,40 +147,15 @@ class CredentialCase:
     call: Callable
     # Exactly what the providers must receive when `config` is set.
     expected_credentials: list[tuple]
-    provider_errors_are_scrubbed: bool = True
 
 
 CASES = [
-    CredentialCase(
-        "crewai_jina_scraper_website_tool",
-        {"api_key": SECRET},
-        _fake_jina,
-        lambda tool: tool.main(website_url="https://example.com/page", api_key=AGENT_VALUE),
-        [("jina", f"Bearer {SECRET}")],
-        # Jina gets the key in a header; requests' errors carry the URL, never
-        # headers, so the tool hands them to the agent as they are.
-        provider_errors_are_scrubbed=False,
-    ),
-    CredentialCase(
-        "crewai_dalle_tool",
-        {"api_key": SECRET},
-        _fake_openai,
-        lambda tool: tool.main(image_description="a cube", api_key=AGENT_VALUE),
-        [("openai", SECRET)],
-    ),
     CredentialCase(
         "crewai_scrapfly_scrape_website_tool",
         {"api_key": SECRET},
         _fake_scrapfly,
         lambda tool: tool.main(url="https://example.com", api_key=AGENT_VALUE),
         [("scrapfly", SECRET)],
-    ),
-    CredentialCase(
-        "crewai_ocr_tool",
-        {"openai_api_key": SECRET},
-        _fake_openai,
-        lambda tool: tool.main(image_path_url="https://example.com/a.png", openai_api_key=AGENT_VALUE),
-        [("openai", SECRET)],
     ),
     CredentialCase(
         "crewai_vision_tool",
@@ -248,11 +223,7 @@ def test_missing_credentials_are_reported_without_calling_the_provider(case, mon
     assert calls.credentials == []
 
 
-@pytest.mark.parametrize(
-    "case",
-    [case for case in CASES if case.provider_errors_are_scrubbed],
-    ids=[case.tool_dir for case in CASES if case.provider_errors_are_scrubbed],
-)
+@EACH_CASE
 def test_provider_errors_do_not_echo_the_credentials(case, monkeypatch):
     tool, calls = _load(case, monkeypatch, case.config)
     calls.fail = True
@@ -261,3 +232,113 @@ def test_provider_errors_do_not_echo_the_credentials(case, monkeypatch):
 
     assert result is not None
     assert SECRET not in str(result)
+
+
+CASE_BY_TOOL = {case.tool_dir: case for case in CASES}
+
+
+@pytest.mark.parametrize(
+    ("points", "expected"),
+    [
+        (
+            [
+                SimpleNamespace(payload={"text": "first", "metadata": {"page": 1}}, score=0.9),
+                SimpleNamespace(payload={"text": "second", "metadata": {"page": 2}}, score=0.7),
+                SimpleNamespace(payload=None, score=0.5),
+            ],
+            [
+                {"metadata": {"page": 1}, "context": "first", "score": 0.9},
+                {"metadata": {"page": 2}, "context": "second", "score": 0.7},
+                {"metadata": {}, "context": "", "score": 0.5},
+            ],
+        ),
+        ([], []),
+    ],
+    ids=["several-hits", "no-hits"],
+)
+def test_qdrant_search_returns_every_hit_in_order(points, expected, monkeypatch):
+    case = CASE_BY_TOOL["crewai_qdrant_search_tool"]
+    tool, calls = _load(case, monkeypatch, case.config)
+    calls.qdrant_points = points
+
+    result = tool.main(query="vectors", collection_name="docs")
+
+    assert json.loads(result) == expected
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected_text"),
+    [
+        ({"question": "How many cats are there?"}, "How many cats are there?"),
+        ({}, "What's in this image?"),
+    ],
+    ids=["own-question", "default-question"],
+)
+def test_vision_tool_asks_the_agents_question_about_the_image(arguments, expected_text, monkeypatch):
+    case = CASE_BY_TOOL["crewai_vision_tool"]
+    tool, calls = _load(case, monkeypatch, case.config)
+
+    tool.main(image_path_url="https://example.com/a.png", **arguments)
+
+    [message] = calls.chat_messages
+    assert [part["text"] for part in message["content"] if part["type"] == "text"] == [expected_text]
+
+
+def test_vision_question_is_an_optional_argument_the_agent_can_set():
+    schema = json.loads((TOOLS_ROOT / "crewai_vision_tool" / "args_schema.json").read_text())
+
+    [question] = [variable for variable in args_schema_to_variables(schema) if variable["name"] == "question"]
+
+    assert (question["input_type"], question["required"]) == ("agent_input", False)
+
+
+@pytest.mark.parametrize(
+    ("embedding_model", "expected_size"),
+    [
+        ("text-embedding-3-large", {"dimensions": 256}),
+        ("text-embedding-3-small", {"dimensions": 256}),
+        ("text-embedding-ada-002", {}),
+    ],
+)
+def test_mongodb_sends_the_vector_size_only_to_models_that_take_one(embedding_model, expected_size, monkeypatch):
+    case = CASE_BY_TOOL["crewai_mongodb_vector_search_tool"]
+    tool, calls = _load(case, monkeypatch, case.config)
+
+    result = tool.main(
+        query="vectors", database_name="db", collection_name="docs", embedding_model=embedding_model, dimensions=256
+    )
+
+    assert "found" in result
+    assert calls.embedding_requests == [{"input": ["vectors"], "model": embedding_model, **expected_size}]
+
+
+@pytest.mark.parametrize("scrape_result", [{"content": ""}, {"content": None}, {}], ids=["blank", "null", "absent"])
+def test_scrapfly_says_so_when_the_page_has_no_content(scrape_result, monkeypatch):
+    case = CASE_BY_TOOL["crewai_scrapfly_scrape_website_tool"]
+    tool, calls = _load(case, monkeypatch, case.config)
+    calls.scrape_result = scrape_result
+
+    assert "https://example.com" in tool.main(url="https://example.com")
+
+
+def test_scrapfly_failure_is_reported_even_if_the_removed_ignore_flag_is_still_sent(monkeypatch):
+    case = CASE_BY_TOOL["crewai_scrapfly_scrape_website_tool"]
+    tool, calls = _load(case, monkeypatch, case.config)
+    calls.fail = True
+
+    result = tool.main(url="https://example.com", ignore_scrape_failures=True)
+
+    assert result.startswith("Error scraping https://example.com")
+
+
+@pytest.mark.parametrize(
+    ("tool_dir", "removed_argument"),
+    [
+        ("crewai_mongodb_vector_search_tool", "text_key"),
+        ("crewai_scrapfly_scrape_website_tool", "ignore_scrape_failures"),
+    ],
+)
+def test_removed_argument_is_not_offered_to_the_agent(tool_dir, removed_argument):
+    schema = json.loads((TOOLS_ROOT / tool_dir / "args_schema.json").read_text())
+
+    assert removed_argument not in {variable["name"] for variable in args_schema_to_variables(schema)}

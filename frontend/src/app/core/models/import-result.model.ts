@@ -87,7 +87,9 @@ export interface ImportResult {
     skipped?: SkippedImportEntry[];
     /** Not an entity type, as `skipped`. */
     missing_secrets?: MissingImportSecret[];
-    [entityType: string]: EntityTypeResult | SkippedImportEntry[] | MissingImportSecret[] | undefined;
+    /** Not an entity type: what the import changed or dropped on the way (e.g. an approver who is not a member here), in words. */
+    warnings?: string[];
+    [entityType: string]: EntityTypeResult | SkippedImportEntry[] | MissingImportSecret[] | string[] | undefined;
 }
 
 function isEntityTypeResult(value: ImportResult[string]): value is EntityTypeResult {
@@ -96,7 +98,7 @@ function isEntityTypeResult(value: ImportResult[string]): value is EntityTypeRes
 
 /**
  * The per-entity-type summaries of an import result, without the keys that are not entity types (`skipped`,
- * `missing_secrets`).
+ * `missing_secrets`, `warnings`).
  */
 export function importEntityResults(result: ImportResult): [string, EntityTypeResult][] {
     return Object.entries(result).filter((entry): entry is [string, EntityTypeResult] => isEntityTypeResult(entry[1]));

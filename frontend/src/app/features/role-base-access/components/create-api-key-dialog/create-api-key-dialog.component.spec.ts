@@ -2,11 +2,11 @@ import { DialogRef } from '@angular/cdk/dialog';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 
 import { ActiveOrgService } from '../../../../services/auth/active-org.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { CreateApiKeyDialogComponent } from './create-api-key-dialog.component';
 
 // jsdom has no ResizeObserver; app-button's overflow directive only needs it to exist.
@@ -36,7 +36,7 @@ describe('CreateApiKeyDialogComponent', () => {
                 { provide: ConfigService, useValue: { apiUrl: '/api/' } as unknown as ConfigService },
                 {
                     provide: DialogRef,
-                    useValue: { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() } as unknown as DialogRef,
+                    useValue: createFakeDialogRef(),
                 },
                 { provide: ToastService, useValue: { error: vi.fn() } as unknown as ToastService },
             ],

@@ -4,7 +4,7 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl } from '@angular/forms';
 import { ButtonComponent, DialogShellComponent } from '@shared/components';
 import { EnterSubmitDirective } from '@shared/directives';
-import { filter, finalize } from 'rxjs';
+import { finalize } from 'rxjs';
 
 import { MarketSource } from '../../models/market.model';
 import { MarketSourcesApiService } from '../../services/market-sources-api.service';
@@ -65,14 +65,8 @@ export class MarketCaCertificatesDialogComponent {
     private readonly typed = toSignal(this.certificatesControl.valueChanges, { initialValue: '' });
 
     constructor() {
-        this.dialogRef.keydownEvents
-            .pipe(
-                filter((event) => event.key === 'Escape'),
-                takeUntilDestroyed()
-            )
-            .subscribe(() => this.close());
         this.certificatesControl.valueChanges.pipe(takeUntilDestroyed()).subscribe(() => this.problem.set(null));
-        // The close button closes the dialog without going through `close()`: the PEM goes with the dialog all the same.
+        // ✕ and Esc close the dialog without going through `close()`: the PEM goes with the dialog all the same.
         this.destroyRef.onDestroy(() => this.certificatesControl.reset());
     }
 

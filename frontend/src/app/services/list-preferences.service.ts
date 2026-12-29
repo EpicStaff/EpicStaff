@@ -5,7 +5,7 @@ import { ActiveOrgService } from './auth/active-org.service';
 import { UserPreferencesService } from './auth/user-preferences.service';
 
 /** A list that can open with a default filter preset. */
-export type PresetList = 'flows' | 'tools' | 'audit_sessions' | 'audit_user_actions';
+export type PresetList = 'flows' | 'audit_sessions' | 'audit_user_actions';
 
 type PresetField = {
     [K in keyof ListPreferences]: ListPreferences[K] extends OrgKeyedId ? K : never;
@@ -13,7 +13,6 @@ type PresetField = {
 
 const PRESET_FIELD: Record<PresetList, PresetField> = {
     flows: 'flow_preset_id',
-    tools: 'tool_preset_id',
     audit_sessions: 'audit_sessions_preset_id',
     audit_user_actions: 'audit_user_actions_preset_id',
 };

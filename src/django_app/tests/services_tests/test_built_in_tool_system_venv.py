@@ -7,9 +7,12 @@ they import, and fail with "No module named ...".
 
 import pytest
 
-from tables.models import PythonCode, PythonCodeTool, PythonCodeToolConfig
+from tables.models import PythonCode
 from tables.services.converter_service import ConverterService
 from tables.services.run_python_code_service import RunPythonCodeService
+from tools.models import PythonCodeTool, PythonCodeToolConfig
+
+from .test_run_code_storage_credentials import gateway  # noqa: F401
 
 
 def _tool(*, built_in: bool, org=None) -> PythonCodeTool:
@@ -49,8 +52,9 @@ def test_a_configured_built_in_tool_runs_in_the_builtin_tools_venv(default_org):
 @pytest.mark.django_db
 @pytest.mark.parametrize(("built_in", "expected"), [(True, "builtin_tools"), (False, None)])
 def test_a_test_run_sends_the_tools_system_venv(
-    built_in, expected, default_org, regular_user, sandbox_intake
+    built_in, expected, default_org, regular_user, sandbox_intake, gateway  # noqa: F811
 ):
+    """`gateway` stands in for the storage backend: a tool's test run always gets a scratch folder."""
     tool = _tool(built_in=built_in, org=None if built_in else default_org)
 
     RunPythonCodeService().run_code(

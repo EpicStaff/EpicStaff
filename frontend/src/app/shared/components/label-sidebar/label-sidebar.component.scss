@@ -22,31 +22,13 @@
     min-width: 0;
 
     .sidebar-title {
-        font-size: 0.85rem;
-        font-weight: 500;
+        font-size: var(--text-body-medium-size);
+        font-weight: var(--text-body-medium-weight);
         color: var(--color-text-secondary);
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-    }
-
-    .close-btn {
-        background: transparent;
-        border: none;
-        cursor: pointer;
-        color: var(--color-text-secondary);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        width: var(--control-height-sm);
-        height: var(--control-height-sm);
-        padding: 0;
-        border-radius: var(--radius-sm);
-
-        &:is(:hover, :focus-visible) {
-            color: var(--color-ks-text);
-        }
     }
 }
 
@@ -130,6 +112,12 @@
 
     .label-icon {
         flex-shrink: 0;
+    }
+
+    // A built-in label: the lock of the Sections window's locked row, where the actions would be.
+    .lock-icon {
+        flex-shrink: 0;
+        color: var(--color-text-secondary);
     }
 }
 

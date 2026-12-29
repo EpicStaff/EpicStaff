@@ -33,6 +33,7 @@
                     class="audit-browser__tool-btn"
                     type="button"
                     [class.is-active]="areColumnsExpanded()"
+                    [disabled]="rows().length === 0"
                     (click)="areColumnsExpanded.set(!areColumnsExpanded())"
                 >
                     {{ areColumnsExpanded() ? 'Collapse All Rows' : 'Expand All Rows' }}
@@ -119,7 +120,7 @@
                                     </td>
                                     <td>
                                         <app-audit-highlight
-                                            [text]="row.event.actor_email"
+                                            [text]="row.actorLabel"
                                             [term]="highlightTerm()"
                                         />
                                         @if (row.event.actor_api_key_name; as apiKeyName) {

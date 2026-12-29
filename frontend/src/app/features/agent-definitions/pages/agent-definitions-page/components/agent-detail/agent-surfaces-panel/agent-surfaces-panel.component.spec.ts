@@ -29,7 +29,7 @@ const SURFACE: Surface = {
     name: 'Research',
     instructions: '',
     owner_agent: 1,
-    group: null,
+    labels: [],
     python_tools: [],
     mcp_tools: [],
     storage_items: [],

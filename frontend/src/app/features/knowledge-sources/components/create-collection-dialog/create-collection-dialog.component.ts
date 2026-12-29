@@ -1,5 +1,5 @@
-import { CdkMonitorFocus } from '@angular/cdk/a11y';
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
+import { CdkScrollable } from '@angular/cdk/scrolling';
 import { NgComponentOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
@@ -14,18 +14,18 @@ import {
     viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { MatTooltipModule } from '@angular/material/tooltip';
 import {
-    AppSvgIconComponent,
     ButtonComponent,
     ConfirmationDialogService,
+    DialogShellBeforeClose,
+    DialogShellComponent,
     StepConfig,
     StepperComponent,
 } from '@shared/components';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { extractFieldErrors, extractServerMessage, isSpendLimitRefusal } from '@shared/utils';
 import { EMPTY, filter, Observable, of } from 'rxjs';
-import { catchError, finalize, map, switchMap } from 'rxjs/operators';
+import { catchError, finalize, map, switchMap, tap } from 'rxjs/operators';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ToastService } from '../../../../services/notifications';
@@ -61,10 +61,9 @@ export interface CreateCollectionDialogData {
         StepperComponent,
         StepUploadFilesComponent,
         StepSelectRagComponent,
-        AppSvgIconComponent,
+        CdkScrollable,
+        DialogShellComponent,
         NgComponentOutlet,
-        MatTooltipModule,
-        CdkMonitorFocus,
         GraphRagTabbedViewComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -115,6 +114,14 @@ export class CreateCollectionDialogComponent {
 
     protected isTourLockingHeaderNext = this.tourActions.isHeaderNextLockedByTour;
     protected isTourLockingHeaderBack = this.tourActions.isHeaderBackLockedByTour;
+
+    /** Releases the strategy once the user agrees to drop the edit. */
+    readonly confirmClose: DialogShellBeforeClose = () =>
+        this.confirmLeavingUpload().pipe(
+            tap((canClose) => {
+                if (canClose) this.strategy()?.dispose?.();
+            })
+        );
 
     constructor() {
         const pickedFileCount = computed(() => this.selectedDocuments().length);
@@ -412,15 +419,6 @@ export class CreateCollectionDialogComponent {
                 )
             )
             .subscribe();
-    }
-
-    onClose() {
-        this.confirmLeavingUpload()
-            .pipe(filter(Boolean), takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => {
-                this.strategy()?.dispose?.();
-                this.dialogRef.close();
-            });
     }
 
     /** An unsaved document edit on the upload step is dropped only when the user agrees. */

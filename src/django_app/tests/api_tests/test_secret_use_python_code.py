@@ -14,7 +14,7 @@ from rest_framework.test import APIClient
 
 from rbac.models import OrganizationUser, Role, RolePermission
 from rbac.models.enums import Permission, ResourceType
-from tables.models import PythonCode, PythonCodeTool
+from tables.models import PythonCode
 from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from tables.exceptions import FlowWithTriggerNodesRequiresUsePermissionError
 from tables.models import WebhookTrigger
@@ -29,6 +29,7 @@ from tables.services.copy_services import GraphCopyService
 from tables.services.secrets import secret_service
 from tests.rbac_cross_org_fixtures import acme  # noqa: F401  -- fixture
 from tests.error_envelope import details_by_attr
+from tools.models import PythonCodeTool
 
 REFUSAL_CODE = CodeWithSecretsRequiresSecretsUsePermissionError.default_code
 CODE = 'def main(**kwargs):\n    return get_secret("PY_KEY")\n'

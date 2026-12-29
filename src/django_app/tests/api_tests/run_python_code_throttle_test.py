@@ -14,7 +14,8 @@ from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from rbac.models import OrganizationUser
-from tables.models import Graph, PythonCode, PythonCodeTool, PythonNode
+from tables.models import Graph, PythonCode, PythonNode
+from tools.models import PythonCodeTool
 from utils.throttling import FixedWindowRateThrottle
 
 pytestmark = pytest.mark.usefixtures("pin_throttle_clock")

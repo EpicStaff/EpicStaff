@@ -15,7 +15,7 @@ from tables.import_export.constants import DEPENDENCY_ORDER, NODE_ENTITY_TYPES, 
 from tables.import_export.default_model_choices import resolve_default_model_choices
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
-from tables.import_export.permissions import ENTITY_RESOURCE_MAP
+from tables.import_export.permissions import created_resource_type
 from tables.import_export.preparation import (
     convert_to_current_version,
     leave_out_skipped_entities,
@@ -26,6 +26,7 @@ from tables.import_export.secret_names import any_declares_secrets, declared_sec
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
+from tables.services.approvals.approver_change_access import approver_change_access
 from tables.services.secrets.declaration_binder import SecretDeclarationBinder
 from tables.services.secrets.secret_code_inspector import secret_code_access
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
@@ -103,9 +104,9 @@ class PartialImportService:
             graph: Graph the nodes are prepared for. Nodes are validated against it
                 and numbered from its counter, but not added to it.
             effective_permissions: `None` means a trusted internal caller: the
-                permission checks (CREATE on new dependencies, USE for trigger nodes,
-                and USE on secrets for code naming secrets) are skipped, and no
-                placeholder secret is created.
+                permission checks (CREATE on new dependencies, USE for trigger nodes and
+                for approvers, and USE on secrets for code naming secrets) are skipped,
+                and no placeholder secret is created.
             serializer_context: Context for the read serializers rendering
                 `content`, normally the view's serializer context.
             archive: The uploaded `.zip`, open, when the file is one; strategies read
@@ -140,6 +141,10 @@ class PartialImportService:
             nodes_data
         ):
             trigger_node_access.assert_may_recreate(effective_permissions)
+        # The pasted nodes are saved later by the flow save, but a paste that brings
+        # approvers is refused here, so the editor never shows nodes it cannot save.
+        if effective_permissions is not None:
+            approver_change_access.assert_may_paste(effective_permissions, nodes_data)
         # Code naming secrets needs secrets:USE, refused before the transaction too. Only
         # the collected nodes and the dependencies are imported, so only they count.
         dependency_entries = [
@@ -281,7 +286,7 @@ class PartialImportService:
                         entity_type,
                         *strategy.nested_entity_types(entity_data),
                     ):
-                        resource = ENTITY_RESOURCE_MAP.get(created_type)
+                        resource = created_resource_type(created_type, entity_data)
                         if resource is not None and not effective_permissions.can(
                             resource, Permission.CREATE
                         ):

@@ -273,8 +273,8 @@ describe('ScheduleTriggerNodePanelComponent refresh from the backend', () => {
 
 describe('ScheduleTriggerNodePanelComponent missed run warning', () => {
     const MISSED_RUN_TEXT =
-        'Scheduled run on 14.10.2026 at 09:00 was missed — the scheduler service was unavailable. ' +
-        'The schedule was switched off.';
+        'Scheduled run on 14.10.2026 at 09:00 was missed: the time was already in the past, ' +
+        'or the scheduler service was unavailable. The schedule was switched off.';
 
     function textOf(element: Element): string {
         return (element.textContent ?? '').replace(/\s+/g, ' ').trim();

@@ -9,6 +9,7 @@ from tables.models.graph_models import (
     EndNode,
     FileExtractorNode,
     GraphNote,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -27,6 +28,7 @@ from tables.serializers.graph_bulk_save_serializers import (
     EndNodeBulkSerializer,
     FileExtractorNodeBulkSerializer,
     GraphNoteBulkSerializer,
+    HumanApprovalNodeBulkSerializer,
     KeyValueNodeBulkSerializer,
     KnowledgeNodeBulkSerializer,
     PythonNodeBulkSerializer,
@@ -41,6 +43,7 @@ from tables.services.graph_bulk_save_service.factories import (
     ClassificationDecisionTableNodeSaveableFactory,
     DecisionTableNodeSaveableFactory,
     DefaultNodeSaveableFactory,
+    HumanApprovalNodeSaveableFactory,
     KnowledgeNodeSaveableFactory,
     NodeSaveableFactory,
 )
@@ -64,6 +67,7 @@ _DEFAULT_FACTORY = DefaultNodeSaveableFactory()
 _CLASSIFICATION_DT_FACTORY = ClassificationDecisionTableNodeSaveableFactory()
 _DECISION_TABLE_FACTORY = DecisionTableNodeSaveableFactory()
 _KNOWLEDGE_FACTORY = KnowledgeNodeSaveableFactory()
+_HUMAN_APPROVAL_FACTORY = HumanApprovalNodeSaveableFactory()
 
 
 @dataclass
@@ -221,6 +225,13 @@ NODE_TYPE_REGISTRY: list[NodeTypeConfig] = [
         AgentNode,
         AgentNodeBulkSerializer,
         secret_use_check=check_agent_node_write,
+    ),
+    NodeTypeConfig(
+        "human_approval_node_list",
+        "human_approval_node_ids",
+        HumanApprovalNode,
+        HumanApprovalNodeBulkSerializer,
+        saveable_factory=_HUMAN_APPROVAL_FACTORY,
     ),
 ]
 

@@ -1,4 +1,3 @@
-import { formatDate } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
@@ -9,8 +8,9 @@ import {
     FetchErrorStateComponent,
     TableRow,
 } from '@shared/components';
-import { getRelativeTime } from '@shared/utils';
+import { formatInZone, getRelativeTime } from '@shared/utils';
 
+import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
 import { DASHBOARD_TRIGGER_TYPES } from '../../constants/dashboard-trigger-types';
 import { DashboardActiveTriggersPage, DashboardTriggerType } from '../../models/dashboard-report.model';
 import { DashboardApiService } from '../../services/dashboard-api.service';
@@ -32,6 +32,7 @@ const TYPE_FILTER_ITEMS = Object.entries(DASHBOARD_TRIGGER_TYPES).map(([value, t
 })
 export class ActiveTriggersDialogComponent {
     private readonly api = inject(DashboardApiService);
+    private readonly displayZone = inject(UserPreferencesService).displayZone;
 
     protected readonly pageSize = PAGE_SIZE;
     protected readonly page = signal(1);
@@ -69,7 +70,7 @@ export class ActiveTriggersDialogComponent {
                 flow: trigger.graph_name,
                 graphId: trigger.graph_id,
                 when: trigger.next_run_at
-                    ? formatDate(trigger.next_run_at, 'MMM d, HH:mm', 'en-US')
+                    ? formatInZone(trigger.next_run_at, 'dd.MM.yyyy, HH:mm', 'en-US', this.displayZone())
                     : getRelativeTime(trigger.last_event_at),
                 status: type.status,
             };

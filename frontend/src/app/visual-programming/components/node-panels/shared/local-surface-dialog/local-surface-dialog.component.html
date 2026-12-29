@@ -1,50 +1,50 @@
-<div
-    class="local-surface-dialog"
-    role="dialog"
-    [attr.aria-label]="title"
+<app-dialog-shell
+    size="large"
+    bodyLayout="fill"
+    [dialogTitle]="title"
+    [showClose]="false"
     (appEnterSubmit)="onConfirm()"
 >
-    <header class="local-surface-dialog__header">
-        <h2 class="local-surface-dialog__title">{{ title }}</h2>
-
-        <div class="local-surface-dialog__actions">
-            <button
-                type="button"
-                class="local-surface-dialog__btn local-surface-dialog__btn--cancel"
-                aria-label="Cancel"
-                matTooltip="Cancel"
-                (click)="onCancel()"
-            >
-                <app-svg-icon
-                    icon="x"
-                    size="16px"
-                />
-            </button>
-            <button
-                type="button"
-                class="local-surface-dialog__btn local-surface-dialog__btn--confirm"
-                aria-label="Confirm"
-                matTooltip="Confirm"
-                [disabled]="surfaceCard()?.knowledgeInvalid()"
-                (click)="onConfirm()"
-            >
-                <app-svg-icon
-                    icon="check"
-                    size="16px"
-                />
-            </button>
-        </div>
-    </header>
+    <app-button
+        dialogHeaderActions
+        type="outline-primary"
+        (click)="onCancel()"
+    >
+        Cancel
+    </app-button>
+    <app-button
+        dialogHeaderActions
+        type="primary"
+        [disabled]="confirmDisabled()"
+        [tooltip]="confirmDisabled() ? 'Fix the invalid retrieval settings first.' : ''"
+        (click)="onConfirm()"
+    >
+        Confirm
+    </app-button>
 
     <div class="local-surface-dialog__body">
-        <app-surface-card
-            [surface]="workingSurface"
-            [readOnly]="false"
-            [hideHeader]="true"
-            [expanded]="true"
-            [isCreating]="isCreateMode"
-            [flat]="true"
-            [llmConfigId]="llmConfigId"
-        />
+        <!-- Enter in the browser's search must not reach the dialog's Enter-to-submit. -->
+        <aside
+            class="local-surface-dialog__browser"
+            aria-label="Tools"
+            (keydown.enter)="$event.stopPropagation()"
+        >
+            <app-explorer-browser />
+        </aside>
+
+        <div
+            class="local-surface-dialog__surface"
+            cdkScrollable
+        >
+            <app-surface-card
+                [surface]="workingSurface"
+                [readOnly]="false"
+                [hideHeader]="true"
+                [expanded]="true"
+                [isCreating]="isCreateMode"
+                [flat]="true"
+                [llmConfigId]="llmConfigId"
+            />
+        </div>
     </div>
-</div>
+</app-dialog-shell>

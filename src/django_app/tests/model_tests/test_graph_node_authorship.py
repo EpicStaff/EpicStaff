@@ -12,6 +12,7 @@ from tables.models.graph_models import (
     EndNode,
     FileExtractorNode,
     GraphNote,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -61,6 +62,9 @@ NODE_FACTORIES = {
     ),
     ClassificationDecisionTableNode: lambda graph: ClassificationDecisionTableNode.objects.create(
         graph=graph, node_name="classification"
+    ),
+    HumanApprovalNode: lambda graph: HumanApprovalNode.objects.create(
+        graph=graph, node_name="approval"
     ),
 }
 

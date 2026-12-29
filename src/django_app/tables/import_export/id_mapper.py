@@ -40,8 +40,17 @@ class IDMapper:
 
     def __init__(self):
         self._mappings: dict[str, dict[int, EntityMapping]] = defaultdict(dict)
+        self._warnings: list[str] = []
         self.skipped: list[dict] = []
         self.secret_binder: SecretDeclarationBinder | NoSecretBinding | None = None
+
+    def add_warning(self, warning: str) -> None:
+        """Record something the import changed or dropped; the import answer lists it."""
+        self._warnings.append(warning)
+
+    @property
+    def warnings(self) -> list[str]:
+        return list(self._warnings)
 
     def map(
         self,
@@ -101,6 +110,7 @@ class IDMapper:
         ]
 
     def get_detailed_summary(self, registry) -> dict:
+        """Return the import answer: per entity type what was created and reused, plus `warnings`."""
         summary = {}
 
         for entity_type in self._mappings:
@@ -124,6 +134,7 @@ class IDMapper:
                 },
             }
 
+        summary["warnings"] = self.warnings
         return summary
 
     def get_import_summary(self, registry) -> dict:

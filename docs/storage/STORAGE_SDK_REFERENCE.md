@@ -350,9 +350,8 @@ Each mutation record:
 
 | Exception | Raised when |
 |-----------|-------------|
-| `StoragePermissionError` | Path not in allowlist, or path traversal (`../`) detected |
+| `StoragePermissionError` | Path not in allowlist, path traversal (`../`) detected, or the run has no access to file storage at all (the `STORAGE_*` connection variables are not set) |
 | `FileNotFoundError` | Object does not exist in storage (`read`, `read_bytes`, `info`, `move`, `copy`) |
-| `EnvironmentError` | Required env vars (`STORAGE_ENDPOINT`, `STORAGE_ACCESS_KEY`, `STORAGE_SECRET_KEY`, `STORAGE_BUCKET_NAME`) are missing on first client init |
 | `RuntimeError` | Unexpected S3/boto3 error wrapping an unrecognized `ClientError` or generic exception |
 
 `StoragePermissionError` is a subclass of `PermissionError`.

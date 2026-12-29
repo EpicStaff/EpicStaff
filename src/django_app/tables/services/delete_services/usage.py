@@ -85,6 +85,9 @@ class UsageReport:
     """
 
     buckets: list[UsageBucket] = field(default_factory=list)
+    # Flows only: how many of the flow's sessions wait for approval. Not a reference, so it
+    # never blocks; None for every other entity, and then left out of the response.
+    waiting_sessions: int | None = None
 
     @property
     def blocked(self) -> bool:

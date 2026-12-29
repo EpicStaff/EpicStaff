@@ -1,9 +1,10 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Observable, of, Subject, throwError } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
+import { createFakeDialogRef, FakeDialogRef } from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { PluginRestore } from '../../models/plugin-admin.model';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import { buildPluginBackup, buildPluginRestore } from '../../testing/plugin-fixtures';
@@ -29,7 +30,7 @@ describe('PluginRestoreDialogComponent', () => {
     let fixture: ComponentFixture<PluginRestoreDialogComponent>;
     let element: HTMLElement;
     let restoreBackup: Mock<(identifier: string, backupId: number, phrase: string) => Observable<PluginRestore>>;
-    const dialogRef = { close: vi.fn(), keydownEvents: new Subject<KeyboardEvent>() };
+    let dialogRef: FakeDialogRef;
 
     function restoreButton(): HTMLButtonElement {
         return Array.from(element.querySelectorAll<HTMLButtonElement>('footer button')).find(
@@ -54,7 +55,7 @@ describe('PluginRestoreDialogComponent', () => {
                 disconnect(): void {}
             }
         );
-        dialogRef.keydownEvents = new Subject<KeyboardEvent>();
+        dialogRef = createFakeDialogRef();
         restoreBackup = vi.fn(() => of(buildPluginRestore({ state: 'pending', step: null })));
         TestBed.configureTestingModule({
             imports: [PluginRestoreDialogComponent],

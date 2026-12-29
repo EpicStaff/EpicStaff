@@ -59,6 +59,7 @@ table {
     border-collapse: collapse;
     margin-bottom: 0;
     table-layout: fixed;
+    font-size: var(--text-body-size);
 
     th,
     td {
@@ -218,7 +219,7 @@ table {
         border-radius: 5px;
         border: 1px solid var(--trigger-color);
         color: var(--trigger-color);
-        font-size: 0.85em;
+        font-size: var(--text-body-small-size);
         white-space: nowrap;
         // A long label (the "Started by flow ..." link) is cut inside the column, not drawn over the next cells.
         max-width: 100%;

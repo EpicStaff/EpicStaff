@@ -60,7 +60,7 @@ Duration values: seconds, or `<n>s|m|h|d`. Rate values: `<count>/<s|m|h|d>`.
 | `CHAT_RECONCILE_INTERVAL` | `1m` | Pause between reconcile passes, which also apply the desks' inactivity rules; `0` turns the loop off, and the rules with it. |
 | `CHAT_STALE_RUN_AFTER` | `5m` | A run still in progress this long is checked against Django (lost callback). |
 | `CHAT_UNCONFIRMED_START_RELEASE` | `1m` | A start Django never confirmed is released after this; must exceed `CHAT_DJANGO_TIMEOUT`. |
-| `CHAT_RUN_TIMEOUT` | `30m` | A run still running after this is stopped. |
+| `CHAT_RUN_TIMEOUT` | `30m` | A run still running after this is stopped. Time the run waits for approval (a Human approval node) does not count: each reconcile check that finds the run waiting restarts the timeout, and so does the resume. |
 | `CHAT_EVENT_RETENTION` | `7d` | Conversation events older than this are pruned. |
 | `CHAT_CALLBACK_MAX_SKEW` | `5m` | Largest accepted clock difference on a signed callback. |
 | `CHAT_IDENTITY_CACHE_TTL` | `1m` | Operator identity cache; a revoked membership still passes new requests until the cache expires. |

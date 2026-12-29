@@ -23,9 +23,8 @@ const LOADED_TOOL: GetPythonCodeToolRequest = {
     args_schema: { title: 'ArgsSchema', type: 'object', properties: {} },
     built_in: false,
     variables: [{ name: 'limit', type: 'integer' }],
-    use_storage: true,
-    is_favorite: true,
     labels: [3],
+    built_in_labels: [9],
     created_at: '2026-09-15T08:00:00Z',
     updated_at: '2026-10-01T09:30:00Z',
     created_by: { id: 2, display_name: 'Grace Hopper', avatar_url: null },
@@ -36,8 +35,8 @@ const LOADED_TOOL: GetPythonCodeToolRequest = {
 const READ_ONLY_KEYS = [
     'id',
     'built_in',
-    'is_favorite',
     'labels',
+    'built_in_labels',
     'args_schema',
     'created_by',
     'created_at',
@@ -75,7 +74,6 @@ describe('toCreatePayload sent through CustomToolsService', () => {
                 pythonCode: LOADED_TOOL.python_code.code,
                 variablesJson: JSON.stringify(LOADED_TOOL.variables),
                 venvId: LOADED_TOOL.python_code.venv_id ?? null,
-                useStorage: LOADED_TOOL.use_storage ?? false,
             },
             toSecretIds(LOADED_TOOL.python_code.secrets),
             { entrypoint: LOADED_TOOL.python_code.entrypoint, globalKwargs: LOADED_TOOL.python_code.global_kwargs }
@@ -89,7 +87,6 @@ describe('toCreatePayload sent through CustomToolsService', () => {
             name: 'Fetch orders',
             description: 'Fetches the latest orders',
             variables: [{ name: 'limit', type: 'integer' }],
-            use_storage: true,
             python_code: {
                 code: 'def main():\n    return 1\n',
                 entrypoint: 'main',
@@ -114,7 +111,6 @@ describe('toCreatePayload sent through CustomToolsService', () => {
                 pythonCode: 'def main():\n    return 1\n',
                 variablesJson: '[]',
                 venvId: 12,
-                useStorage: false,
             },
             [4]
         );
@@ -127,7 +123,6 @@ describe('toCreatePayload sent through CustomToolsService', () => {
             name: 'Fetch orders',
             description: 'Fetches the latest orders',
             variables: [],
-            use_storage: false,
             python_code: {
                 code: 'def main():\n    return 1\n',
                 entrypoint: 'main',
@@ -149,7 +144,6 @@ describe('toCreatePayload sent through CustomToolsService', () => {
                 pythonCode: LOADED_TOOL.python_code.code,
                 variablesJson: JSON.stringify(LOADED_TOOL.variables),
                 venvId: null,
-                useStorage: false,
             },
             [],
             { entrypoint: 'main' }

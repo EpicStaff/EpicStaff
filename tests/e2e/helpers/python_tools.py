@@ -114,7 +114,7 @@ def connection(
 
 
 def create_surface(client: ApiClient, *, name: str | None = None, **fields: object) -> dict:
-    """`POST /api/surfaces/`; `fields` are `python_tools`, `mcp_tools`, `instructions`, `owner_agent`, `group`."""
+    """`POST /api/surfaces/`; `fields` are `python_tools`, `mcp_tools`, `instructions`, `owner_agent`, `labels`."""
     return client.post(
         "/api/surfaces/",
         json={"name": name or f"e2e-surface-{unique_suffix()}", **fields},

@@ -108,6 +108,7 @@ export const EDITOR_ACTIONS = [
     nodeAction('node.key-value', NodeType.KEY_VALUE, 'Shift+KeyV'),
     nodeAction('node.note', NodeType.NOTE, 'Shift+KeyN'),
     nodeAction('node.decision-table', NodeType.TABLE, 'Shift+KeyD'),
+    nodeAction('node.human-approval', NodeType.HUMAN_APPROVAL, 'Shift+KeyH'),
     nodeAction('node.file-extractor', NodeType.FILE_EXTRACTOR, 'Shift+KeyF'),
     nodeAction('node.schedule-trigger', NodeType.SCHEDULE_TRIGGER, 'Shift+KeyS'),
     nodeAction('node.webhook-trigger', NodeType.WEBHOOK_TRIGGER, 'Shift+KeyW'),

@@ -1,10 +1,9 @@
 from rest_framework import serializers
+from tools.models import PythonCodeTool, PythonCodeToolConfig
 
 from tables.import_export.constants import SECRET_NAMES_KEY
 from tables.models import (
     PythonCode,
-    PythonCodeTool,
-    PythonCodeToolConfig,
 )
 from tables.serializers.utils.description_sanitizer import validate_tool_description
 from tables.serializers.utils.soft_delete_fields import ExcludeSoftDeleteFieldsMixin

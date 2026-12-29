@@ -1,0 +1,198 @@
+<div class="panel-container">
+    <div class="panel-content">
+        <form
+            [formGroup]="form"
+            class="form-container"
+        >
+            <div class="field-isolated">
+                <app-diff-field-mark [diffField]="'node_name'">
+                    <app-custom-input
+                        label="Node Name"
+                        tooltipText="A label for this node. Names may repeat — the #N under the name identifies the node."
+                        formControlName="node_name"
+                        placeholder="Enter node name"
+                        [activeColor]="activeColor"
+                        [readonly]="isReadOnly()"
+                    ></app-custom-input>
+                </app-diff-field-mark>
+                <app-validation-errors [control]="form.get('node_name')!" />
+            </div>
+
+            <app-diff-field-mark [diffField]="'approver_members'">
+                <div
+                    class="approver-picker"
+                    data-testid="approver-picker"
+                >
+                    <app-tooltip
+                        label="Approvers"
+                        tooltipText="Members of this organization who can approve or reject in the app."
+                        [labelId]="approversLabelId"
+                        icon="help-circle"
+                    />
+
+                    <app-checklist-dropdown
+                        data-testid="approvers"
+                        searchPlaceholder="Search users..."
+                        [ariaLabelledby]="approversLabelId"
+                        [summary]="approversSummary()"
+                        [items]="approverItems()"
+                        [selectedIds]="pickedIds()"
+                        [selectedItems]="listedApproverItems()"
+                        [loading]="candidatesLoading()"
+                        [emptyText]="approversNotFoundText()"
+                        [disabled]="approversHidden()"
+                        [readonly]="approversLocked()"
+                        [disabledTooltip]="approversHiddenTooltip()"
+                        (opened)="onApproversOpened()"
+                        (closed)="onApproversClosed()"
+                        (searchChange)="onApproverSearch($event)"
+                        (selectionChange)="onApproversSaved($event)"
+                    />
+                    @if (approversNeedRunPermission()) {
+                        <app-hint-message>{{ approversNeedRunPermissionText }}</app-hint-message>
+                    }
+                </div>
+            </app-diff-field-mark>
+
+            <div class="input-map">
+                <app-input-map
+                    [activeColor]="activeColor"
+                    [readonly]="isReadOnly()"
+                    [rowChanges]="inputMapRowChanges()"
+                ></app-input-map>
+            </div>
+
+            <app-diff-field-mark [diffField]="'output_variable_path'">
+                <app-custom-input
+                    label="Output variable"
+                    tooltipText="Where the decision is stored in your flow variables: the status, the answer, the comment, who decided and when."
+                    formControlName="output_variable_path"
+                    placeholder="Enter output variable path (leave empty for null)"
+                    [activeColor]="activeColor"
+                    [readonly]="isReadOnly()"
+                ></app-custom-input>
+            </app-diff-field-mark>
+
+            <app-inputs-you-can-use
+                *appIfFlowEditable
+                [names]="inputMapKeys()"
+                (insert)="insertInputToMessage($event)"
+            />
+
+            <div class="field-isolated">
+                <app-diff-field-mark [diffField]="'message'">
+                    <app-variable-highlight-textarea
+                        #messageTextarea
+                        label="Message"
+                        tooltipText="What the approvers read. Use {placeholders} for values from the input map."
+                        formControlName="message"
+                        placeholder="Enter the message approvers see"
+                        [rows]="4"
+                        [readonly]="isReadOnly()"
+                        [invalid]="messageInvalid()"
+                        [variables]="inputMapKeys()"
+                    ></app-variable-highlight-textarea>
+                </app-diff-field-mark>
+                <app-validation-errors [control]="form.get('message')!" />
+            </div>
+
+            <app-diff-field-mark [diffField]="'response_type'">
+                <app-select
+                    data-testid="response-type"
+                    label="Form"
+                    tooltipText="How approvers answer. Boolean: Approve or Reject. Choices: one or several of your options. Text: a written answer. Choices and Text have one output, Answered."
+                    formControlName="response_type"
+                    [items]="formItems"
+                    [readonly]="isReadOnly()"
+                />
+            </app-diff-field-mark>
+
+            @if (isChoicesForm) {
+                <app-diff-field-mark [diffField]="'choices'">
+                    <div class="choices">
+                        <div class="choices__toggles">
+                            <app-diff-field-mark [diffField]="'allow_multiple_choices'">
+                                <label class="choices__toggle text-body-small">
+                                    <app-checkbox
+                                        data-testid="allow-multiple-choices"
+                                        formControlName="allow_multiple_choices"
+                                    />
+                                    Allow several answers
+                                </label>
+                            </app-diff-field-mark>
+                            <app-diff-field-mark [diffField]="'allow_other_answer'">
+                                <label class="choices__toggle text-body-small">
+                                    <app-checkbox
+                                        data-testid="allow-other-answer"
+                                        formControlName="allow_other_answer"
+                                    />
+                                    Allow other answer
+                                </label>
+                            </app-diff-field-mark>
+                        </div>
+                        <app-string-list
+                            data-testid="choices"
+                            formControlName="choices"
+                            label="Options"
+                            tooltipText="What approvers choose from, in this order."
+                            placeholder="Enter an option"
+                            rowLabel="Option"
+                            addButtonText="+ Add option"
+                            [maxItems]="choicesMax"
+                            [maxItemsText]="choicesMaxText"
+                            [itemNote]="choiceNote"
+                            [compact]="true"
+                        ></app-string-list>
+                        @if (choicesHint) {
+                            <p class="text-body-small choices__hint">{{ choicesHint }}</p>
+                        }
+                    </div>
+                </app-diff-field-mark>
+            }
+
+            <app-diff-field-mark
+                [diffChange]="timeoutChange()"
+                [diffGroup]="true"
+            >
+                <div class="timeout">
+                    <app-tooltip
+                        label="Timeout"
+                        tooltipText="Forever: wait until someone answers. Days, hours or minutes: stop waiting after that time and continue through the Timeout output."
+                        icon="help-circle"
+                        [labelId]="timeoutLabelId"
+                    />
+                    @if (isReadOnly()) {
+                        <span
+                            class="timeout__readonly text-body"
+                            data-testid="timeout-readonly"
+                            >{{ timeoutReadonlyText() }}</span
+                        >
+                    } @else {
+                        <div class="timeout__row">
+                            <app-select
+                                class="timeout__unit"
+                                data-testid="timeout-unit"
+                                formControlName="timeout_unit"
+                                [items]="timeoutUnitItems"
+                                [ariaLabelledby]="timeoutLabelId"
+                            />
+                            @if (timeoutUnit !== 'forever') {
+                                <app-number-stepper
+                                    class="timeout__value"
+                                    data-testid="timeout-value"
+                                    ariaLabel="Timeout amount"
+                                    [alwaysShowButtons]="true"
+                                    [integer]="true"
+                                    [min]="1"
+                                    [max]="timeoutMaxAmount"
+                                    [value]="timeoutAmount"
+                                    (changed)="setTimeoutAmount($event)"
+                                />
+                            }
+                        </div>
+                    }
+                </div>
+            </app-diff-field-mark>
+        </form>
+    </div>
+</div>

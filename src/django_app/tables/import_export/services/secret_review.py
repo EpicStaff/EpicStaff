@@ -13,7 +13,7 @@ from rbac.access.effective import EffectivePermissions
 from rbac.models.enums import Permission, ResourceType
 from rest_framework.exceptions import ValidationError
 
-from tables.import_export.constants import MAIN_ENTITY_KEY
+from tables.import_export.constants import MAIN_ENTITY_KEY, TOOLS_MAIN_ENTITY
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.preparation import leave_out_skipped_entities
@@ -95,7 +95,8 @@ class _ToolReusePrediction:
             existing = entity_registry.get_strategy(EntityType.PYTHON_CODE_TOOL).find_reused(
                 tool_entry,
                 self._id_mapper,
-                is_main=self._main_entity == EntityType.PYTHON_CODE_TOOL,
+                # In a tools export every tool type is a main type.
+                is_main=self._main_entity in (TOOLS_MAIN_ENTITY, EntityType.PYTHON_CODE_TOOL),
                 org_id=self._org_id,
             )
         except ValidationError:

@@ -1,0 +1,4 @@
+// One timing for a page's sidebar and everything that moves with it: the slide, the room the main pane makes for the
+// toggle, and the toggle's own travel (SidebarToggleButtonComponent reads it from the running transition).
+$sidebar-slide-duration: 200ms;
+$sidebar-slide-timing: $sidebar-slide-duration ease-out;

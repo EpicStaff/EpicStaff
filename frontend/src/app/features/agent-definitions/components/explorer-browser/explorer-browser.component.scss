@@ -1,0 +1,50 @@
+:host {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+}
+
+// The Agents page explorer's layout (explorer.component.scss), without its sidebar chrome.
+.browser {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+
+.browser__search {
+    padding: 0.5rem;
+    flex-shrink: 0;
+}
+
+// The look of the Agents page explorer's section header (section-header.component.scss), which collapses; a lone
+// section has no use for that.
+.browser__header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    height: 40px;
+    padding: 0 12px;
+    border-top: 1px solid var(--graphite-750);
+    box-sizing: border-box;
+}
+
+.browser__icon {
+    color: color-mix(in srgb, var(--color-text-primary) 60%, transparent);
+}
+
+.browser__title {
+    flex: 1;
+    margin: 0;
+    letter-spacing: 0.04em;
+    color: var(--color-text-primary);
+}
+
+.browser__body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}

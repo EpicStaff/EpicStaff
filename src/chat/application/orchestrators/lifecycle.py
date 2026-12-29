@@ -30,11 +30,7 @@ async def free_run_slot(
         if run_in_flight and conversation.active_run_id
         else None
     )
-    conversation.run_state, conversation.active_run_id, conversation.active_since = (
-        RunState.IDLE,
-        None,
-        None,
-    )
+    conversation.release_run()
     return run_in_flight, receipt.session_id if receipt else None
 
 

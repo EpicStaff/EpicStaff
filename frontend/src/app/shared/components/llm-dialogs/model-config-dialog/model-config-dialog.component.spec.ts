@@ -13,10 +13,11 @@ import {
     Secret,
 } from '@shared/models';
 import { SecretsApiService } from '@shared/services';
-import { of, Subject } from 'rxjs';
+import { of } from 'rxjs';
 
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import { createFakeDialogRef } from '../../dialog-shell/testing/fake-dialog-ref';
 import { ModelConfigDialogComponent, ModelConfigDialogData } from './model-config-dialog.component';
 
 const PROVIDER_KEY_HELP = 'The stored secret that holds the provider key: the API key from your AI provider';
@@ -196,7 +197,7 @@ function render(data: ModelConfigDialogData, secrets: Secret[] = []): Rendered {
             { provide: DIALOG_DATA, useValue: data },
             {
                 provide: DialogRef,
-                useValue: { keydownEvents: new Subject<KeyboardEvent>(), close: vi.fn() } as unknown as DialogRef,
+                useValue: createFakeDialogRef(),
             },
             {
                 provide: SecretsApiService,

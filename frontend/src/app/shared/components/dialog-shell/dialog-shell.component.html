@@ -6,23 +6,43 @@
             [icon]="iconName"
         />
     }
-    <h2
-        class="dialog-shell__title"
-        appTooltipOnOverflow
-        [matTooltip]="dialogTitle()"
-        [attr.id]="titleId"
-    >
-        {{ dialogTitle() }}
-    </h2>
+    <ng-content select="[dialogTitleStart]" />
+    <div class="dialog-shell__heading">
+        <div class="dialog-shell__title-line">
+            <h2
+                class="dialog-shell__title"
+                appTooltipOnOverflow
+                [matTooltip]="dialogTitle()"
+                [attr.id]="titleId"
+            >
+                {{ dialogTitle() }}
+            </h2>
+            <ng-content select="[dialogTitleEnd]" />
+        </div>
+        @if (subtitle(); as subtitleText) {
+            <p
+                class="dialog-shell__subtitle"
+                appTooltipOnOverflow
+                [matTooltip]="subtitleText"
+            >
+                {{ subtitleText }}
+            </p>
+        }
+    </div>
+    <div class="dialog-shell__header-center">
+        <ng-content select="[dialogHeaderCenter]" />
+    </div>
     <ng-content select="[dialogHeaderActions]" />
-    <app-icon-button
-        class="dialog-shell__close"
-        data-test="dialog-shell-close-button"
-        icon="x"
-        ariaLabel="Close"
-        [disabled]="closeDisabled()"
-        (onClick)="close()"
-    />
+    @if (showClose()) {
+        <app-icon-button
+            class="dialog-shell__close"
+            data-test="dialog-shell-close-button"
+            icon="x"
+            ariaLabel="Close"
+            [disabled]="closeDisabled()"
+            (onClick)="close()"
+        />
+    }
 </header>
 
 <div class="dialog-shell__body-header">
@@ -33,6 +53,8 @@
 <div
     class="dialog-shell__body"
     cdkScrollable
+    [class.dialog-shell__body--scroll]="bodyLayout() === 'scroll'"
+    [class.dialog-shell__body--fill]="bodyLayout() === 'fill'"
 >
     <ng-content />
 </div>

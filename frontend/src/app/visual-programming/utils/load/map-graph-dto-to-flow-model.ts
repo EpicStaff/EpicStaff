@@ -6,6 +6,7 @@ import { FlowModel } from '../../core/models/flow.model';
 import { NodeModel } from '../../core/models/node.model';
 import { mapClassificationDecisionTableToConnections } from './connections/classification-decision-table-connections.mapper';
 import { mapDecisionTableToConnections } from './connections/decision-table-connections.mapper';
+import { mapHumanApprovalToConnections } from './connections/human-approval-connections.mapper';
 import { mapEdgesToConnections } from './connections/plain-edge.mapper';
 import { hasOutdatedStoredSize } from './node-dto-metadata-to-flow-metadata.mapper';
 import { mapAgentNodeToModel } from './nodes/agent-node.mapper';
@@ -15,6 +16,7 @@ import { mapDecisionTableNodeToModel } from './nodes/decision-table-node.mapper'
 import { mapEndNodeToModel } from './nodes/end-node.mapper';
 import { mapFileExtractorNodeToModel } from './nodes/file-extractor-node.mapper';
 import { mapGraphNoteToModel } from './nodes/graph-note.mapper';
+import { mapHumanApprovalNodeToModel } from './nodes/human-approval-node.mapper';
 import { mapKeyValueNodeToModel } from './nodes/key-value-node.mapper';
 import { mapKnowledgeRetrieverNodeToModel } from './nodes/knowledge-retriever-node.mapper';
 import { mapPythonNodeToModel } from './nodes/python-node.mapper';
@@ -113,6 +115,7 @@ export function mapGraphDtoToFlowModel(graph: GraphContentDto & Pick<GraphDto, '
     );
     const knowledgeRetrieverNodes = (graph.knowledge_node_list ?? []).map((n) => mapKnowledgeRetrieverNodeToModel(n));
     const keyValueNodes = (graph.key_value_node_list ?? []).map((n) => mapKeyValueNodeToModel(n));
+    const humanApprovalNodes = (graph.human_approval_node_list ?? []).map((n) => mapHumanApprovalNodeToModel(n));
 
     // ── 2. Combine into one flat node list ───────────────────────────────
     const allNodes: NodeModel[] = [
@@ -132,6 +135,7 @@ export function mapGraphDtoToFlowModel(graph: GraphContentDto & Pick<GraphDto, '
         ...classificationDecisionTableNodes,
         ...knowledgeRetrieverNodes,
         ...keyValueNodes,
+        ...humanApprovalNodes,
     ];
 
     // ── 3. Build backendId ↔ UUID lookup maps ────────────────────────────
@@ -182,6 +186,7 @@ export function mapGraphDtoToFlowModel(graph: GraphContentDto & Pick<GraphDto, '
             graph.decision_table_node_list ?? []
         ),
         ...mapClassificationDecisionTableToConnections(classificationDecisionTableNodes, nodeByUuid),
+        ...mapHumanApprovalToConnections(humanApprovalNodes, graph.human_approval_node_list ?? [], nodeByBackendId),
     ];
 
     const duplicateConnectionIds = allConnections

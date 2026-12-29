@@ -11,14 +11,23 @@ BODY = CONTRACT["body"].encode("utf-8")
 NOW = int(CONTRACT["timestamp"])
 
 
-def test_fixture_matches_django_copy():
+# The final callback and the "session paused" notice: Django signs both the same way.
+CONTRACT_FILES = ["session_callback_contract.json", "session_callback_notice_contract.json"]
+
+
+@pytest.mark.parametrize("name", CONTRACT_FILES)
+def test_fixture_matches_django_copy(name):
+    chat_copy = CONTRACT_PATH.parent / name
     # src/chat/tests/contracts -> src/django_app/tests/contracts.
-    django_copy = CONTRACT_PATH.parents[3] / "django_app" / "tests" / "contracts" / "session_callback_contract.json"
-    assert django_copy.read_bytes() == CONTRACT_PATH.read_bytes(), "the two copies of the contract drifted"
+    django_copy = CONTRACT_PATH.parents[3] / "django_app" / "tests" / "contracts" / name
+    assert django_copy.read_bytes() == chat_copy.read_bytes(), "the two copies of the contract drifted"
 
 
-def test_signature_vector_is_pinned():
-    assert sign(CONTRACT["secret"], CONTRACT["timestamp"], BODY) == CONTRACT["signature"]
+@pytest.mark.parametrize("name", CONTRACT_FILES)
+def test_signature_vector_is_pinned(name):
+    contract = json.loads((CONTRACT_PATH.parent / name).read_text(encoding="utf-8"))
+    assert json.dumps(contract["payload"], sort_keys=True, separators=(",", ":"), ensure_ascii=False) == contract["body"]
+    assert sign(contract["secret"], contract["timestamp"], contract["body"].encode("utf-8")) == contract["signature"]
 
 
 def test_canonical_body_is_what_json_dumps_sorted_compact_produces():

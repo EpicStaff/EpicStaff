@@ -2,7 +2,7 @@ import { Dialog } from '@angular/cdk/dialog';
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
-import { MultiSelectComponent, MultiSelectTriggerDirective } from '@shared/components';
+import { largeDialogShellConfig, MultiSelectComponent, MultiSelectTriggerDirective } from '@shared/components';
 import { formatCostUsd, formatTokens } from '@shared/utils';
 
 import {
@@ -59,11 +59,11 @@ export class TokenUsageCardComponent {
     }
 
     protected openAll(): void {
-        this.dialog.open<void, TokenUsageDialogData>(TokenUsageDialogComponent, {
-            width: 'calc(100vw - 2rem)',
-            height: 'calc(100vh - 2rem)',
-            maxWidth: '100vw',
-            data: { kind: this.kind(), range: this.range(), periodTotal: this.periodTotal() },
-        });
+        this.dialog.open<void, TokenUsageDialogData>(
+            TokenUsageDialogComponent,
+            largeDialogShellConfig({
+                data: { kind: this.kind(), range: this.range(), periodTotal: this.periodTotal() },
+            })
+        );
     }
 }

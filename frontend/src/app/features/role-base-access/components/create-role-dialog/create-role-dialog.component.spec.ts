@@ -12,12 +12,17 @@ import {
     RolePermissionExtensionRoleState,
     RolePermissionExtensionRow,
 } from '@shared/services';
-import { EMPTY, Observable, of, Subject, throwError } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
 import type { Mock } from 'vitest';
 
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ConfigService } from '../../../../services/config';
 import { ToastService } from '../../../../services/notifications';
+import {
+    closeResults,
+    createFakeDialogRef,
+    FakeDialogRef,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { OrganizationsStorageService } from '../../services/admin/organizations-storage.service';
 import { CreateRoleDialogComponent, CreateRoleDialogData } from './create-role-dialog.component';
 
@@ -112,7 +117,7 @@ describe('CreateRoleDialogComponent with extension rows', () => {
     let fixture: ComponentFixture<CreateRoleDialogComponent>;
     let element: HTMLElement;
     let http: HttpTestingController;
-    let dialogRef: { close: Mock; keydownEvents: typeof EMPTY };
+    let dialogRef: FakeDialogRef;
     let extension: ReturnType<typeof createExtension>;
     let toast: { success: Mock; error: Mock };
 
@@ -166,7 +171,7 @@ describe('CreateRoleDialogComponent with extension rows', () => {
     }
 
     function clickPrimary(): void {
-        element.querySelector<HTMLButtonElement>('.header app-button[type="primary"] button')!.click();
+        element.querySelector<HTMLButtonElement>('header app-button[type="primary"] button')!.click();
         settle();
     }
 
@@ -198,7 +203,7 @@ describe('CreateRoleDialogComponent with extension rows', () => {
     }
 
     function headerButton(text: string): HTMLButtonElement {
-        return Array.from(element.querySelectorAll<HTMLButtonElement>('.header button')).find(
+        return Array.from(element.querySelectorAll<HTMLButtonElement>('header button')).find(
             (button) => button.textContent?.trim() === text
         )!;
     }
@@ -209,7 +214,7 @@ describe('CreateRoleDialogComponent with extension rows', () => {
 
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        dialogRef = { close: vi.fn(), keydownEvents: EMPTY };
+        dialogRef = createFakeDialogRef();
         extension = createExtension();
         toast = { success: vi.fn(), error: vi.fn() };
     });
@@ -313,7 +318,13 @@ describe('CreateRoleDialogComponent with extension rows', () => {
         expect(dialogRef.close).toHaveBeenCalledWith({ action: 'created', role: role() });
     });
 
-    it('reports the created role when the dialog is cancelled after a failed extension save', () => {
+    it.each<[string, () => void]>([
+        ['Cancel', () => headerButton('Cancel').click()],
+        [
+            'Escape',
+            () => dialogRef.keydownEvents.next(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })),
+        ],
+    ])('reports the created role when the dialog is closed by %s after a failed extension save', (_case, dismiss) => {
         render({ preselectedOrgId: ORG_A.id });
         typeName('Forecasters');
         tickCell(WEATHER_ROW.code, 0);
@@ -321,9 +332,9 @@ describe('CreateRoleDialogComponent with extension rows', () => {
         clickPrimary();
         flushRoleSave('POST');
 
-        headerButton('Cancel').click();
+        dismiss();
 
-        expect(dialogRef.close).toHaveBeenCalledWith({ action: 'created', role: role() });
+        expect(closeResults(dialogRef.close)).toEqual([{ action: 'created', role: role() }]);
     });
 
     it("skips the extension save when nothing in the role's extension rows changed", () => {

@@ -26,7 +26,6 @@ PYTHON_CODE_TOOL_EXPORT = {
                 "global_kwargs": {},
             },
             "variables": [],
-            "use_storage": False,
         },
         {
             "id": 2,
@@ -39,7 +38,6 @@ PYTHON_CODE_TOOL_EXPORT = {
                 "global_kwargs": {},
             },
             "variables": [{"name": "x", "type": "string"}],
-            "use_storage": True,
         },
     ],
     "main_entity": "PythonCodeTool",
@@ -166,7 +164,6 @@ FLOW_WITH_NESTED_PYTHON_TOOL_EXPORT = {
                 "global_kwargs": {},
             },
             "variables": [],
-            "use_storage": False,
         }
     ],
     "main_entity": "Flow",

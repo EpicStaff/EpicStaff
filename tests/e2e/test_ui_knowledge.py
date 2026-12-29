@@ -92,7 +92,7 @@ def test_collection_is_created_uploaded_and_indexed(
     [rag] = collection["rag_configurations"]
     assert (rag["rag_type"], rag["status"]) == ("naive", "completed")
     assert user_client.get(f"/api/naive-rag/{rag['rag_id']}/").json()["embedder"] == quickstart.embedding_config_id
-    dialog.get_by_test_id("create-collection-close-button").click()
+    dialog.get_by_test_id("dialog-shell-close-button").click()
     expect(page.get_by_text("Completed", exact=True)).to_be_visible(timeout=PAGE_REFRESH_TIMEOUT_MILLISECONDS)
     configs = user_client.get(f"/api/naive-rag/{rag['rag_id']}/document-configs/").json()["configs"]
     chunks = [

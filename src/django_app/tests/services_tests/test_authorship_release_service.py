@@ -11,7 +11,6 @@ from tables.models import Graph, GraphNote, Label, StorageFile
 from ai_models.models import LLMModel
 from tables.models.audit_filter_preset_models import AuditFilterPreset
 from tables.models.flow_filter_preset_models import FlowFilterPreset
-from tables.models.tool_filter_preset_models import ToolFilterPreset
 
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
@@ -104,26 +103,23 @@ def test_only_filter_presets_are_deleted_instead_of_released():
     assert owned == {
         "tables.AuditFilterPreset",
         "tables.FlowFilterPreset",
-        "tables.ToolFilterPreset",
     }
 
 
 @pytest.mark.django_db
 def test_release_deletes_the_rows_the_user_owns_in_target_org(acme, beta, author, other_user):
     FlowFilterPreset.objects.create(org=acme, created_by=author, name="flows")
-    ToolFilterPreset.objects.create(org=acme, created_by=author, name="tools")
     AuditFilterPreset.objects.create(org=acme, created_by=author, name="shared", is_shared=True)
     beta_preset = FlowFilterPreset.objects.create(org=beta, created_by=author, name="flows")
     colleague_preset = FlowFilterPreset.objects.create(org=acme, created_by=other_user, name="x")
 
     released = AuthorshipReleaseService().release(user_id=author.id, org_id=acme.id)
 
-    assert released == 3
+    assert released == 2
     assert list(FlowFilterPreset.objects.values_list("pk", flat=True).order_by("pk")) == [
         beta_preset.pk,
         colleague_preset.pk,
     ]
-    assert not ToolFilterPreset.objects.exists()
     assert not AuditFilterPreset.objects.exists()
 
 

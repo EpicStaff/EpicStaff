@@ -7,8 +7,9 @@ import pytest
 from agents.models import InlineSurface, Surface
 from agents.models.surface_models import AgentInlineSurface
 from tables.models.graph_models import AgentNode, Graph, TaskNode
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool
 
 
 def _variable(name, required=True, default_value=None):

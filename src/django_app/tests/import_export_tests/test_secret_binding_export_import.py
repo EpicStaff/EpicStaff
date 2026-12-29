@@ -33,6 +33,7 @@ from rbac.models import ResourceLastEdit
 from rbac.models.enums import Permission, ResourceType
 from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
 from tables.import_export.archive import ENVELOPE_MEMBER
+from tables.import_export.constants import TOOLS_MAIN_ENTITY
 from tables.import_export.enums import EntityType
 from tables.import_export.id_mapper import IDMapper
 from tables.import_export.registry import entity_registry
@@ -44,7 +45,7 @@ from tables.import_export.services.partial_export_service import (
     NodeRef,
 )
 from tables.import_export.utils import create_imported_python_code
-from tables.models import Graph, PythonCode, PythonCodeTool, Secret, TransferJob
+from tables.models import Graph, PythonCode, Secret, TransferJob
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     PythonNode,
@@ -61,6 +62,7 @@ from tests.import_export_tests.venv_fakes import upstream_venv
 from tests.python_code_slots import PYTHON_CODE_SLOTS
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
+from tools.models import McpTool, PythonCodeTool
 from user_audit import background, recorder
 
 pytestmark = pytest.mark.django_db
@@ -1265,6 +1267,47 @@ def test_inspect_leaves_out_the_names_of_a_tool_the_import_reuses_and_agrees_wit
     # The review promised exactly what the import then did: LIVE_KEY bound, NEW_TOOL_KEY created.
     assert inspected.status_code == status.HTTP_200_OK, inspected.content
     assert inspected.data["secret_outcomes"] == {"LIVE_KEY": "bound", "NEW_TOOL_KEY": "created"}
+
+
+def test_inspect_of_a_tools_export_counts_a_tool_the_org_already_has_and_agrees_with_the_import(
+    importer, acme
+):
+    """In a mixed tools export every tool is a main entity, so the import creates a copy of a
+    tool Acme already has instead of reusing it, and binds the names the file gives it."""
+    existing_tool = PythonCodeTool.objects.create(
+        name=TOOL_NAME,
+        description="reads a secret",
+        python_code=PythonCode.objects.create(code=PLAIN_CODE),
+        org=acme,
+    )
+    mcp_tool = McpTool.objects.create(
+        name="Mcp tool", transport="https://example.com/mcp", tool_name="do_thing", org=acme
+    )
+    export_data = (
+        ExportService(entity_registry)
+        .export_selection(
+            {
+                EntityType.PYTHON_CODE_TOOL: [existing_tool.id],
+                EntityType.MCP_TOOL: [mcp_tool.id],
+            },
+            main_entity=TOOLS_MAIN_ENTITY,
+            org_id=acme.id,
+            policy=UNRESTRICTED_EXPORT_POLICY,
+        )
+        .data
+    )
+    TOOL_SITE.file_code(export_data)["secret_names"] = ["TOOL_KEY"]
+    client = importer(SECRETS_USE_CREATE)
+
+    inspected = _inspect(client, "/api/tools/import/inspect/", export_data)
+    imported = _import(client, "/api/tools/import/", export_data)
+
+    assert imported.status_code == status.HTTP_200_OK, imported.content
+    imported_code = TOOL_SITE.imported_code(imported.data)
+    assert imported_code.pk != existing_tool.python_code_id
+    assert _bound_names(imported_code) == ["TOOL_KEY"]
+    assert inspected.status_code == status.HTTP_200_OK, inspected.content
+    assert inspected.data["secret_outcomes"] == {"TOOL_KEY": "created"}
 
 
 @pytest.mark.parametrize(

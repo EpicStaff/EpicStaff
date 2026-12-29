@@ -24,6 +24,7 @@ import {
     AppSvgIconComponent,
     ConfirmationDialogService,
     dialogShellConfig,
+    largeDialogShellConfig,
     SpinnerComponent,
     UnsavedChangesDialogService,
 } from '@shared/components';
@@ -32,7 +33,6 @@ import {
     GetLlmConfigRequest,
     GraphSessionStatus,
     isTerminalSessionStatus,
-    NODE_COLORS,
     NodeType,
     ResourceCode,
 } from '@shared/models';
@@ -108,12 +108,12 @@ import {
     UsePermissionAction,
     UsePermissionRefusalService,
 } from '../../../../features/flows/services/use-permission-refusal.service';
+import { WaitingSessionsGuardService } from '../../../../features/flows/services/waiting-sessions-guard.service';
 import { FlowMessagesPanelComponent } from '../../../../pages/running-graph/components/flow-messages-panel/flow-messages-panel.component';
 import { RunSessionSSEService } from '../../../../pages/running-graph/services/graph-session-sse.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ConfigService } from '../../../../services/config';
-import { EasterEggTriggerService } from '../../../../services/easter-egg-trigger.service';
 import { ToastAction, ToastService } from '../../../../services/notifications';
 import { getNodeTitle } from '../../../../visual-programming/core/enums/node-title.util';
 import { hasMissingCdtLlmConfig } from '../../../../visual-programming/core/helpers/cdt-default-llm.util';
@@ -130,7 +130,6 @@ import {
     ScheduleTriggerNodeModel,
     SubGraphNodeModel,
 } from '../../../../visual-programming/core/models/node.model';
-import { SnakeGameOverlayComponent } from '../../../../visual-programming/easter-egg/snake-game/snake-game-overlay.component';
 import { FlowGraphComponent } from '../../../../visual-programming/flow-graph/flow-graph.component';
 import { FlowVersionPreviewComponent } from '../../../../visual-programming/flow-version-preview/flow-version-preview.component';
 import { CdtExplanationsApiService } from '../../../../visual-programming/services/cdt-explanations-api.service';
@@ -275,7 +274,6 @@ export const TRIGGER_NODE_CHANGES_NEED_USE_MESSAGE =
         FlowAssistantPanelComponent,
         VersionHistoryPanelComponent,
         FlowVersionPreviewComponent,
-        SnakeGameOverlayComponent,
     ],
     templateUrl: './flow-visual-programming.component.html',
     styleUrl: './flow-visual-programming.component.scss',
@@ -288,23 +286,13 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
     private readonly wsService = inject(GraphCollaborationWsService);
     private readonly profileService = inject(ProfileService);
     private readonly cdtExplanationsApiService = inject(CdtExplanationsApiService);
-    private readonly easterEggTrigger = inject(EasterEggTriggerService);
-    private readonly flowGraphHost = viewChild(FlowGraphComponent, { read: ElementRef<HTMLElement> });
     /** The sessions panel; there only while it is open. */
     private readonly messagesPanel = viewChild(FlowMessagesPanelComponent);
-    private readonly isSnakeGameActive = signal(false);
-    /** Board element the snake-game overlay covers; null while no game is running. */
-    protected readonly snakeGameBoard = computed<HTMLElement | null>(() =>
-        this.isSnakeGameActive() ? (this.flowGraphHost()?.nativeElement ?? null) : null
-    );
-    /** Read-only node id to node-type colour lookup for the snake-game intro; only evaluated while a game runs. */
-    protected readonly snakeGameNodeColors = computed<ReadonlyMap<string, string>>(
-        () => new Map(this.flowService.nodes().map((node) => [node.id, NODE_COLORS[node.type]]))
-    );
     private readonly flowReadOnly = inject(FlowReadOnlyService);
     private readonly keymap = inject(KeymapService);
     private readonly nodeAuthorshipStore = inject(NodeAuthorshipStore);
     private readonly confirmationDialogService = inject(ConfirmationDialogService);
+    private readonly waitingSessionsGuard = inject(WaitingSessionsGuardService);
     private readonly flowTestRunService = inject(FlowTestRunService);
     private readonly nodeSaveErrors = inject(NodeSaveErrorsStore);
     private readonly executionTimeoutLimits = inject(ExecutionTimeoutLimitsStorageService);
@@ -498,7 +486,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.previewedVersion.set(null);
             this.selectedVersionId.set(null);
             this.isVersionHistoryOpen.set(false);
-            this.isSnakeGameActive.set(false);
             this.undoRedoService.setUndoStack([]);
             this.undoRedoService.setRedoStack([]);
             const warnings = this.createGraphWarningService.readPending();
@@ -520,10 +507,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.liveCdtStorageIds = cdtStorageIds;
             if (cdtRemoved) this.cleanupCdtGridState(flowState);
         });
-        this.easterEggTrigger.activated$
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe(() => this.startSnakeGame());
-
         this.sidePanelService.saveNodeRequest$
             .pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((node) => this.handleNodeSaveRequest(node));
@@ -624,10 +607,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         this.legacyFlowSettingsImport.start();
     }
 
-    protected closeSnakeGame(): void {
-        this.isSnakeGameActive.set(false);
-    }
-
     public refreshCurrentFlow(): void {
         const graphId = Number(this.route.snapshot.paramMap.get('id'));
         if (!isFinite(graphId)) return;
@@ -703,6 +682,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 takeUntilDestroyed(this.destroyRef),
                 map((graphDto) => normalizeFlowPorts(mapGraphDtoToFlowModel(graphDto))),
                 filter((subflowFlowModel) => !this.refuseUnpackOfTriggerNodes(subflowFlowModel)),
+                filter((subflowFlowModel) => !this.refuseUnpackOfHumanApprovalNodes(subflowFlowModel)),
                 filter((subflowFlowModel) => !this.refuseUnpackOfFileNodes(subflowFlowModel)),
                 // Step 3: Check how many other flows reference this subflow.
                 switchMap((subflowFlowModel) =>
@@ -803,6 +783,26 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             return false;
         }
         this.usePermissionRefusal.showRefusal('unpack');
+        return true;
+    }
+
+    /**
+     * Unpacking creates the subflow's nodes in this flow, and a new Human approval node brings in approvers, which
+     * needs Flows:Use and Members:Read, so for a user without either a subflow with Human approval nodes is refused as
+     * a whole. Returns true when it refused, after telling the user which permission is missing.
+     */
+    private refuseUnpackOfHumanApprovalNodes(subflowFlowModel: FlowModel): boolean {
+        if (
+            this.flowReadOnly.canChangeApprovers() ||
+            !subflowFlowModel.nodes.some((node) => node.type === NodeType.HUMAN_APPROVAL)
+        ) {
+            return false;
+        }
+        if (this.flowReadOnly.approversMissingPermission() === 'members-read') {
+            this.usePermissionRefusal.showApproversMemberViewRefusal('unpack');
+        } else {
+            this.usePermissionRefusal.showApproversRefusal('unpack');
+        }
         return true;
     }
 
@@ -1202,7 +1202,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.graphState()!.save_version
         );
 
-        return this.flowApiService.bulkSaveGraph(graphId, payload).pipe(
+        return this.sendBulkSave(graphId, payload).pipe(
             switchMap((graph) =>
                 this.flowApiService.getGraphsLight().pipe(
                     map((flows) => ({ graph, flows })),
@@ -1230,13 +1230,26 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                         this.saveRefusedMessage("Couldn't save the flow", refused, err),
                         undefined,
                         undefined,
-                        { action: this.showIssuesAction }
+                        refused.byNodeId.size > 0 ? { action: this.showIssuesAction } : undefined
                     );
                 } else {
                     this.toastService.error(`Couldn't save the flow. ${httpFailureReason(err)}`);
                 }
                 return EMPTY;
             })
+        );
+    }
+
+    /**
+     * Sends a bulk save. When sessions of the flow wait for approval the user is asked first, and the save goes again
+     * with `stop_waiting_sessions` on yes; on cancel nothing is saved and nothing is emitted.
+     */
+    private sendBulkSave(graphId: number, payload: Record<string, unknown>): Observable<GraphDto> {
+        return this.waitingSessionsGuard.send((stopWaitingSessions) =>
+            this.flowApiService.bulkSaveGraph(
+                graphId,
+                stopWaitingSessions ? { ...payload, stop_waiting_sessions: true } : payload
+            )
         );
     }
 
@@ -1399,7 +1412,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
             this.graphState()!.save_version
         );
 
-        return this.flowApiService.bulkSaveGraph(graphId, payload).pipe(
+        return this.sendBulkSave(graphId, payload).pipe(
             tap((responseGraph) => {
                 if (!this.isCurrentGraph(graphId)) return;
                 this.setGraphState(responseGraph);
@@ -1458,7 +1471,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                         this.saveRefusedMessage("Couldn't save the node", refused, err),
                         undefined,
                         undefined,
-                        { action: this.showIssuesAction }
+                        refused.byNodeId.has(nodeId) ? { action: this.showIssuesAction } : undefined
                     );
                 } else {
                     this.toastService.error(`Couldn't save the node. ${httpFailureReason(err)}`);
@@ -1575,7 +1588,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
                 this.flowIssues.runRefusal.set(httpFailureReason(error));
                 this.toastService.error(`Couldn't run the flow. ${httpFailureReason(error)}`, undefined, undefined, {
                     fullText: isSpendLimitRefusal(error),
-                    action: this.showIssuesAction,
+                    action: this.flowIssues.issues().length > 0 ? this.showIssuesAction : undefined,
                 });
             }
         );
@@ -1688,10 +1701,7 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
 
     public handleViewSessions(): void {
         if (!this.graph) return;
-        this.dialog.open(FlowSessionsListComponent, {
-            data: { flow: this.graph },
-            panelClass: 'custom-dialog-panel',
-        });
+        this.dialog.open(FlowSessionsListComponent, largeDialogShellConfig({ data: { flow: this.graph } }));
     }
 
     public handleGetCurl(): void {
@@ -1867,12 +1877,6 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         const viewport = this.flowGraphComponent?.captureViewport() ?? this.savedViewport();
         if (graphId === undefined || viewport === null) return;
         this.viewportMemory.remember(graphId, viewport);
-    }
-
-    /** Starts the purely visual snake easter egg over the open flow; ignored while loading or already playing. */
-    private startSnakeGame(): void {
-        if (!this.isLoaded() || this.isSnakeGameActive() || !this.flowGraphHost()) return;
-        this.isSnakeGameActive.set(true);
     }
 
     /**
@@ -2329,8 +2333,13 @@ export class FlowVisualProgrammingComponent implements OnInit, OnDestroy, CanCom
         const graphId = this.graph.id;
         return this.queueFullSave(() => {
             if (!this.isCurrentGraph(graphId)) return EMPTY;
-            return this.flowApiService
-                .restoreGraphVersion(version.id, backup, this.versionHistoryGraphSaveVersion())
+            const saveVersion = this.versionHistoryGraphSaveVersion();
+            return this.waitingSessionsGuard
+                .send((stopWaitingSessions) =>
+                    stopWaitingSessions
+                        ? this.flowApiService.restoreGraphVersion(version.id, backup, saveVersion, true)
+                        : this.flowApiService.restoreGraphVersion(version.id, backup, saveVersion)
+                )
                 .pipe(
                     switchMap((response) =>
                         this.isCurrentGraph(graphId) ? this.onVersionRestored(graphId, response) : EMPTY

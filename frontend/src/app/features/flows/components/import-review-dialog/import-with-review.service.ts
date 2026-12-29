@@ -1,5 +1,6 @@
 import { Dialog } from '@angular/cdk/dialog';
 import { inject, Injectable } from '@angular/core';
+import { largeDialogShellConfig } from '@shared/components';
 import { ImportedEntityStoragesService } from '@shared/services';
 import {
     buildPreviewImportResult,
@@ -146,9 +147,7 @@ export class ImportWithReviewService {
 
                 const dialogRef = this.dialog.open<ImportReviewDialogCloseResult, ImportReviewDialogData>(
                     ImportReviewDialogComponent,
-                    {
-                        width: 'calc(100vw - 2rem)',
-                        height: 'calc(100vh - 2rem)',
+                    largeDialogShellConfig({
                         autoFocus: false,
                         data: {
                             importResult: buildPreviewImportResult(fileData, {
@@ -158,7 +157,7 @@ export class ImportWithReviewService {
                             ...inspectedSecrets(inspection),
                             importFn: () => importFile(file),
                         },
-                    }
+                    })
                 );
 
                 return dialogRef.closed.pipe(

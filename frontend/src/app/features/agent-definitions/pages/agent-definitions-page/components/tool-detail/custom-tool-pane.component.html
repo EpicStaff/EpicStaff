@@ -1,0 +1,366 @@
+<app-detail-header
+    [showSidebar]="showSidebar()"
+    [crumbs]="crumbs()"
+    (toggleSidebar)="toggleSidebar.emit()"
+>
+    <app-tool-save-status
+        [status]="autosave.status()"
+        [error]="saveError()"
+    />
+    <ng-content />
+</app-detail-header>
+
+<div
+    class="tool-pane"
+    [formGroup]="form"
+>
+    <app-error-banner
+        class="save-error"
+        [message]="errorMessage()"
+    />
+
+    <section
+        class="section"
+        aria-label="Settings"
+    >
+        <div class="section__header-row">
+            <button
+                type="button"
+                class="section__header"
+                [attr.aria-expanded]="settingsExpanded()"
+                (click)="settingsExpanded.set(!settingsExpanded())"
+            >
+                <app-svg-icon
+                    class="section__chevron"
+                    [class.section__chevron--open]="settingsExpanded()"
+                    icon="chevron-down-filled"
+                    size="8px"
+                />
+                <span class="section__title">Settings</span>
+            </button>
+        </div>
+
+        @if (settingsExpanded()) {
+            <div class="section__body">
+                <div class="field">
+                    <label
+                        class="label label--with-help"
+                        for="custom-tool-name"
+                    >
+                        <span>Name<span class="required">*</span></span>
+                        <app-help-tooltip text="A unique, descriptive name for your custom tool." />
+                    </label>
+                    @if (isReadOnly()) {
+                        <p class="field__value">{{ form.controls.name.value }}</p>
+                    } @else {
+                        <input
+                            #nameInput
+                            id="custom-tool-name"
+                            [attr.data-tour]="tourAnchors.nameField"
+                            type="text"
+                            class="text-input"
+                            formControlName="name"
+                            placeholder="Enter tool name..."
+                            (blur)="onNameBlur()"
+                        />
+                        @if (form.controls.name.touched) {
+                            <app-validation-errors [control]="form.controls.name" />
+                        }
+                    }
+                </div>
+
+                <div class="field">
+                    <span class="label">Labels</span>
+                    <app-labels-field
+                        [scope]="labelScope"
+                        [itemKey]="labelKey()"
+                        [pendingLabelIds]="draftLabelIds"
+                        [editable]="canEditLabels"
+                    />
+                </div>
+
+                <div
+                    class="field"
+                    [attr.data-tour]="tourAnchors.description"
+                >
+                    <div class="label label--with-help">
+                        <button
+                            id="custom-tool-description-label"
+                            type="button"
+                            class="label-toggle"
+                            aria-controls="custom-tool-description"
+                            [attr.aria-expanded]="descriptionExpanded()"
+                            (click)="descriptionExpanded.set(!descriptionExpanded())"
+                        >
+                            <app-svg-icon
+                                class="label-toggle__chevron"
+                                [class.label-toggle__chevron--open]="descriptionExpanded()"
+                                icon="chevron-down-filled"
+                                size="8px"
+                            />
+                            <span>Description<span class="required">*</span></span>
+                        </button>
+                        <app-help-tooltip text="Describe what this tool does so agents know when to use it." />
+                    </div>
+                    @if (descriptionExpanded()) {
+                        @if (isReadOnly()) {
+                            <p
+                                id="custom-tool-description"
+                                class="field__value"
+                            >
+                                {{ form.controls.description.value }}
+                            </p>
+                        } @else {
+                            <textarea
+                                id="custom-tool-description"
+                                class="text-area tool-pane__description"
+                                aria-labelledby="custom-tool-description-label"
+                                formControlName="description"
+                                placeholder="Enter tool description..."
+                                rows="3"
+                                (blur)="autosave.saveNow()"
+                            ></textarea>
+                        }
+                    }
+                    @if (form.controls.description.touched) {
+                        <app-validation-errors [control]="form.controls.description" />
+                    }
+                </div>
+
+                <div class="form-row">
+                    @if (!isBuiltIn()) {
+                        <div class="form-section">
+                            <app-node-secrets-field
+                                [value]="selectedSecretIds()"
+                                [readonly]="isReadOnly() || !canEditSecrets()"
+                                [names]="secretNames()"
+                                [tooltipText]="secretsTooltip()"
+                                (valueChange)="onSecretsChange($event)"
+                            />
+                            @if (isSecretCodeLocked()) {
+                                <app-hint-message>{{ secretCodeLockedMessage }}</app-hint-message>
+                            }
+                        </div>
+                    }
+
+                    <div class="field">
+                        <span
+                            id="custom-tool-venv-label"
+                            class="label label--with-help"
+                        >
+                            Virtual environment
+                            <app-help-tooltip
+                                text="The virtual environment this tool's code runs in. Leave empty to use the default environment."
+                            />
+                        </span>
+                        <app-select
+                            ariaLabelledby="custom-tool-venv-label"
+                            placeholder="Select virtual environment"
+                            formControlName="venvId"
+                            [items]="venvItems()"
+                            variant="boxed"
+                            [grouped]="true"
+                            [showSearch]="true"
+                            searchPlaceholder="Search by virtual environment name..."
+                            [loading]="loadingVenvs()"
+                            [readonly]="isCodeReadOnly()"
+                            (opened)="onVenvDropdownOpened()"
+                            (changed)="onVenvChanged($event)"
+                        />
+                    </div>
+                </div>
+
+                @if (executionTimeout(); as executionTimeoutField) {
+                    <div class="form-section">
+                        <app-execution-timeout-field
+                            [field]="executionTimeoutField"
+                            [readonly]="isReadOnly()"
+                        />
+                    </div>
+                }
+            </div>
+        }
+    </section>
+
+    <section
+        class="section"
+        aria-label="Parameters"
+    >
+        <div class="section__header-row">
+            <button
+                type="button"
+                class="section__header"
+                [attr.aria-expanded]="parametersExpanded()"
+                (click)="parametersExpanded.set(!parametersExpanded())"
+            >
+                <app-svg-icon
+                    class="section__chevron"
+                    [class.section__chevron--open]="parametersExpanded()"
+                    icon="chevron-down-filled"
+                    size="8px"
+                />
+                <span class="section__title">Parameters</span>
+            </button>
+            <app-help-tooltip text="Configure the JSON parameters your custom tool accepts." />
+            @if (!parametersTableMode() && jsonIssues().length) {
+                <span class="parameters-issue-label"> Issues detected. Switching modes may lose changes </span>
+            }
+            <div class="parameters-mode-switch">
+                <span>Table mode</span>
+                <app-toggle-switch
+                    ariaLabel="Table mode"
+                    [checked]="parametersSwitchOn()"
+                    (checkedChange)="setParametersTableMode($event)"
+                />
+            </div>
+        </div>
+
+        <!-- Hidden, not removed, while collapsed: saving validates the table. -->
+        <div
+            class="section__body parameters-section"
+            [hidden]="!parametersExpanded()"
+        >
+            @if (isSecretCodeLocked()) {
+                <app-hint-message>{{ secretCodeLockedMessage }}</app-hint-message>
+            }
+
+            @if (parametersTableMode()) {
+                <app-parameters-table-view
+                    [variables]="tableVariables()"
+                    [readOnly]="isCodeReadOnly()"
+                    [initialDrillStack]="tableDrillStack()"
+                    (variablesChange)="onVariablesChange($event)"
+                    (drillStackChange)="onDrillStackChange($event)"
+                />
+            } @else {
+                <div class="editor-card has-inline">
+                    <div class="editor-card-header">
+                        <div class="editor-card-title">
+                            <app-svg-icon
+                                icon="brackets"
+                                size="1rem"
+                            />
+                            <span>JSON</span>
+                            <app-help-tooltip
+                                [text]="variablesSchemaTooltip"
+                                position="top"
+                            />
+                            @if (!isCodeReadOnly() && jsonIssues().length && lastValidJson()) {
+                                <button
+                                    type="button"
+                                    class="revert-action"
+                                    matTooltip="Revert to the last valid JSON — the most recent version with no errors"
+                                    aria-label="Revert to the last valid JSON"
+                                    (click)="revertToLastValidJson()"
+                                >
+                                    <app-svg-icon
+                                        icon="refresh"
+                                        size="1rem"
+                                    />
+                                </button>
+                            }
+                        </div>
+                        <div class="editor-card-actions">
+                            <button
+                                type="button"
+                                aria-label="Copy JSON configuration"
+                                matTooltip="Copy JSON configuration"
+                                (click)="copyJsonConfiguration()"
+                            >
+                                <app-svg-icon
+                                    icon="copy"
+                                    size="1rem"
+                                />
+                            </button>
+                        </div>
+                    </div>
+                    <div class="inline-editor-host">
+                        <app-json-editor
+                            [showHeader]="false"
+                            [editorOptions]="jsonEditorOptions()"
+                            [followsEditorPreferences]="true"
+                            [fullHeight]="true"
+                            [jsonSchema]="toolVariablesSchema"
+                            [extraValidate]="objectDefaultMarkers"
+                            [jsonData]="form.controls.variablesJson.value"
+                            (jsonChange)="onJsonChange($event)"
+                            (validationChange)="onJsonValidationChange($event)"
+                            (errorsChange)="onJsonErrorsChange($event)"
+                            (editorReady)="onJsonEditorReady($event)"
+                        />
+                    </div>
+                </div>
+            }
+        </div>
+    </section>
+
+    <section
+        class="section"
+        aria-label="Python code"
+        [attr.data-tour]="tourAnchors.pythonEditor"
+        [class.section--code-open]="codeExpanded() || codeMaximized()"
+        [class.section--maximized]="codeMaximized()"
+        (keydown.escape)="codeMaximized.set(false)"
+    >
+        <div class="section__header-row">
+            <button
+                type="button"
+                class="section__header"
+                [attr.aria-expanded]="codeExpanded()"
+                (click)="codeExpanded.set(!codeExpanded())"
+            >
+                <app-svg-icon
+                    class="section__chevron"
+                    [class.section__chevron--open]="codeExpanded()"
+                    icon="chevron-down-filled"
+                    size="8px"
+                />
+                <span class="section__title"
+                    >Python code<span class="section__title-hint">entrypoint "{{ entrypoint() }}"</span></span
+                >
+            </button>
+            <span class="editor-card-actions">
+                <button
+                    type="button"
+                    aria-label="Copy Python code"
+                    matTooltip="Copy Python code"
+                    (click)="copyPythonCode()"
+                >
+                    <app-svg-icon
+                        icon="copy"
+                        size="1rem"
+                    />
+                </button>
+                <button
+                    type="button"
+                    [attr.aria-label]="codeMaximized() ? 'Collapse Python code' : 'Expand Python code'"
+                    [matTooltip]="codeMaximized() ? 'Collapse' : 'Expand'"
+                    (click)="toggleCodeMaximized()"
+                >
+                    <app-svg-icon
+                        icon="editor-expand"
+                        size="0.875rem"
+                    />
+                </button>
+            </span>
+        </div>
+
+        @if (codeExpanded() || codeMaximized()) {
+            <div class="section__body">
+                <div
+                    class="inline-editor-host code-host"
+                    (focusout)="autosave.saveNow()"
+                >
+                    <app-code-editor
+                        [pythonCode]="form.controls.pythonCode.value"
+                        [showHeader]="false"
+                        [secretNames]="secretNames()"
+                        [readOnly]="isCodeReadOnly()"
+                        (pythonCodeChange)="onPythonCodeChange($event)"
+                        (errorChange)="onPythonErrorChange($event)"
+                    />
+                </div>
+            </div>
+        }
+    </section>
+</div>

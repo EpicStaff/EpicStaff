@@ -178,6 +178,7 @@ export class FlowImportExportService {
             edge_list: [],
             knowledge_node_list: [],
             key_value_node_list: [],
+            human_approval_node_list: [],
         };
 
         for (const node of nodes) {
@@ -226,6 +227,9 @@ export class FlowImportExportService {
                     break;
                 case NodeType.KEY_VALUE:
                     body.key_value_node_list.push(id);
+                    break;
+                case NodeType.HUMAN_APPROVAL:
+                    body.human_approval_node_list.push(id);
                     break;
             }
         }

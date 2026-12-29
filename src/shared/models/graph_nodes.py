@@ -286,6 +286,35 @@ class SubGraphNodeData(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class HumanApprovalNodeData(BaseModel):
+    """A Human approval node as crew runs it.
+
+    The routes are runtime node names, or None for END. The approvers are not sent: crew
+    only pauses, and Django notifies them. `id` is the Django node id; crew sends it back
+    as the pause request's `node_id`. `has_approvers` is False when no listed approver is
+    still an active member. Django refuses to start such a flow, so only a resumed session
+    carries it: crew fails the session at that node, unless it is the one that paused.
+    """
+
+    id: int
+    node_name: str
+    input_map: dict[str, Any]
+    output_variable_path: str | None = None
+    message: str
+    has_approvers: bool = True
+    response_type: Literal["boolean", "choices", "text"] = "boolean"
+    choices: list[str] = []
+    allow_multiple_choices: bool = False
+    allow_other_answer: bool = False
+    timeout_enabled: bool = False
+    approved_next_node: str | None = None
+    rejected_next_node: str | None = None
+    answered_next_node: str | None = None
+    timeout_next_node: str | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class GraphData(BaseModel):
     graph_id: int | None = None
     name: str
@@ -301,6 +330,7 @@ class GraphData(BaseModel):
     edge_list: list[EdgeData] = []
     decision_table_node_list: list[DecisionTableNodeData] = []
     classification_decision_table_node_list: list[ClassificationDecisionTableNodeData] = []
+    human_approval_node_list: list[HumanApprovalNodeData] = []
     entrypoint: str
     end_node: EndNodeData | None
     telegram_trigger_node_data_list: list[TelegramTriggerNodeData] = []

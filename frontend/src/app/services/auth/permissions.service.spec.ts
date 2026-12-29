@@ -52,6 +52,7 @@ describe('PermissionsService', () => {
             '/storage/key-value-tables',
             '/storage/key-value-tables',
         ],
+        ['tools alone, which are on the Agents page', { [ResourceCode.Tools]: [ActionCode.Read] }, null, '/agents'],
         ['no storage read, falling back to the profile', {}, null, '/profile'],
     ])('opens the storage tab and start page for %s', (_case, grants, storageTab, defaultRoute) => {
         const service = serviceWith(grants);

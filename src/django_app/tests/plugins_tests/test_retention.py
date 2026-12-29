@@ -34,8 +34,9 @@ from plugins.models import (
     SuspensionCause,
 )
 from proxies.sandbox.models import SandboxVenvBinding
-from tables.models import PythonCode, PythonCodeTool, Session
+from tables.models import PythonCode, Session
 from tables.services.session_manager_service import SessionManagerService
+from tools.models import PythonCodeTool
 
 from tests.plugins_tests.suspension_helpers import flow, own, secret_row
 

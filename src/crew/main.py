@@ -5,6 +5,7 @@ import settings
 from clients.key_value import KeyValueClient
 from clients.knowledge import KnowledgeClient
 from clients.sandbox import SandboxClient
+from clients.session_pause import SessionPauseClient
 from clients.subflow_dispatch import SubflowDispatchClient
 from foundation.cryptographer import FernetRotatedCryptographer
 from services.agent_task_service import AgentTaskService
@@ -58,6 +59,11 @@ async def main():
         api_key=settings.DJANGO_API_KEY,
         timeout=settings.SUBFLOW_DISPATCH_TIMEOUT,
     )
+    session_pause_client = SessionPauseClient(
+        base_url=f"http://{settings.DJANGO_HOST}:{settings.DJANGO_PORT}/api/",
+        api_key=settings.DJANGO_API_KEY,
+        timeout=settings.SESSION_PAUSE_TIMEOUT,
+    )
     # Opens the secrets django_app seals for transport, for the nodes that call an LLM
     # from crew itself; everything else crew forwards still sealed.
     secrets_cryptographer = FernetRotatedCryptographer(
@@ -77,6 +83,7 @@ async def main():
         agent_task_service=agent_task_service,
         key_value_client=key_value_client,
         subflow_dispatch_client=subflow_dispatch_client,
+        session_pause_client=session_pause_client,
         max_concurrent_sessions=settings.MAX_CONCURRENT_SESSIONS,
     )
 
@@ -89,6 +96,7 @@ async def main():
 
         await key_value_client.start()
         await subflow_dispatch_client.start()
+        await session_pause_client.start()
 
         # Freezing moves startup objects out of the scanned generations.
         gc.collect()
@@ -109,6 +117,7 @@ async def main():
     finally:
         await key_value_client.stop()
         await subflow_dispatch_client.close()
+        await session_pause_client.close()
         await sandbox_client.aclose()
         await knowledge_client.aclose()
         logger.info("Shutting down...")

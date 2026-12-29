@@ -1,208 +1,192 @@
-<div class="tool-usage-dialog">
-    <header class="dialog-header">
-        <h2 class="dialog-title">Tool Usage</h2>
-        <button
-            type="button"
-            class="close-btn"
-            aria-label="Close"
-            matTooltip="Close"
-            matTooltipPosition="below"
-            (click)="close()"
-        >
-            <app-svg-icon
-                icon="x"
-                size="1.5rem"
-            />
-        </button>
-    </header>
+<app-dialog-shell
+    dialogTitle="Tool Usage"
+    size="large"
+>
+    <div class="summary-section">
+        <h3 class="section-title">
+            Summary
+            <span class="section-count">{{ totalCount }}</span>
+        </h3>
 
-    <div class="dialog-content">
-        <div class="summary-section">
-            <h3 class="section-title">
-                Summary
-                <span class="section-count">{{ totalCount }}</span>
-            </h3>
-
-            @if (hasAny()) {
-                <div class="summary-chips">
-                    @if (agentSurfaceCount > 0) {
-                        <button
-                            type="button"
-                            class="summary-chip"
-                            matTooltip="Go to Agent surfaces"
-                            (click)="scrollToSection('agent')"
-                        >
-                            <app-svg-icon
-                                icon="agent"
-                                size="1.25rem"
-                            />
-                            <span>
-                                <span class="chip-count">{{ agentSurfaceCount }}</span>
-                                agent surface{{ agentSurfaceCount === 1 ? '' : 's' }}
-                            </span>
-                        </button>
-                    }
-                    @if (sharedSurfaceCount > 0) {
-                        <button
-                            type="button"
-                            class="summary-chip"
-                            matTooltip="Go to Shared surfaces"
-                            (click)="scrollToSection('shared')"
-                        >
-                            <app-svg-icon
-                                icon="surfaces-tab"
-                                size="1.125rem"
-                            />
-                            <span>
-                                <span class="chip-count">{{ sharedSurfaceCount }}</span>
-                                shared surface{{ sharedSurfaceCount === 1 ? '' : 's' }}
-                            </span>
-                        </button>
-                    }
-                    @if (inlineSurfaceCount > 0) {
-                        <button
-                            type="button"
-                            class="summary-chip"
-                            matTooltip="Go to local surfaces"
-                            (click)="scrollToSection('inline')"
-                        >
-                            <app-svg-icon
-                                icon="local-surface"
-                                size="1.25rem"
-                            />
-                            <span>
-                                <span class="chip-count">{{ inlineSurfaceCount }}</span>
-                                local surface{{ inlineSurfaceCount === 1 ? '' : 's' }}
-                            </span>
-                        </button>
-                    }
-                </div>
-            } @else {
-                <div class="empty-state">This tool isn't used anywhere yet.</div>
-            }
-        </div>
-
-        @if (agentSurfaceCount > 0) {
-            <section
-                class="usage-section"
-                #agentSection
-            >
-                <h4 class="usage-section-title">
-                    <app-svg-icon
-                        icon="agent"
-                        size="1.125rem"
-                        class="section-icon"
-                    />
-                    <span>Agent surfaces</span>
-                    <span class="section-count">{{ agentSurfaceCount }}</span>
-                </h4>
-                <div class="usage-list">
-                    @for (item of agentSurface; track item.id) {
-                        <div class="usage-row">
-                            <span
-                                class="usage-name"
-                                appTooltipOnOverflow
-                                [matTooltip]="item.name"
-                                >{{ item.name }}</span
-                            >
-                            <button
-                                type="button"
-                                class="nav-btn"
-                                aria-label="Open agents"
-                                matTooltip="Open agents"
-                                (click)="openAgentsForSurface(item.id)"
-                            >
-                                <app-svg-icon
-                                    icon="arrow-up-right"
-                                    size="1rem"
-                                />
-                            </button>
-                        </div>
-                    }
-                </div>
-            </section>
-        }
-
-        @if (sharedSurfaceCount > 0) {
-            <section
-                class="usage-section"
-                #sharedSection
-            >
-                <h4 class="usage-section-title">
-                    <app-svg-icon
-                        icon="surfaces-tab"
-                        size="1rem"
-                        class="section-icon"
-                    />
-                    <span>Shared surfaces</span>
-                    <span class="section-count">{{ sharedSurfaceCount }}</span>
-                </h4>
-                <div class="usage-list">
-                    @for (item of sharedSurface; track item.id) {
-                        <div class="usage-row">
-                            <span
-                                class="usage-name"
-                                appTooltipOnOverflow
-                                [matTooltip]="item.name"
-                                >{{ item.name }}</span
-                            >
-                            <button
-                                type="button"
-                                class="nav-btn"
-                                aria-label="Go to surface"
-                                matTooltip="Go to surface"
-                                (click)="openAgentsForSurface(item.id)"
-                            >
-                                <app-svg-icon
-                                    icon="arrow-up-right"
-                                    size="1rem"
-                                />
-                            </button>
-                        </div>
-                    }
-                </div>
-            </section>
-        }
-
-        @if (inlineSurfaceCount > 0) {
-            <section
-                class="usage-section"
-                #inlineSection
-            >
-                <h4 class="usage-section-title">
-                    <app-svg-icon
-                        icon="local-surface"
-                        size="1.125rem"
-                        class="section-icon"
-                    />
-                    <span>Local surfaces</span>
-                    <span class="section-count">{{ inlineSurfaceCount }}</span>
-                </h4>
-                <div class="usage-list">
-                    @for (item of inlineSurface; track item.id) {
-                        <div class="usage-row">
-                            <span
-                                class="usage-name"
-                                appTooltipOnOverflow
-                                [matTooltip]="item.name"
-                                >{{ item.name }}</span
-                            >
-                            <button
-                                type="button"
-                                class="nav-btn"
-                                aria-label="Go to flow"
-                                matTooltip="Go to flow"
-                                (click)="openFlows(item)"
-                            >
-                                <app-svg-icon
-                                    icon="arrow-up-right"
-                                    size="1rem"
-                                />
-                            </button>
-                        </div>
-                    }
-                </div>
-            </section>
+        @if (hasAny()) {
+            <div class="summary-chips">
+                @if (agentSurfaceCount > 0) {
+                    <button
+                        type="button"
+                        class="summary-chip"
+                        matTooltip="Go to Agent surfaces"
+                        (click)="scrollToSection('agent')"
+                    >
+                        <app-svg-icon
+                            icon="agent"
+                            size="1.25rem"
+                        />
+                        <span>
+                            <span class="chip-count">{{ agentSurfaceCount }}</span>
+                            agent surface{{ agentSurfaceCount === 1 ? '' : 's' }}
+                        </span>
+                    </button>
+                }
+                @if (sharedSurfaceCount > 0) {
+                    <button
+                        type="button"
+                        class="summary-chip"
+                        matTooltip="Go to Shared surfaces"
+                        (click)="scrollToSection('shared')"
+                    >
+                        <app-svg-icon
+                            icon="surfaces-tab"
+                            size="1.125rem"
+                        />
+                        <span>
+                            <span class="chip-count">{{ sharedSurfaceCount }}</span>
+                            shared surface{{ sharedSurfaceCount === 1 ? '' : 's' }}
+                        </span>
+                    </button>
+                }
+                @if (inlineSurfaceCount > 0) {
+                    <button
+                        type="button"
+                        class="summary-chip"
+                        matTooltip="Go to local surfaces"
+                        (click)="scrollToSection('inline')"
+                    >
+                        <app-svg-icon
+                            icon="local-surface"
+                            size="1.25rem"
+                        />
+                        <span>
+                            <span class="chip-count">{{ inlineSurfaceCount }}</span>
+                            local surface{{ inlineSurfaceCount === 1 ? '' : 's' }}
+                        </span>
+                    </button>
+                }
+            </div>
+        } @else {
+            <div class="empty-state">This tool isn't used anywhere yet.</div>
         }
     </div>
-</div>
+
+    @if (agentSurfaceCount > 0) {
+        <section
+            class="usage-section"
+            #agentSection
+        >
+            <h4 class="usage-section-title">
+                <app-svg-icon
+                    icon="agent"
+                    size="1.125rem"
+                    class="section-icon"
+                />
+                <span>Agent surfaces</span>
+                <span class="section-count">{{ agentSurfaceCount }}</span>
+            </h4>
+            <div class="usage-list">
+                @for (item of agentSurface; track item.id) {
+                    <div class="usage-row">
+                        <span
+                            class="usage-name"
+                            appTooltipOnOverflow
+                            [matTooltip]="item.name"
+                            >{{ item.name }}</span
+                        >
+                        <button
+                            type="button"
+                            class="nav-btn"
+                            aria-label="Open agents"
+                            matTooltip="Open agents"
+                            (click)="openAgentsForSurface(item.id)"
+                        >
+                            <app-svg-icon
+                                icon="arrow-up-right"
+                                size="1rem"
+                            />
+                        </button>
+                    </div>
+                }
+            </div>
+        </section>
+    }
+
+    @if (sharedSurfaceCount > 0) {
+        <section
+            class="usage-section"
+            #sharedSection
+        >
+            <h4 class="usage-section-title">
+                <app-svg-icon
+                    icon="surfaces-tab"
+                    size="1rem"
+                    class="section-icon"
+                />
+                <span>Shared surfaces</span>
+                <span class="section-count">{{ sharedSurfaceCount }}</span>
+            </h4>
+            <div class="usage-list">
+                @for (item of sharedSurface; track item.id) {
+                    <div class="usage-row">
+                        <span
+                            class="usage-name"
+                            appTooltipOnOverflow
+                            [matTooltip]="item.name"
+                            >{{ item.name }}</span
+                        >
+                        <button
+                            type="button"
+                            class="nav-btn"
+                            aria-label="Go to surface"
+                            matTooltip="Go to surface"
+                            (click)="openAgentsForSurface(item.id)"
+                        >
+                            <app-svg-icon
+                                icon="arrow-up-right"
+                                size="1rem"
+                            />
+                        </button>
+                    </div>
+                }
+            </div>
+        </section>
+    }
+
+    @if (inlineSurfaceCount > 0) {
+        <section
+            class="usage-section"
+            #inlineSection
+        >
+            <h4 class="usage-section-title">
+                <app-svg-icon
+                    icon="local-surface"
+                    size="1.125rem"
+                    class="section-icon"
+                />
+                <span>Local surfaces</span>
+                <span class="section-count">{{ inlineSurfaceCount }}</span>
+            </h4>
+            <div class="usage-list">
+                @for (item of inlineSurface; track item.id) {
+                    <div class="usage-row">
+                        <span
+                            class="usage-name"
+                            appTooltipOnOverflow
+                            [matTooltip]="item.name"
+                            >{{ item.name }}</span
+                        >
+                        <button
+                            type="button"
+                            class="nav-btn"
+                            aria-label="Go to flow"
+                            matTooltip="Go to flow"
+                            (click)="openFlows(item)"
+                        >
+                            <app-svg-icon
+                                icon="arrow-up-right"
+                                size="1rem"
+                            />
+                        </button>
+                    </div>
+                }
+            </div>
+        </section>
+    }
+</app-dialog-shell>

@@ -7,6 +7,7 @@ import { ClassificationDecisionTableNodePanelComponent } from '../../components/
 import { DecisionTableNodePanelComponent } from '../../components/node-panels/decision-table-node-panel/decision-table-node-panel.component';
 import { EndNodePanelComponent } from '../../components/node-panels/end-node-panel/end-node-panel.component';
 import { FileExtractorNodePanelComponent } from '../../components/node-panels/file-extractor-node-panel/file-extractor-node-panel.component';
+import { HumanApprovalNodePanelComponent } from '../../components/node-panels/human-approval-node-panel/human-approval-node-panel.component';
 import { KeyValueNodePanelComponent } from '../../components/node-panels/key-value-node-panel/key-value-node-panel.component';
 import { KnowledgeRetrieverNodePanelComponent } from '../../components/node-panels/knowledge-retriever-node-panel/knowledge-retriever-node-panel.component';
 import { PythonNodePanelComponent } from '../../components/node-panels/python-node-panel/python-node-panel.component';
@@ -36,7 +37,17 @@ export const PANEL_COMPONENT_MAP: Record<string, Type<NodePanel<NodeModel>>> = {
     [NodeType.AGENT]: asNodePanelComponent(AgentNodePanelComponent),
     [NodeType.KNOWLEDGE_RETRIEVER]: asNodePanelComponent(KnowledgeRetrieverNodePanelComponent),
     [NodeType.KEY_VALUE]: asNodePanelComponent(KeyValueNodePanelComponent),
+    [NodeType.HUMAN_APPROVAL]: asNodePanelComponent(HumanApprovalNodePanelComponent),
 };
 
 /** Panels whose header content is a 28px row, leaving the most height to their grid. */
 export const COMPACT_HEADER_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.TABLE, NodeType.CLASSIFICATION_TABLE]);
+
+/** Panels with no expand button: the tables always open expanded, the others are too small to need it. */
+export const NO_EXPAND_BUTTON_NODE_TYPES: ReadonlySet<string> = new Set([
+    NodeType.TABLE,
+    NodeType.CLASSIFICATION_TABLE,
+    NodeType.SCHEDULE_TRIGGER,
+    NodeType.KEY_VALUE,
+    NodeType.HUMAN_APPROVAL,
+]);

@@ -208,6 +208,7 @@
                                 [draggable]="true"
                                 [isShared]="isShared(surface)"
                                 [readOnly]="isShared(surface) || !canEditSurfaces()"
+                                [acceptDrops]="isShared(surface) && canEditSurfaces()"
                                 [llmConfigId]="llmConfigId()"
                                 [currentPlace]="category.id"
                                 [surfacePlaces]="placesForSurface(surface.id)"

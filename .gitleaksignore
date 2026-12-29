@@ -4,3 +4,7 @@ src/django_app/tests/api_tests/test_api_keys.py:generic-api-key:176
 
 # False positive: the organization name "e2e-quota-bystander", passed after the superadmin's token, is not a secret.
 tests/e2e/test_storage_quota.py:generic-api-key:49
+
+# False positives: the made-up signing key in the session callback notice contract fixtures, shared by the Django and chat tests, is not a key of any install.
+src/chat/tests/contracts/session_callback_notice_contract.json:generic-api-key:2
+src/django_app/tests/contracts/session_callback_notice_contract.json:generic-api-key:2

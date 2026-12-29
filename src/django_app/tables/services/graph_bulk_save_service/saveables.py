@@ -16,6 +16,7 @@ from tables.models.graph_models import (
     Condition,
     ConditionGroup,
     DecisionTableNode,
+    HumanApprovalNode,
 )
 from tables.services.classification_decision_table_node_children import (
     CLASSIFICATION_CONDITION_GROUP_INPUT_FIELDS,
@@ -40,6 +41,10 @@ _WIRE_ONLY_FIELDS: frozenset[str] = frozenset(
         "default_next_node_temp_id",
         "next_error_node_temp_id",
         "next_node_temp_id",
+        "approved_next_node_temp_id",
+        "rejected_next_node_temp_id",
+        "answered_next_node_temp_id",
+        "timeout_next_node_temp_id",
         "node_number_hint",
     }
 )
@@ -90,6 +95,10 @@ class _SerializerSaveable:
         return s.update(s.instance, validated)
 
 
+def _real_ref_ids(*refs: NodeRef | None) -> set[int]:
+    return {ref.value for ref in refs if ref is not None and not ref.is_temp}
+
+
 class _DecisionTableNodeRefsSaveable:
     """
     Deferred resolver for the three routing node-id fields of DecisionTableNode
@@ -122,6 +131,11 @@ class _DecisionTableNodeRefsSaveable:
     def set_node_id(self, node_id: int) -> None:
         """Called by DecisionTableNodeSaveable after the node is saved."""
         self._decision_table_node_id = node_id
+
+    def real_routing_refs(self) -> dict[str | None, set[int]]:
+        return {
+            None: _real_ref_ids(self._default_next_ref, self._next_error_ref, *self._group_refs)
+        }
 
     def set_group_ids(self, groups: list) -> None:
         """
@@ -181,6 +195,11 @@ class _ClassificationDecisionTableNodeRefsSaveable:
     def set_node_id(self, node_id: int) -> None:
         self._cdt_node_id = node_id
 
+    def real_routing_refs(self) -> dict[str | None, set[int]]:
+        return {
+            None: _real_ref_ids(self._default_next_ref, self._next_error_ref, *self._group_refs)
+        }
+
     def set_group_ids(self, groups: list) -> None:
         self._group_ids = [g.id for g in groups]
 
@@ -209,6 +228,62 @@ class _ClassificationDecisionTableNodeRefsSaveable:
                 ClassificationConditionGroup.objects.filter(id=group_id).update(
                     next_node_id=temp_id_map[str(ref.value)] if ref.is_temp else ref.value
                 )
+
+
+class _HumanApprovalNodeRoutesSaveable:
+    """
+    Deferred resolver for the route fields of a HumanApprovalNode
+    (approved / rejected / answered / timeout next node id) that reference a temp_id of a node
+    created in the same request. Runs after every node is saved, like the decision
+    table one; real ids are already written by the node's serializer.
+    """
+
+    def __init__(self, route_refs: dict[str, NodeRef]):
+        self._route_refs = route_refs
+        # Set by HumanApprovalNodeSaveable after the node is written.
+        self._node_id: int | None = None
+
+    def set_node_id(self, node_id: int) -> None:
+        self._node_id = node_id
+
+    def real_routing_refs(self) -> dict[str | None, set[int]]:
+        """Real target ids by route field, so a bad one is reported on that field."""
+        return {
+            field_name: {ref.value}
+            for field_name, ref in self._route_refs.items()
+            if not ref.is_temp
+        }
+
+    def resolve_and_save(self, temp_id_map: dict) -> None:
+        updates = {
+            field_name: temp_id_map[str(ref.value)]
+            for field_name, ref in self._route_refs.items()
+            if ref.is_temp
+        }
+        if updates:
+            HumanApprovalNode.objects.filter(id=self._node_id).update(**updates)
+
+
+class HumanApprovalNodeSaveable(_SerializerSaveable):
+    """Writes a HumanApprovalNode and hands its id to the deferred route resolver."""
+
+    def __init__(self, serializer):
+        super().__init__(serializer)
+        # _HumanApprovalNodeRoutesSaveable | None, wired in by the factory's build_deferred.
+        self._deferred = None
+
+    @property
+    def form_route_fields(self) -> tuple[str, ...]:
+        validated_data = self._serializer.validated_data
+        return HumanApprovalNode.route_fields_of_form(
+            validated_data["response_type"], validated_data["timeout_enabled"]
+        )
+
+    def save(self):
+        node = super().save()
+        if self._deferred is not None:
+            self._deferred.set_node_id(node.id)
+        return node
 
 
 class DecisionTableNodeSaveable(_SerializerSaveable):

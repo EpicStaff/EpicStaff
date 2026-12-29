@@ -254,7 +254,7 @@ database is unreachable). Because the re-check repeats the opening check, a flow
 moved to the recycle bin closes its open streams the same way. The chat inbox stream is not a
 Django stream and does not re-check: it is bounded by `CHAT_STREAM_MAX_LIFETIME` instead (`docs/chat/configuration.md`).
 
-Throttling (`rbac/throttles.py`; `NotifyEmailThrottle` lives in `tables/throttles.py`) — every
+Throttling (`rbac/throttles.py`) — every
 anonymous credential-adjacent endpoint is covered. Exceeding any bucket returns `429` with
 `Retry-After`; where a view lists two throttles, a request must pass both.
 
@@ -267,7 +267,6 @@ anonymous credential-adjacent endpoint is covered. Exceeding any bucket returns 
 | `PasswordResetRequestIpThrottle` | password-reset request | `ip` | 20/hour |
 | `PasswordResetConfirmThrottle` | password-reset confirm | `ip` | 10/hour |
 | `TokenRefreshThrottle` | token refresh | `ip` | 30/min |
-| `NotifyEmailThrottle` | notify/email | authenticated user id | 10/hour |
 
 The `ip|email` buckets limit what one address can do to one account without one user's attempts
 using up the allowance of everyone behind the same NAT. They never stop an address that names a

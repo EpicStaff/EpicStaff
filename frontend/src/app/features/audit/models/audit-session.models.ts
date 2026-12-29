@@ -14,6 +14,7 @@ export type AuditNodeType =
     | 'DECISION_TABLE'
     | 'CLASSIFICATION_DECISION_TABLE'
     | 'KEY_VALUE'
+    | 'HUMAN_APPROVAL'
     | 'END'
     | 'SCHEDULE_TRIGGER'
     | 'WEBHOOK_TRIGGER'

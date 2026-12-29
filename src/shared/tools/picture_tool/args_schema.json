@@ -6,11 +6,21 @@
       "type": "string",
       "description": "Text prompt describing the image to generate."
     },
+    "storage_path": {
+      "type": "string",
+      "description": "Full storage path of the new image: the folder plus a file name ending in .png, for example pictures/pink_kitten.png. When you know the folder, make up a short file name yourself from the prompt; never ask for one. The file must not exist yet. If you don't know which folder to use, do not call this tool and do not guess: ask which folder to store the image in."
+    },
     "api_key": {
       "type": "string",
       "description": "OpenAI API key used to generate the image. Set this in the tool configuration, not by the agent — the agent never sees or sets this value.",
       "input_type": "user_input"
+    },
+    "model": {
+      "type": "string",
+      "description": "OpenAI image model that generates the image. Set this in the tool configuration, not by the agent.",
+      "default": "gpt-image-2.6-sunburst",
+      "input_type": "user_input"
     }
   },
-  "required": ["prompt", "api_key"]
+  "required": ["prompt", "storage_path", "api_key"]
 }

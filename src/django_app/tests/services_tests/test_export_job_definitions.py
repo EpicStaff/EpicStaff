@@ -29,7 +29,6 @@ from tables.models import (
     Graph,
     GraphSessionMessage,
     PythonCode,
-    PythonCodeTool,
     PythonNode,
     Session,
     TransferJob,
@@ -52,6 +51,7 @@ from tests.import_export_tests.venv_fakes import (
     upstream_wheel,
 )
 from tests.transfer_job_helpers import run_job
+from tools.models import McpTool, PythonCodeTool
 
 pytestmark = pytest.mark.django_db
 
@@ -123,6 +123,36 @@ def test_a_built_in_tool_export_completes_for_any_org(exporter, acme):
     assert [entry["name"] for entry in exported.envelope[EntityType.PYTHON_CODE_TOOL]] == [
         "Web Search"
     ]
+
+
+@pytest.mark.parametrize("deleted_kind", ["python", "mcp"])
+def test_a_tool_deleted_after_a_mixed_export_started_fails_the_job(exporter, acme, deleted_kind):
+    tools = {
+        "python": PythonCodeTool.objects.create(
+            name="Lookup",
+            description="",
+            python_code=PythonCode.objects.create(code="def main(): return 1", entrypoint="main"),
+            org=acme,
+        ),
+        "mcp": McpTool.objects.create(
+            name="Search", transport="https://example.com/mcp", tool_name="search", org=acme
+        ),
+    }
+    job = _start(
+        exporter,
+        acme,
+        TransferJob.MainEntity.TOOLS,
+        python_code_tools=[tools["python"].id],
+        mcp_tools=[tools["mcp"].id],
+    )
+    tools[deleted_kind].delete()
+
+    exported = run_job(job.id)
+
+    assert (exported.job.status, exported.job.error["code"]) == (
+        TransferJob.Status.FAILED,
+        "not_found",
+    )
 
 
 # --- sessions -------------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 <app-dialog-shell
     dialogTitle="Duplicate role"
     [closeDisabled]="isSubmitting()"
+    [closeOnBackdrop]="false"
     (appEnterSubmit)="onCopy()"
     [appEnterSubmitDisabled]="!canSubmit() || form.invalid"
 >

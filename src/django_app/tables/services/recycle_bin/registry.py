@@ -202,13 +202,12 @@ def bin_resources() -> dict[str, BinResource]:
         SourceCollection,
         WebhookTrigger,
     )
-    from tables.models.mcp_models import McpTool
-    from tables.models.python_models import PythonCodeTool
     from tables.services.recycle_bin.purge_hooks import delete_flow_sessions
     from tables.services.recycle_bin.restore_hooks import (
         end_old_url_unless_still_its_own,
         register_telegram_bots,
     )
+    from tools.models import McpTool, PythonCodeTool
 
     return {
         RecycleBinSource.FLOW: BinResource(

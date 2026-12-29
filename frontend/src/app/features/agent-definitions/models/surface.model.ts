@@ -78,8 +78,8 @@ export interface Surface extends AuthorshipFields {
     name: string;
     instructions: string;
     owner_agent: number | null;
-    /** Id of the surface's group (an `agent-labels/` row). Always null on an owned surface (the backend rejects it). */
-    group: number | null;
+    /** Ids of the surface's labels (`surface-labels/`). Always empty on an owned surface (the backend rejects them). */
+    labels: number[];
     python_tools: SurfacePythonTool[];
     mcp_tools: SurfaceMcpTool[];
     storage_items: SurfaceStorageItem[];
@@ -92,7 +92,8 @@ export interface CreateSurfaceRequest {
     name: string;
     instructions?: string;
     owner_agent?: number | null;
-    group?: number | null;
+    /** Omitted: the labels stay as they are. Shared surfaces only. */
+    labels?: number[];
     python_tools?: SurfacePythonTool[];
     mcp_tools?: SurfaceMcpTool[];
     storage_items?: SurfaceStorageItem[];

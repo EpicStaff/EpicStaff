@@ -2,10 +2,10 @@ import pytest
 from rest_framework.test import APIClient
 
 from tables.models.label_models import Label
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from tests.error_envelope import details_by_attr, error_codes
+from tools.models import McpTool, PythonCodeTool
 
 
 # ---- fixtures ----

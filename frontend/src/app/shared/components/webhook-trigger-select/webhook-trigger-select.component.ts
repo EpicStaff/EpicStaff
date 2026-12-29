@@ -280,7 +280,7 @@ export class WebhookTriggerSelectComponent implements ControlValueAccessor, OnIn
         this.dialog
             .open<WebhookTriggerModel | null, WebhookTriggerDialogData>(
                 WebhookTriggerDialogComponent,
-                dialogShellConfig({ disableClose: true, data: { trigger: null } })
+                dialogShellConfig({ data: { trigger: null } })
             )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((created) => {

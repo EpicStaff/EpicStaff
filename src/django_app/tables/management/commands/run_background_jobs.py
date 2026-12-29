@@ -32,6 +32,7 @@ BACKGROUND_COMMANDS = (
     ("run_transfer_jobs", "--lane", "heavy"),
     ("run_transfer_jobs", "--lane", "light"),
     ("run_recycle_bin_purge",),
+    ("run_approval_sweep",),
     ("run_dashboard_builds",),
     ("run_plugin_market_sync",),
 )

@@ -1,0 +1,74 @@
+<div
+    class="shell"
+    role="dialog"
+    cdkTrapFocus
+    [cdkTrapFocusAutoCapture]="true"
+    [attr.aria-label]="ariaLabel()"
+>
+    <div class="shell__header">
+        <input
+            class="shell__search"
+            type="text"
+            placeholder="Search label..."
+            aria-label="Search labels"
+            [value]="search()"
+            (input)="onSearch($event)"
+        />
+        @if (canCreate()) {
+            <button
+                type="button"
+                class="shell__create"
+                aria-label="Create label"
+                matTooltip="Create label"
+                (click)="create.emit()"
+            >
+                <app-svg-icon
+                    icon="plus"
+                    size="16px"
+                />
+            </button>
+        }
+    </div>
+
+    @if (tabs().length > 1) {
+        <div
+            class="shell__tabs"
+            role="tablist"
+        >
+            @for (tab of tabs(); track tab.id; let first = $first) {
+                @if (!first) {
+                    <span
+                        class="shell__tab-separator"
+                        aria-hidden="true"
+                        >/</span
+                    >
+                }
+                <button
+                    type="button"
+                    role="tab"
+                    class="shell__tab"
+                    [class.shell__tab--active]="tab.id === activeTab()"
+                    [attr.aria-selected]="tab.id === activeTab()"
+                    [attr.aria-label]="tab.active ? tab.label + ', filters applied' : null"
+                    (click)="activeTab.set(tab.id)"
+                >
+                    {{ tab.label }}
+                    @if (tab.active) {
+                        <span
+                            class="shell__tab-dot"
+                            aria-hidden="true"
+                        ></span>
+                    }
+                </button>
+            }
+        </div>
+    }
+
+    <div class="shell__body">
+        <ng-content />
+    </div>
+
+    <div class="shell__footer">
+        <ng-content select="[labelPopoverFooter]" />
+    </div>
+</div>

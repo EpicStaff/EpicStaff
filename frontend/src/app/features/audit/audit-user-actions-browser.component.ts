@@ -46,6 +46,7 @@ import { buildTimeZoneLabel } from './utils/audit-time-zone-label.util';
 import { compileAuditFilter } from './utils/compile-audit-filter.util';
 import { clearAuditFilterField, describeAuditFilter } from './utils/describe-audit-filter.util';
 import {
+    userActionActorLabel,
     userActionLabel,
     userActionParentName,
     userActionTargetName,
@@ -100,6 +101,7 @@ const USER_ACTION_COLUMNS: UserActionColumn[] = [
 
 interface UserActionRow {
     event: AuditUserAction;
+    actorLabel: string;
     actionLabel: string;
     actionTone: UserActionTone;
     targetType: string;
@@ -162,6 +164,7 @@ export class AuditUserActionsBrowserComponent implements OnInit {
         };
         return this.events().map((event) => ({
             event,
+            actorLabel: userActionActorLabel(event),
             actionLabel: userActionLabel(event.action),
             actionTone: userActionTone(event.action),
             targetType: userActionTypeLabel(event.target_type),

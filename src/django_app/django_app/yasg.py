@@ -5,10 +5,10 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
 )
 from rbac.views.auth import SwaggerTokenView
-from tables.views.sse_views import RunSessionSSEViewSwagger
+from tables.views.sse_views import ApprovalRequestsSSEViewSwagger, RunSessionSSEViewSwagger
 
 # The API docs, the token endpoint only their "Authorize" button uses, and the
-# stub that documents the run-session event stream are served in DEBUG only;
+# stubs that document the event streams are served in DEBUG only;
 # production exposes none of them.
 api_docs_urlpatterns = [
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
@@ -29,6 +29,11 @@ api_docs_urlpatterns = [
         "api/run-session/subscribe/<int:session_id>/swagger/",
         RunSessionSSEViewSwagger.as_view(),
         name="run-session-subscribe-swagger",
+    ),
+    path(
+        "api/approval-requests/subscribe/<int:org_id>/swagger/",
+        ApprovalRequestsSSEViewSwagger.as_view(),
+        name="approval-requests-subscribe-swagger",
     ),
 ]
 

@@ -13,6 +13,8 @@ from tables.serializers.model_serializers.node_serializers.flow_control_serializ
     ClassificationDecisionTablePromptSerializer,
 )
 from tables.services.classification_decision_table_node_children import (
+    assert_distinct_section_ids,
+    assert_unique_route_codes,
     sync_classification_decision_table_children,
 )
 from tables.services.secrets.request_actor import actor_from_request
@@ -62,11 +64,15 @@ class ClassificationDecisionTableNodeService:
             raw=raw_sections,
             request=request,
         )
+        if sections_data is not None:
+            assert_distinct_section_ids(sections_data)
         condition_groups_data = self._validate_children(
             serializer_class=ClassificationConditionGroupSerializer,
             raw=raw_condition_groups,
             request=request,
         )
+        if condition_groups_data is not None:
+            assert_unique_route_codes(condition_groups_data)
 
         # After every validation, so a malformed payload reports its own errors first.
         check_cdt_node_write(actor_from_request(request), instance, serializer.validated_data)

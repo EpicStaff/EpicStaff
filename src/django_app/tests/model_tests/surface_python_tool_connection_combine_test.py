@@ -10,7 +10,8 @@ from agents.exceptions import SurfaceValidationError
 from agents.models.surface_models import Surface
 from agents.services.surface_combine_service import SurfaceCombineService
 from tables.models.graph_models import Graph
-from tables.models.python_models import PythonCode, PythonCodeTool
+from tables.models.python_models import PythonCode
+from tools.models import PythonCodeTool
 
 
 def _tool(org, name):

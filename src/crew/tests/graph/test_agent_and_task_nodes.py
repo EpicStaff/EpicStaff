@@ -55,6 +55,11 @@ class FakeAgentService:
         self.error = error
         self.dispatched = None
         self.storage_credentials = None
+        self.token_budget = None
+
+    def for_session(self, *, org_id, session_id, token_budget):
+        self.token_budget = token_budget
+        return self
 
     async def _run(self, node_data, stop_event, on_event=None, storage_credentials=None):
         self.dispatched = node_data

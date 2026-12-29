@@ -20,27 +20,6 @@ class _CallerKeyedThrottle(FixedWindowRateThrottle):
         return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
-class NotifyEmailThrottle(_CallerKeyedThrottle):
-    """
-    Throttle for POST /api/notify/email/ (NotifyEmailView, driven by
-    notification_tool / channel='email').
-
-    Unlike LoginThrottle/PasswordResetRequestThrottle -- which serve
-    anonymous flows and key on `<ip>|<email>` -- this endpoint requires auth,
-    so keying on the caller caps how many emails a single account (human or a
-    leaked/prompt-injected API key) can send regardless of which IP the
-    request comes from. That is the relevant abuse vector here: an
-    authenticated agent using this endpoint as a mail relay to spam arbitrary
-    external addresses. Rate is driven by the `notify_email` scope (default
-    10/hour, env var `DJANGO_NOTIFY_EMAIL_THROTTLE_RATE`).
-
-    The view refuses plugin credentials before throttling, so the pinned
-    principal key only keeps the bucket well-defined.
-    """
-
-    scope = "notify_email"
-
-
 class TransferJobCreateThrottle(_CallerKeyedThrottle):
     """
     Throttle for starting transfer jobs, one bucket for all of them: every export

@@ -1,6 +1,7 @@
 <app-dialog-shell
     [dialogTitle]="title"
     [closeDisabled]="isBusy()"
+    [closeOnBackdrop]="false"
     (appEnterSubmit)="save()"
     [appEnterSubmitDisabled]="isBusy()"
 >

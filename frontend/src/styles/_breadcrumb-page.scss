@@ -1,0 +1,76 @@
+// The shell of the pages under Flows (All sessions, Approvals): a "Flows / <page>" header over the content.
+
+@mixin page() {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 24px 32px;
+    background-color: var(--color-background-body);
+    color: var(--color-text-primary);
+}
+
+@mixin header() {
+    display: flex;
+    align-items: center;
+    margin: 0 -32px 24px;
+    padding: 0 32px 16px;
+    border-bottom: 1px solid var(--color-divider-regular);
+    flex-shrink: 0;
+}
+
+@mixin breadcrumb() {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: var(--text-h1-size);
+    font-weight: var(--text-h1-weight);
+    line-height: 1.2;
+    color: var(--white);
+
+    .flows-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        color: var(--white-alpha-60);
+        text-decoration: none;
+        cursor: pointer;
+        transition: color 0.2s ease;
+
+        &:is(:hover, :focus-visible) {
+            color: var(--white-alpha-90);
+        }
+    }
+
+    .back-arrow {
+        margin-top: 2px;
+        transition: all 0.3s ease;
+    }
+
+    .slash {
+        color: var(--color-text-primary);
+        font-weight: 500;
+    }
+
+    .current {
+        color: var(--color-text-primary);
+        font-weight: 500;
+    }
+}
+
+@mixin pagination-container() {
+    flex-shrink: 0;
+    margin-top: 16px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 16px;
+}
+
+@mixin page-size-selector() {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--text-body-small-size);
+    color: var(--color-text-secondary);
+    white-space: nowrap;
+}

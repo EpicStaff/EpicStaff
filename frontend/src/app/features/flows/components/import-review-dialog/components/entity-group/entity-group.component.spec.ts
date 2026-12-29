@@ -12,7 +12,6 @@ function pythonTool(name: string, source: string): ReviewItem {
         description: null,
         python_code: { code: source, entrypoint: 'main', libraries: '', global_kwargs: {} },
         variables: [],
-        use_storage: false,
     };
 }
 

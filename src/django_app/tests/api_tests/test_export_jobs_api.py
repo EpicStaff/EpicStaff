@@ -23,9 +23,7 @@ from rest_framework_simplejwt.tokens import AccessToken
 from tables.models import (
     ClassificationDecisionTableNode,
     Graph,
-    McpTool,
     PythonCode,
-    PythonCodeTool,
     PythonNode,
     Session,
     TransferJob,
@@ -40,6 +38,7 @@ from tables.views import transfer_job_views
 from tests.helpers import streamed_body
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
+from tools.models import McpTool, PythonCodeTool
 
 pytestmark = pytest.mark.django_db
 
@@ -150,6 +149,27 @@ def _mcp_tools_case(org, author):
     return "/api/mcp-tools/export-jobs/", {"ids": ids}, {"ids": ids}, "2 MCP tools"
 
 
+def _mixed_tools_case(org, author):
+    tool = _python_tool(org)
+    built_in = _python_tool(None, name="Built-in lookup", built_in=True)
+    # The same number in both lists names two different tools.
+    mcp_tool = McpTool.objects.create(
+        id=tool.id, org=org, name="Search", transport="https://example.com/mcp", tool_name="search"
+    )
+    body = {"python_code_tools": [tool.id, built_in.id], "mcp_tools": [mcp_tool.id]}
+    return "/api/tools/export-jobs/", body, body, "3 tools"
+
+
+def _one_tool_of_the_mixed_export_case(org, author):
+    tool = _mcp_tool(org)
+    return (
+        "/api/tools/export-jobs/",
+        {"python_code_tools": [], "mcp_tools": [tool.id]},
+        {"mcp_tools": [tool.id]},
+        "Search",
+    )
+
+
 def _colleagues_shared_preset_case(org, author):
     preset = _preset(org)
     return (
@@ -221,6 +241,8 @@ def _flow_nodes_case(org, author):
         pytest.param(_python_tool_case, "PythonCodeTool", id="python tool"),
         pytest.param(_built_in_tool_case, "PythonCodeTool", id="built-in python tool"),
         pytest.param(_mcp_tools_case, "MCPTool", id="mcp tools"),
+        pytest.param(_mixed_tools_case, "Tools", id="python and mcp tools together"),
+        pytest.param(_one_tool_of_the_mixed_export_case, "Tools", id="one tool, mixed export"),
         pytest.param(_colleagues_shared_preset_case, "AuditFilterPreset", id="shared preset"),
         pytest.param(_agents_case, "AgentDefinition", id="agents"),
         pytest.param(_sessions_case, "Session", id="sessions by id"),
@@ -360,6 +382,11 @@ def _nodes_of_a_new_flow(org) -> tuple[str, dict]:
             id="tools without export, mcp tool",
         ),
         pytest.param(
+            {ResourceType.TOOLS: Permission.READ},
+            lambda org: ("/api/tools/export-jobs/", {"mcp_tools": [_mcp_tool(org).id]}),
+            id="tools without export, mixed tools",
+        ),
+        pytest.param(
             {ResourceType.AGENTS: Permission.READ},
             lambda org: (
                 "/api/agent-definitions/export-jobs/",
@@ -456,6 +483,42 @@ def test_a_session_export_takes_up_to_the_id_cap(client_in, exporter, acme, enqu
 
     assert response.status_code == 404
     assert response.json()["errors"][0]["code"] == "export_entities_not_found"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(None, id="no body"),
+        pytest.param({"python_code_tools": [], "mcp_tools": []}, id="empty lists"),
+    ],
+)
+def test_a_tools_export_needs_at_least_one_tool(client_in, exporter, acme, enqueued, body):
+    response = client_in(exporter, acme).post("/api/tools/export-jobs/", body, format="json")
+
+    assert response.status_code == 400, response.content
+    assert not TransferJob.objects.exists()
+
+
+@pytest.mark.parametrize(
+    ("mcp_tool_count", "status"),
+    [
+        # No such tools exist, so a request within the cap is refused only as not found.
+        pytest.param(200, 404, id="500 in both lists"),
+        pytest.param(201, 400, id="501 in both lists"),
+    ],
+)
+def test_a_tools_export_caps_both_lists_together(
+    client_in, exporter, acme, enqueued, mcp_tool_count, status
+):
+    body = {
+        "python_code_tools": list(range(10**9, 10**9 + 300)),
+        "mcp_tools": list(range(10**9, 10**9 + mcp_tool_count)),
+    }
+
+    response = client_in(exporter, acme).post("/api/tools/export-jobs/", body, format="json")
+
+    assert response.status_code == status, response.content
+    assert not TransferJob.objects.exists()
 
 
 def test_a_decision_table_export_of_two_nodes_queues_nothing(client_in, exporter, acme, enqueued):

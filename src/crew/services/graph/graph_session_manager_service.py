@@ -8,16 +8,27 @@ from typing import Any
 
 import redis
 from clients.key_value import KeyValueClient
+from clients.session_pause import PauseOutcome, SessionPauseClient
 from clients.subflow_dispatch import SubflowDispatchClient
 from dotdict import DotDict
 from foundation.cryptographer import AbstractCryptographer
 from foundation.schemas import ErrorDetailSchema
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.types import Command, Interrupt
 from loguru import logger
 from models.graph_models import GraphMessage
 from services.agent_task_service import AgentTaskService
+from services.graph.checkpoint_transfer import (
+    LANGGRAPH_VERSION,
+    CheckpointLoadError,
+    export_checkpoint,
+    load_checkpoint,
+    session_thread_config,
+)
 from services.graph.events import StopEvent
-from services.graph.exceptions import FLOW_FAILED_CODE, StopSession
+from services.graph.exceptions import FLOW_FAILED_CODE, SessionPauseError, StopSession
 from services.graph.graph_builder import SessionGraphBuilder
+from services.graph.remembered_outputs import RememberedOutputsStore
 from services.knowledge_search_service import KnowledgeSearchService
 from services.redis_service import AsyncPubsubSubscriber, RedisService
 from services.run_python_code_service import RunPythonCodeService
@@ -32,12 +43,25 @@ from src.crew.services.graph.session_audit_provider import (
     track_audit_task,
 )
 from src.shared.bench_log import BENCH_LEVEL
-from src.shared.models import SessionData, StopSessionMessage
+from src.shared.models import (
+    CHECKPOINT_FORMAT,
+    CrewEnvelope,
+    PauseRequest,
+    SessionData,
+    StopSessionMessage,
+)
 from src.shared.spend import SpendLimitReached, TokenBudgetReached
 from utils.singleton_meta import SingletonMeta
 
 # Shown to the user when a session fails outside a node; the raw error is only logged.
 SESSION_FAILED_MESSAGE = "The flow failed."
+TOO_LARGE_TO_PAUSE_REASON = "Session state is too large to pause."
+CANNOT_RESUME_REASON = "The paused session can no longer be resumed."
+
+
+def _plain_variables(variables: DotDict | dict) -> dict:
+    # A state loaded from a checkpoint holds the variables as a plain dict until a node runs.
+    return variables.model_dump() if isinstance(variables, DotDict) else dict(variables)
 
 
 def _dispatch_session_audit(build_audit_coroutine: Callable[[], Coroutine]) -> None:
@@ -101,6 +125,7 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
         agent_task_service: AgentTaskService | None = None,
         key_value_client: KeyValueClient | None = None,
         subflow_dispatch_client: SubflowDispatchClient | None = None,
+        session_pause_client: SessionPauseClient | None = None,
         max_concurrent_sessions: int = 20,
     ):
         """
@@ -118,6 +143,8 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 key-value table entries.
             subflow_dispatch_client (SubflowDispatchClient | None): The client a Subflow node
                 uses to start its child flow as a separate session.
+            session_pause_client (SessionPauseClient | None): The client that hands a session
+                paused by a Human approval node to Django.
         """
 
         self.redis_service = redis_service
@@ -130,6 +157,7 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
         self.agent_task_service = agent_task_service
         self.key_value_client = key_value_client
         self.subflow_dispatch_client = subflow_dispatch_client
+        self.session_pause_client = session_pause_client
         self.session_graph_pool: dict[int, SessionCoroItem] = {}
         self.session_queue = asyncio.Queue()
         self._worker_task: asyncio.Task | None = None
@@ -150,16 +178,18 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
         try:
             audit_context = SessionAuditContext.from_session_data(session_data)
             register_session_audit_context(session_id, audit_context)
-            _dispatch_session_audit(
-                lambda: get_session_audit_writer().add_session_start(
-                    session_id=session_id,
-                    org_id=audit_context.org_id,
-                    flow_name=audit_context.flow_name,
-                    event_id=str(uuid.uuid4()),
-                    run_type=session_data.run_type,
-                    retention_days=audit_context.audit_retention_days,
+            # The audit start is write-once; a resumed session already has it.
+            if session_data.resume is None:
+                _dispatch_session_audit(
+                    lambda: get_session_audit_writer().add_session_start(
+                        session_id=session_id,
+                        org_id=audit_context.org_id,
+                        flow_name=audit_context.flow_name,
+                        event_id=str(uuid.uuid4()),
+                        run_type=session_data.run_type,
+                        retention_days=audit_context.audit_retention_days,
+                    )
                 )
-            )
             # Run-level token hard stop: the run's typed budget, else the global
             # default. Both None means no limit. Every LLM call checks it through the
             # spend ledger before it runs.
@@ -174,6 +204,20 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 else None
             )
 
+            resumed_checkpointer = None
+            if session_data.resume is not None:
+                # Decoding a large state is CPU work: it runs off the event loop.
+                try:
+                    resumed_checkpointer = await asyncio.to_thread(
+                        load_checkpoint,
+                        session_data.resume.checkpoint,
+                        session_data.resume.checkpoint_format,
+                        session_id,
+                    )
+                except CheckpointLoadError as error:
+                    logger.opt(exception=error).warning("Session {} can't be resumed", session_id)
+                    raise SessionPauseError(CANNOT_RESUME_REASON) from error
+
             session_graph_builder = SessionGraphBuilder(
                 session_id=session_id,
                 redis_service=self.redis_service,
@@ -184,12 +228,8 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 agent_task_service=agent_task_service,
                 key_value_client=self.key_value_client,
                 subflow_dispatch_client=self.subflow_dispatch_client,
+                resumed_checkpointer=resumed_checkpointer,
                 token_budget=token_budget,
-            )
-
-            graph = session_graph_builder.compile_from_schema(session_data=session_data)
-            logger.log(
-                BENCH_LEVEL, "bench {checkpoint}", checkpoint="compiled", session_id=session_id
             )
 
             state = {
@@ -198,15 +238,40 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 "system_variables": {"nodes": {}},
                 "execution_counts": {},
             }
+            graph_input: dict | Command = state
+            run_config: dict = {"recursion_limit": 1000}  # TODO: change hardcoded recursion limit
+            stream_options: dict = {}
+            # A flow that can pause runs on a checkpointer (see compile_from_schema), one thread
+            # per session. Its state is saved only when the run stops: a pause hands it to Django.
+            can_pause = session_data.resume is not None or bool(
+                session_data.graph.human_approval_node_list
+            )
+            if can_pause:
+                run_config.update(session_thread_config(session_id))
+                stream_options["durability"] = "exit"
+            if session_data.resume is not None:
+                graph_input = Command(resume=session_data.resume.decision.model_dump(mode="json"))
+
+            graph = session_graph_builder.compile_from_schema(session_data=session_data)
+            logger.log(
+                BENCH_LEVEL, "bench {checkpoint}", checkpoint="compiled", session_id=session_id
+            )
+            if session_data.resume is not None:
+                await self._assert_resumable(graph, run_config)
+                # The wait can outlast the remembered outputs' Redis TTL.
+                await session_graph_builder.remembered_outputs_store.restore_entries(
+                    session_id, session_data.resume.envelope.remembered_outputs
+                )
 
             await self.redis_service.aupdate_session_status(session_id=session_id, status="run")
             final_state = state  # Will be updated with last 'values' chunk
             try:
                 async for stream_mode, chunk in graph.astream(
-                    input=state,
-                    config={"recursion_limit": 1000},
+                    input=graph_input,
+                    config=run_config,
                     stream_mode=["values", "custom"],
-                ):  # TODO: change hardcoded recursion limit
+                    **stream_options,
+                ):
                     if stream_mode == "values":
                         final_state = chunk
                         # A step that ends normally handled any error card it streamed.
@@ -245,6 +310,19 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 stop_event.set()
                 stop_event.check_stop()
 
+            if can_pause:
+                pending_interrupts = (await graph.aget_state(run_config)).interrupts
+                if pending_interrupts:
+                    # No end path: the session continues on resume, so its final variables,
+                    # `end` status and remembered outputs stay unwritten.
+                    await self._pause(
+                        session_data=session_data,
+                        checkpointer=graph.checkpointer,
+                        pending_interrupt=pending_interrupts[0],
+                        remembered_outputs_store=session_graph_builder.remembered_outputs_store,
+                    )
+                    return
+
             end_node_result = session_graph_builder.end_node_result
 
             graph_end_data = GraphMessage(
@@ -277,7 +355,7 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                 )
 
             await self._store_final_variables(
-                session_id=session_id, variables=final_state["variables"].model_dump()
+                session_id=session_id, variables=_plain_variables(final_state["variables"])
             )
             await self.redis_service.aupdate_session_status(session_id=session_id, status="end")
 
@@ -313,6 +391,29 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                         event_id=str(uuid.uuid4()),
                         status="failed",
                         details={"reason": "timeout"},
+                        run_type=session_data.run_type,
+                        retention_days=audit_context.audit_retention_days,
+                    )
+                )
+        except SessionPauseError as e:
+            pause_failure_reason = e.reason
+            logger.warning(
+                "Session {} failed to pause or resume: {}", session_id, pause_failure_reason
+            )
+            await self.redis_service.aupdate_session_status(
+                session_id=session_id, status="error", reason=pause_failure_reason
+            )
+            audit_context = get_session_audit_context(session_id)
+            if audit_context is not None:
+                _dispatch_session_audit(
+                    lambda: get_session_audit_writer().add_session_end(
+                        session_id=session_id,
+                        org_id=audit_context.org_id,
+                        name="Session Failed",
+                        flow_name=audit_context.flow_name,
+                        event_id=str(uuid.uuid4()),
+                        status="failed",
+                        details={"error": pause_failure_reason},
                         run_type=session_data.run_type,
                         retention_days=audit_context.audit_retention_days,
                     )
@@ -395,6 +496,80 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
             # here, also covers an error raised inside one of those handlers.
             clear_session_audit_context(session_id)
 
+    @staticmethod
+    async def _assert_resumable(graph, run_config: dict) -> None:
+        """Refuse a resume whose interrupted node is not in the graph built from the live flow.
+
+        LangGraph plans only the tasks of nodes the graph has: when the flow was changed
+        so the interrupted node is renamed or gone, it plans none, raises nothing and the
+        run would end at once as if the flow had finished.
+
+        Raises:
+            SessionPauseError: The checkpoint has no pending interrupt in this graph.
+        """
+        snapshot = await graph.aget_state(run_config)
+        if not snapshot.interrupts:
+            logger.warning("Resume found no interrupted node of the checkpoint in the graph")
+            raise SessionPauseError(CANNOT_RESUME_REASON)
+
+    async def _pause(
+        self,
+        session_data: SessionData,
+        checkpointer: BaseCheckpointSaver,
+        pending_interrupt: Interrupt,
+        remembered_outputs_store: RememberedOutputsStore,
+    ) -> None:
+        """Hand the paused session to Django, which then sets it `wait_for_user`.
+
+        A session Django no longer runs (stopped meanwhile) is dropped without a status.
+
+        Raises:
+            SessionPauseError: The checkpoint is too large to store.
+            RuntimeError: Django did not store the pause.
+        """
+        session_id = session_data.id
+        if self.session_pause_client is None:
+            raise RuntimeError("No session_pause_client: a session can't pause")
+        # Encoding a large state is CPU work: it runs off the event loop. The run has ended,
+        # so nothing writes to the checkpointer meanwhile.
+        checkpoint = await asyncio.to_thread(export_checkpoint, checkpointer, session_id)
+        pause_request = PauseRequest(
+            interrupt_id=pending_interrupt.id,
+            node_id=pending_interrupt.value["node_id"],
+            message=pending_interrupt.value["message"],
+            checkpoint=checkpoint,
+            checkpoint_format=CHECKPOINT_FORMAT,
+            langgraph_version=LANGGRAPH_VERSION,
+            envelope=CrewEnvelope(
+                remembered_outputs=await remembered_outputs_store.export_entries(session_id),
+            ),
+        )
+        outcome = await self.session_pause_client.pause(session_id, pause_request)
+        if outcome == PauseOutcome.STORED:
+            logger.info("Session {} paused for approval", session_id)
+            return
+        if outcome == PauseOutcome.NOT_RUNNING:
+            logger.info("Session {} stopped before its pause was stored; dropped", session_id)
+            audit_context = get_session_audit_context(session_id)
+            if audit_context is not None:
+                _dispatch_session_audit(
+                    lambda: get_session_audit_writer().add_session_end(
+                        session_id=session_id,
+                        org_id=audit_context.org_id,
+                        name="Session Stopped",
+                        flow_name=audit_context.flow_name,
+                        event_id=str(uuid.uuid4()),
+                        status="failed",
+                        details={"reason": "stopped before the pause was stored"},
+                        run_type=session_data.run_type,
+                        retention_days=audit_context.audit_retention_days,
+                    )
+                )
+            return
+        if outcome == PauseOutcome.TOO_LARGE:
+            raise SessionPauseError(TOO_LARGE_TO_PAUSE_REASON)
+        raise RuntimeError(f"Django did not store the pause of session {session_id}")
+
     async def _store_final_variables(self, session_id: int, variables: dict) -> None:
         # A Redis outage must not lose the `end` status: the session still finished,
         # only its final variables are missing. Anything else (unserialisable
@@ -441,6 +616,14 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
         try:
             logger.info(f"Received message from channel {self.session_schema_channel}")
             session_data = SessionData.model_validate_json(data)
+            # A repeated start, or a resume Django sent again before it saw this crew's `run`.
+            if session_data.id in self.session_graph_pool:
+                logger.warning(
+                    "Session {} is already held by this crew; ignoring the repeated {}",
+                    session_data.id,
+                    "resume" if session_data.resume is not None else "start",
+                )
+                return
 
             stop_event = StopEvent()
             coro = self.session_runner(session_data, stop_event)
@@ -449,6 +632,13 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
             logger.log(
                 BENCH_LEVEL, "bench {checkpoint}", checkpoint="received", session_id=session_data.id
             )
+            if session_data.resume is not None:
+                # Acknowledged now, not when a slot frees up: Django sends a resume still
+                # `pending` again, and a busy crew may queue it for longer than that wait.
+                # The `run` published again at slot time stores the same status.
+                await self.redis_service.aupdate_session_status(
+                    session_id=session_data.id, status="run"
+                )
             await self.session_queue.put(session_data.id)
 
         except Exception as e:
@@ -483,8 +673,10 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                         f"Session {session_id} cancelled due to timeout. Setted status: expired"
                     )
                 else:
+                    # A run or pending session crew lost (a crew restart) is cleaned up here.
+                    # Django ignores `expired` over a session that waits for approval.
                     logger.info(
-                        f"Can not fetch task from session_graph_pool for session ID: {session_id}. Setted status: expired"
+                        "Session {} is not held by crew; setting status: expired", session_id
                     )
                     await self.redis_service.aupdate_session_status(
                         session_id=session_id, status="expired"

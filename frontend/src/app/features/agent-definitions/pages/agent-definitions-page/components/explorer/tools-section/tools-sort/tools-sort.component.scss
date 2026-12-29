@@ -1,0 +1,25 @@
+:host {
+    display: inline-flex;
+}
+
+// Same look as the filter button beside it (tools-filter.component.scss .tools-filter__trigger).
+.tools-sort__trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+
+    &:is(:hover, :focus-visible) {
+        color: var(--color-text-primary);
+    }
+
+    &--active {
+        color: var(--accent-color);
+    }
+}

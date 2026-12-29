@@ -54,9 +54,10 @@ OPENAI = RealtimeProvider(
     update_field="voice_recognition_prompt",
     first_value="Expect technical words.",
     second_value="Expect medical words.",
+    # `model_name` takes any name of at most 250 characters.
     invalid_field="model_name",
-    invalid_value="no-such-realtime-model",
-    invalid_code="invalid",
+    invalid_value="m" * 251,
+    invalid_code="max_length",
 )
 ELEVENLABS = RealtimeProvider(
     name="elevenlabs",

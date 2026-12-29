@@ -6,10 +6,10 @@ from unittest.mock import patch
 
 import pytest
 
-from tables.management.commands.upload_tools import upload_tools
 from tables.models import PythonCode
-from tables.models.python_models import PythonCodeTool
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.management.commands.upload_tools import upload_tools
+from tools.models import PythonCodeTool
 
 CATALOG_TOOL_NAME = "Catalog Tool"
 CATALOG_CODE = "def main(query):\n    return query\n"
@@ -55,7 +55,7 @@ def _tool(name: str, *, built_in: bool, org=None, code: str = "def run(): return
 
 def _upload(catalog_tool_path: Path) -> None:
     with patch(
-        "tables.management.commands.upload_tools.get_all_tool_paths",
+        "tools.management.commands.upload_tools.get_all_tool_paths",
         return_value=[catalog_tool_path],
     ):
         upload_tools()
@@ -78,7 +78,6 @@ def test_org_tools_named_like_a_new_catalog_tool_keep_their_content_and_a_built_
         assert stored.org_id == org_tool.org_id
         assert stored.description == "Own description."
         assert stored.variables == []
-        assert stored.use_storage is False
         assert stored.python_code.code == org_tool.python_code.code
         assert stored.python_code.entrypoint == "run"
 

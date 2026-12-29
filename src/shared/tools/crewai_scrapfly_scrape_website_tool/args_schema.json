@@ -17,11 +17,6 @@
       "description": "Scrapfly request scrape config",
       "additionalProperties": true
     },
-    "ignore_scrape_failures": {
-      "type": "boolean",
-      "description": "Whether to ignore failures",
-      "default": false
-    },
     "api_key": {
       "type": "string",
       "description": "Scrapfly API key. Set this in the tool configuration, not by the agent — the agent never sees or sets this value.",

@@ -2,9 +2,16 @@ import { IPoint } from '@foblex/2d';
 import { NodeType } from '@shared/models';
 
 import { getRowPortCenterY, resolveRowIndex } from '../helpers/cdt-row-snap.util';
-import { CDT_INPUT_PORT_CENTER_Y_OFFSET, DT_INPUT_PORT_CENTER_Y_OFFSET } from '../helpers/node-size.util';
+import {
+    CDT_INPUT_PORT_CENTER_Y_OFFSET,
+    DT_INPUT_PORT_CENTER_Y_OFFSET,
+    HUMAN_APPROVAL_HEADER_HEIGHT,
+    HUMAN_APPROVAL_INPUT_PORT_CENTER_Y_OFFSET,
+    HUMAN_APPROVAL_ROW_HEIGHT,
+} from '../helpers/node-size.util';
 import { NodeModel } from '../models/node.model';
 import { ViewPort } from '../models/port.model';
+import { humanApprovalRoutesFor } from '../rules/human-approval-ports/human-approval-ports';
 
 const PORT_ELEMENT_RADIUS = 7;
 const DEFAULT_NODE_PORT_INSET = 2;
@@ -30,6 +37,25 @@ export function getPortPosition(node: NodeModel, port: ViewPort | undefined): IP
             const rowX = x + width + PORT_ELEMENT_RADIUS;
             result =
                 rowIndex !== null ? { x: rowX, y: getRowPortCenterY(node, rowIndex) } : { x: rowX, y: y + height / 2 };
+        }
+    } else if (node.type === NodeType.HUMAN_APPROVAL && port) {
+        // Drawn like a DT: the input at the header's centre, one row per output in port order. The loader's nodes
+        // have no ports yet, so their outputs come from the node's settings.
+        if (port.port_type === 'input') {
+            result = { x: x - PORT_ELEMENT_RADIUS, y: y + HUMAN_APPROVAL_INPUT_PORT_CENTER_Y_OFFSET };
+        } else {
+            const outputRoles = node.ports
+                ? node.ports.filter((nodePort) => nodePort.port_type === 'output').map((nodePort) => nodePort.role)
+                : humanApprovalRoutesFor(node.data).map((route) => route.role);
+            const rowIndex = Math.max(0, outputRoles.indexOf(port.role));
+            result = {
+                x: x + width + PORT_ELEMENT_RADIUS,
+                y:
+                    y +
+                    HUMAN_APPROVAL_HEADER_HEIGHT +
+                    HUMAN_APPROVAL_ROW_HEIGHT * rowIndex +
+                    HUMAN_APPROVAL_ROW_HEIGHT / 2,
+            };
         }
     } else {
         switch (port?.position) {

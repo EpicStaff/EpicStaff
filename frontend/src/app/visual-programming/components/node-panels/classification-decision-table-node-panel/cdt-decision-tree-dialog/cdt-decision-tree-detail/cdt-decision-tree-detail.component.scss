@@ -40,7 +40,7 @@
     flex-shrink: 0;
     gap: 0.6rem;
     align-items: center;
-    padding: 11px 30px;
+    padding: 11px var(--space-4xl);
     border-bottom: 1px solid var(--color-divider-subtle);
 }
 
@@ -185,8 +185,8 @@
 // then every input, native and unintercepted, scrolls the window.
 //
 // `flex-basis: 0` makes the body's height definite (flexbox §9.8), which is what
-// lets the code section's `height: 100%` resolve against it. The dialog pane is
-// 95vh and every box down to here is 100% or stretched, so the chain holds.
+// lets the code section's `height: 100%` resolve against it. The dialog shell has
+// a fixed height and every box down to here is 100% or stretched, so the chain holds.
 // ---------------------------------------------------------------------------
 
 .cdt-tree-detail__body {
@@ -201,7 +201,7 @@
     --cdt-code-overflow-y: auto;
 }
 
-// One block of the window: 24px top and bottom, the window's 30px sides.
+// One block of the window: 24px top and bottom, the large dialog's 40px content inset on the sides.
 // The padding sits here rather than on the header and body — `height: 0` does not
 // collapse padding, so a padded body would leave a band behind when shut.
 //
@@ -210,7 +210,7 @@
 .cdt-tree-detail__section {
     display: flex;
     flex-direction: column;
-    padding: 24px 30px;
+    padding: var(--space-2xl) var(--space-4xl);
     border-top: 1px solid var(--color-divider-subtle);
     border-bottom: 1px solid var(--color-divider-subtle);
 

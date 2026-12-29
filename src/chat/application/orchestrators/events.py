@@ -75,6 +75,8 @@ def conversation_summary(conversation: Conversation, names: Mapping[int, str]) -
         "closed_at": _isoformat(conversation.closed_at),
         "closed_by_user_id": conversation.closed_by_user_id,
         "closed_by_name": names.get(conversation.closed_by_user_id),
+        "run_paused_at": _isoformat(conversation.run_paused_at),
+        "run_pause_expires_at": _isoformat(conversation.run_pause_expires_at),
     }
 
 

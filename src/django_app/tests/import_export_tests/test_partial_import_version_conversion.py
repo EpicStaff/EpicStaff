@@ -29,9 +29,7 @@ from tables.import_export.services.partial_import_service import PartialImportSe
 from tables.models import (
     Graph,
     KnowledgeNode,
-    McpTool,
     PythonCode,
-    PythonCodeTool,
     PythonNode,
     StartNode,
     WebhookTrigger,
@@ -41,6 +39,7 @@ from tables.models.graph_models import ClassificationDecisionTableNode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import error_text
+from tools.models import McpTool, PythonCodeTool
 
 pytestmark = pytest.mark.django_db
 

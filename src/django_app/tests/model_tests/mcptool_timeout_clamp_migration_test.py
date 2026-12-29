@@ -3,7 +3,7 @@ from importlib import import_module
 import pytest
 
 from rbac.models import Organization
-from tables.models.mcp_models import McpTool
+from tools.models import McpTool
 
 clamp_migration = import_module("tables.migrations.0259_mcptool_clamp_timeouts")
 

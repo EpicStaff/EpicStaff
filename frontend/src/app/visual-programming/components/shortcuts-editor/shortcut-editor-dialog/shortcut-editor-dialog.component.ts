@@ -1,6 +1,7 @@
 import { DIALOG_DATA, DialogRef } from '@angular/cdk/dialog';
 import { Component, inject, Signal } from '@angular/core';
-import { IconButtonComponent } from '@shared/components';
+import { ButtonComponent, DialogShellComponent } from '@shared/components';
+import { EnterSubmitDirective } from '@shared/directives';
 
 import { GetGraphLightRequest } from '../../../../features/flows/models/graph.model';
 import { EditorActionId } from '../../../core/keymap/editor-actions';
@@ -26,14 +27,13 @@ export interface ShortcutEditorDialogData {
     selector: 'app-shortcut-editor-dialog',
     templateUrl: './shortcut-editor-dialog.component.html',
     styleUrls: ['./shortcut-editor-dialog.component.scss'],
-    imports: [IconButtonComponent, ShortcutEditorComponent],
+    imports: [DialogShellComponent, ButtonComponent, ShortcutEditorComponent, EnterSubmitDirective],
 })
 export class ShortcutEditorDialogComponent {
     /** The id of the dialog's title, which names the dialog (the opener passes it as `ariaLabelledBy`). */
     static readonly titleId = 'shortcut-editor-dialog-title';
 
     protected readonly data = inject<ShortcutEditorDialogData>(DIALOG_DATA);
-    protected readonly titleId = ShortcutEditorDialogComponent.titleId;
 
     private readonly dialogRef = inject(DialogRef);
 

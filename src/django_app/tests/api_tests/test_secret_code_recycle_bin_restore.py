@@ -17,11 +17,12 @@ from tables.exceptions import (
     CodeWithSecretsRequiresSecretsUsePermissionError,
     FlowWithTriggerNodesRequiresUsePermissionError,
 )
-from tables.models import Graph, PythonCode, PythonCodeTool, WebhookTrigger
+from tables.models import Graph, PythonCode, WebhookTrigger
 from tables.models.graph_models import ClassificationDecisionTableNode, PythonNode, WebhookTriggerNode
 from tables.services.secrets import secret_service
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
+from tools.models import PythonCodeTool
 
 DENIED_CODE = CodeWithSecretsRequiresSecretsUsePermissionError.default_code
 FLOWS_URL = "/api/graphs/"

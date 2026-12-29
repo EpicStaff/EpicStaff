@@ -53,6 +53,15 @@ def _describe(relation: models.ForeignObjectRel, parent: type[models.Model]) -> 
     )
 
 
+def _cascades_directly_from_session(model: type[models.Model]) -> bool:
+    return any(
+        isinstance(field, models.ForeignKey)
+        and field.related_model is Session
+        and field.remote_field.on_delete is models.CASCADE
+        for field in model._meta.get_fields()
+    )
+
+
 def _walk_session_tree() -> tuple[set[SessionTreeLink], set[SessionTreeLink], list[str]]:
     """Return (cascaded links, SET_NULL links, unsupported relations) reachable from Session."""
     cascaded: set[SessionTreeLink] = set()
@@ -66,8 +75,12 @@ def _walk_session_tree() -> tuple[set[SessionTreeLink], set[SessionTreeLink], li
             child = relation.related_model
             description = _describe(relation, parent)
             if parent is not Session:
-                # Anything hanging off a child table (cascaded, cleared or protected) is
-                # beyond what the manager's delete does.
+                # A child row that also cascades from tables_session is deleted in the same
+                # batch transaction as the row it points at, and Django's foreign keys are
+                # checked only at commit. Anything else hanging off a child table (cleared,
+                # protected, or a table not deleted by session) is beyond the manager's delete.
+                if relation.on_delete is models.CASCADE and _cascades_directly_from_session(child):
+                    continue
                 unsupported.append(f"{description}: points at a child table, not tables_session")
                 continue
             if relation.field.target_field.column != "id":

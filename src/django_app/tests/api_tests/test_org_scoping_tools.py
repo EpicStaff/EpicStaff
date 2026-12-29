@@ -1,14 +1,10 @@
 import pytest
 from rest_framework.test import APIClient
 
-from tables.models.mcp_models import McpTool
-from tables.models.python_models import (
-    PythonCode,
-    PythonCodeTool,
-    PythonCodeToolConfig,
-)
+from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
+from tools.models import McpTool, PythonCodeTool, PythonCodeToolConfig
 
 
 # ---- fixtures ----
@@ -91,6 +87,18 @@ def test_list_shows_only_the_active_orgs_rows(client_a, org_a, org_b, resource):
     names = {row["name"] for row in _results(client_a.get(url))}
 
     assert "mine" in names and "theirs" not in names
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("resource", ["mcp-tools", "custom-python-code-tools"])
+def test_tools_are_listed_newest_first(client_a, org_a, resource):
+    url, make = STRICTLY_SCOPED_LISTS[resource]
+    for name in ("b-first", "c-second", "a-third"):
+        make(org_a, name)
+
+    names = [row["name"] for row in _results(client_a.get(url))]
+
+    assert names == ["a-third", "c-second", "b-first"]
 
 
 @pytest.mark.django_db

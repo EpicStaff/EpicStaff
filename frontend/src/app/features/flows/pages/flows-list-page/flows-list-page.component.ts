@@ -26,7 +26,10 @@ import {
     ButtonComponent,
     dialogShellConfig,
     LabelSidebarComponent,
+    largeDialogShellConfig,
     SearchComponent,
+    SidebarSlideComponent,
+    SidebarToggleButtonComponent,
     TabButtonComponent,
 } from '@shared/components';
 import {
@@ -56,7 +59,7 @@ import {
     pluralize,
     readExportEnvelope,
 } from '@shared/utils';
-import { EMPTY, forkJoin, from, Observable, of, Subject } from 'rxjs';
+import { EMPTY, from, Observable, of, Subject } from 'rxjs';
 import {
     catchError,
     debounceTime,
@@ -134,7 +137,9 @@ const FILTER_PANEL_WIDTH_OPTIONS = { defaultWidth: 360, minWidth: 280, maxWidth:
         TabButtonComponent,
         FormsModule,
         AppSvgIconComponent,
+        SidebarToggleButtonComponent,
         LabelSidebarComponent,
+        SidebarSlideComponent,
         HideInlineSubtitleOnOverflowDirective,
         CollapseOnOverflowDirective,
         TooltipWhenCollapsedDirective,
@@ -338,10 +343,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
             this.cdr.markForCheck();
             if (!this.hasFilter()) this.applyDefaultPreset();
 
-            forkJoin({
-                flows: this.flowStorageService.getFlows(),
-                labels: this.labelsStorage.loadLabels(),
-            }).subscribe(({ labels }) => {
+            this.labelsStorage.loadLabels().subscribe((labels) => {
                 const knownLabelIds = new Set(labels.map((l) => l.id));
 
                 const validatedLabelIds =
@@ -595,9 +597,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     ): Observable<ImportResult | null> {
         const reviewRef = this.dialog.open<ImportReviewDialogCloseResult, ImportReviewDialogData>(
             ImportReviewDialogComponent,
-            {
-                width: 'calc(100vw - 2rem)',
-                height: 'calc(100vh - 2rem)',
+            largeDialogShellConfig({
                 // On the dialog itself, not its first button: Enter imports from there.
                 autoFocus: 'dialog',
                 data: {
@@ -611,7 +611,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
                     // The dialog's Import button reads "Importing…" while this runs.
                     importFn,
                 },
-            }
+            })
         );
 
         return reviewRef.closed.pipe(
@@ -642,11 +642,12 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     private _finishFlowImport(result: ImportResult | null, fileData: ImportFileData): void {
         if (result) {
-            this.dialog.open(ImportResultDialogComponent, {
-                width: 'calc(100vw - 2rem)',
-                height: 'calc(100vh - 2rem)',
-                data: { importResult: enrichImportResult(result, fileData) },
-            });
+            this.dialog.open(
+                ImportResultDialogComponent,
+                largeDialogShellConfig({
+                    data: { importResult: enrichImportResult(result, fileData) },
+                })
+            );
             this.importedEntityStorages.invalidateImported(result);
             this._warnAboutSecrets(result);
         } else {
@@ -749,6 +750,10 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
 
     public navigateToSessions() {
         this.router.navigate(['/sessions']);
+    }
+
+    public navigateToApprovals() {
+        this.router.navigate(['/approvals']);
     }
 
     protected readonly ResourceCode = ResourceCode;

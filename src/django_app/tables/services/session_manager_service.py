@@ -1,6 +1,5 @@
 from collections.abc import Callable
 from dataclasses import replace
-from typing import TYPE_CHECKING
 
 from agents.models import AgentDefinition
 from agents.services.node_surface_service import NodeSurfaceService
@@ -28,6 +27,7 @@ from src.shared.models import (
 )
 from src.shared.retention import DataType
 from tables.constants.variables_constants import DOMAIN_VARIABLES_KEY
+from tables.enums import SessionWarningType
 from tables.exceptions import (
     GraphEntryPointException,
     SubflowEntryPointException,
@@ -39,6 +39,7 @@ from tables.models import (
     Edge,
     FileExtractorNode,
     Graph,
+    HumanApprovalNode,
     KeyValueNode,
     KnowledgeNode,
     PythonNode,
@@ -66,6 +67,11 @@ from tables.models.session_models import (
     SessionWarningMessage,
 )
 from tables.services.agent_node_payload_service import AgentNodePayloadService
+from tables.services.approvals.approver_directory import OrgApproverDirectory
+from tables.services.approvals.waiting_sessions import (
+    STOPPED_WHILE_WAITING_REASON,
+    PausedSessionStopper,
+)
 from tables.services.converter_service import ConverterService, secret_names_prefetch
 from tables.services.outdated_knowledge_warning_service import (
     KnowledgeRagWarning,
@@ -87,6 +93,11 @@ from tables.services.secrets import (
     secret_encryption,
 )
 from tables.services.session_callbacks.service import SessionCallbackService
+from tables.services.session_run.session_run_publisher import (
+    PreparedRun,
+    SessionLeftPendingError,
+    SessionRunPublisher,
+)
 from tables.services.surface_knowledge_warning_service import (
     KnowledgeSearchConfigWarning,
     SurfaceKnowledgeWarningService,
@@ -95,6 +106,7 @@ from tables.services.task_node_payload_service import TaskNodePayloadService
 from tables.services.trigger_spec import TriggerSpec
 from tables.validators.end_node_validator import EndNodeValidator
 from tables.validators.file_node_validator import FileNodeValidator
+from tables.validators.human_approval_node_validator import HumanApprovalNodeValidator
 from tables.validators.knowledge_node_validator import KnowledgeNodeValidator
 from tables.validators.subgraph_validator import SubGraphValidator
 from utils.graph_utils import (
@@ -107,11 +119,6 @@ from utils.graph_utils import (
 from utils.logger import logger
 from utils.singleton_meta import SingletonMeta
 
-if TYPE_CHECKING:
-    from storage_credentials.services.session_credential_service import (
-        SessionStorageCredentials,
-    )
-
 
 class SessionManagerService(metaclass=SingletonMeta):
     def __init__(
@@ -123,6 +130,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         self.converter_service = converter_service
         self.file_node_validator: FileNodeValidator = FileNodeValidator()
         self.knowledge_node_validator: KnowledgeNodeValidator = KnowledgeNodeValidator()
+        self.human_approval_node_validator = HumanApprovalNodeValidator()
         self.end_node_validator: EndNodeValidator = EndNodeValidator()
         self.subgraph_validator = SubGraphValidator()
         self.persistent_variables_service = PersistentVariablesService()
@@ -136,8 +144,24 @@ class SessionManagerService(metaclass=SingletonMeta):
         return self.redis_service.publish_stop_session(session_id=session_id)
 
     def stop_running_session(self, session: Session) -> None:
+        """Stop `session`: locally when it waits for approval, otherwise through crew.
+
+        A `pending` session resuming after a decision is stopped both ways: locally, so the
+        resume retry never sends it again, and through crew, which may already hold it.
+        """
+        stopper = PausedSessionStopper()
+        if session.status == Session.SessionStatus.WAIT_FOR_USER and stopper.stop(
+            [session.pk], reason=STOPPED_WHILE_WAITING_REASON
+        ):
+            return
+        # A `wait_for_user` status may predate a decision that set the session `pending`;
+        # `stop_resuming` reads the status under its own lock. A `run` session is held by crew.
+        stopped_locally = session.status in (
+            Session.SessionStatus.WAIT_FOR_USER,
+            Session.SessionStatus.PENDING,
+        ) and stopper.stop_resuming(session.pk)
         received_n = self.stop_session(session_id=session.pk)
-        if received_n == 0:
+        if received_n == 0 and not stopped_locally:
             logger.error("Session {} was stopped, but no crew instance is listening.", session.pk)
             self._mark_session_error(
                 session=session, reason="No crew instance received the stop session command."
@@ -215,7 +239,6 @@ class SessionManagerService(metaclass=SingletonMeta):
             else:
                 variables = start_node_variables
 
-        status_data = {"token_budget": token_budget} if token_budget is not None else {}
         # Trigger nodes name the entrypoint; manual/parent-flow triggers have no
         # node id, so generate_node_name returns None and an explicitly passed
         # entrypoint wins.
@@ -234,7 +257,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                 graph_user=graph_user,
                 entrypoint=entrypoint,
                 parent_session_id=parent_session_id,
-                status_data=status_data,
+                token_budget=token_budget,
             )
             SessionTrigger.objects.create(session=session, **trigger.to_fields())
             SessionPrincipal.objects.create(
@@ -267,7 +290,15 @@ class SessionManagerService(metaclass=SingletonMeta):
         start_node: StartNode | None,
         token_budget: int | None = None,
         run_type: str = "",
+        is_resume: bool = False,
     ) -> SessionData:
+        """Build what crew runs for `session` from its live flow.
+
+        Args:
+            is_resume: The session continues after a decision, so a Human approval node
+                without active approvers does not refuse it; crew fails the session if it
+                reaches one.
+        """
         self.subgraph_validator.validate(session.graph)
 
         unique_subgraphs: dict[int, SubGraphData] = {}
@@ -277,6 +308,7 @@ class SessionManagerService(metaclass=SingletonMeta):
             session,
             start_node=start_node,
             default_model_resolver=self._default_model_resolver(session.graph.org_id),
+            is_resume=is_resume,
         )
 
         org_id = session.graph.org_id
@@ -315,6 +347,12 @@ class SessionManagerService(metaclass=SingletonMeta):
                 raise
             return flatten_error_detail(error.detail)
         return None
+
+    def run_publisher(self) -> SessionRunPublisher:
+        """The publisher a start and a resume share, building with `create_session_data`."""
+        return SessionRunPublisher(
+            build_session_data=self.create_session_data, redis_service=self.redis_service
+        )
 
     def _stop_refused_session(self, session: Session, refusal: RunAdmissionRefusedError) -> None:
         """End a session that run admission refused after it was created.
@@ -442,25 +480,13 @@ class SessionManagerService(metaclass=SingletonMeta):
                     "Session aborted: " + " ".join(violation.describe() for violation in violations)
                 )
 
-            session_data: SessionData = self.create_session_data(
-                session=session,
+            publisher = self.run_publisher()
+            prepared = publisher.prepare(
+                session,
                 start_node=start_node,
-                token_budget=token_budget,
                 run_type=trigger.trigger_type,
+                token_budget=token_budget,
             )
-            # TODO: add ping or waiting for crew to accept connections
-
-            # Issue temporary storage credentials if needed
-            from storage_credentials.services.session_credential_service import (
-                session_credential_service,
-            )
-
-            storage_accounts = session_credential_service.issue_session_accounts(
-                session_data=session_data,
-                session_orm=session,
-                org=graph.org,
-            )
-
             # Checked here, in the caller's flow, so a refusal still reaches the caller
             # as an exception; checked again by the publish itself.
             assert_still_admitted(admission)
@@ -481,10 +507,9 @@ class SessionManagerService(metaclass=SingletonMeta):
         # commit hooks instead.
         transaction.on_commit(
             lambda: self._publish_session(
-                session=session,
+                publisher=publisher,
+                prepared=prepared,
                 admission=admission,
-                session_data=session_data,
-                storage_accounts=storage_accounts,
                 graph=graph,
                 run_warnings=run_vars.warnings,
             ),
@@ -495,43 +520,38 @@ class SessionManagerService(metaclass=SingletonMeta):
     def _publish_session(
         self,
         *,
-        session: Session,
+        publisher: SessionRunPublisher,
+        prepared: PreparedRun,
         admission: RunAdmission,
-        session_data: SessionData,
-        storage_accounts: "SessionStorageCredentials",
         graph: Graph,
         run_warnings: list,
     ) -> None:
         """Hand a committed session to crew, then save its warnings.
 
         A refusal here is not raised: the transaction that created the session has
-        committed, so the session is stopped and nothing is published.
+        committed, so the session is stopped and nothing is published. Neither is a
+        session that left `pending` meanwhile: whoever ended it wrote its status.
 
         Raises:
             Exception: Publishing failed; the session is marked ERROR first.
         """
-        # Again just before crew hears of the session: a suspension that committed
-        # while it was being built (or while the caller's transaction was open) must
-        # not reach crew.
+        session = prepared.session
         try:
-            assert_still_admitted(admission)
+            published = publisher.send(prepared, admission=admission)
         except RunAdmissionRefusedError as refusal:
             logger.warning("Session {} refused before its publish: {}", session.pk, refusal)
             self._stop_refused_session(session=session, refusal=refusal)
             return
-
-        try:
-            received_n = self.redis_service.publish_session_data(
-                session_data=session_data,
-                org_id=graph.org_id,
-                storage_credentials=storage_accounts.default,
-                storage_credentials_by_grant=storage_accounts.by_grant,
-            )
+        except SessionLeftPendingError as left:
+            # Whoever ended the session already wrote its status; an error must not replace it.
+            logger.warning("Session {} not published: {}", session.pk, left)
+            return
         except Exception as e:
             msg = f"Error occured running a session: {e}"
             logger.exception(msg)
             self._mark_session_error(session=session, reason=msg)
             raise
+        received_n = published.received_count
 
         logger.log(
             BENCH_LEVEL,
@@ -554,10 +574,16 @@ class SessionManagerService(metaclass=SingletonMeta):
                 logger.error("Session {} callback enqueue failed: {}", session.pk, exc)
         logger.info("Session data published in Redis for session ID: {}.", session.pk)
 
+        run_warnings = list(run_warnings)
+        default_failure = prepared.storage_accounts.default_failure
+        if default_failure:
+            run_warnings.append(
+                f"{SessionWarningType.AGENT_TOOLS_WITHOUT_STORAGE.value} {default_failure}"
+            )
         self._save_warnings(
             session=session,
             graph=graph,
-            subflow_ids=[subflow.id for subflow in session_data.unique_subgraph_list],
+            subflow_ids=[subflow.id for subflow in prepared.session_data.unique_subgraph_list],
             run_warnings=run_warnings,
         )
 
@@ -678,6 +704,7 @@ class SessionManagerService(metaclass=SingletonMeta):
         subflow_node: SubGraphNode | None = None,
         default_model_resolver: OrgDefaultModelResolver,
         decision_config_review: DecisionConfigReviewService | None = None,
+        is_resume: bool = False,
     ) -> GraphData:
         """Recursively build GraphData for a graph to handle subgraphs
 
@@ -698,6 +725,9 @@ class SessionManagerService(metaclass=SingletonMeta):
             decision_config_review: The session's check of decision model configs, handed to the
                 subflows so that each organization's limit is read once; None for the
                 flow that was run, which creates it.
+            is_resume: Whether a paused session is continued: Human approval nodes without
+                active approvers, here and in the subflows, are then sent to crew instead
+                of refusing the run.
         """
         decision_config_review = decision_config_review or DecisionConfigReviewService()
         if visiting_graph_ids is None:
@@ -752,6 +782,11 @@ class SessionManagerService(metaclass=SingletonMeta):
             "test_payload"
         )
         schedule_trigger_node_list = ScheduleTriggerNode.objects.filter(graph=graph.pk)
+        human_approval_node_list = (
+            HumanApprovalNode.objects.filter(graph=graph.pk)
+            .prefetch_related("approver_users")
+            .order_by("id")
+        )
         classification_decision_table_node_list = (
             ClassificationDecisionTableNode.objects.filter(graph=graph.pk)
             .select_related(
@@ -851,6 +886,17 @@ class SessionManagerService(metaclass=SingletonMeta):
             self.knowledge_node_validator.validate_runnable(
                 knowledge_node_list, flow_name=flow_name
             )
+        # Members who left the org since the flow was saved cannot decide, so they do not count.
+        active_approver_ids = OrgApproverDirectory(graph.org_id).active_member_ids(
+            user.pk for item in human_approval_node_list for user in item.approver_users.all()
+        )
+        # A resume must still deliver the decision already made.
+        if not is_resume:
+            self.human_approval_node_validator.validate_runnable(
+                human_approval_node_list,
+                active_approver_ids=active_approver_ids,
+                flow_name=flow_name,
+            )
 
         condition_group_next_ids = list(
             ConditionGroup.objects.filter(
@@ -881,6 +927,7 @@ class SessionManagerService(metaclass=SingletonMeta):
             schedule_trigger_node_list,
             task_node_list,
             agent_node_list,
+            human_approval_node_list,
         ):
             for node in node_list:
                 name_cache[node.id] = runtime_node_name(
@@ -894,6 +941,11 @@ class SessionManagerService(metaclass=SingletonMeta):
             + [n.next_error_node_id for n in decision_table_node_list]
             + [n.default_next_node_id for n in classification_decision_table_node_list]
             + [n.next_error_node_id for n in classification_decision_table_node_list]
+            + [
+                getattr(n, field_name)
+                for n in human_approval_node_list
+                for field_name in HumanApprovalNode.ROUTE_FIELDS
+            ]
             + [e.start_node_id for e in edge_list]
             + [e.end_node_id for e in edge_list]
             + condition_group_next_ids
@@ -1035,6 +1087,16 @@ class SessionManagerService(metaclass=SingletonMeta):
             cv.convert_decision_table_node_to_pydantic(decision_table_node=item, resolver=resolver)
             for item in decision_table_node_list
         ]
+        human_approval_node_data_list = [
+            cv.convert_human_approval_node_to_pydantic(
+                human_approval_node=item,
+                resolver=resolver,
+                has_approvers=self.human_approval_node_validator.has_active_approver(
+                    item, active_approver_ids
+                ),
+            )
+            for item in human_approval_node_list
+        ]
 
         subgraph_node_data_list: list[SubGraphNodeData] = []
         for item in subgraph_node_list:
@@ -1057,6 +1119,7 @@ class SessionManagerService(metaclass=SingletonMeta):
                         else self._default_model_resolver(subgraph.org_id)
                     ),
                     decision_config_review=decision_config_review,
+                    is_resume=is_resume,
                 )
                 # Not None here: _build_graph_data raises GraphEntryPointException without one.
                 variables = self._get_actual_variables(subgraph_start_node.variables or {})
@@ -1115,6 +1178,7 @@ class SessionManagerService(metaclass=SingletonMeta):
             telegram_trigger_node_data_list=telegram_trigger_node_data_list,
             schedule_trigger_node_data_list=schedule_trigger_node_data_list,
             classification_decision_table_node_list=classification_dt_node_data_list,
+            human_approval_node_list=human_approval_node_data_list,
         )
 
     def _resolve_principal_fields(self, user, api_key) -> dict:

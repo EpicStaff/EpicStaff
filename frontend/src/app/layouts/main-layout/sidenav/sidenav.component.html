@@ -3,10 +3,7 @@
     [class.expanded]="isExpanded()"
 >
     <div class="logo-container">
-        <a
-            class="app-logo"
-            (click)="onLogoClick()"
-        >
+        <a class="app-logo">
             <span class="logo-mark">
                 <!-- The visible product name names the logo when expanded; otherwise the logo does. -->
                 <app-logo-mark
@@ -34,6 +31,7 @@
              keyboard focus, so it stays in the tab order. -->
         <app-sidebar-toggle-button
             class="logo-sidebar-toggle"
+            variant="sidenav"
             [label]="sidebarToggleLabel()"
             (toggled)="expandedToggle.emit()"
         />
@@ -182,14 +180,12 @@
                             class="sidenav-nav-link"
                             [attr.data-tour]="
                                 item.id === 'agents'
-                                    ? createAgentTourAnchors.sidenavAgents
+                                    ? agentsNavTourAnchor()
                                     : item.id === 'flows'
                                       ? createFlowTourAnchors.sidenavFlows
                                       : item.id === 'files'
                                         ? createKnowledgeTourAnchors.sidenavStorage
-                                        : item.id === 'tools'
-                                          ? createToolTourAnchors.sidenavTools
-                                          : null
+                                        : null
                             "
                             [routerLink]="resolveRouteLink(item)"
                             [class.active]="isItemActive(item)"

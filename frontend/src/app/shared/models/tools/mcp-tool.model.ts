@@ -10,7 +10,6 @@ export interface GetMcpToolRequest extends AuthorshipFields {
     auth_secret_id?: number | null;
     init_timeout?: number;
     org: number;
-    is_favorite: boolean;
     created_at: string;
     updated_at: string;
 }

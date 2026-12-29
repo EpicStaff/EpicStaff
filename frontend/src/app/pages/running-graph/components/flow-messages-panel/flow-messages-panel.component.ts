@@ -50,6 +50,7 @@ export class FlowMessagesPanelComponent implements OnInit, OnChanges, OnDestroy 
     @Output() sessionSelected = new EventEmitter<string>();
 
     private readonly closeButton = viewChild.required<ElementRef<HTMLButtonElement>>('closeButton');
+    private readonly graphMessages = viewChild(GraphMessagesComponent);
 
     public sessions: GraphSessionLight[] = [];
     public selectedSessionId: string | null = null;
@@ -131,6 +132,7 @@ export class FlowMessagesPanelComponent implements OnInit, OnChanges, OnDestroy 
                             ? { ...s, status: GraphSessionStatus.STOP, finished_at: new Date().toISOString() }
                             : s
                     );
+                    this.graphMessages()?.markStopped();
                     this.cdr.markForCheck();
                 },
                 error: () => {

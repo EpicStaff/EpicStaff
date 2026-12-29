@@ -264,7 +264,7 @@ export class WebhookTriggersSectionComponent implements OnInit {
         this.dialog
             .open<WebhookTriggerModel | null, WebhookTriggerDialogData>(
                 WebhookTriggerDialogComponent,
-                dialogShellConfig({ disableClose: true, data: { trigger, readonly } })
+                dialogShellConfig({ data: { trigger, readonly } })
             )
             .closed.pipe(takeUntilDestroyed(this.destroyRef))
             .subscribe((saved) => {

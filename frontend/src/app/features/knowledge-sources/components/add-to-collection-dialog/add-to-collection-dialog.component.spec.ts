@@ -3,6 +3,12 @@ import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of, Subject } from 'rxjs';
 
+import {
+    clickBackdrop,
+    createFakeDialogRef,
+    FakeDialogRef,
+    pressEscape,
+} from '../../../../shared/components/dialog-shell/testing/fake-dialog-ref';
 import { CollectionStatus, GetCollectionRequest } from '../../models/collection.model';
 import { ImportFromStorageResponse } from '../../models/document.model';
 import { CollectionsStorageService } from '../../services/collections-storage.service';
@@ -29,7 +35,7 @@ describe('AddToCollectionDialogComponent', () => {
     let fixture: ComponentFixture<AddToCollectionDialogComponent>;
     /** The template-facing API is `protected` (§18); tests drive it the way the template does. */
     let component: { selectCollection(value: unknown): void; onSubmit(): void };
-    let dialogRef: { close: ReturnType<typeof vi.fn>; disableClose: boolean | undefined };
+    let dialogRef: FakeDialogRef;
     let pendingImport: Subject<ImportFromStorageResponse | null>;
     let documentsStorage: { importFromStorage: ReturnType<typeof vi.fn> };
 
@@ -44,7 +50,7 @@ describe('AddToCollectionDialogComponent', () => {
             }
         );
         // As opened from the files page: Esc and the backdrop close the dialog.
-        dialogRef = { close: vi.fn(), disableClose: false };
+        dialogRef = createFakeDialogRef();
         pendingImport = new Subject();
         documentsStorage = { importFromStorage: vi.fn(() => pendingImport) };
 
@@ -91,8 +97,9 @@ describe('AddToCollectionDialogComponent', () => {
         startImport();
 
         closeButton().click();
+        pressEscape(dialogRef);
+        clickBackdrop(dialogRef);
         expect(dialogRef.close).not.toHaveBeenCalled();
-        expect(dialogRef.disableClose).toBe(true);
 
         pendingImport.next(response);
         pendingImport.complete();
@@ -108,9 +115,10 @@ describe('AddToCollectionDialogComponent', () => {
         fixture.detectChanges();
 
         expect(dialogRef.close).not.toHaveBeenCalled();
-        expect(dialogRef.disableClose).toBe(false);
+        pressEscape(dialogRef);
+        clickBackdrop(dialogRef);
         closeButton().click();
-        expect(dialogRef.close).toHaveBeenCalledTimes(1);
+        expect(dialogRef.close).toHaveBeenCalledTimes(3);
     });
 
     function startImport(): void {

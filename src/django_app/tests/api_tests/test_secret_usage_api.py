@@ -12,7 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from rest_framework.test import APIClient
-from tables.models import McpTool, PythonCode
+from tables.models import PythonCode
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
@@ -20,6 +20,7 @@ from tables.models.graph_models import (
     PythonNode,
 )
 from tables.services.secrets import secret_service, secret_usage_service
+from tools.models import McpTool
 
 DECLARING_CODE = 'def main(**kwargs):\n    return get_secret("USAGE_KEY")\n'
 

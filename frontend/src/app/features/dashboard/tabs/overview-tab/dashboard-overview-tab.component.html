@@ -82,6 +82,7 @@
                 <a
                     class="overview__resource-link"
                     [routerLink]="card.link"
+                    [queryParams]="card.linkQueryParams"
                 >
                     <app-resource-card
                         [icon]="card.icon"

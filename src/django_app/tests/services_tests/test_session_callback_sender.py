@@ -22,9 +22,24 @@ from tables.services.session_callbacks.signing import (
     SESSION_ID_HEADER,
     SIGNATURE_HEADER,
     TIMESTAMP_HEADER,
+    canonical_body,
     sign,
 )
 from tests.fixtures import *
+from tests.human_approval_helpers import (
+    CHAT_CALLBACK_SECRET,
+    CHAT_CALLBACK_URL,
+    add_human_node,
+    api_key_client,
+    flow_with_start,
+    notice_of,
+    org_client,
+    pause,
+    register_chat_callback,
+    running_session,
+    send_due_callbacks,
+)
+from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 
 SECRET = "s" * 32
 
@@ -313,3 +328,157 @@ def test_row_waiting_for_result_does_not_block_the_others(session, graph):
     assert [request.headers[SESSION_ID_HEADER] for request in recorder.requests] == [
         str(ready.session_id)
     ]
+
+
+# --- The "session paused" notice --------------------------------------------------------------
+# The notice is queued by a real pause through crew's endpoint; only the chat is faked.
+
+NOTICE_KEYS = {"session_id", "status", "sequence", "changed_at", "expires_at"}
+
+
+@pytest.fixture
+def paused(issue_api_key, acme, admin_acme, member_only, redis_client_mock):
+    """Factory: a session with the chat's registered callback, paused at a Human approval node.
+
+    Returns the session and its callback.
+    """
+    raw_key, _ = issue_api_key(user=None, name="crew")
+    crew = api_key_client(raw_key)
+
+    def _make(**timeout_fields):
+        graph, _ = flow_with_start(acme, "Refunds")
+        node = add_human_node(
+            org_client(admin_acme, acme),
+            graph,
+            approver_user_ids=[member_only.id],
+            **timeout_fields,
+        )
+        session = running_session(graph)
+        callback = register_chat_callback(session)
+        assert pause(crew, session.id, node["id"]).status_code == 201
+        return session, callback
+
+    return _make
+
+
+def _assert_signed(request):
+    timestamp = request.headers[TIMESTAMP_HEADER]
+    assert request.headers["content-type"] == "application/json"
+    assert request.headers[SIGNATURE_HEADER] == sign(
+        CHAT_CALLBACK_SECRET, timestamp, request.content.decode()
+    )
+
+
+def _assert_final_untouched(callback):
+    stored = SessionCallback.objects.get(pk=callback.pk)
+    assert (stored.status, stored.encrypted_secret, stored.attempts) == (
+        SessionCallback.Status.REGISTERED,
+        callback.encrypted_secret,
+        0,
+    )
+
+
+@pytest.mark.django_db
+def test_a_paused_notice_is_signed_like_the_final_and_the_final_still_goes_out(paused):
+    session, callback = paused(timeout_enabled=True, timeout_seconds=3600)
+
+    (sent,) = send_due_callbacks()
+
+    body = sent.content.decode()
+    assert str(sent.url) == CHAT_CALLBACK_URL
+    assert sent.headers[SESSION_ID_HEADER] == str(session.pk)
+    _assert_signed(sent)
+    payload = json.loads(body)
+    assert set(payload) == NOTICE_KEYS
+    assert (payload["session_id"], payload["status"]) == (session.pk, "wait_for_user")
+    assert body == canonical_body(payload)
+    assert notice_of(callback).status == "delivered"
+    _assert_final_untouched(callback)
+
+    SessionCallbackService().enqueue(session_id=session.pk, status="error", token_usage={})
+    (final,) = send_due_callbacks(timezone.now() + timedelta(seconds=1))
+
+    _assert_signed(final)
+    assert json.loads(final.content)["status"] == "error"
+    assert SessionCallback.objects.get(pk=callback.pk).status == SessionCallback.Status.DELIVERED
+
+
+def _final_queued(session, callback):
+    SessionCallbackService().enqueue(session_id=session.pk, status="error", token_usage={})
+
+
+def _final_already_delivered(session, callback):
+    SessionCallback.objects.filter(pk=callback.pk).update(
+        status=SessionCallback.Status.DELIVERED, encrypted_secret=""
+    )
+
+
+def _final_given_up(session, callback):
+    SessionCallback.objects.filter(pk=callback.pk).update(
+        status=SessionCallback.Status.FAILED, encrypted_secret=""
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("before_the_pass", "expected_sent"),
+    [
+        pytest.param(_final_queued, ["error"], id="final-queued-goes-alone"),
+        pytest.param(_final_already_delivered, [], id="final-delivered-secret-cleared"),
+        pytest.param(_final_given_up, [], id="final-given-up-secret-cleared"),
+    ],
+)
+def test_the_final_wins_over_a_pending_notice(paused, before_the_pass, expected_sent):
+    session, callback = paused(timeout_enabled=True, timeout_seconds=3600)
+
+    before_the_pass(session, callback)
+    sent = send_due_callbacks(timezone.now() + timedelta(seconds=1))
+
+    assert [json.loads(request.content)["status"] for request in sent] == expected_sent
+    assert notice_of(callback).status == "dropped"
+
+
+@pytest.mark.django_db
+def test_a_failing_notice_is_retried_after_1s_5s_30s_2m_10m_then_failed(paused):
+    _session, callback = paused(timeout_enabled=False)
+    delays = [
+        timedelta(seconds=1),
+        timedelta(seconds=5),
+        timedelta(seconds=30),
+        timedelta(minutes=2),
+        timedelta(minutes=10),
+    ]
+
+    for attempt, delay in enumerate(delays, start=1):
+        before = timezone.now()
+        # Attempts stamp real time, so selection looks ahead instead of faking the clock.
+        sent = send_due_callbacks(timezone.now() + timedelta(hours=1), status_code=503)
+        notice = notice_of(callback)
+        assert (len(sent), notice.status, notice.attempts) == (1, "pending", attempt)
+        assert before + delay <= notice.next_attempt_at <= timezone.now() + delay
+        assert notice.last_error
+
+    sent = send_due_callbacks(timezone.now() + timedelta(hours=1), status_code=503)
+
+    notice = notice_of(callback)
+    assert (len(sent), notice.status, notice.attempts) == (1, "failed", 6)
+    _assert_final_untouched(callback)
+
+
+@pytest.mark.django_db
+def test_a_notice_past_its_expires_at_is_dropped_unsent(paused):
+    from tables.models import ApprovalRequest, SessionCallbackNotice
+
+    session, callback = paused(timeout_enabled=True, timeout_seconds=3600)
+    notice = notice_of(callback)
+    expired = timezone.now() - timedelta(minutes=1)
+    # The request's deadline passed before the chat could be told of the pause.
+    ApprovalRequest.objects.filter(session=session).update(expires_at=expired)
+    SessionCallbackNotice.objects.filter(pk=notice.pk).update(
+        payload={**notice.payload, "expires_at": expired.isoformat()}
+    )
+
+    assert send_due_callbacks() == []
+
+    assert notice_of(callback).status == "dropped"
+    _assert_final_untouched(callback)

@@ -7,7 +7,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from tables.models import SessionStorageFile, StorageFile
+from tables.models import ApprovalRequest, SessionCheckpoint, SessionStorageFile, StorageFile
 from tables.models.graph_models import Graph, GraphOrganization, StartNode
 from tables.models.session_models import Session
 from tables.services import redis_pubsub
@@ -291,7 +291,7 @@ def test_status_handler_locks_the_session_without_reading_its_large_json_fields(
 
     with CaptureQueriesContext(connection) as captured:
         pubsub.session_status_handler(
-            _status_message(running_session.id, Session.SessionStatus.WAIT_FOR_USER)
+            _status_message(running_session.id, Session.SessionStatus.STOP)
         )
 
     [locking_query] = [
@@ -300,7 +300,7 @@ def test_status_handler_locks_the_session_without_reading_its_large_json_fields(
     for large_field in ("variables", "status_data"):
         assert f'"tables_session"."{large_field}"' not in locking_query
     running_session.refresh_from_db()
-    assert running_session.status == Session.SessionStatus.WAIT_FOR_USER
+    assert running_session.status == Session.SessionStatus.STOP
 
 
 def _set_status_updated_at(session, moment):
@@ -311,10 +311,11 @@ def _set_status_updated_at(session, moment):
 def test_status_change_restarts_the_time_to_live_clock(pubsub_with_redis, running_session):
     pubsub, _redis_client = pubsub_with_redis
     an_hour_ago = timezone.now() - timedelta(hours=1)
+    Session.objects.filter(pk=running_session.pk).update(status=Session.SessionStatus.PENDING)
     _set_status_updated_at(running_session, an_hour_ago)
 
     pubsub.session_status_handler(
-        _status_message(running_session.id, Session.SessionStatus.WAIT_FOR_USER)
+        _status_message(running_session.id, Session.SessionStatus.RUN)
     )
 
     running_session.refresh_from_db()
@@ -396,3 +397,119 @@ def test_a_run_whose_flow_was_binned_still_records_its_end(pubsub_with_redis, ru
     assert list(
         GraphOrganization.all_objects.filter(graph=flow).values_list("persistent_variables", flat=True)
     ) == [{}]
+
+
+def _paused(session, status):
+    """Put `session` in `status` with the pending request and checkpoint of a pause."""
+    Session.objects.filter(pk=session.pk).update(status=status)
+    request = ApprovalRequest.objects.create(
+        session=session,
+        interrupt_id="interrupt-1",
+        runtime_node_name="Refund approval #1 #1",
+        message="Approve the refund?",
+    )
+    SessionCheckpoint.objects.create(
+        session=session,
+        encrypted_data="encrypted checkpoint",
+        checkpoint_format="langgraph-jsonplus/1",
+        langgraph_version="1.2.11",
+        crew_envelope={"remembered_outputs": []},
+        interrupt_id="interrupt-1",
+    )
+    return request
+
+
+@pytest.mark.django_db
+def test_crews_timeout_of_a_session_waiting_for_approval_is_ignored(
+    pubsub_with_redis, running_session
+):
+    # Crew does not hold a waiting session, so its time-to-live sweep publishes `expired`
+    # for it as it does for a session crew lost.
+    pubsub, _ = pubsub_with_redis
+    request = _paused(running_session, Session.SessionStatus.WAIT_FOR_USER)
+
+    pubsub.session_status_handler(
+        _status_message(running_session.id, Session.SessionStatus.EXPIRED)
+    )
+
+    running_session.refresh_from_db()
+    request.refresh_from_db()
+    assert running_session.status == Session.SessionStatus.WAIT_FOR_USER
+    assert running_session.finished_at is None
+    assert request.status == ApprovalRequest.Status.PENDING
+    assert SessionCheckpoint.objects.filter(session=running_session).exists()
+
+
+# `expired` over `wait_for_user` is never stored (see the test above), so it is not a row here.
+@pytest.mark.parametrize("finished", ["stop", "error", "end"])
+@pytest.mark.django_db
+def test_a_finished_status_over_a_waiting_session_cancels_its_open_request(
+    pubsub_with_redis, running_session, finished
+):
+    pubsub, _ = pubsub_with_redis
+    request = _paused(running_session, Session.SessionStatus.WAIT_FOR_USER)
+
+    pubsub.session_status_handler(_status_message(running_session.id, finished))
+
+    running_session.refresh_from_db()
+    request.refresh_from_db()
+    assert running_session.status == finished
+    assert request.status == ApprovalRequest.Status.CANCELLED
+    assert request.decided_at is not None
+    assert request.decided_by_user_id is None
+
+
+@pytest.mark.parametrize(
+    ("stored", "late"),
+    [
+        pytest.param("pending", "wait_for_user", id="pause-status-after-the-decision"),
+        # Django writes `wait_for_user` to the row before it publishes it.
+        pytest.param("run", "wait_for_user", id="wait-for-user-django-never-stored"),
+        pytest.param("wait_for_user", "run", id="run-after-the-pause"),
+        pytest.param("wait_for_user", "pending", id="pending-after-the-pause"),
+        *[
+            pytest.param(finished, active, id=f"{active}-does-not-revive-{finished}")
+            for finished in ("stop", "end", "error", "expired")
+            for active in ("run", "pending")
+        ],
+        pytest.param("end", "expired", id="expired-does-not-replace-end"),
+        pytest.param("error", "expired", id="expired-does-not-replace-error"),
+    ],
+)
+@pytest.mark.django_db
+def test_a_late_status_does_not_move_the_session_back(
+    pubsub_with_redis, running_session, stored, late
+):
+    pubsub, _ = pubsub_with_redis
+    Session.objects.filter(pk=running_session.pk).update(status=stored)
+
+    pubsub.session_status_handler(_status_message(running_session.id, late))
+
+    running_session.refresh_from_db()
+    assert running_session.status == stored
+
+
+@pytest.mark.parametrize(
+    ("incoming", "checkpoint_kept"),
+    [
+        pytest.param("pending", True, id="kept-while-pending-for-a-resume-retry"),
+        pytest.param("run", False, id="deleted-once-crew-runs-it-again"),
+        pytest.param("end", False, id="deleted-on-end"),
+        pytest.param("error", False, id="deleted-on-error"),
+        pytest.param("stop", False, id="deleted-on-stop"),
+        pytest.param("expired", False, id="deleted-on-expired"),
+    ],
+)
+@pytest.mark.django_db
+def test_the_checkpoint_of_a_decided_session_is_released_once_it_runs_or_ends(
+    pubsub_with_redis, running_session, incoming, checkpoint_kept
+):
+    pubsub, _ = pubsub_with_redis
+    # Decided: Django set the session `pending` and sent the resume to crew.
+    _paused(running_session, Session.SessionStatus.PENDING)
+
+    pubsub.session_status_handler(_status_message(running_session.id, incoming))
+
+    running_session.refresh_from_db()
+    assert running_session.status == incoming
+    assert SessionCheckpoint.objects.filter(session=running_session).exists() is checkpoint_kept

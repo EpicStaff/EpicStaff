@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, largeDialogShellConfig } from '@shared/components';
 import { CollapseOnOverflowDirective, HasPermissionDirective, TooltipWhenCollapsedDirective } from '@shared/directives';
 import { ActionCode, GraphSessionStatus, ResourceCode } from '@shared/models';
 
@@ -82,13 +82,15 @@ export class SessionFilesButtonComponent implements OnInit, OnDestroy {
 
     openDialog(): void {
         if (this.outputFiles().length === 0) return;
-        this.dialog.open<unknown, ExportSessionFilesDialogData>(ExportSessionFilesDialogComponent, {
-            data: {
-                sessionId: this.sessionId(),
-                outputFiles: this.outputFiles(),
-            },
-            panelClass: 'custom-dialog-panel',
-        });
+        this.dialog.open<unknown, ExportSessionFilesDialogData>(
+            ExportSessionFilesDialogComponent,
+            largeDialogShellConfig({
+                data: {
+                    sessionId: this.sessionId(),
+                    outputFiles: this.outputFiles(),
+                },
+            })
+        );
     }
 
     private cancelPendingRetry(): void {
