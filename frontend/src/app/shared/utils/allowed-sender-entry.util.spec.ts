@@ -76,6 +76,20 @@ describe('allowedSenderEntryError', () => {
             expect(allowedSenderEntryError(entry)).toBe(EVERY_ADDRESS_SENDER_ENTRY_MESSAGE);
         }
     );
+
+    describe('with the rules of a setting that has no presets', () => {
+        const NO_PRESETS = { anyOptionLabel: 'Any address', allowsPresets: false };
+
+        it.each(['preset:telegram', 'Preset:Telegram', 'preset:slack'])('refuses %j', (entry) => {
+            expect(allowedSenderEntryError(entry, NO_PRESETS)).toBe(INVALID_SENDER_ENTRY_MESSAGE);
+        });
+
+        it.each(['0.0.0.0/0', '::/0'])('points %j at its own Any choice', (entry) => {
+            const error = allowedSenderEntryError(entry, NO_PRESETS);
+            expect(error).toContain('Any address');
+            expect(error).not.toContain('Any sender');
+        });
+    });
 });
 
 describe('isRepeatedSenderEntry', () => {

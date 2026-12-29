@@ -1,9 +1,11 @@
 <app-dialog-shell
     class="bindings-dialog"
+    [class.bindings-dialog--fixed-height]="!showsIssuedKeys()"
     [dialogTitle]="formTitle()"
     [closeResult]="saved() ?? undefined"
+    [closeDisabled]="isChangingOutsideSave()"
 >
-    @if (!revealedSecret() && tabs().length > 1) {
+    @if (!showsIssuedKeys() && tabs().length > 1) {
         <div
             dialogBodyHeader
             class="bindings-dialog__tabs"
@@ -28,13 +30,23 @@
         </div>
     }
 
-    @if (revealedSecret(); as secret) {
-        <app-copy-field
-            label="Identity secret (shown once)"
-            [value]="secret"
-            [hidden]="true"
-            info="Store it now; it is never shown again. Editing identity back to signed issues a new one."
-        />
+    @if (showsIssuedKeys()) {
+        <div class="bindings-dialog__issued-keys">
+            @if (revealedSecret(); as secret) {
+                <app-copy-field
+                    label="Identity secret (shown once)"
+                    [value]="secret"
+                    [hidden]="true"
+                    info="Store it now; it is never shown again. Editing identity back to signed issues a new one."
+                />
+            }
+            @if (revealedBotKey(); as botKey) {
+                <ng-container
+                    [ngTemplateOutlet]="botKeyShownOnce"
+                    [ngTemplateOutletContext]="{ $implicit: botKey }"
+                />
+            }
+        </div>
     } @else {
         <form
             class="bindings-dialog__form"
@@ -366,6 +378,137 @@
                     />
                 }
             </div>
+            <!-- Never on create: a new desk has no bot key, and its bot API settings start as the server's defaults. -->
+            @if (binding(); as edited) {
+                <div
+                    #integrationTab
+                    class="bindings-dialog__tab"
+                    [hidden]="activeTab() !== 'integration'"
+                >
+                    <!--
+                    A desk uses one mode: picking the other while one is in use asks to turn that one off first. A
+                    group named by the switch's label, as the allowed senders' switch below.
+                -->
+                    <div
+                        role="group"
+                        aria-label="Connect through"
+                    >
+                        <app-radio-button
+                            #integrationModeSwitch
+                            label="Connect through"
+                            mod="segmented"
+                            tooltipText="Telegram: the desk answers as your bot from @BotFather. Bridge: your own bot relays its users' messages through the bot API."
+                            [formControl]="integrationModeControl"
+                            [options]="integrationModeOptions"
+                        />
+                    </div>
+                    <div
+                        class="bindings-dialog__mode"
+                        [hidden]="integrationMode() !== 'telegram'"
+                    >
+                        <app-chat-telegram-connection
+                            [binding]="edited"
+                            [canUpdate]="canUpdate()"
+                            [disabled]="isSubmitting()"
+                            (bindingChange)="onTelegramChange($event)"
+                        />
+                    </div>
+                    <div
+                        class="bindings-dialog__mode"
+                        [hidden]="integrationMode() !== 'bridge'"
+                    >
+                        <!-- A Telegram desk's delivery failure is said in the Telegram mode, which can fix it. -->
+                        @if (!edited.telegram && edited.delivery_failing_since; as failingSince) {
+                            <app-hint-message tone="warning">
+                                Delivery failing since {{ failingSince | userDate: 'medium' }}:
+                                {{ edited.delivery_last_error }}
+                            </app-hint-message>
+                        }
+                        <app-copy-field
+                            #messagesEndpointField
+                            label="Messages endpoint"
+                            tooltipText="Your bot posts each of its users' messages here, with the bot key."
+                            [value]="edited.messages_endpoint"
+                        />
+                        <div
+                            #botKeySection
+                            class="bindings-dialog__bot-key"
+                        >
+                            @if (revealedBotKey(); as botKey) {
+                                <ng-container
+                                    [ngTemplateOutlet]="botKeyShownOnce"
+                                    [ngTemplateOutletContext]="{ $implicit: botKey }"
+                                />
+                            } @else {
+                                <app-tooltip
+                                    label="Bot key"
+                                    tooltipText='Your bot sends it as a bearer token with each call. Pushes to the delivery URL carry X-Chat-Signature: t=&lt;unix seconds&gt;,v1=&lt;hex&gt;, an HMAC-SHA256 keyed with this key over "&lt;t&gt;." plus the raw body; reject old timestamps. See the Bot API docs.'
+                                />
+                                <p class="bindings-dialog__bot-key-status text-body">{{ botKeyStatus() }}</p>
+                            }
+                            @if (canUpdate()) {
+                                <div class="bindings-dialog__bot-key-actions">
+                                    @if (edited.bot_api_enabled) {
+                                        <app-button
+                                            type="outline-primary"
+                                            leftIcon="refresh"
+                                            [disabled]="isChangingBotKey() || isSubmitting()"
+                                            (click)="rotateBotKey()"
+                                            >Rotate bot key</app-button
+                                        >
+                                        <app-button
+                                            type="outline-danger"
+                                            [disabled]="isChangingBotKey() || isSubmitting()"
+                                            (click)="turnOffBotApi()"
+                                            >Turn off bot API</app-button
+                                        >
+                                    } @else {
+                                        <app-button
+                                            #createBotKeyButton
+                                            type="outline-primary"
+                                            [disabled]="isChangingBotKey() || isSubmitting() || !!edited.telegram"
+                                            (click)="createBotKey()"
+                                            >Create bot key</app-button
+                                        >
+                                    }
+                                </div>
+                            }
+                        </div>
+                        <div class="bindings-dialog__field">
+                            <app-custom-input
+                                label="Delivery URL"
+                                formControlName="delivery_url"
+                                placeholder="https://bot.example.com/chat-events"
+                                [invalid]="showsError('delivery_url')"
+                                [ariaDescribedby]="deliveryUrlHintId() + ' ' + deliveryUrlErrors.id()"
+                            />
+                            <p
+                                class="bindings-dialog__hint text-body-small"
+                                [id]="deliveryUrlHintId()"
+                            >
+                                Your bot's HTTPS endpoint. Replies, operator messages, hand-offs and closes are sent
+                                here.
+                            </p>
+                            <app-validation-errors
+                                #deliveryUrlErrors
+                                [control]="form.controls.delivery_url"
+                            />
+                        </div>
+                        <!-- As the webhook trigger's allowed senders, without presets. -->
+                        <app-allowed-senders-field
+                            tooltipText="Who may call the bot API. A caller with the right bot key from outside this setting is refused with 403."
+                            [modeControl]="form.controls.bot_source_mode"
+                            [listControl]="form.controls.bot_allowed_source_cidrs"
+                            [mode]="botSourceMode()"
+                            [entries]="botSenders()"
+                            [rules]="senderRules"
+                            [hints]="senderHints"
+                            [maxEntriesText]="senderLimitText"
+                            [error]="botSenderError()"
+                        />
+                    </div>
+                </div>
+            }
             <!--
             What a save does to the desk's existing conversations, on the tab where the change was made. Only one
             copy has the id (ids are unique), which Save's description points at.
@@ -392,16 +535,17 @@
         </form>
     }
 
-    @if (!revealedSecret() && !isCreating() && canUpdate()) {
+    @if (!showsIssuedKeys() && !isCreating() && canUpdate()) {
         <app-button
             dialogFooterStart
             type="ghost"
             leftIcon="refresh"
+            [disabled]="isSubmitting() || isChangingOutsideSave()"
             (click)="rotateKey()"
             >Rotate key</app-button
         >
     }
-    @if (revealedSecret()) {
+    @if (showsIssuedKeys()) {
         <app-button
             dialogFooter
             type="primary"
@@ -409,23 +553,39 @@
             >Done</app-button
         >
     } @else {
+        <!-- Waits while the public key, a bot key or Telegram changes, as the shell's close does: their answer must show first. -->
         <app-button
             dialogFooter="cancel"
             type="outline-primary"
+            [disabled]="isChangingOutsideSave()"
             (click)="close()"
             >Cancel</app-button
         >
     }
-    @if (!revealedSecret()) {
+    @if (!showsIssuedKeys()) {
         <!-- Read on focus: a save that closes or hands back existing conversations cannot be undone. -->
         <app-button
             dialogFooter
             type="primary"
-            [disabled]="isSubmitting()"
+            [disabled]="isSubmitting() || isChangingOutsideSave()"
             [ariaDescribedby]="backlogEffects().length ? backlogWarningId() : null"
             (click)="submit()"
         >
             {{ isSubmitting() ? 'Saving...' : 'Save' }}
         </app-button>
     }
+
+    <!-- A new bot key, masked like the identity secret: the eye shows it, Copy copies it either way. -->
+    <ng-template
+        #botKeyShownOnce
+        let-botKey
+    >
+        <app-copy-field
+            #botKeyCopyField
+            label="Bot key (shown once)"
+            [value]="botKey"
+            [hidden]="true"
+            info='Store it now; it is never shown again. It signs the pushes to the delivery URL: X-Chat-Signature: t=&lt;unix seconds&gt;,v1=&lt;hex&gt;, the HMAC-SHA256 of "&lt;t&gt;." plus the raw body; reject old timestamps.'
+        />
+    </ng-template>
 </app-dialog-shell>

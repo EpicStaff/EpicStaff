@@ -30,6 +30,8 @@ FEATURES = {
     "extra_data_max_bytes": 8192,
 }
 MESSAGE_KEYS = {"id", "role", "content", "actions", "action", "visible_name", "created_at"}
+# What a visitor reads when the desk's flow cannot run, whatever the cause.
+NEUTRAL_FAILURE_NOTICE = "Something went wrong. Please try again later."
 
 
 @pytest.fixture
@@ -191,15 +193,15 @@ async def test_broken_binding_is_503(client, binding, uow_factory):
         await uow.bindings.update(stored)
         await uow.commit()
     response = await client.post(f"/chat/public/v1/conversations/{conversation_id}/messages", json={"content": "x"}, headers=headers)
-    assert (response.status_code, first_error(response)["code"]) == (503, "binding_broken")
-    assert "gone" not in first_error(response)["detail"].split()  # the default text, never the stored reason
+    # The visitor sees a neutral notice: neither the stored reason nor that the flow is gone.
+    assert (response.status_code, first_error(response)["code"], first_error(response)["detail"]) == (503, "binding_broken", NEUTRAL_FAILURE_NOTICE)
 
 
 async def test_flow_failure_is_503_and_releases_the_slot(client, binding, django):
     conversation_id, headers = await _create(client, binding)
     django.run_session_response = (500, {"error": "boom"})
     response = await client.post(f"/chat/public/v1/conversations/{conversation_id}/messages", json={"content": "x"}, headers=headers)
-    assert (response.status_code, first_error(response)["code"]) == (503, "flow_unavailable")
+    assert (response.status_code, first_error(response)["code"], first_error(response)["detail"]) == (503, "flow_unavailable", NEUTRAL_FAILURE_NOTICE)
     state = await client.get(f"/chat/public/v1/conversations/{conversation_id}", headers=headers)
     assert state.json()["state"] == "idle"
 
@@ -218,9 +220,9 @@ async def test_a_refused_run_logs_its_status_and_none_of_djangos_answer(client, 
     assert not [record for record in records if "STRIPE_KEY" in record]
 
 
-async def test_per_ip_message_limit(settings, binding, django, redis_client):
+async def test_per_ip_message_limit(settings, binding, django, redis_client, frozen_rate_window):
     limited_settings = settings.model_copy(update={"CHAT_IP_MESSAGE_RATE": Rate(1, 60)})
-    app = create_app(limited_settings, django_transport=django.transport, redis_client=redis_client)
+    app = create_app(limited_settings, django_transport=django.transport, redis_client=redis_client, run_delivery_loop=False)
     async with AsyncTestClient(app=app) as limited_client:
         first_id, first_headers = await _create(limited_client, binding)
         second_id, second_headers = await _create(limited_client, binding)
@@ -389,7 +391,7 @@ async def test_blank_content_without_an_action_is_413(client, binding):
     assert (response.status_code, first_error(response)["code"]) == (413, "message_too_long")
 
 
-async def test_action_replies_count_for_the_message_rate_and_turns(client, uow_factory, django):
+async def test_action_replies_count_for_the_message_rate_and_turns(client, uow_factory, django, frozen_rate_window):
     binding = await _add_binding(uow_factory, django, messages_per_minute=1)
     conversation_id, headers = await _create(client, binding)
     url = f"/chat/public/v1/conversations/{conversation_id}/messages"

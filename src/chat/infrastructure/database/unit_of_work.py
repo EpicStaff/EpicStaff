@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from infrastructure.database.repositories import (
     BindingRepository,
     ConversationRepository,
+    DeliveryRepository,
     EventRepository,
     MessageRepository,
     OperatorAliasRepository,
@@ -32,6 +33,7 @@ class SQLAlchemyUnitOfWork(AbstractUnitOfWork):
         self.visitor_numbers = VisitorNumberRepository(self._session)
         self.operator_profiles = OperatorProfileRepository(self._session)
         self.operator_aliases = OperatorAliasRepository(self._session)
+        self.deliveries = DeliveryRepository(self._session)
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):

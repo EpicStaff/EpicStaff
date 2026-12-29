@@ -18,6 +18,7 @@ from infrastructure.database.unit_of_work import SQLAlchemyUnitOfWork
 from sqlalchemy import func, select
 from tests.errors import first_error
 from tests.factories import make_binding, make_closed, make_conversation
+from tests.telegram_api import FakeTelegram, telegram_connector
 
 PURGE = "/chat/internal/v1/retention/purge"
 KEY_HEADER = "X-Internal-Api-Key"
@@ -292,18 +293,19 @@ async def test_purge_with_nothing_to_delete_returns_zero(client, key_headers):
     assert response.json() == {"deleted": 0}
 
 
-async def test_purge_deletes_every_batch(uow_factory, session_factory):
+async def test_purge_deletes_every_batch(settings, uow_factory, session_factory, django):
     old = [_closed() for _ in range(5)]
     recent = _closed(last_message_at=RECENT)
     await _store(uow_factory, *old, recent)
 
-    deleted = await RetentionOrchestrator(uow_factory, batch_size=2).purge_conversations(1, CUTOFF)
+    async with telegram_connector(settings, uow_factory, django, FakeTelegram()) as telegram:
+        deleted = await RetentionOrchestrator(uow_factory, telegram=telegram, batch_size=2).purge_conversations(1, CUTOFF)
 
     assert deleted == 5
     assert await _remaining_ids(session_factory) == {recent.id}
 
 
-async def test_purge_keeps_the_batches_committed_before_one_failed(uow_factory, session_factory):
+async def test_purge_keeps_the_batches_committed_before_one_failed(settings, uow_factory, session_factory, django):
     await _store(uow_factory, *(_closed() for _ in range(5)))
     units_opened = itertools.count(1)
 
@@ -316,8 +318,9 @@ async def test_purge_keeps_the_batches_committed_before_one_failed(uow_factory, 
             uow.commit = lost_connection
         return uow
 
-    with pytest.raises(ConnectionError):
-        await RetentionOrchestrator(second_batch_fails, batch_size=2).purge_conversations(1, CUTOFF)
+    async with telegram_connector(settings, uow_factory, django, FakeTelegram()) as telegram:
+        with pytest.raises(ConnectionError):
+            await RetentionOrchestrator(second_batch_fails, telegram=telegram, batch_size=2).purge_conversations(1, CUTOFF)
 
     assert len(await _remaining_ids(session_factory)) == 3
 

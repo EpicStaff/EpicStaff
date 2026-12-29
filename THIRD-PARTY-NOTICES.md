@@ -3970,7 +3970,7 @@ The cycle-removal helper in the same component follows [Douglas Crockford's cycl
 <!-- AUTO-GENERATED — do not edit by hand -->
 <!-- generated: 2026-12-29T11:32:24Z UTC -->
 <!-- commit: d30cdd3917bfb38c7c4ebd19f7bfe1070d9d64be -->
-<!-- lock-hashes: agent:d2796f982bb94db6, auditor:e26b99bc2b316bb6, chat:0ff39bd4396f1c9d, crew:cc4363419a04e4e0, django_app:566fd9251ddae8e7, es_plugins:75cfd593321ada59, foundation:c55a01b5235abdc3, knowledge_new:a39adad3312937d6, manager:b9824cf1b70ad5d6, plugin_sdk:f99bd50d32be2716, plugins_egress:9a5691273399ac26, realtime:4870e797d2a1259e, sandbox_new:e333a760f1976bfd, shared:65c1a59f70ec0dc0, store_cli:4c3410e4623d32b4, webhook:ba10e7a8d2535f8d, sandbox_new/predefined-requirements.txt:7b42edf33c48cec2, sandbox_new/system-venv-requirements/audio_transcription.txt:f8bd61a7e83b8c32, sandbox_new/system-venv-requirements/builtin_tools.txt:65134f8c24c5e71e, sandbox_new/system-venv-requirements/file_extractor.txt:364643c1d3f14aca -->
+<!-- lock-hashes: agent:d2796f982bb94db6, auditor:e26b99bc2b316bb6, chat:d7640e0840129317, crew:cc4363419a04e4e0, django_app:566fd9251ddae8e7, es_plugins:75cfd593321ada59, foundation:c55a01b5235abdc3, knowledge_new:a39adad3312937d6, manager:b9824cf1b70ad5d6, plugin_sdk:f99bd50d32be2716, plugins_egress:9a5691273399ac26, realtime:4870e797d2a1259e, sandbox_new:e333a760f1976bfd, shared:65c1a59f70ec0dc0, store_cli:4c3410e4623d32b4, webhook:ba10e7a8d2535f8d, sandbox_new/predefined-requirements.txt:7b42edf33c48cec2, sandbox_new/system-venv-requirements/audio_transcription.txt:f8bd61a7e83b8c32, sandbox_new/system-venv-requirements/builtin_tools.txt:65134f8c24c5e71e, sandbox_new/system-venv-requirements/file_extractor.txt:364643c1d3f14aca -->
 
 ## Backend (Python)
 
