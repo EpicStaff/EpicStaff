@@ -1,4 +1,5 @@
 @use '../../../../../styles/accordion';
+@use '../../../../../styles/row-highlight';
 
 :host {
     display: flex;
@@ -137,11 +138,17 @@ app-role-access-row:focus-visible {
     outline-offset: -2px;
 }
 
-// Stays in view under the column headers while the items of its type scroll by.
+// Stays in view under the column headers while the items of its type scroll by. Looks like the item rows under it
+// (their background and top line), drawn opaque over the dialog's colour so the items scrolling beneath stay hidden.
 .default-actions-row {
     position: sticky;
     top: 60px;
     z-index: 1;
+    border-top: 1px solid var(--color-divider-subtle);
+    background:
+        linear-gradient(var(--color-background-tertiary), var(--color-background-tertiary)),
+        var(--color-modals-background);
+    @include row-highlight.on-hover;
 }
 
 .resource-info {

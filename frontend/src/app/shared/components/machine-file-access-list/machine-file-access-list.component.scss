@@ -1,4 +1,5 @@
 @use '../../../../styles/header-action-buttons';
+@use '../../../../styles/row-highlight';
 
 :host {
     display: flex;
@@ -227,11 +228,10 @@ $remove-col: var(--control-height-sm);
         &:last-child {
             box-shadow: none;
         }
-
-        &:is(:hover, :focus-visible) {
-            background-color: color-mix(in srgb, var(--color-transparent-black) 88%, var(--white));
-        }
     }
+
+    // After the kinds: folder and file rows light up alike.
+    @include row-highlight.on-hover;
 }
 
 .file-row__resource {

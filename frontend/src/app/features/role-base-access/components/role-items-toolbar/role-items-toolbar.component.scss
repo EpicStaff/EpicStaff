@@ -1,6 +1,8 @@
+// The item rows' background, so the toolbar and the rows under it read as one block.
 :host {
     display: flex;
     flex-direction: column;
+    background: var(--color-background-tertiary);
 }
 
 .toolbar {
