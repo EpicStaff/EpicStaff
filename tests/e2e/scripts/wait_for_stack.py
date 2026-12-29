@@ -5,9 +5,9 @@ Used locally and in CI before `pytest tests/e2e`:
     uv run --project tests/e2e python tests/e2e/scripts/wait_for_stack.py
 
 The stack is ready when all of these pass in the same poll:
-    django      GET {E2E_BASE_URL}/ht/ -> 200 (nginx proxies /ht/ to Django's health check)
     first-setup GET {E2E_BASE_URL}/api/auth/first-setup/ -> 200 with a `needs_setup` key
-                (this one reads the database). Its value is printed, not checked: the
+                (through nginx to Django, which reads the database; Django's /health is
+                not reachable through nginx). Its value is printed, not checked: the
                 "database is not fresh" failure belongs to the bootstrap fixture.
     mock-llm    GET {E2E_MOCK_LLM_URL}/health -> 200
     containers  only with E2E_COMPOSE_CMD: every container is running (and healthy when it
@@ -143,7 +143,6 @@ def check_containers(compose_command: list[str]) -> CheckResult:
 
 def build_checks(base_url: str, mock_llm_url: str) -> list[Check]:
     return [
-        Check("django", f"{base_url}/ht/", status_ok),
         Check("first-setup", f"{base_url}/api/auth/first-setup/", first_setup_ok),
         Check("mock-llm", f"{mock_llm_url}/health", status_ok),
     ]

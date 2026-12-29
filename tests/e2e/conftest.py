@@ -3,7 +3,7 @@
 The suite needs a freshly created stack: bootstrap step 1 fails fast when first-setup has
 already been used. The bootstrap chain runs once per session, in this order:
 
-1. readiness      - /ht/ is 200 and first-setup still needs a superadmin
+1. readiness      - first-setup answers and still needs a superadmin
 2. superadmin     - POST /api/auth/first-setup/ -> superadmin JWT and the organization
                     (used for steps 3-4 only; `superadmin_client` logs in for a fresh one)
 3. custom role    - POST /api/admin/roles/ with the minimum permissions the suite needs
@@ -168,8 +168,6 @@ def bootstrap(anonymous_client: ApiClient, timings: Timings) -> Bootstrap:
     started = time.monotonic()
 
     with bootstrap_step(1, "readiness", result):
-        health = anonymous_client.get("/ht/")
-        result.steps["health"] = StepResponse(health.status_code, None)
         setup_state = result.record("first_setup_state", anonymous_client.get("/api/auth/first-setup/"))
         if not setup_state["needs_setup"]:
             if setup_state.get("setup_mode") != "open":
@@ -362,8 +360,8 @@ def start_warm_up_session(client: ApiClient, graph_id: int) -> int:
 def stack_warm_up(user_client: ApiClient, timings: Timings) -> None:
     """Run flow A once before any test.
 
-    Crew and manager subscribe to the session channel on their own schedule, after /ht/ is
-    already 200, and a run-session that reaches fewer than both comes back 201 with the
+    Crew and manager subscribe to the session channel on their own schedule, after Django
+    already answers, and a run-session that reaches fewer than both comes back 201 with the
     session in `error`. Only this warm-up retries that case; afterwards every test treats
     it as a failure. The first run also pays the sandbox venv cold start. Autouse so no
     test that starts a session can forget to depend on it.
