@@ -16,6 +16,7 @@ from unittest.mock import ANY, AsyncMock, Mock
 import httpx
 import pytest
 from fakeredis import FakeAsyncRedis
+from prometheus_client import REGISTRY
 
 from services.graph.events import StopEvent
 from services.graph.graph_session_manager_service import GraphSessionManagerService
@@ -276,6 +277,22 @@ async def test_reaching_the_node_pauses_the_session_cleanly(make_service, redis_
     # Django sets `wait_for_user` once it stored the pause; crew says nothing after `run`.
     assert [status["status"] for status in _statuses(redis_service)] == ["run"]
     redis_service.aset_session_final_variables.assert_not_awaited()
+
+
+async def test_a_run_that_pauses_counts_as_finished_waiting_for_the_user(
+    make_service, redis_service
+):
+    waiting = {"status": "wait_for_user"}
+    finished_before = REGISTRY.get_sample_value("epicstaff_sessions_finished_total", waiting) or 0
+    in_progress_before = REGISTRY.get_sample_value("epicstaff_sessions_in_progress") or 0
+
+    await _paused(make_service, redis_service, _refund_flow())
+
+    assert (
+        REGISTRY.get_sample_value("epicstaff_sessions_finished_total", waiting)
+        == finished_before + 1
+    )
+    assert REGISTRY.get_sample_value("epicstaff_sessions_in_progress") == in_progress_before
 
 
 async def test_resume_continues_on_the_approved_route_with_the_same_state(
