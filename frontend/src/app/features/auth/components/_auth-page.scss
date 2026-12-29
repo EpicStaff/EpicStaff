@@ -40,7 +40,7 @@
 
     .subtitle {
         font-size: 1.125rem;
-        color: var(--color-text-muted);
+        color: var(--color-text-secondary);
     }
 }
 
@@ -57,7 +57,7 @@
 
 @mixin auth-prompt {
     font-size: 1.125rem;
-    color: var(--color-text-muted);
+    color: var(--color-text-secondary);
 
     a {
         cursor: pointer;

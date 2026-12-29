@@ -702,8 +702,7 @@
     // ------------------------------------------------------------------
     // LEGACY — restored for backward compatibility (still referenced by
     // pages not yet migrated). Values are copied verbatim from the old
-    // token file. Migrate/remove each one when its owning page is done —
-    // see frontend/STYLE_REFACTOR_PLAN.md.
+    // token file. Migrate/remove each one when its owning page is done.
     // ------------------------------------------------------------------
     --color-white: #ffffff;
     --color-nodes-flow-link: #00bfa5;
