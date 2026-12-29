@@ -277,7 +277,7 @@
                             overflow: hidden;
                             text-overflow: ellipsis;
                             white-space: nowrap;
-                            line-height: inherit;
+                            line-height: var(--text-body-line-height);
                             padding-block: 0.15em;
                             @include name-button;
                         }

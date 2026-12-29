@@ -65,7 +65,6 @@ export type HintMessageSize = 'md' | 'sm' | 'xs';
                 padding: 2px 8px;
                 font-weight: var(--text-body-small-weight);
                 font-size: var(--text-body-small-size);
-                line-height: var(--text-body-small-line-height);
             }
         `,
     ],
