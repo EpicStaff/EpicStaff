@@ -8,6 +8,33 @@ import re
 
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
 
+# The room a name family cut to its column keeps for a " #N" suffix: N up to 9999.
+_WIDEST_NUMBER_SUFFIX = " #9999"
+
+
+def truncate_for_suffix(base: str, suffix: str, max_length: int | None) -> str:
+    """Return `base`, cut short enough that `base + suffix` fits in `max_length` characters.
+
+    Returned whole when it already fits or `max_length` is None (an unlimited column).
+    """
+    if max_length is None or len(base) + len(suffix) <= max_length:
+        return base
+    return base[: max(max_length - len(suffix), 0)]
+
+
+def fitted_name_family(name: str, max_length: int | None) -> str:
+    """Return the name family ensure_unique_identifier numbers `name` in, within `max_length`.
+
+    That is clean_base_name(name), cut when it leaves no room for a " #N" suffix
+    (N up to 9999). The cut string is a family of its own: copy-name locks, the
+    names counted as taken and the numbered result all come from it, so every
+    over-long name sharing that prefix lands in the one family.
+    """
+    family = clean_base_name(name)
+    fitted = truncate_for_suffix(family, _WIDEST_NUMBER_SUFFIX, max_length)
+    # rstrip: a cut must not end in a space, whether it is used bare or before " #N".
+    return fitted if fitted == family else fitted.rstrip()
+
 
 def clean_base_name(base_name: str) -> str:
     """Strips a trailing "#N" (or "# N") suffix from base_name, if present.
@@ -55,13 +82,15 @@ def ensure_unique_slug(
     number = 2
     while True:
         suffix = f"-{number}"
-        base = base_name[: max_length - len(suffix)] if max_length else base_name
+        base = truncate_for_suffix(base_name, suffix, max_length)
         if f"{base}{suffix}" not in taken:
             return f"{base}{suffix}"
         number += 1
 
 
-def ensure_unique_identifier(base_name: str, existing_names: list[str]) -> str:
+def ensure_unique_identifier(
+    base_name: str, existing_names: list[str], max_length: int | None = None
+) -> str:
     """
     Creates new unique name from base_name using a trailing "#N" suffix.
 
@@ -71,11 +100,15 @@ def ensure_unique_identifier(base_name: str, existing_names: list[str]) -> str:
     "MyAgent #5" -> "MyAgent #2". A freed base name is never reused once a
     collision has occurred -- the result always carries a number, even if the
     plain base name itself is free.
+
+    With `max_length`, a base too long to take the suffix is cut first
+    (fitted_name_family), so the result fits the column for N up to 9999;
+    `existing_names` must then hold every taken name starting with the cut base.
     """
     if base_name not in existing_names:
         return base_name
 
-    clean_base = clean_base_name(base_name)
+    clean_base = fitted_name_family(base_name, max_length)
 
     existing_numbers = set()
     pattern = re.compile(rf"^{re.escape(clean_base)}\s*#\s*(\d+)$")
@@ -105,11 +138,17 @@ def filter_by_name_or_renamed_copy(queryset: QuerySet, name: str | None) -> Quer
     earlier import of the same file created stays inside the bounded candidate
     window however many older copies exist. The order is deterministic --
     `ImportService` and `import_entity` each call `find_existing` and must agree.
+
+    Copies are matched in the family `create_entity` numbers them in: the name cut
+    to the model's `name` column (fitted_name_family), so a renamed copy of an
+    over-long name is found again.
     """
     if name is None:
         return queryset.none()
 
-    renamed_copy_pattern = rf"^{re.escape(clean_base_name(name))}\s*#\s*\d+$"
+    max_length = queryset.model._meta.get_field("name").max_length
+    family = fitted_name_family(name, max_length)
+    renamed_copy_pattern = rf"^{re.escape(family)}\s*#\s*\d+$"
     return (
         queryset.filter(Q(name=name) | Q(name__regex=renamed_copy_pattern))
         .annotate(

@@ -12,8 +12,12 @@ from tables.models.base_models import (
     SoftDeleteMixin,
     soft_delete_consistency_constraint,
 )
+from utils.naming import truncate_for_suffix
 
 from knowledge.enums import DocumentFileType, RagType
+
+# The room a collection name keeps for its " (N)" deduplication suffix: N up to 9999.
+WIDEST_NUMBER_SUFFIX = " (9999)"
 
 _WHITESPACE_CONTROL_CHARS_RE = re.compile(r"[\n\t]")
 _C0_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -110,16 +114,29 @@ class SourceCollection(OrgScopedModel, LastEditTrackedModel, SoftDeleteMixin, mo
         return self.collection_name
 
     def _generate_unique_collection_name(self, base_name):
-        existing_names = SourceCollection.objects.filter(
-            org_id=self.org_id, collection_name__startswith=base_name
-        ).values_list("collection_name", flat=True)
+        """Return `base_name`, or the first free "<base_name> (N)" when it is taken.
+
+        The base is cut so the numbered name still fits the column, and a cut never
+        ends in a space. Taken names are looked up by the base cut for the widest
+        suffix (WIDEST_NUMBER_SUFFIX), a prefix every candidate up to N = 9999 shares.
+        """
+        max_length = self._meta.get_field("collection_name").max_length
+        # rstrip like each candidate's base below, or a run of spaces at the cut point
+        # leaves candidates outside the prefix and a taken one counts as free.
+        lookup_prefix = truncate_for_suffix(base_name, WIDEST_NUMBER_SUFFIX, max_length).rstrip()
+        existing_names = set(
+            SourceCollection.objects.filter(
+                org_id=self.org_id, collection_name__startswith=lookup_prefix
+            ).values_list("collection_name", flat=True)
+        )
 
         if base_name not in existing_names:
             return base_name
 
         counter = 1
         while True:
-            new_name = f"{base_name} ({counter})"
+            suffix = f" ({counter})"
+            new_name = truncate_for_suffix(base_name, suffix, max_length).rstrip() + suffix
             if new_name not in existing_names:
                 return new_name
             counter += 1

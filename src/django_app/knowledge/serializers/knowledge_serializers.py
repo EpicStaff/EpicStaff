@@ -553,4 +553,7 @@ class UpdateSourceCollectionSerializer(serializers.ModelSerializer):
 
 
 class CopySourceCollectionSerializer(serializers.Serializer):
-    new_collection_name = serializers.CharField(required=False)
+    new_collection_name = serializers.CharField(
+        required=False,
+        max_length=SourceCollection._meta.get_field("collection_name").max_length,
+    )

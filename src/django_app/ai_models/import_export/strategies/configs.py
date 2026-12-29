@@ -113,6 +113,7 @@ class BaseConfigStrategy(_SecretUseCheckedStrategy):
             data["custom_name"] = ensure_unique_identifier(
                 base_name=data["custom_name"],
                 existing_names=existing_names,
+                max_length=self.config_model._meta.get_field("custom_name").max_length,
             )
 
         old_tag_ids = data.pop("tags", [])
@@ -326,6 +327,7 @@ class BaseCustomNamedConfigStrategy(_SecretUseCheckedStrategy):
         data["custom_name"] = ensure_unique_identifier(
             base_name=data["custom_name"],
             existing_names=existing_names,
+            max_length=self.config_model._meta.get_field("custom_name").max_length,
         )
         serializer = self.serializer_class(data={**data, "org": org_id})
         serializer.is_valid(raise_exception=True)

@@ -16,6 +16,7 @@ from tables.clients.errors import (
 from tables.services.recycle_bin.deleting import move_to_recycle_bin
 from user_audit.context import mark_request_handled
 from user_audit.recorder import record_user_action
+from utils.naming import truncate_for_suffix
 
 from knowledge.clients import KnowledgeClient
 from knowledge.exceptions import (
@@ -33,6 +34,7 @@ from knowledge.models import (
     NaiveRag,
     SourceCollection,
 )
+from knowledge.models.collection_models import WIDEST_NUMBER_SUFFIX
 from knowledge.models.naive_rag_models import (
     NaiveRagChunk,
     NaiveRagDocumentConfig,
@@ -420,9 +422,20 @@ class CollectionManagementService:
         # Get source collection
         source_collection = CollectionManagementService.get_collection(source_collection_id)
 
+        if not new_collection_name:
+            copy_suffix = " (Copy)"
+            max_length = SourceCollection._meta.get_field("collection_name").max_length
+            # Cut so the default still takes save()'s " (N)" whole when it is taken:
+            # "<cut> (Copy) (1)", never a numbered name cut into "(Copy)".
+            copy_base = truncate_for_suffix(
+                source_collection.collection_name,
+                copy_suffix + WIDEST_NUMBER_SUFFIX,
+                max_length,
+            ).rstrip()
+            new_collection_name = copy_base + copy_suffix
         # Create new collection (name auto-deduplicated by model.save())
         new_collection = SourceCollection.objects.create(
-            collection_name=new_collection_name or f"{source_collection.collection_name} (Copy)",
+            collection_name=new_collection_name,
             description=source_collection.description,
             org_id=org_id,
             created_by=resolve_author(user),

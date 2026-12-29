@@ -280,6 +280,7 @@ class AgentDefinitionStrategy(EntityImportExportStrategy):
             data["name"] = ensure_unique_identifier(
                 base_name=data["name"],
                 existing_names=existing_names,
+                max_length=AgentDefinition._meta.get_field("name").max_length,
             )
 
         serializer = self.serializer_class(data=data)

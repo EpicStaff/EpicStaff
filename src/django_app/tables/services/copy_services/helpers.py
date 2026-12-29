@@ -6,7 +6,12 @@ from django.db.models import Q
 from tables.models.python_models import PythonCode
 from tables.services.secrets.secret_code_inspector import secret_code_access
 from tables.services.secrets.secret_use_service import SecretActor
-from utils.naming import clean_base_name, ensure_unique_identifier, ensure_unique_slug, slug_base
+from utils.naming import (
+    ensure_unique_identifier,
+    ensure_unique_slug,
+    fitted_name_family,
+    slug_base,
+)
 
 #: Distinguishes "the payload omitted secrets" from "the payload sent an empty list".
 #: A PATCH that omits secret_ids must leave the declaration alone; one that sends []
@@ -51,6 +56,19 @@ def acquire_copy_name_lock(org_id: int | None, clean_base: str) -> None:
         )
 
 
+def copy_name_family(
+    model: type[models.Model], name: str, *, name_field: str = "name", slug_names: bool = False
+) -> str:
+    """Return the name family next_copy_name locks and numbers `name` in, in its original case.
+
+    A " #N" family too long for its suffix is cut to fit the `name_field` column
+    (fitted_name_family); a slug family is `name` without its "-N" (slug_base).
+    """
+    if slug_names:
+        return slug_base(name)
+    return fitted_name_family(name, model._meta.get_field(name_field).max_length)
+
+
 def next_copy_name(
     model: type[models.Model],
     *,
@@ -72,6 +90,9 @@ def next_copy_name(
     `model.objects` decides which rows count as taken: `Graph.objects`
     skips soft-deleted rows, matching the `unique_graph_name_per_org` constraint.
 
+    The result fits the `name_field` column: a numbered name too long for it is cut
+    first (copy_name_family). A free name is returned whole.
+
     Args:
         also_taken: Rows outside the org whose names also count as taken. Hybrid
             models need it: their built-in rows (`org IS NULL`) are visible to every
@@ -85,7 +106,7 @@ def next_copy_name(
         slug_names: The names can't hold "#" (webhook paths, secret names): a clash
             gets "-N" (ensure_unique_slug) instead of " #N".
     """
-    clean_base = slug_base(base_name) if slug_names else clean_base_name(base_name)
+    clean_base = copy_name_family(model, base_name, name_field=name_field, slug_names=slug_names)
     acquire_copy_name_lock(org_id, clean_base.lower() if case_insensitive_names else clean_base)
     taken_rows = Q(**{f"{org_field}_id": org_id})
     if also_taken is not None:
@@ -106,12 +127,14 @@ def next_copy_name(
             else name
             for name in existing_names
         ]
+    max_length = model._meta.get_field(name_field).max_length
     if slug_names:
-        max_length = model._meta.get_field(name_field).max_length
         return ensure_unique_slug(
             base_name=base_name, existing_names=existing_names, max_length=max_length
         )
-    return ensure_unique_identifier(base_name=base_name, existing_names=existing_names)
+    return ensure_unique_identifier(
+        base_name=base_name, existing_names=existing_names, max_length=max_length
+    )
 
 
 def create_python_code(*, python_code_data: dict) -> PythonCode:

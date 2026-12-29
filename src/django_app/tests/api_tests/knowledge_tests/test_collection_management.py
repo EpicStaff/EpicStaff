@@ -291,3 +291,85 @@ class TestCollectionAuthorship:
             pk=response.json()["collection"]["collection_id"]
         )
         assert copied.created_by == regular_user
+
+
+# The longest name the collection_name column holds.
+FULL_LENGTH_NAME = "N" * 255
+
+
+@pytest.mark.django_db
+def test_a_taken_full_length_name_is_numbered_within_the_column_limit(auth_client, default_org):
+    SourceCollection.objects.create(collection_name=FULL_LENGTH_NAME, org=default_org)
+
+    responses = [
+        auth_client.post(reverse("sourcecollection-list"), {"collection_name": FULL_LENGTH_NAME}, format="json")
+        for _ in range(2)
+    ]
+
+    assert [response.status_code for response in responses] == [status.HTTP_201_CREATED] * 2
+    assert [response.json()["collection_name"] for response in responses] == [
+        "N" * 251 + " (1)",
+        "N" * 251 + " (2)",
+    ]
+
+
+@pytest.mark.django_db
+def test_a_name_with_a_run_of_spaces_at_the_cut_point_is_still_numbered(auth_client):
+    # Cut for " (9999)" and for " (1)", the name ends inside the run of spaces.
+    name = "N" * 245 + " " * 6 + "M" * 4
+
+    responses = [
+        auth_client.post(reverse("sourcecollection-list"), {"collection_name": name}, format="json")
+        for _ in range(3)
+    ]
+
+    assert [response.status_code for response in responses] == [status.HTTP_201_CREATED] * 3
+    assert [response.json()["collection_name"] for response in responses] == [
+        name,
+        "N" * 245 + " (1)",
+        "N" * 245 + " (2)",
+    ]
+
+
+@pytest.mark.django_db
+def test_copies_of_a_full_length_name_cut_it_before_the_copy_suffix(auth_client, default_org):
+    source = SourceCollection.objects.create(collection_name=FULL_LENGTH_NAME, org=default_org)
+
+    responses = [
+        auth_client.post(reverse("sourcecollection-copy", args=[source.collection_id]), {}, format="json")
+        for _ in range(2)
+    ]
+
+    assert [response.status_code for response in responses] == [status.HTTP_201_CREATED] * 2
+    assert [response.json()["collection"]["collection_name"] for response in responses] == [
+        "N" * 241 + " (Copy)",
+        "N" * 241 + " (Copy) (1)",
+    ]
+
+
+@pytest.mark.django_db
+def test_restore_renames_a_full_length_name_within_the_column_limit(auth_client, default_org):
+    binned = SourceCollection.objects.create(collection_name=FULL_LENGTH_NAME, org=default_org)
+    binned.delete()
+    SourceCollection.objects.create(collection_name=FULL_LENGTH_NAME, org=default_org)
+
+    response = auth_client.post(f"/api/source-collections/{binned.collection_id}/restore/")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    restored_name = SourceCollection.objects.get(collection_id=binned.collection_id).collection_name
+    assert response.json()["name"] == restored_name
+    assert response.json()["renamed_from"] == FULL_LENGTH_NAME
+    assert restored_name == "N" * 249 + " #2"
+
+
+@pytest.mark.django_db
+def test_copy_with_an_explicit_name_longer_than_the_column_is_refused(auth_client, source_collection):
+    response = auth_client.post(
+        reverse("sourcecollection-copy", args=[source_collection.collection_id]),
+        {"new_collection_name": "N" * 256},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert [error["attr"] for error in response.json()["errors"]] == ["new_collection_name"]
+    assert SourceCollection.objects.count() == 1

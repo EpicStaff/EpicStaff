@@ -324,6 +324,7 @@ class GraphStrategy(EntityImportExportStrategy):
             import_data["name"] = ensure_unique_identifier(
                 base_name=data["name"],
                 existing_names=other_flows.values_list("name", flat=True),
+                max_length=Graph._meta.get_field("name").max_length,
             )
 
         nodes_data = import_data.pop("nodes", [])

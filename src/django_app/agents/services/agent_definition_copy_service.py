@@ -8,16 +8,17 @@ from realtime.models import RealtimeAgentDefinition
 from tables.models.base_models import copied_field_values
 from tables.models.label_models import Label
 from tables.services.copy_services.base_copy_service import BaseCopyService
-from tables.services.copy_services.helpers import name_lock_key, next_copy_name
-from utils.naming import clean_base_name
+from tables.services.copy_services.helpers import (
+    copy_name_family,
+    name_lock_key,
+    next_copy_name,
+)
+from utils.naming import clean_base_name, fitted_name_family
 
 from agents.exceptions import AgentWithOwnedSurfacesRequiresSurfacesCreateError
 from agents.models.agent_models import AgentDefaultSurface, AgentDefinition
 from agents.models.surface_models import Surface
 from agents.services.surface_service import SurfaceService
-
-# Room kept after a cut base name for a " #N" copy suffix, N up to 9999.
-_COPY_SUFFIX_RESERVE = len(" #9999")
 
 
 class AgentDefinitionCopyService(BaseCopyService):
@@ -150,15 +151,20 @@ class AgentDefinitionCopyService(BaseCopyService):
         """
         agent_base_name = _fitting_base_name(AgentDefinition, agent_base_name)
         # (lock key, source surface id or None for the agent, base name). The key is
-        # computed from the very string next_copy_name gets, so it is the lock it takes.
+        # computed by copy_name_family from the very string next_copy_name gets, so it
+        # is the lock next_copy_name takes.
         requests = [
-            (name_lock_key(org_id, clean_base_name(agent_base_name)), None, agent_base_name)
+            (
+                name_lock_key(org_id, copy_name_family(AgentDefinition, agent_base_name)),
+                None,
+                agent_base_name,
+            )
         ]
         for surface in owned_surfaces:
             surface_base_name = _fitting_base_name(Surface, surface.name)
             requests.append(
                 (
-                    name_lock_key(org_id, clean_base_name(surface_base_name)),
+                    name_lock_key(org_id, copy_name_family(Surface, surface_base_name)),
                     surface.pk,
                     surface_base_name,
                 )
@@ -197,16 +203,11 @@ class AgentDefinitionCopyService(BaseCopyService):
 def _fitting_base_name(model, base_name: str) -> str:
     """Return `base_name`, or its name family cut short enough to take a " #N" suffix.
 
-    next_copy_name numbers a taken name as "<family> #N", which overflows the name
-    column when the family is close to max_length. The cut name is a family of its
-    own: its lock key, the names counted as taken and the numbered result all come
-    from the cut string, so every copy of an over-long name lands in that one family.
-    A long name is cut even when it is free, as whether it is free is only known under
-    the family's lock.
+    next_copy_name cuts the same way (fitted_name_family), but only once the name is
+    taken, and then numbers it. Cutting up front instead gives an agent copy of an
+    over-long name the bare cut name first ("A" * 249, then "A" * 249 + " #2"). The lock
+    keys in _pick_names come from this string, which already fits, so they match the
+    locks next_copy_name takes.
     """
-    max_length = model._meta.get_field("name").max_length
-    family = clean_base_name(base_name)
-    if len(family) + _COPY_SUFFIX_RESERVE <= max_length:
-        return base_name
-    # rstrip: a cut ending in a space would be kept verbatim when the cut name is free.
-    return family[: max_length - _COPY_SUFFIX_RESERVE].rstrip()
+    family = fitted_name_family(base_name, model._meta.get_field("name").max_length)
+    return base_name if family == clean_base_name(base_name) else family

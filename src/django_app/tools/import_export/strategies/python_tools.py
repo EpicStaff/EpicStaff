@@ -131,6 +131,7 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
             data["name"] = ensure_unique_identifier(
                 base_name=data["name"],
                 existing_names=existing_names,
+                max_length=PythonCodeTool._meta.get_field("name").max_length,
             )
 
         python_code = self._create_python_code(python_code_data, id_mapper)

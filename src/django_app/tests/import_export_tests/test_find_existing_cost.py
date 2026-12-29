@@ -18,6 +18,7 @@ from import_export.enums import EntityType
 from import_export.id_mapper import IDMapper
 from import_export.registry import entity_registry
 from tables.models import PythonCode
+from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tools.models import McpTool, PythonCodeTool
 
 
@@ -199,3 +200,34 @@ def test_built_in_tool_stored_with_trailing_newline_is_reused(default_org):
     )
 
     assert found == built_in_tool
+
+
+@pytest.mark.django_db
+def test_mcp_tool_import_onto_a_taken_full_length_name_copies_once_then_reuses(
+    default_org, export_service, import_service
+):
+    full_length_name = "M" * 255
+    tool = McpTool.objects.create(
+        org=default_org,
+        name=full_length_name,
+        transport="https://example.com/mcp",
+        tool_name="search",
+    )
+    exported = export_service.export_entities(
+        EntityType.MCP_TOOL, [tool.id], policy=UNRESTRICTED_EXPORT_POLICY
+    ).data
+    # The tool as a flow's dependency: a main entity is always created, a dependency reused.
+    bundle = {EntityType.MCP_TOOL: exported[EntityType.MCP_TOOL]}
+    # The org's row keeps the name but no longer matches the file, so it is not reused.
+    McpTool.objects.filter(id=tool.id).update(transport="https://other.example.com/mcp")
+
+    first_id_mapper, _ = import_service.import_data(deepcopy(bundle), EntityType.GRAPH)
+    second_id_mapper, _ = import_service.import_data(deepcopy(bundle), EntityType.GRAPH)
+
+    copy_id = first_id_mapper.get(EntityType.MCP_TOOL, tool.id)
+    assert McpTool.objects.get(id=copy_id).name == "M" * 249 + " #2"
+    assert second_id_mapper.get(EntityType.MCP_TOOL, tool.id) == copy_id
+    assert sorted(McpTool.objects.filter(org=default_org).values_list("name", flat=True)) == [
+        "M" * 249 + " #2",
+        full_length_name,
+    ]
