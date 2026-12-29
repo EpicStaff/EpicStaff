@@ -3,8 +3,19 @@ from django.db import transaction
 from django.db.models import F, Max, Value
 from django.db.models.functions import Greatest
 from tables.models import Graph
-from tables.utils.legacy_node_number import badge_number_or_none
 from utils.singleton_meta import SingletonMeta
+
+# Same bound as the backfill migration: far above any real badge, so a name such as
+# "Order #20240101123456" keeps its digits, and node_number_seq stays far from int32 overflow.
+MAX_BADGE_NUMBER = 1_000_000
+
+
+def badge_number_or_none(number: object) -> int | None:
+    """Return `number` when it is a usable badge number (an int in 1..MAX_BADGE_NUMBER), else None."""
+    # Exact type match: bool is a subclass of int and is not a badge number.
+    if type(number) is int and 1 <= number <= MAX_BADGE_NUMBER:
+        return number
+    return None
 
 
 class NodeNumberService(metaclass=SingletonMeta):

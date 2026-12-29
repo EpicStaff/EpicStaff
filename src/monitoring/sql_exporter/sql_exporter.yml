@@ -1,0 +1,18 @@
+# sql_exporter configuration of crewdb_exporter and chatdb_exporter (src/docker-compose.yaml):
+# one exporter for each PostgreSQL container. The connection URL comes from
+# SQLEXPORTER_TARGET_DSN in the container's environment, never from this file.
+global:
+  # Prometheus scrapes every 15 s (src/monitoring/prometheus/prometheus.yml).
+  scrape_timeout: 10s
+  scrape_timeout_offset: 500ms
+  min_interval: 0s
+  max_connections: 2
+  max_idle_connections: 2
+
+target:
+  # Never used: SQLEXPORTER_TARGET_DSN replaces it. The exporter refuses a target without one.
+  data_source_name: "postgres://set-by-environment"
+  collectors: [epicstaff_container, epicstaff_postgres]
+
+collector_files:
+  - "*.collector.yml"

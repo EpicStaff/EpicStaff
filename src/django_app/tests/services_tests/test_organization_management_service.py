@@ -120,8 +120,8 @@ def test_org_report_agrees_for_a_delete_touching_the_rag_family(
     actor, populated_org, _surviving_org
 ):
     """A preview and the real delete report identical affected_resources when the org owns a NaiveRag under a SourceCollection (RAG-family rows are excluded sub-detail, folded into "knowledge_collections")."""
-    from tables.models.knowledge_models.collection_models import BaseRagType, SourceCollection
-    from tables.models.knowledge_models.naive_rag_models import NaiveRag
+    from knowledge.models.collection_models import BaseRagType, SourceCollection
+    from knowledge.models.naive_rag_models import NaiveRag
 
     collection = SourceCollection.objects.create(
         org=populated_org, collection_name="rag-divergence-check-docs"
@@ -211,7 +211,7 @@ def test_org_delete_sweeps_orphaned_document_content(
     actor, populated_org, _surviving_org, knowledge_bucket, django_capture_on_commit_callbacks
 ):
     """A real org delete hard-deletes the org's SourceCollections, so neither the recycle bin nor orphaned DocumentContent rows and stored files survive it."""
-    from tables.models.knowledge_models.collection_models import (
+    from knowledge.models.collection_models import (
         DocumentContent,
         DocumentMetadata,
         SourceCollection,
@@ -283,7 +283,7 @@ def test_org_delete_sweeps_conversation_recordings_and_purges_their_files(
 @pytest.mark.django_db
 def test_org_delete_sweeps_already_soft_deleted_collections(actor, populated_org, _surviving_org):
     """A collection soft-deleted before the org delete started is still swept: the enumeration must use SourceCollection.all_objects, not the soft-delete-filtered .objects, or its DocumentContent survives as an orphan."""
-    from tables.models.knowledge_models.collection_models import (
+    from knowledge.models.collection_models import (
         DocumentContent,
         DocumentMetadata,
         SourceCollection,

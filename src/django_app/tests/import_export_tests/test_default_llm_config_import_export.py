@@ -20,8 +20,9 @@ from rest_framework import status
 from agents.models import AgentDefinition
 from ai_models.models import DefaultModels, LLMConfig, LLMModel
 from tables.graph_versioning.manager import GraphVersioningManager
-from tables.import_export.enums import EntityType, NodeType
-from tables.import_export.registry import entity_registry
+from import_export.enums import EntityType
+from tables.node_types import NodeType
+from import_export.registry import entity_registry
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,

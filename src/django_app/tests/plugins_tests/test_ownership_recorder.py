@@ -20,9 +20,9 @@ from rbac.models import Organization
 from rbac.models.org_scoped import OrgScopedModel
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.models import Graph, KeyValueTable, Secret, StorageFile
 from ai_models.models import LLMConfig, LLMModel, DecisionConfig
 from tables.models.graph_models import StartNode
@@ -57,7 +57,7 @@ NOT_OWNABLE_MODELS = {
     "tables.PythonCodeResult": "a run's result, written by the sandbox callback; its key is text",
     "tools.PythonCodeToolConfig": "a configuration of one Python tool, deleted with the tool: not a root",
     "realtime.RealtimeSessionItem": "conversation data the realtime service writes",
-    "tables.TransferJob": "a user's own export or import job; refused to plugin credentials",
+    "import_export.TransferJob": "a user's own export or import job; refused to plugin credentials",
 }
 # Each `bulk_create` (or the `_insert` it is built on) of an ownable root outside tests, by file
 # and function, and how its rows get owned (or why they never need to be).

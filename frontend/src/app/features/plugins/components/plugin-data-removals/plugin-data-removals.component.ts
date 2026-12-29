@@ -10,6 +10,8 @@ import {
     CheckboxComponent,
     LoadingSpinnerComponent,
     PaginationControlsComponent,
+    StatusBadgeComponent,
+    StatusBadgeTone,
     TableRow,
 } from '@shared/components';
 import { UserDatePipe } from '@shared/pipes';
@@ -20,12 +22,10 @@ import { PluginOrgRemovedJob, PluginState } from '../../models/plugin-admin.mode
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
     PLUGIN_DATA_REMOVAL_STATE_LABELS,
-    PluginBadgeTone,
     pluginDataRemovalOrganizationText,
     pluginDataRemovalStateTone,
 } from '../../utils/plugin-display.util';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
-import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
 import { PluginDataRemovalActionsComponent } from '../plugin-data-removal-actions/plugin-data-removal-actions.component';
 
 export const PLUGIN_DATA_REMOVALS_PAGE_SIZE = 20;
@@ -62,7 +62,7 @@ const COLUMNS: AppTableColumnDef[] = [
         LoadingSpinnerComponent,
         MatTooltip,
         PaginationControlsComponent,
-        PluginBadgeComponent,
+        StatusBadgeComponent,
         PluginDataRemovalActionsComponent,
     ],
     templateUrl: './plugin-data-removals.component.html',
@@ -164,7 +164,7 @@ export class PluginDataRemovalsComponent {
         return PLUGIN_DATA_REMOVAL_STATE_LABELS[job.state];
     }
 
-    protected stateTone(job: PluginOrgRemovedJob): PluginBadgeTone {
+    protected stateTone(job: PluginOrgRemovedJob): StatusBadgeTone {
         return pluginDataRemovalStateTone(job.state);
     }
 

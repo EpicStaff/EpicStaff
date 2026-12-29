@@ -67,6 +67,7 @@ const VALID_DOCUMENT: DisplayedListDocument = {
     source_collection: 1,
     isValidType: true,
     isValidSize: true,
+    isNonEmpty: true,
 };
 /** Loading the collection again after the create has a built-in delay. */
 const RELOAD_DELAY_MS = 300;

@@ -19,7 +19,7 @@
         box-shadow 0.3s ease;
 
     &.highlighted {
-        background-color: var(--color-ks-transparent-purple);
+        background-color: var(--color-transparent-purple);
         box-shadow: 0 0 8px 1px color-mix(in srgb, var(--accent-color) 25%, transparent);
     }
 
@@ -97,37 +97,26 @@
             min-width: 0;
             font-size: var(--text-body-medium-size);
             font-weight: var(--text-body-medium-weight);
-            line-height: 100%;
             color: var(--color-text-primary);
             word-break: break-word;
+        }
+
+        // The go-to button after a binned secret's name sits on the name's line.
+        .item-go-to {
+            display: inline-flex;
+            margin-left: 8px;
+            vertical-align: middle;
         }
 
         .item-transport {
             margin-left: 4px;
             font-size: var(--text-body-medium-size);
             font-weight: var(--text-body-medium-weight);
-            line-height: 100%;
             color: var(--text-secondary-60);
         }
     }
 
-    .status-no-code,
-    .status-secrets {
-        display: inline-flex;
-        align-items: center;
+    .item-status {
         flex-shrink: 0;
-        height: 28px;
-        padding: 4px 8px;
-        border-radius: 4px;
-        background-color: var(--transparent-white-8);
-        color: var(--color-text-primary);
-        font-size: var(--text-body-small-size);
-        font-weight: var(--text-body-small-weight);
-        white-space: nowrap;
-    }
-
-    .status-secrets {
-        background-color: var(--red-alpha-6);
-        color: var(--color-error);
     }
 }

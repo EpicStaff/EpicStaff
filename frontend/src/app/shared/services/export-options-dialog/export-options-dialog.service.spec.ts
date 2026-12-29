@@ -9,6 +9,7 @@ import { ExportOptionsDialogService } from './export-options-dialog.service';
 
 const AGENTS: ExportEntityLabels = { singular: 'agent', plural: 'agents' };
 
+// The dialog's buttons watch their width, and jsdom has no ResizeObserver.
 class ResizeObserverStub {
     observe(): void {}
     unobserve(): void {}
@@ -17,7 +18,6 @@ class ResizeObserverStub {
 
 describe('ExportOptionsDialogService', () => {
     beforeEach(() => {
-        // jsdom has no ResizeObserver; the dialog's footer buttons collapse on overflow and need one.
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         TestBed.configureTestingModule({
             providers: [provideHttpClient(), provideHttpClientTesting()],

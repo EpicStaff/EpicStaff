@@ -13,7 +13,7 @@ from rbac.models.enums import Permission, ResourceType
 from rest_framework import status
 from user_audit import recorder
 
-from tables.models.transfer_job_models import TransferJob
+from import_export.models import TransferJob
 from tests.api_tests.role_grant_clients import client_with_grants
 from tests.import_export_tests.test_custom_library_export import custom_venv
 from tests.import_export_tests.venv_fakes import upstream_library, upstream_wheel
@@ -30,7 +30,7 @@ EXPORT = int(Permission.EXPORT)
 @pytest.fixture(autouse=True)
 def no_queue(monkeypatch):
     # Jobs are run by hand here.
-    from tables.services.transfer_jobs import job_service
+    from import_export.transfer_jobs import job_service
 
     monkeypatch.setattr(job_service, "enqueue_transfer_job", lambda job: None)
 

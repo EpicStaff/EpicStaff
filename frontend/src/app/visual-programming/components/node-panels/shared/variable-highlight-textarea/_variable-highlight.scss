@@ -12,7 +12,7 @@
 @mixin transparent-text {
     background: transparent;
     color: transparent;
-    caret-color: var(--color-ks-text);
+    caret-color: var(--color-text-primary);
 
     &::selection {
         background-color: var(--purple-alpha-30);

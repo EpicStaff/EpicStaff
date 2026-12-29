@@ -21,7 +21,22 @@ This document provides detailed technical documentation for the Import/Export sy
 
 ## System Overview
 
-The `import_export` module is responsible for handling the import and export of various entities within the system. It provides a structured and extensible framework to manage data transfer between the application and external systems or files. The module is designed to ensure consistency, reusability, and ease of adding new entities to the import/export process.
+The `import_export` Django app (`src/django_app/import_export/`) is the framework for importing and exporting entities: the file format and its version conversions, the strategy registry, the export, import and inspect services, the transfer jobs and their endpoints. It knows no entity of its own. Each app that owns a model writes that model's serializer and strategy and registers them, with any hooks the entity needs, from its own `AppConfig.ready()`.
+
+### Where the code lives
+
+| Path | Holds |
+|---|---|
+| `import_export/` | The framework: `enums.py` (`EntityType`), `constants.py` (`IMPORT_VERSION`, `DEPENDENCY_ORDER`, `NODE_ENTITY_TYPES_IN_ORDER`), `registry.py`, `strategies/base.py`, `hooks.py`, `id_mapper.py`, `archive.py`, `preparation.py`, `permissions.py`, `services/`, `version_conversions/`, `transfer_jobs/` (the `TransferJob` jobs, `export_definitions.py`), `views/`, `serializers.py`, `models.py` (`TransferJob`) |
+| `ai_models/import_export/` | LLM and embedding models and configs, decision config, their tags |
+| `agents/import_export/` | Agent definitions and surfaces, the agent-definition export definition and import-job route |
+| `proxies/import_export/` | Venvs and custom libraries |
+| `tools/import_export/` | Python code tools and MCP tools, the composite `Tools` main entity |
+| `knowledge/import_export/` | Knowledge collections (archive members, `include_knowledge`), the collection import-job route |
+| `realtime/import_export.py` | The three voice configs |
+| `tables/import_export/` | Flows and every node, sessions, labels, audit filter presets, webhook triggers, flow tags, partial (copy-paste) import and export, `default_model_choices.py`, the import guards, the flow import-job route |
+
+**Framework boundary.** No module under `import_export/` imports a model of `tables` or of a domain app (`agents`, `ai_models`, `tools`, `proxies`, `knowledge`, `realtime`). It may import `rbac`, `tables.models.base_models`, the user model through `get_user_model()` and `tables` infrastructure (storage, Redis, throttles, streaming, serializer utils). Where the framework needs something entity-specific, it asks the entity's strategy or a registry. `tests/import_export_tests/test_framework_boundary.py` enforces this.
 
 ---
 
@@ -42,7 +57,7 @@ The `import_export` module is responsible for handling the import and export of 
 
 The import/export process follows these steps:
 
-1. **Entity Registration**: Each entity that supports import/export has its own strategy implemented in the `import_export/strategies/` directory. Every strategy should be registered in the `tables/apps.py` file to work.
+1. **Entity Registration**: Each entity that supports import/export has its own strategy in its owner app's `import_export/strategies/` directory (see [Where the code lives](#where-the-code-lives)). The owner app registers it with `entity_registry.register(...)` from its `AppConfig.ready()`.
 2. **Data Serialization/Deserialization**: During import, data is deserialized using the appropriate serializer. During export, data is serialized into the desired format. Serializers are used almost exclusively for data representation, while object creation logic resides in strategies. Avoid specifying fields directly in serializers; use `__all__` or `exclude` to ensure new fields are automatically handled.
 3. **Processing**: The import/export services use the registered strategies to process the data, including validation, transformation, and any entity-specific logic.
 4. **Completion**: The processed data is either saved to the database (import) or written to a file or external system (export).
@@ -88,6 +103,18 @@ needs `secrets:USE` for the importing user, and a plugin credential may not set 
 of `connection`; a denial is a `400` that rolls the import back. Configs the import reuses are
 never written and are not checked.
 
+**Secrets declared by code.** Python code entries carry `secret_names`, the names of the secrets
+the code may read. A file with any name needs `secrets:USE` for the importing user
+(`403 code_with_secrets_requires_secrets_use_permission`, nothing written). Each name is bound to
+the importing organization's live secret of that name; a name with none creates a placeholder
+secret when the user has `secrets:CREATE`, and is otherwise reported in `missing_secrets`. The
+result's `Secret` entry, shaped like the other entity types, lists the placeholders created and
+the existing secrets bound; it is absent when there are none, while `missing_secrets` is always
+present. The import review answers, per name the import would bind, what it would do with it
+(`secret_outcomes`; a custom tool the import would reuse binds nothing, so its names are left
+out) and whether it would create placeholders (`creates_missing_secrets`). The
+rules are in [docs/secrets/secret_usage.md](../secrets/secret_usage.md), "Import and export".
+
 **Model catalog.** An LLM or embedding config's `parameters` and `connection` are fitted to its
 model before they are compared or stored (`BaseCatalogConfigStrategy`): settings the model does
 not take and connection fields its provider does not declare are dropped, values are kept as they
@@ -97,7 +124,8 @@ field and name a secret of the importing organization (`ConfigValidationService.
 **"Use Default" across organizations.** An agent definition or a Classification Decision
 Table node with `use_default_llm_config` on runs on its organization's current default of its role
 (`DefaultModels`), and the organization an import targets may have none. The rules live in one
-module, `import_export/default_model_choices.py`:
+module, `tables/import_export/default_model_choices.py`, which `tables` registers as an import
+pre-transform (`register_import_pre_transform`):
 
 - *Export.* An org-scoped export (every export job, full or partial, and copy-paste) adds
   `source_default_llm_config` to each flagged `AgentDefinition` entry and flagged CDT node entry
@@ -110,7 +138,7 @@ module, `import_export/default_model_choices.py`:
   export). The plain `export_entity` / `extract_dependencies_from_instance` never write the key:
   graph version snapshots use them.
 - *Import.* `resolve_default_model_choices` runs right after `prepare_import_data` in both import
-  services, before the transaction and every reuse lookup. For a flagged entry: the target
+  services, as a registered import pre-transform, before the transaction and every reuse lookup. For a flagged entry: the target
   organization has a default of the role → the flag stays on; it has none and the key names an
   `LLMConfig` entry of the file → the flag goes off and the entry's own config field
   (`llm_config` / `default_llm_config`) takes that file id, so the config is created (keyless) or
@@ -142,29 +170,37 @@ module, `import_export/default_model_choices.py`:
 
 ## Adding New Entities
 
-To add a new entity to the import/export system, follow these steps:
+An entity lives in the app that owns its model. Adding one takes these steps, in this order:
 
-1. **Create an EntityType**:
-   - Add a new record to the `EntityType` enum in `enums.py`.
-   - Add the entity to `DEPENDENCY_ORDER` in `constants.py`.
+1. **Add the `EntityType`** (framework):
+   - Add a member to `EntityType` in `import_export/enums.py`. Its value is the key of the entity's entries in the export file and never changes once released.
+   - Put it in `DEPENDENCY_ORDER` in `import_export/constants.py`, after every type its entries refer to.
 
-2. **Create a Serializer**:
-   - Add a new file in the `serializers` directory (e.g., `my_entity.py`).
-   - Define a serializer class for the entity, specifying how the data should be serialized and deserialized.
+2. **Write the serializer** (owner app): a new file in `<owner app>/import_export/serializers/`. Serializers describe the data; creation logic belongs in the strategy. Avoid listing fields; use `__all__` or `exclude` so a new model field is carried automatically.
 
-3. **Create a Strategy**:
-   - Add a new file in the `strategies` directory (e.g., `my_entity.py`).
-   - Define a strategy class for the entity using `EntityImportExportStrategy`.
-   - Set the `entity_type` field to your newly created `EntityType`.
-   - Set the `serializer_class` to your newly created serializer.
-   - Override `extract_dependencies_from_instance()` if necessary.
-   - Override `find_existing()` if logic is needed to find existing entities.
-   - Override `create_entity()` to handle all creation logic for the entity.
-   - Override `get_org_scope_q()` and stamp `org_id` in `create_entity()` if the entity is organization-scoped (see [Organization Scoping](#organization-scoping)).
+3. **Write the strategy** (owner app): a new file in `<owner app>/import_export/strategies/`, a subclass of `EntityImportExportStrategy` (`import_export/strategies/base.py`):
+   - Set `entity_type` and `serializer_class`.
+   - Set `resource_type` to the `ResourceType` whose `CREATE` an import needs to create an entry, the same one the entity's API viewset gates on. It also gates the entity's export and import jobs. Leave it `None` only for an entity created as part of another (a node).
+   - Implement `get_instance()`, `extract_dependencies_from_instance()`, `export_entity()` and `create_entity()`. Override `find_existing()` when an existing row can be reused.
+   - If the entity is organization-scoped, override `get_org_scope_q()` and stamp `org_id` in `create_entity()` (see [Organization Scoping](#organization-scoping)).
+   - Override only the hooks the entity needs; each has a default on the base class:
+     | Member | Override when |
+     |---|---|
+     | `created_resource_type(entry)` | The permission an entry needs depends on its fields (a label's scope) |
+     | `archive_member` | Entries carry files that travel next to `export.json` in a zip |
+     | `export_option` | The entity is bundled as a dependency only when the caller switches an export option on (`"include_knowledge"`) |
+     | `requires_import_job` | A file holding it can be imported only by an import job |
+     | `order_entries(entries)` | Entries of this type depend on each other (subflows) |
+     | `shape_errors(export_data, stage=...)` | The import must refuse a malformed entry with a 400 before anything is created |
+     | `prepare(export_data, organization_id=...)` | Entries must be repaired before the import; return a new dict, never modify the input |
+     | `discard_created(created)` | The import creates something outside the database transaction that a failed import must undo |
+   - A check or step that is not about one entity type registers through `import_export/hooks.py` instead: `register_import_guard`, `register_import_pre_transform`, `register_import_exclusion`, `register_import_setup`, `register_export_post_processor`, `register_export_exclusion`, `register_composite_main_entity`. An inspect preview item registers with `register_review_projector`, and what the review tells about the caller (such as the outcome of the file's secret names) with `register_review_section` (both in `import_export/services/inspect_service.py`).
 
-4. **Register the Entity**:
-   - Open the `tables/apps.py` file.
-   - Add an entry for the new entity, linking it to its strategy.
+4. **Register it** from the owner app's `AppConfig.ready()`: `entity_registry.register(MyEntityStrategy())`, plus every hook from step 3. Import inside `ready()`, as the existing apps do.
+
+5. **Its own jobs, if it has them**:
+   - Export job: add a `TransferJob.MainEntity` choice (`import_export/models.py`, then `make django-makemigrations`), write an `ExportJobDefinition` in `<owner app>/import_export/export_definitions.py` and register it with `register_export_definition(main_entity, definition)` from `ready()`.
+   - Import job: register the upload path with `register_import_job_route(path, query_serializer, main_entity, has_sync_import=...)` from `ready()`. The path is routed by `django_app/asgi.py`, not a URLconf, and nginx's template must route it to the raw upload location too.
 
 **Note:** If unsure whether to create a separate entity, ask: "Can this object exist on its own?" If no, it should not be separated. If yes, create a separate strategy.
 
@@ -172,27 +208,27 @@ To add a new entity to the import/export system, follow these steps:
 
 ## Adding New Nodes
 
-To add a new node to the import/export system, follow these steps:
+Nodes are entities owned by `tables`. To add one to import/export:
 
-1. **Create a NodeType**:
-   - Add a new record to the `NodeType` enum in `enums.py`.
-   - Add the corresponding `EntityType` record to the `EntityType` enum in `enums.py` (node types and entity types share the same string values).
+1. **Add the NodeType**:
+   - Add a member to `NodeType` in `tables/node_types.py`.
+   - Add the member with the same string value to `EntityType` in `import_export/enums.py`, and to `NODE_ENTITY_TYPES_IN_ORDER` in `import_export/constants.py`. The framework names node types itself so that it needs no flow model.
 
 2. **Add to Dependency Order**:
-   - Add the new `EntityType` to `DEPENDENCY_ORDER` in `constants.py`.
+   - Add the new `EntityType` to `DEPENDENCY_ORDER` in `import_export/constants.py`.
 
 3. **Create a Serializer**:
-   - Add a new file in the `serializers/` directory, following the same pattern as other node serializers.
+   - Add a new file in `tables/import_export/serializers/`, following the same pattern as other node serializers.
 
 4. **Create a Strategy**:
-   - Add a new file in the `strategies/` directory.
+   - Add a new file in `tables/import_export/strategies/nodes/`.
    - Define a strategy class inheriting from `EntityImportExportStrategy`.
    - Set `entity_type` to the new `EntityType`.
    - Set `serializer_class` to the new serializer.
    - Override `create_entity()` if the node has custom import logic.
 
 5. **Register the Node Relation**:
-   - Add the new `NodeType` to `NODE_RELATIONS` in `strategies/node_handlers.py`, mapping it to the reverse-relation accessor name on the `Graph` model.
+   - Add the new `NodeType` to `NODE_RELATIONS` in `tables/import_export/strategies/nodes/node_maps.py`, mapping it to the reverse-relation accessor name on the `Graph` model.
    - `NODE_TYPE_TO_ENTITY_TYPE` is derived automatically from `NODE_RELATIONS` — no manual update needed.
 
 6. **Register the Strategy**:
@@ -226,7 +262,7 @@ The `IDMapper` class tracks all entities created during the import/export proces
 
 The version conversion system allows import JSON files created with older versions of the export format to be automatically migrated to the current version before processing.
 
-The current supported version is defined by `IMPORT_VERSION` in `tables/import_export/constants.py`. When an import file is read, `VersionConverter.convert()` checks its `"version"` field and applies registered migration functions in order until the data matches `IMPORT_VERSION`. Files without a `"version"` field are treated as version 1.
+The current supported version is defined by `IMPORT_VERSION` in `import_export/constants.py`. When an import file is read, `VersionConverter.convert()` checks its `"version"` field and applies registered migration functions in order until the data matches `IMPORT_VERSION`. Files without a `"version"` field are treated as version 1.
 
 > **Note:** This mechanism operates exclusively on JSON export files. It does not apply to any other import sources.
 
@@ -236,9 +272,11 @@ After a breaking change to the import/export format (e.g. renamed fields, restru
 
 ### How to register a converter
 
-Add a function to `tables/import_export/version_conversions/convertions.py` decorated with `@VersionConverter.register(from_version=N)`, where `N` is the version the function converts **from**. The function receives the current data dict and must return the updated dict. *Initial example is already in the that file*. 
+Add a module `import_export/version_conversions/convertions/version_N_to_M.py` with a function decorated with `@VersionConverter.register(from_version=N)`, where `N` is the version the function converts **from**, and import it in that package's `__init__.py`. The function receives the current data dict and must return the updated dict.
 
-The `convertions.py` module is auto-imported in `tables/apps.py`, so any decorator-registered function there is picked up at startup with no additional wiring required.
+The `convertions` package is imported in `ImportExportConfig.ready()` (`import_export/apps.py`), so every decorator-registered function in it is picked up at startup.
+
+A converter describes a past file format, so it never reads today's code: it imports no model and no domain enum, and writes down the field names and node type values it needs as literals (see `version_2_to_3.py`). A field later added to or removed from a model must not change how an old file converts.
 
 ---
 

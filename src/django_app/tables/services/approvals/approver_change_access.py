@@ -12,6 +12,7 @@ calls one `assert_*` method of `ApproverChangeAccess` before it writes anything.
 from collections.abc import Iterable
 
 from django.db.models import Model
+from import_export.enums import EntityType
 from rbac.access.effective import EffectivePermissions
 from rbac.access.resolver import PermissionResolver
 from rbac.models.enums import Permission, ResourceType
@@ -19,7 +20,6 @@ from tables.exceptions import (
     ApproversNeedMemberViewPermissionError,
     ApproversNeedRunPermissionError,
 )
-from tables.import_export.enums import EntityType
 from tables.import_export.serializers.human_approval_node import (
     APPROVER_MEMBER_EMAILS_FIELD,
     approver_member_emails_of,

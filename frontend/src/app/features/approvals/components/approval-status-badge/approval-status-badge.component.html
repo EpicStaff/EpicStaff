@@ -1,19 +1,12 @@
-<span
-    class="badge text-body-small"
-    [class]="'badge--' + tone()"
+<app-status-badge
+    [label]="label()"
+    [tone]="view().tone"
+    [icon]="view().icon"
 >
-    <span
-        class="badge__icon"
-        aria-hidden="true"
-    >
-        @if (icon(); as icon) {
-            <app-svg-icon
-                [icon]="icon.icon"
-                [size]="icon.size"
-            />
-        } @else {
-            <span class="badge__stop-square"></span>
-        }
-    </span>
-    <span class="badge__label">{{ label() }}</span>
-</span>
+    @if (!view().icon) {
+        <span
+            class="stop-square status-badge-mark"
+            aria-hidden="true"
+        ></span>
+    }
+</app-status-badge>

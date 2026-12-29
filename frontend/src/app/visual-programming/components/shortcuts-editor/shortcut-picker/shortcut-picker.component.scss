@@ -9,8 +9,7 @@
 .shortcut-picker__label {
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .shortcut-picker__input {
@@ -23,7 +22,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     transition: border-color 0.2s ease;
 
     &:hover,
@@ -33,7 +31,7 @@
     }
 
     &::placeholder {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }
 
@@ -48,7 +46,6 @@
     .shortcut-picker__label {
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         color: var(--color-text-secondary);
     }
 
@@ -58,7 +55,6 @@
         border-radius: var(--radius-lg);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 }
 
@@ -83,8 +79,7 @@
         padding: 4px 8px;
         font-size: var(--text-caption-size);
         font-weight: var(--text-caption-weight);
-        line-height: var(--text-caption-line-height);
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     .shortcut-picker__option,
@@ -93,8 +88,7 @@
         border-radius: 4px;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
-        color: var(--color-ks-transparent-text-80);
+        color: var(--color-text-primary);
     }
 
     .shortcut-picker__option {
@@ -106,7 +100,7 @@
 
         &:hover,
         &--active {
-            background: var(--color-ks-hover-row);
+            background: var(--color-hover-row);
             color: var(--color-text-primary);
         }
 
@@ -116,7 +110,7 @@
     }
 
     .shortcut-picker__empty {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &--page {
@@ -130,7 +124,6 @@
             padding: 8px 12px;
             font-size: var(--text-body-size);
             font-weight: var(--text-body-weight);
-            line-height: var(--text-body-line-height);
         }
     }
 }

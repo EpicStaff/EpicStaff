@@ -25,13 +25,11 @@
     height: var(--control-height-md);
     padding: 12px 8px;
     box-sizing: border-box;
-    // Figma's Line is #2B2D30; the nearest token is --color-ks-line (#2c2c2e).
-    border: 1px solid var(--color-ks-line);
+    border: 1px solid var(--color-line);
     background: transparent;
     color: var(--color-text-primary);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
-    line-height: var(--text-body-medium-line-height);
     cursor: pointer;
 
     &--first {
@@ -76,7 +74,6 @@
             padding: 0 8px;
             font-size: var(--text-body-small-large-size);
             font-weight: var(--text-body-small-large-weight);
-            line-height: var(--text-body-small-large-line-height);
         }
 
         .conversation-list-tabs__tab--first {

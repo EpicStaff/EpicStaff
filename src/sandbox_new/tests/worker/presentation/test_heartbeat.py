@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from foundation.transport.http import AsyncClient
+from worker.infrastructure.container_usage import ContainerUsage
 from worker.presentation.heartbeat import Heartbeat
 
 
@@ -78,3 +79,27 @@ async def test_a_failed_beat_does_not_stop_the_loop():
     await beat_until(heartbeat, handler, count=3)
 
     assert len(handler.requests) >= 3
+
+
+async def test_the_heartbeat_carries_the_usage_of_its_container():
+    handler = CountingHandler()
+    usage = ContainerUsage(cpu_seconds=2.5, memory_bytes=1048576, memory_limit_bytes=None)
+    heartbeat = Heartbeat(
+        client_for(handler),
+        lambda: set(),
+        guaranteed_slots=16,
+        interval=60,
+        container_usage=lambda: usage,
+        started_at=1798448606.5,
+    )
+
+    await beat_until(heartbeat, handler, count=1)
+
+    # No memory limit, so no limit in the beat.
+    assert json.loads(handler.requests[0].content) == {
+        "execution_ids": [],
+        "guaranteed_slots": 16,
+        "container_cpu_seconds": 2.5,
+        "container_memory_bytes": 1048576,
+        "started_at": 1798448606.5,
+    }

@@ -19,13 +19,13 @@ from agents.models import (
 from proxies.sandbox.models import SandboxCustomLibraryBinding, SandboxVenvBinding
 from rbac.models.enums import Permission, ResourceType
 
-from tables.import_export.enums import EntityType
-from tables.import_export.schemas import ImportSettings
+from import_export.enums import EntityType
+from import_export.schemas import ImportSettings
 from tables.models import ClassificationDecisionTableNode, Graph, PythonCode, PythonNode
-from tables.models.transfer_job_models import TransferJob
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.services.transfer_jobs.job_service import TransferJobService
-from tables.services.transfer_jobs.runner import TransferJobRunner
+from import_export.models import TransferJob
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.job_service import TransferJobService
+from import_export.transfer_jobs.runner import TransferJobRunner
 from tests.api_tests.role_grant_clients import FULL_CRUD, client_with_grants
 from tests.import_export_tests.test_custom_library_export import custom_venv, tool_on
 from tests.import_export_tests.venv_fakes import upstream_library, upstream_wheel
@@ -42,7 +42,7 @@ CARRIED_LIBRARY = {"name": "acme-core", "specification": ">=1.0", "is_custom": T
 @pytest.fixture(autouse=True)
 def no_queue(monkeypatch):
     # Jobs are run by hand here.
-    from tables.services.transfer_jobs import job_service
+    from import_export.transfer_jobs import job_service
 
     monkeypatch.setattr(job_service, "enqueue_transfer_job", lambda job: None)
 

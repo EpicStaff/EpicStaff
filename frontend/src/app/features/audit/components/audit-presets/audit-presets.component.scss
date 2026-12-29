@@ -24,7 +24,7 @@
     gap: 6px;
     min-width: 0;
     margin: 0;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .presets__select-all {
@@ -115,7 +115,7 @@
 
 .presets__state {
     margin: 8px 0;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     font-size: 12px;
 }
 
@@ -192,21 +192,21 @@
 
 .preset-card__mode {
     flex-shrink: 0;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     font-size: 11px;
 }
 
 .preset-card__author {
     overflow: hidden;
     margin-left: auto;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     font-size: 11px;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 .preset-card__hint {
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     font-size: 11px;
 }
 
@@ -282,7 +282,6 @@
     background: none;
     color: var(--color-text-secondary);
     font-size: 10px;
-    line-height: 1;
     cursor: pointer;
 
     &:is(:hover, :focus-visible) {
@@ -297,7 +296,7 @@
 }
 
 .preset-chip--more {
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 .preset-menu {
     width: max-content;
@@ -353,13 +352,13 @@
 }
 
 .preset-form__label {
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     font-size: 11px;
 }
 
 .preset-form__section {
     margin: 8px 0 2px;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     font-size: 11px;
     font-weight: 500;
     text-transform: uppercase;
@@ -437,7 +436,7 @@
 
 .preset-form__muted {
     margin: 0;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     font-size: 11px;
 }
 

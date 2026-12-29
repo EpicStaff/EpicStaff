@@ -1,10 +1,8 @@
-from tables.models.knowledge_models.graphrag_models import (
+from tables.models.knowledge_node_search_config_models import (
     KnowledgeNodeGraphRagBasicSearchConfig,
     KnowledgeNodeGraphRagDriftSearchConfig,
     KnowledgeNodeGraphRagGlobalSearchConfig,
     KnowledgeNodeGraphRagLocalSearchConfig,
-)
-from tables.models.knowledge_models.naive_rag_models import (
     KnowledgeNodeNaiveRagSearchConfig,
 )
 from tables.validators.search_config_validator import validate_proportion_sum

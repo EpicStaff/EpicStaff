@@ -1,0 +1,13 @@
+# Loads every dashboard in src/monitoring/grafana/dashboards. They are files of the repository:
+# a change made in the Grafana UI is not saved, edit the JSON file instead. A directory there is a
+# folder in Grafana: Services holds the dashboard of each service.
+apiVersion: 1
+
+providers:
+  - name: epicstaff
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards
+      foldersFromFilesStructure: true

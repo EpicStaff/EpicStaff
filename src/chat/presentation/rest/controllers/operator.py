@@ -16,6 +16,7 @@ from litestar.exceptions import ValidationException
 from litestar.params import Parameter
 from litestar.response import ServerSentEvent
 
+from presentation.monitoring.open_streams import counted_sse_stream
 from presentation.rest.guards import chats_guard
 from presentation.rest.request_context import bearer_token, last_event_id
 from presentation.rest.schemas import operator as schemas
@@ -508,7 +509,9 @@ class InboxStreamController(Controller):
         if not payload or payload.get("kind") != "inbox":
             raise InvalidTokenError("Invalid or expired stream ticket.")
         return ServerSentEvent(
-            await streams.inbox_stream(
-                int(payload["org_id"]), int(payload["user_id"]), last_event_id(request)
+            counted_sse_stream(
+                await streams.inbox_stream(
+                    int(payload["org_id"]), int(payload["user_id"]), last_event_id(request)
+                )
             )
         )

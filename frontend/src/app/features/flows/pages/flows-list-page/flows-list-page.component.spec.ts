@@ -39,6 +39,15 @@ const SUMMARY: ImportResult = {
     Flow: { total: 1, created: { count: 1, items: [{ id: 3, name: 'Orders' }] }, reused: { count: 0, items: [] } },
 };
 
+/** What the server reports for a config on a provider it does not have. */
+const LEFT_OUT = {
+    entity_type: 'LLMConfig',
+    entity_id: 4,
+    name: 'My Claude',
+    reason: 'provider_unavailable',
+    provider_name: 'xyz',
+};
+
 const CODE_TO_REVIEW: ReviewItem = { kind: 'mcp_tool', name: 'Search', transport: 'stdio' };
 const REFUSAL_BODY = {
     type: 'client_error',
@@ -101,7 +110,10 @@ function renderPage(selectedFlowIds: number[] = []): void {
             provideHttpClient(),
             provideHttpClientTesting(),
             { provide: ConfigService, useValue: { apiUrl: '/api/' } },
-            { provide: PermissionsService, useValue: { can: () => true, canAny: () => true } },
+            {
+                provide: PermissionsService,
+                useValue: { can: () => true, canAny: () => true, canEnterSecretValues: () => true },
+            },
             { provide: Dialog, useValue: { open: dialogOpen } },
             { provide: ConfirmationDialogService, useValue: { confirm } },
             { provide: ExportOptionsDialogService, useValue: { ask: () => exportOptionsAnswer } },
@@ -248,6 +260,108 @@ describe('FlowsListPageComponent flow import', () => {
                 expect.objectContaining({ data: { importResult: ENRICHED_SUMMARY } })
             );
             expect(toastError).not.toHaveBeenCalled();
+        });
+
+        it.each(['json', 'zip'])('warns once about what a %s import left out, next to its result', async (format) => {
+            const envelope = JSON.stringify({ main_entity: 'Flow', version: 6, Flow: [FLOW_IN_FILE] });
+            const result = { ...SUMMARY, skipped: [LEFT_OUT] };
+            if (format === 'json') {
+                file = new File([envelope], 'flow.json');
+                (await importFileWithoutCodeToReview()).flush(result);
+            } else {
+                file = storedZip('flows.zip', { 'export.json': envelope });
+                (await chooseFileToImport()).flush({ review_items: [] });
+                httpMock
+                    .expectOne((request) => request.url === IMPORT_JOBS_URL)
+                    .flush({ job_id: 'job-1' }, { status: 202, statusText: 'Accepted' });
+                const poll = await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-1/'));
+                poll.flush({ ...transferJob({ kind: 'import', status: 'completed' }), result });
+            }
+
+            expect(dialogOpen).toHaveBeenCalledWith(ImportResultDialogComponent, expect.anything());
+            expect(toastWarning).toHaveBeenCalledExactlyOnceWith(
+                expect.stringContaining('"My Claude"'),
+                15000,
+                'bottom-right',
+                { fullText: true }
+            );
+        });
+    });
+
+    describe('the secrets the import created, reused or left unbound', () => {
+        const SECRET_LEFT_UNBOUND = {
+            entity_type: 'PythonNode',
+            name: 'Fetch',
+            field: 'python_code',
+            secret_name: 'SLACK_TOKEN',
+            reason: 'not_found' as const,
+        };
+
+        function summaryWithSecrets(
+            created: { id: number; name: string }[],
+            reused: { id: number; name: string }[],
+            missing: (typeof SECRET_LEFT_UNBOUND)[]
+        ): ImportResult {
+            const secrets: ImportResult =
+                created.length + reused.length > 0
+                    ? {
+                          Secret: {
+                              total: created.length + reused.length,
+                              created: { count: created.length, items: created },
+                              reused: { count: reused.length, items: reused },
+                          },
+                      }
+                    : {};
+            return { ...SUMMARY, ...secrets, missing_secrets: missing };
+        }
+
+        const CREATED_REUSED_AND_UNBOUND = summaryWithSecrets(
+            [{ id: 11, name: 'OPENAI_KEY' }],
+            [{ id: 5, name: 'GITHUB_TOKEN' }],
+            [SECRET_LEFT_UNBOUND]
+        );
+
+        const warnings = (): string[] => toastWarning.mock.calls.map(([message]) => String(message));
+
+        async function importArchiveAsJob(result: ImportResult): Promise<void> {
+            file = storedZip('flows.zip', { 'export.json': JSON.stringify({ main_entity: 'Flow', version: 6 }) });
+            (await chooseFileToImport()).flush({ review_items: [] });
+            httpMock
+                .expectOne((request) => request.url === IMPORT_JOBS_URL)
+                .flush({ job_id: 'job-1' }, { status: 202, statusText: 'Accepted' });
+            const poll = await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-1/'));
+            poll.flush(transferJob({ kind: 'import', status: 'completed', result }));
+        }
+
+        it.each([
+            {
+                path: 'a plain JSON import',
+                importWith: async (result: ImportResult) => (await importFileWithoutCodeToReview()).flush(result),
+            },
+            { path: 'an archive import job', importWith: importArchiveAsJob },
+        ])(
+            'are told in one warning after $path: the placeholders and the names left unbound, not the reused',
+            async ({ importWith }) => {
+                await importWith(CREATED_REUSED_AND_UNBOUND);
+
+                await vi.waitFor(() => expect(warnings()).toHaveLength(1));
+                expect(warnings()[0]).toContain('OPENAI_KEY');
+                expect(warnings()[0]).toContain('Fetch — SLACK_TOKEN');
+                expect(warnings()[0]).not.toContain('GITHUB_TOKEN');
+                expect(dialogOpen).toHaveBeenCalledWith(ImportResultDialogComponent, expect.anything());
+            }
+        );
+
+        it.each([
+            { result: 'nothing about secrets', value: summaryWithSecrets([], [], []) },
+            { result: 'only reused secrets', value: summaryWithSecrets([], [{ id: 5, name: 'GITHUB_TOKEN' }], []) },
+        ])('show no warning when the import reports $result', async ({ value }) => {
+            (await importFileWithoutCodeToReview()).flush(value);
+
+            await vi.waitFor(() =>
+                expect(dialogOpen).toHaveBeenCalledWith(ImportResultDialogComponent, expect.anything())
+            );
+            expect(warnings()).toEqual([]);
         });
     });
 

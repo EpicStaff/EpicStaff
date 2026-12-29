@@ -2,36 +2,67 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from django.db import transaction
+from import_export.archive import ImportArchive
+from import_export.constants import DEPENDENCY_ORDER, NODE_ENTITY_TYPES, NODE_MAPPING_KEY
+from import_export.enums import EntityType
+from import_export.hooks import (
+    ImportGuardContext,
+    ImportSetupContext,
+    run_import_exclusions,
+    run_import_guards,
+    run_import_pre_transforms,
+    run_import_setups,
+)
+from import_export.id_mapper import IDMapper
+from import_export.import_context import ImportContext
+from import_export.preparation import (
+    convert_to_current_version,
+    leave_out_skipped_entities,
+    prepare_import_data,
+)
+from import_export.registry import EntityRegistry
 from loguru import logger
-from proxies.sandbox.services import CustomLibraryService, VenvService
 from rbac.authorship import record_last_edits
 from rbac.models import LastEditTrackedModel
 from rbac.models.enums import Permission
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from tables.import_export.archive import ImportArchive
-from tables.import_export.constants import DEPENDENCY_ORDER, NODE_ENTITY_TYPES, NODE_MAPPING_KEY
-from tables.import_export.default_model_choices import resolve_default_model_choices
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.permissions import created_resource_type
-from tables.import_export.preparation import (
-    convert_to_current_version,
-    leave_out_skipped_entities,
-    prepare_import_data,
-)
-from tables.import_export.registry import EntityRegistry
+from tables.import_export.secret_names import declared_secret_names
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
-from tables.services.approvals.approver_change_access import approver_change_access
-from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 
 # Node entity types that belong to a graph — handled via recreate_graph_children.
 # Start/end nodes are intentionally excluded: they are structural and every
 # graph already has them, so they are not part of partial export/import.
 _NODE_ENTITY_TYPES = NODE_ENTITY_TYPES - {EntityType.START_NODE, EntityType.END_NODE}
+
+
+def pasted_node_entries(export_data: dict) -> list[dict]:
+    """Return copies of the node entries a partial import pastes, each tagged with its `node_type`.
+
+    Every node list of `export_data` but the start and end nodes'; the tag lets
+    `GraphStrategy._create_nodes` dispatch each entry. The input is not modified.
+    """
+    nodes = []
+    for entity_type in _NODE_ENTITY_TYPES:
+        for node_data in export_data.get(entity_type, []):
+            node_copy = deepcopy(node_data)
+            node_copy["node_type"] = entity_type
+            nodes.append(node_copy)
+    return nodes
+
+
+def pasted_dependency_types(export_data: dict) -> list[EntityType]:
+    """The entity types a partial import takes from the file beside its nodes, in dependency order."""
+    return [
+        entity_type
+        for entity_type in DEPENDENCY_ORDER
+        if entity_type not in _NODE_ENTITY_TYPES
+        and entity_type != EntityType.GRAPH
+        and entity_type in export_data
+    ]
 
 
 @dataclass(frozen=True)
@@ -40,7 +71,8 @@ class PartialImportResult:
 
     `id_mapper` maps the file's dependency ids to the rows used in the active org; its
     `skipped` lists the file's unsupported entries (legacy nodes among them) and
-    switched-off ones, which are not in `content`.
+    switched-off ones, which are not in `content`, and the models whose provider this
+    server lacks with the configs on them.
     `content` holds the file's nodes and the edges between them in the shape of
     `GET /graphs/{id}/` (every `GraphSerializer` node list plus `edge_list`). None of
     it exists in the database: the client adds it to the canvas, and the flow save
@@ -49,6 +81,18 @@ class PartialImportResult:
 
     id_mapper: IDMapper
     content: dict
+    registry: EntityRegistry
+
+    def summary(self) -> dict:
+        """Return the dependencies created and reused per entity type, and the `Secret` entry.
+
+        See `IDMapper.get_import_summary`; the names left unbound are `missing_secrets()`.
+        """
+        return self.id_mapper.get_import_summary(self.registry)
+
+    def missing_secrets(self) -> list[dict]:
+        """Return the names the nodes' and dependencies' code was left unbound from."""
+        return self.id_mapper.secret_binder.missing_secrets()
 
 
 class PartialImportService:
@@ -80,14 +124,18 @@ class PartialImportService:
 
         The target graph is left untouched: no nodes, edges, node numbers, version or
         last edit. Dependencies created here stay even if the client discards the
-        returned content.
+        returned content, and so do the placeholder secrets created for names the
+        organization lacked: each node's `python_code.secrets` in `content` already
+        shows them. The returned IDMapper's `secret_binder` lists those secrets, the
+        existing secrets the nodes were bound to and the names left unbound.
 
         Args:
             graph: Graph the nodes are prepared for. Nodes are validated against it
                 and numbered from its counter, but not added to it.
             effective_permissions: `None` means a trusted internal caller: the
-                permission checks (CREATE on new dependencies, and USE for trigger
-                nodes and for approvers) are skipped.
+                permission checks (CREATE on new dependencies, and the import guards'
+                USE for trigger nodes, for approvers and on secrets for code naming
+                them) are skipped, and no placeholder secret is created.
             serializer_context: Context for the read serializers rendering
                 `content`, normally the view's serializer context.
             archive: The uploaded `.zip`, open, when the file is one; strategies read
@@ -97,6 +145,8 @@ class PartialImportService:
             ValidationError: The file's version is not a whole number, is newer than
                 this release reads, or has no conversion path; or the file is
                 malformed.
+            CodeWithSecretsRequiresSecretsUsePermissionError: The imported code names a
+                secret and the caller lacks USE on secrets.
         """
         # Brought to the current version first, like a full import. A file without a
         # version is converted from version 1: node files carried none until now, so
@@ -105,31 +155,40 @@ class PartialImportService:
         export_data = convert_to_current_version(export_data)
         # Nodes are collected from the prepared bundle: preparation may repoint
         # their surface lists, and the default model choices may set their own config.
-        export_data = resolve_default_model_choices(prepare_import_data(export_data), org_id)
+        export_data = run_import_pre_transforms(
+            prepare_import_data(export_data, organization_id=org_id), organization_id=org_id
+        )
         export_data, skipped = leave_out_skipped_entities(export_data, self.registry)
-        nodes_data = self._collect_nodes(export_data)
+        export_data, excluded = run_import_exclusions(export_data)
+        nodes_data = pasted_node_entries(export_data)
         if not nodes_data:
             raise ValidationError({"detail": "No nodes found in the import file."})
 
         id_mapper = IDMapper()
-        id_mapper.skipped = skipped
-        # A trigger node among the imported nodes is live once saved, so the import
-        # needs flows:USE; refused here, before the transaction opens, so nothing is
-        # written. Only the collected node entries are imported, so only they count.
-        if effective_permissions is not None and TriggerNodeInspector.has_any_in_node_entries(
-            nodes_data
-        ):
-            trigger_node_access.assert_may_recreate(effective_permissions)
-        # The pasted nodes are saved later by the flow save, but a paste that brings
-        # approvers is refused here, so the editor never shows nodes it cannot save.
-        if effective_permissions is not None:
-            approver_change_access.assert_may_paste(effective_permissions, nodes_data)
+        id_mapper.skipped = [*skipped, *excluded]
+        # Refused here, before the transaction opens, so nothing is written: a pasted
+        # trigger node needs flows:USE, pasted approvers need the approver change access,
+        # code naming secrets needs secrets:USE.
+        run_import_guards(
+            ImportGuardContext(
+                export_data=export_data,
+                effective_permissions=effective_permissions,
+                user=user,
+                organization_id=org_id,
+                site="partial",
+                stage="after_prepare",
+            )
+        )
+        run_import_setups(
+            id_mapper,
+            ImportSetupContext(
+                effective_permissions=effective_permissions, user=user, organization_id=org_id
+            ),
+        )
 
-        # Venvs are created in the sandbox service, which the transaction does not
-        # cover; a rollback has to undo them by hand.
-        created_venv_ids: list[int] = []
-        # Custom libraries too; removed after the venvs that install them.
-        created_custom_library_ids: list[str] = []
+        # What strategies create outside the transaction (in other services, in object
+        # storage); a rollback has to undo it by hand.
+        import_context = ImportContext()
 
         try:
             with transaction.atomic():
@@ -141,11 +200,16 @@ class PartialImportService:
                     org_id=org_id,
                     user=user,
                     effective_permissions=effective_permissions,
-                    created_venv_ids=created_venv_ids,
-                    created_custom_library_ids=created_custom_library_ids,
+                    import_context=import_context,
                     archive=archive,
                 )
                 record_last_edits(created_dependencies, user)
+                # Placeholder secrets for the nodes' names are created here, with the
+                # dependencies: the nodes are bound in the block below, which is rolled
+                # back, and a placeholder made there would be rolled back with them.
+                id_mapper.secret_binder.resolve(
+                    name for node_data in nodes_data for name in declared_secret_names(node_data)
+                )
 
                 # Step 2: create the nodes and edges in the target graph, render them, then
                 # roll them back. Creating them runs every node strategy's validation,
@@ -177,11 +241,10 @@ class PartialImportService:
                     )
                     transaction.set_rollback(True)
         except Exception:
-            VenvService().remove_upstream(created_venv_ids)
-            CustomLibraryService().remove_upstream(created_custom_library_ids)
+            import_context.discard_created()
             raise
 
-        return PartialImportResult(id_mapper=id_mapper, content=content)
+        return PartialImportResult(id_mapper=id_mapper, content=content, registry=self.registry)
 
     @staticmethod
     def _serialize_content(graph: Graph, new_node_ids: set[int], context: dict) -> dict:
@@ -208,8 +271,7 @@ class PartialImportService:
         org_id: int | None = None,
         user=None,
         effective_permissions=None,
-        created_venv_ids: list[int] | None = None,
-        created_custom_library_ids: list[str] | None = None,
+        import_context: ImportContext | None = None,
         archive: ImportArchive | None = None,
     ) -> list[LastEditTrackedModel]:
         """Import all non-node, non-graph entity types in dependency order.
@@ -218,11 +280,7 @@ class PartialImportService:
         rows of that org are reused; denials are raised once, inside the caller's atomic
         block, so nothing persists. Returns the created rows that record their last edit.
         """
-        dep_types = [
-            et
-            for et in DEPENDENCY_ORDER
-            if et not in _NODE_ENTITY_TYPES and et != EntityType.GRAPH and et in export_data
-        ]
+        dep_types = pasted_dependency_types(export_data)
 
         denied_resources = set()
         created_resources: list[LastEditTrackedModel] = []
@@ -239,7 +297,9 @@ class PartialImportService:
             strategy = self.registry.get_strategy(entity_type)
             for entity_data in export_data.get(entity_type, []):
                 old_id = entity_data["id"]
-                existing = strategy.find_existing(entity_data, id_mapper, org_id=org_id)
+                existing = strategy.find_reused(
+                    entity_data, id_mapper, is_main=False, org_id=org_id
+                )
                 was_created = existing is None
 
                 if was_created and effective_permissions is not None:
@@ -247,7 +307,14 @@ class PartialImportService:
                         entity_type,
                         *strategy.nested_entity_types(entity_data),
                     ):
-                        resource = created_resource_type(created_type, entity_data)
+                        # A type with no strategy is created without a permission check.
+                        resource = (
+                            self.registry.get_strategy(created_type).created_resource_type(
+                                entity_data
+                            )
+                            if self.registry.has_strategy(created_type)
+                            else None
+                        )
                         if resource is not None and not effective_permissions.can(
                             resource, Permission.CREATE
                         ):
@@ -260,8 +327,7 @@ class PartialImportService:
                     org_id=org_id,
                     user=user,
                     effective_permissions=effective_permissions,
-                    created_venv_ids=created_venv_ids,
-                    created_custom_library_ids=created_custom_library_ids,
+                    import_context=import_context,
                     archive=archive,
                 )
                 if instance is not None:
@@ -273,16 +339,3 @@ class PartialImportService:
             names = ", ".join(sorted(r.value for r in denied_resources))
             raise PermissionDenied(f"Missing CREATE permission on: {names}. No changes were made.")
         return created_resources
-
-    def _collect_nodes(self, export_data: dict) -> list:
-        """
-        Gather node dicts from all node entity types and tag each with
-        node_type so GraphStrategy._create_nodes can dispatch correctly.
-        """
-        nodes = []
-        for entity_type in _NODE_ENTITY_TYPES:
-            for node_data in export_data.get(entity_type, []):
-                node_copy = deepcopy(node_data)
-                node_copy["node_type"] = entity_type
-                nodes.append(node_copy)
-        return nodes

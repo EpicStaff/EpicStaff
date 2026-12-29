@@ -19,6 +19,7 @@ import {
     PaginationControlsComponent,
     SelectComponent,
     SelectItem,
+    StatusBadgeComponent,
     StopButtonComponent,
 } from '@shared/components';
 import { SESSION_LIST_DEFAULT_PAGE_SIZE } from '@shared/constants';
@@ -66,6 +67,7 @@ function pageSizeItems(preferredSize: number): SelectItem[] {
         SelectComponent,
         HasPermissionDirective,
         StopButtonComponent,
+        StatusBadgeComponent,
         MatTooltip,
     ],
     templateUrl: './global-sessions-list.component.html',

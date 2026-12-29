@@ -3,7 +3,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime
 
-from tables.import_export.export_tabular_projections.base import TabularProjection
+from import_export.export_tabular_projections.base import TabularProjection
 
 _STREAM_TYPES = {"task_node_stream", "agent_node_stream"}
 _TOKEN_FIELDS = ("prompt_tokens", "completion_tokens", "cached_prompt_tokens", "total_tokens")

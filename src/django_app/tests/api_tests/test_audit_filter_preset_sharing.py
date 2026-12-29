@@ -7,8 +7,8 @@ import pytest
 from django.urls import reverse
 
 from rbac.models import OrganizationUser
-from tables.import_export.enums import EntityType
-from tables.models import TransferJob
+from import_export.enums import EntityType
+from import_export.models import TransferJob
 from tables.models.audit_filter_preset_models import AuditFilterPreset
 from tests.helpers import data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

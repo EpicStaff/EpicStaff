@@ -12,13 +12,14 @@ import pytest
 
 from tables.models import Graph, GraphTag, PythonCode, PythonNode
 from ai_models.models import LLMConfig
-from tables.import_export.constants import IMPORT_VERSION
-from tables.import_export.enums import EntityType, NodeType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.import_service import ImportService
-from tables.import_export.schemas import ImportSettings
-from tables.import_export.preparation import leave_out_skipped_entities
+from import_export.constants import IMPORT_VERSION
+from import_export.enums import EntityType
+from tables.node_types import NodeType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
+from import_export.services.import_service import ImportService
+from import_export.schemas import ImportSettings
+from import_export.preparation import leave_out_skipped_entities
 from django.urls import reverse
 from rest_framework import status
 from tables.import_export.services.partial_export_service import (

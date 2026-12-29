@@ -25,7 +25,7 @@ from agents.models import AgentDefinition, Surface
 from rbac.models import OrganizationUser, Role
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 from ai_models.models import DecisionConfig
 from tables.models import Graph, StartNode
 from realtime.models import (

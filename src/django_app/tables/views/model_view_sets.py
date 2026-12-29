@@ -23,6 +23,24 @@ from drf_spectacular.utils import (
     extend_schema_view,
     inline_serializer,
 )
+from import_export.enums import EntityType
+from import_export.models import TransferJob
+from import_export.registry import entity_registry
+from import_export.serializers import (
+    ExportJobCreatedSerializer,
+    KnowledgeExportJobCreateSerializer,
+)
+from import_export.services.import_export_service import (
+    ViewSetImportExportService,
+    opened_sync_import,
+)
+from import_export.services.import_service import ImportSettings
+from import_export.transfer_jobs.export_definitions import export_definition
+from import_export.views.mixins import (
+    EXPORT_JOB_THROTTLE_CLASSES,
+    ExportJobActionMixin,
+    InspectActionMixin,
+)
 from rbac.access.action_map import DEFAULT_ACTION_MAP, FLOW_CONTENT_ACTION_MAP
 from rbac.access.asserts import assert_org_permission
 from rbac.access.gates import (
@@ -70,9 +88,7 @@ from tables.constants.decision_table_constants import (
     CONDITION_GROUP_INPUT_FIELDS,
     CONDITION_INPUT_FIELDS,
 )
-from tables.exceptions import (
-    GraphNotFoundError,
-)
+from tables.exceptions import GraphNotFoundError
 from tables.filters import (
     KeyValueTableEntryOrderingFilter,
     LabelFilterBackend,
@@ -88,9 +104,6 @@ from tables.graph_versioning.serializers import (
     RestoreVersionInputSerializer,
 )
 from tables.graph_versioning.services import GraphVersioningService
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.import_service import ImportSettings
 from tables.import_export.services.partial_import_service import PartialImportService
 from tables.models import (
     AgentNode,
@@ -112,7 +125,6 @@ from tables.models import (
     StartNode,
     SubGraphNode,
     TaskNode,
-    TransferJob,
 )
 from tables.models.audit_filter_preset_models import (
     AUDIT_PRESET_DOMAIN_RESOURCE_TYPES,
@@ -198,8 +210,6 @@ from tables.serializers.serializers import (
 )
 from tables.serializers.transfer_job_serializers import (
     ClassificationDecisionTableExportJobCreateSerializer,
-    ExportJobCreatedSerializer,
-    KnowledgeExportJobCreateSerializer,
 )
 from tables.serializers.utils.mixins import assert_node_ref_in_graph
 from tables.services.approvals.approver_change_access import approver_change_access
@@ -218,10 +228,6 @@ from tables.services.delete_services import (
 )
 from tables.services.graph_bulk_save_service import GraphBulkSaveService
 from tables.services.graph_bulk_save_service.registry import TRIGGER_NODE_LIST_KEYS
-from tables.services.import_export_service import (
-    ViewSetImportExportService,
-    opened_sync_import,
-)
 from tables.services.key_value_table_service import KeyValueTableService
 from tables.services.recycle_bin.sources import RecycleBinSource
 from tables.services.redis_service import RedisService
@@ -241,7 +247,6 @@ from tables.services.secrets.secret_use_checks import (
 )
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.telegram_trigger_service import TelegramTriggerService
-from tables.services.transfer_jobs.export_definitions import export_definition
 from tables.services.trigger_nodes import TriggerNodeInspector, trigger_node_access
 from tables.services.webhook_trigger_service import WebhookTriggerService
 from tables.swagger_schemas.audit_filter_preset_schemas import (
@@ -255,7 +260,6 @@ from tables.swagger_schemas.bulk_delete_schemas import (
     GRAPH_VERSION_BULK_DELETE_POST,
 )
 from tables.swagger_schemas.common_schemas import (
-    FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
     FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
 )
 from tables.swagger_schemas.graph_copy_schemas import GRAPH_COPY_POST
@@ -285,11 +289,8 @@ from tables.swagger_schemas.webhook_schemas import (
 from tables.utils.helpers import natural_sort_key
 from tables.validators.knowledge_node_validator import KnowledgeNodeValidator
 from tables.views.mixins import (
-    EXPORT_JOB_THROTTLE_CLASSES,
     BulkDeleteActionMixin,
     CopyActionMixin,
-    ExportJobActionMixin,
-    InspectActionMixin,
     TriggerNodeUsePermissionMixin,
 )
 from tables.views.recycle_bin_mixins import (
@@ -376,7 +377,7 @@ class GraphViewSet(
     copy_service_class = GraphCopyService
     copy_serializer_class = GraphLightSerializer
     delete_service_class = GraphDeleteService
-    export_job_definition = export_definition(TransferJob.MainEntity.FLOW)
+    export_job_main_entity = TransferJob.MainEntity.FLOW
     export_job_request_serializer_class = KnowledgeExportJobCreateSerializer
 
     serializer_class = GraphSerializer
@@ -544,9 +545,20 @@ class GraphViewSet(
         request={"multipart/form-data": ImportRequestSerializer},
         responses={
             200: OpenApiResponse(
-                description="Import summary by entity type, plus `skipped`: the file's entries left out"
+                description=(
+                    "Import summary by entity type, plus `skipped`: the file's entries left "
+                    "out. Its `Secret` entry "
+                    "(`total`, `created`, `reused`, items `{id, name}`) lists the placeholder "
+                    "secrets created for secret names the organization lacked and the "
+                    "existing secrets the imported code was bound to; it is absent when "
+                    "neither happened. Beside it, `missing_secrets` (`{entity_type, "
+                    "name, field, secret_name, reason}` per name left unbound; reason "
+                    "`not_found`, `in_recycle_bin`, `invalid_name` or `not_referenceable`; "
+                    "without secrets:READ, `in_recycle_bin` and `not_referenceable` are "
+                    "reported as `not_found`)."
+                )
             ),
-            403: FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
+            403: FLOW_WITH_TRIGGER_NODES_OR_SECRET_CODE_403_RESPONSE,
         },
     )
     @action(detail=False, methods=["post"], url_path="import")
@@ -598,8 +610,9 @@ class GraphViewSet(
         return Response(
             {
                 "content": result.content,
-                "summary": result.id_mapper.get_detailed_summary(entity_registry),
+                "summary": result.summary(),
                 "skipped": result.id_mapper.skipped,
+                "missing_secrets": result.missing_secrets(),
             },
             status=status.HTTP_200_OK,
         )
@@ -1474,9 +1487,7 @@ class ClassificationDecisionTableNodeModelViewSet(
     serializer_class = ClassificationDecisionTableNodeSerializer
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ["graph"]
-    export_job_definition = export_definition(
-        TransferJob.MainEntity.CLASSIFICATION_DECISION_TABLE_NODE
-    )
+    export_job_main_entity = TransferJob.MainEntity.CLASSIFICATION_DECISION_TABLE_NODE
     export_job_request_serializer_class = ClassificationDecisionTableExportJobCreateSerializer
 
     def __init__(self, *args, **kwargs):
@@ -2016,7 +2027,7 @@ class AuditFilterPresetViewSet(OrgScopedViewSetMixin, ExportJobActionMixin, view
     }
     queryset = AuditFilterPreset.objects.select_related("created_by")
     serializer_class = AuditFilterPresetSerializer
-    export_job_definition = export_definition(TransferJob.MainEntity.AUDIT_FILTER_PRESET)
+    export_job_main_entity = TransferJob.MainEntity.AUDIT_FILTER_PRESET
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

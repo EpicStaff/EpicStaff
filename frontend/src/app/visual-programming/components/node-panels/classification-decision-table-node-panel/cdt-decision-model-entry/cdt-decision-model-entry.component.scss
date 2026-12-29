@@ -24,7 +24,6 @@
         color: var(--color-text-secondary);
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-medium-weight);
-        line-height: var(--text-body-medium-line-height);
     }
 }
 
@@ -54,7 +53,6 @@
         color: var(--color-text-secondary);
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-medium-weight);
-        line-height: var(--text-body-medium-line-height);
     }
 }
 
@@ -105,7 +103,6 @@
         color: var(--color-text-secondary);
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
     }
 }
 
@@ -133,13 +130,11 @@
     justify-content: space-between;
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
-    line-height: var(--text-body-medium-line-height);
 }
 
 .question__removed-instructions {
     margin: 0;
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     white-space: pre-wrap;
 }

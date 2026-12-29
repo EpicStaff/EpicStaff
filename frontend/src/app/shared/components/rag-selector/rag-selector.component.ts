@@ -21,7 +21,8 @@ import { linkOverlayToModalDialog } from '@shared/utils';
 import { filter } from 'rxjs';
 
 import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow.directive';
-import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
+import { StatusBadgeComponent } from '../status-badge/status-badge.component';
+import { StatusBadgeTone } from '../status-badge/status-badge.model';
 import { TooltipComponent } from '../tooltip/tooltip.component';
 
 export type RagSelectorStatus = 'new' | 'processing' | 'completed' | 'warning' | 'failed';
@@ -40,15 +41,15 @@ export interface RagSelectorValue {
 interface RagStatusDisplay {
     text: string;
     icon: string;
-    color: string;
+    tone: StatusBadgeTone;
 }
 
 const RAG_STATUS_DISPLAY: Record<RagSelectorStatus, RagStatusDisplay> = {
-    new: { text: 'Indexing', icon: 'processing', color: 'var(--color-ks-status-blue)' },
-    processing: { text: 'Indexing', icon: 'processing', color: 'var(--color-ks-status-blue)' },
-    completed: { text: 'Ready', icon: 'check', color: 'var(--color-ks-status-completed)' },
-    warning: { text: 'Warning', icon: 'warning', color: 'var(--color-ks-status-warning)' },
-    failed: { text: 'Failed', icon: 'x', color: 'var(--color-ks-status-failed)' },
+    new: { text: 'Indexing', icon: 'processing', tone: 'info' },
+    processing: { text: 'Indexing', icon: 'processing', tone: 'info' },
+    completed: { text: 'Ready', icon: 'check', tone: 'accent' },
+    warning: { text: 'Warning', icon: 'warning', tone: 'warning' },
+    failed: { text: 'Failed', icon: 'x', tone: 'error' },
 };
 
 @Component({
@@ -58,7 +59,7 @@ const RAG_STATUS_DISPLAY: Record<RagSelectorStatus, RagStatusDisplay> = {
         MatTooltip,
         OverlayModule,
         TooltipComponent,
-        AppSvgIconComponent,
+        StatusBadgeComponent,
         TooltipOnOverflowDirective,
     ],
     templateUrl: './rag-selector.component.html',

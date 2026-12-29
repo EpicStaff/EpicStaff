@@ -1,6 +1,5 @@
-from .litellm_embedder import CohereLiteLLMEmbedder, LiteLLMEmbedder
+from .litellm_embedder import LiteLLMEmbedder
 
 __all__ = [
-    "CohereLiteLLMEmbedder",
     "LiteLLMEmbedder",
 ]

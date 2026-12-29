@@ -10,8 +10,9 @@ import json
 import pytest
 from rest_framework import status
 
-from tables.import_export.enums import EntityType
-from tables.models import Graph, TransferJob
+from import_export.enums import EntityType
+from tables.models import Graph
+from import_export.models import TransferJob
 from tables.models.graph_models import DecisionTableNode, Edge, PythonNode
 from tables.models.python_models import PythonCode
 

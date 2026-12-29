@@ -47,7 +47,6 @@
         margin: 0;
         color: var(--color-text-primary);
         font-size: var(--text-h1-hero-size);
-        line-height: var(--text-h1-hero-line-height);
         font-weight: var(--text-h1-hero-weight);
     }
 
@@ -55,7 +54,6 @@
         margin: 0;
         color: var(--color-text-secondary);
         font-size: var(--text-h4-size);
-        line-height: var(--text-h4-line-height);
         font-weight: var(--text-h4-weight);
         text-align: center;
     }
@@ -112,6 +110,5 @@
 
     &__arrow {
         font-size: 0.875rem;
-        line-height: 1;
     }
 }

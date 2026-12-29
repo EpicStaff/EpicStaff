@@ -8,6 +8,7 @@ so it is replaced; so is ConversationService, which would connect to the AI prov
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from prometheus_client import REGISTRY
 
 from infrastructure.persistence.connection_repository import ConnectionRepository
 from src.shared.models import RealtimeAgentChatData
@@ -96,6 +97,50 @@ async def _connect(monkeypatch, user_info, connection_key="key", token=TOKEN, sa
     ws.close = AsyncMock()
     await main_module.root(websocket=ws, model=None, connection_key=connection_key, db_session=None)
     return ws
+
+
+def _open_websockets() -> float:
+    return REGISTRY.get_sample_value("epicstaff_open_streams", {"kind": "websocket"}) or 0
+
+
+async def test_a_session_counts_as_an_open_websocket_while_it_runs(monkeypatch):
+    from api import main as main_module
+
+    open_during_the_session = []
+
+    class WatchingConversationService:
+        def __init__(self, **kwargs):
+            pass
+
+        async def execute(self):
+            open_during_the_session.append(_open_websockets())
+
+    monkeypatch.setattr(main_module, "ConversationService", WatchingConversationService)
+    open_before = _open_websockets()
+
+    await _connect(monkeypatch, MEMBER, connection_key="k-open", saved=_chat_data("k-open"))
+
+    assert open_during_the_session == [open_before + 1]
+    assert _open_websockets() == open_before
+
+
+async def test_a_session_that_fails_no_longer_counts_as_an_open_websocket(monkeypatch):
+    from api import main as main_module
+
+    class FailingConversationService:
+        def __init__(self, **kwargs):
+            pass
+
+        async def execute(self):
+            raise RuntimeError("the provider connection broke")
+
+    monkeypatch.setattr(main_module, "ConversationService", FailingConversationService)
+    open_before = _open_websockets()
+
+    with pytest.raises(RuntimeError):
+        await _connect(monkeypatch, MEMBER, connection_key="k-fails", saved=_chat_data("k-fails"))
+
+    assert _open_websockets() == open_before
 
 
 @pytest.mark.parametrize(

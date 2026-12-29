@@ -24,8 +24,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
-    // As app-button's label (.btn-content).
-    line-height: 1.25;
     transition: border-color 0.15s ease;
 
     &--small {
@@ -33,7 +31,6 @@
         border-radius: var(--radius-sm);
         font-size: var(--text-caption-size);
         font-weight: var(--text-caption-weight);
-        line-height: var(--text-caption-line-height);
     }
 
     &--selected {
@@ -181,7 +178,6 @@
     background: transparent;
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
 
     &.bulk-select--selected {
         border-color: var(--accent-color);
@@ -257,7 +253,6 @@
         color: var(--color-text-primary);
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         text-align: left;
         white-space: nowrap;
         cursor: pointer;
@@ -294,6 +289,5 @@
         height: 28px;
         font-size: var(--text-caption-size);
         font-weight: var(--text-caption-weight);
-        line-height: var(--text-caption-line-height);
     }
 }

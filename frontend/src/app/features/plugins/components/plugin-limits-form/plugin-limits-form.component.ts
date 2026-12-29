@@ -6,6 +6,7 @@ import {
     FetchErrorStateComponent,
     InputNumberComponent,
     LoadingSpinnerComponent,
+    StatusBadgeComponent,
 } from '@shared/components';
 import { ApiErrorDetail } from '@shared/models';
 import { catchError, finalize, of, switchMap, tap } from 'rxjs';
@@ -26,7 +27,6 @@ import {
     PLUGIN_LIMIT_LABELS,
 } from '../../utils/plugin-display.util';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
-import { PluginBadgeComponent } from '../plugin-badge/plugin-badge.component';
 
 /** The numeric limits, in display order. */
 const NUMERIC_LIMIT_KEYS: readonly PluginNumericLimitKey[] = [
@@ -85,7 +85,7 @@ interface NumericLimitRow {
         FetchErrorStateComponent,
         InputNumberComponent,
         LoadingSpinnerComponent,
-        PluginBadgeComponent,
+        StatusBadgeComponent,
     ],
     templateUrl: './plugin-limits-form.component.html',
     styleUrl: './plugin-limits-form.component.scss',

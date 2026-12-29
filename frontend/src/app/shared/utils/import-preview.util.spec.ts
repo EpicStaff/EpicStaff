@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { SkippedImportEntry } from '../../core/models/import-result.model';
+import { EntityTypeResult, MissingImportSecret, SkippedImportEntry } from '../../core/models/import-result.model';
 import { buildPreviewImportResult, enrichImportResult } from './import-preview.util';
 
 describe('buildPreviewImportResult', () => {
@@ -81,12 +81,30 @@ describe('enrichImportResult', () => {
         reason: 'disabled',
     };
 
+    const SECRET_LEFT_UNBOUND: MissingImportSecret = {
+        entity_type: 'PythonNode',
+        name: 'Fetch',
+        field: 'python_code',
+        secret_name: 'SLACK_TOKEN',
+        reason: 'not_found',
+    };
+    const SECRETS_CREATED_AND_REUSED: EntityTypeResult = {
+        total: 2,
+        created: { count: 1, items: [{ id: 11, name: 'OPENAI_KEY' }] },
+        reused: { count: 1, items: [{ id: 5, name: 'GITHUB_TOKEN' }] },
+    };
+
     it.each([
-        { skippedEntries: 'none', skipped: [] },
-        { skippedEntries: 'a voice config', skipped: [VOICE_CONFIG_LEFT_OUT] },
+        { lists: 'empty lists and no Secret entry', skipped: [], secrets: {}, missing_secrets: [] },
+        {
+            lists: 'a voice config, a Secret entry and names left unbound',
+            skipped: [VOICE_CONFIG_LEFT_OUT],
+            secrets: { Secret: SECRETS_CREATED_AND_REUSED },
+            missing_secrets: [SECRET_LEFT_UNBOUND],
+        },
     ])(
-        'keeps the skipped list ($skippedEntries) as the server sent it, next to the enriched entities',
-        ({ skipped }) => {
+        'keeps the skipped list, the Secret entry and the missing list ($lists) as the server sent them, next to the enriched entities',
+        ({ skipped, secrets, missing_secrets }) => {
             const enriched = enrichImportResult(
                 {
                     Flow: {
@@ -95,11 +113,15 @@ describe('enrichImportResult', () => {
                         reused: { count: 0, items: [] },
                     },
                     skipped,
+                    ...secrets,
+                    missing_secrets,
                 },
                 { Flow: [{ id: 9, name: 'Billing', description: 'Bills customers' }] }
             );
 
             expect(enriched.skipped).toEqual(skipped);
+            expect(enriched['Secret']).toEqual((secrets as { Secret?: EntityTypeResult }).Secret);
+            expect(enriched.missing_secrets).toEqual(missing_secrets);
             expect(enriched.Flow!.created.items).toEqual([{ id: 9, name: 'Billing', description: 'Bills customers' }]);
         }
     );

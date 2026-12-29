@@ -105,8 +105,9 @@
         appTableCell="status"
         let-row
     >
-        <app-rbac-status-badge
-            [modifier]="row['status']"
+        <app-status-badge
+            [tone]="statusTone(row['status'])"
+            [dot]="true"
             [label]="row['status'] === 'active' ? 'Active' : 'Deactivated'"
             [icon]="row['status'] === 'deactivated' ? 'clock' : null"
         />

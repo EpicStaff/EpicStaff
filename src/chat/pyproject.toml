@@ -6,10 +6,11 @@ authors = [{ name = "EpicStaff" }]
 requires-python = "==3.12.10"
 dependencies = [
     "alembic==1.20.0",
-    "foundation[cryptographer,litestar]",
+    "foundation[cryptographer,litestar,monitoring]",
     "httpx==0.28.1",
     "litestar==2.24.0",
     "loguru==0.7.3",
+    "prometheus-client==0.27.0",
     "psycopg[binary]==3.3.4",
     "pydantic==2.13.4",
     "pyjwt==2.15.1",

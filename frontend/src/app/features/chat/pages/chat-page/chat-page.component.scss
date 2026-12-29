@@ -69,8 +69,7 @@
     // squeeze them.
     .header-actions .desk-icon-action {
         @include column-toggle.button;
-        // Figma's Line is #2B2D30; the nearest token is --color-ks-line (#2c2c2e).
-        border-color: var(--color-ks-line);
+        border-color: var(--color-line);
     }
 
     // A small outlined control, like the desk status beside the title: 28px tall, 8px either side.
@@ -113,7 +112,6 @@
         &--snippet {
             font-size: var(--text-body-small-large-size);
             font-weight: var(--text-body-small-large-weight);
-            line-height: var(--text-body-small-large-line-height);
         }
     }
 }
@@ -155,7 +153,6 @@
         padding: 24px;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         color: var(--color-text-secondary);
         text-align: center;
         margin: auto;

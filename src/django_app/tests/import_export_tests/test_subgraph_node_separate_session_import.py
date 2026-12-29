@@ -4,8 +4,8 @@ import copy
 
 import pytest
 
-from tables.import_export.enums import EntityType
-from tables.import_export.schemas import ImportSettings
+from import_export.enums import EntityType
+from import_export.schemas import ImportSettings
 from tables.models import Graph, SubGraphNode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 

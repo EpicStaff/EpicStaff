@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, signal, ViewEncapsulation } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { StatusBadgeComponent } from '@shared/components';
 import { ICellRendererParams } from 'ag-grid-community';
 
 import { PromptConfig } from '../../../../../core/models/classification-decision-table.model';
@@ -24,7 +25,7 @@ interface PromptTooltipParams extends ICellRendererParams {
  */
 @Component({
     selector: 'app-prompt-tooltip-renderer',
-    imports: [MatTooltipModule],
+    imports: [MatTooltipModule, StatusBadgeComponent],
     template: `
         <div class="prompt-id-cell">
             @if (!value()) {
@@ -32,7 +33,13 @@ interface PromptTooltipParams extends ICellRendererParams {
             }
             @if (value()) {
                 @if (isDeleted()) {
-                    <span class="deleted-prompt-badge"> <i class="ti ti-alert-triangle"></i> Deleted </span>
+                    <!-- The text variant: a 28px chip would fill the 28px row edge to edge. -->
+                    <app-status-badge
+                        variant="text"
+                        tone="error"
+                        icon="alert-triangle"
+                        label="Deleted"
+                    />
                 }
                 @if (!isDeleted()) {
                     <div class="prompt-chip">
@@ -119,22 +126,6 @@ interface PromptTooltipParams extends ICellRendererParams {
             .select-placeholder .ti {
                 font-size: 0.75rem;
                 opacity: 0.7;
-            }
-            .deleted-prompt-badge {
-                display: inline-flex;
-                align-items: center;
-                gap: 4px;
-                padding: 2px 8px;
-                background: rgba(255, 59, 48, 0.15);
-                color: var(--error-color, #ff3b30);
-                border: 1px solid rgba(255, 59, 48, 0.35);
-                border-radius: 10px;
-                font-size: 0.6875rem;
-                font-weight: 500;
-                white-space: nowrap;
-            }
-            .deleted-prompt-badge .ti {
-                font-size: 0.75rem;
             }
         `,
     ],

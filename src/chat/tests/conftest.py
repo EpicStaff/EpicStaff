@@ -7,6 +7,8 @@ from pathlib import Path
 os.environ.setdefault("RUN_IN_DOCKER", "1")
 for name, value in {
     "CHAT_PORT": "8200",
+    "CHAT_WORKERS": "1",
+    "CHAT_MONITORING_PORT": "29110",
     "CHAT_LOG_LEVEL": "INFO",
     "CHAT_DB_HOST": "chatdb",
     "CHAT_DB_PORT": "5432",

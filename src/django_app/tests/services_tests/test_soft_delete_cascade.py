@@ -41,9 +41,8 @@ from agents.models import (
     ToolMode,
 )
 from django_app.settings import SCHEDULE_CHANNEL
+from knowledge.models import BaseRagType, DocumentMetadata, SourceCollection
 from tables.models import (
-    BaseRagType,
-    DocumentMetadata,
     Graph,
     GraphNote,
     GraphOrganizationUser,
@@ -52,32 +51,26 @@ from tables.models import (
     PythonCode,
     ScheduleTriggerNode,
     Session,
-    SourceCollection,
     TaskNode,
     WebhookTriggerNode,
 )
 from tables.models import AgentNode, AgentNodeTask, Edge, SubGraphNode
-from tables.models.knowledge_models.graphrag_models import (
+from tables.models.knowledge_node_search_config_models import (
     KnowledgeNodeGraphRagBasicSearchConfig,
     KnowledgeNodeGraphRagDriftSearchConfig,
     KnowledgeNodeGraphRagGlobalSearchConfig,
     KnowledgeNodeGraphRagLocalSearchConfig,
 )
-from tables.models.knowledge_models.naive_rag_models import (
-    KnowledgeNodeNaiveRagSearchConfig,
-)
+from tables.models.knowledge_node_search_config_models import KnowledgeNodeNaiveRagSearchConfig
 from tables.models.label_models import Label
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
 from tables.import_export.strategies.nodes.knowledge_node import KnowledgeNodeStrategy
 from tables.services.copy_services.node_copy_handlers import copy_knowledge_node
 from tables.models.session_models import SessionTrigger
 from rbac.models import OrganizationUser
 from tables.models.webhook_models import WebhookTrigger
-from tables.models.knowledge_models.graphrag_models import (
-    GraphRag,
-    GraphRagDocument,
-)
+from knowledge.models.graphrag_models import GraphRag, GraphRagDocument
 from tables.services.soft_delete import DeleteService, _DeleteContext
 from agents.models import AgentDefinition
 from tables.exceptions import CrossOrgCascadeError

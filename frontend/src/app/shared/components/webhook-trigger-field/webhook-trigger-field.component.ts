@@ -59,9 +59,9 @@ import { ToggleSwitchComponent } from '../form-controls/toggle-switch/toggle-swi
 import { CustomInputComponent } from '../form-input/form-input.component';
 import { collectControlIssues, Issue, scrollAndFocusControl } from '../issues-panel';
 import { SelectComponent, SelectItem } from '../select/select.component';
+import { StatusBadgeComponent } from '../status-badge/status-badge.component';
 import { TooltipComponent } from '../tooltip/tooltip.component';
 import { WebhookLegacyUrlComponent } from '../webhook-legacy-url/webhook-legacy-url.component';
-import { WebhookTriggerOfflineTagComponent } from '../webhook-trigger-offline-tag/webhook-trigger-offline-tag.component';
 
 export const WEBHOOK_NAME_PATTERN = /^[A-Za-z0-9\-._~/]*$/;
 
@@ -116,7 +116,7 @@ let nextFieldId = 0;
         ToggleSwitchComponent,
         MatTooltipModule,
         WebhookLegacyUrlComponent,
-        WebhookTriggerOfflineTagComponent,
+        StatusBadgeComponent,
     ],
     templateUrl: './webhook-trigger-field.component.html',
     styleUrls: ['./webhook-trigger-field.component.scss'],

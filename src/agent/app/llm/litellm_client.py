@@ -12,6 +12,7 @@ Default max-retry count is read from ``AGENT_DEFAULT_MAX_RETRIES`` env var via
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import AsyncIterator
 
@@ -23,6 +24,7 @@ from app.llm.client import LLMChunk, LLMClient, ToolCallFragment
 from app.llm.retry import RetryPolicy
 from app.llm.router_pool import CONNECTION_KEY, RouterPool, get_router_pool
 from app.logging_utils import redact
+from app.monitoring.metrics import LLM_CALL_ATTEMPTS, LLM_CALL_DURATION, LLM_CALLS
 from shared.bench_log import BENCH_LEVEL
 from shared.spend import custom_price_cost
 
@@ -256,6 +258,11 @@ def _response_chunks(response, model: str, custom_prices: dict | None = None) ->
     return chunks
 
 
+def _provider_of(model: str) -> str:
+    # LiteLLM model names are "<provider>/<model>"; one without a provider is kept whole.
+    return model.partition("/")[0]
+
+
 def _kwargs_for_acompletion(model_config: dict) -> dict:
     """Strip Router-owned and runtime keys from model_config before forwarding."""
     return {k: v for k, v in model_config.items() if k not in _STRIPPED_MODEL_CONFIG_KEYS}
@@ -340,7 +347,10 @@ class LiteLLMClient(LLMClient):
         if stream:
             extra_kwargs["stream_options"] = {"include_usage": True}
 
+        provider = _provider_of(model_config["model"])
+
         async def _call():
+            LLM_CALL_ATTEMPTS.labels(provider=provider).inc()
             return await router.acompletion(
                 model=synthetic_model,
                 messages=messages,
@@ -363,7 +373,15 @@ class LiteLLMClient(LLMClient):
             lambda: _tool_count,
             lambda: redact(extra_kwargs),
         )
-        response = await retry.aretry(_call)
+        started_at = time.monotonic()
+        try:
+            response = await retry.aretry(_call)
+        except Exception:
+            LLM_CALLS.labels(provider=provider, outcome="error").inc()
+            raise
+        finally:
+            LLM_CALL_DURATION.labels(provider=provider).observe(time.monotonic() - started_at)
+        LLM_CALLS.labels(provider=provider, outcome="ok").inc()
 
         if not stream:
             for chunk in _response_chunks(response, model_config["model"], custom_prices):

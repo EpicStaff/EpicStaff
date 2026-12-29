@@ -14,7 +14,7 @@ body {
 }
 
 body {
-    line-height: 1.5;
+    line-height: var(--text-body-line-height);
     -webkit-font-smoothing: antialiased;
     font-family: var(--font-family);
     background-color: var(--color-background-body);
@@ -65,5 +65,5 @@ h4,
 h5,
 h6 {
     text-wrap: balance;
-    line-height: 1.2;
+    line-height: var(--text-h1-line-height);
 }

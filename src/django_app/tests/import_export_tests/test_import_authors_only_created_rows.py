@@ -28,11 +28,11 @@ from django.db.models import Model
 from agents.models import AgentDefinition, Surface
 from rbac.authorship.policy import has_author_field
 from rbac.models import OrganizationUser
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.schemas import ImportSettings
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from import_export.schemas import ImportSettings
+from import_export.services.export_service import ExportService
+from import_export.services.import_service import ImportService
 from tables.import_export.strategies.nodes.node_maps import NODE_TYPE_TO_ENTITY_TYPE
 from tables.models import (
     Graph,

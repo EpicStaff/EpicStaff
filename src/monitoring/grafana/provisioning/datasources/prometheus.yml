@@ -1,0 +1,15 @@
+# The one data source of the grafana container: the prometheus container on monitoring-network.
+# Dashboards refer to it by uid (src/monitoring/tests/check_dashboards.py checks they do).
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: epicstaff-prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      # The scrape interval in src/monitoring/prometheus/prometheus.yml.
+      timeInterval: 15s

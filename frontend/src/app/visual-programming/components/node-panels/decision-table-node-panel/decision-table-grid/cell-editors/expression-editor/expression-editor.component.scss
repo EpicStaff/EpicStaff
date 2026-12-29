@@ -35,7 +35,7 @@
         padding: 0.5rem;
         font-family: 'JetBrains Mono', monospace;
         font-size: 0.875rem;
-        line-height: 1.5;
+        line-height: var(--text-body-line-height);
         white-space: pre-wrap;
         word-break: break-word;
         overflow-wrap: break-word;
@@ -83,7 +83,7 @@
         font-size: 0.875rem;
         resize: none;
         outline: none;
-        line-height: 1.5;
+        line-height: var(--text-body-line-height);
         min-width: 300px;
         white-space: pre-wrap;
         word-break: break-word;

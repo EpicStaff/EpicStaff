@@ -27,7 +27,6 @@
         background-color: transparent;
         color: var(--color-text-primary);
         font-size: 0.875rem;
-        line-height: 130%;
         min-width: 0;
 
         &:focus-visible {
@@ -138,7 +137,6 @@
         color: var(--white);
         cursor: pointer;
         font-size: 1.125rem;
-        line-height: 1;
         transition: filter 0.15s ease;
 
         &:is(:hover, :focus-visible) {
@@ -179,7 +177,7 @@
         text-overflow: ellipsis;
 
         &:is(:hover, :focus-visible) {
-            background: var(--color-ks-hover-row);
+            background: var(--color-hover-row);
         }
 
         // Inside the scrolling list, which clips anything drawn outside it.
@@ -205,7 +203,6 @@
 
     &__warning {
         font-size: 0.75rem;
-        line-height: 1.2;
         color: var(--color-error, #e5484d);
 
         // Under a host's box, as that host's own messages there. Keep in step with `.trigger-card__error` in the
@@ -214,7 +211,6 @@
             margin: 4px 0 0;
             font-size: var(--text-body-small-size);
             font-weight: var(--text-body-small-weight);
-            line-height: var(--text-body-small-line-height);
             word-break: break-word;
         }
     }

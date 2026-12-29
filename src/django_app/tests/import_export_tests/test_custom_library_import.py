@@ -18,12 +18,12 @@ from rbac.models import Organization
 from rbac.models.enums import ResourceType
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from tables.import_export.archive import ImportArchive
-from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import ArchiveExportFormatStrategy
-from tables.import_export.registry import entity_registry
-from tables.import_export.schemas import ImportSettings
-from tables.import_export.services.import_service import ImportService
+from import_export.archive import ImportArchive
+from import_export.enums import EntityType
+from import_export.export_format_strategies import ArchiveExportFormatStrategy
+from import_export.registry import entity_registry
+from import_export.schemas import ImportSettings
+from import_export.services.import_service import ImportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,

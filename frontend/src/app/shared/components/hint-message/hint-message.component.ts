@@ -33,7 +33,6 @@ export type HintMessageSize = 'md' | 'sm';
                 background: var(--color-ghost-btn-hover);
                 font-weight: var(--text-body-weight);
                 font-size: var(--text-body-size);
-                line-height: var(--text-body-line-height);
                 color: var(--accent-color);
 
                 strong {
@@ -57,7 +56,6 @@ export type HintMessageSize = 'md' | 'sm';
                 box-sizing: border-box;
                 font-weight: var(--text-body-small-weight);
                 font-size: var(--text-body-small-size);
-                line-height: var(--text-body-small-line-height);
             }
         `,
     ],

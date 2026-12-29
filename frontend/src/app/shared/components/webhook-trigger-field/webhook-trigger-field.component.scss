@@ -37,7 +37,6 @@
     &__hint {
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
         color: var(--color-text-secondary);
         margin: 0;
     }
@@ -46,7 +45,6 @@
         margin: 0;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         color: var(--color-text-primary);
     }
 }
@@ -54,7 +52,7 @@
 // Match app-select (app-tooltip) labels to the app-custom-input labels.
 // Anchored to app-select to outrank the tooltip component's own .tooltip-label rule.
 :host ::ng-deep app-select .tooltip-label {
-    color: var(--color-ks-text);
+    color: var(--color-text-primary);
     font-weight: 400;
 }
 

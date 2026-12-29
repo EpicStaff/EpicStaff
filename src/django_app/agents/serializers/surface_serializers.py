@@ -2,13 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
-from rbac.scoping.fields import (
-    OrgScopedPrimaryKeyRelatedField,
-    OrgVisiblePrimaryKeyRelatedField,
-)
-from rest_framework import serializers
-from tables.constants.knowledge_constants import (
+from knowledge.constants import (
     COMMUNITY_LEVEL_MAX,
     COMMUNITY_LEVEL_MIN,
     CONVERSATION_HISTORY_MAX_TURNS_MAX,
@@ -46,8 +40,14 @@ from tables.constants.knowledge_constants import (
     TOP_P_MAX,
     TOP_P_MIN,
 )
+from knowledge.models.collection_models import SourceCollection
+from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
+from rbac.scoping.fields import (
+    OrgScopedPrimaryKeyRelatedField,
+    OrgVisiblePrimaryKeyRelatedField,
+)
+from rest_framework import serializers
 from tables.models.graph_models import StorageFile
-from tables.models.knowledge_models.collection_models import SourceCollection
 from tables.models.label_models import Label
 from tables.validators.finite_number_validator import validate_finite_number
 from tables.validators.search_config_validator import validate_proportion_sum

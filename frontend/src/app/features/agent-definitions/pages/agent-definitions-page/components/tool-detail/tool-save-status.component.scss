@@ -1,11 +1,10 @@
 .tool-save-status {
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     white-space: nowrap;
 
     &--error {
-        color: var(--color-ks-status-failed);
+        color: var(--color-red);
     }
 }
