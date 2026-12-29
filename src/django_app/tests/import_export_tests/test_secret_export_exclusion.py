@@ -8,11 +8,11 @@ import re
 
 import pytest
 
-from tables.import_export.serializers.configs import BaseConfigImportSerializer
+from ai_models.import_export.serializers.configs import BaseConfigImportSerializer
 from tables.import_export.serializers.graph import (
     TelegramTriggerNodeImportSerializer as NestedTelegramImportSerializer,
 )
-from tables.import_export.serializers.mcp_tools import McpToolImportSerializer
+from tools.import_export.serializers.mcp_tools import McpToolImportSerializer
 from tables.import_export.serializers.telegram_trigger_node import (
     TelegramTriggerNodeImportSerializer,
 )

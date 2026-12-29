@@ -6,10 +6,8 @@ from django.apps import apps
 from agents.models.surface_models import Surface, SurfaceGraphLocalSearchConfig, SurfaceKnowledge
 from rbac.models import Organization
 from tables.models.graph_models import Graph, KnowledgeNode
-from tables.models.knowledge_models import (
-    KnowledgeNodeGraphRagDriftSearchConfig,
-    SourceCollection,
-)
+from tables.models import KnowledgeNodeGraphRagDriftSearchConfig
+from knowledge.models import SourceCollection
 
 tables_migration = import_module("tables.migrations.0260_search_config_non_finite_floats")
 agents_migration = import_module("agents.migrations.0012_surface_search_config_non_finite_floats")

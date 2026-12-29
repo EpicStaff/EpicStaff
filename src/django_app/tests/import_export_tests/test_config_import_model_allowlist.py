@@ -5,11 +5,11 @@ custom models are off."""
 import pytest
 from ai_models.models import LLMConfig, LLMModel, OrganizationModelPolicy, Provider
 from ai_models.services.model_access import CUSTOM_MODELS_NOT_ALLOWED, MODEL_NOT_ALLOWED
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.import_service import ImportService
-from tables.import_export.version_conversions.base import VersionConverter
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
+from import_export.services.import_service import ImportService
+from import_export.version_conversions.base import VersionConverter
 
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

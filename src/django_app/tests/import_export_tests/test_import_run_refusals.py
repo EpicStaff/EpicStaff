@@ -8,16 +8,17 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 
-from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import ArchiveExportFormatStrategy
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.enums import EntityType
+from import_export.export_format_strategies import ArchiveExportFormatStrategy
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
-from tables.import_export.schemas import ImportSettings
-from tables.models import Graph, TransferJob
+from import_export.schemas import ImportSettings
+from tables.models import Graph
+from import_export.models import TransferJob
 from tables.models.graph_models import (
     AgentNode,
     AgentNodeTask,
@@ -25,14 +26,14 @@ from tables.models.graph_models import (
     ClassificationDecisionTablePrompt,
     TaskNode,
 )
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.services.transfer_jobs.job_service import TransferJobService
-from tables.services.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.job_service import TransferJobService
+from import_export.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
 from tests.error_envelope import details_by_attr
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
-from tables.import_export.utils import flatten_error_detail
+from import_export.utils import flatten_error_detail
 
 
 def _task_with_refused_instructions(graph):

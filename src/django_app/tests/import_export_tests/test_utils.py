@@ -2,14 +2,10 @@ import time
 
 import pytest
 
-from tables.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
-from tables.import_export.enums import EntityType
-from tables.import_export.utils import (
-    clean_base_name,
-    ensure_unique_identifier,
-    ensure_unique_slug,
-    nest_owned_surface_entries,
-)
+from agents.import_export.constants import OWNED_SURFACE_ENTRIES_KEY
+from import_export.enums import EntityType
+from utils.naming import clean_base_name, ensure_unique_identifier, ensure_unique_slug
+from agents.import_export.agent_surface_preparation import nest_owned_surface_entries
 
 
 @pytest.mark.parametrize(
@@ -65,6 +61,22 @@ def test_ensure_unique_slug_keeps_the_suffix_within_the_max_length():
 )
 def test_ensure_unique_identifier(name, existing, expected):
     assert ensure_unique_identifier(name, existing) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "existing", "expected"),
+    [
+        # 251 + " #2" would overflow 255: numbered inside the family cut to 249.
+        pytest.param("X" * 251, ["X" * 251], "X" * 249 + " #2", id="taken-name-numbered-in-cut-family"),
+        # A different over-long name with the same cut shares that family's numbers.
+        pytest.param(
+            "X" * 252, ["X" * 252, "X" * 249 + " #2"], "X" * 249 + " #3", id="cut-family-shared"
+        ),
+        pytest.param("X" * 255, ["other"], "X" * 255, id="free-name-returned-whole"),
+    ],
+)
+def test_ensure_unique_identifier_fits_the_numbered_name_within_max_length(name, existing, expected):
+    assert ensure_unique_identifier(name, existing, max_length=255) == expected
 
 
 def test_nest_owned_surface_entries_takes_owned_entries_only_from_the_file():

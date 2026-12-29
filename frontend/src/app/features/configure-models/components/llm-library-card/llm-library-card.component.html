@@ -87,34 +87,28 @@
 
             <div class="llm-card__badges">
                 @if (model().needsReview) {
-                    <span
+                    <app-status-badge
                         class="llm-card__badge llm-card__badge--review"
+                        label="Needs review"
+                        tone="orange"
+                        variant="text"
+                        icon="alert-circle"
                         tabindex="0"
                         matTooltipClass="multiline-tooltip"
                         [matTooltip]="reviewTooltip()"
-                    >
-                        <app-svg-icon
-                            icon="alert-circle"
-                            size="12px"
-                            aria-hidden="true"
-                        />
-                        Needs review
-                    </span>
+                    />
                 }
                 @if (defaultRoles().length > 0) {
-                    <span
+                    <app-status-badge
                         class="llm-card__badge llm-card__badge--default"
+                        label="Default"
+                        tone="accent"
+                        variant="text"
+                        icon="robot"
                         tabindex="0"
                         matTooltipClass="multiline-tooltip"
                         [matTooltip]="defaultTooltip()"
-                    >
-                        <app-svg-icon
-                            icon="robot"
-                            size="12px"
-                            aria-hidden="true"
-                        />
-                        Default
-                    </span>
+                    />
                 }
             </div>
         </div>

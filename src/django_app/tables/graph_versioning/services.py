@@ -2,17 +2,17 @@ from dataclasses import dataclass
 from typing import TypedDict
 
 from django.db import transaction
+from import_export.constants import IMPORT_VERSION
 from rbac.authorship import record_last_edit
 
 from tables.graph_versioning.manager import GraphVersioningManager
-from tables.import_export.constants import IMPORT_VERSION
-from tables.import_export.enums import NodeType
 from tables.import_export.serializers.human_approval_node import APPROVER_MEMBER_EMAILS_FIELD
 from tables.models import (
     Graph,
     GraphVersion,
     Label,
 )
+from tables.node_types import NodeType
 from tables.services.approvals.waiting_sessions import WaitingSessionsGuard
 from tables.services.storage_grants.actor import GrantActor
 from tables.services.storage_grants.flow_checks import (

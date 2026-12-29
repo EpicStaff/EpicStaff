@@ -1,0 +1,14 @@
+// Its ring is the row's background, so it cuts the badge out of the avatar.
+@mixin marker {
+    --status-badge-marker-ring: var(--color-section-badge-border);
+
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    border-radius: 50%;
+
+    &:focus-visible {
+        outline: 2px solid var(--accent-color);
+        outline-offset: 2px;
+    }
+}

@@ -31,6 +31,7 @@ import { TooltipOnOverflowDirective } from '../../directives/tooltip-on-overflow
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ButtonComponent } from '../buttons';
 import { CheckboxComponent } from '../checkbox/checkbox.component';
+import { StatusBadgeComponent } from '../status-badge/status-badge.component';
 import { SelectDropdownTriggerDirective } from './select-dropdown-trigger.directive';
 import {
     SelectDropdownHeaderAction,
@@ -62,6 +63,7 @@ interface VisibleRow {
         CdkTrapFocus,
         MatTooltipModule,
         TooltipOnOverflowDirective,
+        StatusBadgeComponent,
     ],
     templateUrl: './select-dropdown.component.html',
     styleUrls: ['./select-dropdown.component.scss'],

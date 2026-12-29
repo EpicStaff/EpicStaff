@@ -2,31 +2,19 @@
     display: contents;
 }
 
-.status-badge {
+// Only the button's own look is reset: the chip inside it is the shared status badge.
+.review-status-toggle {
     appearance: none;
-    -webkit-appearance: none;
     display: inline-flex;
-    gap: 4px;
-    align-items: center;
-    height: 28px;
-    padding: 4px 8px;
-    border-radius: 4px;
-    font-family: inherit;
-    font-size: var(--text-body-small-size);
-    font-weight: var(--text-body-small-weight);
-    white-space: nowrap;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: none;
+    font: inherit;
+    cursor: pointer;
 
-    &.status-reviewed {
-        background-color: var(--transparent-green-8);
-        color: var(--color-ks-status-new);
-        border: none;
-        cursor: pointer;
-    }
-
-    &.status-needs-review {
-        background-color: var(--transparent-orange-8);
-        color: var(--orange);
-        border: none;
-        cursor: pointer;
+    &:focus-visible {
+        outline: 2px solid var(--accent-color);
+        outline-offset: 2px;
     }
 }

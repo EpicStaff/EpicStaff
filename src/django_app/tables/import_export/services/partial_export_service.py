@@ -1,16 +1,14 @@
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from tables.import_export.constants import IMPORT_VERSION
-from tables.import_export.enums import EntityType
-from tables.import_export.export_exclusions import ExcludedEntity, ExcludedEntityRecorder
-from tables.import_export.permissions import ExportAccessPolicy
-from tables.import_export.registry import EntityRegistry
+from import_export.constants import IMPORT_VERSION
+from import_export.enums import EntityType
+from import_export.export_exclusions import ExcludedEntity, ExcludedEntityRecorder
+from import_export.hooks import run_export_post_processors
+from import_export.permissions import ExportAccessPolicy
+from import_export.registry import EntityRegistry
+
 from tables.import_export.serializers.graph import EdgeImportSerializer
-from tables.import_export.strategies.custom_library import (
-    assert_custom_libraries_readable,
-    trim_custom_library_versions,
-)
 from tables.models.graph_models import Edge
 
 # Map bulk-save list_key -> EntityType for strategy lookup.
@@ -65,9 +63,10 @@ class GraphPartialExportService:
     like an id that does not exist.
 
     A node or edge id that is not found is collected rather than raised -- callers
-    should check ``result.has_errors`` before using ``result.data``. A custom library
-    the export cannot carry is raised (see ``trim_custom_library_versions`` and
-    ``assert_custom_libraries_readable``).
+    should check ``result.has_errors`` before using ``result.data``. An export
+    post-processor that refuses the export raises, as in a full export (see
+    ``register_export_post_processor``), such as for a custom library the export
+    cannot carry.
     """
 
     def __init__(self, registry: EntityRegistry):
@@ -139,8 +138,7 @@ class GraphPartialExportService:
         # Pass 4: serialize everything; the version lets the import convert the file
         # when a later release changes the format, as it does a full export.
         result.data = {**self._serialize(collected, org_id), "version": IMPORT_VERSION}
-        assert_custom_libraries_readable(result.data, policy)
-        trim_custom_library_versions(result.data)
+        result.data = run_export_post_processors(result.data, policy=policy)
         return result
 
     def _collect(

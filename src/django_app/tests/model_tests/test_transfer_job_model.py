@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tables.models import TransferJob
+from import_export.models import TransferJob
 
 TTL_SECONDS = 3600
 

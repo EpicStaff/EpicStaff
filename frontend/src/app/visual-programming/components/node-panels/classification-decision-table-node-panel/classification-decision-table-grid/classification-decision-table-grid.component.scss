@@ -114,7 +114,7 @@ $grid-above-btns-height: 24px;
 }
 
 .group-menu-item--submenu app-svg-icon {
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .grid-wrapper {
@@ -214,7 +214,6 @@ $group-gutter-width: 28px;
     white-space: nowrap;
     font-size: 12px;
     font-weight: 500;
-    line-height: 1.3;
     color: #212325;
 }
 
@@ -245,7 +244,7 @@ $group-gutter-width: 28px;
     color: var(--color-text-primary);
 }
 .group-overlay-chip.is-light .group-overlay-chip-btn:hover {
-    color: var(--color-ks-transparent-black-28);
+    color: var(--color-transparent-black);
 }
 
 .group-overlay-gutter {
@@ -358,12 +357,10 @@ $group-gutter-width: 28px;
 
     i {
         font-size: 0.7rem;
-        line-height: 1;
     }
 
     .hidden-col-count {
         font-size: 0.625rem;
-        line-height: 1;
     }
 }
 
@@ -398,7 +395,6 @@ $group-gutter-width: 28px;
 
     i {
         font-size: 0.875rem;
-        line-height: 1;
     }
 }
 
@@ -635,12 +631,11 @@ $group-gutter-width: 28px;
 }
 
 :host ::ng-deep .col-drag-edge-left {
-    border-left: 1px solid #2b2d30; // Figma "Line" — no exact CSS var (design-tokens.md gap;
-    // closest is --color-ks-line #2c2c2e). Developer specified this hex explicitly.
+    border-left: 1px solid var(--color-line);
     box-shadow: -4px 0px 4px 0px rgba(0, 0, 0, 0.25);
 }
 :host ::ng-deep .col-drag-edge-right {
-    border-right: 1px solid #2b2d30;
+    border-right: 1px solid var(--color-line);
     box-shadow: 4px 0px 4px 0px rgba(0, 0, 0, 0.25);
 }
 

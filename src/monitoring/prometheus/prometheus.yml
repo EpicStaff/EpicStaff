@@ -1,0 +1,56 @@
+# Prometheus configuration of the prometheus container (src/docker-compose.yaml).
+# The target list is written at start by render-targets.sh, from the worker counts in `.env`.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+  # The machine and the memory limit of redis, written at start by render-static-rules.sh.
+  - /tmp/prometheus-rules/*.yml
+
+scrape_configs:
+  - job_name: epicstaff
+    file_sd_configs:
+      - files:
+          - /tmp/prometheus-targets/*.json
+
+  # Prometheus and Grafana report the memory, the CPU time and the start time of their own
+  # process, for the totals of the whole installation and the table of the monitoring containers
+  # on the dashboard, and Prometheus the size of its storage and the series it holds, for the
+  # Machine row of the overview. Nothing else of theirs is kept. They are a job of their own: the EpicStaff containers the
+  # dashboards list are the targets of the epicstaff job.
+  - job_name: monitoring
+    static_configs:
+      - targets: [localhost:9090]
+        labels:
+          service: prometheus
+      - targets: [grafana:3000]
+        labels:
+          service: grafana
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: process_resident_memory_bytes|process_cpu_seconds_total|process_start_time_seconds|prometheus_tsdb_storage_blocks_bytes|prometheus_tsdb_wal_storage_size_bytes|prometheus_tsdb_head_series
+        action: keep
+
+  # The machine (node_exporter): the memory available and the disk of Docker for the overview,
+  # and its own process for the table of the monitoring containers.
+  - job_name: node
+    static_configs:
+      - targets: [node_exporter:9100]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: node_memory_MemAvailable_bytes|node_filesystem_avail_bytes|node_filesystem_size_bytes|process_resident_memory_bytes|process_cpu_seconds_total|process_start_time_seconds
+        action: keep
+
+  # The SQL exporters report their own process on a page of its own; the same three numbers
+  # are kept, for the table of the monitoring containers. render-targets.sh lists them.
+  - job_name: sql_exporter
+    metrics_path: /sql_exporter_metrics
+    file_sd_configs:
+      - files:
+          - /tmp/prometheus-sql-exporter-targets/*.json
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: process_resident_memory_bytes|process_cpu_seconds_total|process_start_time_seconds
+        action: keep

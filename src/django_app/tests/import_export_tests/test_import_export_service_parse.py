@@ -11,10 +11,10 @@ import json
 import pytest
 from rest_framework.exceptions import ValidationError
 
+from import_export.constants import IMPORT_VERSION
+from import_export.enums import EntityType
+from import_export.services.import_export_service import ViewSetImportExportService
 from rbac.access.effective import EffectivePermissions
-from tables.import_export.constants import IMPORT_VERSION
-from tables.import_export.enums import EntityType
-from tables.services.import_export_service import ViewSetImportExportService
 
 
 # A caller with no secrets permission: the review answers without reading which secrets exist.

@@ -27,7 +27,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
-    line-height: var(--text-body-medium-line-height);
     white-space: nowrap;
 }
 
@@ -40,7 +39,7 @@
 .audit-value-viewer__subtitle {
     min-width: 0;
     overflow: hidden;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     text-overflow: ellipsis;
 }
 

@@ -1,7 +1,7 @@
+from import_export.schemas import ImportSettings
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from tables.import_export.schemas import ImportSettings
 from tables.serializers.serializers import ImportRequestSerializer
 
 

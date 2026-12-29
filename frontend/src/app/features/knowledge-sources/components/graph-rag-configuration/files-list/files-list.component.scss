@@ -78,18 +78,18 @@
         flex-shrink: 0;
 
         &--completed {
-            color: var(--color-ks-status-completed);
+            color: var(--color-purple);
         }
 
         &--failed {
-            color: var(--color-ks-status-failed);
+            color: var(--color-red);
         }
     }
 
     .status-spinner {
         width: 12px;
         height: 12px;
-        border: 2px solid var(--color-ks-status-processing);
+        border: 2px solid var(--color-orange);
         border-top-color: transparent;
         border-radius: 50%;
         top: calc(50% - 6px);

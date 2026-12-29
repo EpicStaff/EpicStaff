@@ -25,12 +25,13 @@
     font-size: 14px;
 }
 
+// The colours of the Sessions table's status badges.
 .checkbox-enum__icon--completed {
-    color: var(--color-ks-status-completed);
+    color: var(--accent-color);
 }
 
 .checkbox-enum__icon--failed {
-    color: var(--color-ks-status-failed);
+    color: var(--color-status-error);
 }
 
 .checkbox-enum__option.is-disabled {

@@ -13,7 +13,8 @@ from django.urls import get_resolver
 from django.urls.resolvers import URLPattern, URLResolver
 from rest_framework import status
 
-from tables.models import Graph, TransferJob
+from tables.models import Graph
+from import_export.models import TransferJob
 from tables.services.storage_service.manager import StorageManager
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file

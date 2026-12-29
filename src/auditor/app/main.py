@@ -1,17 +1,8 @@
+import asyncio
+import contextlib
 from collections.abc import Mapping
 from http import HTTPStatus
 
-from app.controllers import health_routes
-from app.controllers.domain_router import build_domain_router
-from app.core import settings
-from app.db.redis_client import build_redis_client
-from app.domains.base import MissingScopeError
-from app.domains.registry import DOMAINS
-from app.filtering.ast import FilterError
-from app.repositories.base import AuditRepository
-from app.repositories.factory import build_audit_repository
-from app.services.export_job_service import ExportJobFailedError, ExportJobService
-from app.swagger_schemas import OPENAPI_TAGS
 from fastapi import FastAPI, Request
 from fastapi.concurrency import asynccontextmanager
 from fastapi.exceptions import RequestValidationError
@@ -23,10 +14,23 @@ from foundation.schemas import (
     ErrorDetailSchema,
     ErrorResponseSchema,
 )
+from foundation.utils.monitoring.http_metrics import RequestMetricsMiddleware
+from foundation.utils.monitoring.server import start_monitoring_server
 from loguru import logger
 from opensearchpy.exceptions import ConnectionError as OpenSearchConnectionError
 from opensearchpy.exceptions import RequestError as OpenSearchRequestError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.controllers.domain_router import build_domain_router
+from app.core import settings
+from app.db.redis_client import build_redis_client
+from app.domains.base import MissingScopeError
+from app.domains.registry import DOMAINS
+from app.filtering.ast import FilterError
+from app.repositories.base import AuditRepository
+from app.repositories.factory import build_audit_repository
+from app.services.export_job_service import ExportJobFailedError, ExportJobService
+from app.swagger_schemas import OPENAPI_TAGS
 
 # The first `loc` entry of a request validation error names the part of the request the
 # value came from, not a field, so it never belongs in `attr`.
@@ -237,10 +241,15 @@ async def lifespan(app: FastAPI):
         for domain in DOMAINS.values()
     }
     app.state.export_job_service = ExportJobService(build_redis_client(settings))
+    monitoring_task = start_monitoring_server(settings.AUDITOR_MONITORING_PORT)
 
     yield
 
     logger.info("Application shutting down...")
+    if monitoring_task:
+        monitoring_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await monitoring_task
     for repository in app.state.repositories.values():
         await repository.close()
     await app.state.export_job_service.close()
@@ -270,9 +279,10 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    app.add_middleware(RequestMetricsMiddleware)
+
     register_exception_handlers(app)
 
-    app.include_router(health_routes.router)
     for domain in DOMAINS.values():
         app.include_router(build_domain_router(domain))
 

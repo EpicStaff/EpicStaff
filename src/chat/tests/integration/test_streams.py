@@ -14,6 +14,7 @@ from domain.errors import RateLimitedError
 from domain.models import ConversationEvent
 from infrastructure.callback_verifier import SESSION_ID_HEADER, SIGNATURE_HEADER, TIMESTAMP_HEADER, sign
 from infrastructure.database.models import CallbackReceiptRow
+from prometheus_client import REGISTRY
 from sqlalchemy import select, text
 from tests.errors import first_error
 from tests.factories import make_binding
@@ -291,6 +292,55 @@ async def test_disconnect_releases_the_subscription(client, conversation, redis_
     await watcher
     assert observed["open"] == [(channel.encode(), 1)]
     assert await redis_client.pubsub_numsub(channel) == [(channel.encode(), 0)]
+
+
+def open_sse_streams() -> float:
+    return REGISTRY.get_sample_value("epicstaff_open_streams", {"kind": "sse"}) or 0
+
+
+async def test_a_conversation_stream_counts_as_open_until_the_client_disconnects(client, conversation):
+    conversation_id, headers, _ = conversation
+    ticket = (await client.post(f"/chat/public/v1/conversations/{conversation_id}/stream-ticket", headers=headers)).json()["ticket"]
+    open_before = open_sse_streams()
+    observed = {}
+
+    async def watch():
+        await asyncio.sleep(0.15)
+        observed["open"] = open_sse_streams()
+
+    watcher = asyncio.create_task(watch())
+    await read_stream(client, f"/chat/public/v1/conversations/{conversation_id}/stream?ticket={ticket}", {}, seconds=0.3)
+    await watcher
+    assert observed["open"] == open_before + 1
+    assert open_sse_streams() == open_before
+
+
+async def test_an_inbox_stream_counts_as_open_until_the_client_disconnects(client, django):
+    django.users["admin"] = {"active": True, "user_id": 1, "email": "a@x", "scopes": [], "org_ids": [1], "is_superadmin": False}
+    django.permissions[("admin", 1)] = {"chats": ALL}
+    ticket = (await client.post(f"{BASE}/inbox/stream-ticket", headers=h("admin", 1))).json()["ticket"]
+    open_before = open_sse_streams()
+    observed = {}
+
+    async def watch():
+        await asyncio.sleep(0.15)
+        observed["open"] = open_sse_streams()
+
+    watcher = asyncio.create_task(watch())
+    await read_stream(client, f"{BASE}/inbox/stream?ticket={ticket}", {}, seconds=0.3)
+    await watcher
+    assert observed["open"] == open_before + 1
+    assert open_sse_streams() == open_before
+
+
+async def test_a_refused_stream_never_counts_as_open(client, conversation):
+    conversation_id, _, _ = conversation
+    open_before = open_sse_streams()
+
+    refused = await client.get(f"/chat/public/v1/conversations/{conversation_id}/stream?ticket=unknown")
+
+    assert refused.status_code == 401
+    assert open_sse_streams() == open_before
 
 
 async def test_a_stream_without_a_cursor_opens_with_ready(client, conversation, uow_factory):

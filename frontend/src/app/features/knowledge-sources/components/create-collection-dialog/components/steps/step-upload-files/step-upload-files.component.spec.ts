@@ -61,7 +61,7 @@ const NOTES: CollectionDocument = {
 const README: CollectionDocument = { ...NOTES, document_id: 2, file_name: 'readme.md', file_type: 'md' };
 
 function listed(document: CollectionDocument): DisplayedListDocument {
-    return { ...document, isValidType: true, isValidSize: true };
+    return { ...document, isValidType: true, isValidSize: true, isNonEmpty: true };
 }
 
 describe('StepUploadFilesComponent selected document', () => {

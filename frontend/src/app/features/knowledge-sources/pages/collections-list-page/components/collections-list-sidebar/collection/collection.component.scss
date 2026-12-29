@@ -94,7 +94,7 @@
         border: none;
         border-radius: var(--radius-sm);
         background: transparent;
-        color: var(--color-ks-transparent-text-80);
+        color: var(--color-text-primary);
         cursor: pointer;
         opacity: 0;
         transition:
@@ -125,7 +125,7 @@
         color: var(--text-secondary-60);
 
         &.empty {
-            color: var(--color-ks-transparent-text-20);
+            color: var(--color-white-tertiary);
         }
     }
 
@@ -134,32 +134,6 @@
         min-width: 0;
         gap: 0.5rem;
         flex-wrap: wrap;
-    }
-
-    .rag-badge {
-        display: flex;
-        align-items: center;
-        gap: 4px;
-        padding: 2px 8px;
-        border-radius: 4px;
-        background-color: color-mix(in srgb, currentColor 10%, transparent);
-        font-size: 0.75rem;
-        white-space: nowrap;
-
-        &__name {
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-    }
-
-    .no-rag {
-        display: flex;
-        gap: 4px;
-        overflow: hidden;
-        white-space: nowrap;
-        text-overflow: ellipsis;
-        font-size: 12px;
-        color: var(--text-secondary-60);
     }
 
     .status-icon {

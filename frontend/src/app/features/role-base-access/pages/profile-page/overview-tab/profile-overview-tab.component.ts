@@ -8,6 +8,7 @@ import {
     ListRowComponent,
     SelectComponent,
     SelectItem,
+    StatusBadgeComponent,
 } from '@shared/components';
 import { ROLE_LABELS } from '@shared/constants';
 import { FullMembership, Role, UserRole } from '@shared/models';
@@ -33,6 +34,7 @@ import {
         ListRowComponent,
         UserDatePipe,
         MatTooltip,
+        StatusBadgeComponent,
     ],
     changeDetection: ChangeDetectionStrategy.OnPush,
 })

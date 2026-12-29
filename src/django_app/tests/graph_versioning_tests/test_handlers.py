@@ -3,7 +3,7 @@ nulls only that reference, with a warning naming the node and the field."""
 
 import pytest
 
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 
 
 @pytest.mark.parametrize(

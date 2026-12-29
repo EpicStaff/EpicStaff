@@ -372,6 +372,9 @@ class NoSecretBinding:
     secrets afterwards, so the snapshot's names are not bound and nothing is created.
     """
 
+    def resolve(self, names: Iterable[str]) -> None:
+        """Create nothing."""
+
     def bind(self, python_code: PythonCode, names: list[str], *, owner: SecretBindingOwner) -> None:
         """Bind nothing."""
 

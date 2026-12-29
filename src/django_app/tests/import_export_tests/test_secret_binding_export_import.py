@@ -32,30 +32,31 @@ from rbac.access.effective import EffectivePermissions
 from rbac.models import ResourceLastEdit
 from rbac.models.enums import Permission, ResourceType
 from tables.exceptions import CodeWithSecretsRequiresSecretsUsePermissionError
-from tables.import_export.archive import ENVELOPE_MEMBER
-from tables.import_export.constants import TOOLS_MAIN_ENTITY
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
-from tables.import_export.schemas import ImportSettings
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
+from import_export.archive import ENVELOPE_MEMBER
+from tools.import_export.constants import TOOLS_MAIN_ENTITY
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.models import TransferJob
+from import_export.registry import entity_registry
+from import_export.schemas import ImportSettings
+from import_export.services.export_service import ExportService
+from import_export.services.import_service import ImportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
 from tables.import_export.utils import create_imported_python_code
-from tables.models import Graph, PythonCode, Secret, TransferJob
+from tables.models import Graph, PythonCode, Secret
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,
     PythonNode,
     WebhookTriggerNode,
 )
-from tables.services.import_export_service import ViewSetImportExportService, check_job_archive
+from import_export.services.import_export_service import ViewSetImportExportService, check_job_archive
 from tables.services.secrets import secret_declaration_validator, secret_encryption, secret_service
 from tables.services.secrets.declaration_binder import NoSecretBinding, SecretBindingOwner
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.services.transfer_jobs.job_service import TransferJobService
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.job_service import TransferJobService
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, InlineExecutor, data_to_json_file
 from tests.import_export_tests.venv_fakes import upstream_venv

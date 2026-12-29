@@ -10,7 +10,7 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from tables.clients.knowledge import KnowledgeClient
+from knowledge.clients import KnowledgeClient
 from tables.services.redis_service import RedisService
 
 pytestmark = pytest.mark.django_db

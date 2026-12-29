@@ -1,0 +1,25 @@
+# CPU and memory of the PostgreSQL container, under the names every EpicStaff service uses
+# (wire contract with src/monitoring/prometheus/rules). monitoring.container_usage() reads the
+# container's cgroup files (src/crewdb/monitoring_role.sql). A value the kernel does not give
+# (no memory limit, cgroup v1) is NULL: its query returns no row and the metric is left out.
+collector_name: epicstaff_container
+metrics:
+  - metric_name: epicstaff_container_cpu_seconds_total
+    type: counter
+    help: "CPU time the container has used, in seconds."
+    values: [cpu_seconds]
+    query: |
+      SELECT cpu_seconds FROM monitoring.container_usage() WHERE cpu_seconds IS NOT NULL
+  - metric_name: epicstaff_container_memory_bytes
+    type: gauge
+    help: "Memory the container uses now, in bytes."
+    values: [memory_bytes]
+    query: |
+      SELECT memory_bytes FROM monitoring.container_usage() WHERE memory_bytes IS NOT NULL
+  - metric_name: epicstaff_container_memory_limit_bytes
+    type: gauge
+    help: "Memory limit of the container, in bytes."
+    values: [memory_limit_bytes]
+    query: |
+      SELECT memory_limit_bytes FROM monitoring.container_usage()
+      WHERE memory_limit_bytes IS NOT NULL

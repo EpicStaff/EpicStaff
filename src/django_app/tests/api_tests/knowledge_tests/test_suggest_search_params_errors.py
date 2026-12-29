@@ -13,7 +13,7 @@ from rest_framework import status
 
 from tables.clients.errors import ClientBadGatewayError
 from ai_models.models import EmbeddingConfig, EmbeddingModel, LLMConfig, LLMModel, Provider
-from tables.models.knowledge_models import BaseRagType, GraphRag, SourceCollection
+from knowledge.models import BaseRagType, GraphRag, SourceCollection
 from tests.error_envelope import error_codes
 from tests.rbac_cross_org_fixtures import beta  # noqa: F401
 
@@ -22,7 +22,7 @@ pytestmark = pytest.mark.django_db
 NAIVE_URL = reverse("naive-rag-suggest-search-params")
 GRAPH_URL = reverse("graph-rag-suggest-search-params")
 KNOWLEDGE_CLIENT_PATH = (
-    "tables.services.knowledge_services.collection_management_service.KnowledgeClient"
+    "knowledge.services.collection_management_service.KnowledgeClient"
 )
 
 

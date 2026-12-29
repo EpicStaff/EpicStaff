@@ -174,7 +174,7 @@
         }
 
         &.has-error {
-            border-color: var(--color-ks-status-failed) !important;
+            border-color: var(--color-red) !important;
         }
     }
 
@@ -250,9 +250,8 @@
     background: var(--red-600-alpha-12);
     border: 1px solid var(--red-600-alpha-30);
     border-radius: 4px;
-    color: var(--color-ks-status-failed);
+    color: var(--color-red);
     font-size: 0.8rem;
-    line-height: 1.4;
 }
 
 .dropdown-footer {
@@ -295,7 +294,6 @@
     text-align: left;
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
 
     &:focus-visible {
         outline: none;

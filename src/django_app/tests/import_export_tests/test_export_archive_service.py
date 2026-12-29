@@ -10,16 +10,16 @@ import pytest
 from rest_framework.exceptions import ValidationError
 
 from rbac.access.effective import EffectivePermissions
-from tables.import_export.archive import ENVELOPE_MEMBER, ExportArchiveWriter, InvalidArchiveError
-from tables.import_export.constants import IMPORT_VERSION, MAIN_ENTITY_KEY
-from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import ArchiveExportFormatStrategy
-from tables.import_export.registry import entity_registry
-from tables.import_export.schemas import ImportSettings
-from tables.import_export.services.export_service import ExportService
+from import_export.archive import ENVELOPE_MEMBER, ExportArchiveWriter, InvalidArchiveError
+from import_export.constants import IMPORT_VERSION, MAIN_ENTITY_KEY
+from import_export.enums import EntityType
+from import_export.export_format_strategies import ArchiveExportFormatStrategy
+from import_export.registry import entity_registry
+from import_export.schemas import ImportSettings
+from import_export.services.export_service import ExportService
 from tables.models import Graph, KnowledgeNode
-from tables.models.knowledge_models import SourceCollection
-from tables.services.import_export_service import ViewSetImportExportService
+from knowledge.models import SourceCollection
+from import_export.services.import_export_service import ViewSetImportExportService
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.import_export_tests.knowledge_builders import make_document, make_naive_rag
 

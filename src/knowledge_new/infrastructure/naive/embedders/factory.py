@@ -16,12 +16,10 @@ def build_embedder(
     call, as an `EmbeddingError`.
 
     Args:
-        provider: Provider row name; `cohere` gets its own embedder, every other provider
-            the generic litellm one.
+        provider: Provider row name; every provider gets the litellm embedder, which reads
+            the name from `config`.
         config: Configuration passed to the embedder.
         meter: Checks the spend limit before each call and records its cost; None
             leaves the calls unmetered.
     """
-    if provider == "cohere":
-        return strategies.CohereLiteLLMEmbedder(api_key, config, meter)
     return strategies.LiteLLMEmbedder(api_key, config, meter)

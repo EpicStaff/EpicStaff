@@ -1,10 +1,13 @@
+import os
 import subprocess
 import sys
 import time
 from base64 import urlsafe_b64decode
+from pathlib import Path
 
 import pytest
 
+import foundation
 from foundation.cryptographer import (
     DecryptDataError,
     EncodeDataError,
@@ -146,5 +149,11 @@ def test_importing_the_package_does_not_require_the_cryptography_dependency():
         "package.FernetRotatedCryptographer('k', hkdf_info=b'i').encrypt('v');"
         "assert 'cryptography' in sys.modules, 'never imported at all'"
     )
-    result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    # The package is not installed in its own test environment: pytest finds it through
+    # `pythonpath`, which a child process does not inherit.
+    package_root = str(Path(foundation.__file__).resolve().parents[1])
+    environment = {**os.environ, "PYTHONPATH": package_root}
+    result = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, env=environment
+    )
     assert result.returncode == 0, result.stderr

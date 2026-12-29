@@ -9,8 +9,8 @@ import hashlib
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 
-from tables.models import DocumentContent, DocumentMetadata
-from tables.services.knowledge_services.document_management_service import (
+from knowledge.models import DocumentContent, DocumentMetadata
+from knowledge.services.document_management_service import (
     DocumentManagementService,
 )
 

@@ -8,8 +8,8 @@ secrets:USE gate the import services run before writing and for the import revie
 
 from collections.abc import Iterable, Iterator
 
-from tables.import_export.constants import SECRET_NAMES_KEY
-from tables.import_export.enums import EntityType
+from import_export.constants import SECRET_NAMES_KEY
+from import_export.enums import EntityType
 
 PYTHON_CODE_FIELDS = ("python_code", "pre_python_code", "post_python_code")
 

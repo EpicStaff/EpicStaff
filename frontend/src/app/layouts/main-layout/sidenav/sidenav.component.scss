@@ -92,7 +92,6 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
             text-overflow: ellipsis;
             font-size: min(1.5rem, calc((100cqi - 116px) / 5));
             font-weight: 800;
-            line-height: 1;
             letter-spacing: 0.04em;
             color: var(--accent-color);
         }
@@ -195,21 +194,32 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
         }
     }
 
-    // As wide as a row: centred in the collapsed sidebar, stretched between the row insets when expanded.
-    .sidenav-divider {
-        flex-shrink: 0;
-        width: $row-size;
-        border-top: 1px solid var(--color-divider-subtle);
+    // Drawn in the gap above a group's first row, not as its own <li>: a separator item breaks the list for screen
+    // readers. As wide as a row: centred in the collapsed sidebar, stretched between the row insets when expanded.
+    .sidenav-divider-above {
+        margin-top: calc(0.75rem + 1px);
 
-        .sidenav.expanded & {
-            align-self: stretch;
-            width: auto;
-            margin: 0 $nav-padding-inline;
+        &::before {
+            content: '';
+            position: absolute;
+            top: calc(-0.75rem - 1px);
+            left: 50%;
+            width: $row-size;
+            transform: translateX(-50%);
+            border-top: 1px solid var(--color-divider-subtle);
+
+            .sidenav.expanded & {
+                left: $nav-padding-inline;
+                right: $nav-padding-inline;
+                width: auto;
+                transform: none;
+            }
         }
 
         // Group dividers in the main list span the whole expanded sidebar, like the line under the logo.
-        .sidenav.expanded &.full-width-when-expanded {
-            margin: 0;
+        .sidenav.expanded &.full-width-when-expanded::before {
+            left: 0;
+            right: 0;
         }
     }
 
@@ -273,7 +283,6 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
         .recycle-bin-icon,
         .sidenav-font-icon {
             font-size: 1.25rem;
-            line-height: 1;
         }
 
         // A row that opens a list (Apps, the app switcher, Help) rather than a page: a button drawn like the links.
@@ -299,7 +308,6 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
             width: 2rem;
             margin-left: auto;
             font-size: 1rem;
-            line-height: 1;
             color: var(--color-text-secondary);
         }
 
@@ -392,7 +400,6 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
     text-decoration: none;
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
-    line-height: var(--text-body-medium-line-height);
     transition:
         background-color 0.2s ease-out,
         color 0.2s ease-out;
@@ -415,7 +422,6 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
 
     .apps-list-footer-font-icon {
         font-size: 1rem;
-        line-height: 1;
         text-align: center;
     }
 }
@@ -477,7 +483,7 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
         overflow: hidden;
         white-space: nowrap;
         text-overflow: ellipsis;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }
 

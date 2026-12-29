@@ -67,14 +67,12 @@
     }
 
     &__label {
-        line-height: 1;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
     }
 
     &__count {
-        line-height: 1;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
     }

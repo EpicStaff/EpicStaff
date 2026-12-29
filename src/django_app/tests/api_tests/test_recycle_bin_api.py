@@ -21,15 +21,14 @@ from tables.models import (
     AgentNode,
     KeyValueTable,
     KeyValueTableEntry,
-    DocumentMetadata,
     Graph,
     PythonCode,
     PythonNode,
     Secret,
-    SourceCollection,
     StartNode,
     TaskNode,
 )
+from knowledge.models import DocumentMetadata, SourceCollection
 from tables.models.graph_models import TelegramTriggerNode
 from tables.exceptions import KeyValueTableNotFoundError
 from tables.models.graph_models import KeyValueNode

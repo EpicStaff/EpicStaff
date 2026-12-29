@@ -173,7 +173,7 @@ describe('ImportResultDialogComponent', () => {
         );
         return Array.from(group?.querySelectorAll('.entity-item') ?? []).map((item) => ({
             name: normalizedText(item.querySelector('.item-name')),
-            status: item.querySelector('.status-badge')?.classList.contains('status-created') ? 'created' : 'reused',
+            status: normalizedText(item.querySelector('.item-status')),
         }));
     }
 
@@ -187,9 +187,9 @@ describe('ImportResultDialogComponent', () => {
         expect(card).toBeDefined();
         expect(normalizedText(card!.querySelector('.summary-count'))).toBe('3');
         expect(groupItems(host, 'Secret')).toEqual([
-            { name: 'OPENAI_KEY', status: 'created' },
-            { name: 'GITHUB_TOKEN', status: 'reused' },
-            { name: 'JIRA_TOKEN', status: 'reused' },
+            { name: 'OPENAI_KEY', status: 'Created' },
+            { name: 'GITHUB_TOKEN', status: 'Reused' },
+            { name: 'JIRA_TOKEN', status: 'Reused' },
         ]);
     });
 

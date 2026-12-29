@@ -225,4 +225,95 @@ describe('ImportWithReviewService', () => {
             expect(confirmationDialog.confirm).not.toHaveBeenCalled();
         });
     });
+
+    describe('the entries the server left out', () => {
+        const entry = (fields: object): object => ({
+            entity_type: 'LLMConfig',
+            entity_id: 1,
+            name: 'My Claude',
+            reason: 'provider_unavailable',
+            provider_name: 'xyz',
+            ...fields,
+        });
+
+        function importLeavingOut(skipped: object[] | undefined, reviewItems: ReviewItem[] = []): Promise<unknown[]> {
+            return importedBy(jsonExport(), {
+                ...config({ archive: false, reviewItems }),
+                importFile: () => of({ skipped }),
+            });
+        }
+
+        it.each([
+            {
+                rule: 'names every entry with its type, name and provider',
+                skipped: [entry({}), entry({ entity_type: 'LLMModel', name: 'claude-x' })],
+                text: 'LLM config "My Claude" (provider "xyz" is not available), LLM model "claude-x" (provider "xyz" is not available)',
+            },
+            {
+                rule: 'says so when the file names no provider',
+                skipped: [entry({ provider_name: null })],
+                text: 'LLM config "My Claude" (its provider is not available)',
+            },
+            {
+                rule: 'tells a switched-off feature from a type no longer supported',
+                skipped: [
+                    entry({ reason: 'disabled', provider_name: undefined }),
+                    entry({ reason: 'unsupported', provider_name: undefined }),
+                ],
+                text: 'LLM config "My Claude" (its feature is turned off on this server), LLM config "My Claude" (no longer supported)',
+            },
+            {
+                rule: 'shows only the type of an entry without a name',
+                skipped: [entry({ name: null })],
+                text: 'LLM config (provider "xyz" is not available)',
+            },
+            {
+                rule: 'lists five entries and counts the rest',
+                skipped: ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => entry({ name, provider_name: null })),
+                text:
+                    ['a', 'b', 'c', 'd', 'e']
+                        .map((name) => `LLM config "${name}" (its provider is not available)`)
+                        .join(', ') + ' and 2 more',
+            },
+        ])('are listed in one warning, which $rule', async ({ skipped, text }) => {
+            await importLeavingOut(skipped);
+
+            expect(toast.warning.mock.calls).toEqual([
+                [`Not imported: ${text}`, 15000, 'bottom-right', { fullText: true }],
+            ]);
+        });
+
+        it('are listed once after a reviewed import too', async () => {
+            await importLeavingOut([entry({})], [CODE_TO_REVIEW]);
+
+            expect(reviewDialog.opened).toBe(1);
+            expect(toast.warning).toHaveBeenCalledOnce();
+        });
+
+        it('are told before the secrets the same import created', async () => {
+            const result = {
+                skipped: [entry({})],
+                Secret: {
+                    total: 1,
+                    created: { count: 1, items: [{ id: 11, name: 'OPENAI_KEY' }] },
+                    reused: { count: 0, items: [] },
+                },
+            };
+            const imported = importedBy(jsonExport(), config({ archive: false, importFile: () => of(result) }));
+            await vi.waitFor(() => expect(reloadSecrets).toHaveBeenCalled());
+            finishSecretsReload();
+
+            expect(await imported).toEqual([result]);
+            expect(toast.warning.mock.calls.map(([message]) => message)).toEqual([
+                expect.stringContaining('My Claude'),
+                expect.stringContaining('OPENAI_KEY'),
+            ]);
+        });
+
+        it.each([{ skipped: [] }, { skipped: undefined }])('show no warning for $skipped', async ({ skipped }) => {
+            await importLeavingOut(skipped);
+
+            expect(toast.warning).not.toHaveBeenCalled();
+        });
+    });
 });

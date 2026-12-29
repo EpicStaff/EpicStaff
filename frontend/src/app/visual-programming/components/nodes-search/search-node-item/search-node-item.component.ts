@@ -123,7 +123,6 @@ import {
                         .node-description {
                             color: var(--gray-400, #b4b4b4);
                             font-size: 0.6875rem;
-                            line-height: 1.3;
                             overflow: hidden;
                             text-overflow: ellipsis;
                             white-space: nowrap;

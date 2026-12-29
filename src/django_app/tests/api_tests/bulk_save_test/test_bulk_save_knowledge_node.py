@@ -10,7 +10,7 @@ from django.urls import reverse
 from rest_framework import status
 
 from tables.models.graph_models import KnowledgeNode
-from tables.models.knowledge_models import (
+from tables.models import (
     KnowledgeNodeGraphRagBasicSearchConfig,
     KnowledgeNodeGraphRagLocalSearchConfig,
     KnowledgeNodeNaiveRagSearchConfig,

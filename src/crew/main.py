@@ -8,6 +8,7 @@ from clients.sandbox import SandboxClient
 from clients.session_pause import SessionPauseClient
 from clients.subflow_dispatch import SubflowDispatchClient
 from foundation.cryptographer import FernetRotatedCryptographer
+from foundation.utils.monitoring.server import start_monitoring_server
 from services.agent_task_service import AgentTaskService
 from services.graph.graph_session_manager_service import GraphSessionManagerService
 from services.knowledge_search_service import KnowledgeSearchService
@@ -87,6 +88,7 @@ async def main():
         max_concurrent_sessions=settings.MAX_CONCURRENT_SESSIONS,
     )
 
+    monitoring_task = None
     try:
         # Initialize Redis and start listening
         logger.info("Initializing Redis connection...")
@@ -103,6 +105,8 @@ async def main():
         gc.freeze()
         gc.set_threshold(50_000, 20, 100)
 
+        monitoring_task = start_monitoring_server(settings.MONITORING_PORT)
+
         logger.info("Starting Session Manager Service...")
         session_manager_service.start()
         logger.info("Session Manager Service started.")
@@ -115,6 +119,8 @@ async def main():
     except Exception as e:
         logger.error(f"An error occurred: {e}", exc_info=True)
     finally:
+        if monitoring_task:
+            monitoring_task.cancel()
         await key_value_client.stop()
         await subflow_dispatch_client.close()
         await session_pause_client.close()

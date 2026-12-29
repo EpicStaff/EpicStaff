@@ -1,7 +1,7 @@
 import { AuthorshipFields, UserSummary } from '@shared/models';
 import { StorageGrant } from '@shared/utils';
 
-import { MissingImportSecret } from '../../../core/models/import-result.model';
+import { ImportResult, MissingImportSecret, SkippedImportEntry } from '../../../core/models/import-result.model';
 import { AgentNode } from '../../../visual-programming/core/models/agent-node.model';
 import { GetAudioToTextNodeRequest } from '../../../visual-programming/core/models/audio-to-text.model';
 import { GetClassificationDecisionTableNodeRequest } from '../../../visual-programming/core/models/classification-decision-table-node.model';
@@ -98,8 +98,13 @@ export type GraphContentDto = Pick<GraphDto, Extract<keyof GraphDto, `${string}_
  */
 export interface PartialImportResponse {
     content: GraphContentDto;
-    /** Per entity type, as an import result; its `Secret` entry lists the secrets the paste created and reused. */
-    summary: Record<string, unknown>;
+    /**
+     * The dependency rows the import created or reused, per entity type, like a full flow import's result; its
+     * `Secret` entry lists the secrets the paste created and reused.
+     */
+    summary: ImportResult;
+    /** The file entries the import left out. */
+    skipped: SkippedImportEntry[];
     /** Secret names its code reads that the paste left unbound; absent from older servers. */
     missing_secrets?: MissingImportSecret[];
 }

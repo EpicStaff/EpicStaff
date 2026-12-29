@@ -18,6 +18,8 @@ Including another URLconf
 from django.conf import settings
 from django.contrib.staticfiles.urls import staticfiles_urlpatterns
 from django.urls import include, path
+from monitoring.paths import HEALTH_PATH, METRICS_PATH
+from monitoring.views import health_view, metrics_view
 from tables.views.audit_token_views import AuditTokenView
 from tables.views.system_info_view import SystemInfoView
 from user_audit.views import ServiceUserActionView
@@ -34,11 +36,16 @@ urlpatterns = [
         name="internal-user-actions",
     ),
     path("api/", include("tables.urls")),
+    path("api/", include("knowledge.urls")),
+    path("api/", include("import_export.urls")),
     path("api/", include("tools.urls")),
     path("api/ai-models/", include("ai_models.urls")),
     path("api/", include("agents.urls")),
     path("api/", include("proxies.urls")),
-    path("ht/", include("health_check.urls")),
+    # epicstaff-nginx proxies neither: Prometheus and the compose healthcheck reach them on
+    # the compose network.
+    path(METRICS_PATH.removeprefix("/"), metrics_view),
+    path(HEALTH_PATH.removeprefix("/"), health_view),
 ]
 
 # With the plugin platform off, every plugin route is a plain 404.

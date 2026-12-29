@@ -15,7 +15,9 @@ from rest_framework.views import APIView
 from agents.models import AgentDefinition, Surface
 from rbac.models import OrganizationUser
 from ai_models.models import DefaultModels, Provider
-from tables.models import AuditFilterPreset, Graph, Session, SourceCollection, StorageFile, TransferJob
+from tables.models import AuditFilterPreset, Graph, Session, StorageFile
+from import_export.models import TransferJob
+from knowledge.models import SourceCollection
 from tables.services.quickstart_service import QuickstartService
 from tables.services.storage_service.upload import admission, archive_upload, file_upload
 from realtime.models import RealtimeAgentDefinition

@@ -18,7 +18,10 @@ django_asgi_app = get_asgi_application()
 
 from channels.routing import ProtocolTypeRouter, URLRouter
 from channels.security.websocket import AllowedHostsOriginValidator
+from import_export.views.transfer_import_upload_view import IMPORT_JOB_ROUTES, import_upload_app
+from monitoring.pool import DatabasePoolCollector
 from plugins.ownership.request_scope import PluginRequestScopeASGI
+from prometheus_client import REGISTRY
 from rbac.models.enums import ResourceType
 from tables.graph_collab.ws_auth import TicketAuthMiddleware
 from tables.views.storage_upload_stream_view import (
@@ -27,11 +30,15 @@ from tables.views.storage_upload_stream_view import (
     upload_stream_app,
 )
 from tables.views.storage_views import StorageAPIView
-from tables.views.transfer_import_upload_view import IMPORT_JOB_ROUTES, import_upload_app
 from user_audit.middleware import UserActionASGI
 
 from django_app.forwarding_headers import DropUnderscoreForwardingHeadersMiddleware
 from django_app.routing import websocket_urlpatterns
+
+# Registered here, not with the other metrics: only this process, which serves HTTP, has the
+# pool the request slots are sized against. A process that loads the settings for another job
+# would build a pool only to report it.
+REGISTRY.register(DatabasePoolCollector())
 
 # The streamed uploads bypass Django's middleware, so a plugin service account's request
 # gets its request scope (ownership of what it creates, the activity event) here instead, and
@@ -56,7 +63,8 @@ raw_http_apps = {
             resource_type=route.resource_type.value,
             route=route.path.lstrip("/"),
         )
-        for route in IMPORT_JOB_ROUTES
+        # Read here, after get_asgi_application(): every app's ready() has registered its routes.
+        for route in IMPORT_JOB_ROUTES.values()
     },
 }
 

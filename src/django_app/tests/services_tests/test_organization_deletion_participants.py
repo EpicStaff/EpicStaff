@@ -140,10 +140,7 @@ def test_realtime_agent_chat_referencing_two_organizations_survives_deleting_one
 
 @pytest.mark.django_db
 def test_preview_counts_equal_real_delete_counts_with_the_participant_in_place(actor, acme, beta):
-    from tables.models.knowledge_models.collection_models import (
-        DocumentMetadata,
-        SourceCollection,
-    )
+    from knowledge.models.collection_models import DocumentMetadata, SourceCollection
     from realtime.models import OpenAIRealtimeConfig, RealtimeAgentChat
 
     openai_config = OpenAIRealtimeConfig.objects.create(org=acme, custom_name="acme-openai")
@@ -189,7 +186,7 @@ def test_a_failing_participant_cleanup_is_contained_after_commit(
 def test_a_failing_participant_sweep_rolls_back_the_whole_delete(
     actor, acme, beta, extra_participant
 ):
-    from tables.models.knowledge_models.collection_models import SourceCollection
+    from knowledge.models.collection_models import SourceCollection
 
     collection = SourceCollection.objects.create(org=acme, collection_name="acme-docs")
     extra_participant(_FailingSweepParticipant())
@@ -212,8 +209,8 @@ def test_unknown_org_is_not_found_before_the_phrase_is_checked(actor, acme, beta
 
 
 def _graph_rag_in_collection_of(org, name):
-    from tables.models.knowledge_models import BaseRagType, GraphRag, GraphRagIndexConfig
-    from tables.models.knowledge_models.collection_models import SourceCollection
+    from knowledge.models import BaseRagType, GraphRag, GraphRagIndexConfig
+    from knowledge.models.collection_models import SourceCollection
 
     collection = SourceCollection.objects.create(org=org, collection_name=name)
     base_rag_type = BaseRagType.objects.create(
@@ -234,7 +231,7 @@ def test_deleting_an_organization_drops_the_graph_rag_indexes_of_its_collections
     binned_collection, binned_graph_rag, _ = _graph_rag_in_collection_of(acme, "acme-binned")
     binned_collection.delete()
     _, beta_graph_rag, _ = _graph_rag_in_collection_of(beta, "beta-docs")
-    knowledge_delete = mocker.patch("tables.clients.KnowledgeClient.delete")
+    knowledge_delete = mocker.patch("knowledge.clients.KnowledgeClient.delete")
 
     with django_capture_on_commit_callbacks(execute=True):
         OrganizationManagementService().delete_organization(
@@ -252,11 +249,11 @@ def test_deleting_an_organization_drops_the_graph_rag_indexes_of_its_collections
 
 @pytest.mark.django_db
 def test_deleting_an_organization_drops_its_graph_rag_index_configs(actor, acme, beta, mocker):
-    from tables.models.knowledge_models import GraphRagIndexConfig
+    from knowledge.models import GraphRagIndexConfig
 
     _, _, acme_index_config = _graph_rag_in_collection_of(acme, "acme-docs")
     _, _, beta_index_config = _graph_rag_in_collection_of(beta, "beta-docs")
-    mocker.patch("tables.clients.KnowledgeClient.delete")
+    mocker.patch("knowledge.clients.KnowledgeClient.delete")
 
     OrganizationManagementService().delete_organization(
         actor=actor, org_id=acme.pk, verification_phrase=f"delete-{acme.name}"
@@ -277,11 +274,11 @@ def test_deleting_an_organization_drops_its_graph_rag_index_configs(actor, acme,
 def test_a_down_knowledge_service_costs_one_call_and_does_not_stop_the_organization_delete(
     actor, acme, beta, mocker, _no_storage_calls, django_capture_on_commit_callbacks, error
 ):
-    from tables.models.knowledge_models import GraphRag
+    from knowledge.models import GraphRag
 
     _, first_graph_rag, _ = _graph_rag_in_collection_of(acme, "acme-first")
     _, second_graph_rag, _ = _graph_rag_in_collection_of(acme, "acme-second")
-    knowledge_delete = mocker.patch("tables.clients.KnowledgeClient.delete", side_effect=error)
+    knowledge_delete = mocker.patch("knowledge.clients.KnowledgeClient.delete", side_effect=error)
 
     with django_capture_on_commit_callbacks(execute=True):
         OrganizationManagementService().delete_organization(
@@ -304,7 +301,7 @@ def test_an_index_the_knowledge_service_rejects_does_not_stop_the_rest(
     _, first_graph_rag, _ = _graph_rag_in_collection_of(acme, "acme-first")
     _, second_graph_rag, _ = _graph_rag_in_collection_of(acme, "acme-second")
     knowledge_delete = mocker.patch(
-        "tables.clients.KnowledgeClient.delete", side_effect=ClientResourceNotFoundError("gone")
+        "knowledge.clients.KnowledgeClient.delete", side_effect=ClientResourceNotFoundError("gone")
     )
 
     with django_capture_on_commit_callbacks(execute=True):

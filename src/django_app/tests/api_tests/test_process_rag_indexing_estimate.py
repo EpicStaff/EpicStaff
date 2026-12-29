@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from tables.models import SourceCollection
-from tables.models.knowledge_models import (
+from knowledge.models import SourceCollection
+from knowledge.models import (
     BaseRagType,
     DocumentMetadata,
     GraphRag,

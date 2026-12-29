@@ -1,23 +1,25 @@
 """What an import by one caller would do with the secret names an import file's code declares.
 
-The import review (`InspectService`) is a pure reading of the file. This adds what depends
-on who imports it and into which organization. Both questions are answered by the import's
-own rules, read-only: which custom tools the import would reuse by the strategies'
+The import review (`InspectService`) is a pure reading of the file. This adds, as a review
+section (`register_review_section`, from `TablesConfig.ready()`), what depends on who
+imports it and into which organization. Both questions are answered by the import's own
+rules, read-only: which custom tools the import would reuse by the strategies'
 `find_reused` (a reused tool keeps its own bindings, so its names bind nothing), and what
 becomes of each remaining name by the import's binder (`SecretDeclarationBinder.preview`).
 So the review promises what an import run now would do, as long as nothing in the
 organization changes in between.
 """
 
+from import_export.constants import MAIN_ENTITY_KEY
+from import_export.enums import EntityType
+from import_export.hooks import composite_entity_types
+from import_export.id_mapper import IDMapper
+from import_export.preparation import leave_out_skipped_entities
+from import_export.registry import entity_registry
 from rbac.access.effective import EffectivePermissions
 from rbac.models.enums import Permission, ResourceType
 from rest_framework.exceptions import ValidationError
 
-from tables.import_export.constants import MAIN_ENTITY_KEY, TOOLS_MAIN_ENTITY
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.preparation import leave_out_skipped_entities
-from tables.import_export.registry import entity_registry
 from tables.import_export.secret_names import declared_secret_names, export_entries
 from tables.services.secrets.declaration_binder import SecretDeclarationBinder
 
@@ -80,7 +82,9 @@ class _ToolReusePrediction:
 
     def __init__(self, data: dict, org_id: int | None):
         self._org_id = org_id
-        self._main_entity = data.get(MAIN_ENTITY_KEY)
+        main_entity = data.get(MAIN_ENTITY_KEY)
+        # As the import decides it: in a tools export every tool type is a main type.
+        self._main_types = composite_entity_types(main_entity) or (main_entity,)
         self._venv_entries = {entry.get("id"): entry for entry in data.get(EntityType.VENV, [])}
         self._venv_reused: dict[int, bool] = {}
         # Holds the venvs the import would reuse, as the import's own IDMapper would.
@@ -95,8 +99,7 @@ class _ToolReusePrediction:
             existing = entity_registry.get_strategy(EntityType.PYTHON_CODE_TOOL).find_reused(
                 tool_entry,
                 self._id_mapper,
-                # In a tools export every tool type is a main type.
-                is_main=self._main_entity in (TOOLS_MAIN_ENTITY, EntityType.PYTHON_CODE_TOOL),
+                is_main=EntityType.PYTHON_CODE_TOOL in self._main_types,
                 org_id=self._org_id,
             )
         except ValidationError:
@@ -113,7 +116,7 @@ class _ToolReusePrediction:
             existing = entity_registry.get_strategy(EntityType.VENV).find_reused(
                 self._venv_entries[venv_id],
                 self._id_mapper,
-                is_main=self._main_entity == EntityType.VENV,
+                is_main=EntityType.VENV in self._main_types,
                 org_id=self._org_id,
             )
             if existing is not None:

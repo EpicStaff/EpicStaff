@@ -9,7 +9,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -19,7 +18,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
     overflow-wrap: anywhere;
 }
 
@@ -47,7 +45,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     overflow-wrap: anywhere;
 }
 
@@ -55,7 +52,6 @@
     color: var(--color-status-error);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     overflow-wrap: anywhere;
 }
 

@@ -1,12 +1,13 @@
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.strategies.base import EntityImportExportStrategy
+from proxies.import_export.python_code_venv import python_code_venv_ids
 from rbac.authorship import resolve_author
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.webhook_trigger_node import (
     WebhookTriggerNodeImportSerializer,
 )
-from tables.import_export.strategies.base import EntityImportExportStrategy
-from tables.import_export.utils import create_imported_python_code, python_code_venv_ids
+from tables.import_export.utils import create_imported_python_code
 from tables.models import WebhookTrigger, WebhookTriggerNode
 from tables.services.secrets.declaration_binder import SecretBindingOwner
 

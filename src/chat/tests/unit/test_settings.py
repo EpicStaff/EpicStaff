@@ -28,6 +28,8 @@ DURATION_AND_RATE_ENV = {
 
 REQUIRED = {
     "CHAT_PORT": "8200",
+    "CHAT_WORKERS": "1",
+    "CHAT_MONITORING_PORT": "9110",
     "CHAT_LOG_LEVEL": "INFO",
     "CHAT_DB_HOST": "chatdb",
     "CHAT_DB_PORT": "5432",

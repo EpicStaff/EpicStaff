@@ -7,7 +7,7 @@ import zipfile
 
 import pytest
 
-from tables.import_export.archive import (
+from import_export.archive import (
     ENVELOPE_MEMBER,
     ArchiveMemberMissingError,
     ExportArchiveWriter,

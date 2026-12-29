@@ -424,21 +424,25 @@ def test_a_required_connection_field_the_update_touches_is_checked(
 
 
 @pytest.mark.parametrize(
-    ("model_name", "parameters", "custom", "expected_start"),
+    ("provider_name", "model_name", "parameters", "custom", "expected_start"),
     [
-        ("gpt-4o", {"temperature": 0.3}, False, []),
-        ("gpt-4o", {"temperature": 9}, False, ["temperature: "]),
+        ("openai", "gpt-4o", {"temperature": 0.3}, False, []),
+        ("openai", "gpt-4o", {"temperature": 9}, False, ["temperature: "]),
         # A predefined row the catalog no longer lists.
-        ("gpt-retired", {}, False, ["Model left the catalog."]),
+        ("openai", "gpt-retired", {}, False, ["Model left the catalog."]),
         # An organization's own model was never in the catalog.
-        ("my-fine-tune", {}, True, []),
+        ("openai", "my-fine-tune", {"temperature": 0.3}, True, []),
+        # Its provider is not in the catalog either: one reason, whatever its wording.
+        ("provider-outside-the-catalog", "house-model", {}, True, [""]),
     ],
 )
-def test_review_fields(client, acme, model_name, parameters, custom, expected_start):
-    openai = _provider("openai")
+def test_review_fields(
+    client, acme, provider_name, model_name, parameters, custom, expected_start
+):
+    provider = _provider(provider_name)
     model = LLMModel.objects.create(
         name=model_name,
-        llm_provider=openai,
+        llm_provider=provider,
         org=acme if custom else None,
         is_custom=custom,
         predefined=not custom,

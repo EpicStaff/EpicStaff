@@ -27,6 +27,7 @@ from app.sandbox.client import SandboxClient
 from app.tools.mcp.client_factory import FastMCPClientFactory
 from app.tools.mcp.gateway import McpToolGateway
 from foundation.cryptographer import FernetRotatedCryptographer
+from foundation.utils.monitoring.server import start_monitoring_server
 from loguru import logger
 from pydantic import ValidationError
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -279,6 +280,8 @@ async def main() -> None:
     except NotImplementedError:
         pass
 
+    monitoring_task = start_monitoring_server(settings.MONITORING_PORT)
+
     logger.info(
         "waiting for messages (consumer={}, max_concurrent_runs={})",
         consumer_name,
@@ -295,6 +298,8 @@ async def main() -> None:
         read_retry_max_delay_s=settings.AGENT_REDIS_READ_RETRY_MAX_DELAY,
     )
 
+    if monitoring_task:
+        monitoring_task.cancel()
     await loader.close()
     await spend_redis.aclose()
     await client.close()

@@ -59,6 +59,7 @@ from litestar.datastructures import CacheControlHeader
 from litestar.exceptions import ValidationException
 from litestar.params import Parameter
 from litestar.response import Stream
+from presentation.monitoring.index_runs import ObservedIndexRun
 from presentation.rest import schemas
 from presentation.rest.disconnect import HTTP_499_CLIENT_CLOSED_REQUEST, run_until_disconnect
 from redis.asyncio import Redis
@@ -128,7 +129,7 @@ class RagController(Controller):
         spend_meter = SpendMeter(redis, org_id=data.org_id, source=SpendSource.KNOWLEDGE_INDEXING)
         orchestrator = build_indexer(strategy, uow, cryptographer, content_reader, spend_meter)
         key = make_key("rag", strategy, rag_id, "index")
-        task_register.start(key, orchestrator.execute(command))
+        task_register.start(key, ObservedIndexRun(strategy.value, orchestrator.execute(command)))
 
     @post(
         path="{rag_id:int}/search/",

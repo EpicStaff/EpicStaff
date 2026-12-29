@@ -41,7 +41,6 @@ import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output } from 
                 font-weight: var(--text-body-weight);
                 padding: 0.4rem 1.2rem;
                 height: var(--control-height-md);
-                line-height: 14px;
                 background-color: var(--accent-color);
                 color: var(--white);
                 border: none;

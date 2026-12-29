@@ -113,9 +113,16 @@
                     (toggled)="store.toggleToolReviewed(entityType(), position)"
                 ></app-review-status-badge>
             } @else if (store.isMcpTool(entityType(), position)) {
-                <span class="status-no-code">No code</span>
+                <app-status-badge
+                    class="item-status"
+                    label="No code"
+                />
             } @else if (configSummary?.secretNames.length) {
-                <span class="status-secrets">Uses secrets</span>
+                <app-status-badge
+                    class="item-status"
+                    label="Uses secrets"
+                    tone="error"
+                />
             } @else if (secretOutcomePill(item); as pill) {
                 <app-review-status-badge
                     data-test="review-secret-outcome"

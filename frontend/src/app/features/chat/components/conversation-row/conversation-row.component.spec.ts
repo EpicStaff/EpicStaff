@@ -1,5 +1,7 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { MatTooltip } from '@angular/material/tooltip';
+import { By } from '@angular/platform-browser';
 
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { ChatConversation } from '../../models/chat.model';
@@ -131,5 +133,42 @@ describe('ConversationRowComponent', () => {
 
         render(waiting(), { canTakeOver: true, isActionPending: true });
         expect(takeOverButton()?.disabled).toBe(true);
+    });
+
+    it.each([
+        [
+            'taken by an operator',
+            { mode: 'human', assigned_operator_id: 7, assigned_operator_name: 'Mike' },
+            'Taken by Mike',
+        ],
+        ['held by nobody', {}, ''],
+    ] as const)(
+        'marks the section of a conversation %s on the avatar, hidden from assistive technology',
+        (_case, overrides, note) => {
+            render(conversation(overrides), { section: 'in_progress' });
+
+            // The row's own accessible name already says the section and the holder.
+            const marker = fixture.debugElement.query(By.css('.conversation-row__section-badge'));
+            const tooltip = marker.injector.get(MatTooltip);
+            const element = marker.nativeElement as HTMLElement;
+            expect(element.getAttribute('aria-hidden')).toBe('true');
+            expect(element.getAttribute('tabindex')).toBeNull();
+            expect(tooltip.disabled ? '' : tooltip.message).toBe(note);
+        }
+    );
+
+    it.each([
+        ['within the desk response time', 15 * 60_000, 'status-badge--orange'],
+        ['past the desk response time', 5 * 60_000, 'status-badge--error'],
+    ])('marks a wait %s with %s and opens the row from its chip', (_case, overdueAfterMs, toneClass) => {
+        const element = render(waiting(), { rules: { style: 'support', overdueAfterMs } });
+        const opened = vi.fn();
+        fixture.componentInstance.selectRequested.subscribe(opened);
+
+        const chip = element.querySelector<HTMLElement>('.conversation-row__wait')!;
+        expect(chip.querySelector('.status-badge')!.classList).toContain(toneClass);
+        chip.click();
+
+        expect(opened).toHaveBeenCalledTimes(1);
     });
 });

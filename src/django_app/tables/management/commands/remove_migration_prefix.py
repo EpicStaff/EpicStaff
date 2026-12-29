@@ -1,6 +1,6 @@
 from django.core.management.base import BaseCommand
+from knowledge.models import SourceCollection
 from loguru import logger
-from tables.models.knowledge_models import SourceCollection
 
 MIGRATE_PREFIX = "COLLECTION_MIGRATE_"
 

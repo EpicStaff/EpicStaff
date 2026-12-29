@@ -28,8 +28,10 @@ PARTIAL_IMPORT_SWAGGER = {
                 "names created a placeholder secret or were bound to an existing one; a "
                 "placeholder secret stays even if the content is discarded. "
                 "`skipped`: the file's entries left out, each `{entity_type, entity_id, name, "
-                "reason}`; `reason` is `unsupported` (a CrewAI-era entity or node) or "
-                "`disabled` (its feature is switched off). "
+                "reason}`; `reason` is `unsupported` (a CrewAI-era entity or node), "
+                "`disabled` (its feature is switched off) or `provider_unavailable` (a model "
+                "whose provider this server does not have, or a config on such a model; the "
+                "entry also has `provider_name`). "
                 "`missing_secrets`, beside `summary`: the names left unbound, as in the flow "
                 "import response."
             )

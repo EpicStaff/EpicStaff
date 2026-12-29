@@ -76,7 +76,7 @@ class InlineExecutor(Executor):
 
 def _unrestricted_export_policy():
     from rbac.access.effective import EffectivePermissions
-    from tables.import_export.permissions import ExportAccessPolicy
+    from import_export.permissions import ExportAccessPolicy
 
     return ExportAccessPolicy(EffectivePermissions(is_superadmin=True, role=None, by_resource={}))
 
@@ -89,7 +89,7 @@ def id_mapper_without_secret_binding():
 
     Every caller of such a strategy has to choose a secret binder; `NoSecretBinding` saves
     the code bound to no secret and creates none."""
-    from tables.import_export.id_mapper import IDMapper
+    from import_export.id_mapper import IDMapper
     from tables.services.secrets.declaration_binder import NoSecretBinding
 
     id_mapper = IDMapper()

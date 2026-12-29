@@ -3,7 +3,7 @@
 import django.contrib.postgres.indexes
 import django.contrib.postgres.operations
 import django.db.models.deletion
-import tables.models.knowledge_models.graphrag_models
+import knowledge.models.graphrag_models
 from django.db import migrations, models
 
 
@@ -178,7 +178,7 @@ class Migration(migrations.Migration):
                 (
                     "entity_types",
                     models.JSONField(
-                        default=tables.models.knowledge_models.graphrag_models.GraphRagIndexConfig.default_entity_types,
+                        default=knowledge.models.graphrag_models.GraphRagIndexConfig.default_entity_types,
                         help_text="The entity extraction types to use. Defaults to ['organization', 'person', 'geo', 'event']",
                     ),
                 ),

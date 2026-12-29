@@ -21,7 +21,7 @@
         left: 0;
         right: 0;
         bottom: 0;
-        background-color: var(--color-ks-toggle-track);
+        background-color: var(--toggle-switch-track, var(--color-line));
         border-radius: var(--radius-lg);
         transition: background 0.2s;
     }

@@ -20,7 +20,6 @@
         color: var(--color-text-primary);
         font-size: var(--text-body-large-size);
         font-weight: var(--text-body-large-weight);
-        line-height: var(--text-body-large-line-height);
         text-transform: var(--text-body-large-transform);
     }
 
@@ -43,7 +42,6 @@
         color: var(--color-text-secondary);
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-medium-weight);
-        line-height: var(--text-body-medium-line-height);
     }
 
     &__value {
@@ -52,6 +50,5 @@
         color: var(--color-text-primary);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 }

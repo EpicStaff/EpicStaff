@@ -46,6 +46,7 @@ import {
     LABELS_STORE,
     SidebarWidthOptions,
     SidebarWidthService,
+    SkippedImportToastService,
 } from '@shared/services';
 import {
     buildPreviewImportResult,
@@ -177,6 +178,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
     private importFlowSettings = inject(ImportFlowSettingsService);
     private destroyRef = inject(DestroyRef);
     private importedEntityStorages = inject(ImportedEntityStoragesService);
+    private skippedImportToast = inject(SkippedImportToastService);
     private bulkDeleteService = inject(BulkDeleteService);
     private configService = inject(ConfigService);
     private recycleBinSettings = inject(RecycleBinSettingsService);
@@ -649,6 +651,7 @@ export class FlowsListPageComponent implements OnInit, OnDestroy {
                 })
             );
             this.importedEntityStorages.invalidateImported(result);
+            this.skippedImportToast.warnAboutSkipped(result);
             this._warnAboutSecrets(result);
         } else {
             this.toastService.warning(IMPORT_WITHOUT_SUMMARY_MESSAGE);

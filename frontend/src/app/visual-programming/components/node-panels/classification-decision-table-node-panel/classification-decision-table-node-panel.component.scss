@@ -325,7 +325,7 @@
 
     .prompt-schema-error {
         font-size: 12px;
-        color: var(--color-ks-status-failed);
+        color: var(--color-red);
         padding: 0.25rem 0.75rem;
     }
 
@@ -425,16 +425,6 @@
         gap: 0.5rem;
     }
 
-    .prompt-kind-tag {
-        background: var(--green-alpha-8);
-        color: var(--color-ks-status-new);
-        font-size: var(--text-body-small-size);
-        font-weight: var(--text-body-small-weight);
-        line-height: 1;
-        padding: 4px 8px;
-        border-radius: 4px;
-    }
-
     .required-star {
         color: var(--accent-color);
         margin-left: 2px;
@@ -445,7 +435,6 @@
         color: var(--color-text-secondary);
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-medium-weight);
-        line-height: var(--text-body-medium-line-height);
         display: flex;
         align-items: center;
         gap: 0.5rem;
@@ -569,17 +558,6 @@
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-    }
-
-    .result-badge {
-        background: var(--purple-alpha-8);
-        color: var(--accent-color);
-        font-size: var(--text-body-small-size);
-        line-height: 1;
-        padding: 4px 8px;
-        border-radius: 4px;
-        white-space: nowrap;
-        font-weight: var(--text-body-small-weight);
     }
 
     .prompt-card-actions {
@@ -738,7 +716,7 @@
 
     .prompt-schema-error {
         font-size: 12px;
-        color: var(--color-ks-status-failed);
+        color: var(--color-red);
         margin-top: 0.25rem;
     }
 

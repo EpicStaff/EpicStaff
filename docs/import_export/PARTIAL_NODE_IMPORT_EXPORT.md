@@ -99,7 +99,7 @@ Partial import/export are actions on the `Graph` viewset and run under the same 
 | `partial-export-jobs` | `FLOWS` · `EXPORT` |
 | `partial-import` | `FLOWS` · `UPDATE` (it prepares content for an existing graph and creates dependencies) |
 
-**Per-dependency create enforcement.** Passing the view gate is not sufficient to create the dependencies an import pulls in. For every genuinely-new dependency (a `find_existing` miss), the caller must have `CREATE` on that dependency's resource type, mapped via `ENTITY_RESOURCE_MAP`:
+**Per-dependency create enforcement.** Passing the view gate is not sufficient to create the dependencies an import pulls in. For every genuinely-new dependency (a `find_existing` miss), the caller must have `CREATE` on that dependency's resource type, which its strategy names (`resource_type`, or `created_resource_type(entry)` when the entry's fields decide it):
 
 | Dependency | Resource type |
 |---|---|
@@ -142,7 +142,7 @@ Queues a background export job (`main_entity` `FlowNodes`) of selected nodes fro
 
 Supported list keys: `start_node_list`, `python_node_list`, `audio_transcription_node_list`, `file_extractor_node_list`, `telegram_trigger_node_list`, `webhook_trigger_node_list`, `decision_table_node_list`, `classification_decision_table_node_list`, `subgraph_node_list`, `end_node`, `graph_note_list`, `schedule_trigger_node_list`, `agent_node_list`, `task_node_list`.
 
-The job (`FlowNodesExportDefinition` in `tables/services/transfer_jobs/export_definitions.py`) converts these keys to `NodeRef` objects using `LIST_KEY_TO_ENTITY_TYPE` defined in `services/partial_export_service.py`, then calls `GraphPartialExportService.export()`. A node or edge id outside the graph's organization fails the job with `not_found`.
+The job (`FlowNodesExportDefinition` in `tables/import_export/export_definitions.py`) converts these keys to `NodeRef` objects using `LIST_KEY_TO_ENTITY_TYPE` defined in `tables/import_export/services/partial_export_service.py`, then calls `GraphPartialExportService.export()`. A node or edge id outside the graph's organization fails the job with `not_found`.
 
 **Result**: the job's archive holds `export.json` with the serialized nodes and their dependencies; dependencies left out for missing export rights are listed in the job's `result.excluded`.
 
@@ -172,7 +172,7 @@ Prepares the nodes of a partial-export file for pasting into graph `{id}`. Depen
 
 `content` has every node-list key of `GraphSerializer` plus `edge_list` (`[]` when empty), in the `GET /graphs/{id}/` shape. Its ids — node ids, edge ids and nested ids such as `python_code.id`, agent-node task ids or classification-decision-table prompt ids — were rolled back and never exist in the database: the client must treat every node, edge and nested row as new. `node_number`, `created_by`, `last_edited_by`, `last_edited_at`, `created_at`, `content_hash` and every id in `content` are provisional values from those rolled-back rows; the flow save assigns the real ones. Edge ends and decision-table `next_node_id` references point at node ids inside `content`. `summary` is the dependency summary built from the `IDMapper`, plus the `Secret` entry when the paste created or bound a secret.
 
-Returns `403` if the caller lacks `FLOWS.UPDATE` on the graph, lacks `CREATE` on any resource type an imported dependency would create, or lacks `FLOWS.USE` for a file with trigger nodes (see [Organization Scoping & Permissions](#organization-scoping--permissions)); nothing is written in that case. A graph in another organization returns `404`.
+Returns `403` if the caller lacks `FLOWS.UPDATE` on the graph, lacks `CREATE` on any resource type an imported dependency would create, lacks `FLOWS.USE` for a file with trigger nodes, or lacks `SECRETS.USE` for a file whose code names secrets (see [Organization Scoping & Permissions](#organization-scoping--permissions)); nothing is written in that case. A graph in another organization returns `404`.
 
 ---
 

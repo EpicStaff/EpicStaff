@@ -8,21 +8,24 @@ from ai_models.models import EmbeddingConfig, LLMConfig
 from django.db import connection, transaction
 from django.db.models import Count, Exists, OuterRef, Q, Subquery, Sum
 from django.utils import timezone
+from knowledge.models import (
+    BaseRagType,
+    GraphRag,
+    NaiveRag,
+    SourceCollection,
+)
 from loguru import logger
 from rbac.models import Organization, OrganizationUser, Role
 from realtime.models import ElevenLabsRealtimeConfig, GeminiRealtimeConfig, OpenAIRealtimeConfig
 from tables.models import (
-    BaseRagType,
     Graph,
     ScheduleTriggerNode,
     Session,
     SessionTrigger,
-    SourceCollection,
     StorageFile,
     TelegramTriggerNode,
     WebhookTriggerNode,
 )
-from tables.models.knowledge_models import GraphRag, NaiveRag
 from tools.models import McpTool, PythonCodeTool
 
 from dashboard.models import (

@@ -13,6 +13,9 @@ DEBUG = env.bool("KNOWLEDGE_DEBUG")
 
 LOG_LEVEL = env.log_level("KNOWLEDGE_LOG_LEVEL")
 
+# Answers /metrics and /health; never published, and nginx does not proxy it.
+MONITORING_PORT = env.int("KNOWLEDGE_MONITORING_PORT")
+
 MAX_PROCESS_WORKERS = env.int("KNOWLEDGE_MAX_PROCESS_WORKERS")
 
 # Wall-clock bound per call offloaded to the process pool; None means unbounded.

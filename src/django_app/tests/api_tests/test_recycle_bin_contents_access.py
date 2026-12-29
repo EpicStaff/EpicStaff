@@ -21,14 +21,8 @@ from agents.models import (
     ToolMode,
 )
 from rbac.models.enums import Permission, ResourceType
-from tables.models import (
-    Graph,
-    PythonCode,
-    SourceCollection,
-    StorageFile,
-    WebhookTrigger,
-    WebhookTriggerNode,
-)
+from tables.models import Graph, PythonCode, StorageFile, WebhookTrigger, WebhookTriggerNode
+from knowledge.models import SourceCollection
 from realtime.models import RealtimeAgentDefinition, RealtimeChannel
 from tables.services.recycle_bin.presentation import NO_ACCESS, bin_presentations
 from tests.api_tests.recycle_bin_cases import AGENTS_URL, FLOWS_URL, SURFACES_URL, make_mcp_tool, make_python_tool

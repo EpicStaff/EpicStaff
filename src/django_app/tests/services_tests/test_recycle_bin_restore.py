@@ -5,7 +5,8 @@ import pytest
 
 from rbac.models import Organization
 from tables.exceptions import NotInRecycleBinError
-from tables.models import Edge, Graph, PythonCode, Secret, SourceCollection, TaskNode
+from tables.models import Edge, Graph, PythonCode, Secret, TaskNode
+from knowledge.models import SourceCollection
 from tables.models.graph_models import ScheduleTriggerNode, TelegramTriggerNode
 from tables.services.recycle_bin.restore_service import RestoreService
 from tables.services.secrets import secret_encryption, secret_service

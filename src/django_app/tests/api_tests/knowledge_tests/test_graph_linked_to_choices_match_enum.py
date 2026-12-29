@@ -8,7 +8,7 @@ nothing less.
 """
 
 from src.shared.enums.knowledge_new import GraphOutputTableEnum
-from tables.constants.knowledge_constants import GRAPH_LINKED_TO_TYPE_CHOICES
+from knowledge.constants import GRAPH_LINKED_TO_TYPE_CHOICES
 
 
 def test_graph_linked_to_type_choices_match_graph_output_table_enum():

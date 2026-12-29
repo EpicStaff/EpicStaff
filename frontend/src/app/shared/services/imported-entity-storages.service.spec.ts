@@ -48,7 +48,7 @@ describe('ImportedEntityStoragesService', () => {
         const { service, secretsStorage } = await setupWithLoadedSecrets();
 
         await expect(
-            firstValueFrom(service.invalidateImported(importedSecrets([SLACK_TOKEN_CREATED])))
+            firstValueFrom(service.invalidateImported(importedSecrets([SLACK_TOKEN_CREATED])).secretsReloaded)
         ).resolves.toBeUndefined();
 
         expect(secretsStorage.secrets()).toEqual([EXISTING, CREATED_BY_IMPORT]);
@@ -83,7 +83,7 @@ describe('ImportedEntityStoragesService', () => {
     ])('leaves the cached secrets list alone for $report, and completes', async ({ result }) => {
         const { service, secretsStorage, api } = await setupWithLoadedSecrets();
 
-        await expect(firstValueFrom(service.invalidateImported(result))).resolves.toBeUndefined();
+        await expect(firstValueFrom(service.invalidateImported(result).secretsReloaded)).resolves.toBeUndefined();
 
         expect(api.getSecrets).toHaveBeenCalledTimes(1);
         expect(secretsStorage.secrets()).toEqual([EXISTING]);

@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from collections import defaultdict
 from collections.abc import Callable
 from typing import Literal
@@ -9,6 +10,7 @@ from application.orchestrators.lifecycle import LifecycleTimers
 from application.orchestrators.reconcile import Reconciler
 from common.logging import error_summary
 from common.utils import utcnow
+from foundation.utils.monitoring.server import start_monitoring_server
 from infrastructure.database.config import make_engine, make_session_factory
 from infrastructure.database.unit_of_work import SQLAlchemyUnitOfWork
 from infrastructure.django.client import DjangoClient
@@ -96,6 +98,25 @@ async def stop_reconcile(app: Litestar) -> None:
     task = app.state.get("reconcile_task")
     if task:
         task.cancel()
+
+
+# Every uvicorn worker runs this: each serves /metrics and /health on a port of its own.
+@on_startup
+async def start_monitoring(app: Litestar) -> None:
+    settings = app.state.settings
+    app.state.monitoring_task = start_monitoring_server(
+        settings.CHAT_MONITORING_PORT, port_count=settings.CHAT_WORKERS
+    )
+
+
+@on_shutdown
+async def stop_monitoring(app: Litestar) -> None:
+    task = app.state.get("monitoring_task")
+    if task:
+        task.cancel()
+        # Waited for: the port must be free before the next start claims it.
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 @on_shutdown

@@ -1,7 +1,7 @@
 import pytest
 
 from tables.models import Graph, StartNode
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 
 ORPHAN_SUBGRAPH_ID = 999_999_999

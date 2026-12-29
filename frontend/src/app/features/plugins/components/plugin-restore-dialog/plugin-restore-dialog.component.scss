@@ -2,7 +2,7 @@
 
 // The title icon: amber for an action to think twice about, as in the confirmation dialog.
 app-dialog-shell {
-    --dialog-shell-icon-color: var(--color-ks-status-warning);
+    --dialog-shell-icon-color: var(--color-yellow);
 }
 
 @include plugin-dialog.plugin-refusal(dialog__error);

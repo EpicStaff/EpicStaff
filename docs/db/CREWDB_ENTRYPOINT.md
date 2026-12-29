@@ -13,6 +13,7 @@ with a role of its own:
 | knowledge | `KNOWLEDGE_DB_USER`  | RAG configuration (read), indexing status (update), chunks and embeddings (read/write); no `CREATE` anywhere |
 | realtime  | `REALTIME_DB_USER`   | Realtime session items                                      |
 | sandbox   | `SANDBOX_DB_USER`    | Its own schema (`SANDBOX_DB_SCHEMA`), nothing in `public`   |
+| crewdb_exporter | `epicstaff_monitoring` (fixed name) | One function, `monitoring.container_usage()`, and the counters every role may read; no table |
 
 Two places set this up, each at the only moment it can be done safely:
 
@@ -52,8 +53,15 @@ that:
    `KNOWLEDGE_DB_USER` must differ from `DB_USER`. Objects it already created are left in
    place (see [below](#objects-the-knowledge-role-owns)). The sandbox role owns its own schema
    and has it as its `search_path`.
-5. Drops the legacy auto-grant event triggers (see below).
-6. Touches `/tmp/users_created`, which the healthcheck (`custom-docker-entrypoint.sh
+5. Creates the role of the metrics exporter (`create_monitoring_user`, from
+   `src/crewdb/monitoring_role.sql`): `epicstaff_monitoring`, with the password in
+   `MONITORING_DB_PASSWORD`. It may call `monitoring.container_usage()`, which returns the CPU
+   and memory of the container from its cgroup files, and nothing else. Reading a server file
+   needs a superuser, so the function runs as its owner (`SECURITY DEFINER`) and reads those
+   three files only. The role is not a member of `pg_monitor`, which would show it the queries
+   of every other session. chatdb runs the same file as an init script.
+6. Drops the legacy auto-grant event triggers (see below).
+7. Touches `/tmp/users_created`, which the healthcheck (`custom-docker-entrypoint.sh
    healthcheck-users`) requires together with `pg_isready`.
 
 Role, schema and database names are spliced into SQL, so they must be plain names (letters,
@@ -160,7 +168,7 @@ sandbox_new (depends_on crewdb healthy) ---------------------------------------+
   +--> piccolo migrations --> healthy                                          |
                                |                                               |
 django_app (depends_on crewdb healthy, sandbox_new healthy) <------------------+
-  +--> migrate --> apply_service_grants --> ... --> gunicorn --> healthy (/ht/)
+  +--> migrate --> apply_service_grants --> ... --> gunicorn --> healthy (/health)
                                                                    |
 manager, knowledge_new, realtime (depends_on django_app healthy) <-+
 ```
@@ -187,5 +195,6 @@ After changing `custom-docker-entrypoint.sh`, run `bash src/crewdb/tests/check_r
 knowledge role can create no function, operator, schema or database and holds no superuser,
 CREATEDB, CREATEROLE, REPLICATION or BYPASSRLS; temporary tables and table grants still work;
 the django role's `search_path` is `public`; setup refuses a knowledge role named after the
-crewdb superuser; and a restart of a volume from an older release takes the knowledge role's
-rights back. No CI job runs it.
+crewdb superuser; a restart of a volume from an older release takes the knowledge role's
+rights back; and the monitoring role reads the container's CPU and memory and no server file,
+table or other session's query. The `monitoring-checks` CI job runs it.

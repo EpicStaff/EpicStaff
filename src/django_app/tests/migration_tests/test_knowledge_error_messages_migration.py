@@ -6,17 +6,18 @@ other text (ids, component names, provider responses) becomes the server-error
 sentence, soft-deleted rows included. A rerun keeps the server-error
 sentence, as it's one of the kept ones.
 
-The forward function runs against the current models: its SQL only reads and writes
-`error_message`, which this migration doesn't change.
+The forward function runs against the historical models at this migration, as Django
+runs it: the models have since moved to another app, and its SQL only reads and writes
+`error_message` on tables the move didn't rename.
 """
 
 from importlib import import_module
 
 import pytest
-from django.apps import apps
 from django.db import connection
+from django.db.migrations.loader import MigrationLoader
 from django.utils import timezone
-from tables.models.knowledge_models import (
+from knowledge.models import (
     BaseRagType,
     DocumentContent,
     DocumentMetadata,
@@ -26,7 +27,8 @@ from tables.models.knowledge_models import (
     SourceCollection,
 )
 
-migration_module = import_module("tables.migrations.0301_knowledge_error_messages_to_fixed_texts")
+MIGRATION = ("tables", "0301_knowledge_error_messages_to_fixed_texts")
+migration_module = import_module(f"tables.migrations.{MIGRATION[1]}")
 
 SERVER_ERROR = "Indexing failed because of a server error."
 
@@ -103,8 +105,9 @@ def _graph_rag(base_rag_type, error_message):
 
 
 def _run_migration():
+    historical_apps = MigrationLoader(None, ignore_no_migrations=True).project_state(MIGRATION).apps
     with connection.schema_editor() as schema_editor:
-        migration_module.replace_raw_error_messages(apps, schema_editor)
+        migration_module.replace_raw_error_messages(historical_apps, schema_editor)
 
 
 @pytest.mark.django_db
