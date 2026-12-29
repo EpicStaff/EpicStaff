@@ -6,6 +6,7 @@ import {
     AuditFilterState,
     AuditIdFilter,
     AuditMatchScopeState,
+    AuditValuesFilter,
     catalogIdFilter,
     catalogSelection,
     catalogTextConditions,
@@ -13,6 +14,7 @@ import {
     MAX_ROWS_BEFORE,
     VALUE_FREE_OPS,
 } from '../models/audit-filter.models';
+import { TRIGGERED_BY_FLOW_OPTION } from '../models/audit-filter-options';
 import { AuditMatchScope } from '../models/audit-session.models';
 
 export const TOOL_NAME_FIELD = 'details.data.name';
@@ -110,6 +112,18 @@ function compileIdFilter(field: string, id: AuditIdFilter): AuditFilterNode[] {
     return leaves;
 }
 
+function compileStartedBy({ op, values }: AuditValuesFilter): AuditFilterNode[] {
+    const emails = values.filter((value) => value !== TRIGGERED_BY_FLOW_OPTION.value);
+    const leaves: AuditFilterNode[] = [];
+    if (emails.length > 0) {
+        leaves.push({ field: 'started_by', op, value: emails });
+    }
+    if (emails.length < values.length) {
+        leaves.push({ field: 'trigger_type', op, value: [TRIGGERED_BY_FLOW_OPTION.value] });
+    }
+    return op === 'in' && leaves.length > 1 ? [{ op: 'or', children: leaves }] : leaves;
+}
+
 function compileSessionFilters(state: AuditFilterState): AuditFilterNode[] {
     const leaves: AuditFilterNode[] = [];
 
@@ -121,9 +135,7 @@ function compileSessionFilters(state: AuditFilterState): AuditFilterNode[] {
         leaves.push({ field: 'flow_name', op: state.flow.op, value: state.flow.values });
     }
 
-    if (state.startedBy.values.length > 0) {
-        leaves.push({ field: 'started_by', op: state.startedBy.op, value: state.startedBy.values });
-    }
+    leaves.push(...compileStartedBy(state.startedBy));
 
     if (state.agent.values.length > 0) {
         leaves.push({ field: 'agent', op: state.agent.op, value: state.agent.values.map(Number) });

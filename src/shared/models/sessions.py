@@ -11,6 +11,7 @@ class SessionInitiator(BaseModel):
     kind: str
     trigger_type: str
     trigger_node_name: str | None = None
+    trigger_flow_name: str | None = None
     user_email: str | None = None
     api_key_name: str | None = None
     plugin_identifier: str | None = None

@@ -15,6 +15,7 @@
       "name": { "type": "keyword" },
       "flow_name": { "type": "keyword" },
       "started_by": { "type": "keyword" },
+      "trigger_type": { "type": "keyword" },
       "node_type": { "type": "keyword" },
       "run_type": { "type": "keyword" },
       "status": { "type": "keyword" },

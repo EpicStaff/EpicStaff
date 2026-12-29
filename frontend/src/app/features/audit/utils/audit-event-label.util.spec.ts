@@ -36,7 +36,17 @@ describe('auditInitiatorLabel', () => {
 
     it('adds how a user-started session was triggered when it was not a manual run', () => {
         const event = sessionEvent({ kind: 'user', trigger_type: 'dispatched_by_flow', user_email: 'a@b.c' });
-        expect(auditInitiatorLabel(event)).toBe('Triggered by flow · a@b.c');
+        expect(auditInitiatorLabel(event)).toBe('FLOW · a@b.c');
+    });
+
+    it('names the flow that triggered the session', () => {
+        const event = sessionEvent({
+            kind: 'user',
+            trigger_type: 'dispatched_by_flow',
+            trigger_flow_name: 'Orders',
+            user_email: 'a@b.c',
+        });
+        expect(auditInitiatorLabel(event)).toBe('FLOW · Orders · a@b.c');
     });
 
     it('is empty for sessions recorded before the initiator existed', () => {

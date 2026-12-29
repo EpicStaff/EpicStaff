@@ -20,7 +20,7 @@ const EVENT_TYPE_LABELS = new Map<string, string>([
     ['session_end', 'Session end'],
 ]);
 
-const TRIGGER_TYPE_LABELS = new Map<string, string>([['dispatched_by_flow', 'Triggered by flow']]);
+const TRIGGER_TYPE_LABELS = new Map<string, string>([['dispatched_by_flow', 'FLOW']]);
 
 function humanize(value: string): string {
     const spaced = value.replaceAll('_', ' ');
@@ -58,7 +58,7 @@ export function auditInitiatorLabel(event: AuditSessionEvent): string {
         return '';
     }
     const triggerType = TRIGGER_TYPE_LABELS.get(initiator.trigger_type) ?? humanize(initiator.trigger_type);
-    const trigger = [triggerType, initiator.trigger_node_name].filter(Boolean).join(' · ');
+    const trigger = [triggerType, initiator.trigger_node_name, initiator.trigger_flow_name].filter(Boolean).join(' · ');
     const via = initiator.trigger_type === 'manual' ? undefined : trigger;
     const apiKey = `API key "${initiator.api_key_name ?? ''}"`;
     switch (initiator.kind) {

@@ -25,6 +25,7 @@ import {
     OPERATOR_LABELS,
     STATUS_OPTIONS,
     TOKEN_OPERATOR_LABELS,
+    TRIGGERED_BY_FLOW_OPTION,
 } from '../models/audit-filter-options';
 import { formatAuditDay } from './format-audit-day.util';
 import { highlightQuery } from './highlight-query.util';
@@ -291,7 +292,7 @@ export function describeAuditFilter(
                 'startedBy',
                 'Started by',
                 OPERATOR_LABELS[state.startedBy.op],
-                state.startedBy.values.join(', ')
+                labelsFor(state.startedBy.values, [TRIGGERED_BY_FLOW_OPTION])
             )
         );
     }

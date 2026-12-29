@@ -20,6 +20,8 @@ export const KIND_OPTIONS: AuditEnumOption[] = [
     { value: 'event', label: 'Event' },
 ];
 
+export const TRIGGERED_BY_FLOW_OPTION: AuditEnumOption = { value: 'dispatched_by_flow', label: 'Triggered by flow' };
+
 export const STATUS_OPTIONS: AuditEnumOption[] = [
     { value: 'completed', label: 'Completed', icon: 'check' },
     { value: 'failed', label: 'Failed', icon: 'x' },

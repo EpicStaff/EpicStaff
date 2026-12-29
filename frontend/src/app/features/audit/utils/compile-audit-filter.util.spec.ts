@@ -60,6 +60,36 @@ describe('audit started by filter', () => {
         });
     });
 
+    it('matches either the emails or a flow trigger for "is any of"', () => {
+        const state = {
+            ...EMPTY_AUDIT_FILTER,
+            startedBy: { op: 'in' as const, values: ['dispatched_by_flow', 'a@b.c'] },
+        };
+
+        expect(compileAuditFilter(state, SESSION_FIELD_CATALOG).filters).toEqual({
+            op: 'or',
+            children: [
+                { field: 'started_by', op: 'in', value: ['a@b.c'] },
+                { field: 'trigger_type', op: 'in', value: ['dispatched_by_flow'] },
+            ],
+        });
+    });
+
+    it('excludes both the emails and a flow trigger for "is none of"', () => {
+        const state = {
+            ...EMPTY_AUDIT_FILTER,
+            startedBy: { op: 'not_in' as const, values: ['dispatched_by_flow', 'a@b.c'] },
+        };
+
+        expect(compileAuditFilter(state, SESSION_FIELD_CATALOG).filters).toEqual({
+            op: 'and',
+            children: [
+                { field: 'started_by', op: 'not_in', value: ['a@b.c'] },
+                { field: 'trigger_type', op: 'not_in', value: ['dispatched_by_flow'] },
+            ],
+        });
+    });
+
     it('clears the chosen emails', () => {
         const state = { ...EMPTY_AUDIT_FILTER, startedBy: { op: 'in' as const, values: ['a@b.c'] } };
 

@@ -53,6 +53,7 @@ import {
     NODE_TYPE_OPTIONS,
     QUERY_OPERATORS,
     STATUS_OPTIONS,
+    TRIGGERED_BY_FLOW_OPTION,
 } from '../../models/audit-filter-options';
 import { AuditPresetScope } from '../../models/audit-preset.models';
 import { AuditEventKind, AuditEventStatus, AuditNodeType } from '../../models/audit-session.models';
@@ -125,9 +126,10 @@ export class AuditFiltersPanelComponent implements OnInit {
     public readonly flowOptions = computed<AuditEnumOption[]>(() =>
         this.flowNames().map((name) => ({ value: name, label: name }))
     );
-    public readonly startedByOptions = computed<AuditEnumOption[]>(() =>
-        this.startedByValues().map((email) => ({ value: email, label: email }))
-    );
+    public readonly startedByOptions = computed<AuditEnumOption[]>(() => [
+        TRIGGERED_BY_FLOW_OPTION,
+        ...this.startedByValues().map((email) => ({ value: email, label: email })),
+    ]);
 
     public filter = model<AuditFilterState>(EMPTY_AUDIT_FILTER);
 

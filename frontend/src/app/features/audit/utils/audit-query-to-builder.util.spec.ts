@@ -79,6 +79,12 @@ describe('queryToBuilderState', () => {
             ['flow not in', { flow: { op: 'not_in', values: ['Flow A'] } }],
             ['started by in', { startedBy: { op: 'in', values: ['a@b.c', 'd@e.f'] } }],
             ['started by not in', { startedBy: { op: 'not_in', values: ['a@b.c'] } }],
+            ['started by triggered by flow', { startedBy: { op: 'in', values: ['dispatched_by_flow'] } }],
+            ['started by email or flow', { startedBy: { op: 'in', values: ['a@b.c', 'dispatched_by_flow'] } }],
+            [
+                'started by neither email nor flow',
+                { startedBy: { op: 'not_in', values: ['a@b.c', 'dispatched_by_flow'] } },
+            ],
             ['id range', { id: { ...EMPTY_AUDIT_FILTER.id, mode: 'range', from: '1', to: '9' } }],
             ['id range lower bound only', { id: { ...EMPTY_AUDIT_FILTER.id, mode: 'range', from: '1' } }],
             ['id range upper bound only', { id: { ...EMPTY_AUDIT_FILTER.id, mode: 'range', to: '9' } }],

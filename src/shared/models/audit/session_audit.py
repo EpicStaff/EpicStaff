@@ -19,6 +19,7 @@ class SessionAuditEvent(BaseAuditEvent):
     name: str = ""
     flow_name: str = ""
     started_by: str = ""
+    trigger_type: str = ""
     node_type: str = ""
 
     run_type: str = ""

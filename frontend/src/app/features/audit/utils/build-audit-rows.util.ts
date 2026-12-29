@@ -47,9 +47,11 @@ export function buildAuditRows(events: AuditSessionEvent[]): AuditRow[] {
         depth: number,
         parentIds: string[],
         ancestorLines: boolean[],
-        isLastChild: boolean
+        isLastChild: boolean,
+        sessionInitiatorLabel: string
     ): void => {
         const children = childrenByParent.get(event.id);
+        const initiatorLabel = sessionInitiatorLabel || auditInitiatorLabel(event);
         rows.push({
             event,
             nameLabel: auditNameLabel(event),
@@ -60,7 +62,7 @@ export function buildAuditRows(events: AuditSessionEvent[]): AuditRow[] {
             parentIds,
             ancestorLines,
             isLastChild,
-            initiatorLabel: auditInitiatorLabel(event),
+            initiatorLabel,
         });
         if (!children) {
             return;
@@ -69,12 +71,12 @@ export function buildAuditRows(events: AuditSessionEvent[]): AuditRow[] {
         const nextLines = depth === 0 ? [] : [...ancestorLines, !isLastChild];
         const sorted = [...children].sort((a, b) => a.event_time.localeCompare(b.event_time));
         sorted.forEach((child, index) => {
-            walk(child, depth + 1, nextParents, nextLines, index === sorted.length - 1);
+            walk(child, depth + 1, nextParents, nextLines, index === sorted.length - 1, initiatorLabel);
         });
     };
 
     roots.forEach((root, index) => {
-        walk(root, 0, [], [], index === roots.length - 1);
+        walk(root, 0, [], [], index === roots.length - 1, '');
     });
 
     return rows;

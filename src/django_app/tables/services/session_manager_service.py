@@ -317,10 +317,18 @@ class SessionManagerService(metaclass=SingletonMeta):
         principal = getattr(session, "principal", None)
         trigger = getattr(session, "trigger", None)
         if principal is not None and trigger is not None:
+            trigger_flow_name = None
+            if trigger.triggered_by_session_id:
+                trigger_flow_name = (
+                    Session.objects.filter(pk=trigger.triggered_by_session_id)
+                    .values_list("graph__name", flat=True)
+                    .first()
+                )
             initiator = SessionInitiator(
                 kind=principal.kind,
                 trigger_type=trigger.trigger_type,
                 trigger_node_name=trigger.node_name,
+                trigger_flow_name=trigger_flow_name,
                 user_email=principal.email,
                 api_key_name=principal.api_key.name if principal.api_key_id else None,
                 plugin_identifier=principal.plugin_identifier,
