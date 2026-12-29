@@ -1,4 +1,4 @@
-import { provideHttpClient } from '@angular/common/http';
+import { HttpRequest, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 
@@ -15,6 +15,10 @@ const ADDITIONAL_PARAMS: NaiveRagDocumentConfig['additional_params'] = {
     token: {},
     json: {},
 };
+
+function isConfigsRequest(request: HttpRequest<unknown>): boolean {
+    return request.urlWithParams.split('?')[0] === 'http://api/naive-rag/7/document-configs/';
+}
 
 function buildConfig(id: number): NaiveRagDocumentConfig {
     return {
@@ -51,9 +55,11 @@ describe('NaiveRagDocumentsStorageService bulkPartialUpdate', () => {
         http = TestBed.inject(HttpTestingController);
 
         storage.fetchDocumentConfigs(7).subscribe();
-        http.expectOne('http://api/naive-rag/7/document-configs/').flush({
+        http.expectOne(isConfigsRequest).flush({
             naive_rag_id: 7,
             total_configs: 2,
+            next: null,
+            previous: null,
             configs: [buildConfig(1), buildConfig(2)],
         });
     });
@@ -94,9 +100,11 @@ describe('NaiveRagDocumentsStorageService runChunking refusals', () => {
         http = TestBed.inject(HttpTestingController);
 
         storage.fetchDocumentConfigs(7).subscribe();
-        http.expectOne('http://api/naive-rag/7/document-configs/').flush({
+        http.expectOne(isConfigsRequest).flush({
             naive_rag_id: 7,
             total_configs: 1,
+            next: null,
+            previous: null,
             configs: [buildConfig(1)],
         });
     });

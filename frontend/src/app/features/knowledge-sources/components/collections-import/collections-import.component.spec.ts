@@ -1,5 +1,5 @@
 import { Dialog } from '@angular/cdk/dialog';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpRequest, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, TestRequest } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActionCode, ResourceCode } from '@shared/models';
@@ -143,6 +143,17 @@ function click(label: string): void {
     fixture.detectChanges();
 }
 
+function isCollectionsRequest(request: HttpRequest<unknown>): boolean {
+    return request.urlWithParams.split('?')[0] === COLLECTIONS_URL;
+}
+
+/** Answers the list's one request with these collections as its only page. */
+function flushCollections(collections: GetCollectionRequest[]): void {
+    httpMock
+        .expectOne(isCollectionsRequest)
+        .flush({ count: collections.length, next: null, previous: null, results: collections });
+}
+
 function storedCollectionNames(): string[] {
     return TestBed.inject(CollectionsStorageService)
         .collections()
@@ -222,7 +233,7 @@ describe('CollectionsImportComponent', () => {
             ImportResultDialogComponent,
             expect.objectContaining({ data: { importResult: IMPORT_SUMMARY } })
         );
-        httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+        flushCollections([IMPORTED, MANUALS]);
         expect(storedCollectionNames()).toEqual(['Imported handbook', 'Manuals']);
         expect(toastError).not.toHaveBeenCalled();
     });
@@ -237,7 +248,7 @@ describe('CollectionsImportComponent', () => {
         } as unknown as TransferJob);
 
         expect(dialogOpen).toHaveBeenCalledWith(ImportResultDialogComponent, expect.anything());
-        httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+        flushCollections([IMPORTED, MANUALS]);
         expect(toastWarning).toHaveBeenCalledExactlyOnceWith(
             expect.stringContaining('"My Claude"'),
             15000,
@@ -257,7 +268,7 @@ describe('CollectionsImportComponent', () => {
 
         expect(dialogOpen).toHaveBeenCalledOnce();
         httpMock.expectNone((request) => request.url === IMPORT_JOBS_URL);
-        httpMock.expectNone(COLLECTIONS_URL);
+        httpMock.expectNone(isCollectionsRequest);
     });
 
     it("imports the archive when the review dialog's Import is pressed and shows the result", async () => {
@@ -282,7 +293,7 @@ describe('CollectionsImportComponent', () => {
             ImportResultDialogComponent,
             expect.objectContaining({ data: { importResult: IMPORT_SUMMARY } })
         );
-        httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+        flushCollections([IMPORTED, MANUALS]);
     });
 
     it("reports a failed import job with the server's reason and leaves the list as it was", async () => {
@@ -299,7 +310,7 @@ describe('CollectionsImportComponent', () => {
 
         expect(toastError).toHaveBeenCalledExactlyOnceWith('handbook.pdf is missing.');
         expect(dialogOpen).not.toHaveBeenCalled();
-        httpMock.expectNone(COLLECTIONS_URL);
+        httpMock.expectNone(isCollectionsRequest);
     });
 
     it('refuses a plain JSON export without uploading it, as only an archive carries the files', async () => {
@@ -347,7 +358,7 @@ describe('CollectionsImportComponent', () => {
             expect(isBusy()).toBe(false);
 
             await finishImportJob(transferJob({ kind: 'import', status: 'completed', result: IMPORT_SUMMARY }));
-            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+            flushCollections([IMPORTED, MANUALS]);
         });
 
         it.each([
@@ -386,7 +397,7 @@ describe('CollectionsImportComponent', () => {
 
             const secondInspect = await chooseArchiveAndInspect(archiveToImport());
             await finishImportJob(transferJob({ kind: 'import', status: 'completed', result: IMPORT_SUMMARY }));
-            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+            flushCollections([IMPORTED, MANUALS]);
             expect(isBusy()).toBe(true);
 
             secondInspect.flush({ review_items: [] });
@@ -395,7 +406,7 @@ describe('CollectionsImportComponent', () => {
             (await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-2/'))).flush(
                 transferJob({ id: 'job-2', kind: 'import', status: 'completed', result: IMPORT_SUMMARY })
             );
-            httpMock.expectOne(COLLECTIONS_URL).flush([IMPORTED, MANUALS]);
+            flushCollections([IMPORTED, MANUALS]);
         });
     });
 });

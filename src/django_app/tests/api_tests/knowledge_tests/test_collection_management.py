@@ -5,25 +5,46 @@ Cross-org access is covered in test_org_scoping_knowledge.py.
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework import status
 
-from knowledge.models import DocumentMetadata
-from knowledge.models import SourceCollection
+from knowledge.models import BaseRagType, DocumentMetadata, GraphRag, NaiveRag, SourceCollection
 from tests.knowledge_content import stored_document_content
 
 MISSING = 99999
 
 
 @pytest.mark.django_db
-def test_list_shows_each_collection_with_its_summary(auth_client, source_collection, empty_collection):
+def test_list_shows_each_collection_with_its_summary(
+    auth_client, source_collection, multiple_documents, empty_collection
+):
+    with CaptureQueriesContext(connection) as queries:
+        response = auth_client.get(reverse("sourcecollection-list"))
+
+    assert response.status_code == status.HTTP_200_OK
+    items = response.json()["results"]
+    assert {item["collection_id"]: item["document_count"] for item in items} == {
+        source_collection.collection_id: 3, empty_collection.collection_id: 0
+    }
+    assert all({"collection_name", "description"} <= item.keys() for item in items)
+    # The documents are only counted: a collection can hold thousands of them.
+    assert not [query["sql"] for query in queries if "file_name" in query["sql"]]
+
+
+@pytest.mark.django_db
+def test_list_leaves_out_binned_rags(auth_client, source_collection):
+    for model, rag_type in [(NaiveRag, BaseRagType.RagType.NAIVE), (GraphRag, BaseRagType.RagType.GRAPH)]:
+        base_rag_type = BaseRagType.objects.create(source_collection=source_collection, rag_type=rag_type)
+        model.objects.create(base_rag_type=base_rag_type, active=False, soft_deleted_at=timezone.now())
+
     response = auth_client.get(reverse("sourcecollection-list"))
 
     assert response.status_code == status.HTTP_200_OK
-    assert {item["collection_id"] for item in response.json()} == {
-        source_collection.collection_id, empty_collection.collection_id
-    }
-    assert all({"collection_name", "description", "document_count"} <= item.keys() for item in response.json())
+    (item,) = response.json()["results"]
+    assert item["rag_configurations"] == []
 
 
 @pytest.mark.django_db

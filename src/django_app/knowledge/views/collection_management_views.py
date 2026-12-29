@@ -107,10 +107,17 @@ class SourceCollectionViewSet(
         """Active-org collections only, optimized per action."""
         queryset = SourceCollection.objects.filter(org_id=self.get_active_org_id())
 
-        if self.action == "list" or self.action == "retrieve":
-            queryset = queryset.prefetch_related("documents", *authorship_prefetches()).annotate(
-                document_count=Count("documents")
+        if self.action == "list":
+            queryset = (
+                queryset.prefetch_related(
+                    *authorship_prefetches(),
+                    *CollectionManagementService.brief_rag_configurations_prefetch(),
+                )
+                .annotate(document_count=Count("documents"))
+                .order_by("collection_id")
             )
+        elif self.action == "retrieve":
+            queryset = queryset.prefetch_related(*authorship_prefetches())
 
         return queryset
 
@@ -131,9 +138,7 @@ class SourceCollectionViewSet(
 
     @extend_schema(**SOURCE_COLLECTIONS_GET)
     def list(self, request, *args, **kwargs):
-        queryset = self.filter_queryset(self.get_queryset())
-        serializer = self.get_serializer(queryset, many=True)
-        return Response(serializer.data)
+        return super().list(request, *args, **kwargs)
 
     @extend_schema(**SOURCE_COLLECTION_GET)
     def retrieve(self, request, *args, **kwargs):

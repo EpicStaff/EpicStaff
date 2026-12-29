@@ -22,6 +22,10 @@ export const CSV_HEADERS_LEVEL_DEFAULT = 1;
 export const CSV_HEADERS_LEVEL_MIN = 0;
 export const CSV_HEADERS_LEVEL_MAX = 100;
 
+/** Most rows a knowledge list endpoint (collections, documents, RAG document configs) sends per request — keep in
+ * sync with `max_limit` of DefaultLimitOffsetPagination in src/django_app/utils/pagination.py. */
+export const KNOWLEDGE_LIST_MAX_LIMIT = 1000;
+
 /** Longest "Guidance for Agents" (collection description) the backend accepts — keep in sync with
  * COLLECTION_DESCRIPTION_MAX_LENGTH in src/django_app/tables/serializers/knowledge_serializers.py. */
 export const COLLECTION_DESCRIPTION_MAX_LENGTH = 2000;
