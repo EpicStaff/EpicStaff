@@ -9,6 +9,7 @@ from typing import Literal
 import settings
 from application.interrupted_indexing import InterruptedIndexingRecovery
 from bootstrap.di import close_spend_redis, uow
+from foundation.utils.monitoring.server import start_monitoring_server
 from infrastructure.naive.chunkers.strategies.token_chunker import load_token_encoding
 from infrastructure.processing_run import (
     create_process_pool,
@@ -18,7 +19,6 @@ from infrastructure.processing_run import (
 from infrastructure.token_estimation import warm_up_token_counter
 from litestar import Litestar
 from loguru import logger
-from presentation.monitoring.server import start_monitoring_server
 
 __all__ = ["get_lifespans"]
 

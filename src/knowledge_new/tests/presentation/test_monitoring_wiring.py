@@ -2,7 +2,7 @@ import socket
 
 from bootstrap import lifespans
 from litestar import Litestar
-from presentation.monitoring.server import claim_port
+from foundation.utils.monitoring.server import claim_port
 from tests.monitoring_probe import status_of
 
 

@@ -10,7 +10,7 @@ authors = [
 requires-python = "==3.12.10"
 dependencies = [
     "beautifulsoup4==4.15.0",
-    "foundation[cryptographer,s3-storage]",
+    "foundation[cryptographer,monitoring,s3-storage]",
     "graphrag==3.1.1",
     # lancedb-compat is the official LanceDB build for x86_64 CPUs without AVX2 (Sandy/Ivy
     # Bridge, Westmere, AMD Bulldozer family); the default lancedb wheel targets Haswell and
