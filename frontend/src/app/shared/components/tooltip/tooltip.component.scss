@@ -24,17 +24,11 @@
     align-items: center;
     gap: 0.25rem;
     font-size: var(--text-body-size);
-    line-height: var(--text-body-line-height);
     font-weight: var(--text-body-weight);
     color: var(--color-text-secondary);
     margin: 0;
 }
 
-.tooltip-label-text {
-    line-height: 1.3;
-}
-
 .tooltip-label-required {
     color: var(--color-required-asterisk, var(--accent-color));
-    line-height: 1.3;
 }

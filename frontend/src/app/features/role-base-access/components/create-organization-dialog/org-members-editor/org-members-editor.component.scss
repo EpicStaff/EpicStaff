@@ -118,7 +118,6 @@
     cursor: pointer;
     padding: 0;
     font-size: 1.25rem;
-    line-height: 1;
     border-radius: 2px;
 
     &:focus-visible {
@@ -177,7 +176,6 @@ app-select.row-unselected {
     .user-info {
         display: flex;
         flex-direction: column;
-        line-height: 100%;
 
         .user-name {
             font-size: 0.875rem;

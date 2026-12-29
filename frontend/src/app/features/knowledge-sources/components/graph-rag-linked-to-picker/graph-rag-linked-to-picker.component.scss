@@ -14,7 +14,6 @@
     color: var(--color-text-secondary);
     font-size: var(--text-body-small-large-size);
     font-weight: var(--text-body-small-large-weight);
-    line-height: var(--text-body-small-large-line-height);
     cursor: pointer;
     white-space: nowrap;
 
@@ -34,10 +33,6 @@
         .chevron {
             transform: rotate(180deg);
         }
-    }
-
-    &__label {
-        line-height: 1;
     }
 }
 
@@ -164,14 +159,12 @@
         white-space: nowrap;
         font-size: 0.75rem;
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 
     &__row-id {
         color: var(--color-text-secondary);
         font-size: 0.625rem;
         font-weight: var(--text-caption-weight);
-        line-height: var(--text-caption-line-height);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;

@@ -47,7 +47,6 @@ const TRAILING_LINE_BREAK = /<br\s*\/?>$/;
                 cursor: text;
                 font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
                 font-size: 0.75rem;
-                line-height: 1.4;
                 color: #d4d4d4;
             }
             /* min-width: 0 lets the flex item shrink to the cell, so a long line ends in an ellipsis. */

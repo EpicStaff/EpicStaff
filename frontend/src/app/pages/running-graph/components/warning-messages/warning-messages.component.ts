@@ -155,7 +155,6 @@ const UNREADABLE_WARNING_TEXT = 'A warning was reported without a description.';
             .warning-text {
                 color: var(--gray-300);
                 font-size: 0.875rem;
-                line-height: 1.5;
                 margin: 0;
             }
         `,

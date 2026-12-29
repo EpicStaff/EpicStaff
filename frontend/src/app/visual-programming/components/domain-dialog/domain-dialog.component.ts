@@ -191,7 +191,6 @@ export interface DomainDialogData {
                 display: flex;
                 align-items: center;
                 justify-content: center;
-                line-height: 1;
 
                 &:is(:hover, :focus-visible) {
                     background: var(--color-surface-hover, #333);
@@ -210,7 +209,6 @@ export interface DomainDialogData {
             .helper-text {
                 color: #6b7280;
                 font-size: 0.875rem;
-                line-height: 1.4;
                 margin-bottom: 0.75rem;
             }
 
@@ -224,7 +222,6 @@ export interface DomainDialogData {
                 border: 1px solid rgba(101, 98, 245, 0.2);
                 border-radius: 6px;
                 font-size: 0.8rem;
-                line-height: 1.45;
                 color: #b0b0c0;
 
                 app-svg-icon {
@@ -266,7 +263,6 @@ export interface DomainDialogData {
                 align-items: center;
                 gap: 0.5rem;
                 color: #f87171;
-                line-height: 1.4;
 
                 app-svg-icon {
                     flex-shrink: 0;

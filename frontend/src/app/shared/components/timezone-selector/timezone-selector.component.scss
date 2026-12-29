@@ -20,7 +20,6 @@
     background-color: var(--color-input-background);
     color: var(--color-text-primary);
     font-size: 0.875rem;
-    line-height: var(--text-body-line-height);
     cursor: pointer;
     transition: border-color 0.2s ease;
     min-width: 0;
@@ -101,7 +100,6 @@
     outline: none;
     color: var(--color-text-primary);
     font-size: 0.875rem;
-    line-height: var(--text-body-line-height);
 
     &::placeholder {
         color: var(--color-input-text-placeholder);
@@ -142,13 +140,11 @@
 .tz-selector__iana {
     font-size: 0.875rem;
     color: var(--color-text-primary);
-    line-height: var(--text-body-line-height);
 }
 
 .tz-selector__offset {
     font-size: 0.75rem;
     color: var(--color-input-text-placeholder);
-    line-height: var(--text-body-small-line-height);
 }
 
 .tz-selector__empty {

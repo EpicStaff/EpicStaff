@@ -190,7 +190,6 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     color: var(--accent-color);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     white-space: nowrap;
     cursor: pointer;
 
@@ -329,7 +328,6 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     color: var(--color-text-primary);
     font-size: 0.875rem;
     font-family: inherit;
-    line-height: 1.4;
     resize: none;
     overflow-y: hidden;
     box-sizing: border-box;
@@ -350,7 +348,6 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     color: color-mix(in srgb, var(--color-text-primary) 60%, transparent);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: 1.4;
 }
 .tabs {
     display: flex;

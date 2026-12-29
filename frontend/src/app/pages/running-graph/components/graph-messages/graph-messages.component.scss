@@ -345,7 +345,6 @@
             font-weight: var(--text-body-small-weight);
             font-style: normal;
             font-size: var(--text-body-small-size);
-            line-height: 1;
         }
 
         .breadcrumbs-search.is-expanded {
@@ -548,7 +547,6 @@
             color: var(--white);
             font-size: 0.6875rem;
             font-weight: 500;
-            line-height: 18px;
             text-align: center;
         }
     }
@@ -704,7 +702,6 @@
         flex-shrink: 0;
         color: var(--waiting-banner-accent);
         font-size: 1.25rem;
-        line-height: 1;
     }
 
     &__text {

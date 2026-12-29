@@ -89,7 +89,6 @@ import { HelpTooltipComponent } from '../help-tooltip/help-tooltip.component';
                     color: #ef4444;
                     font-size: 0.75rem;
                     margin-top: 4px;
-                    line-height: 1.4;
                 }
             }
         `,

@@ -81,7 +81,6 @@ export interface NoteEditDialogData {
                 padding: 0.75rem;
                 color: #fff;
                 font-size: 0.9375rem;
-                line-height: 1.6;
                 outline: none;
                 transition: border-color 0.2s ease;
                 font-family: inherit;

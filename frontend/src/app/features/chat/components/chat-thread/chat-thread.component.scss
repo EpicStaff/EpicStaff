@@ -45,7 +45,6 @@
         color: var(--color-text-secondary);
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
 
         &:empty {
             margin-top: -12px;
@@ -67,7 +66,6 @@
         padding: 24px;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         color: var(--color-text-secondary);
         text-align: center;
     }
@@ -82,7 +80,6 @@
     max-width: 70%;
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
 
     &__meta {
         display: flex;
@@ -192,7 +189,6 @@
         font-family: inherit;
         font-size: var(--text-body-small-large-size);
         font-weight: var(--text-body-small-large-weight);
-        line-height: var(--text-body-small-large-line-height);
         text-decoration: none;
         white-space: nowrap;
         cursor: pointer;
@@ -241,7 +237,6 @@
     &__time {
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
         color: var(--color-text-secondary);
     }
 
@@ -304,7 +299,6 @@
         border-radius: 8px;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
         text-align: center;
         color: var(--color-text-secondary);
         border: 1px dashed var(--color-divider-regular);

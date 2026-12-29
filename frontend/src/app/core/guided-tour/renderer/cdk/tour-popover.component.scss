@@ -58,7 +58,6 @@ $media-min-viewport-height: 480px;
     color: var(--color-text-secondary);
     font-size: var(--text-caption-size);
     font-weight: 500;
-    line-height: 1;
     font-variant-numeric: tabular-nums;
     user-select: none;
 }
@@ -125,7 +124,6 @@ $media-min-viewport-height: 480px;
     color: var(--accent-color);
     font-size: var(--text-h4-size);
     font-weight: var(--text-h4-weight);
-    line-height: var(--text-h4-line-height);
 
     .tour-popover__progress-counter + & {
         padding-top: 8px;
@@ -137,7 +135,6 @@ $media-min-viewport-height: 480px;
     padding: $card-padding;
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
 
     p {
         margin: 0;

@@ -56,7 +56,6 @@
         justify-content: center;
         color: var(--color-text-secondary);
         background-color: var(--color-background-body);
-        line-height: var(--text-body-bold-line-height);
         font-size: var(--text-body-bold-size);
         font-weight: var(--text-body-bold-weight);
         z-index: 2;
@@ -66,7 +65,6 @@
     &__label {
         margin-top: 6px;
         font-size: 0.875rem;
-        line-height: var(--text-body-line-height);
         color: var(--color-text-secondary);
         transition: 0.25s;
         max-width: 100%;
