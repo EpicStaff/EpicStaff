@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, CheckboxComponent } from '@shared/components';
+import { AppSvgIconComponent, CheckboxComponent, StatusBadgeComponent } from '@shared/components';
 import { HasPermissionDirective, TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, LlmLibraryModel, ResourceCode } from '@shared/models';
 
@@ -21,6 +21,7 @@ export interface LlmLibraryCardViewDetailsEvent {
         AppSvgIconComponent,
         CheckboxComponent,
         ConfigCardMoreMenuComponent,
+        StatusBadgeComponent,
     ],
     templateUrl: './llm-library-card.component.html',
     styleUrls: ['./llm-library-card.component.scss'],

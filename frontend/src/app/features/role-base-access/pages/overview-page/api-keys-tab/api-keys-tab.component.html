@@ -178,8 +178,9 @@
         let-row
     >
         @if (row['status']) {
-            <app-rbac-status-badge
-                [modifier]="row['status']"
+            <app-status-badge
+                [tone]="statusTone(row['status'])"
+                [dot]="true"
                 [label]="statusLabel(row['status'])"
                 [icon]="statusIcon(row['status'])"
             />

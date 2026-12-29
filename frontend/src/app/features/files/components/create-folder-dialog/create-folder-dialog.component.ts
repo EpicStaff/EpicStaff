@@ -29,6 +29,7 @@ import {
     DragDropAreaComponent,
     FileUploaderComponent,
     HelpTooltipComponent,
+    StatusBadgeComponent,
 } from '@shared/components';
 import {
     EnterSubmitDirective,
@@ -86,6 +87,7 @@ export interface CreateFolderDialogResult {
         LinkOverlayToModalDialogDirective,
         FileSizePipe,
         TooltipOnOverflowDirective,
+        StatusBadgeComponent,
     ],
     templateUrl: './create-folder-dialog.component.html',
     styleUrls: ['./create-folder-dialog.component.scss'],

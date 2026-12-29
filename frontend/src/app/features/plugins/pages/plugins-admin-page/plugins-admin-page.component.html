@@ -67,22 +67,22 @@
     >
         @if (pluginOf(row); as plugin) {
             <div class="state-badges">
-                <app-plugin-badge
+                <app-status-badge
                     [label]="stateLabel(plugin)"
                     [tone]="stateTone(plugin)"
                 />
                 @if (upgradeBadge(plugin); as upgrade) {
-                    <app-plugin-badge
+                    <app-status-badge
                         class="upgrade-state"
                         [label]="upgrade.label"
                         [tone]="upgrade.tone"
                     />
                 }
                 @if (plugin.market_revocation; as revocation) {
-                    <app-plugin-badge
+                    <app-status-badge
                         class="market-revocation"
                         [label]="revokedLabel(revocation)"
-                        tone="danger"
+                        tone="error"
                     />
                     <!-- The market's own words: interpolated, never markup. -->
                     <span
@@ -100,24 +100,24 @@
                     />
                 }
                 @if (marketUpdateBadge(plugin); as update) {
-                    <app-plugin-badge
+                    <app-status-badge
                         class="market-update"
                         [label]="update.label"
                         [tone]="update.tone"
                     />
                 }
                 @if (plugin.development) {
-                    <app-plugin-badge
+                    <app-status-badge
                         class="development"
                         label="Development"
                         tone="warning"
                     />
                 }
                 @if (plugin.needs_attention) {
-                    <app-plugin-badge
+                    <app-status-badge
                         class="needs-attention"
                         label="Needs attention"
-                        tone="danger"
+                        tone="error"
                     />
                 }
             </div>
@@ -128,7 +128,7 @@
         let-row
     >
         @if (pluginOf(row); as plugin) {
-            <app-plugin-badge
+            <app-status-badge
                 [label]="trustLabel(plugin)"
                 [tone]="trustTone(plugin)"
             />

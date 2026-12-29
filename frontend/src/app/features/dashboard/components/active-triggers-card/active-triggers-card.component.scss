@@ -41,10 +41,6 @@
     color: var(--color-text-secondary);
 }
 
-.active-triggers-card__status {
-    @include dashboard-card.status-dot;
-}
-
 .active-triggers-card__empty {
     margin: 0;
     font-size: 14px;

@@ -19,7 +19,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { EFMarkerType, FCanvasChangeEvent, FCanvasComponent, FFlowModule, FZoomDirective } from '@foblex/flow';
-import { CheckboxComponent, DialogShellComponent } from '@shared/components';
+import { CheckboxComponent, DialogShellComponent, StatusBadgeComponent } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { ActionCode, ResourceCode } from '@shared/models';
 import { concatMap, from, map, Subject, takeUntil } from 'rxjs';
@@ -83,6 +83,7 @@ import { explainErrorMessage } from './cdt-explain-error.util';
         CdtDecisionTreeShapeComponent,
         CdtDecisionTreeSearchComponent,
         CdtDecisionTreeDetailComponent,
+        StatusBadgeComponent,
         MatTooltipModule,
         TooltipOnOverflowDirective,
     ],

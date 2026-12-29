@@ -258,9 +258,12 @@
                                 text="Configure the JSON parameters your custom tool accepts."
                             ></app-help-tooltip>
                             @if (!parametersTableMode() && jsonIssues().length) {
-                                <span class="parameters-issue-label">
-                                    Issues detected. Switching modes may lose changes
-                                </span>
+                                <app-status-badge
+                                    label="Issues detected. Switching modes may lose changes"
+                                    tone="warning"
+                                    variant="text"
+                                    [truncate]="true"
+                                />
                             }
                         </div>
                         <div class="parameters-mode-switch">

@@ -12,13 +12,14 @@ import {
     SearchComponent,
     SelectComponent,
     SelectItem,
+    StatusBadgeComponent,
+    StatusBadgeTone,
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { catchError, debounceTime, map, of, switchMap, tap } from 'rxjs';
 
 import { ActiveOrgService } from '../../../../services/auth/active-org.service';
 import { PermissionsService } from '../../../../services/auth/permissions.service';
-import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
 import { PluginStoreInstallActionComponent } from '../../components/plugin-store-install-action/plugin-store-install-action.component';
 import { PluginStoreInstallFeedbackComponent } from '../../components/plugin-store-install-feedback/plugin-store-install-feedback.component';
@@ -31,7 +32,6 @@ import {
 import { PluginStoreFacets, PluginStoreInstallTarget, PluginStoreListing } from '../../models/plugin-store.model';
 import { PluginStoreApiService } from '../../services/plugin-store-api.service';
 import { PluginStoreInstallFlowService } from '../../services/plugin-store-install-flow.service';
-import { PluginBadgeTone } from '../../utils/plugin-display.util';
 import { toPluginErrorView } from '../../utils/plugin-error-message.util';
 import {
     PLUGIN_STORE_RETURN_QUERY_STATE,
@@ -69,7 +69,7 @@ interface StoreCard {
     readonly installedLabel: string | null;
     /** The plugin's status in the organization worked in; `null` outside one, or where nothing can be done. */
     readonly organizationLabel: string | null;
-    readonly organizationTone: PluginBadgeTone;
+    readonly organizationTone: StatusBadgeTone;
     /**
      * Why Install waits, in one line under it (a SuperAdmin's); its tooltip says it in full. `null` while it can run.
      */
@@ -98,7 +98,7 @@ interface StoreCard {
         LoadingSpinnerComponent,
         MatTooltip,
         PaginationControlsComponent,
-        PluginBadgeComponent,
+        StatusBadgeComponent,
         PluginIconComponent,
         PluginStoreInstallActionComponent,
         PluginStoreInstallFeedbackComponent,

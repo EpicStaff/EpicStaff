@@ -348,40 +348,12 @@
     color: var(--color-text-secondary);
 }
 
-.audit-kind {
-    display: inline-block;
-    padding: 1px 6px;
-    border-radius: 4px;
-    background-color: var(--color-secondary-btn-background);
-    color: var(--color-text-primary);
-    font-size: 11px;
-    white-space: nowrap;
-}
-
 .audit-row--node {
     background-color: var(--color-ks-transparent-black-28);
 }
 
 .audit-row--event {
     background-color: var(--color-ks-transparent-black-60);
-}
-
-.audit-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-}
-
-.audit-status--completed {
-    color: var(--color-ks-status-completed);
-}
-
-.audit-status--failed {
-    color: var(--color-ks-status-failed);
-}
-
-.audit-status--running {
-    color: var(--color-ks-status-processing);
 }
 
 .audit-browser__footer {

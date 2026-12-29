@@ -24,7 +24,10 @@
             <!-- An offline trigger keeps its address; it answers 404 until the trigger is back on. -->
             <p class="wt-hint wt-hint--with-tag">
                 <span>URL: {{ selectedExistingTrigger()!.live_url }}</span>
-                <app-webhook-trigger-offline-tag />
+                <app-status-badge
+                    label="Offline"
+                    tone="error"
+                />
             </p>
         } @else {
             <p class="wt-hint">Live URL: {{ selectedExistingTrigger()!.live_url }}</p>

@@ -8,13 +8,14 @@ import {
     AppTableComponent,
     ButtonComponent,
     LoadingSpinnerComponent,
+    StatusBadgeComponent,
+    StatusBadgeTone,
     TableRow,
 } from '@shared/components';
 import { TooltipOnOverflowDirective } from '@shared/directives';
 import { filter, switchMap } from 'rxjs';
 
 import { ToastService } from '../../../../services/notifications';
-import { PluginBadgeComponent } from '../../components/plugin-badge/plugin-badge.component';
 import { PluginDeprecationNoticeComponent } from '../../components/plugin-deprecation-notice/plugin-deprecation-notice.component';
 import { PluginIconComponent } from '../../components/plugin-icon/plugin-icon.component';
 import {
@@ -27,7 +28,6 @@ import { PluginDialogsService } from '../../services/plugin-dialogs.service';
 import { PluginsAdminStorageService } from '../../services/plugins-admin-storage.service';
 import {
     PLUGIN_STATE_LABELS,
-    PluginBadgeTone,
     pluginMarketUpdateBadge,
     pluginStateTone,
     pluginTrustBadgeTone,
@@ -60,7 +60,7 @@ const COLUMNS: AppTableColumnDef[] = [
         AppTableComponent,
         ButtonComponent,
         LoadingSpinnerComponent,
-        PluginBadgeComponent,
+        StatusBadgeComponent,
         PluginDeprecationNoticeComponent,
         PluginIconComponent,
         MatTooltip,
@@ -109,7 +109,7 @@ export class PluginsAdminPageComponent implements OnInit {
         return PLUGIN_STATE_LABELS[plugin.state];
     }
 
-    protected stateTone(plugin: PluginSummary): PluginBadgeTone {
+    protected stateTone(plugin: PluginSummary): StatusBadgeTone {
         return pluginStateTone(plugin.state);
     }
 
@@ -117,12 +117,12 @@ export class PluginsAdminPageComponent implements OnInit {
         return pluginTrustLabel(plugin.trust);
     }
 
-    protected trustTone(plugin: PluginSummary): PluginBadgeTone {
+    protected trustTone(plugin: PluginSummary): StatusBadgeTone {
         return pluginTrustBadgeTone(plugin.trust);
     }
 
     /** "Preparing 0.7.0", "Upgrading to 0.7.0" or "Upgrade failed" while an upgrade is open; else `null`. */
-    protected upgradeBadge(plugin: PluginSummary): { label: string; tone: PluginBadgeTone } | null {
+    protected upgradeBadge(plugin: PluginSummary): { label: string; tone: StatusBadgeTone } | null {
         return pluginUpgradeBadge(plugin);
     }
 
@@ -130,7 +130,7 @@ export class PluginsAdminPageComponent implements OnInit {
      * "Update available · 0.2.0" when the plugin's own market source offers a newer version, and for an automatic
      * source whether a coming sync installs it, it needs review or failed; else `null`.
      */
-    protected marketUpdateBadge(plugin: PluginSummary): { label: string; tone: PluginBadgeTone } | null {
+    protected marketUpdateBadge(plugin: PluginSummary): { label: string; tone: StatusBadgeTone } | null {
         return plugin.market_update ? pluginMarketUpdateBadge(plugin.market_update) : null;
     }
 
