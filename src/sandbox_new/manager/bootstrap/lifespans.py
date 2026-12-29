@@ -1,3 +1,5 @@
+import asyncio
+import contextlib
 from typing import cast
 
 from foundation.s3_file_storage import S3FileStorage
@@ -12,6 +14,7 @@ from manager.domain.enums import VenvStatus
 from manager.domain.models import SYSTEM_VENV_LIBS
 from manager.infrastructure.database.unit_of_work import PiccoloUnitOfWork
 from manager.infrastructure.providers import FileStorage, UVProvider
+from manager.presentation.monitoring.server import start_monitoring_server
 
 
 @lifespan.on_startup
@@ -109,6 +112,21 @@ async def start_scheduled_tasks(app: Litestar):
     task_scheduler.schedule(build_declared_venv, interval=5)
 
     await task_scheduler.start()
+
+
+@lifespan.on_startup
+async def start_monitoring(app: Litestar):
+    app.state.monitoring_task = start_monitoring_server(settings.MONITORING_PORT)
+
+
+@lifespan.on_shutdown
+async def stop_monitoring(app: Litestar):
+    task = app.state.get("monitoring_task")
+    if task:
+        task.cancel()
+        # Waited for: the port must be free before the next start claims it.
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 @lifespan.on_shutdown

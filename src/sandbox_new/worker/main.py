@@ -12,6 +12,7 @@ down (SIGTERM), and the container's restart policy brings it back with a new boo
 """
 
 import asyncio
+import time
 import uuid
 
 from common.bootstrap.logging import configure_logging
@@ -21,6 +22,7 @@ from loguru import logger
 
 from worker import settings
 from worker.bootstrap.di import build_admission_gate, build_job_consumer
+from worker.infrastructure.container_usage import read_container_usage
 from worker.infrastructure.execution.privileges import SANDBOX_UID
 from worker.infrastructure.isolation import egress_firewall
 from worker.infrastructure.transport.http_job_source import HttpJobSource
@@ -66,6 +68,8 @@ async def main() -> None:
             client,
             job_consumer.held_execution_ids,
             guaranteed_slots=admission_gate.snapshot().floor,
+            container_usage=read_container_usage,
+            started_at=time.time(),
         ),
         "run-gate sampler": RunGateSampler(admission_gate),
     }

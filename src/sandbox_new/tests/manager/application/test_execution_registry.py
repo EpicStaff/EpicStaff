@@ -360,3 +360,13 @@ def test_only_the_last_twenty_completions_are_kept(registry, clock):
     finish_one_every(registry, clock, 20, 1.0, prefix="fast")
 
     assert registry.drain_rate() == 20 / 19
+
+
+def test_an_assigned_execution_tells_how_long_its_worker_has_had_it(registry, clock):
+    registry.reserve("exec-1")
+    registry.mark_queued("exec-1")
+    registry.mark_assigned("exec-1", boot_id="boot-1")
+    clock.advance(2.5)
+
+    assert registry.assignment_age("exec-1") == 2.5
+    assert registry.assignment_age("exec-unknown") is None

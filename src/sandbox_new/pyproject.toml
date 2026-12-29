@@ -14,6 +14,7 @@ dependencies = [
     "loguru==0.7.3",
     "packaging==24.0",
     "piccolo[postgres]==1.36.0",
+    "prometheus-client==0.27.0",
     "pydantic==2.13.4",
     "redis==5.3.1",
     "uvicorn==0.52.3",
