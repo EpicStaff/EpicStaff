@@ -10,6 +10,7 @@ from application.orchestrators.lifecycle import LifecycleTimers
 from application.orchestrators.reconcile import Reconciler
 from common.logging import error_summary
 from common.utils import utcnow
+from foundation.utils.monitoring.server import start_monitoring_server
 from infrastructure.database.config import make_engine, make_session_factory
 from infrastructure.database.unit_of_work import SQLAlchemyUnitOfWork
 from infrastructure.django.client import DjangoClient
@@ -18,7 +19,6 @@ from infrastructure.redis.fanout import RedisFanout
 from infrastructure.redis.tickets import RedisTickets
 from litestar import Litestar
 from loguru import logger
-from presentation.monitoring.server import start_monitoring_server
 
 from bootstrap.di import conversations as build_conversations
 

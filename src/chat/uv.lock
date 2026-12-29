@@ -53,7 +53,7 @@ version = "1.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "alembic" },
-    { name = "foundation", extra = ["litestar"] },
+    { name = "foundation", extra = ["litestar", "monitoring"] },
     { name = "httpx" },
     { name = "litestar" },
     { name = "loguru" },
@@ -80,7 +80,7 @@ transitive-pins = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = "==1.20.0" },
-    { name = "foundation", extras = ["litestar"], editable = "../foundation" },
+    { name = "foundation", extras = ["litestar", "monitoring"], editable = "../foundation" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "litestar", specifier = "==2.24.0" },
     { name = "loguru", specifier = "==0.7.3" },
@@ -159,6 +159,11 @@ dependencies = [
 litestar = [
     { name = "litestar" },
 ]
+monitoring = [
+    { name = "litestar" },
+    { name = "prometheus-client" },
+    { name = "uvicorn" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -169,11 +174,14 @@ requires-dist = [
     { name = "httpx", specifier = "==0.28.1" },
     { name = "idna", marker = "extra == 'transitive-pins'", specifier = "==3.18" },
     { name = "litestar", marker = "extra == 'litestar'", specifier = "==2.24.0" },
+    { name = "litestar", marker = "extra == 'monitoring'", specifier = "==2.24.0" },
     { name = "loguru", specifier = "==0.7.3" },
+    { name = "prometheus-client", marker = "extra == 'monitoring'", specifier = "==0.27.0" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "urllib3", marker = "extra == 'transitive-pins'", specifier = "==2.7.0" },
+    { name = "uvicorn", marker = "extra == 'monitoring'", specifier = "==0.52.3" },
 ]
-provides-extras = ["litestar", "s3-storage", "cryptographer", "transitive-pins"]
+provides-extras = ["litestar", "s3-storage", "cryptographer", "monitoring", "transitive-pins"]
 
 [package.metadata.requires-dev]
 dev = [

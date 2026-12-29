@@ -2,11 +2,11 @@ import httpx
 from bootstrap.di import get_dependencies
 from bootstrap.lifespans import get_lifespans
 from common.logging import configure_logging
+from foundation.utils.monitoring.http_metrics import RequestMetricsMiddleware
 from litestar import Litestar
 from litestar.config.cors import CORSConfig
 from litestar.datastructures import State
 from litestar.openapi import OpenAPIConfig
-from presentation.monitoring.http_metrics import RequestMetricsMiddleware
 from presentation.rest.controllers.internal import InternalController
 from presentation.rest.controllers.operator import InboxStreamController, OperatorController
 from presentation.rest.controllers.public import PublicController
