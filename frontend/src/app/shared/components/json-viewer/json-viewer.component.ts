@@ -98,7 +98,6 @@ type SegmentType =
                 margin-top: 3px;
                 margin-left: -14px;
                 font-size: 0.8em;
-                line-height: 1.2em;
                 color: #787878;
                 vertical-align: middle;
             }
