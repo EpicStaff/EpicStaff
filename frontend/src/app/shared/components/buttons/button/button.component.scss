@@ -243,8 +243,6 @@ button:is(:disabled, [aria-disabled='true']) {
     display: flex;
     align-items: center;
     justify-content: center;
-    // 1 leaves no room for descenders (g, y, p); with overflow:hidden they get clipped.
-    line-height: 1.25;
     min-width: 0;
     max-width: 100%;
     flex: 1 1 auto;

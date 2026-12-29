@@ -80,7 +80,6 @@
     gap: 0.375rem;
     font-size: var(--text-body-small-large-size);
     font-weight: var(--text-body-small-large-weight);
-    line-height: var(--text-body-small-large-line-height);
     color: var(--color-input-text-placeholder);
     text-transform: uppercase;
 }
@@ -104,7 +103,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-small-large-size);
     font-weight: var(--text-body-small-large-weight);
-    line-height: var(--text-body-small-large-line-height);
     cursor: pointer;
     transition:
         background 0.15s ease,
@@ -161,7 +159,6 @@
     gap: 0.2rem;
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
-    line-height: var(--text-body-medium-line-height);
     color: var(--fog-alpha-60);
 }
 
@@ -196,7 +193,6 @@
 .row-error {
     font-size: 0.75rem;
     color: var(--crimson-500);
-    line-height: 1.4;
     margin-top: 4px;
 }
 
@@ -220,7 +216,6 @@
 .toggle-hint {
     font-size: 0.75rem;
     color: var(--color-input-text-placeholder);
-    line-height: 1.4;
     margin-top: 0.25rem;
 }
 
@@ -240,7 +235,6 @@
     font-size: 0.8125rem;
     font-weight: 400;
     color: var(--fog-alpha-60);
-    line-height: 130%;
 }
 
 .missed-run-note {
@@ -250,7 +244,6 @@
 .next-run-value {
     font-size: 0.8125rem;
     color: var(--color-text-primary);
-    line-height: 130%;
 }
 
 @keyframes panel-fade-slide-in {

@@ -66,7 +66,6 @@
             height: var(--control-height-md);
             padding: 0.5rem 2rem 0.5rem 1rem;
             font-size: 0.875rem;
-            line-height: var(--text-body-line-height);
         }
 
         &--small {
@@ -100,7 +99,6 @@
             color: var(--color-text-primary);
             font-size: var(--text-body-medium-size);
             font-weight: var(--text-body-medium-weight);
-            line-height: var(--text-body-medium-line-height);
             transition: background-color 0.15s ease;
 
             &.selector__btn--placeholder {
@@ -280,7 +278,6 @@
         padding: 0 16px;
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         border-bottom-color: var(--graphite-750);
     }
 
@@ -318,7 +315,6 @@
     &__item-icon {
         font-size: 1rem;
         flex-shrink: 0;
-        line-height: 1;
     }
 
     &__search {
@@ -375,7 +371,6 @@
         color: var(--white);
         cursor: pointer;
         font-size: 1.125rem;
-        line-height: 1;
         transition: filter 0.15s ease;
 
         &:hover {
@@ -444,7 +439,6 @@
             padding: 0.5rem 0.75rem;
             font-size: var(--text-body-size);
             font-weight: var(--text-body-weight);
-            line-height: var(--text-body-line-height);
             border-bottom: 1px solid var(--color-divider-subtle);
 
             &:last-child {

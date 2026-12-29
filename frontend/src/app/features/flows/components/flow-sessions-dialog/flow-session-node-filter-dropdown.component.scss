@@ -165,7 +165,6 @@
             border-radius: 4px;
             font-size: var(--text-body-size);
             font-weight: var(--text-body-weight);
-            line-height: var(--text-body-line-height);
 
             > span:not(.checkmark) {
                 min-width: 0;
@@ -188,7 +187,6 @@
     background: var(--color-input-background);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
     transition: border-color 0.2s ease;
 
     &:focus,

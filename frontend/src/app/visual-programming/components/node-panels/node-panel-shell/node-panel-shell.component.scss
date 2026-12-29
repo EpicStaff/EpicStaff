@@ -76,7 +76,6 @@ header {
             margin-left: 0.5rem;
             font-size: var(--text-body-small-size);
             font-weight: var(--text-body-small-weight);
-            line-height: var(--text-body-small-line-height);
             color: var(--color-text-secondary);
             white-space: nowrap;
         }
@@ -229,7 +228,6 @@ header.dialog-header--compact {
     color: var(--color-text-primary);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
 
     &--added {
         --diff-banner-color: var(--color-diff-added);

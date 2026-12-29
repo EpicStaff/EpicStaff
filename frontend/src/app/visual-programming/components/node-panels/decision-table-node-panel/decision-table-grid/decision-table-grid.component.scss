@@ -114,7 +114,7 @@
                     text-overflow: unset !important;
                     white-space: normal !important;
                     word-wrap: break-word !important;
-                    line-height: 1.6 !important;
+                    line-height: var(--text-body-line-height) !important;
                     padding: 1rem 0 !important;
                     margin: 0 !important;
                     height: auto !important;

@@ -36,14 +36,12 @@ $group-title-gap: 8px;
 @mixin row-label {
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
-    line-height: var(--text-body-medium-line-height);
     color: var(--color-text-primary);
 }
 
 @mixin row-hint {
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     color: var(--color-text-secondary);
 }
 
@@ -64,7 +62,6 @@ $group-title-gap: 8px;
 @mixin group-title {
     font-size: var(--text-body-large-size);
     font-weight: var(--text-body-large-weight);
-    line-height: var(--text-body-large-line-height);
     text-transform: var(--text-body-large-transform);
     color: var(--color-text-secondary);
 }

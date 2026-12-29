@@ -14,7 +14,6 @@
     color: var(--color-text-secondary);
     font-size: var(--text-body-small-large-size);
     font-weight: var(--text-body-small-large-weight);
-    line-height: var(--text-body-small-large-line-height);
     cursor: pointer;
     white-space: nowrap;
 
@@ -34,10 +33,6 @@
         .chevron {
             transform: rotate(180deg);
         }
-    }
-
-    &__label {
-        line-height: 1;
     }
 }
 
@@ -80,7 +75,6 @@
         background: transparent;
         color: var(--color-text-primary);
         font-size: 0.75rem;
-        line-height: var(--text-body-line-height);
         text-align: left;
         cursor: pointer;
 

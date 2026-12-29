@@ -316,7 +316,6 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
             color: var(--gray-100);
             font-size: var(--text-body-medium-size);
             font-weight: var(--text-body-medium-weight);
-            line-height: var(--text-body-medium-line-height);
         }
 
         .status-badge {
@@ -429,7 +428,6 @@ const NODE_TYPE_STYLE: Record<NodeStreamType, { icon: string; color: string }> =
             color: var(--color-text-secondary);
             font-size: var(--text-body-size);
             font-weight: var(--text-body-weight);
-            line-height: var(--text-body-line-height);
         }
 
         .step-content {

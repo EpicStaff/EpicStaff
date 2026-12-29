@@ -152,7 +152,6 @@ interface PromptIdEditorParams extends ICellEditorParams {
                 border-radius: var(--radius-lg);
                 padding: 0 16px;
                 font-size: 0.875rem;
-                line-height: 1.3;
                 outline: none;
                 box-sizing: border-box;
             }
@@ -221,7 +220,6 @@ interface PromptIdEditorParams extends ICellEditorParams {
                 text-align: left;
                 cursor: inherit;
                 font-size: 0.875rem;
-                line-height: 1.3;
                 color: var(--color-text-primary);
                 white-space: nowrap;
                 overflow: hidden;
@@ -229,7 +227,6 @@ interface PromptIdEditorParams extends ICellEditorParams {
             }
             .pe-item-var {
                 font-size: 0.625rem;
-                line-height: 1.3;
                 color: rgba(217, 217, 222, 0.6);
                 white-space: nowrap;
                 overflow: hidden;
@@ -244,7 +241,6 @@ interface PromptIdEditorParams extends ICellEditorParams {
             }
             .pe-item-llm {
                 font-size: 0.875rem;
-                line-height: 1.3;
                 color: rgba(217, 217, 222, 0.6);
                 white-space: nowrap;
                 max-width: 180px;
@@ -284,12 +280,10 @@ interface PromptIdEditorParams extends ICellEditorParams {
             }
             .pe-empty-title {
                 font-size: 0.875rem;
-                line-height: 1.3;
                 color: var(--color-text-primary);
             }
             .pe-empty-hint {
                 font-size: 0.75rem;
-                line-height: 1.3;
                 color: rgba(217, 217, 222, 0.6);
                 max-width: 300px;
             }
@@ -307,7 +301,6 @@ interface PromptIdEditorParams extends ICellEditorParams {
                 color: var(--accent-color);
                 font-size: var(--text-body-size);
                 font-weight: var(--text-body-weight);
-                line-height: 1;
                 cursor: pointer;
                 box-shadow: none;
                 transition: background 0.15s;

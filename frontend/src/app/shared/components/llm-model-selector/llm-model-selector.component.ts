@@ -352,7 +352,6 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 border-radius: var(--radius-lg);
                 padding: 0.5rem 2rem 0.5rem 1rem;
                 font-size: 0.875rem;
-                line-height: var(--text-body-line-height);
                 cursor: pointer;
                 transition: border-color 0.2s ease;
                 width: 100%;
@@ -531,7 +530,6 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 border: none;
                 border-radius: var(--radius-lg);
                 font-size: 1.125rem;
-                line-height: 1;
                 cursor: pointer;
                 transition: opacity 0.15s ease;
             }
@@ -587,7 +585,6 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 color: var(--color-text-primary);
                 font-size: var(--text-body-size);
                 font-weight: var(--text-body-weight);
-                line-height: var(--text-body-line-height);
                 text-align: left;
                 cursor: pointer;
                 overflow: hidden;
@@ -614,7 +611,6 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
             .default-option__hint {
                 font-size: var(--text-body-small-size);
                 font-weight: var(--text-body-small-weight);
-                line-height: var(--text-body-small-line-height);
                 color: var(--color-text-secondary);
             }
 

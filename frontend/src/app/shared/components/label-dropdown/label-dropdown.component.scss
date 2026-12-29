@@ -252,7 +252,6 @@
     border-radius: 4px;
     color: var(--color-ks-status-failed);
     font-size: 0.8rem;
-    line-height: 1.4;
 }
 
 .dropdown-footer {
@@ -295,7 +294,6 @@
     text-align: left;
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
 
     &:focus-visible {
         outline: none;

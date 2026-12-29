@@ -33,7 +33,6 @@
             background-color: var(--color-input-background);
             color: var(--color-text-primary);
             font-size: 0.875rem;
-            line-height: 130%;
             transition: border-color 0.2s ease;
 
             &:is(:hover, :focus-visible):not(:disabled) {

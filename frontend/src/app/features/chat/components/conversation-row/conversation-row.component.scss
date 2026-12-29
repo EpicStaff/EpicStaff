@@ -64,14 +64,12 @@
         white-space: nowrap;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 
     // Waiting for a person: the name stands out.
     &--waiting &__name {
         font-size: var(--text-body-bold-size);
         font-weight: var(--text-body-bold-weight);
-        line-height: var(--text-body-bold-line-height);
     }
 
     // News the user has not opened: a dot left of the time, which it takes the line's free space from.
@@ -94,7 +92,6 @@
         color: var(--color-text-secondary);
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
     }
 
     &__desk,
@@ -106,7 +103,6 @@
         color: var(--color-text-secondary);
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
     }
 
     &__preview {
@@ -121,7 +117,6 @@
             color: var(--color-text-primary);
             font-size: var(--text-body-small-large-size);
             font-weight: var(--text-body-small-large-weight);
-            line-height: var(--text-body-small-large-line-height);
         }
 
         // A system note (a hand-off, a budget notice) is not anyone's message.
@@ -183,6 +178,5 @@
         color: var(--color-text-secondary);
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
     }
 }

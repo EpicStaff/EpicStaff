@@ -31,7 +31,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
-    line-height: var(--text-body-medium-line-height);
     cursor: pointer;
 
     &--first {
@@ -76,7 +75,6 @@
             padding: 0 8px;
             font-size: var(--text-body-small-large-size);
             font-weight: var(--text-body-small-large-weight);
-            line-height: var(--text-body-small-large-line-height);
         }
 
         .conversation-list-tabs__tab--first {

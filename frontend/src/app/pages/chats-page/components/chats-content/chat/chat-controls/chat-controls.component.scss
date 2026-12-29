@@ -59,7 +59,6 @@
             min-height: var(--control-height-md);
             overflow-y: auto;
             font-size: 0.875rem;
-            line-height: 1.5;
 
             &:focus {
                 outline: none;
@@ -132,7 +131,6 @@
         padding: 0 1rem;
         font-weight: var(--text-body-medium-weight);
         font-size: var(--text-body-medium-size);
-        line-height: var(--text-body-medium-line-height);
         cursor: pointer;
         transition: background-color 0.2s ease;
         min-width: 0;

@@ -381,7 +381,7 @@ import { formatLlmFallback } from '../../helper_functions/llm-fallback';
                 color: var(--gray-100);
                 font-size: var(--text-body-medium-size);
                 font-weight: var(--text-body-medium-weight);
-                line-height: var(--text-body-medium-line-height);
+                line-height: var(--text-h3-line-height);
                 margin: 0;
             }
 
@@ -420,7 +420,6 @@ import { formatLlmFallback } from '../../helper_functions/llm-fallback';
                 color: var(--gray-500);
                 font-size: var(--text-body-size);
                 font-weight: var(--text-body-weight);
-                line-height: var(--text-body-line-height);
             }
 
             .manipulation-badge {
@@ -490,7 +489,6 @@ import { formatLlmFallback } from '../../helper_functions/llm-fallback';
                 text-align: left;
                 font-size: var(--text-body-medium-size);
                 font-weight: var(--text-body-medium-weight);
-                line-height: var(--text-body-medium-line-height);
                 color: var(--gray-300);
                 margin-bottom: 0.5rem;
                 cursor: pointer;

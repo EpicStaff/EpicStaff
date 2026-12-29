@@ -2,7 +2,6 @@
     font-size: 0.875rem;
     color: var(--color-ks-transparent-text-60);
     margin: 0;
-    line-height: 1.5;
     word-wrap: break-word;
     overflow-wrap: break-word;
     max-width: 100%;
@@ -41,7 +40,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
 }
 
 ::ng-deep .dialog-message .dialog-callout__title,
@@ -49,7 +47,6 @@
     color: var(--accent-color);
     font-size: var(--text-body-small-large-size);
     font-weight: var(--text-body-small-large-weight);
-    line-height: var(--text-body-small-large-line-height);
 }
 
 ::ng-deep .dialog-message .dialog-callout__note,
@@ -57,7 +54,6 @@
     color: var(--color-text-secondary);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
 }
 
 ::ng-deep .dialog-message .dialog-callout--pending,
@@ -122,7 +118,6 @@
     gap: 16px;
     padding: 4px 0;
     font-size: var(--text-body-size);
-    line-height: var(--text-body-line-height);
     border-bottom: 1px solid var(--color-divider-subtle);
 
     &:last-child {
@@ -192,7 +187,6 @@
     font-size: 0.875rem;
     color: var(--color-text-subtle);
     margin: 0;
-    line-height: 1.5;
     max-height: 200px;
     overflow: auto;
 }
@@ -217,10 +211,6 @@
     padding-left: 20px;
 }
 
-::ng-deep .caution-message li {
-    line-height: 1.5;
-}
-
 .verification {
     display: flex;
     flex-direction: column;
@@ -229,7 +219,6 @@
 
 .verification-label {
     font-size: var(--text-body-size);
-    line-height: var(--text-body-line-height);
     color: var(--color-ks-transparent-text-60);
     overflow-wrap: anywhere;
 

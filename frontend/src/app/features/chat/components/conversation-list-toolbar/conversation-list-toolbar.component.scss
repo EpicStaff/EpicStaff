@@ -65,7 +65,6 @@
     color: var(--color-text-secondary);
     font-size: var(--text-body-small-large-size);
     font-weight: var(--text-body-small-large-weight);
-    line-height: var(--text-body-small-large-line-height);
     cursor: pointer;
 
     &:is(:hover, :focus-visible) {

@@ -73,7 +73,6 @@
         outline: none;
         color: var(--color-text-primary);
         font-size: 0.875rem;
-        line-height: 130%;
         padding: 0;
         cursor: pointer;
 
@@ -148,7 +147,6 @@
         text-align: center;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         cursor: pointer;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -187,6 +185,5 @@
         color: var(--crimson-500);
         font-size: 0.75rem;
         margin-top: 4px;
-        line-height: 1.4;
     }
 }

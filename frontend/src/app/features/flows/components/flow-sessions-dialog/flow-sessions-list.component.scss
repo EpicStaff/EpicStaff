@@ -56,7 +56,6 @@
     gap: 1rem;
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
     color: var(--color-text-primary);
     white-space: nowrap;
 }
@@ -83,7 +82,6 @@
         .search__input {
             font-size: var(--text-body-size);
             font-weight: var(--text-body-weight);
-            line-height: var(--text-body-line-height);
             color: var(--color-text-primary);
 
             &::placeholder {

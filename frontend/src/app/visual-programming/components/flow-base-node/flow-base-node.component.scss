@@ -220,7 +220,6 @@
             .key-value-caption {
                 font-size: var(--text-caption-size);
                 font-weight: var(--text-caption-weight);
-                line-height: var(--text-caption-line-height);
                 color: var(--gray-204);
                 white-space: nowrap;
                 overflow: hidden;
@@ -300,8 +299,6 @@
                 overflow: hidden;
                 text-overflow: ellipsis;
                 white-space: nowrap;
-                // Centres the text in the 28px tab (its 2px top border taken off).
-                line-height: 26px;
                 padding: 0 13px;
                 background-color: var(--color-nodes-background);
                 border: 2px solid var(--color-divider-regular);

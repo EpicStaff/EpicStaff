@@ -113,7 +113,6 @@
         &--snippet {
             font-size: var(--text-body-small-large-size);
             font-weight: var(--text-body-small-large-weight);
-            line-height: var(--text-body-small-large-line-height);
         }
     }
 }
@@ -155,7 +154,6 @@
         padding: 24px;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         color: var(--color-text-secondary);
         text-align: center;
         margin: auto;

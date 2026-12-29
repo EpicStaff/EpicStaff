@@ -223,7 +223,6 @@ export type TerminalStatus = 'idle' | 'processing' | 'done' | 'error';
             }
 
             .terminal-line {
-                line-height: 1.6;
                 white-space: pre-wrap;
                 word-break: break-all;
             }

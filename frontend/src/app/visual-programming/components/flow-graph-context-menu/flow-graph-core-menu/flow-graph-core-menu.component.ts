@@ -108,7 +108,6 @@ const MAC_KEY_GAP = '\u2009';
                 color: var(--color-ks-transparent-text-60);
                 font-size: var(--text-body-small-large-size);
                 font-weight: var(--text-body-small-large-weight);
-                line-height: var(--text-body-small-large-line-height);
                 text-transform: uppercase;
             }
 
@@ -189,7 +188,6 @@ const MAC_KEY_GAP = '\u2009';
                 color: var(--color-ks-transparent-text-60);
                 font-size: var(--text-body-small-size);
                 font-weight: var(--text-body-small-weight);
-                line-height: var(--text-body-small-line-height);
                 transition: color 0.2s ease;
             }
 

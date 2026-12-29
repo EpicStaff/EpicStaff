@@ -9,8 +9,6 @@
     border-radius: 5px;
     // The body style (14px, regular), a fixed rem size: the same wherever it sits (a heading, a 14px row).
     font-size: var(--text-body-size);
-    // Pinned to the body's 1.5 (what the sessions table inherits) so a chip inside a styled text span keeps the same height.
-    line-height: 1.5;
     font-weight: var(--text-body-weight);
     color: var(--white);
     white-space: nowrap;

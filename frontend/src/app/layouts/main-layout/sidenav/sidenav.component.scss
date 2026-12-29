@@ -92,7 +92,6 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
             text-overflow: ellipsis;
             font-size: min(1.5rem, calc((100cqi - 116px) / 5));
             font-weight: 800;
-            line-height: 1;
             letter-spacing: 0.04em;
             color: var(--accent-color);
         }
@@ -273,7 +272,6 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
         .recycle-bin-icon,
         .sidenav-font-icon {
             font-size: 1.25rem;
-            line-height: 1;
         }
 
         // A row that opens a list (Apps, the app switcher, Help) rather than a page: a button drawn like the links.
@@ -299,7 +297,6 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
             width: 2rem;
             margin-left: auto;
             font-size: 1rem;
-            line-height: 1;
             color: var(--color-text-secondary);
         }
 
@@ -392,7 +389,6 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
     text-decoration: none;
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
-    line-height: var(--text-body-medium-line-height);
     transition:
         background-color 0.2s ease-out,
         color 0.2s ease-out;
@@ -415,7 +411,6 @@ $bottom-nav-padding-bottom: 1.75rem; // 28px
 
     .apps-list-footer-font-icon {
         font-size: 1rem;
-        line-height: 1;
         text-align: center;
     }
 }

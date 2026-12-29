@@ -77,7 +77,6 @@ import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
                 font-family: Inter, sans-serif;
                 font-size: 12px;
                 font-weight: 400;
-                line-height: 1.3;
             }
 
             .status-stop-square {

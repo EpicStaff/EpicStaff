@@ -22,9 +22,8 @@
         .title {
             font-size: 1.5rem;
             font-weight: 400;
-            line-height: 1.2;
             color: var(--white);
-            padding: 0 !important;
+            padding: 0.15em 0 !important;
             margin: 0 !important;
             display: flex;
             align-items: center;
@@ -50,10 +49,6 @@
                     transition: all 0.3s ease;
                 }
 
-                span {
-                    line-height: 1;
-                }
-
                 &:is(:hover, :focus-visible) {
                     color: var(--white-alpha-90);
                 }
@@ -65,7 +60,6 @@
             margin: 0 0.5rem;
             font-size: 1.5rem;
             font-weight: 400;
-            line-height: 1.2;
             flex-shrink: 0;
         }
 
@@ -81,7 +75,7 @@
         .graph-name {
             font-size: 1.5rem;
             font-weight: 400;
-            line-height: 1.2;
+            padding-block: 0.15em;
             color: var(--white);
             white-space: nowrap;
             overflow: hidden;
@@ -268,7 +262,6 @@
     .save-status-chip__label {
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
     }
 
     &.save-status-chip--icon-only {

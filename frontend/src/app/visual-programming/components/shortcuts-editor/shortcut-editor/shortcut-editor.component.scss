@@ -22,7 +22,6 @@
 .shortcut-editor__label {
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     color: var(--color-ks-transparent-text-60);
 }
 
@@ -36,7 +35,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     transition: border-color 0.2s ease;
 
     &:hover,
@@ -79,7 +77,6 @@
     cursor: pointer;
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     transition:
         background-color 0.15s ease,
         border-color 0.15s ease,
@@ -143,7 +140,6 @@
     .shortcut-editor__label {
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         color: var(--color-text-secondary);
     }
 
@@ -153,7 +149,6 @@
         border-radius: var(--radius-lg);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 
     .shortcut-editor__clear {
@@ -162,6 +157,5 @@
         border-radius: var(--radius-lg);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 }

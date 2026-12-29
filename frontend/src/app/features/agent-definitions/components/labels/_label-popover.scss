@@ -74,7 +74,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
 
     &:focus {
         border-color: var(--accent-color);
@@ -99,7 +98,6 @@
     color: var(--color-text-primary);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
 
     &:is(:hover, :focus-within) {
         border-color: var(--accent-color);

@@ -430,7 +430,6 @@
         color: var(--color-ks-status-new);
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: 1;
         padding: 4px 8px;
         border-radius: 4px;
     }
@@ -445,7 +444,6 @@
         color: var(--color-text-secondary);
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-medium-weight);
-        line-height: var(--text-body-medium-line-height);
         display: flex;
         align-items: center;
         gap: 0.5rem;
@@ -575,7 +573,6 @@
         background: var(--purple-alpha-8);
         color: var(--accent-color);
         font-size: var(--text-body-small-size);
-        line-height: 1;
         padding: 4px 8px;
         border-radius: 4px;
         white-space: nowrap;

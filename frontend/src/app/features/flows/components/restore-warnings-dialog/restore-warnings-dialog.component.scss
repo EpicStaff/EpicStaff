@@ -7,7 +7,6 @@
     margin: 0;
     font-size: 0.875rem;
     color: var(--color-text-secondary);
-    line-height: 1.5;
 }
 
 .warnings-list {
@@ -27,7 +26,6 @@
     // A warning on a yellow background is written in yellow too.
     color: var(--color-warning);
     font-size: 0.875rem;
-    line-height: 1.5;
 
     .warning-item-arrow {
         color: var(--color-text-secondary);

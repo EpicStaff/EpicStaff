@@ -21,7 +21,6 @@
         font-style: normal;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 
     &__footer-left {
@@ -90,7 +89,6 @@
             0 8px 24px var(--black-alpha-20);
         color: var(--color-text-primary);
         font-size: 0.875rem;
-        line-height: 130%;
         overflow: hidden;
     }
 
@@ -218,7 +216,6 @@
         color: var(--color-ks-transparent-text-60);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 
     &__drop-wrapper {
@@ -249,7 +246,6 @@
         font-style: normal;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         white-space: nowrap;
         position: absolute;
         left: 50%;
@@ -629,7 +625,6 @@
         border-radius: 4px;
         font-size: var(--text-caption-size);
         font-weight: var(--text-caption-weight);
-        line-height: 1;
 
         &--unpack {
             color: var(--success-color);
