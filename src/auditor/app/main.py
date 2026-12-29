@@ -29,7 +29,11 @@ from app.domains.registry import DOMAINS
 from app.filtering.ast import FilterError
 from app.repositories.base import AuditRepository
 from app.repositories.factory import build_audit_repository
-from app.services.export_job_service import ExportJobFailedError, ExportJobService
+from app.services.export_job_service import (
+    ExportJobFailedError,
+    ExportJobService,
+    TooManyExportJobsError,
+)
 from app.swagger_schemas import OPENAPI_TAGS
 
 # The first `loc` entry of a request validation error names the part of the request the
@@ -204,6 +208,12 @@ def register_exception_handlers(app: FastAPI) -> None:
     ) -> JSONResponse:
         # The export task logged the cause when the job failed; this only reports it.
         return _error_response(500, [ErrorDetailSchema(code=exc.code, detail=exc.detail)])
+
+    @app.exception_handler(TooManyExportJobsError)
+    async def _too_many_export_jobs_handler(
+        request: Request, exc: TooManyExportJobsError
+    ) -> JSONResponse:
+        return _error_response(429, [ErrorDetailSchema(code=exc.code, detail=exc.detail)])
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_exception_handler(

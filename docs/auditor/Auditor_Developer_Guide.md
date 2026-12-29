@@ -134,7 +134,9 @@ schedules the actual query/write as a `BackgroundTasks` task, returning
   if the export needs more than just the matched rows — same `MatchScope`
   toggles the search endpoint uses (`app/domains/sessions/expansion.py`),
   there is no separate `detail` param. Gated by
-  `require_audit_action(domain, "export")`.
+  `require_audit_action(domain, "export")`. Answers `429` with code
+  `too_many_jobs`, and starts nothing, past the limit of unfinished exports
+  (see [Export limits](#export-limits)).
 - `GET /api/audit/{domain.name}/export/{job_id}` — poll status; while
   pending/failed returns `{"status": ...}` (`404` if the job isn't found,
   isn't yours, or belongs to a different domain; `500` with code
@@ -149,7 +151,8 @@ schedules the actual query/write as a `BackgroundTasks` task, returning
   is **not** guaranteed (backed by a Redis set, not a sorted list).
 - `DELETE /api/audit/{domain.name}/export/{job_id}` — deletes the job's file
   (if any) and its Redis bookkeeping immediately, instead of waiting for TTL
-  expiry.
+  expiry. An export still running stops at its next page and removes its
+  partial file.
 
 All four routes enforce ownership the same way (`_get_owned_job` in
 `export_routes.py`): a job is only visible to the `user_id`+`org_id`+`domain`
@@ -167,6 +170,27 @@ The export runs as a FastAPI background task in the same process, with the
 `BaseScopeArgs` built from the token that started it, so the scope (lower bound
 included) is fixed when the job is created; nothing is rebuilt from the job hash.
 
+### Export limits
+
+Export files sit on a disk every organization shares, so `ExportJobService`
+limits them. Every audit domain counts towards the same limits, and a user's
+limit applies within one organization:
+
+| Limit | Per user | Per organization |
+|---|---|---|
+| Unfinished exports | 3 | 10 |
+| Stored files | 10 | 30 |
+
+- **Unfinished exports** — `create_job` counts and registers in one atomic step,
+  so simultaneous requests can't pass the limit together. Failed jobs don't
+  count. A running export records its progress at every page and counts however
+  long it takes; one silent for 2 hours was cut off (its auditor was killed), so
+  the organization's next export deletes its partial file and its job first.
+- **Stored files** — a new export is never refused because of them. When an
+  export completes, the ones that finished first are deleted, file and job, until
+  both limits are met. At the organization's limit that can be another user's
+  export, which then answers `404`.
+
 ### Redis-backed job tracking
 
 Job state and the async result live in two different places for two different
@@ -175,13 +199,13 @@ queried, cleaned up otherwise); the actual export file goes straight to disk
 (`AUDITOR_EXPORT_DATA_DIR`, default `/app/export_data`) because a multi-GB org export
 doesn't belong in a Redis value. `src/shared/audit/export_jobs.py` centralizes
 the key shapes so both `auditor` (job service) and `manager` (TTL sweep) stay
-in sync — one job keeps **three** Redis keys alive together, staged onto a
-caller-supplied pipeline by `register_job`/`deregister_job` so all three are
+in sync — one job keeps **four** Redis keys alive together, staged onto a
+caller-supplied pipeline by `register_job`/`deregister_job` so all four are
 written or removed atomically:
 
 - `auditor:export_job:{job_id}` — hash: `domain`, `status`, `org_id`,
-  `user_id`, `created_at`, `expires_at`, `file_path`, `format` (and `error`
-  once failed). TTL'd to `AUDITOR_EXPORT_FILE_TTL_SECONDS` plus a day of
+  `user_id`, `created_at`, `expires_at`, `file_path`, `format` (and
+  `active_at` while it runs, `finished_at` and `truncated` once completed). TTL'd to `AUDITOR_EXPORT_FILE_TTL_SECONDS` plus a day of
   safety margin, so the hash outlives the file long enough for `GET`/`DELETE`
   to still resolve ownership and return a clean `410` instead of losing the
   job record before the sweep even runs.
@@ -199,13 +223,16 @@ written or removed atomically:
   trip regardless of job count). TTL'd the same as the job hash — an
   abandoned index key expires on its own even if a sweep or delete is somehow
   missed.
+- `auditor:export_jobs_by_org:{org_id}` — one set per organization of its
+  `job_id`s, every user and domain together. The export limits are counted from
+  it. TTL'd the same as the job hash.
 
 `ExportJobService` (`app/services/export_job_service.py`) is the only thing
 that reads/writes these keys from `auditor`'s side — `create_job` stages all
-three via `register_job`, `mark_done`/`mark_failed` only ever touch the job
+four via `register_job`, `mark_done`/`mark_failed` only ever touch the job
 hash (and check it still exists first, so a job deleted mid-export can't be
 resurrected by a background task finishing late), `delete_job` stages all
-three removals via `deregister_job`.
+four removals via `deregister_job`.
 
 ### TTL sweep (`manager`)
 
@@ -222,14 +249,14 @@ own background task competing over the same keys. Each sweep:
    already expired without `file_path` surviving) — this must never be
    skipped, since leaking the file on disk forever is exactly what the sweep
    exists to prevent. Only *then*, if `org_id`/`user_id`/`domain` are all
-   present, calls `deregister_job` to remove the other two keys.
+   present, calls `deregister_job` to remove the other keys.
 
 If the job hash is already gone by sweep time (its own TTL fired first, or the
 hash somehow lacks `domain`/`org_id`/`user_id`), the sweep still deletes the
 file (via the glob fallback) and removes the now-orphaned entry from the
 expiry zset so it doesn't get rescanned forever, but can't clean up the
-per-user index key in that case (logged, not fatal — that key has its own TTL
-and will self-expire).
+per-user and per-organization index keys in that case (logged, not fatal —
+those keys have their own TTL and will self-expire).
 
 ---
 

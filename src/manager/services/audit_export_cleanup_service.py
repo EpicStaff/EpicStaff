@@ -107,7 +107,7 @@ class ExportCleanupService:
         if org_id is None or user_id is None or domain is None:
             logger.warning(
                 "Job {} hash missing or incomplete during sweep; file "
-                "cleaned up but its per-user index entry may be left orphaned",
+                "cleaned up but its index entries may be left orphaned",
                 job_id,
             )
             await self.redis_client.zrem(EXPIRY_ZSET_KEY, job_id)
