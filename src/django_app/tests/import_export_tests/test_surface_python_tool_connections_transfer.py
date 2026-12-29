@@ -10,9 +10,9 @@ from rest_framework.exceptions import ValidationError
 from agents.models import Surface
 from agents.services.surface_service import SurfaceService
 from rbac.models.enums import Permission, ResourceType
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.strategies.surface import SurfaceStrategy
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from agents.import_export.strategies.surface import SurfaceStrategy
 from tables.models.python_models import PythonCode
 from tables.services.secrets.exceptions import SecretUseDeniedError
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

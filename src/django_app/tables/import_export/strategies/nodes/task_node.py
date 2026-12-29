@@ -5,12 +5,12 @@ from agents.models import (
     InlineSurfacePythonTool,
 )
 from django.core.exceptions import ObjectDoesNotExist
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.strategies.base import EntityImportExportStrategy
 from rbac.authorship import resolve_author
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.task_node import TaskNodeImportSerializer
-from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.strategies.nodes.inline_surface_helpers import (
     assign_node_surface_list,
     create_inline_surface,

@@ -6,14 +6,9 @@ Real DB, no mocking — these services touch neither Redis nor LLM APIs.
 import pytest
 from rest_framework.exceptions import ValidationError
 
-from tables.models.knowledge_models import (
-    DocumentMetadata,
-    BaseRagType,
-    NaiveRag,
-    NaiveRagDocumentConfig,
-)
-from tables.services.knowledge_services.naive_rag_service import NaiveRagService
-from tables.exceptions import (
+from knowledge.models import DocumentMetadata, BaseRagType, NaiveRag, NaiveRagDocumentConfig
+from knowledge.services.naive_rag_service import NaiveRagService
+from knowledge.exceptions import (
     EmbeddingIndexingInProgressException,
     InvalidChunkParametersException,
 )

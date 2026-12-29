@@ -13,6 +13,7 @@ running a piece of code needs USE because a trigger node owns it.
 from collections.abc import Iterable
 
 from django.db.models import Model, Q, QuerySet
+from import_export.enums import EntityType
 from rbac.access.effective import EffectivePermissions
 from rbac.access.resolver import PermissionResolver
 from rbac.models.enums import Permission, ResourceType
@@ -20,7 +21,6 @@ from tables.exceptions import (
     FlowWithTriggerNodesRequiresUsePermissionError,
     TriggerNodesRequireUsePermissionError,
 )
-from tables.import_export.enums import EntityType
 from tables.import_export.strategies.nodes.node_maps import NODE_RELATIONS
 from tables.models import Graph, GraphVersion, PythonCode, WebhookTrigger
 from tables.services.graph_bulk_save_service.registry import (

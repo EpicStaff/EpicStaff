@@ -1,6 +1,5 @@
+from knowledge.constants import PROPORTION_MAX
 from rest_framework import serializers
-
-from tables.constants.knowledge_constants import PROPORTION_MAX
 
 PROPORTION_SUM_TOLERANCE = 1e-9
 

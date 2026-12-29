@@ -288,7 +288,6 @@
             border-radius: var(--ep-radius-sm);
             padding: 12px;
             font-size: 0.875rem;
-            line-height: 20px;
             max-width: calc(100% - 30px);
             margin-left: 30px;
             word-break: break-word;
@@ -307,7 +306,6 @@
             padding: 12px;
             max-width: 100%;
             font-size: 0.875rem;
-            line-height: 20px;
             color: var(--color-text-primary);
         }
 
@@ -527,7 +525,6 @@
         color: var(--ep-color-text);
         font-family: var(--ep-font-family);
         font-size: 0.875rem;
-        line-height: 20px;
         min-height: 20px;
         max-height: 50vh;
         overflow-y: auto;

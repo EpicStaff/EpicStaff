@@ -39,12 +39,9 @@ from tables.models.graph_models import (
     SubGraphNode,
     TaskNode,
 )
-from tables.models.knowledge_models.collection_models import (
-    BaseRagType,
-    SourceCollection,
-)
-from tables.models.knowledge_models.graphrag_models import GraphRag
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
+from knowledge.models.collection_models import BaseRagType, SourceCollection
+from knowledge.models.graphrag_models import GraphRag
+from knowledge.models.naive_rag_models import NaiveRag
 from ai_models.models import LLMConfig
 from tables.models.python_models import PythonCode
 from rbac.models import Organization
@@ -52,7 +49,7 @@ from storage_credentials.services.session_credential_service import session_cred
 from tables.models.session_models import Session
 from agents.services.node_surface_service import NodeSurfaceService
 from tables.services.converter_service import ConverterService
-from tables.services.rag_lookup_service import RagLookupService
+from knowledge.services.rag_lookup_service import RagLookupService
 from tables.services.session_manager_service import SessionManagerService
 from tables.services.task_node_payload_service import TaskNodePayloadService
 from tests.knowledge_index import index_graph_rag, index_naive_rag

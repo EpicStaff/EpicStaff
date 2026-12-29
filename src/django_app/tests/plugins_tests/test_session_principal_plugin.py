@@ -8,11 +8,11 @@ import fakeredis
 import pytest
 from django.urls import reverse
 from django.utils import timezone
-from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import CsvExportFormatStrategy
+from import_export.enums import EntityType
+from import_export.export_format_strategies import CsvExportFormatStrategy
 from tables.import_export.export_tabular_projections.session import SessionTabularProjection
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.models import Graph, Session
 from tables.models.graph_models import GraphSessionMessage
 from tables.models.session_models import SessionPrincipal

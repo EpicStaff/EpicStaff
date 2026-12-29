@@ -42,13 +42,13 @@ import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
                 color: var(--text-secondary-60);
                 font-size: var(--text-body-small-large-size);
                 font-weight: var(--text-body-small-large-weight);
-                line-height: 1;
                 overflow: hidden;
             }
 
             .initials {
-                display: block;
-                line-height: 24px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
             }
 
             .avatar-img {

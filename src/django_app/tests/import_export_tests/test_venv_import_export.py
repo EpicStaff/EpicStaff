@@ -22,13 +22,13 @@ from rest_framework.exceptions import PermissionDenied
 
 from rbac.models.enums import Permission, ResourceType
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
-from tables.import_export.schemas import ImportSettings
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
-from tables.import_export.strategies.venv import VenvStrategy
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
+from import_export.schemas import ImportSettings
+from import_export.services.export_service import ExportService
+from import_export.services.import_service import ImportService
+from proxies.import_export.strategies.venv import VenvStrategy
 from tables.models import Graph, PythonCode, PythonNode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file
 from tests.import_export_tests.venv_fakes import upstream_library, upstream_venv, upstream_wheel

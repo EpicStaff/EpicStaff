@@ -108,22 +108,22 @@ export const ICON_BY_SHAPE: Readonly<Partial<Record<CdtTreeShape, CdtTreeIcon>>>
         name: 'tree-terminator',
         width: '16px',
         height: '16px',
-        color: 'var(--color-ks-transparent-text-60)',
+        color: 'var(--color-text-secondary)',
     },
     'predefined-process': {
         name: 'tree-computation',
         width: '18px',
         height: '16px',
-        color: 'var(--color-ks-status-warning)',
+        color: 'var(--color-yellow)',
     },
-    data: { name: 'tree-vars', width: '16px', height: '16px', color: 'var(--color-ks-status-new)' },
+    data: { name: 'tree-vars', width: '16px', height: '16px', color: 'var(--color-green)' },
     decision: {
         name: 'tree-condition',
         width: '16px',
         height: '15px',
-        color: 'var(--color-ks-status-processing)',
+        color: 'var(--color-orange)',
     },
-    process: { name: 'tree-processing', width: '16px', height: '16px', color: 'var(--color-ks-status-blue)' },
+    process: { name: 'tree-processing', width: '16px', height: '16px', color: 'var(--color-blue)' },
     // `region` has none: it is an outline, not a step.
 };
 

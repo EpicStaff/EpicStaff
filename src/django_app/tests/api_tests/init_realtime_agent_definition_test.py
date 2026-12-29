@@ -38,12 +38,9 @@ from agents.models.surface_models import (
     ToolMode,
 )
 from tables.models.graph_models import StorageFile
-from tables.models.knowledge_models.collection_models import (
-    BaseRagType,
-    SourceCollection,
-)
-from tables.models.knowledge_models.graphrag_models import GraphRag
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
+from knowledge.models.collection_models import BaseRagType, SourceCollection
+from knowledge.models.graphrag_models import GraphRag
+from knowledge.models.naive_rag_models import NaiveRag
 from tables.models.python_models import PythonCode
 from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 from tables.services.redis_service import RedisService

@@ -11,7 +11,7 @@ from tables.clients.errors import (
     ClientConflictError,
     KnowledgeGraphNotIndexedError,
 )
-from tables.clients.knowledge import KnowledgeClient
+from knowledge.clients import KnowledgeClient
 
 
 def _client_answering(status_code: int, body: object, seen_requests: list[httpx.Request]):

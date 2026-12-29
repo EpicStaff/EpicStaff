@@ -28,7 +28,7 @@ def cancel_url(request, naive_rag_document_config):
 
 def test_cancel_with_nothing_running_is_a_no_op(auth_client, cancel_url):
     with patch(
-        "tables.clients.knowledge.KnowledgeClient.cancel",
+        "knowledge.clients.KnowledgeClient.cancel",
         side_effect=ClientResourceNotFoundError("no running operation"),
     ):
         response = auth_client.delete(cancel_url)

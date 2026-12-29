@@ -122,7 +122,6 @@ let nextInputId = 0;
                 label {
                     display: block;
                     font-size: 0.875rem;
-                    line-height: 130%;
                     color: var(--color-text-secondary);
                     margin: 0;
                 }
@@ -204,7 +203,6 @@ let nextInputId = 0;
                     color: #ef4444;
                     font-size: 0.75rem;
                     margin-top: 4px;
-                    line-height: 1.4;
                 }
 
                 .caution-message {

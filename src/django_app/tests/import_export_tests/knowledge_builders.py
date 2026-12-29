@@ -3,7 +3,7 @@
 from django.utils import timezone
 
 from ai_models.models import EmbeddingConfig, EmbeddingModel, Provider
-from tables.models.knowledge_models import (
+from knowledge.models import (
     BaseRagType,
     DocumentContent,
     DocumentMetadata,

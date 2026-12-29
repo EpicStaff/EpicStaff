@@ -5,13 +5,13 @@ The description is appended to every knowledge tool description sent to the LLM.
 
 import pytest
 
-from tables.models.knowledge_models import SourceCollection
-from tables.serializers.knowledge_serializers import (
+from knowledge.models import SourceCollection
+from knowledge.serializers.knowledge_serializers import (
     COLLECTION_DESCRIPTION_MAX_LENGTH,
     SourceCollectionCreateSerializer,
     SourceCollectionUpdateSerializer,
 )
-from tables.services.knowledge_services.collection_management_service import (
+from knowledge.services.collection_management_service import (
     CollectionManagementService,
 )
 

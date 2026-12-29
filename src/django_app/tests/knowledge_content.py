@@ -5,8 +5,8 @@ for `InMemoryKnowledgeBucket` in every test (fixture `knowledge_bucket`).
 """
 
 from foundation.s3_file_storage import S3ObjectNotExistError
-from tables.models import DocumentContent, DocumentMetadata
-from tables.services.knowledge_services.document_content_storage import DocumentContentStorage
+from knowledge.models import DocumentContent, DocumentMetadata
+from knowledge.services.document_content_storage import DocumentContentStorage
 
 
 class InMemoryKnowledgeBucket:

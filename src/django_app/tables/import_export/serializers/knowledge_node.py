@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from tables.models import Graph, KnowledgeNode
 from tables.models.base_models import SOFT_DELETE_FIELD_NAMES
-from tables.models.knowledge_models import (
+from tables.models.knowledge_node_search_config_models import (
     KnowledgeNodeGraphRagBasicSearchConfig,
     KnowledgeNodeGraphRagDriftSearchConfig,
     KnowledgeNodeGraphRagGlobalSearchConfig,

@@ -4,7 +4,7 @@ config never reaches the knowledge service with a value it cannot run."""
 import pytest
 
 from agents.models import Surface
-from tables.models.knowledge_models.collection_models import BaseRagType, SourceCollection
+from knowledge.models.collection_models import BaseRagType, SourceCollection
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import error_text
 

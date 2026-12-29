@@ -2,7 +2,7 @@
 
 import httpx
 
-from tables.clients.knowledge import KnowledgeClient
+from knowledge.clients import KnowledgeClient
 
 
 class FakeKnowledgeService:

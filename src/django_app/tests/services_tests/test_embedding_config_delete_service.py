@@ -9,12 +9,9 @@ from ai_models.services.delete_services.embedding_config_delete_service import (
 from rbac.access.effective import EffectivePermissions
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
-from tables.models.knowledge_models.collection_models import (
-    BaseRagType,
-    SourceCollection,
-)
-from tables.models.knowledge_models.graphrag_models import GraphRag
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
+from knowledge.models.collection_models import BaseRagType, SourceCollection
+from knowledge.models.graphrag_models import GraphRag
+from knowledge.models.naive_rag_models import NaiveRag
 
 
 @pytest.mark.django_db

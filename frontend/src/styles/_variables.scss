@@ -702,8 +702,7 @@
     // ------------------------------------------------------------------
     // LEGACY — restored for backward compatibility (still referenced by
     // pages not yet migrated). Values are copied verbatim from the old
-    // token file. Migrate/remove each one when its owning page is done —
-    // see frontend/STYLE_REFACTOR_PLAN.md.
+    // token file. Migrate/remove each one when its owning page is done.
     // ------------------------------------------------------------------
     --color-white: #ffffff;
     --color-nodes-flow-link: #00bfa5;
@@ -711,40 +710,14 @@
     --color-nodes-actionbar-bg: #222225;
     --color-nodes-sidepanel-bg: #222225;
 
-    --color-ks-primary: #0a0a0a;
-    --color-ks-secondary: #666666;
-    --color-ks-white: #ffffff;
-    --color-ks-card-background: #1e1e1e;
-    --color-ks-background: #212325;
-    --color-ks-text: #d9d9de;
-    --color-ks-button-activated: #685fff;
-    --color-ks-line: #2c2c2e;
-    --color-ks-toggle-track: #2b2d30;
-    --color-ks-hover-row: #3a3e48;
-    --color-ks-transparent-black-72: rgba(21, 21, 21, 0.72);
-    --color-ks-transparent-black-60: rgba(21, 21, 21, 0.6);
-    --color-ks-transparent-black-28: rgba(21, 21, 21, 0.28);
-    --color-ks-transparent-text-80: rgba(217, 217, 222, 0.8);
-    --color-ks-transparent-text-60: rgba(217, 217, 222, 0.6);
-    --color-ks-transparent-text-20: rgba(217, 217, 222, 0.2);
-    --color-ks-transparent-purple: rgba(104, 95, 255, 0.06);
-    --color-ks-transparent-yellow: rgba(255, 207, 0, 0.06);
-    --color-ks-transparent-red: rgba(220, 91, 96, 0.06);
-    --color-ks-status-blue: #48cbff;
-    --color-ks-status-completed: #685fff;
-    --color-ks-status-new: #2aba6b;
-    --color-ks-status-warning: #ffcf00;
-    --color-ks-status-processing: #ff8f3f;
-    --color-ks-status-failed: #dc5b60;
-
     --color-error: var(--color-red);
     --color-key-value: #14b8a6; // Key-Value node + session message accent (matches NODE_COLORS)
     // Version diff on the flow canvas: what a restore of the version adds, removes or changes
     // (node borders and badges, edges), and the marker of a node whose version lost a reference.
-    --color-diff-added: var(--color-ks-status-new);
-    --color-diff-deleted: var(--color-ks-status-failed);
-    --color-diff-changed: var(--color-ks-status-warning);
-    --color-diff-missing-reference: var(--color-ks-status-processing);
+    --color-diff-added: var(--color-green);
+    --color-diff-deleted: var(--color-red);
+    --color-diff-changed: var(--color-yellow);
+    --color-diff-missing-reference: var(--color-orange);
     // A hovered added / removed edge (or an edge of the hovered node): the diff colour, brighter.
     --color-diff-added-highlight: color-mix(in srgb, var(--color-diff-added) 65%, var(--white));
     --color-diff-deleted-highlight: color-mix(in srgb, var(--color-diff-deleted) 65%, var(--white));

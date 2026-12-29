@@ -36,26 +36,24 @@ $group-title-gap: 8px;
 @mixin row-label {
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
-    line-height: var(--text-body-medium-line-height);
     color: var(--color-text-primary);
 }
 
 @mixin row-hint {
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     color: var(--color-text-secondary);
 }
 
 // A button drawn as a shortcut key cap (the page's reset buttons, the shortcut editor's Clear): the key caps' outline
 // and a light icon or label. Disabled, only the icon or label dims, so the outline stays the key caps' one.
 @mixin key-cap-button {
-    border-color: var(--color-ks-line);
+    border-color: var(--color-line);
     color: var(--color-text-primary);
 
     &:disabled {
         opacity: 1;
-        color: var(--color-ks-transparent-text-20);
+        color: var(--color-white-tertiary);
     }
 }
 
@@ -64,7 +62,6 @@ $group-title-gap: 8px;
 @mixin group-title {
     font-size: var(--text-body-large-size);
     font-weight: var(--text-body-large-weight);
-    line-height: var(--text-body-large-line-height);
     text-transform: var(--text-body-large-transform);
     color: var(--color-text-secondary);
 }

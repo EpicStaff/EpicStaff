@@ -25,7 +25,6 @@
         color: var(--text-secondary-60);
         font-size: var(--text-body-bold-size);
         font-weight: var(--text-body-bold-weight);
-        line-height: var(--text-body-bold-line-height);
         text-transform: uppercase;
     }
 
@@ -54,13 +53,11 @@
         color: var(--color-text-primary);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 
     &__empty {
         color: var(--text-secondary-60);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 }

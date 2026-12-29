@@ -7,10 +7,10 @@ or reuses one, and an imported top-level Tool label never takes a built-in label
 import pytest
 from django.db import transaction
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
-from tables.import_export.schemas import ImportSettings
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
+from import_export.schemas import ImportSettings
 from tables.models.label_models import Label
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 

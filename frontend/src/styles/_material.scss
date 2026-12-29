@@ -73,7 +73,6 @@ $compact-theme: mat.define-theme(
     padding: 0.625rem 0.75rem;
     text-align: left;
     white-space: pre-line;
-    line-height: 1.45;
 }
 
 // Venv library specifier reference: one operator per line, so the breaks have to survive.
@@ -81,7 +80,6 @@ $compact-theme: mat.define-theme(
     max-width: 480px;
     text-align: left;
     white-space: pre-line;
-    line-height: 1.6;
 }
 
 .tree-name-tooltip .mdc-tooltip__surface {

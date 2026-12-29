@@ -22,23 +22,24 @@ from src.shared.redis_streams import (
     TRANSFER_JOB_STREAM,
     TRANSFER_JOB_SWEEP_REQUESTED_AT_FIELD,
 )
-from tables.exceptions import ExportCycleError
-from tables.import_export.archive import ENVELOPE_MEMBER
-from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import ArchiveExportFormatStrategy
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
-from tables.models import Graph, TransferJob
-from tables.services import organization_deletion
-from tables.services.import_export_service import ViewSetImportExportService
-from tables.services.organization_deletion import TablesOrganizationDeletion
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.services.transfer_jobs.consumer import HeavyTransferJobConsumer
-from tables.services.transfer_jobs.export_definitions import export_definition
-from tables.services.transfer_jobs.queue import enqueue_transfer_job
+from import_export.exceptions import ExportCycleError
+from import_export.archive import ENVELOPE_MEMBER
+from import_export.enums import EntityType
+from import_export.export_format_strategies import ArchiveExportFormatStrategy
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
+from tables.models import Graph
+from import_export.models import TransferJob
+from import_export.transfer_jobs import organization_deletion
+from import_export.services.import_export_service import ViewSetImportExportService
+from import_export.transfer_jobs.organization_deletion import TransferJobOrganizationDeletion
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.consumer import HeavyTransferJobConsumer
+from import_export.transfer_jobs.export_definitions import export_definition
+from import_export.transfer_jobs.queue import enqueue_transfer_job
 from tables.clients.errors import ClientNotAvailableError, ClientValidationError
-from tables.services.transfer_jobs import runner as runner_module
-from tables.services.transfer_jobs.runner import (
+from import_export.transfer_jobs import runner as runner_module
+from import_export.transfer_jobs.runner import (
     EXPORT_ARCHIVE_NAME,
     IMPORT_ARCHIVE_NAME,
     TransferJobRunner,
@@ -47,7 +48,6 @@ from tables.services.transfer_jobs.runner import (
 )
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.storage_backend_fake import FakeStorageBackend
-from tests.storage_tests.in_memory_backend import InMemoryStorageBackend
 
 pytestmark = pytest.mark.django_db
 
@@ -542,16 +542,8 @@ def test_deleting_an_organization_removes_its_transfer_archives(
     job = _export_job(flow, regular_user)
     store.upload_file(job.id, EXPORT_ARCHIVE_NAME, io.BytesIO(b"archive"))
     monkeypatch.setattr(organization_deletion, "TransferArchiveStore", lambda: store)
-    # The org's own files are another purge's business.
-    monkeypatch.setattr(
-        organization_deletion,
-        "get_storage_backend",
-        lambda organization_prefix, **_: InMemoryStorageBackend(
-            organization_prefix=organization_prefix
-        ),
-    )
 
-    clean_up = TablesOrganizationDeletion().sweep(flow.org)
+    clean_up = TransferJobOrganizationDeletion().sweep(flow.org)
     flow.org.delete()
     clean_up()
 

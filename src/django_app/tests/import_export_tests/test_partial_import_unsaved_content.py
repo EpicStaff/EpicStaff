@@ -9,8 +9,8 @@ from rest_framework import serializers, status
 
 from rbac.authorship import record_last_edit
 from rbac.models import ResourceLastEdit
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,

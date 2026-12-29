@@ -15,14 +15,14 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from rbac.models.enums import Permission, ResourceType
-from tables.clients.knowledge import KnowledgeClient
-from tables.models.knowledge_models import BaseRagType, GraphRag, SourceCollection
+from knowledge.clients import KnowledgeClient
+from knowledge.models import BaseRagType, GraphRag, SourceCollection
 from tests.error_envelope import details_by_attr, error_codes
 from tests.rbac_cross_org_fixtures import beta, custom_role_user  # noqa: F401
 
 pytestmark = pytest.mark.django_db
 
-_VIEW_KNOWLEDGE_CLIENT = "tables.views.knowledge_views.graph_rag_views.KnowledgeClient"
+_VIEW_KNOWLEDGE_CLIENT = "knowledge.views.graph_rag_views.KnowledgeClient"
 
 SAMPLE_VISUALIZATION = {
     "entities": [{"id": "e1", "title": "Entity 1", "type": "organization", "degree": 5}],

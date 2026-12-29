@@ -64,7 +64,6 @@
         outline: none;
         color: var(--color-text-primary);
         font-size: 0.875rem;
-        line-height: 130%;
         padding: 0;
         cursor: pointer;
 
@@ -162,7 +161,6 @@
     &__weekday {
         font-weight: var(--text-body-small-weight);
         font-size: var(--text-body-small-size);
-        line-height: var(--text-body-small-line-height);
         text-align: center;
         text-transform: uppercase;
         vertical-align: middle;
@@ -198,7 +196,7 @@
         color: var(--color-text-primary);
 
         &:is(:hover, :focus-visible):not(&--selected):not(&--empty):not(&--past) {
-            background: var(--color-ks-transparent-black-72);
+            background: var(--color-background-tertiary);
         }
 
         &--today:not(&--selected) {
@@ -226,6 +224,5 @@
         color: var(--crimson-500);
         font-size: 0.75rem;
         margin-top: 4px;
-        line-height: 1.4;
     }
 }

@@ -17,7 +17,7 @@ that decouples the two call sites.
 
 import pytest
 
-from tables.import_export.constants import NODE_MAPPING_KEY
+from import_export.constants import NODE_MAPPING_KEY
 from tables.models import Graph, GraphNote, StartNode, SubGraphNode
 
 

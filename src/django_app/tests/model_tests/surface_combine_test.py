@@ -15,7 +15,7 @@ from agents.models.surface_models import (
     ToolMode,
 )
 from agents.services.surface_combine_service import SurfaceCombineService
-from tables.models.knowledge_models.collection_models import BaseRagType, SourceCollection
+from knowledge.models.collection_models import BaseRagType, SourceCollection
 from tables.models.python_models import PythonCode
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole

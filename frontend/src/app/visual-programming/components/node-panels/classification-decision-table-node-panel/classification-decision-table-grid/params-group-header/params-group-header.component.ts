@@ -197,7 +197,7 @@ export interface ParamsGroupHeaderParams extends IHeaderGroupParams {
             .params-owner {
                 font-size: 12px;
                 font-weight: 500;
-                color: var(--color-ks-transparent-text-60);
+                color: var(--color-text-secondary);
             }
             .drag-grip-btn {
                 display: none;
@@ -208,7 +208,7 @@ export interface ParamsGroupHeaderParams extends IHeaderGroupParams {
                 border-radius: 4px;
                 flex-shrink: 0;
                 cursor: grab;
-                color: var(--color-ks-transparent-text-60);
+                color: var(--color-text-secondary);
                 transition: background 0.15s ease;
             }
             :host-context(.ag-header-cell-moving) .drag-grip-btn {
@@ -216,7 +216,7 @@ export interface ParamsGroupHeaderParams extends IHeaderGroupParams {
             }
             .drag-grip-btn:hover {
                 background: var(--color-ghost-btn-hover);
-                color: var(--color-ks-transparent-text-80);
+                color: var(--color-text-primary);
             }
             .drag-grip-btn:active {
                 cursor: grabbing;

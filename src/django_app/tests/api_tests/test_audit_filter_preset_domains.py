@@ -14,11 +14,11 @@ from django.urls import reverse
 from rbac.models import OrganizationUser
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
-from tables.import_export.enums import EntityType
-from tables.models import TransferJob
+from import_export.enums import EntityType
+from import_export.models import TransferJob
 from tables.models.audit_filter_preset_models import AuditFilterPreset
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.views import transfer_job_views
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.views import transfer_job_views
 from tests.helpers import data_to_json_file, streamed_body
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend

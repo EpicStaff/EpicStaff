@@ -16,6 +16,7 @@ from agents.services.inline_surface_service import InlineSurfaceService
 from agents.services.node_surface_service import NodeSurfaceService
 from agents.validators.surface_validator import SurfaceValidator
 from django.db import transaction
+from knowledge.models import SourceCollection
 from rbac.access.resolver import resolve_request_permissions
 from rbac.authorship import AuthorStampingSerializerMixin, LastEditFieldsSerializerMixin
 from rbac.models.enums import Permission, ResourceType
@@ -35,12 +36,11 @@ from tables.models.graph_models import (
     TaskNode,
 )
 from tables.models.key_value_models import KeyValueTable
-from tables.models.knowledge_models import SourceCollection
 from tables.serializers.base_serializer import (
     BaseGraphEntityMixin,
     ContentHashWritableMixin,
 )
-from tables.serializers.knowledge_serializers import NestedSearchConfigSerializer
+from tables.serializers.knowledge_node_search_config_serializers import NestedSearchConfigSerializer
 from tables.serializers.model_serializers.python_serializers import PythonCodeSerializer
 from tables.serializers.utils.mixins import (
     NestedPythonCodeMixin,

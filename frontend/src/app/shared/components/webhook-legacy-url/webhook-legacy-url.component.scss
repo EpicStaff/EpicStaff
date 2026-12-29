@@ -20,7 +20,6 @@
     &__label {
         font-size: var(--text-body-small-large-size);
         font-weight: var(--text-body-small-large-weight);
-        line-height: var(--text-body-small-large-line-height);
         color: var(--color-warning);
     }
 
@@ -45,7 +44,6 @@
         min-width: 0;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
         color: var(--color-text-secondary);
         word-break: break-all;
     }
@@ -57,7 +55,6 @@
         align-items: flex-start;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
 
         .legacy-url__value-slot {
             @include one-line-scroll.one-line-scroll-slot;
@@ -76,7 +73,6 @@
         margin: 0;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
         color: var(--color-text-secondary);
     }
 
@@ -84,7 +80,6 @@
         margin: 0;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
         color: var(--color-error);
         word-break: break-word;
     }
@@ -102,7 +97,6 @@
     background: var(--color-warning-background);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
 
     &__icon {
         flex-shrink: 0;

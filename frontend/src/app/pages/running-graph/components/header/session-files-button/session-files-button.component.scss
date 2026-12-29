@@ -15,7 +15,6 @@
     background: transparent;
     color: var(--accent-color);
     font-size: 0.8125rem;
-    line-height: 1;
     cursor: pointer;
     white-space: nowrap;
     min-width: 0;
@@ -35,7 +34,6 @@
 
     &__label {
         font-size: 0.75rem;
-        line-height: 1;
         min-width: 0;
         max-width: 100%;
         overflow: hidden;

@@ -3,10 +3,10 @@ from django.urls import reverse
 from rest_framework import status
 
 from rbac.identity.api_keys.principals import SystemServicePrincipal
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
+from import_export.services.import_service import ImportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,

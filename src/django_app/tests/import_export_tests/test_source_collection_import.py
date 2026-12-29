@@ -13,20 +13,20 @@ from rbac.access.effective import EffectivePermissions
 from rbac.models import Organization
 from rbac.models.enums import Permission, ResourceType
 from tables.clients.errors import ClientValidationError
-from tables.import_export.archive import (
+from import_export.archive import (
     ENVELOPE_MEMBER,
     ArchiveMemberMissingError,
     ExportArchiveWriter,
     ImportArchive,
     InvalidArchiveError,
 )
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
-from tables.import_export.strategies import source_collection as strategy_module
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
+from import_export.services.import_service import ImportService
+from knowledge.import_export.strategies import source_collection as strategy_module
 from ai_models.models import EmbeddingConfig, LLMConfig, Provider
-from tables.models.knowledge_models import (
+from knowledge.models import (
     GraphRag,
     GraphRagDocument,
     GraphRagIndexConfig,

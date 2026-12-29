@@ -1,7 +1,7 @@
 """Clamp stored chunk overlaps above half the chunk size to half the size.
 
 Earlier releases accepted any overlap below the size; the chunking rule now caps it at
-`chunk_size // 2` (`tables.services.knowledge_services.chunking_rules`), and knowledge_new
+`chunk_size // 2` (`knowledge.services.chunking_rules`), and knowledge_new
 refuses to index a config past it. Each clamped config is marked the way an API edit of
 its chunking settings marks it, so its next indexing run re-chunks with the new overlap:
 

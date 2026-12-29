@@ -13,7 +13,7 @@ from django.db.models import Model
 from rest_framework import status
 
 from tables.models import Graph
-from tables.models.knowledge_models import SourceCollection
+from knowledge.models import SourceCollection
 from tables.models.python_models import PythonCode
 from tables.models.session_models import Session
 from tests.error_envelope import details_by_attr

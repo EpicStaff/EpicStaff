@@ -352,7 +352,6 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 border-radius: var(--radius-lg);
                 padding: 0.5rem 2rem 0.5rem 1rem;
                 font-size: 0.875rem;
-                line-height: var(--text-body-line-height);
                 cursor: pointer;
                 transition: border-color 0.2s ease;
                 width: 100%;
@@ -506,7 +505,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 flex: 1;
                 min-width: 0;
                 height: var(--control-height-md);
-                background-color: var(--color-ks-line);
+                background-color: var(--color-line);
                 border: 1px solid var(--color-input-border);
                 border-radius: var(--radius-lg);
                 padding: 0 0.75rem;
@@ -531,7 +530,6 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 border: none;
                 border-radius: var(--radius-lg);
                 font-size: 1.125rem;
-                line-height: 1;
                 cursor: pointer;
                 transition: opacity 0.15s ease;
             }
@@ -583,11 +581,10 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
                 padding: 0.25rem 1rem;
                 border: 1px solid var(--color-divider-subtle);
                 border-radius: var(--radius-lg);
-                background-color: var(--color-ks-line);
+                background-color: var(--color-line);
                 color: var(--color-text-primary);
                 font-size: var(--text-body-size);
                 font-weight: var(--text-body-weight);
-                line-height: var(--text-body-line-height);
                 text-align: left;
                 cursor: pointer;
                 overflow: hidden;
@@ -599,7 +596,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
             }
 
             .default-option__button:is(:hover, :focus-visible):not(:disabled) {
-                background-color: var(--color-ks-hover-row);
+                background-color: var(--color-hover-row);
             }
 
             .default-option__button.selected {
@@ -614,7 +611,6 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
             .default-option__hint {
                 font-size: var(--text-body-small-size);
                 font-weight: var(--text-body-small-weight);
-                line-height: var(--text-body-small-line-height);
                 color: var(--color-text-secondary);
             }
 

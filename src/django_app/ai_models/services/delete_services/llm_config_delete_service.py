@@ -1,9 +1,9 @@
 from agents.models import AgentDefinition
+from knowledge.models.graphrag_models import GraphRag
 from rbac.models.enums import ResourceType
 from tables.models import ClassificationDecisionTablePrompt
 from tables.models.flow_assistant_models import FlowAssistant
 from tables.models.graph_models import ClassificationDecisionTableNode
-from tables.models.knowledge_models.graphrag_models import GraphRag
 from tables.services.delete_services.base_delete_service import BaseDeleteService
 from tables.services.delete_services.usage import (
     BucketCollector,

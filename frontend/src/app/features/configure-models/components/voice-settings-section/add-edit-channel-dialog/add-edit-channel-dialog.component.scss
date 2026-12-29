@@ -27,7 +27,7 @@
         & + & {
             margin-top: 24px;
             padding-top: 24px;
-            border-top: 1px solid var(--color-ks-line);
+            border-top: 1px solid var(--color-line);
         }
     }
 
@@ -35,7 +35,6 @@
         margin: 0;
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-medium-weight);
-        line-height: var(--text-body-medium-line-height);
     }
 
     &__field-error {

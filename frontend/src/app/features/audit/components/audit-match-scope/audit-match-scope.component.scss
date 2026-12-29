@@ -48,7 +48,7 @@
     cursor: pointer;
 
     &.is-fixed {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         cursor: default;
     }
 }
@@ -59,7 +59,7 @@
 }
 
 .match-scope__hint {
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     font-size: 10px;
 }
 

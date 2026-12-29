@@ -267,7 +267,6 @@ $node-title-lift: calc((#{$node-number-gap} + var(--text-body-small-size) * var(
         left: 0;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
         color: var(--color-text-secondary);
         white-space: nowrap;
         pointer-events: none;
