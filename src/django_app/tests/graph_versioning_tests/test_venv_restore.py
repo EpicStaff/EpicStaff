@@ -5,7 +5,7 @@ because `validate_dependencies` had no `EntityType.VENV` entry at all."""
 import pytest
 
 from proxies.sandbox.models import SandboxVenvBinding
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 from tables.models import GraphVersion, PythonCode, PythonNode
 from tables.models.graph_models import ClassificationDecisionTableNode
 from tests.fixtures import *  # noqa: F401,F403

@@ -19,8 +19,8 @@ from rest_framework.test import APIRequestFactory
 from tables.models import Session
 from ai_models.models import EmbeddingConfig, EmbeddingModel, Provider
 from tables.models.graph_models import ClassificationDecisionTableNode
-from tables.models.knowledge_models.collection_models import BaseRagType, DocumentMetadata, SourceCollection
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
+from knowledge.models.collection_models import BaseRagType, DocumentMetadata, SourceCollection
+from knowledge.models.naive_rag_models import NaiveRag
 from tables.services.run_admission import RunKind, RunSubject, assert_run_admitted, assert_still_admitted
 from tables.services.secrets.exceptions import SecretMarkerNotReferenceableError
 
@@ -168,7 +168,7 @@ def knowledge_client(monkeypatch):
     """The HTTP client to knowledge_new, recording what the view sends."""
     client = MagicMock()
     client.__enter__.return_value = client
-    monkeypatch.setattr("tables.views.views.KnowledgeClient", lambda: client)
+    monkeypatch.setattr("knowledge.views.rag_indexing_views.KnowledgeClient", lambda: client)
     return client
 
 

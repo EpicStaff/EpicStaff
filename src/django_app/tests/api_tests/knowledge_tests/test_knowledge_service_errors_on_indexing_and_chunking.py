@@ -13,7 +13,7 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from tables.clients.knowledge import KnowledgeClient
+from knowledge.clients import KnowledgeClient
 from tests.error_envelope import error_codes
 
 pytestmark = pytest.mark.django_db

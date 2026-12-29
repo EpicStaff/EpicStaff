@@ -190,7 +190,6 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     color: var(--accent-color);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
     white-space: nowrap;
     cursor: pointer;
 
@@ -329,7 +328,6 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     color: var(--color-text-primary);
     font-size: 0.875rem;
     font-family: inherit;
-    line-height: 1.4;
     resize: none;
     overflow-y: hidden;
     box-sizing: border-box;
@@ -350,7 +348,6 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     color: color-mix(in srgb, var(--color-text-primary) 60%, transparent);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: 1.4;
 }
 .tabs {
     display: flex;
@@ -537,7 +534,7 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     align-items: center;
     height: 28px;
     padding: 0 0 0 0.75rem;
-    background-color: var(--color-ks-transparent-black-28);
+    background-color: var(--color-transparent-black);
     box-shadow: inset 0 -1px 0 var(--graphite-750);
     cursor: default;
 
@@ -546,7 +543,7 @@ $icon-actions-min-width: 3 * $action-size + 2 * $action-divider-gap;
     }
 
     &:is(:hover, :focus-visible) {
-        background-color: color-mix(in srgb, var(--color-ks-transparent-black-28) 88%, var(--white));
+        background-color: color-mix(in srgb, var(--color-transparent-black) 88%, var(--white));
     }
 }
 
@@ -833,7 +830,7 @@ $remove-col: 28px;
     }
 
     &--file {
-        background-color: var(--color-ks-transparent-black-28);
+        background-color: var(--color-transparent-black);
         box-shadow: inset 0 -1px 0 var(--graphite-750);
 
         &:last-child {
@@ -841,7 +838,7 @@ $remove-col: 28px;
         }
 
         &:is(:hover, :focus-visible) {
-            background-color: color-mix(in srgb, var(--color-ks-transparent-black-28) 88%, var(--white));
+            background-color: color-mix(in srgb, var(--color-transparent-black) 88%, var(--white));
         }
     }
 }

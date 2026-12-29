@@ -1,9 +1,9 @@
 import pytest
 from rest_framework.exceptions import APIException, ValidationError
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.strategies.configs import DecisionConfigStrategy
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from ai_models.import_export.strategies.configs import DecisionConfigStrategy
 from ai_models.models import LLMConfig, OrganizationModelPolicy, DecisionConfig
 from tables.models import Graph
 from tables.models.graph_models import (

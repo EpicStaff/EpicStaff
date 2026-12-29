@@ -1,7 +1,7 @@
 """Flows in an import file are created subflows first, and a file whose flows use
 each other in a cycle is refused.
 
-The order is read off `_resolve_graph_order` directly: through `import_data` it only
+The order is read off `GraphStrategy.order_entries` directly: through `import_data` it only
 shows as which flow got created first, which needs full flows for every case.
 """
 
@@ -9,9 +9,9 @@ import time
 
 import pytest
 
-from tables.import_export.enums import NodeType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.import_service import ImportService
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from tables.node_types import NodeType
 
 
 def _flow(flow_id, *subflow_ids):
@@ -25,7 +25,7 @@ def _flow(flow_id, *subflow_ids):
 
 
 def _order(graphs):
-    return [graph["id"] for graph in ImportService(entity_registry)._resolve_graph_order(graphs)]
+    return [graph["id"] for graph in entity_registry.get_strategy(EntityType.GRAPH).order_entries(graphs)]
 
 
 @pytest.mark.parametrize(

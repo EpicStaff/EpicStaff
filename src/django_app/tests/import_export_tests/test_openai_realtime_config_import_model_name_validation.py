@@ -4,8 +4,8 @@ free text, and old files carry names no list knows any more.
 
 import pytest
 
-from tables.import_export.constants import IMPORT_VERSION
-from tables.import_export.enums import EntityType
+from import_export.constants import IMPORT_VERSION
+from import_export.enums import EntityType
 from realtime.models import OpenAIRealtimeConfig
 
 RETIRED_MODEL_NAME = "gpt-4o-realtime-preview-2024-12-17"

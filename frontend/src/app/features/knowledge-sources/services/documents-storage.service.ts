@@ -57,8 +57,12 @@ export class DocumentsStorageService implements StorageService {
                 this.addDocumentsToCache(documents);
                 this.toastService.success('Documents uploaded successfully');
             }),
-            catchError(() => {
-                this.toastService.error('Failed to upload documents');
+            catchError((error: unknown) => {
+                this.toastService.error(
+                    error instanceof HttpErrorResponse
+                        ? extractHttpErrorMessage(error, 'Failed to upload documents')
+                        : 'Failed to upload documents'
+                );
                 return of();
             }),
             finalize(() => {

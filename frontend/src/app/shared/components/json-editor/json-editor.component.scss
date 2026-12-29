@@ -51,7 +51,6 @@
                 font-size: 0.9rem;
                 font-weight: 400;
                 margin-left: 0.2rem;
-                line-height: 1;
             }
         }
 
@@ -102,13 +101,13 @@
                 border: none;
                 cursor: pointer;
                 text-align: left;
-                color: var(--color-ks-transparent-text-60);
+                color: var(--color-text-secondary);
             }
 
             &__chevron {
                 flex: 0 0 auto;
                 transition: transform 0.2s ease;
-                color: var(--color-ks-transparent-text-60);
+                color: var(--color-text-secondary);
 
                 &--open {
                     transform: rotate(180deg);
@@ -118,16 +117,15 @@
             &__caption {
                 font-size: 0.6875rem;
                 font-weight: 500;
-                line-height: 1.3;
                 text-transform: uppercase;
-                color: var(--color-ks-transparent-text-60);
+                color: var(--color-text-secondary);
             }
 
             &__code {
                 margin: 0;
                 white-space: pre-wrap;
                 word-break: break-word;
-                color: var(--color-ks-transparent-text-60);
+                color: var(--color-text-secondary);
             }
         }
 
@@ -223,7 +221,6 @@
         li {
             color: var(--red-420);
             font-size: 0.8rem;
-            line-height: 1.4;
             margin-bottom: 4px;
         }
     }

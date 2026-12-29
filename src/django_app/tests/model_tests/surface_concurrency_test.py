@@ -19,10 +19,7 @@ import pytest
 
 from agents.models.surface_models import Surface, SurfaceKnowledge
 from agents.services.surface_service import SurfaceService
-from tables.models.knowledge_models.collection_models import (
-    BaseRagType,
-    SourceCollection,
-)
+from knowledge.models.collection_models import BaseRagType, SourceCollection
 from rbac.models import Organization
 
 

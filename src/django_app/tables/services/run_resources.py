@@ -227,12 +227,12 @@ TABLES_RUN_REFERENCES: tuple[FollowField | FollowChildren, ...] = (
     FollowField("tables.PythonCode", "venv"),
     FollowField("tools.McpTool", "auth_secret"),
     # Knowledge: every RAG of a collection, not only the one a node picks.
-    FollowChildren("tables.BaseRagType", "source_collection"),
-    FollowChildren("tables.NaiveRag", "base_rag_type"),
-    FollowField("tables.NaiveRag", "embedder"),
-    FollowChildren("tables.GraphRag", "base_rag_type"),
-    FollowField("tables.GraphRag", "embedder"),
-    FollowField("tables.GraphRag", "llm"),
+    FollowChildren("knowledge.BaseRagType", "source_collection"),
+    FollowChildren("knowledge.NaiveRag", "base_rag_type"),
+    FollowField("knowledge.NaiveRag", "embedder"),
+    FollowChildren("knowledge.GraphRag", "base_rag_type"),
+    FollowField("knowledge.GraphRag", "embedder"),
+    FollowField("knowledge.GraphRag", "llm"),
     # Model configs.
     FollowField("ai_models.LLMConfig", "model"),
     FollowField("ai_models.LLMConfig", "api_key_secret"),
@@ -289,9 +289,9 @@ RUN_TRAVERSAL_STOPS: Mapping[tuple[str, str], str] = MappingProxyType(
         ("tables.Session", "graph"): "A run's own record.",
         ("tables.KeyValueTableEntry", "table"): "The table's data.",
         ("tables.SessionStorageFile", "storage_file"): "Run outputs.",
-        ("tables.DocumentMetadata", "source_collection"): "The collection's indexed documents.",
-        ("tables.NaiveRagDocumentConfig", "naive_rag"): "Index data of the RAG.",
-        ("tables.GraphRagDocument", "graph_rag"): "Index data of the RAG.",
+        ("knowledge.DocumentMetadata", "source_collection"): "The collection's indexed documents.",
+        ("knowledge.NaiveRagDocumentConfig", "naive_rag"): "Index data of the RAG.",
+        ("knowledge.GraphRagDocument", "graph_rag"): "Index data of the RAG.",
         ("tools.PythonCodeToolConfig", "tool"): (
             "Tool settings used only by legacy crew agents, which never run in a flow."
         ),

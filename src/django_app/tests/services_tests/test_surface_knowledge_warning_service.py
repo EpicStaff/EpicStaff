@@ -27,13 +27,11 @@ from storage_credentials.services.session_credential_service import (
     session_credential_service,
 )
 from tables.models.graph_models import AgentNode, Graph, TaskNode
-from tables.models.knowledge_models.collection_models import SourceCollection
+from knowledge.models.collection_models import SourceCollection
 from tables.models.session_models import SessionWarningMessage
 from tables.services.persistent_variables_service import RunVariablesResult
 from tables.services.session_manager_service import SessionManagerService
-from tables.services.surface_knowledge_warning_service import (
-    SurfaceKnowledgeWarningService,
-)
+from knowledge.services.surface_knowledge_warning_service import SurfaceKnowledgeWarningService
 from tables.services.trigger_spec import TriggerSpec
 
 

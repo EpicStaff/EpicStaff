@@ -111,7 +111,7 @@ const OUTCOME_ICONS: Record<ApprovalOutcome, string> = {
                 color: var(--gray-100);
                 font-size: var(--text-body-medium-size);
                 font-weight: var(--text-body-medium-weight);
-                line-height: var(--text-body-medium-line-height);
+                line-height: var(--text-h3-line-height);
             }
 
             .node-name {
@@ -127,11 +127,11 @@ const OUTCOME_ICONS: Record<ApprovalOutcome, string> = {
             }
 
             .outcome-icon--approved {
-                color: var(--color-ks-status-new);
+                color: var(--color-green);
             }
 
             .outcome-icon--rejected {
-                color: var(--color-ks-status-failed);
+                color: var(--color-red);
             }
 
             .outcome-icon--answered {
@@ -139,7 +139,7 @@ const OUTCOME_ICONS: Record<ApprovalOutcome, string> = {
             }
 
             .outcome-icon--timeout {
-                color: var(--color-ks-status-warning);
+                color: var(--color-yellow);
             }
 
             // Under the title, in line with it; keeps the line breaks the flow or the approver wrote.

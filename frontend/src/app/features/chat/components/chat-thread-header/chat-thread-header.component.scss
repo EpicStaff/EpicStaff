@@ -53,7 +53,6 @@ $usage-numbers-min-width: 537px;
         white-space: nowrap;
         font-size: var(--text-body-medium-size);
         font-weight: var(--text-body-medium-weight);
-        line-height: var(--text-body-medium-line-height);
 
         // Focusable for its tooltip (the full conversation id).
         &:focus-visible {
@@ -175,7 +174,6 @@ $usage-numbers-min-width: 537px;
     color: var(--color-text-primary);
     font-size: var(--text-body-medium-size);
     font-weight: var(--text-body-medium-weight);
-    line-height: var(--text-body-medium-line-height);
 }
 
 // Bot / (Human /) and the conversation id, then its copy icon. The path keeps its width; the id is cut instead.
@@ -187,7 +185,6 @@ $usage-numbers-min-width: 537px;
     color: var(--color-text-secondary);
     font-size: var(--text-caption-size);
     font-weight: var(--text-caption-weight);
-    line-height: var(--text-caption-line-height);
 }
 
 .thread-header__trail {
@@ -306,7 +303,6 @@ $usage-numbers-min-width: 537px;
     color: var(--accent-color);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
     cursor: pointer;
 
     &:focus-visible {

@@ -10,7 +10,7 @@ from importlib import import_module
 import pytest
 from django.db.migrations.loader import MigrationLoader
 
-from tables.models.knowledge_models import (
+from knowledge.models import (
     GraphRag,
     GraphRagDocument,
     GraphRagIndexConfig,
@@ -19,7 +19,7 @@ from tables.models.knowledge_models import (
     NaiveRagPreviewChunk,
     SourceCollection,
 )
-from tables.services.knowledge_services.naive_rag_service import NaiveRagService
+from knowledge.services.naive_rag_service import NaiveRagService
 from tests.import_export_tests.knowledge_builders import (
     bin_row,
     make_config,

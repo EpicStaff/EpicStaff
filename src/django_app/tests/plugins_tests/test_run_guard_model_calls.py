@@ -22,9 +22,9 @@ from tables.models.flow_assistant_models import (
     FlowAssistantMessage,
 )
 from tables.models.graph_models import ClassificationDecisionTableNode
-from tables.models.knowledge_models.collection_models import BaseRagType, DocumentMetadata, SourceCollection
-from tables.models.knowledge_models.graphrag_models import GraphRag, GraphRagDocument, GraphRagIndexConfig
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
+from knowledge.models.collection_models import BaseRagType, DocumentMetadata, SourceCollection
+from knowledge.models.graphrag_models import GraphRag, GraphRagDocument, GraphRagIndexConfig
+from knowledge.models.naive_rag_models import NaiveRag
 from tables.services.llm_clients.base import DoneEvent, TokenEvent
 
 from tests.plugins_tests.suspension_helpers import flow, own, secret_row, set_state
@@ -77,7 +77,7 @@ def knowledge_client(monkeypatch):
     """The HTTP client to knowledge_new, which would call the embedder and the LLM."""
     client = MagicMock()
     client.__enter__.return_value = client
-    monkeypatch.setattr("tables.views.views.KnowledgeClient", lambda: client)
+    monkeypatch.setattr("knowledge.views.rag_indexing_views.KnowledgeClient", lambda: client)
     return client
 
 

@@ -56,7 +56,6 @@ import { AppSvgIconComponent } from '../../../../../../shared/components/app-svg
                 padding: 0.125rem 0.5rem;
                 font-size: var(--text-body-medium-size);
                 font-weight: var(--text-body-medium-weight);
-                line-height: var(--text-body-medium-line-height);
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;

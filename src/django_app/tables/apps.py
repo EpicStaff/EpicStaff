@@ -11,14 +11,15 @@ class TablesConfig(AppConfig):
 
     def ready(self):
         # ruff: noqa: F401
+        from import_export.hooks import register_import_pre_transform, register_import_setup
+        from import_export.registry import entity_registry
+        from import_export.services.inspect_service import register_review_section
         from rbac.governance.authorship import register_snapshot_scrubber
         from rbac.governance.organization_deletion import register_participant
         from rbac.profile.preferences.sections import register_preference_section
 
-        import tables.import_export.version_conversions.convertions
         import tables.signals.flow_assistant_signals
         import tables.signals.graph_signals
-        import tables.signals.naive_rag_signals
         import tables.signals.profile_signals
         import tables.signals.python_code_signals
         import tables.signals.python_code_tool_config_signals
@@ -27,22 +28,19 @@ class TablesConfig(AppConfig):
         import tables.signals.telegram_signals
         import tables.signals.webhook_signals
         from tables.graph_versioning.snapshot_authorship import VersionSnapshotAuthorshipScrubber
-        from tables.import_export.registry import entity_registry
+        from tables.import_export.default_model_choices import resolve_default_model_choices
+        from tables.import_export.export_definitions import register_tables_export_definitions
+        from tables.import_export.import_guards import register_tables_import_guards
+        from tables.import_export.import_job_routes import register_tables_import_job_routes
+        from tables.import_export.review_projectors import register_tables_review_projectors
+        from tables.import_export.secret_binding import choose_secret_binder
+        from tables.import_export.services.secret_review import review_declared_secrets
         from tables.import_export.strategies import (
-            agent_definition,
             audit_filter_preset,
-            configs,
-            custom_library,
             graph,
             label,
-            llm_models,
-            mcp_tools,
-            python_tools,
             session,
-            source_collection,
-            surface,
             tags,
-            venv,
             webhook,
         )
         from tables.import_export.strategies.nodes import (
@@ -122,27 +120,14 @@ class TablesConfig(AppConfig):
         register_preference_section("code", CodePreferencesSerializer)
         register_preference_section("lists", ListsPreferencesSerializer)
 
-        # Register strategies for import/export entities
-        entity_registry.register(llm_models.LLMModelStrategy())
-        entity_registry.register(llm_models.EmbeddingModelStrategy())
-        entity_registry.register(configs.LLMConfigStrategy())
-        entity_registry.register(configs.EmbeddingConfigStrategy())
-        entity_registry.register(configs.DecisionConfigStrategy())
-        entity_registry.register(custom_library.CustomLibraryStrategy())
-        entity_registry.register(venv.VenvStrategy())
-        entity_registry.register(python_tools.PythonCodeToolStrategy())
-        entity_registry.register(mcp_tools.McpToolStrategy())
-        entity_registry.register(surface.SurfaceStrategy())
-        entity_registry.register(agent_definition.AgentDefinitionStrategy())
+        # The import/export strategies and hooks of the flows and what only flows use.
+        # Every other owner app registers its own from its `ready()`.
         entity_registry.register(graph.GraphStrategy())
         entity_registry.register(session.SessionStrategy())
         entity_registry.register(label.LabelStrategy())
         entity_registry.register(audit_filter_preset.AuditFilterPresetStrategy())
         entity_registry.register(webhook.WebhookTriggerStrategy())
         entity_registry.register(tags.GraphTagStrategy())
-        entity_registry.register(tags.LLMConfigTagStrategy())
-        entity_registry.register(tags.LLMModelTagStrategy())
-        entity_registry.register(tags.EmbeddingModelTagStrategy())
         entity_registry.register(start_node.StartNodeStrategy())
         entity_registry.register(python_node.PythonNodeStrategy())
         entity_registry.register(audio_transcription_node.AudioTranscriptionNodeStrategy())
@@ -162,4 +147,10 @@ class TablesConfig(AppConfig):
         entity_registry.register(task_node.TaskNodeStrategy())
         entity_registry.register(knowledge_node.KnowledgeNodeStrategy())
         entity_registry.register(human_approval_node.HumanApprovalNodeStrategy())
-        entity_registry.register(source_collection.SourceCollectionStrategy())
+        register_tables_export_definitions()
+        register_tables_review_projectors()
+        register_tables_import_job_routes()
+        register_tables_import_guards()
+        register_import_setup(choose_secret_binder)
+        register_review_section(review_declared_secrets)
+        register_import_pre_transform(resolve_default_model_choices)

@@ -150,7 +150,7 @@
 
     .suggest-status {
         &.error {
-            color: var(--color-ks-status-failed);
+            color: var(--color-red);
         }
     }
 }

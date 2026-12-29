@@ -1,9 +1,9 @@
 import pytest
 from django.urls import reverse
 
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 from tables.models.audit_filter_preset_models import AuditFilterPreset
-from tables.models import TransferJob
+from import_export.models import TransferJob
 from tests.helpers import data_to_json_file
 from tests.transfer_job_helpers import export_via_job
 

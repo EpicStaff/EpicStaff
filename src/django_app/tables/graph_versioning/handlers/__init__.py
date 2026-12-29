@@ -8,7 +8,7 @@ from tables.graph_versioning.handlers.telegram_trigger_node_handler import (
 from tables.graph_versioning.handlers.webhook_trigger_node_handler import (
     WebhookTriggerNodeHandler,
 )
-from tables.import_export.enums import NodeType
+from tables.node_types import NodeType
 
 HANDLER_REGISTRY: dict[NodeType, MissingDependencyHandler] = {
     h.node_type: h

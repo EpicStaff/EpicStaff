@@ -130,6 +130,11 @@ export class PermissionsService implements StorageService {
         );
     }
 
+    /** Entering a secret's value needs Read, to find the secret in the Secrets list, and Update, to replace the value. */
+    canEnterSecretValues(): boolean {
+        return this.can(ResourceCode.Secrets, ActionCode.Read) && this.can(ResourceCode.Secrets, ActionCode.Update);
+    }
+
     /** Whether any Settings tab is open to the caller in the active org. */
     canOpenConfigureModelsDialog(): boolean {
         return (

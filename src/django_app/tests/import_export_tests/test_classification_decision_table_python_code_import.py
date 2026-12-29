@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 from tables.models import PythonCode
 from tables.models.graph_models import ClassificationDecisionTableNode, Graph
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY

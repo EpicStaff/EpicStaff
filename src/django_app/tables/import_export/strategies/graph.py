@@ -1,5 +1,5 @@
 import uuid
-from collections import defaultdict
+from collections import defaultdict, deque
 from copy import deepcopy
 
 from agents.models import (
@@ -14,29 +14,27 @@ from agents.models import (
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
+from import_export.constants import NODE_MAPPING_KEY, SOURCE_DEFAULT_LLM_CONFIG_KEY
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
+from import_export.strategies.base import EntityImportExportStrategy
 from loguru import logger
 from rbac.authorship import record_last_edits, resolve_author
+from rbac.models.enums import ResourceType
+from utils.naming import ensure_unique_identifier
 
 from tables.graph_collab.notifications import GraphEditNotifier
-from tables.import_export.constants import NODE_MAPPING_KEY
-from tables.import_export.default_model_choices import (
-    SOURCE_DEFAULT_LLM_CONFIG_KEY,
-    flow_cdt_source_default_llm_config_id,
-)
-from tables.import_export.enums import EntityType, NodeType
-from tables.import_export.id_mapper import IDMapper
+from tables.import_export.default_model_choices import flow_cdt_source_default_llm_config_id
 from tables.import_export.node_uuids import KeptNodeUuids
-from tables.import_export.registry import entity_registry
 from tables.import_export.serializers.graph import (
     EdgeImportSerializer,
     GraphImportSerializer,
 )
-from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.import_export.strategies.nodes.node_maps import (
     NODE_RELATIONS,
     NODE_TYPE_TO_ENTITY_TYPE,
 )
-from tables.import_export.utils import ensure_unique_identifier
 from tables.models import (
     Graph,
     GraphOrganization,
@@ -45,6 +43,7 @@ from tables.models import (
 )
 from tables.models.graph_models import ClassificationDecisionTablePrompt
 from tables.models.label_models import Label
+from tables.node_types import NodeType
 from tables.services.approvals.waiting_sessions import WaitingSessionsGuard
 from tables.services.node_number_service import NodeNumberService, source_order_key
 from tables.services.secrets.pinned_principal_rules import pinned_principal_of_user
@@ -59,10 +58,74 @@ GRAPH_CHILD_RELATIONS = (*NODE_RELATIONS.values(), "edge_list")
 
 class GraphStrategy(EntityImportExportStrategy):
     entity_type = EntityType.GRAPH
+    resource_type = ResourceType.FLOWS
     serializer_class = GraphImportSerializer
 
     def get_instance(self, entity_id: int) -> Graph:
         return Graph.objects.filter(id=entity_id).first()
+
+    def order_entries(self, entries: list[dict]) -> list[dict]:
+        """Order the flows so a flow used as a subgraph is imported before the flows using it."""
+        graph_map = {graph["id"]: graph for graph in entries}
+
+        dependencies = defaultdict(set)
+
+        for graph in entries:
+            subgraph_ids = self._extract_subgraph_ids(graph)
+            for subgraph_id in subgraph_ids:
+                if subgraph_id in graph_map:
+                    dependencies[graph["id"]].add(subgraph_id)
+
+        return self._topological_sort(entries, dependencies)
+
+    def _extract_subgraph_ids(self, graph_data: dict) -> list[int]:
+        """Extract subgraph IDs from subgraph nodes"""
+        subgraph_ids = []
+
+        nodes = graph_data.get("nodes", [])
+        for node in nodes:
+            if node.get("node_type") == NodeType.SUBGRAPH_NODE and node.get("subgraph"):
+                subgraph_ids.append(node["subgraph"])
+
+        return subgraph_ids
+
+    def _topological_sort(self, graphs: list[dict], dependencies: dict) -> list[dict]:
+        """Sort graphs so dependencies come first.
+
+        Kahn's algorithm over a reverse-dependency map, so the cost is linear in the
+        number of flows and subgraph references: an import file may hold a very large
+        number of flows, and this runs inside the import transaction.
+
+        Flows with no dependency keep file order; a flow is placed as soon as everything
+        it uses is placed, and flows unblocked by the same flow keep file order.
+        """
+        graph_map = {graph["id"]: graph for graph in graphs}
+
+        dependents = defaultdict(list)
+        in_degree = defaultdict(int)
+        for graph_id, deps in dependencies.items():
+            in_degree[graph_id] = len(deps)
+            for dependency_id in deps:
+                dependents[dependency_id].append(graph_id)
+
+        queue = deque(graph for graph in graphs if in_degree[graph["id"]] == 0)
+        sorted_graphs = []
+
+        while queue:
+            current = queue.popleft()
+            sorted_graphs.append(current)
+
+            # Popped, not read: a file that repeats a flow id must unblock its
+            # dependents once, not once per copy.
+            for dependent_id in dependents.pop(current["id"], ()):
+                in_degree[dependent_id] -= 1
+                if in_degree[dependent_id] == 0:
+                    queue.append(graph_map[dependent_id])
+
+        if len(sorted_graphs) != len(graphs):
+            raise ValueError("Circular graph dependency detected!")
+
+        return sorted_graphs
 
     def get_preview_data(self, instance: Graph) -> dict:
         return {"id": instance.id, "name": instance.name}
@@ -261,6 +324,7 @@ class GraphStrategy(EntityImportExportStrategy):
             import_data["name"] = ensure_unique_identifier(
                 base_name=data["name"],
                 existing_names=other_flows.values_list("name", flat=True),
+                max_length=Graph._meta.get_field("name").max_length,
             )
 
         nodes_data = import_data.pop("nodes", [])

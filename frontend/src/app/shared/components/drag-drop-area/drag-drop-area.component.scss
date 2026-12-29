@@ -17,7 +17,7 @@
         position: absolute;
         inset: 0;
         z-index: 10;
-        background: var(--color-ks-transparent-black-60);
+        background: var(--color-background-tertiary);
 
         display: flex;
         flex-direction: column;
@@ -28,14 +28,14 @@
     &__title {
         font-size: var(--text-h1-size);
         font-weight: var(--text-h1-weight);
-        color: var(--color-ks-button-activated);
+        color: var(--color-purple-primary);
         margin-bottom: 1rem;
     }
 
     &__label {
         font-size: 1.125rem;
         margin-bottom: 2.5rem;
-        color: var(--color-ks-text);
+        color: var(--color-text-primary);
     }
 
     &__icon {
@@ -48,7 +48,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        color: var(--color-ks-button-activated);
+        color: var(--color-purple-primary);
     }
 
     &__types {
@@ -58,6 +58,6 @@
 
     &__types-list {
         font-size: 1.125rem;
-        color: var(--color-ks-button-activated);
+        color: var(--color-purple-primary);
     }
 }

@@ -8,7 +8,10 @@ TARGET_NAME_FIELDS = ("name", "node_name", "custom_name", "collection_name", "fi
 # `app_label.model_name`. A storage entry is known by its full path: one file name repeats
 # across folders, and a move or copy records the path too. An export or import job is known
 # by the name its list shows; an import has no file name of its own.
-TARGET_NAME_FIELD_OVERRIDES = {"tables.storagefile": "path", "tables.transferjob": "display_name"}
+TARGET_NAME_FIELD_OVERRIDES = {
+    "tables.storagefile": "path",
+    "import_export.transferjob": "display_name",
+}
 STORAGE_FOLDER_TYPE = "storage folder"
 # Labels a reader knows a model by, where its verbose_name is an internal word.
 TARGET_TYPE_LABELS = {
@@ -57,15 +60,15 @@ TARGET_PARENT_FIELDS = {
     "agents.surface": "owner_agent",
     "tables.graphversion": "graph",
     "tables.session": "graph",
-    "tables.documentmetadata": "source_collection",
+    "knowledge.documentmetadata": "source_collection",
     "tables.agentnodetask": "agent_node",
     "realtime.realtimeagentdefinition": "agent_definition",
     "realtime.twiliochannel": "channel",
     "realtime.realtimeagentchat": "rt_agent_definition",
     "realtime.conversationrecording": "rt_agent_chat",
-    "tables.naiverag": "base_rag_type__source_collection",
-    "tables.graphrag": "base_rag_type__source_collection",
-    "tables.naiveragdocumentconfig": "document",
+    "knowledge.naiverag": "base_rag_type__source_collection",
+    "knowledge.graphrag": "base_rag_type__source_collection",
+    "knowledge.naiveragdocumentconfig": "document",
 }
 # Models with no name of their own whose rows a reader knows by their parent's: an agent's
 # voice settings, a channel's Twilio settings, a collection's RAG (one of each type), a
@@ -74,9 +77,9 @@ TARGET_NAMED_AFTER_PARENT = frozenset(
     {
         "realtime.realtimeagentdefinition",
         "realtime.twiliochannel",
-        "tables.naiverag",
-        "tables.graphrag",
-        "tables.naiveragdocumentconfig",
+        "knowledge.naiverag",
+        "knowledge.graphrag",
+        "knowledge.naiveragdocumentconfig",
     }
 )
 

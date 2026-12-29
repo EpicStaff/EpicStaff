@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { of, Subject } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 
 import { ToastService } from '../../../services/notifications';
 import { ImportFromStorageResponse, StorageImportCandidate } from '../models/document.model';
@@ -126,5 +126,53 @@ describe('DocumentsStorageService.importFromStorage', () => {
 
         expect(result).toBeNull();
         expect(service.isImporting(4)).toBe(false);
+    });
+});
+
+describe('DocumentsStorageService.uploadDocuments failure toast', () => {
+    let service: DocumentsStorageService;
+    let toastError: ReturnType<typeof vi.fn>;
+    let documentsApi: { uploadDocuments: ReturnType<typeof vi.fn> };
+
+    beforeEach(() => {
+        toastError = vi.fn();
+        documentsApi = { uploadDocuments: vi.fn() };
+
+        TestBed.configureTestingModule({
+            providers: [
+                { provide: DocumentsApiService, useValue: documentsApi },
+                { provide: CollectionsApiService, useValue: {} },
+                { provide: CollectionsStorageService, useValue: {} },
+                { provide: ToastService, useValue: { success: vi.fn(), warning: vi.fn(), error: toastError } },
+            ],
+        });
+        service = TestBed.inject(DocumentsStorageService);
+    });
+
+    function failUploadWith(error: HttpErrorResponse): string {
+        documentsApi.uploadDocuments.mockReturnValue(throwError(() => error));
+        service.uploadDocuments(4, [new File(['x'], 'a.txt')]).subscribe();
+        expect(toastError).toHaveBeenCalledTimes(1);
+        return toastError.mock.calls[0][0];
+    }
+
+    it("shows the server's reason for rejecting the upload", () => {
+        const shown = failUploadWith(
+            new HttpErrorResponse({
+                status: 400,
+                error: {
+                    type: 'validation_error',
+                    errors: [{ code: 'upload_rejected', detail: '[0] a.txt: Invalid file type', attr: null }],
+                },
+            })
+        );
+
+        expect(shown).toContain('[0] a.txt: Invalid file type');
+    });
+
+    it('shows the generic upload failure when the server gave no reason', () => {
+        const shown = failUploadWith(new HttpErrorResponse({ status: 500, error: null }));
+
+        expect(shown).toBe('Failed to upload documents');
     });
 });

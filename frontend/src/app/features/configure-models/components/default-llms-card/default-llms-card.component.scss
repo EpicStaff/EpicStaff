@@ -91,7 +91,6 @@
 
         i {
             font-size: 1.125rem;
-            line-height: 1;
         }
 
         &:is(:hover, :focus-visible) {
@@ -107,7 +106,6 @@
         margin: 0;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: 1;
         color: var(--fog-alpha-60);
     }
 }

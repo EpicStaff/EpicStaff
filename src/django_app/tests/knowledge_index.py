@@ -7,7 +7,7 @@ does not decide it. These builders store that index the way the knowledge servic
 
 from django.utils import timezone
 
-from tables.models.knowledge_models import (
+from knowledge.models import (
     DocumentMetadata,
     GraphRag,
     NaiveRag,

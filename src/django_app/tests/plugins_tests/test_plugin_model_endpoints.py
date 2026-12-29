@@ -25,9 +25,9 @@ from rbac.models.enums import Permission, ResourceType
 from rest_framework.exceptions import ValidationError
 from rest_framework.request import Request
 from rest_framework.test import APIClient, APIRequestFactory
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.registry import entity_registry
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.registry import entity_registry
 from tables.models import Secret
 from tables.services.secrets.exceptions import ModelEndpointNotSettableError
 from tables.services.secrets.secret_use_checks import check_llm_config_write

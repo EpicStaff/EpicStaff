@@ -12,8 +12,6 @@ from tables.models import (
     AgentNode,
     Graph,
     GraphTag,
-    RealtimeModel,
-    RealtimeTranscriptionModel,
     WebhookTrigger,
 )
 from ai_models.models import (
@@ -34,17 +32,17 @@ from agents.models import (
     ToolMode,
 )
 from tables.constants.organization_constants import DEFAULT_ORGANIZATION_NAME
-from tables.import_export.registry import entity_registry
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
-from tables.import_export.services.import_service import ImportService
+from import_export.registry import entity_registry
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.services.import_service import ImportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
 from tables.import_export.services.partial_import_service import PartialImportService
-from tables.import_export.strategies.llm_models import LLMModelStrategy
-from tables.import_export.utils import nest_owned_surface_entries
+from ai_models.import_export.strategies.llm_models import LLMModelStrategy
+from agents.import_export.agent_surface_preparation import nest_owned_surface_entries
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tools.models import McpTool
@@ -1166,20 +1164,6 @@ PROVIDER_MODEL_CASES = {
         ),
         {"is_visible": False},
     ),
-    "realtime-model": (
-        EntityType.REALTIME_MODEL,
-        lambda provider, **owner: RealtimeModel.objects.create(
-            name="reuse-model", provider=provider, **owner
-        ),
-        {"name": "another-model"},
-    ),
-    "realtime-transcription-model": (
-        EntityType.REALTIME_TRANSCRIPTION_MODEL,
-        lambda provider, **owner: RealtimeTranscriptionModel.objects.create(
-            name="reuse-model", provider=provider, **owner
-        ),
-        {"name": "another-model"},
-    ),
 }
 
 
@@ -1216,12 +1200,9 @@ def test_provider_model_reuse_of_its_own_export(
     entry = dict(strategy.export_entity(model))
 
     assert strategy.find_existing(entry, IDMapper(), org_id=acme.id) == (model if reused else None)
-    # An organization has one model per name and provider, so its own LLM or embedding
-    # model is reused whatever else the file says about it.
-    reused_when_changed = owning_org_fixture == "acme" and entity_type in (
-        EntityType.LLM_MODEL,
-        EntityType.EMBEDDING_MODEL,
-    )
+    # An organization has one model per name and provider, so its own model is reused
+    # whatever else the file says about it.
+    reused_when_changed = owning_org_fixture == "acme"
     assert strategy.find_existing(
         {**entry, **compared_change}, IDMapper(), org_id=acme.id
     ) == (model if reused_when_changed else None)
@@ -1241,32 +1222,18 @@ def _a_different_value(value):
     raise AssertionError(f"no different value defined for {value!r}")
 
 
-# Each tag and provider-model type: how to create a row of acme, and the exported keys
-# its reuse lookup deliberately leaves out. The id is the source system's primary key;
-# the tags are ids of other entries, which the import maps on its own.
+# Each tag type: how to create a row, and the exported keys its reuse lookup deliberately
+# leaves out. The id is the source system's primary key. Provider models are not here: an
+# organization's own are matched by name and provider alone.
 EXPORT_PARITY_CASES = {
-    **{
-        case_id: (
-            entity_type,
-            lambda strategy, provider, org: strategy.model_class.objects.create(
-                name=SHARED_TAG_NAME, predefined=False
-            ),
-            {"id"},
-        )
-        for case_id, (entity_type, _) in TAG_CASES.items()
-    },
-    **{
-        case_id: (
-            entity_type,
-            lambda strategy, provider, org, create_model=create_model: create_model(
-                provider, is_custom=True, org=org
-            ),
-            {"id", "tags"},
-        )
-        for case_id, (entity_type, create_model, _) in PROVIDER_MODEL_CASES.items()
-        # An organization's LLM and embedding models are matched by name and provider alone.
-        if entity_type not in (EntityType.LLM_MODEL, EntityType.EMBEDDING_MODEL)
-    },
+    case_id: (
+        entity_type,
+        lambda strategy, provider, org: strategy.model_class.objects.create(
+            name=SHARED_TAG_NAME, predefined=False
+        ),
+        {"id"},
+    )
+    for case_id, (entity_type, _) in TAG_CASES.items()
 }
 
 
@@ -1283,8 +1250,7 @@ def test_every_exported_field_takes_part_in_the_reuse_lookup(
     # cannot be exported without being compared. The export serializers emit every
     # column (fields="__all__" / exclude=[...]) while the lookup names its fields by
     # hand: a column the lookup missed would let an import reuse a row that differs
-    # in it. A field counts as compared when changing it alone stops the reuse; the
-    # provider is compared through provider_name.
+    # in it. A field counts as compared when changing it alone stops the reuse.
     strategy = _get_strategy(entity_type)
     entry = dict(strategy.export_entity(create_row(strategy, openai_provider, acme)))
     assert strategy.find_existing(entry, IDMapper(), org_id=acme.id) is not None

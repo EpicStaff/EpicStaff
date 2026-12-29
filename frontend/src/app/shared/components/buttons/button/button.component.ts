@@ -26,7 +26,6 @@ import { AppSvgIconComponent } from '../../app-svg-icon/app-svg-icon.component';
 export class ButtonComponent {
     @Input() type:
         | 'primary'
-        | 'primary-white'
         | 'secondary'
         | 'ghost'
         | 'outline-ghost'

@@ -72,7 +72,6 @@
     padding: 0.375rem 0.75rem;
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
-    line-height: var(--text-body-line-height);
     height: 100%;
     color: var(--text);
     min-width: 0;
@@ -91,7 +90,7 @@
         cursor: pointer;
 
         &:hover {
-            background-color: var(--color-ks-hover-row);
+            background-color: var(--color-hover-row);
         }
 
         &:focus-visible {
@@ -142,7 +141,6 @@
 .grid-table-col-label {
     font-size: var(--text-body-bold-size);
     font-weight: var(--text-body-bold-weight);
-    line-height: var(--text-body-bold-line-height);
     color: var(--text);
     text-transform: uppercase;
     white-space: nowrap;
@@ -243,7 +241,6 @@
     &__text {
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         color: var(--color-text-primary);
         white-space: pre-wrap;
         word-break: break-all;

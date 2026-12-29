@@ -48,7 +48,7 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__meta-date {
@@ -65,7 +65,7 @@
         border: none;
         border-radius: var(--radius-sm);
         background: transparent;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         cursor: pointer;
 
         &:is(:hover, :focus-visible) {

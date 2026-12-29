@@ -17,7 +17,8 @@ from rest_framework import status
 from agents.models import AgentDefinition, Surface
 from rbac.models import Organization
 from tables.exceptions import CrossOrgCascadeError
-from tables.models import Graph, PythonCode, Secret, SourceCollection, TaskNode
+from tables.models import Graph, PythonCode, Secret, TaskNode
+from knowledge.models import SourceCollection
 from tables.models.graph_models import SubGraphNode, WebhookTriggerNode
 from tables.services.cascade_org_guard import org_paths
 from tables.services.secrets import secret_service

@@ -1,8 +1,8 @@
 """Import and export of the provider voice configs, registered from `RealtimeAppConfig.ready()`."""
 
+from ai_models.import_export.strategies.configs import BaseCustomNamedConfigStrategy
+from import_export.enums import EntityType
 from rest_framework import serializers
-from tables.import_export.enums import EntityType
-from tables.import_export.strategies.configs import BaseCustomNamedConfigStrategy
 
 from realtime.models import (
     ElevenLabsRealtimeConfig,
@@ -69,7 +69,7 @@ def _optional_text(value) -> str | None:
     return None if value is None else str(value)
 
 
-def review_openai_realtime_configs(configs: list, data: dict) -> list:
+def review_openai_realtime_configs(configs: list, data: dict, *, org_id: int | None = None) -> list:
     """List the OpenAI voice configs of an import file that name a `base_url`.
 
     The config imports with no API key, but a key attached later goes to this base_url

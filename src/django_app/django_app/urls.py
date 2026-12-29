@@ -36,6 +36,8 @@ urlpatterns = [
         name="internal-user-actions",
     ),
     path("api/", include("tables.urls")),
+    path("api/", include("knowledge.urls")),
+    path("api/", include("import_export.urls")),
     path("api/", include("tools.urls")),
     path("api/ai-models/", include("ai_models.urls")),
     path("api/", include("agents.urls")),

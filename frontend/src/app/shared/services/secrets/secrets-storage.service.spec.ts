@@ -1,12 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 import { Secret } from '@shared/models';
-import { firstValueFrom, of, throwError } from 'rxjs';
+import { firstValueFrom, of, Subject, throwError } from 'rxjs';
 
 import { SecretsApiService } from './secrets-api.service';
 import { SecretsStorageService } from './secrets-storage.service';
 
 const LIVE = { id: 1, name: 'OpenAI key', tail: 'abcd' } as Secret;
 const BINNED = { id: 7, name: 'Old key' };
+const CREATED_BY_IMPORT = { id: 2, name: 'SLACK_TOKEN', tail: '' } as Secret;
 
 function setup(binned$ = of([BINNED])) {
     const api = {
@@ -39,5 +40,78 @@ describe('SecretsStorageService', () => {
 
         expect(await firstValueFrom(storage.getSecrets())).toEqual([LIVE]);
         expect(storage.binnedSecrets()).toEqual([]);
+    });
+
+    describe('reloadIfLoaded', () => {
+        it('requests nothing while no one has loaded the lists', async () => {
+            const { storage, api } = setup();
+
+            await firstValueFrom(storage.reloadIfLoaded());
+
+            expect(api.getSecrets).not.toHaveBeenCalled();
+            expect(storage.secretsLoaded()).toBe(false);
+        });
+
+        it('fetches the loaded lists again, replaces them and emits once the reload has landed', async () => {
+            const { storage, api } = setup();
+            await firstValueFrom(storage.getSecrets());
+            const reloaded = new Subject<Secret[]>();
+            api.getSecrets.mockReturnValue(reloaded);
+
+            let emitted = false;
+            storage.reloadIfLoaded().subscribe(() => (emitted = true));
+            expect(emitted).toBe(false);
+            expect(storage.secrets()).toEqual([LIVE]);
+
+            reloaded.next([LIVE, CREATED_BY_IMPORT]);
+            reloaded.complete();
+
+            expect(emitted).toBe(true);
+            expect(storage.secrets()).toEqual([LIVE, CREATED_BY_IMPORT]);
+        });
+
+        // A request already in flight was sent before the import and lacks the secrets it created.
+        it.each([{ staleLands: 'before' }, { staleLands: 'after' }])(
+            'fetches again although a request is in flight, and ends with the newer list when the older lands $staleLands it',
+            async ({ staleLands }) => {
+                const { storage, api } = setup();
+                await firstValueFrom(storage.getSecrets());
+                const beforeImport = new Subject<Secret[]>();
+                api.getSecrets.mockReturnValue(beforeImport);
+                storage.getSecrets(true).subscribe();
+                const afterImport = new Subject<Secret[]>();
+                api.getSecrets.mockReturnValue(afterImport);
+
+                let emitted = false;
+                storage.reloadIfLoaded().subscribe(() => (emitted = true));
+
+                expect(api.getSecrets).toHaveBeenCalledTimes(3);
+                const landBeforeImport = () => {
+                    beforeImport.next([LIVE]);
+                    beforeImport.complete();
+                };
+                if (staleLands === 'before') {
+                    landBeforeImport();
+                    expect(emitted).toBe(false);
+                }
+                afterImport.next([LIVE, CREATED_BY_IMPORT]);
+                afterImport.complete();
+                if (staleLands === 'after') landBeforeImport();
+
+                expect(emitted).toBe(true);
+                expect(storage.secrets()).toEqual([LIVE, CREATED_BY_IMPORT]);
+            }
+        );
+
+        it('keeps the current lists and completes without an error when the reload fails', async () => {
+            const { storage, api } = setup();
+            await firstValueFrom(storage.getSecrets());
+            api.getSecrets.mockReturnValue(throwError(() => new Error('server down')));
+
+            await expect(firstValueFrom(storage.reloadIfLoaded())).resolves.toBeUndefined();
+
+            expect(storage.secrets()).toEqual([LIVE]);
+            expect(storage.secretsLoaded()).toBe(true);
+        });
     });
 });

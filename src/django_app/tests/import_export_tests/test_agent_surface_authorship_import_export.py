@@ -9,10 +9,10 @@ from agents.models import AgentDefinition
 from agents.models.surface_models import Surface
 from rbac.authorship import record_last_edit
 from rbac.models import OrganizationUser, ResourceLastEdit
-from tables.import_export.enums import EntityType
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
-from tables.import_export.services.import_service import ImportService
+from import_export.enums import EntityType
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
+from import_export.services.import_service import ImportService
 from tables.models import Graph
 from tables.models.graph_models import AgentNode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file

@@ -4,11 +4,12 @@ from agents.models import AgentInlineSurface, AgentInlineSurfacePythonTool
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
-from tables.models import AgentNode, Graph, TransferJob
+from tables.models import AgentNode, Graph
+from import_export.models import TransferJob
 from tables.models.label_models import Label
 from tables.models.python_models import PythonCode
-from tables.services.transfer_jobs.export_definitions import export_definition
-from tables.services.transfer_jobs.job_service import TransferJobService
+from import_export.transfer_jobs.export_definitions import export_definition
+from import_export.transfer_jobs.job_service import TransferJobService
 from tests.transfer_job_helpers import run_job
 from tools.models import PythonCodeTool
 

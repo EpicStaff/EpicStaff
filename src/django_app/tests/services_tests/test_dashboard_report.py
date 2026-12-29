@@ -5,14 +5,8 @@ import pytest
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.utils import timezone
 from rbac.models import Organization, Role
-from tables.models import (
-    BaseRagType,
-    Graph,
-    ScheduleTriggerNode,
-    Session,
-    SessionTrigger,
-    SourceCollection,
-)
+from knowledge.models import BaseRagType, SourceCollection
+from tables.models import Graph, ScheduleTriggerNode, Session, SessionTrigger
 from dashboard.models import (
     DashboardActiveTrigger,
     DashboardKnowledgeUsage,
@@ -20,7 +14,7 @@ from dashboard.models import (
     DashboardReport,
     DashboardSessionDailyStat,
 )
-from tables.models.knowledge_models import NaiveRag
+from knowledge.models import NaiveRag
 from dashboard.services import report as report_service
 from dashboard.services.report import (
     DASHBOARD_BUILD_LOCK,

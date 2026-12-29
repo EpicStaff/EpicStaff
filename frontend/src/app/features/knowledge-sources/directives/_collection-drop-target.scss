@@ -26,7 +26,7 @@
     }
 
     &.#{$block}--hovered {
-        background-color: var(--color-ks-hover-row);
+        background-color: var(--color-hover-row);
 
         &::after {
             border-style: solid;

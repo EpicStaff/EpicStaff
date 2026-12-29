@@ -5,7 +5,7 @@ import pytest
 from django.urls import reverse
 from rest_framework import status
 
-from tables.models.knowledge_models import NaiveRag
+from knowledge.models import NaiveRag
 
 pytestmark = pytest.mark.django_db
 

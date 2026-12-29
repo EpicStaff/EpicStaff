@@ -17,7 +17,7 @@ $padding-x: 10px;
 }
 
 .filter-group--expanded {
-    border-color: var(--color-ks-line);
+    border-color: var(--color-line);
     background-color: var(--color-background-body);
 }
 
@@ -70,7 +70,6 @@ $padding-x: 10px;
     color: var(--color-text-primary);
     font-size: 12px;
     font-weight: 500;
-    line-height: 20px;
 }
 
 .filter-group__summary {

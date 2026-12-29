@@ -18,11 +18,9 @@ from agents.services.node_surface_service import NodeSurfaceService
 from tables.models import Session
 from tables.models.graph_models import Edge, EndNode, StartNode
 from tables.models.session_models import SessionWarningMessage
-from tables.services.outdated_knowledge_warning_service import (
-    OutdatedKnowledgeWarningService,
-)
+from knowledge.services.outdated_knowledge_warning_service import OutdatedKnowledgeWarningService
 from tables.services.session_manager_service import SessionManagerService
-from tables.services.surface_knowledge_warning_service import SurfaceKnowledgeWarningService
+from knowledge.services.surface_knowledge_warning_service import SurfaceKnowledgeWarningService
 from tests.fixtures import *
 
 WARNINGS = [

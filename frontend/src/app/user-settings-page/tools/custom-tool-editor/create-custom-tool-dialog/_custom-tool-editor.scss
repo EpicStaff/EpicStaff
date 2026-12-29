@@ -14,7 +14,6 @@
         &__value {
             margin: 0;
             font-size: 0.875rem;
-            line-height: 1.4;
             color: var(--white);
             word-break: break-word;
         }
@@ -34,7 +33,7 @@
             h3 {
                 margin: 0;
                 font-size: var(--text-body-medium-size);
-                line-height: 18px;
+                line-height: var(--text-h3-line-height);
                 font-weight: var(--text-body-medium-weight);
                 color: var(--gray-213);
                 display: inline-flex;
@@ -55,8 +54,6 @@
     }
 
     .description-textarea {
-        --color-ks-text: var(--color-text-primary);
-
         ::ng-deep .textarea-field.disabled {
             opacity: 1;
         }
@@ -76,7 +73,6 @@
         border: none;
         background: transparent;
         font-size: var(--text-body-medium-size);
-        line-height: 18px;
         font-weight: var(--text-body-medium-weight);
         color: var(--gray-213);
         cursor: pointer;
@@ -152,7 +148,6 @@
         gap: 12px;
         white-space: nowrap;
         font-size: var(--text-body-medium-size);
-        line-height: 18px;
         font-weight: var(--text-body-medium-weight);
         color: var(--gray-213);
 
@@ -192,7 +187,6 @@
         gap: 8px;
         color: var(--white);
         font-size: var(--text-body-medium-size);
-        line-height: 18px;
         font-weight: var(--text-body-medium-weight);
 
         small {

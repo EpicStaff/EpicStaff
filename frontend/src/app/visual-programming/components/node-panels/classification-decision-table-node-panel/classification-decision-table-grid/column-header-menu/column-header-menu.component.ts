@@ -237,7 +237,6 @@ export interface ColumnHeaderMenuParams extends IHeaderParams {
 
             .chm-chevron i {
                 font-size: 0.75rem;
-                line-height: 1;
             }
 
             .drag-grip-btn {
@@ -249,7 +248,7 @@ export interface ColumnHeaderMenuParams extends IHeaderParams {
                 border-radius: 4px;
                 flex-shrink: 0;
                 cursor: grab;
-                color: var(--color-ks-transparent-text-60);
+                color: var(--color-text-secondary);
                 transition: background 0.15s ease;
             }
             :host-context(.ag-header-cell-moving) .drag-grip-btn {
@@ -257,7 +256,7 @@ export interface ColumnHeaderMenuParams extends IHeaderParams {
             }
             .drag-grip-btn:hover {
                 background: var(--color-ghost-btn-hover);
-                color: var(--color-ks-transparent-text-80);
+                color: var(--color-text-primary);
             }
             .drag-grip-btn:active {
                 cursor: grabbing;

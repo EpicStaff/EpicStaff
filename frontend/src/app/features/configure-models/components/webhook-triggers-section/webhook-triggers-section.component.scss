@@ -211,7 +211,6 @@ $columns: minmax(120px, 1.3fr) 130px minmax(0, 4.5fr) 140px 72px;
 
         i {
             font-size: 0.875rem;
-            line-height: 1;
         }
 
         &:is(:hover, :focus-visible) {
@@ -238,7 +237,6 @@ $columns: minmax(120px, 1.3fr) 130px minmax(0, 4.5fr) 140px 72px;
         margin: 0 0 8px;
         font-size: var(--text-body-small-size);
         font-weight: var(--text-body-small-weight);
-        line-height: var(--text-body-small-line-height);
         color: var(--color-error);
         word-break: break-word;
     }
@@ -269,7 +267,6 @@ $columns: minmax(120px, 1.3fr) 130px minmax(0, 4.5fr) 140px 72px;
         color: var(--color-text-primary);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         text-align: left;
         white-space: nowrap;
         cursor: pointer;

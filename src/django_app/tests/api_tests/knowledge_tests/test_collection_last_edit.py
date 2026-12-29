@@ -10,8 +10,8 @@ from rest_framework import status
 
 from rbac.authorship import record_last_edit
 from rbac.models import ResourceLastEdit
-from tables.models.knowledge_models import SourceCollection
-from tables.services.knowledge_services.collection_management_service import (
+from knowledge.models import SourceCollection
+from knowledge.services.collection_management_service import (
     CollectionManagementService,
 )
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

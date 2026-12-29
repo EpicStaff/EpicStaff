@@ -173,6 +173,19 @@ def test_python_code_tool_copy_name_avoids_built_in_collision(client_a, org_a):
     assert copy.name == "Duplicated #3"
 
 
+@pytest.mark.django_db
+def test_copies_of_a_full_length_name_are_numbered_within_the_column(client_a, org_a):
+    source = _mcp_tool(org_a, "M" * 255)
+
+    responses = [
+        client_a.post(f"/api/mcp-tools/{source.id}/copy/", {}, format="json") for _ in range(2)
+    ]
+
+    assert [response.status_code for response in responses] == [201, 201], [r.data for r in responses]
+    names = [McpTool.objects.get(id=response.data["id"]).name for response in responses]
+    assert names == ["M" * 249 + " #2", "M" * 249 + " #3"]
+
+
 # ---- a concurrent-copy name race must surface cleanly, not leak
 # raw DB internals ----
 
@@ -193,7 +206,7 @@ def test_python_code_tool_copy_race_on_name_returns_clean_400(
 
     monkeypatch.setattr(
         "tables.services.copy_services.helpers.ensure_unique_identifier",
-        lambda base_name, existing_names: "RaceTool #2",
+        lambda base_name, existing_names, max_length=None: "RaceTool #2",
     )
 
     resp = client_a.post(f"/api/python-code-tool/{source.id}/copy/", {}, format="json")
