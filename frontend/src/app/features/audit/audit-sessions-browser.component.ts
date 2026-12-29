@@ -108,6 +108,7 @@ const AUDIT_TABLE_COLUMNS: AuditTableColumn[] = [
     { label: 'Session ID', className: '', defaultWidth: 100 },
     { label: 'Name', className: '', defaultWidth: 182 },
     { label: 'Flow', className: '', defaultWidth: 140 },
+    { label: 'Started by', className: '', defaultWidth: 180 },
     { label: 'Node Type', className: '', defaultWidth: 120 },
     { label: 'Status', className: '', defaultWidth: 111 },
     { label: 'Date', className: '', defaultWidth: 150 },
@@ -230,6 +231,7 @@ export class AuditSessionsBrowserComponent implements OnInit {
         this.persistFilter(this.draftFilterStorageKey, this.draftFilter())
     );
     public flowNames = signal<string[]>([]);
+    public startedByValues = signal<string[]>([]);
     public exportingFormat = signal<ExportFormat | null>(null);
     public allRows = computed(() => buildAuditRows(this.rawEvents()));
     public isRowCollapsed(id: string): boolean {
@@ -316,6 +318,7 @@ export class AuditSessionsBrowserComponent implements OnInit {
     public ngOnInit(): void {
         this.loadFirstPage();
         this.loadFlowNames();
+        this.loadStartedByValues();
         this.loadAgents();
         this.loadTools();
         this.startPolling();
@@ -496,6 +499,16 @@ export class AuditSessionsBrowserComponent implements OnInit {
                 error: () => {
                     this.flowNames.set([]);
                 },
+            });
+    }
+
+    public loadStartedByValues(): void {
+        this.auditApiService
+            .getFieldValues('sessions', 'started_by')
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe({
+                next: ({ values }) => this.startedByValues.set(values),
+                error: () => this.startedByValues.set([]),
             });
     }
 

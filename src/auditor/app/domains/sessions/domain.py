@@ -1,3 +1,5 @@
+from src.shared.models import SessionAuditEvent
+
 from app.domains.base import DEFAULT_SCOPING, ApiSpec, AuditDomain
 from app.domains.sessions.computed import SESSIONS_COMPUTED
 from app.domains.sessions.docs import (
@@ -12,7 +14,6 @@ from app.domains.sessions.schemas import (
     SessionSearchRequest,
     SessionSearchResponse,
 )
-from src.shared.models import SessionAuditEvent
 
 SESSIONS: AuditDomain[SessionAuditEvent] = AuditDomain(
     name="sessions",
@@ -30,4 +31,5 @@ SESSIONS: AuditDomain[SessionAuditEvent] = AuditDomain(
         search_description=SEARCH_SESSIONS_DESCRIPTION,
         search_examples=SEARCH_REQUEST_EXAMPLES,
     ),
+    value_fields=frozenset({"started_by"}),
 )

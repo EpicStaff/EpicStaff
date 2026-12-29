@@ -197,6 +197,12 @@
                                     </td>
                                     <td>
                                         <app-audit-highlight
+                                            [text]="row.initiatorLabel"
+                                            [term]="highlightTerm()"
+                                        />
+                                    </td>
+                                    <td>
+                                        <app-audit-highlight
                                             [text]="row.nodeTypeLabel"
                                             [term]="highlightTerm()"
                                         />
@@ -354,6 +360,7 @@
                     <app-audit-filters-panel
                         id="audit-filters-panel"
                         [flowNames]="flowNames()"
+                        [startedByValues]="startedByValues()"
                         [agentOptions]="agentOptions()"
                         [toolOptions]="toolOptions()"
                         [(filter)]="draftFilter"

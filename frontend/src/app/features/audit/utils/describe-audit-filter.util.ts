@@ -25,6 +25,7 @@ import {
     OPERATOR_LABELS,
     STATUS_OPTIONS,
     TOKEN_OPERATOR_LABELS,
+    TRIGGERED_BY_FLOW_OPTION,
 } from '../models/audit-filter-options';
 import { formatAuditDay } from './format-audit-day.util';
 import { highlightQuery } from './highlight-query.util';
@@ -285,6 +286,17 @@ export function describeAuditFilter(
         chips.push(operatorChip('flow', 'Flow', OPERATOR_LABELS[state.flow.op], state.flow.values.join(', ')));
     }
 
+    if (state.startedBy.values.length > 0) {
+        chips.push(
+            operatorChip(
+                'startedBy',
+                'Started by',
+                OPERATOR_LABELS[state.startedBy.op],
+                labelsFor(state.startedBy.values, [TRIGGERED_BY_FLOW_OPTION])
+            )
+        );
+    }
+
     const idValue = describeId(state.id);
     if (idValue !== null) {
         chips.push({ key: 'id', label: 'ID', value: idValue });
@@ -337,6 +349,8 @@ export function clearAuditFilterField(state: AuditFilterState, key: string): Aud
             return { ...state, kinds: [] };
         case 'flow':
             return { ...state, flow: { op: 'in', values: [] } };
+        case 'startedBy':
+            return { ...state, startedBy: { op: 'in', values: [] } };
         case 'id':
             return { ...state, id: { mode: 'in', from: '', to: '', value: '', values: [] } };
         case 'status':

@@ -7,6 +7,16 @@ from .graph_nodes import GraphData, SubGraphData
 from .storage_scope import StorageCredentials
 
 
+class SessionInitiator(BaseModel):
+    kind: str
+    trigger_type: str
+    trigger_node_name: str | None = None
+    trigger_flow_name: str | None = None
+    user_email: str | None = None
+    api_key_name: str | None = None
+    plugin_identifier: str | None = None
+
+
 class SessionData(BaseModel):
     id: int
     org_id: int
@@ -23,6 +33,7 @@ class SessionData(BaseModel):
     token_budget: int | None = Field(default=None, gt=0)
     # Set only when the session continues after a Human approval decision.
     resume: ResumeData | None = None
+    initiator: SessionInitiator | None = None
 
     audit_retention_days: int
 

@@ -11,7 +11,7 @@ from app.controllers.domain_router import build_domain_router
 from app.domains.registry import enabled_domains
 from app.domains.user_actions.domain import USER_ACTIONS
 from app.main import register_exception_handlers
-from src.shared.models import UserActionEvent
+from src.shared.models import SessionAuditEvent, UserActionEvent
 from tests._auth import auth
 from tests._fakes import InMemoryFakeRepository
 
@@ -119,25 +119,45 @@ async def test_rejects_a_token_exactly_as_search_does(claims):
     assert (values.status_code, values.json()) == (search.status_code, search.json())
 
 
-async def test_sessions_domain_has_no_values_route(monkeypatch):
+def _session_event(event_id: str, started_by: str) -> SessionAuditEvent:
+    return SessionAuditEvent(
+        id=event_id,
+        org_id=ORG_ID,
+        event_time=NOW,
+        session_id=1,
+        kind="event",
+        started_by=started_by,
+    )
+
+
+async def test_sessions_domain_lists_who_started_its_sessions(monkeypatch):
     monkeypatch.setattr(
         auditor_main,
         "DOMAINS",
         enabled_domains(sessions_enabled=True, user_actions_enabled=True),
     )
     app = auditor_main.create_app()
-    app.state.repositories = {"user_actions": InMemoryFakeRepository([_event("ua-1", "flow")])}
+    app.state.repositories = {
+        "sessions": InMemoryFakeRepository(
+            [
+                _session_event("s-1", "b@example.com"),
+                _session_event("s-2", "a@example.com"),
+                _session_event("s-3", "b@example.com"),
+                _session_event("s-4", ""),
+            ]
+        ),
+        "user_actions": InMemoryFakeRepository([_event("ua-1", "flow")]),
+    }
     headers = auth(AUDIT=["read"], USER_AUDIT=["read"])
 
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test", headers=headers
     ) as client:
-        sessions = await client.get("/auditor/api/audit/sessions/values/status")
+        started_by = await client.get("/auditor/api/audit/sessions/values/started_by")
+        status = await client.get("/auditor/api/audit/sessions/values/status")
         user_actions = await client.get(f"/auditor{VALUES_PATH}")
 
-    assert sessions.status_code == 404
-    assert sessions.json() == {
-        "type": "client_error",
-        "errors": [{"code": "not_found", "detail": "Not Found", "attr": None, "context": None}],
-    }
+    assert started_by.status_code == 200
+    assert started_by.json()["values"] == ["a@example.com", "b@example.com"]
+    assert status.status_code == 404
     assert user_actions.status_code == 200

@@ -29,6 +29,7 @@ export interface AuditSessionEvent {
     status: AuditEventStatus | null;
     name: string;
     flow_name: string;
+    started_by?: string;
     node_type: string;
     input: Record<string, unknown> | null;
     output: Record<string, unknown> | null;
@@ -45,6 +46,16 @@ export interface AuditMatchScope {
     ancestors?: boolean;
     children?: boolean;
     rows_before?: number;
+}
+
+export interface AuditSessionInitiator {
+    kind: 'user' | 'api_key_user' | 'api_key_system' | 'trigger' | 'plugin' | 'unknown';
+    trigger_type: string;
+    trigger_node_name?: string;
+    trigger_flow_name?: string;
+    user_email?: string;
+    api_key_name?: string;
+    plugin_identifier?: string;
 }
 
 export interface SessionSearchRequest {

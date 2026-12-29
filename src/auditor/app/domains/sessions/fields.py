@@ -18,6 +18,8 @@ KNOWN_FIELDS: dict[str, FieldSpec] = {
     "kind": FieldSpec(SELECT_OPS),
     "name": FieldSpec(TEXT_CONDITION_OPS),
     "flow_name": FieldSpec(SELECT_OPS | TEXT_CONDITION_OPS),
+    "started_by": FieldSpec(SELECT_OPS),
+    "trigger_type": FieldSpec(SELECT_OPS),
     "node_type": FieldSpec(SELECT_OPS),
     "run_type": FieldSpec(SELECT_OPS),
     "event_time": FieldSpec(RANGE_OPS),

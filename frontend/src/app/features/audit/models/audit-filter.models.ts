@@ -106,6 +106,7 @@ export interface AuditFilterState {
     dateTo: string | null;
     nodeTypes: AuditNodeType[];
     flow: AuditValuesFilter;
+    startedBy: AuditValuesFilter;
     id: AuditIdFilter;
     error: AuditConditionGroup[];
     input: AuditConditionGroup[];
@@ -142,6 +143,7 @@ export const EMPTY_AUDIT_FILTER: AuditFilterState = {
     dateTo: null,
     nodeTypes: [],
     flow: { op: 'in', values: [] },
+    startedBy: { op: 'in', values: [] },
     id: { mode: 'in', from: '', to: '', value: '', values: [] },
     error: [createAuditConditionGroup(ERROR_OPERATORS)],
     input: [createAuditConditionGroup(JSON_OPERATORS)],

@@ -4,7 +4,11 @@ from app.core import settings
 from app.db.opensearch_client import build_opensearch_client
 from app.domains.base import IndexSpec
 from app.domains.registry import DOMAINS
-from app.index_setup.retention import ensure_index_template, ensure_ism_policies
+from app.index_setup.retention import (
+    ensure_existing_index_mappings,
+    ensure_index_template,
+    ensure_ism_policies,
+)
 from loguru import logger
 from opensearchpy import AsyncOpenSearch
 from opensearchpy.exceptions import NotFoundError
@@ -76,6 +80,7 @@ async def setup_indices(client: AsyncOpenSearch) -> None:
     for domain in DOMAINS.values():
         await ensure_ism_policies(client, domain.index)
         await ensure_index_template(client, domain.index)
+        await ensure_existing_index_mappings(client, domain.index)
         await drop_legacy_index(client, domain.index)
 
 

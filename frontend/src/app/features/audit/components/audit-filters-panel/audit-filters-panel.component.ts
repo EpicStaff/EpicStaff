@@ -53,6 +53,7 @@ import {
     NODE_TYPE_OPTIONS,
     QUERY_OPERATORS,
     STATUS_OPTIONS,
+    TRIGGERED_BY_FLOW_OPTION,
 } from '../../models/audit-filter-options';
 import { AuditPresetScope } from '../../models/audit-preset.models';
 import { AuditEventKind, AuditEventStatus, AuditNodeType } from '../../models/audit-session.models';
@@ -115,6 +116,7 @@ export class AuditFiltersPanelComponent implements OnInit {
     public readonly presetApplied = output<AuditFilterState>();
 
     public readonly flowNames = input<string[]>([]);
+    public readonly startedByValues = input<string[]>([]);
     public readonly agentOptions = input<AuditEnumOption[]>([]);
     public readonly toolOptions = input<AuditEnumOption[]>([]);
     // the lists the catalog's lookup fields pick from, by source
@@ -124,6 +126,10 @@ export class AuditFiltersPanelComponent implements OnInit {
     public readonly flowOptions = computed<AuditEnumOption[]>(() =>
         this.flowNames().map((name) => ({ value: name, label: name }))
     );
+    public readonly startedByOptions = computed<AuditEnumOption[]>(() => [
+        TRIGGERED_BY_FLOW_OPTION,
+        ...this.startedByValues().map((email) => ({ value: email, label: email })),
+    ]);
 
     public filter = model<AuditFilterState>(EMPTY_AUDIT_FILTER);
 
@@ -325,6 +331,10 @@ export class AuditFiltersPanelComponent implements OnInit {
 
     public setFlow(flow: AuditValuesFilter): void {
         this.updateBuilder({ flow });
+    }
+
+    public setStartedBy(startedBy: AuditValuesFilter): void {
+        this.updateBuilder({ startedBy });
     }
 
     public setId(id: AuditIdFilter): void {

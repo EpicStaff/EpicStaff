@@ -1,5 +1,5 @@
 import { AuditSessionEvent, AuditSessionRowStatus } from '../models/audit-session.models';
-import { auditNameLabel, auditNodeTypeLabel } from './audit-event-label.util';
+import { auditInitiatorLabel, auditNameLabel, auditNodeTypeLabel } from './audit-event-label.util';
 
 export interface AuditRow {
     event: AuditSessionEvent;
@@ -11,6 +11,7 @@ export interface AuditRow {
     parentIds: string[];
     ancestorLines: boolean[];
     isLastChild: boolean;
+    initiatorLabel: string;
 }
 
 // Flattens the returned documents into display rows, keeping the session → node → event hierarchy as depth.
@@ -46,9 +47,11 @@ export function buildAuditRows(events: AuditSessionEvent[]): AuditRow[] {
         depth: number,
         parentIds: string[],
         ancestorLines: boolean[],
-        isLastChild: boolean
+        isLastChild: boolean,
+        sessionInitiatorLabel: string
     ): void => {
         const children = childrenByParent.get(event.id);
+        const initiatorLabel = sessionInitiatorLabel || auditInitiatorLabel(event);
         rows.push({
             event,
             nameLabel: auditNameLabel(event),
@@ -59,6 +62,7 @@ export function buildAuditRows(events: AuditSessionEvent[]): AuditRow[] {
             parentIds,
             ancestorLines,
             isLastChild,
+            initiatorLabel,
         });
         if (!children) {
             return;
@@ -67,12 +71,12 @@ export function buildAuditRows(events: AuditSessionEvent[]): AuditRow[] {
         const nextLines = depth === 0 ? [] : [...ancestorLines, !isLastChild];
         const sorted = [...children].sort((a, b) => a.event_time.localeCompare(b.event_time));
         sorted.forEach((child, index) => {
-            walk(child, depth + 1, nextParents, nextLines, index === sorted.length - 1);
+            walk(child, depth + 1, nextParents, nextLines, index === sorted.length - 1, initiatorLabel);
         });
     };
 
     roots.forEach((root, index) => {
-        walk(root, 0, [], [], index === roots.length - 1);
+        walk(root, 0, [], [], index === roots.length - 1, '');
     });
 
     return rows;

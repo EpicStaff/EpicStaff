@@ -26,6 +26,7 @@ import {
     NODE_TYPE_OPTIONS,
     STATUS_OPTIONS,
     TOKEN_OPERATORS,
+    TRIGGERED_BY_FLOW_OPTION,
 } from '../models/audit-filter-options';
 import { AuditEventKind, AuditEventStatus, AuditNodeType } from '../models/audit-session.models';
 import { AUDIT_FILTER_FIELDS, isFieldAvailable } from './audit-filter-compatibility.util';
@@ -52,7 +53,7 @@ const CONDITION_FIELDS = new Map<string, ConditionField>([
     ['message_text', { stateKey: 'messageText', operators: DEEP_TEXT_OPERATORS, hasKey: false }],
 ]);
 
-const SELECT_FIELDS = ['kind', 'status', 'node_type', 'flow_name', 'agent', 'tool'];
+const SELECT_FIELDS = ['kind', 'status', 'node_type', 'flow_name', 'started_by', 'agent', 'tool'];
 
 // The fields a domain's Builder shows, as the matching below needs them.
 interface BuilderFields {
@@ -195,12 +196,41 @@ function toolSelection(node: AuditFilterNode): AuditValuesFilter | null {
     return values.length > 0 ? { op: 'in', values } : null;
 }
 
+function startedBySelection(node: AuditFilterNode): AuditValuesFilter | null {
+    const leaves = isLeaf(node) ? [node] : node.op === 'or' ? node.children : [];
+    let op: AuditValuesFilter['op'] | null = null;
+    const values: string[] = [];
+    for (const leaf of leaves) {
+        if (
+            !isLeaf(leaf) ||
+            (leaf.op !== 'in' && leaf.op !== 'not_in') ||
+            (op !== null && leaf.op !== op) ||
+            !Array.isArray(leaf.value)
+        ) {
+            return null;
+        }
+        const isTriggeredByFlow =
+            leaf.field === 'trigger_type' && sameValue(leaf.value, [TRIGGERED_BY_FLOW_OPTION.value]);
+        if (leaf.field !== 'started_by' && !isTriggeredByFlow) {
+            return null;
+        }
+        op = leaf.op;
+        values.push(...leaf.value.map(String));
+    }
+    return op === null ? null : { op, values };
+}
+
 // Fills the Builder field this conjunct belongs to; false when it is not a plain field filter
 // or that field is already taken.
 function applyFieldFilter(node: AuditFilterNode, state: AuditFilterState): boolean {
     const tool = toolSelection(node);
     if (tool !== null && state.tool.values.length === 0) {
         state.tool = tool;
+        return true;
+    }
+    const startedBy = startedBySelection(node);
+    if (startedBy !== null && (state.startedBy.values.length === 0 || state.startedBy.op === startedBy.op)) {
+        state.startedBy = { op: startedBy.op, values: [...state.startedBy.values, ...startedBy.values] };
         return true;
     }
     if (!isLeaf(node)) {

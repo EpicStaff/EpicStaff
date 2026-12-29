@@ -11,7 +11,7 @@ import json
 from app.domains.base import IndexSpec
 from loguru import logger
 from opensearchpy import AsyncOpenSearch
-from opensearchpy.exceptions import ConflictError
+from opensearchpy.exceptions import ConflictError, RequestError
 from src.shared.retention import RETENTION_CHOICES, audit_tier
 
 # Longest month (31 days) plus margin. An index only receives writes during its own
@@ -95,6 +95,27 @@ async def ensure_index_template(client: AsyncOpenSearch, index: IndexSpec) -> No
         },
     )
     logger.info("Index template {!r} covers {!r}.", index.name, index.read_pattern)
+
+
+async def ensure_existing_index_mappings(client: AsyncOpenSearch, index: IndexSpec) -> None:
+    """Add the template's fields to the family's indices created before those fields existed.
+
+    Adding a field is the only change OpenSearch accepts on an existing mapping; a field
+    whose type differs from the template's is rejected and logged, and needs a reindex.
+    """
+    properties = json.loads(index.mapping_path.read_text())["mappings"]["properties"]
+    try:
+        await client.indices.put_mapping(
+            index=index.read_pattern, body={"properties": properties}, allow_no_indices=True
+        )
+    except RequestError as error:
+        logger.error(
+            "Could not add the template's fields to the existing {!r} indices: {}",
+            index.read_pattern,
+            error,
+        )
+        return
+    logger.info("Existing {!r} indices have every field of the template.", index.read_pattern)
 
 
 async def ensure_ism_policies(client: AsyncOpenSearch, index: IndexSpec) -> None:

@@ -8,10 +8,11 @@ schema_version) next to the stored policy.
 """
 
 import copy
+import fnmatch
 
 import pytest
 from loguru import logger
-from opensearchpy.exceptions import ConflictError, NotFoundError
+from opensearchpy.exceptions import ConflictError, NotFoundError, RequestError
 
 import app.index_setup.runner as runner
 from app.domains.registry import enabled_domains
@@ -75,6 +76,18 @@ class _FakeIndices:
         self._cluster.templates[name] = copy.deepcopy(body)
         return {"acknowledged": True}
 
+    async def put_mapping(self, index, body, **kwargs):
+        self._cluster.operations.append(("put_mapping", index))
+        matching = [name for name in self._cluster.indices if fnmatch.fnmatch(name, index)]
+        for name in matching:
+            current = self._cluster.mappings.get(name, {})
+            for field, spec in body["properties"].items():
+                if field in current and current[field] != spec:
+                    raise RequestError(400, "illegal_argument_exception", {})
+        for name in matching:
+            self._cluster.mappings.setdefault(name, {}).update(copy.deepcopy(body["properties"]))
+        return {"acknowledged": True}
+
     async def exists(self, index, **kwargs):
         return index in self._cluster.indices or index in self._cluster.aliases
 
@@ -106,6 +119,7 @@ class FakeCluster:
         self.indices = dict(indices or {})
         self.aliases = dict(aliases or {})
         self.templates: dict[str, dict] = {}
+        self.mappings: dict[str, dict] = {}
         self.policies: dict[str, dict] = {}
         self.operations: list[tuple[str, str]] = []
         self.write_between_get_and_put = False
@@ -331,6 +345,33 @@ async def test_legacy_index_deleted_by_another_replica_midway_does_not_fail_setu
 
     assert "audit_events" not in cluster.indices
     assert "audit_events" in cluster.templates
+
+
+@pytest.mark.asyncio
+async def test_a_field_added_to_the_template_reaches_indices_created_before_it():
+    cluster = FakeCluster(indices={"audit_events-90d-2026.12": 7})
+    cluster.mappings["audit_events-90d-2026.12"] = {"flow_name": {"type": "keyword"}}
+
+    await setup_indices(FakeClient(cluster))
+
+    assert cluster.mappings["audit_events-90d-2026.12"]["started_by"] == {"type": "keyword"}
+
+
+@pytest.mark.asyncio
+async def test_a_field_whose_existing_type_differs_is_logged_and_does_not_block_setup():
+    cluster = FakeCluster(indices={"audit_events-90d-2026.12": 7})
+    cluster.mappings["audit_events-90d-2026.12"] = {"started_by": {"type": "text"}}
+    errors: list[str] = []
+    sink_id = logger.add(lambda message: errors.append(str(message)), level="ERROR")
+
+    try:
+        await setup_indices(FakeClient(cluster))
+    finally:
+        logger.remove(sink_id)
+
+    assert cluster.mappings["audit_events-90d-2026.12"]["started_by"] == {"type": "text"}
+    assert any("audit_events-*" in message for message in errors)
+    assert set(cluster.policies) == POLICY_IDS
 
 
 @pytest.mark.asyncio

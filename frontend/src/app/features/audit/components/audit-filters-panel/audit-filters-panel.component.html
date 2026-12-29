@@ -158,6 +158,18 @@
                 </app-audit-filter-group>
 
                 <app-audit-filter-group
+                    label="Started by"
+                    [summary]="summaryOf('startedBy')"
+                    (cleared)="clearField('startedBy')"
+                >
+                    <app-audit-flow-filter
+                        [options]="startedByOptions()"
+                        [filter]="filter().startedBy"
+                        (filterChange)="setStartedBy($event)"
+                    />
+                </app-audit-filter-group>
+
+                <app-audit-filter-group
                     label="Status"
                     [summary]="summaryOf('status')"
                     (cleared)="clearField('status')"
