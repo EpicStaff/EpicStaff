@@ -11,7 +11,7 @@ from importlib import import_module
 import pytest
 from django.db.migrations.loader import MigrationLoader
 
-from tables.models.knowledge_models import (
+from knowledge.models import (
     GraphRag,
     GraphRagDocument,
     NaiveRag,

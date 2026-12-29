@@ -1,12 +1,12 @@
+from import_export.enums import EntityType
+from import_export.id_mapper import IDMapper
+from import_export.strategies.base import EntityImportExportStrategy
 from rbac.authorship import resolve_author
 
-from tables.import_export.enums import EntityType
-from tables.import_export.id_mapper import IDMapper
 from tables.import_export.serializers.telegram_trigger_node import (
     TelegramTriggerNodeFieldImportSerializer,
     TelegramTriggerNodeImportSerializer,
 )
-from tables.import_export.strategies.base import EntityImportExportStrategy
 from tables.models import TelegramTriggerNode, WebhookTrigger
 
 

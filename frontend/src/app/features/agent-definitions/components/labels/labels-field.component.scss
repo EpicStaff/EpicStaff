@@ -21,7 +21,6 @@
     white-space: nowrap;
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
 }
 
 .labels__chip {
@@ -39,7 +38,6 @@
     cursor: pointer;
     font-size: var(--text-body-small-large-size);
     font-weight: var(--text-body-small-large-weight);
-    line-height: var(--text-body-small-large-line-height);
 }
 
 .labels__add {
@@ -65,5 +63,4 @@
     color: var(--color-text-secondary);
     font-size: var(--text-body-small-size);
     font-weight: var(--text-body-small-weight);
-    line-height: var(--text-body-small-line-height);
 }

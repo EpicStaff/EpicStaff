@@ -1,7 +1,7 @@
 import { AuthorshipFields, UserSummary } from '@shared/models';
 import { StorageGrant } from '@shared/utils';
 
-import { SkippedImportEntry } from '../../../core/models/import-result.model';
+import { ImportResult, SkippedImportEntry } from '../../../core/models/import-result.model';
 import { AgentNode } from '../../../visual-programming/core/models/agent-node.model';
 import { GetAudioToTextNodeRequest } from '../../../visual-programming/core/models/audio-to-text.model';
 import { GetClassificationDecisionTableNodeRequest } from '../../../visual-programming/core/models/classification-decision-table-node.model';
@@ -98,9 +98,10 @@ export type GraphContentDto = Pick<GraphDto, Extract<keyof GraphDto, `${string}_
  */
 export interface PartialImportResponse {
     content: GraphContentDto;
-    summary: Record<string, unknown>;
-    /** The file's entries the import left out. */
-    skipped?: SkippedImportEntry[];
+    /** The dependency rows the import created or reused, per entity type, like a full flow import's result. */
+    summary: ImportResult;
+    /** The file entries the import left out. */
+    skipped: SkippedImportEntry[];
 }
 
 export interface CreateGraphDtoRequest {

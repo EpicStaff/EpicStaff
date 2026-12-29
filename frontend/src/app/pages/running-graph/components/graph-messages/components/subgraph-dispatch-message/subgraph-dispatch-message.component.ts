@@ -56,7 +56,7 @@ import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe'
             }
 
             .dispatch-container--refused {
-                border-left-color: var(--color-ks-status-failed);
+                border-left-color: var(--color-red);
             }
 
             .icon-container {
@@ -76,14 +76,14 @@ import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe'
             }
 
             .dispatch-container--refused .icon-container {
-                background-color: var(--color-ks-status-failed);
+                background-color: var(--color-red);
             }
 
             h3 {
                 color: var(--gray-100);
                 font-size: var(--text-body-medium-size);
                 font-weight: var(--text-body-medium-weight);
-                line-height: var(--text-body-medium-line-height);
+                line-height: var(--text-h3-line-height);
                 margin: 0;
             }
 
@@ -98,7 +98,7 @@ import { RuntimeNodeLabelPipe } from '../../../../pipes/runtime-node-label.pipe'
             }
 
             .error-text {
-                color: var(--color-ks-status-failed);
+                color: var(--color-red);
             }
 
             .session-link {

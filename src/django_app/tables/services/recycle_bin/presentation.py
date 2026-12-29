@@ -241,7 +241,10 @@ def _collection_indexes(collection_ids: list[int]) -> dict[int, str]:
     The collection's own status only tracks its uploads; what a user wants to
     know is which indexes it had. Binned RAG rows count: they come back with it.
     """
-    from tables.models.knowledge_models import GraphRag, NaiveRag
+    from knowledge.models import (
+        GraphRag,
+        NaiveRag,
+    )
 
     labels = ("Naive RAG", "GraphRAG")
     states: dict[int, dict[str, list[str]]] = defaultdict(lambda: {label: [] for label in labels})
@@ -362,7 +365,8 @@ def bin_presentations() -> dict[str, BinPresentation]:
         SurfacePythonTool,
         SurfaceStorageItem,
     )
-    from tables.models import DocumentMetadata, KeyValueTableEntry
+    from knowledge.models import DocumentMetadata
+    from tables.models import KeyValueTableEntry
 
     return {
         RecycleBinSource.FLOW: BinPresentation(

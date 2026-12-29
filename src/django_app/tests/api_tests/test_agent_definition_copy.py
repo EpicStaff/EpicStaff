@@ -22,7 +22,8 @@ from agents.models.surface_models import (
 from rbac.access.catalog import grantable_bits_for
 from rbac.models import ResourceLastEdit
 from rbac.models.enums import Permission, ResourceType
-from tables.models import Label, SourceCollection, StorageFile
+from tables.models import Label, StorageFile
+from knowledge.models import SourceCollection
 from ai_models.models import LLMConfig
 from realtime.models import OpenAIRealtimeConfig, RealtimeAgentDefinition
 from tests.fixtures import *  # noqa: F401,F403

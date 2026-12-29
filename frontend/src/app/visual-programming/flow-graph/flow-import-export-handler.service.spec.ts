@@ -8,6 +8,8 @@ import { Observable, of, throwError } from 'rxjs';
 import { FlowCopyImportFacadeService } from '../../features/flows/services/flow-copy-import-facade.service';
 import { ConfigService } from '../../services/config';
 import { ToastService } from '../../services/notifications';
+import { DecisionConfigStorageService } from '../../shared/services/llms/decision-config-storage.service';
+import { LlmConfigStorageService } from '../../shared/services/llms/llm-config-storage.service';
 import { NodeModel } from '../core/models/node.model';
 import { FlowService } from '../services/flow.service';
 import { FlowImportExportService, ImportedContentHandler } from './flow-import-export-handler.service';
@@ -183,5 +185,157 @@ describe('FlowImportExportService — importing', () => {
             'bottom-right',
             { fullText: true }
         );
+    });
+});
+
+describe('FlowImportExportService — a successful import', () => {
+    const LLM_CONFIGS_URL = '/api/llm-configs/';
+    const EXISTING_CONFIG = { id: 1, custom_name: 'gpt-4o default' };
+    const IMPORTED_CONFIG = { id: 2, custom_name: 'claude classifier' };
+    const DECISION_CONFIGS_URL = '/api/decision-configs/';
+    const EXISTING_DECISION_CONFIG = { id: 11, custom_name: 'default router' };
+    const IMPORTED_DECISION_CONFIG = { id: 12, custom_name: 'imported router' };
+
+    // The partial import answer: the file's nodes (never written to the flow) plus the dependency rows the import
+    // created or reused, summarised per entity type like a full flow import.
+    const importedContent = {
+        decision_table_node_list: [{ id: 501, node_name: 'Route ticket', llm_config: IMPORTED_CONFIG.id }],
+        edge_list: [],
+    };
+    function partialImportAnswer(summary: Record<string, unknown>) {
+        return {
+            content: importedContent,
+            summary: { ...summary, warnings: [] },
+            skipped: [{ entity_type: 'RealtimeConfig', entity_id: 9, name: 'voice', reason: 'disabled' }],
+        };
+    }
+    const emptyEntityResult = { total: 0, created: { count: 0, items: [] }, reused: { count: 0, items: [] } };
+
+    let httpMock: HttpTestingController;
+    let toastSuccess: ReturnType<typeof vi.fn>;
+    let llmConfigs: LlmConfigStorageService;
+    let decisionConfigs: DecisionConfigStorageService;
+    let backendAnswer: ReturnType<typeof partialImportAnswer>;
+
+    function importFile(answer: ReturnType<typeof partialImportAnswer>, onImported: ImportedContentHandler): void {
+        backendAnswer = answer;
+        const fileInput = document.createElement('input');
+        vi.spyOn(document, 'createElement').mockReturnValue(fileInput);
+        vi.spyOn(fileInput, 'click').mockImplementation(() => undefined);
+
+        TestBed.inject(FlowImportExportService).onImportNodes(FLOW_ID, onImported);
+        // The user picks a file in the dialog the click opened.
+        Object.defineProperty(fileInput, 'files', { value: [new File(['{}'], 'nodes.zip')] });
+        fileInput.dispatchEvent(new Event('change'));
+    }
+
+    beforeEach(() => {
+        toastSuccess = vi.fn();
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                FlowImportExportService,
+                { provide: ConfigService, useValue: { apiUrl: '/api/' } },
+                { provide: ToastService, useValue: { success: toastSuccess, warning: vi.fn(), error: vi.fn() } },
+                { provide: FlowSelectionManagerService, useValue: { selectedNodeIds: signal<string[]>([]) } },
+                { provide: FlowCopyImportFacadeService, useValue: { partialImport: () => of(backendAnswer) } },
+            ],
+        });
+        httpMock = TestBed.inject(HttpTestingController);
+        llmConfigs = TestBed.inject(LlmConfigStorageService);
+        // The editor has already loaded the LLM configs before the import.
+        llmConfigs.getAllConfigs().subscribe();
+        httpMock
+            .expectOne((request) => request.url === LLM_CONFIGS_URL)
+            .flush({ count: 1, next: null, previous: null, results: [EXISTING_CONFIG] });
+        // The flow issues panel has already loaded the decision configs too.
+        decisionConfigs = TestBed.inject(DecisionConfigStorageService);
+        decisionConfigs.getAllConfigs().subscribe();
+        httpMock
+            .expectOne((request) => request.url === DECISION_CONFIGS_URL)
+            .flush({ count: 1, next: null, previous: null, results: [EXISTING_DECISION_CONFIG] });
+    });
+
+    afterEach(() => {
+        httpMock.verify();
+        vi.restoreAllMocks();
+    });
+
+    it('reloads the LLM configs the import brought in, so its nodes find their model configuration', () => {
+        const onImported = vi.fn(() => true);
+
+        importFile(
+            partialImportAnswer({
+                LLMConfig: {
+                    total: 1,
+                    created: { count: 1, items: [{ id: IMPORTED_CONFIG.id, name: IMPORTED_CONFIG.custom_name }] },
+                    reused: { count: 0, items: [] },
+                },
+            }),
+            onImported
+        );
+
+        httpMock
+            .expectOne((request) => request.url === LLM_CONFIGS_URL)
+            .flush({ count: 2, next: null, previous: null, results: [EXISTING_CONFIG, IMPORTED_CONFIG] });
+        expect(llmConfigs.configs().map((config) => config.id)).toEqual([1, 2]);
+        expect(onImported.mock.calls).toEqual([[importedContent]]);
+        expect(toastSuccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the loaded LLM configs when the import brought no configs', () => {
+        const onImported = vi.fn(() => true);
+
+        importFile(
+            partialImportAnswer({ LLMConfig: emptyEntityResult, PythonCodeTool: emptyEntityResult }),
+            onImported
+        );
+
+        httpMock.expectNone((request) => request.url === LLM_CONFIGS_URL);
+        expect(llmConfigs.configs().map((config) => config.id)).toEqual([1]);
+        expect(onImported.mock.calls).toEqual([[importedContent]]);
+        expect(toastSuccess).toHaveBeenCalledTimes(1);
+    });
+    it('reloads the decision configs the import brought in, so its decision tables find their config', () => {
+        const onImported = vi.fn(() => true);
+
+        importFile(
+            partialImportAnswer({
+                DecisionConfig: {
+                    total: 1,
+                    created: {
+                        count: 1,
+                        items: [{ id: IMPORTED_DECISION_CONFIG.id, name: IMPORTED_DECISION_CONFIG.custom_name }],
+                    },
+                    reused: { count: 0, items: [] },
+                },
+            }),
+            onImported
+        );
+
+        httpMock
+            .expectOne((request) => request.url === DECISION_CONFIGS_URL)
+            .flush({
+                count: 2,
+                next: null,
+                previous: null,
+                results: [EXISTING_DECISION_CONFIG, IMPORTED_DECISION_CONFIG],
+            });
+        expect(decisionConfigs.configs().map((config) => config.id)).toEqual([11, 12]);
+        expect(onImported.mock.calls).toEqual([[importedContent]]);
+    });
+
+    it('keeps the loaded decision configs when the import brought no decision configs', () => {
+        const onImported = vi.fn(() => true);
+
+        importFile(
+            partialImportAnswer({ DecisionConfig: emptyEntityResult, LLMConfig: emptyEntityResult }),
+            onImported
+        );
+
+        httpMock.expectNone((request) => request.url === DECISION_CONFIGS_URL);
+        expect(decisionConfigs.configs().map((config) => config.id)).toEqual([11]);
+        expect(onImported.mock.calls).toEqual([[importedContent]]);
     });
 });

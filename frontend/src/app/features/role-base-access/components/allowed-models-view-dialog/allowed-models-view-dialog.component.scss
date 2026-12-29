@@ -21,7 +21,7 @@
 .status {
     display: block;
     margin: 0;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
 }
 
 .groups {
@@ -33,7 +33,7 @@
     &__empty {
         margin: 0;
         padding: 16px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }
 
@@ -65,7 +65,7 @@
     }
 
     &__count {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__models {

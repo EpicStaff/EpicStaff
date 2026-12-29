@@ -5,7 +5,7 @@ after document deletion. Real DB, no mocking.
 
 import pytest
 
-from tables.models.knowledge_models import (
+from knowledge.models import (
     SourceCollection,
     DocumentMetadata,
     BaseRagType,
@@ -14,10 +14,10 @@ from tables.models.knowledge_models import (
     GraphRag,
     GraphRagDocument,
 )
-from tables.services.knowledge_services.document_management_service import (
+from knowledge.services.document_management_service import (
     DocumentManagementService,
 )
-from tables.services.knowledge_services.graph_rag_service import GraphRagService
+from knowledge.services.graph_rag_service import GraphRagService
 from tests.knowledge_content import stored_document_content
 
 pytestmark = pytest.mark.django_db

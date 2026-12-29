@@ -30,7 +30,6 @@
         color: var(--color-text-primary);
         font-size: var(--text-h4-size);
         font-weight: var(--text-h4-weight);
-        line-height: var(--text-h4-line-height);
     }
 
     &__menu-trigger {
@@ -76,7 +75,6 @@
         color: var(--color-text-primary);
         font-size: var(--text-body-small-large-size);
         font-weight: var(--text-body-small-large-weight);
-        line-height: var(--text-body-small-large-line-height);
     }
 
     &__required {
@@ -93,7 +91,6 @@
         color: var(--color-text-primary);
         font-family: inherit;
         font-size: var(--text-body-size);
-        line-height: var(--text-body-line-height);
         transition: border-color 0.2s ease;
 
         &:focus {
@@ -125,7 +122,6 @@
         overflow-wrap: anywhere;
         color: var(--color-text-primary);
         font-size: var(--text-body-size);
-        line-height: var(--text-body-line-height);
 
         &--guidance {
             white-space: pre-wrap;

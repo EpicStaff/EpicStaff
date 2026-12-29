@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import ClassVar
 
-from tables.import_export.enums import NodeType
+from tables.node_types import NodeType
 
 
 @dataclass

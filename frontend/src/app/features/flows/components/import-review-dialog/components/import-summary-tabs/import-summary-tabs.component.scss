@@ -94,7 +94,7 @@
         box-shadow: var(--shadow-raised);
 
         &:is(:hover, :focus-visible) {
-            background-color: var(--color-ks-hover-row);
+            background-color: var(--color-hover-row);
         }
 
         // The list scrolls sideways, so it would clip a ring drawn outside the item.
@@ -105,7 +105,7 @@
         .summary-label {
             font-size: var(--text-body-medium-size);
             font-weight: var(--text-body-medium-weight);
-            color: var(--color-ks-transparent-text-60);
+            color: var(--color-text-secondary);
             display: flex;
             align-items: center;
             gap: 4px;

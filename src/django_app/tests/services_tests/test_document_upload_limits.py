@@ -8,8 +8,8 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 
-from tables.exceptions import DocumentUploadException
-from tables.services.knowledge_services.document_management_service import (
+from knowledge.exceptions import DocumentUploadException
+from knowledge.services.document_management_service import (
     DocumentManagementService,
 )
 

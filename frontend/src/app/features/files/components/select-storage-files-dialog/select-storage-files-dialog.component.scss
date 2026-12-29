@@ -100,10 +100,9 @@
     &__size-hint {
         flex-shrink: 0;
         margin: 8px 0 0;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 
     &__drop-wrapper {
@@ -152,7 +151,7 @@
         width: max-content;
 
         &:nth-child(even) {
-            background-color: var(--color-ks-transparent-black-28);
+            background-color: var(--color-transparent-black);
         }
 
         // The name button checks the item, so the row shows its keyboard focus; drawn inside, as the scrolling list

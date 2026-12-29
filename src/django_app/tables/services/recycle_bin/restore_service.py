@@ -9,9 +9,12 @@ from django.db.models.signals import post_save
 from loguru import logger
 from src.shared.models import UserAction
 from tables.exceptions import NotInRecycleBinError, RestoreConflictError
-from tables.import_export.utils import clean_base_name, slug_base
 from tables.models.base_models import SoftDeleteFields
-from tables.services.copy_services.helpers import name_lock_key, next_copy_name
+from tables.services.copy_services.helpers import (
+    copy_name_family,
+    name_lock_key,
+    next_copy_name,
+)
 from tables.services.recycle_bin.registry import BinResource, bin_resource_for, bin_resources
 from tables.services.recycle_bin.restoring import mark_restoring
 from user_audit.recorder import record_user_action
@@ -277,7 +280,9 @@ class RestoreService:
     @staticmethod
     def _lock_name(resource: BinResource, name: str) -> str:
         """The name family next_copy_name locks for `name` (lowercased where case doesn't count)."""
-        clean = slug_base(name) if resource.slug_names else clean_base_name(name)
+        clean = copy_name_family(
+            resource.model, name, name_field=resource.name_field, slug_names=resource.slug_names
+        )
         return clean.lower() if resource.case_insensitive_names else clean
 
     @staticmethod

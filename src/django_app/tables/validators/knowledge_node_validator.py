@@ -1,8 +1,8 @@
+from knowledge.services.rag_registry import resolve_rag_in_collection
 from rest_framework import serializers
 from utils.graph_utils import node_label
 
 from tables.exceptions import KnowledgeNodeRunValidationError
-from tables.services.rag_registry import resolve_rag_in_collection
 
 
 class KnowledgeNodeValidator:

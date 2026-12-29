@@ -13,7 +13,7 @@ from django.utils import timezone
 from rest_framework import status
 
 from ai_models.models import EmbeddingConfig, EmbeddingModel
-from tables.models.knowledge_models import (
+from knowledge.models import (
     BaseRagType,
     DocumentMetadata,
     NaiveRag,
@@ -411,7 +411,7 @@ def test_updating_a_config_with_valid_chunker_params_stores_them(auth_client, na
 def test_chunk_preview_breaking_a_chunking_rule_is_400_before_knowledge_is_called(
     auth_client, naive_rag_document_config, settings, field_prefix, mocker
 ):
-    knowledge_client = mocker.patch("tables.views.knowledge_views.naive_rag_views.KnowledgeClient")
+    knowledge_client = mocker.patch("knowledge.views.naive_rag_views.KnowledgeClient")
     response = auth_client.post(
         reverse("process-document-chunking", args=[naive_rag_document_config.naive_rag_id, naive_rag_document_config.pk]),
         settings,

@@ -12,15 +12,16 @@ from django.db import connection, models
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from tables.models import FlowAssistant, FlowAssistantConversation, Graph, SourceCollection
+from tables.models import FlowAssistant, FlowAssistantConversation, Graph
 from tables.models.graph_models import GraphSessionMessage
-from tables.models.knowledge_models import (
+from knowledge.models import (
     BaseRagType,
     DocumentMetadata,
     GraphRag,
     GraphRagDocument,
     NaiveRag,
     NaiveRagDocumentConfig,
+    SourceCollection,
 )
 from tables.models.session_models import Session
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

@@ -14,7 +14,7 @@
         display: flex;
         align-items: center;
         gap: 8px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     // Not an input: the name is read off the first file and can never be typed.
@@ -39,7 +39,7 @@
     }
 
     &__name-placeholder {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__detected {
@@ -80,7 +80,7 @@
         border: 1px solid transparent;
         border-radius: var(--radius-sm);
         background-color: var(--transparent-white-8);
-        color: var(--color-ks-transparent-text-80);
+        color: var(--color-text-primary);
         cursor: pointer;
 
         &:hover:not(:disabled) {
@@ -106,7 +106,7 @@
 
     &__muted {
         margin: 0;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__rows {
@@ -136,7 +136,7 @@
     &__row-number {
         flex-shrink: 0;
         width: 12px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__file {
@@ -149,7 +149,7 @@
 
     &__version {
         flex-shrink: 0;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__badge {
@@ -168,7 +168,7 @@
         border: none;
         border-radius: var(--radius-sm);
         background: transparent;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         cursor: pointer;
 
         &:hover:not(:disabled) {

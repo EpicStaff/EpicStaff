@@ -122,7 +122,6 @@ interface NextNodeEditorParams extends ICellEditorParams {
                 color: var(--accent-color);
                 font-size: var(--text-body-size);
                 font-weight: var(--text-body-weight);
-                line-height: 1;
                 cursor: pointer;
                 box-shadow: none;
                 transition: background 0.15s;

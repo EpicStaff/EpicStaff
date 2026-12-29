@@ -8,20 +8,21 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 
-from tables.import_export.constants import IMPORT_VERSION, NODE_ENTITY_TYPES
-from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import ArchiveExportFormatStrategy
-from tables.import_export.registry import entity_registry
-from tables.import_export.schemas import ImportSettings
-from tables.import_export.services.export_service import ExportResult
-from tables.import_export.services.import_service import ImportService
-from tables.models import Graph, PythonCode, PythonNode, StartNode, TransferJob
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.services.transfer_jobs.job_service import TransferJobService
+from import_export.constants import IMPORT_VERSION, NODE_ENTITY_TYPES
+from import_export.enums import EntityType
+from import_export.export_format_strategies import ArchiveExportFormatStrategy
+from import_export.registry import entity_registry
+from import_export.schemas import ImportSettings
+from import_export.services.export_service import ExportResult
+from import_export.services.import_service import ImportService
+from tables.models import Graph, PythonCode, PythonNode, StartNode
+from import_export.models import TransferJob
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.job_service import TransferJobService
 from tests.helpers import data_to_json_file
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403
 from tests.storage_backend_fake import FakeStorageBackend
-from tables.import_export.utils import flatten_error_detail
+from import_export.utils import flatten_error_detail
 from tests.error_envelope import error_text
 
 def _file_with(**top_level_lists) -> dict:

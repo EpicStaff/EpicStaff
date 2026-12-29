@@ -8,14 +8,12 @@ from agents.models.surface_models import ToolMode
 from django.db.models import Model
 from rbac.models import Organization
 from rbac.models.enums import ResourceType
+from knowledge.models import DocumentContent, DocumentMetadata, SourceCollection
 from tables.models import (
-    DocumentContent,
-    DocumentMetadata,
     Graph,
     KeyValueTable,
     KeyValueTableEntry,
     PythonCode,
-    SourceCollection,
     TaskNode,
     WebhookTrigger,
 )

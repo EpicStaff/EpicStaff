@@ -1,5 +1,5 @@
 from tables.graph_versioning.handlers.null_fk_handler import NullFkHandler
-from tables.import_export.enums import NodeType
+from tables.node_types import NodeType
 
 
 class WebhookTriggerNodeHandler(NullFkHandler):

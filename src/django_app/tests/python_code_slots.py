@@ -13,7 +13,7 @@ from typing import Any
 
 from django.db.models import Model
 
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 from tables.models import Graph, PythonCode
 from tables.models.graph_models import (
     ClassificationDecisionTableNode,

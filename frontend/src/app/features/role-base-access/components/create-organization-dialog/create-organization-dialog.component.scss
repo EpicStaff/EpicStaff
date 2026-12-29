@@ -12,7 +12,7 @@
     .label {
         grid-column: label;
         white-space: nowrap;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     .required {
@@ -147,7 +147,7 @@
     .data-retention__column-label,
     .data-retention__hint,
     .retention__hint {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     .allowed-models__label {
@@ -172,6 +172,6 @@
 
     .dashboard-schedule__unit {
         align-self: center;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }

@@ -115,8 +115,8 @@ def test_another_orgs_embedding_config_headers_are_not_readable(client, beta):
 @pytest.mark.parametrize(
     "serializer_path",
     [
-        "tables.import_export.serializers.configs.LLMConfigImportSerializer",
-        "tables.import_export.serializers.configs.EmbeddingConfigImportSerializer",
+        "ai_models.import_export.serializers.configs.LLMConfigImportSerializer",
+        "ai_models.import_export.serializers.configs.EmbeddingConfigImportSerializer",
     ],
 )
 def test_import_serializers_reject_header_injection(serializer_path):

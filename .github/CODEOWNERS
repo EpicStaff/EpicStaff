@@ -32,8 +32,8 @@
 
 # Import/export backward compatibility: the export format version and the
 # converters that upgrade older export files and stored flow version snapshots
-/src/django_app/tables/import_export/constants.py             @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
-/src/django_app/tables/import_export/version_conversions/     @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/django_app/import_export/constants.py                   @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
+/src/django_app/import_export/version_conversions/           @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
 /src/django_app/tests/import_export_tests/test_version_conversions.py      @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
 /src/django_app/tests/import_export_tests/test_legacy_entity_tolerance.py  @VitaliiPovoroznykHYS @ArturDrohomeretskyiHYS
 

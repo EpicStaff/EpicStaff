@@ -1,15 +1,10 @@
 import pytest
 from rest_framework.test import APIClient
 
-from tables.models import SourceCollection
+from knowledge.models import SourceCollection
 from ai_models.models import EmbeddingConfig
-from tables.models.knowledge_models import (
-    BaseRagType,
-    NaiveRag,
-    NaiveRagChunk,
-    NaiveRagDocumentConfig,
-)
-from tables.models.knowledge_models.collection_models import DocumentMetadata
+from knowledge.models import BaseRagType, NaiveRag, NaiveRagChunk, NaiveRagDocumentConfig
+from knowledge.models.collection_models import DocumentMetadata
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tests.error_envelope import attr_details, error_codes

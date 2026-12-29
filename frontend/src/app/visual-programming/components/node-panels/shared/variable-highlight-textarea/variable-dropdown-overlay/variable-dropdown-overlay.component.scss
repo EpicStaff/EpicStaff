@@ -3,7 +3,7 @@
     min-width: 160px;
     max-width: 280px;
     background: var(--color-input-background);
-    border: 1px solid var(--color-ks-line);
+    border: 1px solid var(--color-line);
     border-radius: 4px;
     box-shadow: 0 4px 12px var(--black-alpha-40);
     overflow: hidden;
@@ -29,7 +29,7 @@
     transition: background-color 0.12s ease;
 
     &:hover {
-        background: var(--color-ks-hover-row);
+        background: var(--color-hover-row);
     }
 
     &--active {
@@ -40,6 +40,6 @@
 
 .vdo-empty {
     padding: 0.5rem 0.6rem;
-    color: var(--color-ks-transparent-text-60);
+    color: var(--color-text-secondary);
     font-size: 0.8125rem;
 }

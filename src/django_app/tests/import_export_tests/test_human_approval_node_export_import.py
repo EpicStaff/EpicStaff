@@ -17,17 +17,18 @@ from django.urls import reverse
 from rest_framework import status
 
 from rbac.models.enums import Permission, ResourceType
-from tables.import_export.enums import EntityType
-from tables.import_export.export_format_strategies import ArchiveExportFormatStrategy
-from tables.import_export.registry import entity_registry
-from tables.import_export.services.export_service import ExportService
+from import_export.enums import EntityType
+from import_export.export_format_strategies import ArchiveExportFormatStrategy
+from import_export.registry import entity_registry
+from import_export.services.export_service import ExportService
 from tables.import_export.services.partial_export_service import (
     GraphPartialExportService,
     NodeRef,
 )
-from tables.models import Graph, HumanApprovalNode, Session, TransferJob
-from tables.services.transfer_jobs.archive_store import TransferArchiveStore
-from tables.services.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
+from tables.models import Graph, HumanApprovalNode, Session
+from import_export.models import TransferJob
+from import_export.transfer_jobs.archive_store import TransferArchiveStore
+from import_export.transfer_jobs.runner import IMPORT_ARCHIVE_NAME, TransferJobRunner
 from tests.custom_role_fixtures import *  # noqa: F401,F403
 from tests.error_envelope import error_text
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY, data_to_json_file

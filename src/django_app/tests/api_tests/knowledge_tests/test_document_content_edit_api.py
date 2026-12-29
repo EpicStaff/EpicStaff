@@ -12,8 +12,8 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 
-from tables.models import DocumentMetadata, SourceCollection
-from tables.models.knowledge_models import BaseRagType, NaiveRag, NaiveRagDocumentConfig
+from knowledge.models import DocumentMetadata, SourceCollection
+from knowledge.models import BaseRagType, NaiveRag, NaiveRagDocumentConfig
 from tests.error_envelope import error_codes
 from tests.knowledge_content import stored_document_content
 from tests.rbac_cross_org_fixtures import *  # noqa: F401,F403

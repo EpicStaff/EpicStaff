@@ -79,8 +79,6 @@ import { ProjectSortButtonComponent } from './header-components/header-sort/head
                     .title {
                         font-size: 1.5rem;
                         font-weight: 400;
-
-                        line-height: 1;
                         color: var(--white);
                         padding: 0;
                         margin: 0;
@@ -89,8 +87,6 @@ import { ProjectSortButtonComponent } from './header-components/header-sort/head
                     .projects-page-project-count-badge {
                         font-size: 1.0625rem;
                         font-weight: 500;
-
-                        line-height: 1;
                         color: var(--accent-color);
                         margin-left: 8px;
                         margin-top: 0.3rem;

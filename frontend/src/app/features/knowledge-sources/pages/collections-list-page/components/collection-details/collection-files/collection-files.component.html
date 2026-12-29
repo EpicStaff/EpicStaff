@@ -38,11 +38,13 @@
                         {{ item.file_name }}
                     </span>
                 }
-                <div [class.files__file-error]="!item.isValidSize || !item.isValidType">
+                <div [class.files__file-error]="!isValidListDocument(item)">
                     @if (!item.isValidType) {
                         Invalid file type
                     } @else if (!item.isValidSize) {
                         File size is too big
+                    } @else if (!item.isNonEmpty) {
+                        File is empty
                     }
                 </div>
             </div>
@@ -50,7 +52,7 @@
             <div class="files__size-column">
                 <span class="files__size">{{ item.file_size | fileSize }}</span>
                 @if (
-                    (!item.document_id && item.isValidType && item.isValidSize) ||
+                    (!item.document_id && isValidListDocument(item)) ||
                     documentsStorageService.isDeleting(item.document_id)
                 ) {
                     <div class="files__upload-spinner"></div>

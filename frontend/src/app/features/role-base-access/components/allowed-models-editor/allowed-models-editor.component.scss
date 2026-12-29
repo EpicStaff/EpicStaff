@@ -7,7 +7,7 @@
 
     &__count {
         margin-left: 8px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }
 
@@ -32,7 +32,7 @@
     }
 
     &__hint {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }
 
@@ -67,7 +67,7 @@
 
     &__selected {
         margin-left: 16px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     &__selected-only {
@@ -94,7 +94,7 @@
         flex-direction: column;
         gap: 4px;
         padding: 16px;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }
 
@@ -197,6 +197,6 @@
     padding: 24px var(--space-4xl);
 
     &--failed {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 }

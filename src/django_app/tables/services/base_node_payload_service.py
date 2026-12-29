@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from agents.models import AgentDefinition
 from ai_models.services.org_default_model_resolver import OrgDefaultModelResolver
+from knowledge.models.collection_models import SourceCollection
+from knowledge.models.graphrag_models import GraphRag
+from knowledge.models.naive_rag_models import NaiveRag
+from knowledge.services.rag_lookup_service import RagLookupService
 from loguru import logger
 from src.shared.models import (
     AgentDefinitionData,
@@ -19,11 +23,7 @@ from src.shared.models import (
     SearchConfigEntry,
 )
 from tables.models.graph_models import GraphStorageFile, StorageFile
-from tables.models.knowledge_models.collection_models import SourceCollection
-from tables.models.knowledge_models.graphrag_models import GraphRag
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
 from tables.services.converter_service import ConverterService, secret_names_prefetch
-from tables.services.rag_lookup_service import RagLookupService
 from tools.models import McpTool, PythonCodeTool
 
 

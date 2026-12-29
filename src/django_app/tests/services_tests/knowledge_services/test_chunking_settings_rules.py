@@ -2,8 +2,8 @@
 
 import pytest
 
-from tables.exceptions import InvalidChunkParametersException
-from tables.services.knowledge_services.naive_rag_service import NaiveRagService
+from knowledge.exceptions import InvalidChunkParametersException
+from knowledge.services.naive_rag_service import NaiveRagService
 
 VALID = {
     "chunk_strategy": "token",

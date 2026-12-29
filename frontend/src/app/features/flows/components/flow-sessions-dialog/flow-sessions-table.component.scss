@@ -65,7 +65,7 @@ table {
     td {
         padding: 0 16px 0 0;
         text-align: left;
-        border-bottom: 1px solid var(--color-ks-line);
+        border-bottom: 1px solid var(--color-line);
 
         &:first-child {
             padding-left: 16px;
@@ -99,10 +99,9 @@ table {
     }
 
     td.col-type {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: 1;
     }
 
     td.col-type--live {
@@ -207,7 +206,6 @@ table {
         color: var(--color-text-primary);
         font-size: var(--text-body-bold-size);
         font-weight: var(--text-body-bold-weight);
-        line-height: var(--text-body-bold-line-height);
     }
 
     // The "Started by flow ..." chip is a link: it may shrink with the column, its label cut inside the chip.
@@ -271,12 +269,11 @@ table {
         color: var(--color-text-primary);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: 1;
         white-space: nowrap;
     }
 
     .cell-date__time {
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
     }
 
     .actions-container {
@@ -306,7 +303,6 @@ table {
         padding: 0 16px;
         font-size: var(--text-body-small-large-size);
         font-weight: var(--text-body-small-large-weight);
-        line-height: 1;
     }
 }
 

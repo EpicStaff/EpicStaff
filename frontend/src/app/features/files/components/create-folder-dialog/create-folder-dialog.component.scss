@@ -21,7 +21,6 @@
         font-style: normal;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 
     &__footer-left {
@@ -90,7 +89,6 @@
             0 8px 24px var(--black-alpha-20);
         color: var(--color-text-primary);
         font-size: 0.875rem;
-        line-height: 130%;
         overflow: hidden;
     }
 
@@ -215,10 +213,9 @@
     &__size-hint {
         flex-shrink: 0;
         margin: 0;
-        color: var(--color-ks-transparent-text-60);
+        color: var(--color-text-secondary);
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
     }
 
     &__drop-wrapper {
@@ -249,7 +246,6 @@
         font-style: normal;
         font-size: var(--text-body-size);
         font-weight: var(--text-body-weight);
-        line-height: var(--text-body-line-height);
         white-space: nowrap;
         position: absolute;
         left: 50%;
@@ -581,7 +577,7 @@
         padding: 0 8px;
 
         &:nth-child(even) {
-            background-color: var(--color-ks-transparent-black-28);
+            background-color: var(--color-transparent-black);
         }
     }
 

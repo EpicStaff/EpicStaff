@@ -2,7 +2,6 @@
 
 .markdown-content {
     font-family: var(--font-family);
-    line-height: 1.6;
     color: var(--gray-200);
 
     // Headings
@@ -15,7 +14,7 @@
         margin-top: 1.5em;
         margin-bottom: 0.75em;
         font-weight: 500;
-        line-height: 1.3;
+        line-height: var(--text-h4-line-height);
         color: var(--gray-100);
     }
 
@@ -243,7 +242,6 @@ app-flow-assistant-panel .message__text {
             position: relative;
             padding-left: 20px;
             margin: 4px 0;
-            line-height: 20px;
 
             &::before {
                 content: '•';

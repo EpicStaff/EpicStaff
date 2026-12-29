@@ -8,6 +8,15 @@ from ai_models.services.org_default_model_resolver import OrgDefaultModelResolve
 from django.db import transaction
 from django.db.models import Prefetch
 from django.utils import timezone
+from import_export.utils import flatten_error_detail
+from knowledge.services.outdated_knowledge_warning_service import (
+    KnowledgeRagWarning,
+    OutdatedKnowledgeWarningService,
+)
+from knowledge.services.surface_knowledge_warning_service import (
+    KnowledgeSearchConfigWarning,
+    SurfaceKnowledgeWarningService,
+)
 from rbac.access.principals import is_pinned_org_principal
 from rbac.governance.organization_retention import effective_retention_days_for_org
 from rbac.identity.api_keys.principals import SystemServicePrincipal
@@ -33,7 +42,6 @@ from tables.exceptions import (
     SubflowEntryPointException,
     SubGraphValidationError,
 )
-from tables.import_export.utils import flatten_error_detail
 from tables.models import (
     AudioTranscriptionNode,
     Edge,
@@ -73,10 +81,6 @@ from tables.services.approvals.waiting_sessions import (
     PausedSessionStopper,
 )
 from tables.services.converter_service import ConverterService, secret_names_prefetch
-from tables.services.outdated_knowledge_warning_service import (
-    KnowledgeRagWarning,
-    OutdatedKnowledgeWarningService,
-)
 from tables.services.persistent_variables_service import PersistentVariablesService
 from tables.services.redis_service import RedisService
 from tables.services.run_admission import (
@@ -97,10 +101,6 @@ from tables.services.session_run.session_run_publisher import (
     PreparedRun,
     SessionLeftPendingError,
     SessionRunPublisher,
-)
-from tables.services.surface_knowledge_warning_service import (
-    KnowledgeSearchConfigWarning,
-    SurfaceKnowledgeWarningService,
 )
 from tables.services.task_node_payload_service import TaskNodePayloadService
 from tables.services.trigger_spec import TriggerSpec

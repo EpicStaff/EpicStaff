@@ -7,7 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from rest_framework import status
 
-from tables.models.knowledge_models import DocumentMetadata
+from knowledge.models import DocumentMetadata
 from tests.error_envelope import error_codes, error_text
 
 

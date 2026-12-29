@@ -23,7 +23,7 @@
 // User-action tones: plain coloured text at the table's size, so an action column reads evenly next to plain actions
 // such as "Signed in". The colours are the status badge tones.
 .audit-action--added {
-    color: var(--color-ks-status-new);
+    color: var(--color-green);
 }
 
 .audit-action--changed {

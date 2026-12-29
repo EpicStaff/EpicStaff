@@ -2,7 +2,7 @@ import pytest
 
 from agents.models import AgentDefinition
 from tables.graph_versioning.handlers import _MissingSets
-from tables.import_export.enums import NodeType
+from tables.node_types import NodeType
 from rbac.models import Organization
 from tables.constants.organization_constants import DEFAULT_ORGANIZATION_NAME
 
@@ -112,7 +112,7 @@ def service():
 
 @pytest.fixture
 def start_node_dict():
-    from tables.import_export.enums import NodeType
+    from tables.node_types import NodeType
 
     return {
         "id": 100,
@@ -123,7 +123,7 @@ def start_node_dict():
 
 @pytest.fixture
 def make_decision_table_node():
-    from tables.import_export.enums import NodeType
+    from tables.node_types import NodeType
 
     def _make(node_id=200, default_next=None, next_error=None, condition_groups=None):
         return {

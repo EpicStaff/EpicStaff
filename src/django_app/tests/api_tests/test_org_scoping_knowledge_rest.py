@@ -7,11 +7,12 @@ from rest_framework.test import APIClient
 from rbac.authorship import record_last_edit
 from rbac.models.enums import Permission, ResourceType
 from rbac.models.role import RolePermission
-from tables.models import SourceCollection, DocumentMetadata, StorageFile
+from knowledge.models import SourceCollection, DocumentMetadata
+from tables.models import StorageFile
 from tables.services.storage_service.manager import StorageManager
 from tests.storage_tests.in_memory_backend import InMemoryStorageBackend, seed_file
 from ai_models.models import EmbeddingConfig, LLMConfig
-from tables.models.knowledge_models import BaseRagType, GraphRag, NaiveRag
+from knowledge.models import BaseRagType, GraphRag, NaiveRag
 from rbac.models import Organization, OrganizationUser, Role
 from rbac.models.enums import BuiltInRole
 from tests.error_envelope import attr_details, error_codes
@@ -266,7 +267,7 @@ PREVIOUS_EDIT_AT = datetime(2024, 1, 2, 3, 4, 5, tzinfo=UTC)
 def storage_manager():
     manager = StorageManager(InMemoryStorageBackend(organization_prefix=""))
     with patch(
-        "tables.views.knowledge_views.document_management_views.get_storage_manager",
+        "knowledge.views.document_management_views.get_storage_manager",
         return_value=manager,
     ):
         yield manager

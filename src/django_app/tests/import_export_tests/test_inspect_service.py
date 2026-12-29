@@ -6,7 +6,7 @@ All tests exercise InspectService.inspect() directly (no DB required).
 
 import pytest
 
-from tables.import_export.services.inspect_service import InspectService
+from import_export.services.inspect_service import InspectService
 
 
 # ---------------------------------------------------------------------------

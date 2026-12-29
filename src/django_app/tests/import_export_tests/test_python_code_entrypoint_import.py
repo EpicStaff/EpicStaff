@@ -11,7 +11,7 @@ import pytest
 from rest_framework.exceptions import ValidationError
 
 from rbac.models import Organization
-from tables.import_export.enums import EntityType
+from import_export.enums import EntityType
 from tables.models import Graph, PythonCode
 from tests.helpers import UNRESTRICTED_EXPORT_POLICY
 from tests.python_code_slots import PYTHON_CODE_SLOT_IDS, PYTHON_CODE_SLOTS

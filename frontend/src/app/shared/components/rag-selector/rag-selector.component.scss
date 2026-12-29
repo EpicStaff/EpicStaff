@@ -22,7 +22,6 @@
         background-color: var(--color-input-background);
         color: var(--color-text-primary);
         font-size: 0.875rem;
-        line-height: 130%;
         transition: border-color 0.2s ease;
 
         &:is(:hover, :focus-visible):not(:disabled) {
@@ -34,7 +33,7 @@
         }
 
         &--invalid {
-            border-color: var(--color-ks-status-failed);
+            border-color: var(--color-red);
         }
 
         &--placeholder .selector__text {
@@ -116,11 +115,11 @@
         }
 
         &:is(:hover, :focus-visible) {
-            background: var(--color-ks-hover-row);
+            background: var(--color-hover-row);
         }
 
         &--selected {
-            background: var(--color-ks-hover-row);
+            background: var(--color-hover-row);
         }
     }
 

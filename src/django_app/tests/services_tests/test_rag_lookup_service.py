@@ -8,10 +8,10 @@ the flow and its subflows at once, so a query per collection or per RAG would gr
 import pytest
 from django.utils import timezone
 
-from tables.models.knowledge_models.collection_models import BaseRagType, SourceCollection
-from tables.models.knowledge_models.graphrag_models import GraphRag
-from tables.models.knowledge_models.naive_rag_models import NaiveRag
-from tables.services.rag_lookup_service import RagLookupService
+from knowledge.models.collection_models import BaseRagType, SourceCollection
+from knowledge.models.graphrag_models import GraphRag
+from knowledge.models.naive_rag_models import NaiveRag
+from knowledge.services.rag_lookup_service import RagLookupService
 from tests.knowledge_index import index_graph_rag, index_naive_rag
 from tests.rbac_cross_org_fixtures import acme  # noqa: F401
 

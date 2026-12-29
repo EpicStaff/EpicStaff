@@ -1,14 +1,11 @@
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiExample, OpenApiParameter, OpenApiResponse
+from import_export.enums import EntityType
+from import_export.serializers import ExportJobCreatedSerializer, ExportJobCreateSerializer
 
-from tables.import_export.enums import EntityType
 from tables.models.audit_filter_preset_models import AuditPresetDomain
 from tables.serializers.model_serializers.audit_filter_preset_serializers import (
     AuditFilterPresetCopySerializer,
-)
-from tables.serializers.transfer_job_serializers import (
-    ExportJobCreatedSerializer,
-    ExportJobCreateSerializer,
 )
 from tables.swagger_schemas.common_schemas import (
     FLOW_WITH_TRIGGER_NODES_403_RESPONSE,
