@@ -1,0 +1,1309 @@
+{
+  "uid": "epicstaff-crew",
+  "title": "Crew",
+  "tags": [
+    "epicstaff",
+    "epicstaff-service"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "EpicStaff overview",
+      "url": "/d/epicstaff-overview",
+      "icon": "dashboard",
+      "keepTime": true,
+      "targetBlank": false,
+      "asDropdown": false,
+      "includeVars": false,
+      "tags": []
+    },
+    {
+      "type": "dashboards",
+      "title": "Services",
+      "tags": [
+        "epicstaff-service"
+      ],
+      "asDropdown": true,
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "icon": "external link"
+    }
+  ],
+  "templating": {
+    "list": []
+  },
+  "panels": [
+    {
+      "type": "text",
+      "title": "",
+      "description": "The name of the service and of its compose container.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 2
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "### Crew &nbsp; `crew`"
+      },
+      "id": 1
+    },
+    {
+      "type": "row",
+      "title": "Service",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 2,
+        "w": 24,
+        "h": 1
+      },
+      "id": 2
+    },
+    {
+      "type": "stat",
+      "title": "Status",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "epicstaff-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 7,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "max(epicstaff:container_status{service=\"crew\"}) or vector(-1)",
+          "legendFormat": "State",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "min(epicstaff:container_uptime_seconds{service=\"crew\"})",
+          "legendFormat": "Uptime",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "max(resets(epicstaff:container_uptime_seconds{service=\"crew\"}[$__range])) or vector(0)",
+          "legendFormat": "Restarts",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": []
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "2": {
+                        "text": "Up",
+                        "color": "#2fb344",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "Unhealthy",
+                        "color": "#f59f00",
+                        "index": 1
+                      },
+                      "0": {
+                        "text": "Down",
+                        "color": "#e03131",
+                        "index": 2
+                      },
+                      "-1": {
+                        "text": "Off",
+                        "color": "text",
+                        "index": 3
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "#f59f00",
+                      "value": 1
+                    },
+                    {
+                      "color": "#e03131",
+                      "value": 3
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "text": {
+          "valueSize": 20,
+          "titleSize": 12
+        }
+      },
+      "description": "State: Up when the container answers and its health check passes. Unhealthy when the health check fails. Down when the container does not answer. Off when its feature is off. Uptime: the time since the last start. Restarts: restarts in the time range at the top right.",
+      "id": 3
+    },
+    {
+      "type": "stat",
+      "title": "CPU",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "epicstaff-prometheus"
+      },
+      "gridPos": {
+        "x": 7,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "max(epicstaff:container_cpu_cores{service=\"crew\"}) / max(epicstaff:container_cpu_ceiling_cores{service=\"crew\"})",
+          "legendFormat": "Load",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "max(epicstaff:container_cpu_cores{service=\"crew\"})",
+          "legendFormat": "Used",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "max(epicstaff:container_cpu_limit_cores{service=\"crew\"}) or vector(-1)",
+          "legendFormat": "Limit",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#2fb344",
+                "value": null
+              },
+              {
+                "color": "#f59f00",
+                "value": 0.7
+              },
+              {
+                "color": "#e03131",
+                "value": 0.9
+              }
+            ]
+          },
+          "mappings": [],
+          "unit": "percentunit",
+          "decimals": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: cores"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "suffix: cores"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "-1": {
+                        "text": "none",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "text": {
+          "valueSize": 20,
+          "titleSize": 12
+        }
+      },
+      "description": "Load: the CPU in use as a percentage of the limit. Without a limit, it is a percentage of all cores of the machine. Used: the cores in use now. Limit: the CPU limit of the container.",
+      "id": 4
+    },
+    {
+      "type": "stat",
+      "title": "Memory",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "epicstaff-prometheus"
+      },
+      "gridPos": {
+        "x": 13,
+        "y": 3,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "max(epicstaff:container_memory_bytes{service=\"crew\"}) / max(epicstaff:container_memory_limit_bytes{service=\"crew\"})",
+          "legendFormat": "Load",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "max(epicstaff:container_memory_bytes{service=\"crew\"})",
+          "legendFormat": "Used",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "max(epicstaff:container_memory_limit_bytes{service=\"crew\"}) or vector(-1)",
+          "legendFormat": "Limit",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#2fb344",
+                "value": null
+              },
+              {
+                "color": "#f59f00",
+                "value": 0.7
+              },
+              {
+                "color": "#e03131",
+                "value": 0.9
+              }
+            ]
+          },
+          "mappings": [],
+          "unit": "percentunit",
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "-1": {
+                        "text": "none",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "text": {
+          "valueSize": 20,
+          "titleSize": 12
+        }
+      },
+      "description": "Load: the memory in use as a percentage of the limit. File cache is included. Used: the memory in use now. Limit: the memory limit of the container.",
+      "id": 5
+    },
+    {
+      "type": "stat",
+      "title": "Workers",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "epicstaff-prometheus"
+      },
+      "gridPos": {
+        "x": 19,
+        "y": 3,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "count(up{job=\"epicstaff\", service=\"crew\"} == 1) or vector(0)",
+          "legendFormat": "Up",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "count(up{job=\"epicstaff\", service=\"crew\"} == 0) or vector(0)",
+          "legendFormat": "Down",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "#e03131",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "text": {
+          "valueSize": 20,
+          "titleSize": 12
+        }
+      },
+      "description": "Up: worker processes that answer. Down: worker processes that do not answer.",
+      "id": 6
+    },
+    {
+      "type": "timeseries",
+      "title": "CPU by worker",
+      "description": "The CPU of each worker process. 100% is one core. A Python process uses one core at a time.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "epicstaff-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "sum by (worker) (rate(process_cpu_seconds_total{job=\"epicstaff\", service=\"crew\"}[2m]) and on (instance) python_info)",
+          "legendFormat": "Worker {{worker}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "mappings": [],
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisBorderShow": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "sortBy": "Name",
+          "sortDesc": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 7
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory by worker",
+      "description": "The memory of each worker process. The dashed line is the memory limit of the container. It shows when the memory is near the limit.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "epicstaff-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 7,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "sum by (worker) (process_resident_memory_bytes{job=\"epicstaff\", service=\"crew\"} and on (instance) python_info)",
+          "legendFormat": "Worker {{worker}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "limit",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "max(epicstaff:container_memory_limit_bytes{service=\"crew\"})",
+          "legendFormat": "limit",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "mappings": [],
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisBorderShow": false,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "#e03131",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "sortBy": "Name",
+          "sortDesc": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "transformations": [
+        {
+          "id": "configFromData",
+          "options": {
+            "configRefId": "limit",
+            "mappings": [
+              {
+                "fieldName": "limit",
+                "handlerKey": "threshold1"
+              }
+            ]
+          }
+        }
+      ],
+      "id": 8
+    },
+    {
+      "type": "row",
+      "title": "Sessions",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 1
+      },
+      "id": 9
+    },
+    {
+      "type": "stat",
+      "title": "Sessions",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "epicstaff-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "sum(epicstaff_sessions_in_progress{service=\"crew\"}) or vector(0)",
+          "legendFormat": "Running",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "sum(increase(epicstaff_sessions_finished_total{service=\"crew\", status=~\"end\"}[$__range])) or vector(0)",
+          "legendFormat": "Ended",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "sum(increase(epicstaff_sessions_finished_total{service=\"crew\", status=~\"error\"}[$__range])) or vector(0)",
+          "legendFormat": "Failed",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "sum(increase(epicstaff_sessions_finished_total{service=\"crew\", status=~\"stop|cancelled\"}[$__range])) or vector(0)",
+          "legendFormat": "Stopped",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "sum(increase(epicstaff_sessions_finished_total{service=\"crew\", status=~\"expired\"}[$__range])) or vector(0)",
+          "legendFormat": "Expired",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "#e03131",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "text",
+                      "value": null
+                    },
+                    {
+                      "color": "#f59f00",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "text": {
+          "valueSize": 20,
+          "titleSize": 12
+        }
+      },
+      "description": "Running: sessions that run now. The other values are sessions that ended in the time range at the top right. Ended: ran to the end. Failed: stopped because of an error. Stopped: a user stopped or cancelled it. Expired: ran for more than its time limit.",
+      "id": 10
+    },
+    {
+      "type": "stat",
+      "title": "Duration",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "epicstaff-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 5,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (increase(epicstaff_session_duration_seconds_bucket{service=\"crew\"}[$__range]))) or vector(NaN)",
+          "legendFormat": "p50",
+          "range": false,
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (increase(epicstaff_session_duration_seconds_bucket{service=\"crew\"}[$__range]))) or vector(NaN)",
+          "legendFormat": "p95",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "-",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "unit": "s",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "vertical",
+        "text": {
+          "valueSize": 20,
+          "titleSize": 12
+        }
+      },
+      "description": "50% (p50) and 95% (p95) of the sessions that ended in the time range at the top right took less time.",
+      "id": 11
+    },
+    {
+      "type": "timeseries",
+      "title": "Sessions by worker",
+      "description": "The sessions that each worker process runs now. Failed: sessions of all workers that failed in the last minute.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "epicstaff-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "sum by (worker) (epicstaff_sessions_in_progress{service=\"crew\"}) or (sum by (worker) (up{job=\"epicstaff\", service=\"crew\"}) * 0)",
+          "legendFormat": "Worker {{worker}}",
+          "range": true,
+          "instant": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "sum(increase(epicstaff_sessions_finished_total{service=\"crew\", status=~\"error\"}[1m])) or vector(0)",
+          "legendFormat": "Failed",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "mappings": [],
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisBorderShow": false,
+            "axisSoftMax": 1
+          },
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e03131"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "sortBy": "Name",
+          "sortDesc": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 12
+    },
+    {
+      "type": "timeseries",
+      "title": "Duration p95 by worker",
+      "description": "95% of the sessions of each worker process in the last 5 minutes took less time. A gap shows that no sessions ended.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "epicstaff-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "epicstaff-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (worker, le) (rate(epicstaff_session_duration_seconds_bucket{service=\"crew\"}[5m]))) or (sum by (worker) (up{job=\"epicstaff\", service=\"crew\"}) * NaN)",
+          "legendFormat": "Worker {{worker}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null+nan",
+                "result": {
+                  "text": "-",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "lineInterpolation": "linear",
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": true,
+            "axisBorderShow": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "sortBy": "Name",
+          "sortDesc": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 13
+    }
+  ]
+}
