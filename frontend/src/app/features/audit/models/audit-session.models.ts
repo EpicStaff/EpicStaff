@@ -47,6 +47,15 @@ export interface AuditMatchScope {
     rows_before?: number;
 }
 
+export interface AuditSessionInitiator {
+    kind: 'user' | 'api_key_user' | 'api_key_system' | 'trigger' | 'plugin' | 'unknown';
+    trigger_type: string;
+    trigger_node_name?: string;
+    user_email?: string;
+    api_key_name?: string;
+    plugin_identifier?: string;
+}
+
 export interface SessionSearchRequest {
     query?: string;
     filters?: AuditFilterNode;

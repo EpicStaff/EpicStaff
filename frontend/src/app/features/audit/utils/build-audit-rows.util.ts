@@ -1,5 +1,5 @@
 import { AuditSessionEvent, AuditSessionRowStatus } from '../models/audit-session.models';
-import { auditNameLabel, auditNodeTypeLabel } from './audit-event-label.util';
+import { auditInitiatorLabel, auditNameLabel, auditNodeTypeLabel } from './audit-event-label.util';
 
 export interface AuditRow {
     event: AuditSessionEvent;
@@ -11,6 +11,7 @@ export interface AuditRow {
     parentIds: string[];
     ancestorLines: boolean[];
     isLastChild: boolean;
+    initiatorLabel: string;
 }
 
 // Flattens the returned documents into display rows, keeping the session → node → event hierarchy as depth.
@@ -59,6 +60,7 @@ export function buildAuditRows(events: AuditSessionEvent[]): AuditRow[] {
             parentIds,
             ancestorLines,
             isLastChild,
+            initiatorLabel: auditInitiatorLabel(event),
         });
         if (!children) {
             return;

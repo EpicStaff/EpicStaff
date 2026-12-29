@@ -91,6 +91,9 @@ async def _audit_skipped_session(session_data: SessionData, session_status: str)
         flow_name=context.flow_name,
         event_id=str(uuid.uuid4()),
         run_type=session_data.run_type,
+        initiator=session_data.initiator.model_dump(exclude_none=True)
+        if session_data.initiator
+        else None,
         retention_days=context.audit_retention_days,
     )
     await audit_writer.add_session_end(
@@ -187,6 +190,9 @@ class GraphSessionManagerService(metaclass=SingletonMeta):
                         flow_name=audit_context.flow_name,
                         event_id=str(uuid.uuid4()),
                         run_type=session_data.run_type,
+                        initiator=session_data.initiator.model_dump(exclude_none=True)
+                        if session_data.initiator
+                        else None,
                         retention_days=audit_context.audit_retention_days,
                     )
                 )

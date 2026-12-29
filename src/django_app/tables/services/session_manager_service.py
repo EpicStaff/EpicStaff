@@ -21,6 +21,7 @@ from src.shared.models import (
     GraphSessionMessageData,
     KnowledgeNodeData,
     SessionData,
+    SessionInitiator,
     SubGraphData,
     SubGraphNodeData,
     TaskNodeData,
@@ -312,6 +313,17 @@ class SessionManagerService(metaclass=SingletonMeta):
         )
 
         org_id = session.graph.org_id
+        initiator = None
+        if not is_resume:
+            principal = session.principal
+            initiator = SessionInitiator(
+                kind=principal.kind,
+                trigger_type=session.trigger.trigger_type,
+                trigger_node_name=session.trigger.node_name,
+                user_email=principal.email,
+                api_key_name=principal.api_key.name if principal.api_key_id else None,
+                plugin_identifier=principal.plugin_identifier,
+            )
         return SessionData(
             id=session.pk,
             org_id=org_id,
@@ -321,6 +333,7 @@ class SessionManagerService(metaclass=SingletonMeta):
             run_type=run_type,
             audit_retention_days=effective_retention_days_for_org(org_id, DataType.AUDIT),
             token_budget=token_budget,
+            initiator=initiator,
         )
 
     def run_refusal(self, graph: Graph) -> str | None:

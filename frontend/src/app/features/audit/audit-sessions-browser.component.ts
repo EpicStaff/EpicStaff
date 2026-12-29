@@ -105,6 +105,7 @@ const AUDIT_TABLE_COLUMNS: AuditTableColumn[] = [
     { label: 'Session ID', className: '', defaultWidth: 100 },
     { label: 'Name', className: '', defaultWidth: 182 },
     { label: 'Flow', className: '', defaultWidth: 140 },
+    { label: 'Started by', className: '', defaultWidth: 180 },
     { label: 'Node Type', className: '', defaultWidth: 120 },
     { label: 'Status', className: '', defaultWidth: 111 },
     { label: 'Date', className: '', defaultWidth: 150 },

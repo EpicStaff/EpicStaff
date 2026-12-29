@@ -331,6 +331,7 @@ class SessionAuditWriter(BaseAuditWriter[SessionAuditEvent]):
         event_id: str,
         retention_days: int,
         run_type: str = "",
+        initiator: dict | None = None,
     ) -> None:
         """
         Writes two immutable records, once, at the top of run_session - never
@@ -363,6 +364,7 @@ class SessionAuditWriter(BaseAuditWriter[SessionAuditEvent]):
             status=None,
             event_time=datetime.now(UTC),
             retention_days=retention_days,
+            details={"initiator": initiator} if initiator else {},
         )
         await self._emit(identity_event)
         await self._emit_node_or_event(

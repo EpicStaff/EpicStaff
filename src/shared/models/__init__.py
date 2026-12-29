@@ -112,6 +112,7 @@ from .sessions import (
     GraphSessionMessageData,
     ScheduleEventData,
     SessionData,
+    SessionInitiator,
     StopSessionMessage,
     StorageMutation,
     StorageMutationEvent,
@@ -288,6 +289,7 @@ __all__ = [
     "SessionAuditEvent",
     # sessions
     "SessionData",
+    "SessionInitiator",
     "StopSessionMessage",
     "StorageAccessLiteral",
     "StorageCredentials",
