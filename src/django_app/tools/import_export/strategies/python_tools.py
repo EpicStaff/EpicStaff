@@ -11,9 +11,10 @@ from proxies.import_export.python_code_venv import python_code_venv_ids, remap_p
 from rbac.authorship import resolve_author
 from rbac.models.enums import ResourceType
 from tables.import_export.serializers.python_code import PythonCodeImportSerializer
-from tables.import_export.utils import attach_labels
+from tables.import_export.utils import attach_labels, create_imported_python_code
 from tables.models import Label, PythonCode, User
 from tables.serializers.utils.description_sanitizer import sanitize_description
+from tables.services.secrets.declaration_binder import SecretBindingOwner
 from utils.naming import ensure_unique_identifier, filter_by_name_or_renamed_copy
 
 from tools.import_export.serializers.python_tools import (
@@ -134,7 +135,13 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
                 max_length=PythonCodeTool._meta.get_field("name").max_length,
             )
 
-        python_code = self._create_python_code(python_code_data, id_mapper)
+        python_code = create_imported_python_code(
+            python_code_data,
+            id_mapper,
+            owner=SecretBindingOwner(
+                entity_type=self.entity_type.value, name=data.get("name"), field="python_code"
+            ),
+        )
 
         serializer = self.serializer_class(
             data={
@@ -224,13 +231,6 @@ class PythonCodeToolStrategy(EntityImportExportStrategy):
             "execution_timeout": PythonCode._meta.get_field("execution_timeout").get_default(),
             **serializer.validated_data,
         }
-
-    def _create_python_code(self, python_code_data: dict, id_mapper: IDMapper) -> PythonCode:
-        serializer = PythonCodeImportSerializer(
-            data=remap_python_code_venv(python_code_data, id_mapper)
-        )
-        serializer.is_valid(raise_exception=True)
-        return serializer.save()
 
     def _create_python_tool_config(
         self, tool: PythonCodeTool, python_tool_config_data: dict, org_id, *, author: User | None

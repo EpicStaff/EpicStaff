@@ -15,10 +15,12 @@ from import_export.constants import DEPENDENCY_ORDER
 from import_export.hooks import (
     ImportGuardContext,
     ImportGuardStage,
+    ImportSetupContext,
     composite_entity_types,
     run_import_exclusions,
     run_import_guards,
     run_import_pre_transforms,
+    run_import_setups,
 )
 from import_export.id_mapper import IDMapper
 from import_export.import_context import ImportContext
@@ -50,13 +52,19 @@ class ImportService:
 
         `effective_permissions=None` means a trusted internal caller: the permission
         checks (CREATE on each new resource, and the import guards' own, such as USE for
-        trigger nodes) are skipped. Every import guard (`register_import_guard`) runs
-        before anything is written, on the file as uploaded and on the prepared file.
+        trigger nodes or for code naming secrets) are skipped, and no placeholder secret
+        is created. Every import guard (`register_import_guard`) runs before anything is
+        written, on the file as uploaded and on the prepared file.
         `strategy_kwargs` reach every strategy's `import_entity` as keyword arguments.
 
         Entries of an unsupported or switched-off entity type are not created, nor are
         models whose provider this server lacks and the configs on them; the returned
         IDMapper's `skipped` lists them.
+
+        Each code's `secret_names` are bound to the organization's secrets of those names
+        by the returned IDMapper's `secret_binder` (see `register_import_setup`), which
+        also lists the placeholder secrets it created, the existing secrets it bound and
+        the names it left unbound.
 
         Each main entity the file creates is recorded as a `created` user action by name
         (`updated` for one written over an existing row); dependencies it pulls in and
@@ -83,6 +91,15 @@ class ImportService:
         id_mapper.skipped = [*skipped, *excluded]
         # Refused here, before the transaction opens, so nothing is written.
         self._run_import_guards(export_data, "after_prepare", org_id, user, effective_permissions)
+        run_import_setups(
+            id_mapper,
+            ImportSetupContext(
+                effective_permissions=effective_permissions,
+                user=user,
+                organization_id=org_id,
+                actor=actor,
+            ),
+        )
         created_resources: list[LastEditTrackedModel] = []
         # What strategies create outside the transaction (in other services, in object
         # storage); a rollback has to undo it by hand.
@@ -187,10 +204,7 @@ class ImportService:
         if strategy.skipped_by(settings):
             return set()
 
-        existing = None
-        if not is_main or strategy.reuse_when_main:
-            existing = strategy.find_existing(entity_data, id_mapper, org_id=org_id)
-
+        existing = strategy.find_reused(entity_data, id_mapper, is_main=is_main, org_id=org_id)
         was_created = existing is None
 
         denied = set()

@@ -1,5 +1,8 @@
 from collections.abc import Callable
 
+from django.contrib.auth.base_user import AbstractBaseUser
+from rbac.access.effective import EffectivePermissions
+
 from import_export.constants import MAIN_ENTITY_KEY
 from import_export.preparation import leave_out_skipped_entities
 from import_export.registry import entity_registry
@@ -39,6 +42,43 @@ def register_review_projector(entity_type: str, projector: ReviewProjector) -> N
     Called from the `ready()` of the app that owns `entity_type`.
     """
     _PROJECTORS[entity_type] = projector
+
+
+ReviewSection = Callable[..., dict]
+"""Adds to the import review what depends on who imports the file.
+
+`section(data, *, org_id, user, effective_permissions) -> dict` returns the keys it adds
+beside `review_items`. `data` is the shape-checked file at the current version, and
+`effective_permissions` are `user`'s in `org_id`. It writes nothing and never refuses.
+"""
+
+_SECTIONS: list[ReviewSection] = []
+
+
+def register_review_section(section: ReviewSection) -> None:
+    """Make every import review carry the keys `section` returns.
+
+    Called from the `ready()` of the app that owns what the section tells about.
+    """
+    if section in _SECTIONS:
+        raise ValueError(f"{section!r} is already registered as a review section.")
+    _SECTIONS.append(section)
+
+
+def caller_review_sections(
+    data: dict,
+    *,
+    org_id: int | None,
+    user: AbstractBaseUser,
+    effective_permissions: EffectivePermissions,
+) -> dict:
+    """Return the keys of every review section for an import of `data` by `user` into `org_id`."""
+    review = {}
+    for section in _SECTIONS:
+        review.update(
+            section(data, org_id=org_id, user=user, effective_permissions=effective_permissions)
+        )
+    return review
 
 
 class InspectService:

@@ -7,9 +7,11 @@ from import_export.constants import DEPENDENCY_ORDER, NODE_ENTITY_TYPES, NODE_MA
 from import_export.enums import EntityType
 from import_export.hooks import (
     ImportGuardContext,
+    ImportSetupContext,
     run_import_exclusions,
     run_import_guards,
     run_import_pre_transforms,
+    run_import_setups,
 )
 from import_export.id_mapper import IDMapper
 from import_export.import_context import ImportContext
@@ -26,6 +28,7 @@ from rbac.models.enums import Permission
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
+from tables.import_export.secret_names import declared_secret_names
 from tables.import_export.strategies.graph import GraphStrategy
 from tables.models import Graph
 from tables.serializers.model_serializers.graph_serializers import GraphSerializer
@@ -51,6 +54,17 @@ def pasted_node_entries(export_data: dict) -> list[dict]:
     return nodes
 
 
+def pasted_dependency_types(export_data: dict) -> list[EntityType]:
+    """The entity types a partial import takes from the file beside its nodes, in dependency order."""
+    return [
+        entity_type
+        for entity_type in DEPENDENCY_ORDER
+        if entity_type not in _NODE_ENTITY_TYPES
+        and entity_type != EntityType.GRAPH
+        and entity_type in export_data
+    ]
+
+
 @dataclass(frozen=True)
 class PartialImportResult:
     """Outcome of a partial import.
@@ -67,6 +81,18 @@ class PartialImportResult:
 
     id_mapper: IDMapper
     content: dict
+    registry: EntityRegistry
+
+    def summary(self) -> dict:
+        """Return the dependencies created and reused per entity type, and the `Secret` entry.
+
+        See `IDMapper.get_import_summary`; the names left unbound are `missing_secrets()`.
+        """
+        return self.id_mapper.get_import_summary(self.registry)
+
+    def missing_secrets(self) -> list[dict]:
+        """Return the names the nodes' and dependencies' code was left unbound from."""
+        return self.id_mapper.secret_binder.missing_secrets()
 
 
 class PartialImportService:
@@ -98,14 +124,18 @@ class PartialImportService:
 
         The target graph is left untouched: no nodes, edges, node numbers, version or
         last edit. Dependencies created here stay even if the client discards the
-        returned content.
+        returned content, and so do the placeholder secrets created for names the
+        organization lacked: each node's `python_code.secrets` in `content` already
+        shows them. The returned IDMapper's `secret_binder` lists those secrets, the
+        existing secrets the nodes were bound to and the names left unbound.
 
         Args:
             graph: Graph the nodes are prepared for. Nodes are validated against it
                 and numbered from its counter, but not added to it.
             effective_permissions: `None` means a trusted internal caller: the
                 permission checks (CREATE on new dependencies, and the import guards'
-                USE for trigger nodes and for approvers) are skipped.
+                USE for trigger nodes, for approvers and on secrets for code naming
+                them) are skipped, and no placeholder secret is created.
             serializer_context: Context for the read serializers rendering
                 `content`, normally the view's serializer context.
             archive: The uploaded `.zip`, open, when the file is one; strategies read
@@ -115,6 +145,8 @@ class PartialImportService:
             ValidationError: The file's version is not a whole number, is newer than
                 this release reads, or has no conversion path; or the file is
                 malformed.
+            CodeWithSecretsRequiresSecretsUsePermissionError: The imported code names a
+                secret and the caller lacks USE on secrets.
         """
         # Brought to the current version first, like a full import. A file without a
         # version is converted from version 1: node files carried none until now, so
@@ -135,7 +167,8 @@ class PartialImportService:
         id_mapper = IDMapper()
         id_mapper.skipped = [*skipped, *excluded]
         # Refused here, before the transaction opens, so nothing is written: a pasted
-        # trigger node needs flows:USE, pasted approvers need the approver change access.
+        # trigger node needs flows:USE, pasted approvers need the approver change access,
+        # code naming secrets needs secrets:USE.
         run_import_guards(
             ImportGuardContext(
                 export_data=export_data,
@@ -145,6 +178,12 @@ class PartialImportService:
                 site="partial",
                 stage="after_prepare",
             )
+        )
+        run_import_setups(
+            id_mapper,
+            ImportSetupContext(
+                effective_permissions=effective_permissions, user=user, organization_id=org_id
+            ),
         )
 
         # What strategies create outside the transaction (in other services, in object
@@ -165,6 +204,12 @@ class PartialImportService:
                     archive=archive,
                 )
                 record_last_edits(created_dependencies, user)
+                # Placeholder secrets for the nodes' names are created here, with the
+                # dependencies: the nodes are bound in the block below, which is rolled
+                # back, and a placeholder made there would be rolled back with them.
+                id_mapper.secret_binder.resolve(
+                    name for node_data in nodes_data for name in declared_secret_names(node_data)
+                )
 
                 # Step 2: create the nodes and edges in the target graph, render them, then
                 # roll them back. Creating them runs every node strategy's validation,
@@ -199,7 +244,7 @@ class PartialImportService:
             import_context.discard_created()
             raise
 
-        return PartialImportResult(id_mapper=id_mapper, content=content)
+        return PartialImportResult(id_mapper=id_mapper, content=content, registry=self.registry)
 
     @staticmethod
     def _serialize_content(graph: Graph, new_node_ids: set[int], context: dict) -> dict:
@@ -235,11 +280,7 @@ class PartialImportService:
         rows of that org are reused; denials are raised once, inside the caller's atomic
         block, so nothing persists. Returns the created rows that record their last edit.
         """
-        dep_types = [
-            et
-            for et in DEPENDENCY_ORDER
-            if et not in _NODE_ENTITY_TYPES and et != EntityType.GRAPH and et in export_data
-        ]
+        dep_types = pasted_dependency_types(export_data)
 
         denied_resources = set()
         created_resources: list[LastEditTrackedModel] = []
@@ -256,7 +297,9 @@ class PartialImportService:
             strategy = self.registry.get_strategy(entity_type)
             for entity_data in export_data.get(entity_type, []):
                 old_id = entity_data["id"]
-                existing = strategy.find_existing(entity_data, id_mapper, org_id=org_id)
+                existing = strategy.find_reused(
+                    entity_data, id_mapper, is_main=False, org_id=org_id
+                )
                 was_created = existing is None
 
                 if was_created and effective_permissions is not None:

@@ -5,6 +5,7 @@ Registered with `register_review_projector` from `ToolsConfig.ready()`.
 
 from import_export.enums import EntityType
 from import_export.services.inspect_service import register_review_projector
+from tables.import_export.secret_names import declared_secret_names
 
 
 def _project_python_code_tools(entities: list, data: dict, *, org_id: int | None = None) -> list:
@@ -19,6 +20,7 @@ def _project_python_code_tools(entities: list, data: dict, *, org_id: int | None
                 "description": entry.get("description"),
                 "python_code": entry.get("python_code"),
                 "variables": entry.get("variables"),
+                "secret_names": declared_secret_names(entry),
             }
         )
     return items

@@ -363,6 +363,9 @@ load-bearing in places that are easy to miss:
 2. **Exclude it from every import/export serializer.** Secret PKs are meaningless in
    another org, and `tests/import_export_tests/test_secret_export_exclusion.py` asserts no
    serializer exposes one. Add the new field name to that test's `FORBIDDEN_FIELD_NAMES`.
+   A reference that must survive an export travels by **name**, never by PK: the secrets
+   Python code declares are exported as `python_code.secret_names` and bound again on import
+   (see [secret_usage.md](secret_usage.md), "Import and export").
 3. If the field must be writable via the API, use
    `OrgScopedPrimaryKeyRelatedField(queryset=Secret.objects.all())` — a plain
    `PrimaryKeyRelatedField` validates against the unfiltered table and is a cross-org hole.
