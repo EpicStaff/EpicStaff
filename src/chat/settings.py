@@ -166,6 +166,10 @@ class Settings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     CHAT_PORT: int
+    # Worker processes uvicorn starts (the Dockerfile reads it too): each claims one port of
+    # the monitoring range, CHAT_MONITORING_PORT and the CHAT_WORKERS - 1 ports after it.
+    CHAT_WORKERS: int = Field(ge=1)
+    CHAT_MONITORING_PORT: int = Field(ge=1, le=65535)
     CHAT_LOG_LEVEL: str
 
     CHAT_DB_HOST: str

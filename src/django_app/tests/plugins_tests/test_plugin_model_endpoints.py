@@ -337,6 +337,34 @@ def test_an_import_by_a_plugin_cannot_create_a_decision_config_with_a_base_url(a
     assert not DecisionConfig.objects.filter(org=acme).exists()
 
 
+@pytest.mark.parametrize(
+    ("entity_type", "model_class"),
+    [(EntityType.LLM_MODEL, LLMModel), (EntityType.EMBEDDING_MODEL, EmbeddingModel)],
+    ids=["llm", "embedding"],
+)
+def test_an_import_by_a_plugin_cannot_name_a_model_after_a_url(acme_key, acme, entity_type, model_class):
+    Provider.objects.get_or_create(name="openai")
+    strategy = entity_registry.get_strategy(entity_type)
+    entry = {"name": ROUTING_NAME, "provider_name": "openai", "tags": []}
+
+    with pytest.raises(ValidationError) as refusal:
+        strategy.create_entity(entry, IDMapper(), org_id=acme.pk, user=_authenticated_principal(acme_key))
+
+    assert REFUSED in str(refusal.value.detail["name"])
+    assert not model_class.objects.filter(name=ROUTING_NAME).exists()
+
+
+def test_an_import_by_a_person_may_name_a_model_after_a_url(acme, admin_acme):
+    Provider.objects.get_or_create(name="openai")
+    strategy = entity_registry.get_strategy(EntityType.LLM_MODEL)
+
+    created = strategy.create_entity(
+        {"name": ROUTING_NAME, "provider_name": "openai", "tags": []}, IDMapper(), org_id=acme.pk, user=admin_acme
+    )
+
+    assert LLMModel.objects.filter(pk=created.pk, org=acme, name=ROUTING_NAME).exists()
+
+
 # ---- quickstart reuses an organization's model by name ----
 
 

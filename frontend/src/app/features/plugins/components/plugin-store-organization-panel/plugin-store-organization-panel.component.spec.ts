@@ -202,7 +202,7 @@ describe('PluginStoreOrganizationPanelComponent', () => {
             render({ organization: buildStoreOrganization({ actions: [], ...overrides }) });
 
             expect(text(element.querySelector('.org-panel__title'))).toBe('In Acme');
-            expect(text(element.querySelector('app-plugin-badge'))).toBe(badge);
+            expect(text(element.querySelector('app-status-badge'))).toBe(badge);
             expect(
                 element.querySelector('.org-panel__state') ? text(element.querySelector('.org-panel__state')) : null
             ).toBe(state);
@@ -239,7 +239,7 @@ describe('PluginStoreOrganizationPanelComponent', () => {
                 }),
             });
 
-            expect(text(element.querySelector('app-plugin-badge'))).toBe('Update pending');
+            expect(text(element.querySelector('app-status-badge'))).toBe('Update pending');
             expect(text(element.querySelector('.org-panel__pending'))).toBe(note);
         });
 
@@ -251,7 +251,7 @@ describe('PluginStoreOrganizationPanelComponent', () => {
                 }),
             });
 
-            expect(text(element.querySelector('app-plugin-badge'))).toBe('Available');
+            expect(text(element.querySelector('app-status-badge'))).toBe('Available');
             expect(text(element.querySelector('.org-panel__pending'))).toBe('Version 1.3.0 waits for your SuperAdmin');
         });
 
@@ -269,7 +269,7 @@ describe('PluginStoreOrganizationPanelComponent', () => {
                 }),
             });
 
-            expect(text(element.querySelector('app-plugin-badge'))).toBe('Suspended');
+            expect(text(element.querySelector('app-status-badge'))).toBe('Suspended');
             expect(element.querySelector('.org-panel__pending')).toBeNull();
         });
 
@@ -372,7 +372,7 @@ describe('PluginStoreOrganizationPanelComponent', () => {
                 'Installed from Beacon market. Open that listing to add or request it for your organization.',
             ]);
             expect(element.querySelector('.org-panel__note a')!.getAttribute('href')).toBe('/plugin-store/9/weather');
-            expect(element.querySelector('app-plugin-badge')).toBeNull();
+            expect(element.querySelector('app-status-badge')).toBeNull();
             expect(buttonLabels()).toEqual([]);
         });
 

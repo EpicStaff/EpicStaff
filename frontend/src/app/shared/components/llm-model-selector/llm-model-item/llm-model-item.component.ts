@@ -118,7 +118,7 @@ export function getConfigReviewText(config: ModelSelectorConfig): string {
             }
 
             .review-icon {
-                color: var(--color-ks-status-warning);
+                color: var(--color-status-waiting);
             }
         `,
     ],

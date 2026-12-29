@@ -13,7 +13,11 @@
 #      gave it (CREATEDB, CREATE on public and on the database) and has used them to plant an
 #      operator in public and a schema named after the django role, a restart takes the rights
 #      away and drops none of the planted objects;
-#   4. a knowledge role named after the crewdb superuser: on the same volume, setup logs a
+#   4. the monitoring role, after that restart (so setup has created it twice): it reads the
+#      container's CPU and memory through monitoring.container_usage() and the counters every
+#      role may read, and nothing else: no server file, no table, no other session's queries,
+#      and it cannot replace the function it calls;
+#   5. a knowledge role named after the crewdb superuser: on the same volume, setup logs a
 #      "[knowledge] ERROR" line, never writes its flag, and leaves the superuser a superuser.
 #
 # Needs Docker. Everything it creates is named crewdb-roles-check-<pid> and removed on exit; the
@@ -38,6 +42,8 @@ django_role=django_app
 manager_role=manager_role
 knowledge_role=knowledge_role
 realtime_role=realtime_role
+# The name monitoring_role.sql gives it.
+monitoring_role=epicstaff_monitoring
 
 failures=0
 pass() { echo "ok - $1"; }
@@ -136,6 +142,7 @@ docker run -d --name "$container" -v "$volume:/var/lib/postgresql/data" \
   -e KNOWLEDGE_DB_USER="$knowledge_role" -e KNOWLEDGE_DB_PASSWORD=throwaway-knowledge \
   -e REALTIME_DB_USER="$realtime_role" -e REALTIME_DB_PASSWORD=throwaway-realtime \
   -e SANDBOX_DB_USER=sandbox_role -e SANDBOX_DB_PASSWORD=throwaway-sandbox -e SANDBOX_DB_SCHEMA=sandbox \
+  -e MONITORING_DB_PASSWORD=throwawaymonitoring \
   "$image" postgres -c port=5432 > /dev/null
 if ! wait_for_setup 1; then
   # On a fresh volume setup can reach the server initdb runs before it shuts it down, and then
@@ -195,7 +202,26 @@ expect_equal "the restart drops none of the planted objects" \
                                 AND oprleft = 'varchar'::regtype AND oprright = 'varchar'::regtype)
                        + (SELECT count(*) FROM pg_namespace WHERE nspname = '$django_role')")" "2"
 
-echo "# 4. knowledge role named after the superuser"
+echo "# 4. monitoring role"
+expect_equal "monitoring reads the container's CPU and memory" \
+  "$(sql "$monitoring_role" 'SELECT cpu_seconds > 0 AND memory_bytes > 0 FROM monitoring.container_usage()' 2>&1)" "t"
+expect_allowed "monitoring reads the counters every role may read" "$monitoring_role" \
+  'SELECT sum(numbackends), sum(xact_commit) FROM pg_stat_database'
+expect_denied "monitoring cannot read a server file" "$monitoring_role" \
+  "SELECT pg_read_file('/etc/passwd')"
+expect_denied "monitoring cannot read a table" "$monitoring_role" 'SELECT name FROM public.grants_check'
+expect_denied "monitoring cannot replace the function it calls" "$monitoring_role" \
+  'CREATE OR REPLACE FUNCTION monitoring.container_usage()
+     RETURNS TABLE (cpu_seconds double precision, memory_bytes bigint, memory_limit_bytes bigint)
+     LANGUAGE sql AS $$SELECT 0::double precision, 0::bigint, 0::bigint$$'
+expect_equal "monitoring is not superuser, createdb, createrole, replication or bypassrls" \
+  "$(role_attributes "$monitoring_role")" "f,f,f,f,f"
+expect_equal "monitoring cannot see other sessions' queries" \
+  "$(sql "$superuser" "SELECT pg_has_role('$monitoring_role', 'pg_read_all_stats', 'MEMBER')")" "f"
+expect_equal "no other role may call monitoring.container_usage()" \
+  "$(sql "$superuser" "SELECT has_function_privilege('$knowledge_role', 'monitoring.container_usage()', 'EXECUTE')")" "f"
+
+echo "# 5. knowledge role named after the superuser"
 # The same volume, so the superuser already exists and only the knowledge role's name differs.
 docker stop "$container" > /dev/null
 container="$same_user_container"

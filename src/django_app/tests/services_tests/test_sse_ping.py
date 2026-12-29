@@ -3,6 +3,7 @@ import importlib
 
 import fakeredis
 import pytest
+from prometheus_client import REGISTRY
 
 import utils.logger
 from tables.utils import mixins
@@ -112,6 +113,39 @@ async def test_closing_an_idle_event_stream_after_a_ping_runs_its_cleanup(
     assert other_tasks == []
     assert mixins._active_sse_count == active_streams_before
     assert await fake_async_redis.pubsub_numsub(LIVE_CHANNEL) == [(LIVE_CHANNEL, 0)]
+
+
+def _open_sse_streams() -> float:
+    return REGISTRY.get_sample_value("epicstaff_open_streams", {"kind": "sse"}) or 0
+
+
+@pytest.mark.asyncio
+async def test_an_event_stream_counts_as_open_until_its_client_leaves(fake_async_redis):
+    open_before = _open_sse_streams()
+    frames = _IdleLiveStream(asyncio.Event()).event_stream()
+
+    await asyncio.wait_for(anext(frames), timeout=2)
+    open_while_streaming = _open_sse_streams()
+    await frames.aclose()
+
+    assert open_while_streaming == open_before + 1
+    assert _open_sse_streams() == open_before
+
+
+class _FailingStream(_StubStream):
+    async def get_initial_data(self):
+        raise RuntimeError("the first read failed")
+        yield
+
+
+@pytest.mark.asyncio
+async def test_an_event_stream_that_fails_no_longer_counts_as_open(fake_async_redis):
+    open_before = _open_sse_streams()
+
+    frames = [frame async for frame in _FailingStream().event_stream()]
+
+    assert frames == ["\n\nevent: fatal-error\ndata: unexpected error\n\n"]
+    assert _open_sse_streams() == open_before
 
 
 class _ReprCountingStr(str):

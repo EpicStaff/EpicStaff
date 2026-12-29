@@ -9,15 +9,22 @@ import {
     signal,
 } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, GRAPH_SESSION_STATUS_VIEWS, STATUS_BADGE_TONE_COLORS } from '@shared/components';
 import { ClickOutsideDirective } from '@shared/directives';
 import { GraphSessionStatus } from '@shared/models';
 
 interface StatusOption {
     value: string;
     label: string;
-    color: string;
-    icon: string;
+    /** The status colour of the option's mark; `null` for "All", which has no mark. */
+    color: string | null;
+    /** `null` with a colour: a stopped run's square. */
+    icon: string | null;
+}
+
+function statusOption(status: GraphSessionStatus): StatusOption {
+    const view = GRAPH_SESSION_STATUS_VIEWS[status];
+    return { value: status, label: view.shortLabel, color: STATUS_BADGE_TONE_COLORS[view.tone], icon: view.icon };
 }
 
 @Component({
@@ -71,17 +78,25 @@ interface StatusOption {
                                 role="menuitemcheckbox"
                                 [class.selected]="selectedValues().includes(option.value)"
                                 [attr.aria-checked]="selectedValues().includes(option.value)"
-                                [matTooltip]="option.label"
                                 (click)="toggleStatus(option.value, $event)"
                             >
-                                <span [style.color]="option.color">
-                                    <app-svg-icon
-                                        class="status-icon"
-                                        [icon]="option.icon"
-                                        size="16px"
-                                    ></app-svg-icon>
-                                    {{ option.label }}
-                                </span>
+                                @if (option.color; as color) {
+                                    <span
+                                        class="status-mark"
+                                        aria-hidden="true"
+                                        [style.color]="color"
+                                    >
+                                        @if (option.icon; as icon) {
+                                            <app-svg-icon
+                                                [icon]="icon"
+                                                size="14px"
+                                            ></app-svg-icon>
+                                        } @else {
+                                            <span class="stop-square"></span>
+                                        }
+                                    </span>
+                                }
+                                <span>{{ option.label }}</span>
                                 @if (selectedValues().includes(option.value)) {
                                     <span class="checkmark">&#10003;</span>
                                 }
@@ -101,49 +116,14 @@ export class FlowSessionStatusFilterDropdownComponent {
     public open = false;
 
     public options: StatusOption[] = [
-        { value: 'all', label: 'All', color: '#b0b8c1', icon: 'menu' },
-        {
-            value: GraphSessionStatus.RUNNING,
-            label: 'Running',
-            color: '#5e9eff',
-            icon: 'play',
-        },
-        {
-            value: GraphSessionStatus.ERROR,
-            label: 'Error',
-            color: '#e0575b',
-            icon: 'warning',
-        },
-        {
-            value: GraphSessionStatus.ENDED,
-            label: 'Completed',
-            color: '#3bb77e',
-            icon: 'check',
-        },
-        {
-            value: GraphSessionStatus.WAITING_FOR_USER,
-            label: 'Waiting',
-            color: '#ffc14d',
-            icon: 'clock',
-        },
-        {
-            value: GraphSessionStatus.PENDING,
-            label: 'Pending',
-            color: '#b0b8c1',
-            icon: 'clock',
-        },
-        {
-            value: GraphSessionStatus.EXPIRED,
-            label: 'Expired',
-            color: '#888888',
-            icon: 'clock',
-        },
-        {
-            value: GraphSessionStatus.STOP,
-            label: 'Stopped',
-            color: '#5a5454ff',
-            icon: 'x',
-        },
+        { value: 'all', label: 'All', color: null, icon: null },
+        statusOption(GraphSessionStatus.RUNNING),
+        statusOption(GraphSessionStatus.ERROR),
+        statusOption(GraphSessionStatus.ENDED),
+        statusOption(GraphSessionStatus.WAITING_FOR_USER),
+        statusOption(GraphSessionStatus.PENDING),
+        statusOption(GraphSessionStatus.EXPIRED),
+        statusOption(GraphSessionStatus.STOP),
     ];
 
     private _cdr: ChangeDetectorRef;

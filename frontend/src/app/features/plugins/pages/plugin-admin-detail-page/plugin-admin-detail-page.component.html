@@ -45,11 +45,11 @@
                 }
             </div>
             <div class="detail__badges">
-                <app-plugin-badge
+                <app-status-badge
                     [label]="stateLabel()"
                     [tone]="stateTone()"
                 />
-                <app-plugin-badge
+                <app-status-badge
                     [label]="trustLabel()"
                     [tone]="trustTone()"
                 />
@@ -162,7 +162,7 @@
                         >
                             @for (reason of automatic.reasons; track reason) {
                                 <li>
-                                    <app-plugin-badge
+                                    <app-status-badge
                                         [label]="reason"
                                         tone="warning"
                                     />

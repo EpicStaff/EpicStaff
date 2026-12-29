@@ -2,6 +2,7 @@
 
 from django.utils import timezone
 
+from ai_models.models import EmbeddingConfig, EmbeddingModel, Provider
 from tables.models.knowledge_models import (
     BaseRagType,
     DocumentContent,
@@ -31,6 +32,12 @@ def make_document(collection, name: str, content: bytes | None) -> DocumentMetad
         file_type="txt",
         file_size=len(content or b""),
     )
+
+
+def make_embedder(org, provider_name: str) -> EmbeddingConfig:
+    provider, _ = Provider.objects.get_or_create(name=provider_name)
+    model = EmbeddingModel.objects.create(name="embed-model", embedding_provider=provider, org=org)
+    return EmbeddingConfig.objects.create(custom_name="embedder", model=model, org=org)
 
 
 def make_naive_rag(collection, embedder=None) -> NaiveRag:

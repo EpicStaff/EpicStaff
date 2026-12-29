@@ -6,9 +6,13 @@ from email.utils import parsedate_to_datetime
 import litellm
 import settings
 from application.ports import AbstractEmbedder
+from domain.enums import EmbeddingPurpose
 from domain.errors import EmbedderRateLimitError
 from domain.models import Embedding, EmbeddingConfig
-from infrastructure.database.mappers.embedding_arguments import embedding_call_arguments
+from infrastructure.database.mappers.embedding_arguments import (
+    embedding_call_arguments,
+    embedding_purpose_arguments,
+)
 from infrastructure.spend_meter import SpendMeter
 from infrastructure.token_estimation import count_tokens_batch, qualified_model_name
 from infrastructure.usage_cost import embedding_cost
@@ -184,12 +188,12 @@ class LiteLLMEmbedder(AbstractEmbedder):
         super().__init__(api_key, config)
         self.meter = meter
 
-    async def _embed(self, text: str) -> Embedding:
+    async def _embed(self, text: str, purpose: EmbeddingPurpose) -> Embedding:
         text = text.replace("\n", " ")
         if self.meter is not None:
             await self.meter.check()
         try:
-            response = await self._request_embedding(text)
+            response = await self._request_embedding(text, purpose)
         except litellm.RateLimitError as error:
             raise EmbedderRateLimitError(
                 provider=self.config.provider, model=self.config.model
@@ -211,7 +215,7 @@ class LiteLLMEmbedder(AbstractEmbedder):
         before_sleep=_log_rate_limit_retry,
         reraise=True,
     )
-    async def _request_embedding(self, text: str):
+    async def _request_embedding(self, text: str, purpose: EmbeddingPurpose):
         """Call the provider, retrying a rate-limited call with exponential backoff.
 
         A wait the provider asked for (`Retry-After`, or Gemini's `retryDelay`) replaces the
@@ -228,7 +232,7 @@ class LiteLLMEmbedder(AbstractEmbedder):
             **{
                 **embedding_call_arguments(self.config.parameters),
                 **_connection_arguments(self.config, self.api_key),
-                **self._extra_params(),
+                **embedding_purpose_arguments(self.config.provider, self.config.model, purpose),
             },
         )
 
@@ -246,13 +250,3 @@ class LiteLLMEmbedder(AbstractEmbedder):
         model = qualified_model_name(self.config.provider, self.config.model)
         (counted,) = await count_tokens_batch(model, [text])
         return counted
-
-    def _extra_params(self) -> dict:
-        """Provider-specific params merged into the litellm call."""
-        return {}
-
-
-class CohereLiteLLMEmbedder(LiteLLMEmbedder):
-    def _extra_params(self) -> dict:
-        # Cohere v3 defaults to `search_document`; keep the pre-litellm behaviour.
-        return {"input_type": "search_query"}

@@ -5,7 +5,7 @@
                 <ng-container
                     *ngTemplateOutlet="
                         chunksHeader;
-                        context: { disabled: false, statusText: null, statusClass: null, btnText: 'Run chunk' }
+                        context: { disabled: false, statusText: null, statusTone: null, btnText: 'Run chunk' }
                     "
                 ></ng-container>
                 <div class="chunks__empty">
@@ -23,7 +23,7 @@
                         context: {
                             disabled: false,
                             statusText: 'Chunking',
-                            statusClass: 'chunking',
+                            statusTone: 'info',
                             statusIcon: 'clock',
                             btnText: 'Cancel',
                             btnAction: 'cancel',
@@ -43,7 +43,7 @@
                         context: {
                             disabled: false,
                             statusText: 'Timeout',
-                            statusClass: 'outdated',
+                            statusTone: 'warning',
                             statusIcon: 'clock',
                             btnText: 'Retry chunk',
                         }
@@ -65,7 +65,7 @@
                         context: {
                             disabled: false,
                             statusText: 'Failed',
-                            statusClass: 'failed',
+                            statusTone: 'error',
                             statusIcon: 'x',
                             btnText: 'Retry chunk',
                         }
@@ -94,7 +94,7 @@
                         context: {
                             disabled: true,
                             statusText: 'Synchronized',
-                            statusClass: 'synchronized',
+                            statusTone: 'accent',
                             statusIcon: 'check',
                             btnText: 'Fresh chunks',
                         }
@@ -126,7 +126,7 @@
                         context: {
                             disabled: false,
                             statusText: 'Outdated',
-                            statusClass: 'outdated',
+                            statusTone: 'warning',
                             statusIcon: 'clock',
                             btnText: 'Fresh chunks',
                         }
@@ -168,7 +168,7 @@
     #chunksHeader
     let-disabled="disabled"
     let-statusText="statusText"
-    let-statusClass="statusClass"
+    let-statusTone="statusTone"
     let-statusIcon="statusIcon"
     let-btnText="btnText"
     let-btnAction="btnAction"
@@ -176,13 +176,11 @@
     <div class="chunks__header">
         <span>Chunk Preview</span>
         @if (statusText) {
-            <div class="chunks__status chunks__status--{{ statusClass }}">
-                <app-svg-icon
-                    [icon]="statusIcon"
-                    size="0.75rem"
-                />
-                {{ statusText }}
-            </div>
+            <app-status-badge
+                [label]="statusText"
+                [tone]="statusTone"
+                [icon]="statusIcon"
+            />
         }
 
         <ng-content>

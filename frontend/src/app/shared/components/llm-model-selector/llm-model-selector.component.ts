@@ -454,7 +454,7 @@ const CREATE_BUTTON_LABELS: Record<ModelSelectorKind, string> = {
             }
 
             .review-icon {
-                color: var(--color-warning);
+                color: var(--color-status-waiting);
             }
 
             .placeholder-text {

@@ -10,11 +10,11 @@ import {
     SimpleChanges,
 } from '@angular/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { AppSvgIconComponent, CheckboxComponent } from '@shared/components';
+import { AppSvgIconComponent, CheckboxComponent, STATUS_BADGE_TONE_COLORS } from '@shared/components';
 import { ClickOutsideDirective } from '@shared/directives';
 
 import { TriggerType } from '../../services/flows-sessions.service';
-import { getTriggerDisplay } from './trigger-display.constants';
+import { getTriggerDisplay, TriggerDisplay } from './trigger-display.constants';
 
 const ALL_TRIGGER_TYPES: TriggerType[] = [
     'manual',
@@ -89,11 +89,13 @@ const ALL_TRIGGER_TYPES: TriggerType[] = [
                                     [checked]="isChecked(type)"
                                     [ariaLabel]="getLabel(type)"
                                 ></app-checkbox>
-                                @if (getIcon(type)) {
-                                    <i
-                                        [class]="getIcon(type)"
+                                @if (getDisplay(type).icon; as icon) {
+                                    <app-svg-icon
+                                        aria-hidden="true"
+                                        size="14px"
+                                        [icon]="icon"
                                         [style.color]="getColor(type)"
-                                    ></i>
+                                    ></app-svg-icon>
                                 }
                                 <span>{{ getLabel(type) }}</span>
                             </li>
@@ -156,12 +158,13 @@ export class TriggerFilterDropdownComponent implements OnChanges {
         return getTriggerDisplay(type).label;
     }
 
-    public getIcon(type: TriggerType): string | null {
-        return getTriggerDisplay(type).icon;
+    public getDisplay(type: TriggerType): TriggerDisplay {
+        return getTriggerDisplay(type);
     }
 
-    public getColor(type: TriggerType): string | null {
-        return getTriggerDisplay(type).color;
+    /** The colour of that trigger's chip in the sessions table. */
+    public getColor(type: TriggerType): string {
+        return STATUS_BADGE_TONE_COLORS[getTriggerDisplay(type).tone];
     }
 
     public isChecked(type: TriggerType): boolean {

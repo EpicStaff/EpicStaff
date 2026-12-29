@@ -1,6 +1,6 @@
 import { Component, computed, ElementRef, inject, input, LOCALE_ID, output, viewChild } from '@angular/core';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { AppSvgIconComponent, ButtonComponent } from '@shared/components';
+import { ButtonComponent, StatusBadgeComponent } from '@shared/components';
 
 import { ProfileService } from '../../../../services/auth/profile.service';
 import { UserPreferencesService } from '../../../../services/auth/user-preferences.service';
@@ -17,9 +17,9 @@ import {
     visitorName,
     waitDuration,
 } from '../../utils/conversation-row.util';
+import { sectionMarker } from '../../utils/conversation-section-icon.util';
 import { isWaitingForPerson, isWaitOverdue, WAIT_OVERDUE_NOTE } from '../../utils/conversation-wait.util';
 import { ConversationAvatarComponent } from '../conversation-avatar/conversation-avatar.component';
-import { ConversationSectionBadgeComponent } from '../conversation-section-badge/conversation-section-badge.component';
 
 export type ConversationRowMove = 'next' | 'previous' | 'first' | 'last';
 
@@ -40,13 +40,7 @@ const ROW_MOVES: Record<string, ConversationRowMove> = {
  */
 @Component({
     selector: 'app-conversation-row',
-    imports: [
-        MatTooltipModule,
-        AppSvgIconComponent,
-        ButtonComponent,
-        ConversationAvatarComponent,
-        ConversationSectionBadgeComponent,
-    ],
+    imports: [MatTooltipModule, ButtonComponent, ConversationAvatarComponent, StatusBadgeComponent],
     templateUrl: './conversation-row.component.html',
     styleUrl: './conversation-row.component.scss',
 })
@@ -115,6 +109,7 @@ export class ConversationRowComponent {
     );
     /** Who holds the conversation: "you", their name, or "Operator #7" (see `holderName`). */
     protected readonly holder = computed(() => holderName(this.conversation(), this.myUserId()));
+    protected readonly sectionBadge = computed(() => sectionMarker(this.section(), this.holder()));
     /** Why it closed, in a word ("Resolved"), with the full reason ("Resolved by Mike") as its tooltip. */
     protected readonly closeWord = computed(() =>
         this.isClosed() ? closeReasonWord(this.conversation().close_reason, this.rules()?.style ?? null) : ''

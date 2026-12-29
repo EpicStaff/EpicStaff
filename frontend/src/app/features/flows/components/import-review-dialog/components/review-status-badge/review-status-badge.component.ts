@@ -1,10 +1,11 @@
-import { NgClass } from '@angular/common';
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
-import { AppSvgIconComponent } from '@shared/components';
+import { AppSvgIconComponent, StatusBadgeComponent, StatusBadgeTone } from '@shared/components';
 
+/** An imported tool's or node's code review state, as a status chip; a toggle when the code has been viewed. */
 @Component({
     selector: 'app-review-status-badge',
-    imports: [NgClass, AppSvgIconComponent],
+    imports: [NgTemplateOutlet, AppSvgIconComponent, StatusBadgeComponent],
     templateUrl: './review-status-badge.component.html',
     styleUrls: ['./review-status-badge.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
@@ -16,6 +17,8 @@ export class ReviewStatusBadgeComponent {
     public readonly toggled = output<void>();
 
     protected readonly label = computed(() => (this.reviewed() ? 'Reviewed' : this.notReviewedLabel()));
+    protected readonly tone = computed<StatusBadgeTone>(() => (this.reviewed() ? 'success' : 'orange'));
+    protected readonly icon = computed(() => (this.reviewed() ? 'review-checkmark' : 'review-circle'));
 
     public onToggle(event: Event): void {
         event.stopPropagation();

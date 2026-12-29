@@ -768,6 +768,7 @@ describe('PythonNodePanelComponent venv selection', () => {
     const BUILDING = venv(5, 'ml base', 'processing');
     const READY = venv(6, 'web', 'completed');
     const QUEUED = venv(7, 'queued base', 'declared');
+    const WAITING = venv(8, 'waits for a custom library', 'waiting');
 
     /** The panel with a stubbed sandbox and a dialog that answers `confirmed` without opening. */
     function create(confirmed: boolean, venvs: Venv[] = [BUILDING, READY]) {
@@ -793,8 +794,9 @@ describe('PythonNodePanelComponent venv selection', () => {
     it.each([
         { status: 'still building', venv: BUILDING },
         { status: 'not started building yet', venv: QUEUED },
+        { status: 'waiting for a custom library to build', venv: WAITING },
     ])('warns before a venv $status is used, and keeps it once the warning is accepted', ({ venv: chosen }) => {
-        const { panel, confirm } = create(true, [BUILDING, QUEUED, READY]);
+        const { panel, confirm } = create(true, [BUILDING, QUEUED, WAITING, READY]);
 
         // The picker writes the value and then reports it, so the test does the same.
         panel.form.get('venv')!.setValue(chosen.id);

@@ -1381,6 +1381,36 @@ def _calling_build_index(*, embeddings: int, completions: int, error: BaseExcept
     return build_index
 
 
+@pytest.mark.parametrize(
+    ("provider", "embedding_parameters", "expected"),
+    [
+        # litellm embeds as `search_document` when Cohere gets no input_type.
+        ("cohere", {}, {}),
+        ("gemini", {"task_type": "semantic_similarity"}, {"task_type": "SEMANTIC_SIMILARITY"}),
+    ],
+    ids=["cohere", "gemini-keeps-its-task-type"],
+)
+async def test_graph_documents_are_not_embedded_as_queries(
+    monkeypatch, graphrag_embedding_api, provider, embedding_parameters, expected
+):
+    config = _make_config()
+    config.embedding_models["default_embedding_model"] = ModelConfig(
+        model_provider=provider, model="embed-model", api_key="set-by-request"
+    )
+    repo = FakeGraphRagRepo(rag=_new_rag(), config=config, documents=[_text_document(7)])
+    monkeypatch.setattr(
+        graph_indexer, "build_index", _calling_build_index(embeddings=1, completions=0)
+    )
+
+    await GraphIndexOrchestrator(FakeUoW(repo), CRYPTOGRAPHER, CONTENT_READER).execute(
+        _make_request(frozenset({7}), embedding_parameters=embedding_parameters)
+    )
+
+    request = graphrag_embedding_api.await_args.kwargs
+    sent = {k: v for k, v in request.items() if k in ("input_type", "task_type")}
+    assert sent == expected
+
+
 async def test_run_records_usage_reported_by_graphrag_models(monkeypatch):
     repo = FakeGraphRagRepo(rag=_new_rag(), config=_metered_config(), documents=[_text_document(7)])
     monkeypatch.setattr(

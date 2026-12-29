@@ -40,6 +40,7 @@
             icon="x"
             ariaLabel="Close"
             [disabled]="closeDisabled()"
+            (mousedown)="keepFieldFocused($event)"
             (onClick)="close()"
         />
     }
@@ -59,7 +60,10 @@
     <ng-content />
 </div>
 
-<footer class="dialog-shell__footer">
+<footer
+    class="dialog-shell__footer"
+    (mousedown)="onFooterMousedown($event)"
+>
     <ng-content select="[dialogFooterStart]" />
     <ng-content select="[dialogFooter]" />
 </footer>

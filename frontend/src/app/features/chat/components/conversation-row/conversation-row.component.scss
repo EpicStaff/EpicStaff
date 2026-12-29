@@ -1,5 +1,5 @@
 @use '../../styles/replying-dots';
-@use '../../styles/wait-chip';
+@use '../../styles/section-marker';
 
 // The row is the button and, on a waiting row, the actions beside it: the host draws the background and the border
 // under both, so the row reads as one.
@@ -147,6 +147,10 @@
         height: 28px;
     }
 
+    &__section-badge {
+        @include section-marker.marker;
+    }
+
     // A waiting row's right side: how long the visitor has waited, then Take over (when offered).
     &__actions {
         display: flex;
@@ -161,15 +165,9 @@
         --button-small-gap: 8px;
     }
 
-    // The wait chip, as tall as Take over beside it.
+    // The wait chip, as tall as Take over beside it; a click on it opens the conversation as the row does.
     &__wait {
-        @include wait-chip.chip;
-        height: 28px;
         cursor: pointer;
-
-        &--overdue {
-            @include wait-chip.overdue;
-        }
     }
 
     // Why a closed conversation closed, muted: it needs nobody.

@@ -6,8 +6,9 @@ from tables.exceptions import ConfigNeedsReviewError, ModelNotAllowedError
 from ai_models.domain.specs import ModelKind, ProviderSpec
 from ai_models.models import DecisionConfig
 from ai_models.repository import CatalogRepository
-from ai_models.services.config_review import config_review_reasons
+from ai_models.services.config_review import config_review_reasons, missing_secret_reasons
 from ai_models.services.config_validation import BASE_URL_FIELD, ConfigValidationService
+from ai_models.services.missing_secrets import MissingSecretLookup
 from ai_models.services.model_access import ModelAccessService
 
 LLM_OPTION_NOT_ALLOWED = (
@@ -18,15 +19,16 @@ LLM_OPTION_NOT_ALLOWED = (
 class DecisionConfigReviewService:
     """Judge decision model configs against the model catalog and their organization's limit.
 
-    One instance per request or per serializer: it caches each organization's limit, so a
-    list of configs reads it once. Reads `api_key_secret` and `llm_config.model.llm_provider`:
-    select them with the config to avoid a query per config.
+    One instance per request or per serializer: it caches each organization's limit and
+    secret names, so a list of configs reads them once. Reads `api_key_secret` and
+    `llm_config.model.llm_provider`: select them with the config to avoid a query per config.
     """
 
     def __init__(self) -> None:
         self._repository = CatalogRepository.default()
         self._access = ModelAccessService()
         self._validation = ConfigValidationService()
+        self._missing_secrets = MissingSecretLookup()
 
     def provider(self, name: str) -> ProviderSpec | None:
         """Return the catalog provider `name`, or None when it answers no decision model questions."""
@@ -111,6 +113,12 @@ class DecisionConfigReviewService:
                     ModelKind.DECISION, config.provider, config.connection
                 )
             ),
+            *(
+                (reason, True)
+                for reason in missing_secret_reasons(
+                    ModelKind.DECISION, config.provider, config, self._missing_secrets
+                )
+            ),
         ]
 
     def _llm_option_problems(self, config: DecisionConfig) -> list[tuple[str, bool]]:
@@ -119,7 +127,9 @@ class DecisionConfigReviewService:
             return [("No LLM configuration is linked.", True)]
         return [
             (f'Linked LLM configuration "{llm_config.custom_name}": {reason}', False)
-            for reason in config_review_reasons(ModelKind.LLM, llm_config, self._access)
+            for reason in config_review_reasons(
+                ModelKind.LLM, llm_config, self._access, self._missing_secrets
+            )
         ]
 
     def _model_problems(self, config: DecisionConfig) -> list[tuple[str, bool]]:

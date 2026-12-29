@@ -928,6 +928,13 @@ class QuickstartRefusedError(CustomAPIExeption):
     default_code = "quickstart_refused"
 
 
+class QuickstartConflictError(CustomAPIExeption):
+    """Other requests kept changing quickstart's model; nothing was created and a new try may succeed."""
+
+    status_code = 409
+    default_code = "quickstart_conflict"
+
+
 class QuickstartFailedError(CustomAPIExeption):
     """Quickstart failed unexpectedly; the text is the generic one, the cause is in the log."""
 

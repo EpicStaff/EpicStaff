@@ -20,23 +20,24 @@
     text-overflow: ellipsis;
 }
 
-// user-action tones, in the Sessions status colours
+// User-action tones: plain coloured text at the table's size, so an action column reads evenly next to plain actions
+// such as "Signed in". The colours are the status badge tones.
 .audit-action--added {
     color: var(--color-ks-status-new);
 }
 
 .audit-action--changed {
-    color: var(--color-ks-status-blue);
+    color: var(--color-status-info);
 }
 
 .audit-action--removed {
-    color: var(--color-ks-status-processing);
-}
-
-.audit-action--destroyed {
-    color: var(--color-ks-status-failed);
+    color: var(--color-status-waiting);
 }
 
 .audit-action--alert {
-    color: var(--color-ks-status-warning);
+    color: var(--color-status-warning);
+}
+
+.audit-action--destroyed {
+    color: var(--color-status-error);
 }

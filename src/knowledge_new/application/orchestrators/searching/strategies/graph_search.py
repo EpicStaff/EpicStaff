@@ -8,7 +8,7 @@ from application.orchestrators.graph_output import ensure_graph_indexed
 from application.orchestrators.searching.base import AbstractSearchOrchestrator
 from application.results import SearchResult
 from application.sealed_secrets import open_sealed_secrets
-from domain.enums import GraphSearchMethodEnum
+from domain.enums import EmbeddingPurpose, GraphSearchMethodEnum
 from domain.errors import GraphRagConfigNotFoundError, UnsupportedError
 from domain.models import GraphPricingConfig, SearchUsage
 from domain.usage import UsageTally
@@ -21,7 +21,10 @@ from graphrag.data_model import DataReader
 from graphrag_storage import Storage, create_storage
 from graphrag_storage.tables.table_provider_config import TableProviderConfig
 from graphrag_storage.tables.table_provider_factory import create_table_provider
-from infrastructure.database.mappers.embedding_arguments import embedding_call_arguments
+from infrastructure.database.mappers.embedding_arguments import (
+    embedding_call_arguments,
+    embedding_purpose_arguments,
+)
 from infrastructure.database.mappers.graph import graph_rag_cache_config
 from infrastructure.graphrag.model_access import (
     apply_request_access,
@@ -130,7 +133,12 @@ class GraphSearchOrchestrator(AbstractSearchOrchestrator):
         secrets = open_sealed_secrets(command, self.cryptographer)
         embedding_model = config.embedding_models["default_embedding_model"]
         completion_model = config.completion_models["default_completion_model"]
-        embedding_arguments = embedding_call_arguments(command.embedding_parameters)
+        embedding_arguments = {
+            **embedding_call_arguments(command.embedding_parameters),
+            **embedding_purpose_arguments(
+                embedding_model.model_provider, embedding_model.model, EmbeddingPurpose.QUERY
+            ),
+        }
         completion_arguments = completion_call_arguments(completion_model, command.llm_parameters)
         apply_request_access(
             embedding_model,

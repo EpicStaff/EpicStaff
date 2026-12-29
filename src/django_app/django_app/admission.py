@@ -6,11 +6,15 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.http import JsonResponse
 from foundation.schemas import ErrorDetailSchema
+from monitoring.metrics import (
+    REQUEST_SLOTS,
+    REQUEST_SLOTS_IN_USE,
+    REQUEST_SLOTS_WAITING,
+    REQUESTS_REFUSED,
+)
+from monitoring.paths import MONITORING_PATHS
 from utils.exception_handler import render_error
 from utils.logger import logger
-
-# The compose healthcheck polls it: liveness must not depend on load.
-HEALTH_CHECK_PATH_PREFIX = "/ht/"
 
 
 class RequestAdmissionMiddleware:
@@ -47,20 +51,26 @@ class RequestAdmissionMiddleware:
         )
         self.get_response = get_response
         self._slots = asyncio.Semaphore(max_concurrent_requests)
+        REQUEST_SLOTS.set(max_concurrent_requests)
         self._timeout = settings.REQUEST_ADMISSION_TIMEOUT
         # Without a timeout no request is ever refused, so it has no Retry-After.
         self._retry_after = None if self._timeout is None else retry_after_seconds(self._timeout)
         markcoroutinefunction(self)
 
     async def __call__(self, request):
-        if request.path.startswith(HEALTH_CHECK_PATH_PREFIX):
+        # The compose healthcheck and Prometheus poll them: liveness and metrics must not
+        # depend on load.
+        if request.path in MONITORING_PATHS:
             return await self.get_response(request)
         try:
-            async with asyncio.timeout(self._timeout):
-                await self._slots.acquire()
+            with REQUEST_SLOTS_WAITING.track_inprogress():
+                async with asyncio.timeout(self._timeout):
+                    await self._slots.acquire()
         except TimeoutError:
+            REQUESTS_REFUSED.inc()
             logger.warning("No request slot freed up in time; answered 503: {}", request.path)
             return self._busy_response()
+        REQUEST_SLOTS_IN_USE.inc()
         # When the client disconnects, Django cancels this call, but a sync view keeps
         # running in its thread with its database connection: the shield lets the work
         # finish, and the slot is released only then.
@@ -73,6 +83,7 @@ class RequestAdmissionMiddleware:
         if not work.cancelled():
             work.exception()
         self._slots.release()
+        REQUEST_SLOTS_IN_USE.dec()
 
     def _busy_response(self) -> JsonResponse:
         return JsonResponse(

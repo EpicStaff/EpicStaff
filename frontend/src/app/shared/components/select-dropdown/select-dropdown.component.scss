@@ -320,10 +320,6 @@
 .select-dropdown__row-badge {
     flex-shrink: 0;
     margin-left: auto;
-    color: var(--accent-color);
-    font-size: 0.75rem;
-    font-weight: 500;
-    white-space: nowrap;
 }
 
 // Above each run of items sharing a `group`; not focusable, so Tab moves from option to option.

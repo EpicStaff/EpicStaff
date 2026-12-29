@@ -179,6 +179,13 @@ class ExecutionRegistry:
         lost = LostJob(execution_id, session_id, reply_to_crew_channel)
         self._assigned[execution_id] = _Assignment(boot_id, self._clock(), lost)
 
+    def assignment_age(self, execution_id: str) -> float | None:
+        """Seconds since the execution was handed to its worker; None when it is not assigned."""
+        assignment = self._assigned.get(execution_id)
+        if assignment is None:
+            return None
+        return self._clock() - assignment.assigned_at
+
     def boots_with_assignments(self) -> set[str]:
         """The worker runs currently holding jobs; the sweeper asks `WorkerContact`
         which of them went silent."""

@@ -13,8 +13,9 @@ requires-python = "==3.12.10"
 dependencies = [
     "apscheduler==3.11.2",
     "asyncpg==0.30.0",
+    "foundation[monitoring]",
     "httpx==0.28.1",
-    "loguru==0.7.2",
+    "loguru==0.7.3",
     "pydantic==2.13.4",
     "redis==5.3.1",
     "sqlalchemy==2.0.51",
@@ -34,10 +35,14 @@ transitive-pins = [
     "httpcore==1.0.9",
     "idna==3.18",
     "pyjwt==2.15.1",
+    "pyyaml==6.0.3",
 ]
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+foundation = { path = "../foundation", editable = true }
 
 [tool.pytest.ini_options]
 pythonpath = [".", "../.."]

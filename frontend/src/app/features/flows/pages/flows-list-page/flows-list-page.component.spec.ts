@@ -39,6 +39,15 @@ const SUMMARY: ImportResult = {
     Flow: { total: 1, created: { count: 1, items: [{ id: 3, name: 'Orders' }] }, reused: { count: 0, items: [] } },
 };
 
+/** What the server reports for a config on a provider it does not have. */
+const LEFT_OUT = {
+    entity_type: 'LLMConfig',
+    entity_id: 4,
+    name: 'My Claude',
+    reason: 'provider_unavailable',
+    provider_name: 'xyz',
+};
+
 const CODE_TO_REVIEW: ReviewItem = { kind: 'mcp_tool', name: 'Search', transport: 'stdio' };
 const REFUSAL_BODY = {
     type: 'client_error',
@@ -248,6 +257,31 @@ describe('FlowsListPageComponent flow import', () => {
                 expect.objectContaining({ data: { importResult: ENRICHED_SUMMARY } })
             );
             expect(toastError).not.toHaveBeenCalled();
+        });
+
+        it.each(['json', 'zip'])('warns once about what a %s import left out, next to its result', async (format) => {
+            const envelope = JSON.stringify({ main_entity: 'Flow', version: 6, Flow: [FLOW_IN_FILE] });
+            const result = { ...SUMMARY, skipped: [LEFT_OUT] };
+            if (format === 'json') {
+                file = new File([envelope], 'flow.json');
+                (await importFileWithoutCodeToReview()).flush(result);
+            } else {
+                file = storedZip('flows.zip', { 'export.json': envelope });
+                (await chooseFileToImport()).flush({ review_items: [] });
+                httpMock
+                    .expectOne((request) => request.url === IMPORT_JOBS_URL)
+                    .flush({ job_id: 'job-1' }, { status: 202, statusText: 'Accepted' });
+                const poll = await vi.waitFor(() => httpMock.expectOne('/api/transfer-jobs/job-1/'));
+                poll.flush({ ...transferJob({ kind: 'import', status: 'completed' }), result });
+            }
+
+            expect(dialogOpen).toHaveBeenCalledWith(ImportResultDialogComponent, expect.anything());
+            expect(toastWarning).toHaveBeenCalledExactlyOnceWith(
+                expect.stringContaining('"My Claude"'),
+                15000,
+                'bottom-right',
+                { fullText: true }
+            );
         });
     });
 

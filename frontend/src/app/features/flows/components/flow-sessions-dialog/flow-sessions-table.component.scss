@@ -208,39 +208,16 @@ table {
         font-weight: var(--text-body-bold-weight);
     }
 
-    .trigger-chip {
-        --trigger-color: var(--color-text-secondary);
+    // The "Started by flow ..." chip is a link: it may shrink with the column, its label cut inside the chip.
+    .trigger-link {
         display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 4px 10px;
-        border-radius: 5px;
-        border: 1px solid var(--trigger-color);
-        color: var(--trigger-color);
-        font-size: var(--text-body-small-size);
-        white-space: nowrap;
-        // A long label (the "Started by flow ..." link) is cut inside the column, not drawn over the next cells.
         max-width: 100%;
-        box-sizing: border-box;
+        min-width: 0;
+        border-radius: var(--radius-sm);
+        text-decoration: none;
 
-        i {
-            flex-shrink: 0;
-            font-size: 1em;
-        }
-
-        .trigger-label {
-            min-width: 0;
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
-
-        .trigger-link {
-            color: inherit;
-            text-decoration: none;
-
-            &:is(:hover, :focus-visible) {
-                text-decoration: underline;
-            }
+        &:is(:hover, :focus-visible) app-status-badge {
+            text-decoration: underline;
         }
     }
 
