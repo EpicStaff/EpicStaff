@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from collections.abc import Mapping
 from http import HTTPStatus
 
@@ -19,6 +20,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.controllers import webhook_routes
 from app.core.settings import settings
+from app.monitoring.http_metrics import RequestMetricsMiddleware
+from app.monitoring.server import start_monitoring_server
 from app.services.redis_service import close_redis_connection, get_redis_service
 from app.services.sender_check import TrustedProxyResolver
 from app.services.trigger_config_listener import TriggerConfigListener
@@ -93,9 +96,21 @@ async def lifespan(app: FastAPI):
     app.state.trigger_config_listener = trigger_config_listener
     redis_listener_task = asyncio.create_task(trigger_config_listener.run())
 
+    # /health follows the listener: once it has gone too long without a config set from
+    # Django, the registry no longer follows Django, so rotated secrets and deleted webhooks
+    # keep working and new webhooks are unknown.
+    monitoring_task = start_monitoring_server(
+        settings.WEBHOOK_MONITORING_PORT, is_healthy=trigger_config_listener.is_healthy
+    )
+
     yield
 
     logger.info("Application shutting down...")
+
+    if monitoring_task:
+        monitoring_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await monitoring_task
 
     redis_listener_task.cancel()
     # wait() rather than awaiting the task: the task's own CancelledError must not be
@@ -133,6 +148,8 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    app.add_middleware(RequestMetricsMiddleware)
 
     register_exception_handlers(app)
 

@@ -5,7 +5,6 @@ import pytest
 import redis.exceptions
 from app.core.settings import settings
 from app.main import create_app
-from app.services import trigger_config_listener as trigger_config_listener_module
 from foundation.cryptographer import FernetRotatedCryptographer
 from loguru import logger
 from src.shared.models import WebhookTriggerAuthData, WebhookTriggerConfigData
@@ -624,23 +623,6 @@ async def test_webhook_served_by_the_first_config_sync_is_forwarded(
 
     assert response.status_code == 200
     assert [event["path"] for event in await received_events()] == ["hook"]
-
-
-async def test_health_check_passes_until_the_config_listener_is_unsynced_too_long(client):
-    response = await client.get("/")
-
-    assert response.status_code == 200
-
-
-async def test_health_check_fails_once_the_config_listener_is_unsynced_too_long(
-    client, monkeypatch
-):
-    # The client's listener never ran, so it has been unsynced since it was created.
-    monkeypatch.setattr(trigger_config_listener_module, "UNHEALTHY_AFTER_UNSYNCED_SECONDS", 0)
-
-    response = await client.get("/")
-
-    assert response.status_code == 503
 
 
 # uvicorn percent-decodes the path before the handler logs it: %0d is a carriage return

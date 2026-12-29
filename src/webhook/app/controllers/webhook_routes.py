@@ -17,10 +17,6 @@ from app.services.sender_check import (
     get_trusted_proxy_resolver,
     is_sender_allowed,
 )
-from app.services.trigger_config_listener import (
-    TriggerConfigListener,
-    get_trigger_config_listener,
-)
 from app.services.trigger_registry import (
     AmbiguousWebhookPathError,
     TriggerRegistry,
@@ -175,19 +171,3 @@ async def handle_webhook(
         return {}
 
     return {"status": "success", "message": "Webhook received", "config_id": config_id}
-
-
-@router.get("/")
-async def index(listener: TriggerConfigListener = Depends(get_trigger_config_listener)):
-    """Health check route.
-
-    Fails once the trigger config listener has gone too long without applying a config set
-    from Django over Redis: the registry then no longer follows Django, so rotated secrets
-    and deleted webhooks keep working and new webhooks are unknown.
-    """
-    if not listener.is_healthy():
-        raise HTTPException(
-            status_code=503,
-            detail="No webhook config set from Django was applied over Redis for too long.",
-        )
-    return {"message": "Webhook service is running."}
