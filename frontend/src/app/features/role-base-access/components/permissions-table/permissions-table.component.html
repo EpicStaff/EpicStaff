@@ -301,16 +301,17 @@
         [readonly]="readonly()"
         (cellToggle)="onDefaultActionToggle(resource, $event.action, $event.on)"
     >
-        <span class="resource-name bulk">{{ futurePermissionsLabel(resource) }}</span>
+        <span class="resource-name bulk future-permissions-label">{{ futurePermissionsLabel(resource) }}</span>
         <app-help-tooltip
             size="14px"
             [ariaLabel]="futurePermissionsLabel(resource) + ' help'"
             [text]="defaultActionsHelp(resource)"
         />
+        <!-- In the reset column, under the item rows' reset icons (a single root, so the @if projects it there). The
+             button's own tooltip: it also shows on keyboard focus, and while the button is disabled. -->
         @if (!readonly()) {
-            <!-- The button's own tooltip: it also shows on keyboard focus, and while the button is disabled. -->
             <app-button
-                class="reset-all"
+                rowReset
                 type="ghost"
                 mod="small"
                 leftIcon="refresh"

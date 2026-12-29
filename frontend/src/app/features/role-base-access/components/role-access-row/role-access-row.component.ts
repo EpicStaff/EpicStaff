@@ -42,7 +42,8 @@ export class RoleAccessRowComponent {
     readonly kind = input<RoleAccessRowKind>('item');
     /** Hides every checkbox that is off and makes the rest inert (the read-only role view). */
     readonly readonly = input(false);
-    /** Shows the reset icon in the last column; the column is always there, with or without the icon. */
+    /** Shows the reset icon in the last column; the column is always there, with or without the icon. An owner with its
+     *  own reset control (the row for future items' "Reset all") projects it there with the `rowReset` attribute. */
     readonly resettable = input(false);
     /** aria-label and hover of the reset icon, e.g. 'Reset Payroll to the future flow permissions.'; set by every
      *  owner of a resettable row. */
