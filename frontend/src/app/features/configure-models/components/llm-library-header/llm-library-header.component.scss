@@ -51,8 +51,6 @@
     min-width: 0;
 }
 
-// Line heights stay the inherited ones (the reset's 1.2 for headings, the body's 1.5): the type tokens' 1 and 1.3
-// would change the header's height.
 .title {
     margin: 0;
     font-size: var(--text-h3-size);

@@ -39,6 +39,7 @@
     &__title {
         margin: 0;
         min-width: 0;
+        padding-block: var(--text-heading-clip-padding);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
