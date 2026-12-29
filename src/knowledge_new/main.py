@@ -10,7 +10,7 @@ from litestar.openapi.plugins import (
     StoplightRenderPlugin,
     SwaggerRenderPlugin,
 )
-from presentation.rest.controllers.maintenances import MaintenanceController
+from presentation.monitoring.http_metrics import RequestMetricsMiddleware
 from presentation.rest.controllers.rag import GraphRagReadController, RagController
 from presentation.rest.error_handlers import get_error_handlers
 
@@ -20,10 +20,10 @@ app = Litestar(
     debug=settings.DEBUG,
     logging_config=build_litestar_logging_config(),
     route_handlers=[
-        MaintenanceController,
         RagController,
         GraphRagReadController,
     ],
+    middleware=[RequestMetricsMiddleware],
     on_startup=get_lifespans("on_startup"),
     on_shutdown=get_lifespans("on_shutdown"),
     dependencies=get_dependencies(),
