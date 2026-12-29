@@ -7,7 +7,7 @@ import socket
 
 import pytest
 from django.core.management.base import CommandError
-from monitoring.server import claim_port
+from foundation.utils.monitoring.server import claim_port
 from tables.management.commands.serve_monitoring import serve_monitoring
 
 

@@ -494,13 +494,12 @@ dependencies = [
     { name = "drf-spectacular" },
     { name = "epicstaff-plugin" },
     { name = "filelock" },
-    { name = "foundation", extra = ["cryptographer", "s3-storage"] },
+    { name = "foundation", extra = ["cryptographer", "monitoring", "s3-storage"] },
     { name = "gunicorn" },
     { name = "httpcore" },
     { name = "httpx" },
     { name = "jsonschema" },
     { name = "litellm" },
-    { name = "litestar" },
     { name = "loguru" },
     { name = "miniopy-async" },
     { name = "pgvector" },
@@ -556,13 +555,12 @@ requires-dist = [
     { name = "drf-spectacular", specifier = "==0.29.0" },
     { name = "epicstaff-plugin", editable = "../plugin_sdk" },
     { name = "filelock", specifier = "==4.3.1" },
-    { name = "foundation", extras = ["cryptographer", "s3-storage"], editable = "../foundation" },
+    { name = "foundation", extras = ["cryptographer", "monitoring", "s3-storage"], editable = "../foundation" },
     { name = "gunicorn", specifier = "==23.0.0" },
     { name = "httpcore", specifier = "==1.0.9" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "jsonschema", specifier = "==4.25.1" },
     { name = "litellm", specifier = "==1.108.31" },
-    { name = "litestar", specifier = "==2.24.0" },
     { name = "loguru", specifier = "==0.7.3" },
     { name = "miniopy-async", specifier = "==1.23.6" },
     { name = "pgvector", specifier = "==0.3.6" },
@@ -915,6 +913,11 @@ dependencies = [
 cryptographer = [
     { name = "cryptography" },
 ]
+monitoring = [
+    { name = "litestar" },
+    { name = "prometheus-client" },
+    { name = "uvicorn" },
+]
 s3-storage = [
     { name = "boto3" },
     { name = "boto3-stubs" },
@@ -929,11 +932,14 @@ requires-dist = [
     { name = "httpx", specifier = "==0.28.1" },
     { name = "idna", marker = "extra == 'transitive-pins'", specifier = "==3.18" },
     { name = "litestar", marker = "extra == 'litestar'", specifier = "==2.24.0" },
+    { name = "litestar", marker = "extra == 'monitoring'", specifier = "==2.24.0" },
     { name = "loguru", specifier = "==0.7.3" },
+    { name = "prometheus-client", marker = "extra == 'monitoring'", specifier = "==0.27.0" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "urllib3", marker = "extra == 'transitive-pins'", specifier = "==2.7.0" },
+    { name = "uvicorn", marker = "extra == 'monitoring'", specifier = "==0.52.3" },
 ]
-provides-extras = ["litestar", "s3-storage", "cryptographer", "transitive-pins"]
+provides-extras = ["litestar", "s3-storage", "cryptographer", "monitoring", "transitive-pins"]
 
 [package.metadata.requires-dev]
 dev = [

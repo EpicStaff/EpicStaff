@@ -2,7 +2,7 @@ import asyncio
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from monitoring.server import start_monitoring_server
+from foundation.utils.monitoring.server import start_monitoring_server
 
 
 async def serve_monitoring(port: int) -> None:
