@@ -14,10 +14,13 @@ dependencies = [
     "apscheduler==3.11.2",
     "asyncpg==0.30.0",
     "httpx==0.28.1",
+    "litestar==2.24.0",
     "loguru==0.7.2",
+    "prometheus-client==0.27.0",
     "pydantic==2.13.4",
     "redis==5.3.1",
     "sqlalchemy==2.0.51",
+    "uvicorn==0.52.3",
 ]
 
 [dependency-groups]
