@@ -64,7 +64,14 @@
     [style.--perm-count]="columns().length"
 >
     <div class="file-table__head">
-        <span class="file-table__col-resource">Resource</span>
+        <span class="file-table__col-resource">
+            Resource
+            <app-help-tooltip
+                size="14px"
+                ariaLabel="Resource help"
+                [text]="folderRuleHelp"
+            />
+        </span>
         @for (column of columns(); track column.action) {
             <!-- The label lives only in the tooltip, and a disabled (read-only) button gets no mouse events. -->
             <span
@@ -141,6 +148,9 @@
                         [matTooltip]="row.path"
                         >{{ row.name }}</span
                     >
+                    @if (row.itemsInsideDiffer) {
+                        <span class="file-row__tag file-row__tag--differ">Items inside differ</span>
+                    }
                     @if (row.entry; as entry) {
                         @if (rowDetail(); as detail) {
                             <span class="file-row__detail">

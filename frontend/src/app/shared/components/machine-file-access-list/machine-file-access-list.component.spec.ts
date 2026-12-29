@@ -369,13 +369,9 @@ describe('MachineFileAccessListComponent', { timeout: TEST_TIMEOUT_MS }, () => {
         ]);
     });
 
-    it('tells what a folder row covers and what its Edit and Delete give; a file row has no List', () => {
+    it("tells what a folder's Edit and Delete give; a file row has no List", () => {
         const { fixture, host } = render([row(20), row(22)]);
-        const folder = rowOf(host, 'finance');
         const file = rowOf(host, 'budget.csv');
-
-        expect(text(folder)).toContain('Covers everything inside, now and later, except the rows below');
-        expect(text(file)).not.toContain('Covers everything inside');
 
         expect(cell(host, 'finance', 'List').disabled).toBe(false);
         expect(text(file)).toContain('–');
@@ -388,6 +384,68 @@ describe('MachineFileAccessListComponent', { timeout: TEST_TIMEOUT_MS }, () => {
         expect(hoverTexts(fixture, cell(host, 'budget.csv', 'Edit'))).not.toContain(
             'Change and add files anywhere inside'
         );
+    });
+
+    describe.each(['allow-deny', 'allow-only'] as const)('how folder rules are explained, in %s mode', (states) => {
+        it('explains the folder rule once, on the Resource header, and on no folder row', () => {
+            const { fixture, host } = render([row(20, { can_view: 'allow' }), row(21), row(26)], { states });
+            const head = host.querySelector('.file-table__head');
+            const headHoverTexts = fixture.debugElement
+                .queryAll(By.directive(MatTooltip))
+                .filter((holder) => head?.contains(holder.nativeElement))
+                .map((holder) => holder.injector.get(MatTooltip).message);
+
+            expect(headHoverTexts).toContain(
+                'Ticks on a folder apply to everything inside it, also to files added later. ' +
+                    'A row inside a folder decides for its own file or folder and what lies inside it.'
+            );
+            for (const name of ['finance', 'q1']) {
+                expect(text(rowOf(host, name))).not.toContain('Covers everything inside');
+            }
+        });
+
+        it.each([
+            {
+                case: 'a visible row deep inside allows what the folder does not',
+                rows: [row(20, { can_view: 'allow' }), row(25, { can_view: 'allow', can_edit: 'allow' })],
+                tagged: ['finance'],
+                untagged: [],
+            },
+            {
+                case: 'every visible row inside has the same ticks as the folder',
+                rows: [row(20, { can_view: 'allow' }), row(21, { can_view: 'allow' }), row(26, { can_view: 'allow' })],
+                tagged: [],
+                untagged: ['finance', 'q1'],
+            },
+            {
+                // List exists only on folders: a file is compared on View, Edit and Delete.
+                case: 'a file inside matches the folder on View, Edit and Delete, the folder alone having List',
+                rows: [row(20, { can_list: 'allow', can_view: 'allow' }), row(22, { can_view: 'allow' })],
+                tagged: [],
+                untagged: ['finance'],
+            },
+            {
+                case: "the only differing row inside is one the reader can't see",
+                rows: [row(20), HIDDEN_ROW],
+                pathsDecidedByHiddenRows: ['finance/q1/'],
+                tagged: [],
+                untagged: ['finance'],
+            },
+        ])('tags a folder "Items inside differ" only when $case', (scenario) => {
+            const { host } = render(scenario.rows, {
+                states,
+                pathsDecidedByHiddenRows: scenario.pathsDecidedByHiddenRows ?? [],
+            });
+
+            for (const name of scenario.tagged) expect(text(rowOf(host, name))).toContain('Items inside differ');
+            for (const name of scenario.untagged) expect(text(rowOf(host, name))).not.toContain('Items inside differ');
+        });
+    });
+
+    it('tags a folder "Items inside differ" when a row inside denies what the folder leaves unset', () => {
+        const { host } = render([row(20, { can_view: 'allow' }), row(26, { can_view: 'allow', can_delete: 'deny' })]);
+
+        expect(text(rowOf(host, 'finance'))).toContain('Items inside differ');
     });
 
     describe('inherited access', () => {

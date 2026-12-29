@@ -22,6 +22,7 @@ import { PermissionsService } from '../../../services/auth/permissions.service';
 import { AppSvgIconComponent } from '../app-svg-icon/app-svg-icon.component';
 import { ConfirmationDialogData, ConfirmationDialogService } from '../cofirm-dialog';
 import { ErrorBannerComponent } from '../error-banner/error-banner.component';
+import { HelpTooltipComponent } from '../help-tooltip/help-tooltip.component';
 import { HiddenItemLockComponent } from '../hidden-item-lock/hidden-item-lock.component';
 import { SelectDropdownComponent } from '../select-dropdown/select-dropdown.component';
 import { SelectDropdownHeaderAction, SelectDropdownTreeNode } from '../select-dropdown/select-dropdown.model';
@@ -121,6 +122,8 @@ interface FolderDisplayRow {
     entry?: ListedRow;
     /** On a folder without its own row: what decides it; null when nothing does. */
     decider?: Decider | null;
+    /** A row the reader can see inside the folder holds other ticks than the folder's own row. */
+    itemsInsideDiffer?: boolean;
     /** The lines shown under the row. */
     notes: string[];
 }
@@ -155,9 +158,11 @@ const COLUMNS: readonly FileAccessColumn[] = [
     { action: 'delete', field: 'can_delete', label: 'Delete', icon: 'trash' },
 ];
 
-const FOLDER_ROW_NOTE = 'Covers everything inside, now and later, except the rows below';
 const HIDDEN_DECIDER_NOTE = "from a folder you can't see";
 const AFFECTED_BY_HIDDEN_NOTE = "Affected by access you can't see";
+const FOLDER_RULE_HELP =
+    'Ticks on a folder apply to everything inside it, also to files added later. A row inside a folder decides for ' +
+    'its own file or folder and what lies inside it.';
 /** What Edit and Delete on a folder give. */
 const FOLDER_CELL_HINTS: Partial<Record<FileAccessAction, string>> = {
     edit: 'Change and add files anywhere inside',
@@ -187,6 +192,7 @@ const FOLDER_CELL_HINTS: Partial<Record<FileAccessAction, string>> = {
     imports: [
         AppSvgIconComponent,
         ErrorBannerComponent,
+        HelpTooltipComponent,
         HiddenItemLockComponent,
         MatTooltip,
         NgTemplateOutlet,
@@ -259,6 +265,7 @@ export class MachineFileAccessListComponent {
         const entries = this.listedRows();
         const hiddenDecided = this.pathsDecidedByHiddenRows();
         const copiedFrom = this.copiedFromPaths();
+        const differingFolders = foldersWithDifferingItems(entries);
         return buildDisplayRows(entries, this.collapsedFolderPaths()).map((displayRow) => {
             const entry = displayRow.entry;
             if (displayRow.kind === 'folder' && !entry) {
@@ -268,11 +275,11 @@ export class MachineFileAccessListComponent {
             const storageFile = entry?.row.storage_file ?? null;
             const copiedFromPath = storageFile === null ? undefined : copiedFrom.get(storageFile);
             const notes = [
-                ...(displayRow.kind === 'folder' ? [FOLDER_ROW_NOTE] : []),
                 ...(copiedFromPath ? [`Copied from ${copiedFromPath}`] : []),
                 ...(entry?.row.affected_by_hidden ? [AFFECTED_BY_HIDDEN_NOTE] : []),
             ];
-            return { ...displayRow, notes };
+            if (displayRow.kind === 'file') return { ...displayRow, notes };
+            return { ...displayRow, notes, itemsInsideDiffer: differingFolders.has(asFolderPath(displayRow.path)) };
         });
     });
 
@@ -319,6 +326,7 @@ export class MachineFileAccessListComponent {
     });
 
     protected readonly addFilesAction: SelectDropdownHeaderAction = { icon: 'plus', label: 'Add files to storage' };
+    protected readonly folderRuleHelp = FOLDER_RULE_HELP;
 
     private catalogRequested = false;
     private readonly permissions = inject(PermissionsService);
@@ -728,6 +736,27 @@ function combinedQuestion(questions: readonly RemovalQuestion[]): RemovalQuestio
             type: 'warning',
         },
     };
+}
+
+/**
+ * Paths (ending in "/") of the folder rows with a row the reader can see anywhere inside whose allow or deny differs
+ * from the folder row's, on the permissions that inner item has (a file has no List). Hidden rows never count.
+ */
+function foldersWithDifferingItems(rows: readonly ListedRow[]): ReadonlySet<string> {
+    const visible = rows.filter((entry) => !entry.hidden && entry.path);
+    const differing = new Set<string>();
+    for (const folder of visible) {
+        if (folder.type !== 'folder') continue;
+        const folderPath = asFolderPath(folder.path);
+        const itemsDiffer = visible.some(
+            (inner) =>
+                inner !== folder &&
+                coversPath(folderPath, inner.path) &&
+                COLUMNS.some((column) => hasCell(inner, column) && inner.row[column.field] !== folder.row[column.field])
+        );
+        if (itemsDiffer) differing.add(folderPath);
+    }
+    return differing;
 }
 
 function deciderNote(decider: Decider): string {

@@ -122,6 +122,9 @@ $remove-col: var(--control-height-sm);
 }
 
 .file-table__col-resource {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     color: var(--color-text-primary);
     font-size: var(--text-body-size);
     font-weight: var(--text-body-weight);
@@ -248,6 +251,22 @@ $remove-col: var(--control-height-sm);
 }
 
 // Sits after the name, inside the resource column: the grid keeps its columns with or without it.
+// The tag style of the role editor's file tree.
+.file-row__tag {
+    flex-shrink: 0;
+    padding: 0 8px;
+    border: 1px solid var(--color-white-tertiary);
+    border-radius: 4px;
+    color: var(--color-text-secondary);
+    font-size: var(--text-caption-size);
+    font-weight: var(--text-caption-weight);
+    line-height: var(--text-caption-line-height);
+
+    &--differ {
+        color: var(--color-yellow);
+    }
+}
+
 .file-row__detail {
     flex-shrink: 0;
     margin-left: auto;
