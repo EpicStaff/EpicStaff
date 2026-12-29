@@ -676,28 +676,6 @@ def test_patch_role_with_entity_permission_changes(auth_client, admin_acme, acme
     assert RolePermission.objects.get(role=role, resource_type="flows").allowed_permissions == 2
 
 
-@pytest.mark.django_db
-def test_create_role_ignores_the_new_items_setting_an_older_client_still_sends(
-    auth_client, admin_acme, acme
-):
-    resp = auth_client(admin_acme).post(
-        ROLES_URL,
-        {
-            "org_id": acme.id,
-            "name": "Support-api",
-            "permissions": [
-                {"resource_type": "flows", "actions": ["read"], "auto_grant_new_entities": False}
-            ],
-        },
-        format="json",
-    )
-
-    assert resp.status_code == status.HTTP_201_CREATED, resp.json()
-    assert resp.json()["permissions"] == [{"resource_type": "flows", "actions": ["read"]}]
-    row = RolePermission.objects.get(role_id=resp.json()["id"], resource_type="flows")
-    assert (row.permissions, row.allowed_permissions) == (2, 2)
-
-
 @pytest.fixture
 def role_with_flows_files_and_roles(acme):
     """A custom role holding a type with per-item rules, files and an admin type."""

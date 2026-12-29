@@ -54,7 +54,6 @@ Chosen: **option 2**.
 - Good, because a create runs no permission query and writes no rule; no create path can forget anything.
 - Good, because role assignment and role delete are judged by the role alone, with no refusal that names no item.
 - Bad, because S2 needs a separate organization: two roles of one organization cannot both create flows and each see only their own.
-- Neutral: a request that still sends `auto_grant_new_entities` is accepted; the key is ignored like any unknown field.
 
 ## Pros and Cons of the Options
 
