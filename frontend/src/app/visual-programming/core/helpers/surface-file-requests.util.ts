@@ -8,17 +8,17 @@ import { decisionPointsOf, flowFileActionsOn, FlowFilePathActions } from './flow
 export interface SurfaceFileRequestNoteEntry {
     /** A folder's ends with `/`. */
     path: string;
-    /** The first surface that asks for it; null for the node's own (local) surface. */
-    surfaceName: string | null;
-    /** In the order of the action matrix's columns. */
+    /** Every surface that allows something on it, in surface order. */
+    surfaceNames: readonly string[];
+    /** What the surfaces ask together, in the order of the action matrix's columns. */
     requestedActions: readonly FlowFileAction[];
     /** What the flow gives of `requestedActions`; empty when it gives nothing. */
     givenActions: readonly FlowFileAction[];
 }
 
-/** A surface of the node: its name (null for the node's own surface) and its file access rows. */
+/** A surface of the node: the name the note shows for it and its file access rows. */
 export interface SurfaceWithFileRows {
-    name: string | null;
+    name: string;
     storage_items: readonly MachineFileAccessRow[];
 }
 
@@ -38,8 +38,8 @@ interface PlacedSurfaceRow {
  * - it gets an asked action when, on its path or somewhere inside it, the surfaces ask it and the flow's rows, decided
  *   the same way, give it.
  *
- * A row of a file the reader can't see, or whose path `pathOf` does not know, is skipped. An entry names the first
- * surface that allows something on its path.
+ * A row of a file the reader can't see, or whose path `pathOf` does not know, is skipped. An entry names every surface
+ * that allows something on its path, in surface order.
  */
 export function surfaceFileRequestNoteEntries(
     surfaces: readonly SurfaceWithFileRows[],
@@ -52,11 +52,13 @@ export function surfaceFileRequestNoteEntries(
             return path === null ? [] : [{ path, row }];
         })
     );
-    const surfaceNameByPath = new Map<string, string | null>();
+    const surfaceNamesByPath = new Map<string, string[]>();
     placedSurfaces.forEach((placedRows, index) => {
+        const surfaceName = surfaces[index].name;
         for (const { path, row } of placedRows) {
-            const allowsSomething = FLOW_FILE_ACTIONS.some((action) => stateOf(row, action) === 'allow');
-            if (allowsSomething && !surfaceNameByPath.has(path)) surfaceNameByPath.set(path, surfaces[index].name);
+            if (!FLOW_FILE_ACTIONS.some((action) => stateOf(row, action) === 'allow')) continue;
+            const surfaceNames = surfaceNamesByPath.get(path) ?? [];
+            if (!surfaceNames.includes(surfaceName)) surfaceNamesByPath.set(path, [...surfaceNames, surfaceName]);
         }
     });
     const asks = (action: FlowFileAction, path: string): boolean => {
@@ -68,9 +70,9 @@ export function surfaceFileRequestNoteEntries(
     };
     const rowPaths = [...placedSurfaces.flat().map((placed) => placed.path), ...flowFiles.map((row) => row.path)];
 
-    const requests = [...surfaceNameByPath].flatMap(([path, surfaceName]) => {
+    const requests = [...surfaceNamesByPath].flatMap(([path, surfaceNames]) => {
         const requestedActions = FLOW_FILE_ACTIONS.filter((action) => asks(action, path));
-        return requestedActions.length > 0 ? [{ path, surfaceName, requestedActions }] : [];
+        return requestedActions.length > 0 ? [{ path, surfaceNames, requestedActions }] : [];
     });
 
     return requests

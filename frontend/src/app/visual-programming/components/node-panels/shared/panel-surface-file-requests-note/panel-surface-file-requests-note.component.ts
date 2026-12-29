@@ -14,6 +14,9 @@ import { FlowService } from '../../../../services/flow.service';
 import { FlowFileAccessStore } from '../../../../services/flow-file-access.store';
 import { SurfaceFileRequestsNoteComponent } from '../surface-file-requests-note/surface-file-requests-note.component';
 
+/** The node's own surface has no name of its own; the note's "Asked by" shows this for it. */
+const OWN_SURFACE_NAME = "This node's own surface";
+
 /**
  * The surface file requests note of an open agent or task panel: what the surfaces picked in its Surface field and
  * its local surface ask for (unsaved edits included), against the unsaved flow's rows. A surface row names its file
@@ -33,6 +36,8 @@ import { SurfaceFileRequestsNoteComponent } from '../surface-file-requests-note/
             <app-surface-file-requests-note
                 [surfaceFileRequests]="surfaceFileRequests()"
                 [pathsAffectedByHidden]="pathsAffectedByHidden()"
+                [flowId]="flowId()"
+                [nodeId]="node().nodeUuid"
             />
         }
     `,
@@ -40,6 +45,8 @@ import { SurfaceFileRequestsNoteComponent } from '../surface-file-requests-note/
 export class PanelSurfaceFileRequestsNoteComponent {
     /** The agent or task node of the panel. */
     readonly node = input.required<NodeModel>();
+    /** The open flow; null when not known. */
+    readonly flowId = input.required<number | null>();
     /** Every surface the panel loaded. */
     readonly surfaces = input.required<readonly Surface[]>();
     readonly selectedSurfaceIds = input.required<readonly number[]>();
@@ -52,8 +59,7 @@ export class PanelSurfaceFileRequestsNoteComponent {
         const inlineSurface = this.inlineSurface();
         return [
             ...this.selectedSurfaceIds().flatMap((id) => surfaceById.get(id) ?? []),
-            // The node's own surface has no name.
-            ...(inlineSurface ? [{ name: null, storage_items: inlineSurface.storage_items }] : []),
+            ...(inlineSurface ? [{ name: OWN_SURFACE_NAME, storage_items: inlineSurface.storage_items }] : []),
         ];
     });
 

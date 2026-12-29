@@ -9,19 +9,52 @@
     display: none;
 }
 
-.no-access {
+// The warning note's yellow (`app-warning-note`), holding a header line and, opened, a table.
+.note {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 0.25rem;
+    gap: 0.5rem;
+    padding: 0.25rem 0.5rem;
+    border-left: 2px solid var(--color-yellow);
+    border-radius: var(--radius-sm);
+    background: var(--color-transparent-yellow);
 }
 
-.no-access__link {
+.note__header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 20px;
+}
+
+.note__toggle {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-yellow);
+    text-align: left;
+    cursor: pointer;
+}
+
+.note__chevron {
+    transition: transform 0.15s ease;
+
+    &--open {
+        transform: rotate(90deg);
+    }
+}
+
+.note__link {
+    flex-shrink: 0;
     padding: 0;
     border: none;
     background: none;
     color: var(--accent-color);
-    font: inherit;
     cursor: pointer;
 
     &:is(:hover, :focus-visible) {
@@ -29,7 +62,58 @@
     }
 }
 
-.less-given {
+// Fits the narrow panel: File and Asked by wrap onto more lines, nothing is cut; the icons keep a narrow column.
+.note__table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: auto;
+    color: var(--color-text-primary);
+
+    th,
+    td {
+        padding: 0.25rem 0.5rem 0.25rem 0;
+        text-align: left;
+        vertical-align: top;
+        overflow-wrap: anywhere;
+    }
+
+    th {
+        color: var(--color-text-secondary);
+        font-weight: var(--text-body-small-large-weight);
+    }
+
+    th:last-child,
+    td:last-child {
+        width: 1%;
+        padding-right: 0;
+        white-space: nowrap;
+    }
+
+    tbody tr {
+        border-top: 1px solid var(--color-transparent-white);
+    }
+}
+
+.note__actions {
+    display: inline-flex;
+    gap: 0.25rem;
+}
+
+.note__action {
+    display: inline-flex;
+    color: var(--color-text-primary);
+
+    svg {
+        width: 14px;
+        height: 14px;
+    }
+
+    &--given {
+        color: var(--color-white-tertiary);
+    }
+}
+
+.affected {
     display: flex;
     flex-direction: column;
     margin: 0;

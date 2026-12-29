@@ -45,28 +45,33 @@ const RULE_CASES: RuleCase[] = [
         surfaceRows: [row(14, { can_view: 'allow', can_edit: 'allow' }), row(15, { can_view: 'deny' })],
         flowFiles: [{ path: 'finance/2026/', actions: ['read'] }],
         expected: [
-            { path: 'finance/', surfaceName: 'Finance', requestedActions: ['read', 'update'], givenActions: ['read'] },
+            {
+                path: 'finance/',
+                surfaceNames: ['Finance'],
+                requestedActions: ['read', 'update'],
+                givenActions: ['read'],
+            },
         ],
     },
     {
         case: 'the flow gives only the denied folder inside the asked one',
         surfaceRows: [row(14, { can_view: 'allow' }), row(15, { can_view: 'deny' })],
         flowFiles: [{ path: 'finance/hr/', actions: ['read'] }],
-        expected: [{ path: 'finance/', surfaceName: 'Finance', requestedActions: ['read'], givenActions: [] }],
+        expected: [{ path: 'finance/', surfaceNames: ['Finance'], requestedActions: ['read'], givenActions: [] }],
     },
     {
         case: 'a file asked inside a folder asked as much; the flow gives another file in the folder',
         surfaceRows: [row(14, { can_view: 'allow' }), row(16, { can_view: 'allow' })],
         flowFiles: [{ path: 'finance/b.txt', actions: ['read'] }],
-        expected: [{ path: 'finance/', surfaceName: 'Finance', requestedActions: ['read'], givenActions: ['read'] }],
+        expected: [{ path: 'finance/', surfaceNames: ['Finance'], requestedActions: ['read'], givenActions: ['read'] }],
     },
     {
         case: "an unset cell on a file's own row inside an asked folder does not ask that action",
         surfaceRows: [row(14, { can_view: 'allow' }), row(16, { can_edit: 'allow' })],
         flowFiles: [],
         expected: [
-            { path: 'finance/', surfaceName: 'Finance', requestedActions: ['read'], givenActions: [] },
-            { path: 'finance/a.txt', surfaceName: 'Finance', requestedActions: ['update'], givenActions: [] },
+            { path: 'finance/', surfaceNames: ['Finance'], requestedActions: ['read'], givenActions: [] },
+            { path: 'finance/a.txt', surfaceNames: ['Finance'], requestedActions: ['update'], givenActions: [] },
         ],
     },
     {
@@ -76,7 +81,7 @@ const RULE_CASES: RuleCase[] = [
             { path: 'finance/', actions: ['read'] },
             { path: 'finance/a.txt', actions: [] },
         ],
-        expected: [{ path: 'finance/a.txt', surfaceName: 'Finance', requestedActions: ['read'], givenActions: [] }],
+        expected: [{ path: 'finance/a.txt', surfaceNames: ['Finance'], requestedActions: ['read'], givenActions: [] }],
     },
 ];
 
@@ -89,5 +94,25 @@ describe('surfaceFileRequestNoteEntries', () => {
         );
 
         expect(entries).toEqual(expected);
+    });
+
+    it('lists every surface asking for one path, in surface order, and asks what they ask together', () => {
+        const entries = surfaceFileRequestNoteEntries(
+            [
+                { name: 'Finance', storage_items: [row(14, { can_view: 'allow' })] },
+                { name: 'Payroll', storage_items: [row(14, { can_edit: 'allow' })] },
+            ],
+            [{ path: 'finance/', actions: ['read'] }],
+            (storageFileId) => PATH_BY_ID[storageFileId] ?? null
+        );
+
+        expect(entries).toEqual([
+            {
+                path: 'finance/',
+                surfaceNames: ['Finance', 'Payroll'],
+                requestedActions: ['read', 'update'],
+                givenActions: ['read'],
+            },
+        ]);
     });
 });

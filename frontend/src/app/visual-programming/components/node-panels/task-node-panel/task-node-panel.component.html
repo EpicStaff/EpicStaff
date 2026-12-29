@@ -139,6 +139,7 @@
                             <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />
                             <app-panel-surface-file-requests-note
                                 [node]="node()"
+                                [flowId]="graphId()"
                                 [surfaces]="surfaces()"
                                 [selectedSurfaceIds]="selectedSurfaceIds()"
                                 [inlineSurface]="inlineSurface()"
@@ -529,6 +530,7 @@
                         <app-missing-reference-note [fields]="['surface_list', 'inline_surface']" />
                         <app-panel-surface-file-requests-note
                             [node]="node()"
+                            [flowId]="graphId()"
                             [surfaces]="surfaces()"
                             [selectedSurfaceIds]="selectedSurfaceIds()"
                             [inlineSurface]="inlineSurface()"

@@ -134,8 +134,6 @@ describe('Agent and Task panels: the Surface field and the surfaces read permiss
 });
 
 describe('Agent and Task panels: what the flow gives of what the surfaces ask', () => {
-    const NO_ACCESS_SENTENCE = 'This flow gives the agent no access to';
-
     beforeEach(() =>
         vi.stubGlobal(
             'ResizeObserver',
@@ -214,7 +212,7 @@ describe('Agent and Task panels: what the flow gives of what the surfaces ask', 
     }
 
     it.each(PANELS)(
-        '$panel: names under the Surface field a folder the flow gives nothing of, and never a file the reader cannot see',
+        '$panel: counts under the Surface field the files the flow gives nothing of, collapsed, and never a file the reader cannot see',
         (panelCase) => {
             const fixture = openPanel(panelCase, WITH_SURFACES_READ);
             answerSurfacesAndFlowFiles();
@@ -222,11 +220,15 @@ describe('Agent and Task panels: what the flow gives of what the surfaces ask', 
             answerStorageTree();
             fixture.detectChanges();
 
-            const text = ((fixture.nativeElement as HTMLElement).textContent ?? '').replace(/\s+/g, ' ');
-            expect(text).toContain(`${NO_ACCESS_SENTENCE} "finance/".`);
-            expect(text).toContain('The surface Finance asks for View, Edit.');
-            expect(text).toContain(`${NO_ACCESS_SENTENCE} "report.txt". The surface Finance asks for View.`);
-            expect(text.split(NO_ACCESS_SENTENCE).length - 1).toBe(2);
+            const root = fixture.nativeElement as HTMLElement;
+            const text = (root.textContent ?? '').replace(/\s+/g, ' ');
+            // finance/ and report.txt; salaries/ and payroll/ are neither counted nor named.
+            expect(text).toContain('2 files: the agent gets less than its surfaces ask');
+            expect(
+                root.querySelector('app-surface-file-requests-note [aria-expanded]')?.getAttribute('aria-expanded')
+            ).toBe('false');
+            expect(text).not.toContain('salaries/');
+            expect(text).not.toContain('payroll/');
         }
     );
 });

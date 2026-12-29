@@ -42,6 +42,14 @@ export const FLOW_FILE_ACTION_LABEL: Readonly<Record<FlowFileAction, string>> = 
     delete: 'Delete',
 };
 
+/** The icon of each action: the one on its column in the Flow files table. */
+export const FLOW_FILE_ACTION_ICON: Readonly<Record<FlowFileAction, string>> = {
+    list: 'list',
+    read: 'eye',
+    update: 'edit',
+    delete: 'trash',
+};
+
 /** The API's field of a node's picks; a classification decision table has one for its pre code and one for its post code. */
 export type FlowFilePicksWireKey =
     | 'graph_storage_file_permissions'
