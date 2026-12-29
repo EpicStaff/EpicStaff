@@ -301,19 +301,17 @@ version = "1.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "cachetools" },
-    { name = "foundation", extra = ["cryptographer"] },
+    { name = "foundation", extra = ["cryptographer", "monitoring"] },
     { name = "httpx" },
     { name = "langchain-core" },
     { name = "langgraph" },
     { name = "litellm" },
-    { name = "litestar" },
     { name = "loguru" },
     { name = "prometheus-client" },
     { name = "pydantic" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
     { name = "redis" },
-    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -349,19 +347,17 @@ transitive-pins = [
 [package.metadata]
 requires-dist = [
     { name = "cachetools", specifier = "==5.5.2" },
-    { name = "foundation", extras = ["cryptographer"], editable = "../foundation" },
+    { name = "foundation", extras = ["cryptographer", "monitoring"], editable = "../foundation" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "langchain-core", specifier = "==1.6.2" },
     { name = "langgraph", specifier = "==1.2.14" },
     { name = "litellm", specifier = "==1.108.31" },
-    { name = "litestar", specifier = "==2.24.0" },
     { name = "loguru", specifier = "==0.7.3" },
     { name = "prometheus-client", specifier = "==0.27.0" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "python-dotenv", specifier = "==1.2.2" },
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "redis", specifier = "==5.3.1" },
-    { name = "uvicorn", specifier = "==0.52.3" },
 ]
 
 [package.metadata.requires-dev]
@@ -473,6 +469,11 @@ dependencies = [
 cryptographer = [
     { name = "cryptography" },
 ]
+monitoring = [
+    { name = "litestar" },
+    { name = "prometheus-client" },
+    { name = "uvicorn" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -483,11 +484,14 @@ requires-dist = [
     { name = "httpx", specifier = "==0.28.1" },
     { name = "idna", marker = "extra == 'transitive-pins'", specifier = "==3.18" },
     { name = "litestar", marker = "extra == 'litestar'", specifier = "==2.24.0" },
+    { name = "litestar", marker = "extra == 'monitoring'", specifier = "==2.24.0" },
     { name = "loguru", specifier = "==0.7.3" },
+    { name = "prometheus-client", marker = "extra == 'monitoring'", specifier = "==0.27.0" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "urllib3", marker = "extra == 'transitive-pins'", specifier = "==2.7.0" },
+    { name = "uvicorn", marker = "extra == 'monitoring'", specifier = "==0.52.3" },
 ]
-provides-extras = ["litestar", "s3-storage", "cryptographer", "transitive-pins"]
+provides-extras = ["litestar", "s3-storage", "cryptographer", "monitoring", "transitive-pins"]
 
 [package.metadata.requires-dev]
 dev = [

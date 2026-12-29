@@ -8,7 +8,7 @@ from clients.sandbox import SandboxClient
 from clients.session_pause import SessionPauseClient
 from clients.subflow_dispatch import SubflowDispatchClient
 from foundation.cryptographer import FernetRotatedCryptographer
-from monitoring.server import start_monitoring_server
+from foundation.utils.monitoring.server import start_monitoring_server
 from services.agent_task_service import AgentTaskService
 from services.graph.graph_session_manager_service import GraphSessionManagerService
 from services.knowledge_search_service import KnowledgeSearchService
